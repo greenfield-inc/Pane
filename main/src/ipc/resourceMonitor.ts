@@ -198,7 +198,11 @@ export function registerResourceMonitorHandlers(
       lateRequests.set(panelId, prompt);
       if (waiting) return false;
       void (async () => {
-        if (!(await ready(panelId, LATE_AGENT_WAIT_MS))) return;
+        if (!(await ready(panelId, LATE_AGENT_WAIT_MS))) {
+          // Given up: forget the request so the next slow start waits for its own.
+          lateRequests.delete(panelId);
+          return;
+        }
         const request = lateRequests.get(panelId);
         lateRequests.delete(panelId);
         if (request === undefined) return;
@@ -211,7 +215,10 @@ export function registerResourceMonitorHandlers(
         if (screen?.composer.hasUndeliveredText !== false) return;
         // As runpane stages composer text: newlines stay text inside one bracketed paste, never Enter.
         terminalPanelManager.writeToTerminal(panelId, stagedPromptText(request, terminalPanelManager.isBracketedPasteEnabled(panelId)));
-      })().catch(error => console.warn('[MachineHealth] Ask an agent: the late agent did not get the request:', error));
+      })().catch(error => {
+        lateRequests.delete(panelId);
+        console.warn('[MachineHealth] Ask an agent: the late agent did not get the request:', error);
+      });
       return false;
     };
     const key = (sessionName: string) => sessionName.trim().toLocaleLowerCase();
