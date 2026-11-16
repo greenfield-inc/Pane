@@ -41,6 +41,8 @@ export const PANE_UNSNAPSHOTTED_FOLDERS = [
   'devices',
   // The plugins Pane installs from its bundled Agent Farm, reinstalled at the next start when missing.
   'agent-farm',
+  // runpane's own caches, such as doctor's last release lookup: refetched when missing.
+  'runpane',
 ] as const;
 
 /**
