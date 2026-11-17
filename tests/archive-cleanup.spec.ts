@@ -111,3 +111,21 @@ test('a running row keeps its height as its job moves from phase to phase', asyn
   }
   expect(new Set(heights).size).toBe(1);
 });
+
+test('dismisses one completed row or clears all completed rows and keeps failed ones', async ({ page }) => {
+  await installElectronApiMock(page, {
+    initialArchiveProgress: snapshot(task('a', 'completed'), task('b', 'completed'), task('c', 'failed', 'Locked')),
+  });
+  await gotoApp(page);
+  await page.getByRole('button', { name: 'Archive Tasks' }).click();
+  await expect(page.getByRole('button', { name: 'Dismiss Pane c' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Dismiss Pane a' }).click({ force: true });
+  await expect(page.getByText('Pane a', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Pane b', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear completed' }).click();
+  await expect(page.getByText('Pane b', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Pane c', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Clear completed' })).toHaveCount(0);
+  const calls = await page.evaluate(() => window.__paneTestElectronMock.getInvokeCalls('archive:dismiss-completed'));
+  expect(calls.map(call => call.args)).toEqual([['a'], []]);
+});
