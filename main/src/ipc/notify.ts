@@ -644,7 +644,8 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     const result = await notify.ask(parsed, paneCommandSignal());
     warnings.push(...await pages);
     // A card that wasn't shown (a worker's, sent back to its orchestrator) has nothing to warn about.
-    return warnings.length && !('unavailable' in result) ? { ...result, warnings } : result;
+    // The queue's own warnings (an --update that quoted an unread reply, say) stay with them.
+    return warnings.length && !('unavailable' in result) ? { ...result, warnings: [...result.warnings ?? [], ...warnings] } : result;
   });
 
   // The same checks as a card that is posted, and nothing posted: the CLIs run it before a card waits.
