@@ -251,7 +251,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
 }
 
 /** The tools one To-dos setting serves, the list result, and the hint rewriter over them. */
-function toolView(allTools: McpTool[], options: McpServerOptions, every: readonly McpTool[]) {
+function toolView(allTools: readonly McpTool[], options: McpServerOptions, every: readonly McpTool[]) {
   const tools = selectTools(allTools, options, every);
   const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
   const rewrite = (text: string) => rewriteCliHints(text, allTools, toolsByName);
