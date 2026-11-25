@@ -17,7 +17,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { fade } from '@/features/launch/fade';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
-import { Icon, Text } from '@/ui';
+import { Icon, Text, useBleedSides } from '@/ui';
 
 import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, TAP_SHIELD_MS } from './approvalDeckMotion';
 import { flickAllowed, flickOutcome } from './approvals';
@@ -278,6 +278,7 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
   isDone: (id: string) => boolean;
 }) {
   const { state, onStepped } = deck;
+  const bleed = useBleedSides();
   const shown = useShownApproval(deck.store, routeId);
   const reduced = useReducedMotion();
   const keyboardVisible = useKeyboardVisible();
@@ -380,7 +381,8 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
 
   return (
     <GestureDetector gesture={pan}>
-      <View testID="approval-flick" style={styles.fill} onLayout={({ nativeEvent: { layout } }) => { state.width.value = layout.width; }}>
+      {/* The deck runs to the screen's edges, so a card's color does and a flick carries it right off; each card keeps what it holds clear of them. */}
+      <View testID="approval-flick" style={[styles.fill, { marginLeft: bleed.marginLeft, marginRight: bleed.marginRight }]} onLayout={({ nativeEvent: { layout } }) => { state.width.value = layout.width; }}>
         {assigned.map((id, slot) => (
           // Keyed by slot: a slot's card changes only while it is out of sight.
           <DeckCard key={slot} slot={state.slots[slot]} front={slot === shownSlot} z={id === null ? 0 : stackOrder(idxs[slot], count)} id={id} renderCard={renderCard} />
@@ -448,6 +450,7 @@ function settleBack(deck: DeckState, velocity: number): void {
  */
 function DeckCard({ slot, front, z, id, renderCard }: { slot: Slot; front: boolean; z: number; id: string | null; renderCard: (id: string) => ReactNode }) {
   const theme = useTheme();
+  const bleed = useBleedSides();
   const { x, y, s, o, mark } = slot;
   const style = useAnimatedStyle(() => ({ opacity: o.value, transform: [{ translateX: x.value }, { translateY: y.value }, { scale: s.value }] }));
   const markStyle = useAnimatedStyle(() => ({ opacity: mark.value }));
@@ -455,10 +458,10 @@ function DeckCard({ slot, front, z, id, renderCard }: { slot: Slot; front: boole
     <Animated.View
       importantForAccessibility={front ? 'auto' : 'no-hide-descendants'}
       accessibilityElementsHidden={!front}
-      style={[StyleSheet.absoluteFill, { zIndex: z, backgroundColor: theme.colors.background }, style]}
+      style={[StyleSheet.absoluteFill, { zIndex: z, backgroundColor: theme.colors.background, paddingLeft: bleed.paddingLeft, paddingRight: bleed.paddingRight }, style]}
     >
       {id === null ? null : renderCard(id)}
-      <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.done, { borderColor: theme.colors.success }, markStyle]}>
+      <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.done, { left: bleed.paddingLeft, right: bleed.paddingRight, borderColor: theme.colors.success }, markStyle]}>
         <View style={[styles.donePill, { backgroundColor: theme.colors.success, borderRadius: theme.radius.md }]}>
           <Icon ios="checkmark" android="check" size={14} color={theme.colors.onAccent} />
           <Text variant="footnote" style={{ color: theme.colors.onAccent, fontWeight: '600' }}>Sent</Text>

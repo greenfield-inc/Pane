@@ -10,7 +10,7 @@ import { invokeChannel, useDaemon } from '@/daemon';
 import { addChatImage } from '@/features/chatTab/chatAddedImages';
 import { chatImageProblem } from '@/features/chatTab/chatComposer';
 import { useTheme } from '@/theme';
-import { failureHaptic, Icon, pressedOpacity, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { failureHaptic, Icon, pressedOpacity, Skeleton, SkeletonSwap, Text, useBleedSides } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
 /** Frames over the phone's connection: about twice a second while the tab is shown. */
@@ -47,6 +47,8 @@ const panelStateSchema = boundary.object({
  */
 export function DeviceTab({ panel, panels }: { panel: ToolPanel; panels: readonly ToolPanel[] }) {
   const { colors } = useTheme();
+  // Its background runs to the screen's edges; what it holds stays clear of them.
+  const bleed = useBleedSides();
   const { client } = useDaemon();
   const state = decodeOptionalBoundary(panel.state.customState, panelStateSchema);
   const live = state?.phase === 'live';
@@ -171,7 +173,7 @@ export function DeviceTab({ panel, panels }: { panel: ToolPanel; panels: readonl
   );
 
   return (
-    <View testID="device-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
+    <View testID="device-tab" style={[styles.fill, { backgroundColor: colors.background }, bleed]}>
       <View style={styles.stage} onLayout={(event: LayoutChangeEvent) => setStage(event.nativeEvent.layout)}>
       <View
         testID="device-screen"

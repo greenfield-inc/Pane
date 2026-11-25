@@ -7,7 +7,7 @@ import type { EditorPanelState, ToolPanel } from '@shared/types/panels';
 
 import { useDaemon } from '@/daemon';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
-import { EmptyState, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, Icon, Skeleton, SkeletonSwap, Text, useBleedSides } from '@/ui';
 
 import { shareText } from '../share/share';
 import { TabFooter } from '../tabs/TabFooter';
@@ -17,6 +17,8 @@ import { BRANCH_SCOPE, useChanges, useFileDiff, useFollowChanges, useRefreshChan
 /** The branch's changes, read-only: each file with its counts, tapped open to its patch. */
 export function DiffTab({ panel }: { panel: ToolPanel }) {
   const theme = useTheme();
+  // Its background runs to the screen's edges; what it holds stays clear of them.
+  const bleed = useBleedSides();
   const { colors } = theme;
   const { profile } = useDaemon();
   const changes = useChanges(panel.sessionId);
@@ -94,7 +96,7 @@ export function DiffTab({ panel }: { panel: ToolPanel }) {
     );
   }
   return (
-    <View testID="diff-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
+    <View testID="diff-tab" style={[styles.fill, { backgroundColor: colors.background }, bleed]}>
       <View style={styles.fill}>
         <SkeletonSwap loading={changes.isPending} skeleton={<ChangesSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
       </View>
@@ -140,12 +142,14 @@ function PatchSkeleton({ fill }: { fill?: boolean }) {
 /** An Editor tab showing one file's changes: its patch, read-only. */
 export function DiffEditorTab({ panel }: { panel: ToolPanel }) {
   const { colors } = useTheme();
+  // Its background runs to the screen's edges; what it holds stays clear of them.
+  const bleed = useBleedSides();
   const { profile } = useDaemon();
   const state = panel.state.customState as EditorPanelState;
   const scope: DiffScope = state.diff?.scope ?? BRANCH_SCOPE;
   useFollowChanges(panel.sessionId);
   return (
-    <View testID="diff-editor-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
+    <View testID="diff-editor-tab" style={[styles.fill, { backgroundColor: colors.background }, bleed]}>
       <View style={styles.fill}>
         <FilePatch sessionId={panel.sessionId} scope={scope} file={{ path: state.filePath, previousPath: state.diff?.previousPath }} fill />
       </View>

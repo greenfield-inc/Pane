@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { Alert, BackHandler, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, BackHandler, Keyboard, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaneError } from '@shared/paneError';
@@ -17,7 +17,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { BleedColumn, BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure, useBleedSides } from '@/ui';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -452,6 +452,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             key="left"
             {...columnProps}
             panel={ownBeside}
+            column="left"
             actions={leftActions}
             focused={false}
             // The controller drives the screen's own tab (an approval's card), not the chat beside it.
@@ -463,12 +464,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             key="left"
             {...columnProps}
             panel={panel}
+            column={twoColumns ? 'left' : 'only'}
             actions={leftActions}
             focused={twoColumns && split.focus === 'left'}
             controllerActive={focused && (!twoColumns || split.focus === 'left')}
             onFocus={twoColumns ? () => { if (split.focus !== 'left') navigation.setParams({ focus: 'left' }); } : undefined}
             empty={(
-              <View style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
+              <Bled style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
                 {panelList.isError ? (
                   <ErrorState error={panelList.error} onRetry={() => void panelList.refetch()} />
                 ) : (
@@ -478,7 +480,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
                     message={readOnly ? 'This pane has no terminal or chat tabs open.' : 'This pane has no tabs open. Tap + to start a terminal.'}
                   />
                 )}
-              </View>
+              </Bled>
             )}
           />
         ) : null}
@@ -487,6 +489,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             key="right"
             {...columnProps}
             panel={right}
+            column={twoColumns ? 'right' : 'only'}
             actions={rightActions}
             focused={twoColumns && split.focus === 'right'}
             controllerActive={focused && (!twoColumns || split.focus === 'right')}
@@ -501,9 +504,11 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             testID={ownSplit ? 'split-own-column' : undefined}
             style={leadingTab ? [styles.fill, ownSplit && styles.beside] : styles.hidden}
           >
+            <BleedColumn column={ownSplit ? 'right' : 'only'}>
             <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} />
             {/* In its own column the footer (an approval's pager) stays under the tab, and the chat's box reaches the bottom. */}
             {leadingTab && ownSplit ? footerInColumn : null}
+            </BleedColumn>
           </View>
         ) : null}
       </View>
@@ -555,9 +560,11 @@ export function LeadingBodies({ leading, selectedId }: { leading: LeadingTabs; s
  * One column of a Pane's tabs: the open tab's body, with a terminal's composer box under it.
  * The column owns its box, so each side of a split keeps its own draft and dictation.
  */
-function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, shortcuts, shortcutsLoading, onOpenShortcuts }: {
+function TabColumn({ paneId, panel, column, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, shortcuts, shortcutsLoading, onOpenShortcuts }: {
   paneId: string;
   panel: ToolPanel | null;
+  /** Which of the screen's sides this column touches: a background in it bleeds only that far (`useBleedSides`). */
+  column: 'left' | 'right' | 'only';
   title: string;
   panels: readonly ToolPanel[];
   loading: boolean;
@@ -616,13 +623,14 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
       {/* Dictation's audio, here so a recording survives switching tabs; mounted on first use. */}
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <ColumnActive value={controllerActive}>
+      <BleedColumn column={column}>
       <SkeletonSwap loading={loading && !panel} skeleton={!readOnly ? (
         // Reserve the composer while the Pane loads, so the terminal doesn't jump up when it arrives.
         <View style={styles.fill}>
-          <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" style={styles.fill} />
-          <View style={[styles.inputArea, { height: composerHeight, backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} />
+          <Bled style={styles.fill}><TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" style={styles.fill} /></Bled>
+          <Bled style={[styles.inputArea, { height: composerHeight, backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} />
         </View>
-      ) : <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" />} style={styles.fill}>
+      ) : <Bled style={styles.fill}><TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" /></Bled>} style={styles.fill}>
       {panel && tabView(panel) !== 'terminal' ? (
         <TabBody panel={panel} title={title} panels={panels} />
       ) : panel && paused ? (
@@ -643,9 +651,17 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
         />
       ) : empty}
       </SkeletonSwap>
+      </BleedColumn>
       </ColumnActive>
     </View>
   );
+}
+
+/** A block of a column whose background runs to the screen's edges on the sides its column touches (`BleedColumn`). */
+function Bled({ style, children }: { style: StyleProp<ViewStyle>; children?: ReactNode }) {
+  const { terminal } = useTheme();
+  const bleed = useBleedSides();
+  return <View style={[{ backgroundColor: terminal.background }, style, bleed]}>{children}</View>;
 }
 
 /** A tab that is not a terminal, drawn by its type; its links open in Pane in the tab's Pane. */
@@ -696,6 +712,10 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   onOpenShortcuts: () => void;
 }) {
   const theme = useTheme();
+  // The terminal's block and the composer under it run to the screen's edges; what they hold (the
+  // terminal and everything drawn over it) stays clear of them, in a box of its own.
+  const bleed = useBleedSides();
+  const inputBleed = useBleedSides(styles.inputArea.paddingHorizontal);
   useScreenJourney('terminal', panel.id);
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
@@ -832,8 +852,9 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
 
   return (
     <>
+      <View style={[styles.fill, { backgroundColor: theme.terminal.background }, bleed]}>
       <View
-        style={[styles.fill, { backgroundColor: theme.terminal.background }]}
+        style={styles.fill}
         onLayout={({ nativeEvent: { layout } }) => {
           // A fold or a turn: this layout lands before the page refits, so the cover goes up first.
           if (terminalWidth.current > 0 && layout.width !== terminalWidth.current) terminal.coverRefit();
@@ -892,9 +913,10 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           <RefitVeil active={terminal.refitting} text={terminal.screenText} rows={terminal.rows} height={terminalHeight} />
         ) : null}
       </View>
+      </View>
       {readOnly ? null : <>
       {/* The composer: a platform docked under the terminal. */}
-      <View style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
+      <View style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }, inputBleed]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}

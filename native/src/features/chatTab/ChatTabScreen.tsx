@@ -17,7 +17,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { EmptyState, failureHaptic, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, failureHaptic, LatestButton, SkeletonSwap, Text, useBleedSides } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
@@ -85,6 +85,8 @@ export interface ChatTabScreenProps {
  */
 export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true }: ChatTabScreenProps) {
   const theme = useTheme();
+  // Its background runs to the screen's edges; what it holds stays clear of them.
+  const bleed = useBleedSides();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, whenConnected } = useChatTab(panelId);
   const { live } = useConnectionPresence();
@@ -320,7 +322,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     ? <DockButton testID="chat-newer" title="Newer messages" busy={snapshot.loadingNewer} onPress={() => void viewer.loadNewer()} style={styles.newer} />
     : view?.notice ? <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>{view.notice}</Text> : null;
   return <AssistantRuntimeProvider runtime={runtime}>
-    <ThreadPrimitive.Root testID="chat-tab" style={[styles.fill, { backgroundColor: theme.chat.background }]}>
+    <ThreadPrimitive.Root testID="chat-tab" style={[styles.fill, { backgroundColor: theme.chat.background }, bleed]}>
       {view?.problem && <View style={styles.pad}><ProblemBanner problem={view.problem} agent={agent} busy={busy || !live} readOnly={readOnly}
         onRestart={() => void act(() => chat.restart(panelId))} onSignIn={() => void act(() => chat.signIn(panelId))} /></View>}
       {error && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>

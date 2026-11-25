@@ -6,7 +6,7 @@ import type { ChangedFileSummary } from '@shared/types/gitDiff';
 import type { ToolPanel } from '@shared/types/panels';
 
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, Icon, Skeleton, SkeletonSwap, Text, useBleedSides } from '@/ui';
 
 import { ChangeBadge } from '../diff/DiffTab';
 import { useChanges } from '../diff/useDiff';
@@ -65,6 +65,8 @@ function FolderView({ sessionId, rootName, folder, onOpenFolder, onOpenFile }: {
   onOpenFile: (file: FileEntry) => void;
 }) {
   const theme = useTheme();
+  // Its background runs to the screen's edges; what it holds stays clear of them.
+  const bleed = useBleedSides();
   const { colors } = theme;
   const [query, setQuery] = useState('');
   const [pattern, setPattern] = useState('');
@@ -92,7 +94,7 @@ function FolderView({ sessionId, rootName, folder, onOpenFolder, onOpenFile }: {
   };
 
   return (
-    <View testID="explorer-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
+    <View testID="explorer-tab" style={[styles.fill, { backgroundColor: colors.background }, bleed]}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.crumbBar} contentContainerStyle={styles.crumbs} accessibilityRole="toolbar">
         {crumbs.map((crumb, index) => {
           const last = index === crumbs.length - 1;

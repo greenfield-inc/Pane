@@ -4,13 +4,14 @@ import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/theme';
 
+import { useSidesPadded } from './SafeAreaSides';
 import { pageStyle } from './wash';
 
 export interface ScreenProps {
   children: ReactNode;
   /** Scrollable content that sits under a native (large-title) header. */
   scroll?: boolean;
-  /** Safe-area edges to pad. Screens under a native header need the bottom, and the sides for a phone held sideways. */
+  /** Safe-area edges to pad. Screens under a native header need the bottom. The stack pads the sides (`SafeAreaSides`), so they count only outside it. */
   edges?: Edge[];
   padded?: boolean;
   /** Grouped page (Settings): the page colour behind ListSection cards. */
@@ -27,6 +28,9 @@ export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], 
   const theme = useTheme();
   const padding = padded ? theme.spacing.lg : 0;
   const page = pageStyle(theme.colors, grouped);
+  // Under the stack's `SafeAreaSides` the sides are padded already.
+  const sidesPadded = useSidesPadded();
+  const padEdges = sidesPadded ? edges.filter(edge => edge !== 'left' && edge !== 'right') : edges;
 
   if (scroll) {
     return (
@@ -45,7 +49,7 @@ export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], 
   }
 
   return (
-    <SafeAreaView testID={testID} edges={edges} style={[styles.fill, page]}>
+    <SafeAreaView testID={testID} edges={padEdges} style={[styles.fill, page]}>
       <View style={[styles.fill, { padding }, style]}>{children}</View>
     </SafeAreaView>
   );

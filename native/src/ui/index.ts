@@ -10,6 +10,7 @@ export { BottomGap, KeyboardAvoider, useKeyboardHeight } from './KeyboardAvoider
 export { LatestButton } from './LatestButton';
 export { ListRow } from './ListRow';
 export { ListSection } from './ListSection';
+export { BleedColumn, SafeAreaSides, useBleedSides } from './SafeAreaSides';
 export { Screen } from './Screen';
 export { Sheet } from './Sheet';
 export { GLASS_MOTION, SPRING } from './motion';
