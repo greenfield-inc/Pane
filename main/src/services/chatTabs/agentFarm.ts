@@ -14,6 +14,7 @@ import { retiredProfileFailure } from '../agentFarm/retiredProfiles';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { grantPaneMcp, paneMcpChatServer } from '../paneMcpEndpoint';
 import { PANE_MCP_PLUGIN_DENY_SETTINGS } from '../paneMcpNames';
+import { snapshotRefused } from '../agentFarm/sessionSnapshot';
 
 const execFileAsync = promisify(execFile);
 
@@ -131,7 +132,7 @@ export class AgentFarmProfiles implements ChatProfileResolver {
     // A Session that started through Agent Farm runs as with Profiles on even once it is off (D-510):
     // Pane's own Agent Farm, so Codex finds its conversation in the same private CODEX_HOME.
     const on = this.options.profilesOn() || state.launch.keepsAgentFarm === true;
-    const printed = await this.print(state.launch.profile, state.launch.args ?? {}, state.agent, state.cwd, env, state.launch.parent, on);
+    const printed = await this.print(state.launch.profile, state.launch.args ?? {}, state.agent, state.cwd, env, state.launch.parent, state.launch.snapshot, on);
     if (printed.harness !== state.agent) {
       throw new PaneError('CHAT_PROFILE_AGENT_CHANGED', `The profile ${state.launch.profile} now runs ${printed.harness}, but this tab was started for ${state.agent}.`, 'Open a new chat tab for the profile.');
     }
@@ -171,11 +172,12 @@ export class AgentFarmProfiles implements ChatProfileResolver {
 
   /**
    * Prints a profile's launch. `agent` picks the adapter to pass; the printed harness is the truth.
-   * `parent` (a launch link's parent token) goes to Agent Farm as `--parent` while Profiles is on;
-   * with it off, a linked agent's tab doesn't start without its parent (review F-5).
-   * `bundledOnly` is Profiles on, or a Session that started through Agent Farm (D-510).
+   * `parent` (a launch link's parent token) goes to Agent Farm as `--parent`, and `snapshot` (the
+   * snapshot folder it resolves from, T-110) as `--snapshot`, while Profiles is on; with it off, a
+   * linked agent's tab doesn't start without its parent (review F-5). `bundledOnly` is Profiles on,
+   * or a Session that started through Agent Farm (D-510).
    */
-  async print(profile: string, args: Record<string, string>, agent: ChatAgent, cwd: string, env: ChatAgentEnv, parent?: string, bundledOnly = this.options.profilesOn()): Promise<PrintedAcpLaunch> {
+  async print(profile: string, args: Record<string, string>, agent: ChatAgent, cwd: string, env: ChatAgentEnv, parent?: string, snapshot?: string, bundledOnly = this.options.profilesOn()): Promise<PrintedAcpLaunch> {
     const adapter = await this.options.adapter(agent);
     // Profiles on (or a Session that started through Agent Farm): Pane's bundled copy only. Off: the
     // person's own agent-farm when one is on PATH, otherwise the bundled copy, as before T-63.
@@ -183,7 +185,7 @@ export class AgentFarmProfiles implements ChatProfileResolver {
     if (parent && !profilesOn) {
       throw new PaneError('CHAT_PROFILE_PARENT_OFF', `Profiles is off on this computer, so Pane can't start ${profile} as a linked agent of ${parent}. Nothing was run.`, 'Turn on Profiles in Settings > Advanced > Experimental, then press Retry.');
     }
-    const argv = ['run', profile, '--print-acp', '--acp-adapter', adapter, ...Object.entries(args).flatMap(([key, value]) => ['--arg', `${key}=${value}`]), ...(parent ? ['--parent', parent] : [])];
+    const argv = ['run', profile, '--print-acp', '--acp-adapter', adapter, ...Object.entries(args).flatMap(([key, value]) => ['--arg', `${key}=${value}`]), ...(parent ? ['--parent', parent] : []), ...(profilesOn && snapshot ? ['--snapshot', snapshot] : [])];
     const cli = profilesOn ? undefined : this.options.executable();
     const bundled = cli ? undefined : await this.options.bundled(argv, cwd, env);
     if (!cli && !bundled) {
@@ -197,7 +199,10 @@ export class AgentFarmProfiles implements ChatProfileResolver {
       ({ stdout } = await execFileAsync(command.executable, command.args, { cwd, env: cli ? { ...env, ...windowsLookupGuardEnv(cli, cwd) } : bundled?.env ?? env, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, windowsVerbatimArguments: command.windowsVerbatimArguments }));
     } catch (error) {
       if (error instanceof PaneError) throw error;
-      const stderr = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim().split('\n').at(-1);
+      const output = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim();
+      const stderr = output?.split('\n').at(-1);
+      // T-110 (D-3): Agent Farm never falls back to the installed plugins for a snapshot it can't read.
+      if (snapshotRefused(output)) throw new PaneError('CHAT_PROFILE_SNAPSHOT_UNREADABLE', `Agent Farm can't start ${profile} from its snapshot: ${(stderr ?? '').replace(/^Error:\s*/, '').replace(/\s*Agent Farm will not fall back[\s\S]*$/, '')}`, 'Reload the Session\'s profile to take a new snapshot of the plugins installed now.');
       // Agent Farm before package 2 has no --print-acp.
       const outdated = !!stderr && /unknown option.*--print-acp/i.test(stderr);
       // A name Agent Farm 0.3.0 retired says so, and which profiles replace it (D-510).
