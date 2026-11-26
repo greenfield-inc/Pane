@@ -69,8 +69,8 @@ test('Create New by keyboard: To filters profiles by title or ref, Return picks 
   await expect(dialog(page)).not.toContainText('↵');
   await page.keyboard.type('green');
   const options = toList(page).getByRole('option');
-  // "green" matches the refs; each shows its Agent Farm title, with the ref beside it.
-  await expect(options).toHaveText([/Orchestrator\s*greenfield\/orchestrator/, /Business\s*greenfield\/business/, /SEO\s*greenfield\/seo/]);
+  // "green" matches the refs; each shows its Agent Farm title, with its description (or its ref) beside it.
+  await expect(options).toHaveText([/Orchestrator\s*Run one workstream/, /Business\s*greenfield\/business/, /SEO\s*greenfield\/seo/]);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
@@ -591,6 +591,18 @@ for (const scheme of ['light', 'dark'] as const) test(`To keeps Claude and Codex
   await expectAgentsFirstAndInView(page);
   // One heading per group.
   await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
+
+// PANE_PROFILES_SHOTS=<dir> saves To's profile list, light and dark, for review (T-83 P2).
+test('To lists profiles by title and description, light and dark', async ({ page }) => {
+  const folder = process.env.PANE_PROFILES_SHOTS;
+  test.skip(!folder, 'Set PANE_PROFILES_SHOTS to save the screenshots.');
+  for (const theme of ['light', 'dark']) {
+    await openApp(page, { initialConfig: { theme } });
+    await page.getByTestId('new-orchestration-session').click();
+    await page.keyboard.type('green');
+    await expect(toList(page).getByRole('option')).toHaveCount(3);
+    await page.screenshot({ path: `${folder}/create-new-to-${theme}.png` });
+  }
 });
 
 test('a pinned profile leads the profiles, after Claude and Codex, under one Profiles heading (round 6)', async ({ page }) => {
