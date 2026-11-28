@@ -23,6 +23,7 @@ test('losing the remote host after sleep does not raise the crash dialog', async
   expect(dialogs).toEqual([]);
 
   await rejectUnhandled(page, 'Something else broke');
-  expect(dialogs).toHaveLength(1);
-  expect(dialogs[0]).toContain('Something else broke');
+  // A native dialog brings a hidden or background Pane window over other apps; the error shows inside Pane.
+  expect(dialogs).toEqual([]);
+  await expect(page.getByText('Something else broke')).toBeVisible();
 });
