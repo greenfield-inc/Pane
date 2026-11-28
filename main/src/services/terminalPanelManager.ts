@@ -74,6 +74,10 @@ const OUTPUT_BATCH_INTERVAL_HIDDEN = 250; // ms — background / hidden cadence 
 const OUTPUT_BATCH_SIZE = 131072; // 128KB — timer-based flush preferred; size trigger is safety net
 const OUTPUT_BATCH_SIZE_HIDDEN = 80_000; // 80KB — cap hidden flush size to avoid foreground backpressure churn
 const MAX_CONCURRENT_SPAWNS = 3;
+/** How often a running agent's own log is read for its conversation id until one is found (`session.idLog`). */
+const LOGGED_SESSION_ID_POLL_MS = 5000;
+/** How long a save waits for that log's last word before saving what it has. */
+const FINAL_LOGGED_SESSION_ID_READ_MS = 1000;
 const AGENT_STATUS_POLL_MS = 500; // cadence for re-deriving blocked/working/done from the live screen
 /** After a script run by Pane's own shell program is seen holding the foreground, check again this often. */
 const PROGRAM_EXIT_RECHECK_MS = 5_000;
@@ -140,7 +144,7 @@ import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
-import { resolveChosenSessionLaunch } from './agents/chosenSessionLaunch';
+import { extractExitSessionId, readLoggedSessionId, resolveSessionFlagLaunch } from './agents/chosenSessionLaunch';
 import { agentConfig, agentLabel } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
@@ -397,6 +401,11 @@ interface TerminalProcess {
    *  differ transiently from isAlternateScreen which is chunk-granular). */
   filterInAltScreen: boolean;
   capturedAgentSessionId?: string;
+  /** When the agent's own log was last read for its conversation id, and whether that read is still running. */
+  loggedSessionIdReadAt?: number;
+  loggedSessionIdReadInFlight?: boolean;
+  /** A read asked for while one ran or too soon after the last, run once the wait is over. */
+  loggedSessionIdReadTimer?: ReturnType<typeof setTimeout>;
   /** Fresh per-PTY challenge; only a post-acceptance harness signal can satisfy it. */
   updateResumeNonce?: string;
   updateResumeReadyId?: string;
@@ -658,7 +667,7 @@ export class TerminalPanelManager extends EventEmitter {
           ? this.resolveCursorLaunch(panelId, initialCommand, customState, nextState, shellType)
           : agentType === 'opencode'
             ? this.resolveOpenCodeLaunch(initialCommand, customState, nextState, isWSL ? 'bash' : shellType)
-          : this.resolveChosenSession(agentType, initialCommand, customState, nextState, isWSL);
+          : this.resolveSessionFlag(agentType, initialCommand, customState, nextState, isWSL);
 
     return resolution ?? { commandToRun: initialCommand, customState: nextState, isCliCommand: true };
   }
@@ -695,17 +704,18 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   /**
-   * An agent whose session flag also creates the conversation (`terminal.session.paneChoosesId`)
-   * opens a Pane-chosen id, so the first launch and every restart run the same command.
+   * An agent whose session flag and selectors live in the config (`terminal.session`): a
+   * Pane-chosen id when the flag also creates the conversation (`paneChoosesId`), otherwise the
+   * id captured from an earlier launch.
    */
-  private resolveChosenSession(
+  private resolveSessionFlag(
     agentType: CliAgentType,
     initialCommand: string,
     customState: TerminalPanelState,
     nextState: TerminalPanelState,
     isWSL: boolean,
   ): CliLaunchResolution | undefined {
-    const launch = resolveChosenSessionLaunch({
+    const launch = resolveSessionFlagLaunch({
       agent: agentType,
       baseCommand: initialCommand,
       persistedSessionId: customState.agentSessionId,
@@ -1210,7 +1220,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (agentType === 'codex') return this.extractCodexResumeId(output);
     if (agentType === 'cursor') return extractCursorChatId(output);
     if (agentType === 'opencode') return extractOpenCodeSessionId(this.stripAnsiSequences(output));
-    return undefined;
+    return extractExitSessionId(agentType, this.stripAnsiSequences(output));
   }
 
   private captureAgentSessionId(terminal: TerminalProcess, output: string): void {
@@ -1226,7 +1236,8 @@ export class TerminalPanelManager extends EventEmitter {
     if (!panel) return;
     const customState = terminalCustomState(panel.state);
     const resume = effectiveCustomResume(customState);
-    if (!resume && terminal.agentType !== 'codex' && terminal.agentType !== 'cursor' && terminal.agentType !== 'opencode') return;
+    const capturesExitId = Boolean(terminal.agentType && agentConfig(terminal.agentType)?.terminal.session?.exitIdPattern);
+    if (!resume && terminal.agentType !== 'codex' && terminal.agentType !== 'cursor' && terminal.agentType !== 'opencode' && !capturesExitId) return;
     // Agent Farm prints one ID line before the agent starts; anything later is agent output.
     const firstLineOnly = resume?.source === 'agent-farm';
     if (firstLineOnly && terminal.reportedSessionIdLocked) return;
@@ -1257,9 +1268,51 @@ export class TerminalPanelManager extends EventEmitter {
     const agentSessionId = reported
       ? (firstLineOnly ? reported[0] : reported.at(-1))?.[1]
       : this.extractAgentSessionId(terminal.agentType, terminal.agentSessionScrapeBuffer);
-    if (!agentSessionId) return;
+    if (!agentSessionId) {
+      if (!resume) this.readLoggedSessionIdSoon(terminal);
+      return;
+    }
     if (firstLineOnly) terminal.reportedSessionIdLocked = true;
+    this.recordCapturedSessionId(terminal, panel, agentSessionId, firstLineOnly);
+  }
 
+  /**
+   * An agent that logs its open conversation (`session.idLog`) and has printed no id yet: read
+   * the id from the log of the tab's foreground process, at most every few seconds, so a tab
+   * still in its first conversation reopens it after Pane quits or updates. Output that arrives
+   * while a read is due later still gets one read, so a reply followed by silence is not missed.
+   * POSIX only.
+   */
+  private readLoggedSessionIdSoon(terminal: TerminalProcess): void {
+    const agentType = terminal.agentType;
+    if (!agentType || terminal.capturedAgentSessionId || terminal.loggedSessionIdReadTimer) return;
+    if (!agentConfig(agentType)?.terminal.session?.idLog) return;
+    const now = Date.now();
+    const wait = terminal.loggedSessionIdReadInFlight
+      ? LOGGED_SESSION_ID_POLL_MS
+      : (terminal.loggedSessionIdReadAt ?? -Infinity) + LOGGED_SESSION_ID_POLL_MS - now;
+    if (wait > 0) {
+      terminal.loggedSessionIdReadTimer = setTimeout(() => {
+        terminal.loggedSessionIdReadTimer = undefined;
+        if (this.terminals.get(terminal.panelId) === terminal && !terminal.destroying) this.readLoggedSessionIdSoon(terminal);
+      }, wait);
+      return;
+    }
+    terminal.loggedSessionIdReadAt = now;
+    terminal.loggedSessionIdReadInFlight = true;
+    void this.readForegroundGroup(terminal.pty.pid)
+      .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid)))
+      .then(id => {
+        const panel = panelManager.getPanel(terminal.panelId);
+        if (!id || !panel || this.terminals.get(terminal.panelId) !== terminal || terminal.capturedAgentSessionId) return;
+        this.recordCapturedSessionId(terminal, panel, id, false);
+      })
+      .catch(error => console.warn(`[TerminalPanelManager] Could not read the ${agentType} log for panel ${terminal.panelId}:`, error))
+      .finally(() => { terminal.loggedSessionIdReadInFlight = false; });
+  }
+
+  private recordCapturedSessionId(terminal: TerminalProcess, panel: ToolPanel, agentSessionId: string, firstLineOnly: boolean): void {
+    const customState = terminalCustomState(panel.state);
     // The agent behind Agent Farm may be declared or detected differently from
     // the terminal; its reported ID belongs to the launch either way.
     const agentType = this.resolveTerminalAgentType(customState);
@@ -2665,8 +2718,28 @@ export class TerminalPanelManager extends EventEmitter {
       console.warn(`[TerminalPanelManager] Could not get CWD for terminal ${panelId}:`, error);
     }
     
+    await this.readLoggedSessionIdBeforeSave(terminal, panel);
     if (this.terminals.get(panelId) !== terminal || panelManager.getPanel(panelId) !== panel) return;
     await this.persistTerminalState(terminal, panel, cwd);
+  }
+
+  /**
+   * Before a save (quit, update), read the open conversation from an agent's log (`session.idLog`)
+   * once more: `/resume` in agy can switch it after the first capture. Bounded, so a slow `ps`
+   * never holds up quit; on a miss the save keeps the id it has.
+   */
+  private async readLoggedSessionIdBeforeSave(terminal: TerminalProcess, panel: ToolPanel): Promise<void> {
+    const agentType = terminal.agentType;
+    if (!agentType || !agentConfig(agentType)?.terminal.session?.idLog) return;
+    if (effectiveCustomResume(terminalCustomState(panel.state))) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = this.readForegroundGroup(terminal.pty.pid)
+      .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid)))
+      .catch(() => undefined);
+    const timedOut = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), FINAL_LOGGED_SESSION_ID_READ_MS); });
+    const id = await Promise.race([read, timedOut]).finally(() => clearTimeout(timer));
+    if (!id || id === terminal.capturedAgentSessionId || this.terminals.get(terminal.panelId) !== terminal) return;
+    this.recordCapturedSessionId(terminal, panel, id, false);
   }
 
   private async persistTerminalState(terminal: TerminalProcess, panel: ToolPanel, cwd: string): Promise<void> {
@@ -3929,6 +4002,9 @@ export function relaunchLogDetail(state: Pick<TerminalPanelState, 'agentSessionI
  */
 function reopensConversation(command: string, agentType: CliAgentType | undefined): boolean {
   const session = agentType ? agentConfig(agentType)?.terminal.session : undefined;
-  if (session?.paneChoosesId) return command.split(/\s+/).some(word => word === session.flag || word.startsWith(`${session.flag}=`));
+  if (session) {
+    const flags = [session.flag, ...(session.idFlags ?? [])];
+    return command.split(/\s+/).some(word => flags.some(flag => word === flag || word.startsWith(`${flag}=`)));
+  }
   return /(?:--resume(?:=|\s)|\bresume\s|--session(?:=|\s))/.test(command);
 }

@@ -1,6 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isAgentSessionId } from '../../../../shared/agents';
-import { resolveChosenSessionLaunch, takesChosenSession } from './chosenSessionLaunch';
+import {
+  extractExitSessionId,
+  readLoggedSessionId,
+  resolveChosenSessionLaunch,
+  resolveSessionFlagLaunch,
+  takesSessionFlag,
+} from './chosenSessionLaunch';
 
 const ALLOCATED = '0b6a3f0e-8d1c-4f6e-9a57-3d2c1b0a9f8e';
 const allocate = () => ALLOCATED;
@@ -44,7 +53,7 @@ describe('resolveChosenSessionLaunch for pi', () => {
     'C:\\Users\\me\\AppData\\Roaming\\npm\\pi.cmd',
   ])('adds the id to the direct command %s', (command) => {
     expect(launch(command)?.commandToRun).toBe(`${command} --session-id ${ALLOCATED}`);
-    expect(takesChosenSession(command, 'pi', 'linux')).toBe(true);
+    expect(takesSessionFlag(command, 'pi', 'linux')).toBe(true);
   });
 
   it.each([
@@ -65,7 +74,7 @@ describe('resolveChosenSessionLaunch for pi', () => {
     'pipx run something',
   ])('runs %s unchanged', (command) => {
     expect(launch(command)).toEqual({ commandToRun: command, sessionId: undefined });
-    expect(takesChosenSession(command, 'pi', 'linux')).toBe(false);
+    expect(takesSessionFlag(command, 'pi', 'linux')).toBe(false);
   });
 
   it('records the id a command chooses itself', () => {
@@ -76,5 +85,132 @@ describe('resolveChosenSessionLaunch for pi', () => {
 
   it('leaves agents without a Pane-chosen session to their own launch', () => {
     expect(resolveChosenSessionLaunch({ agent: 'opencode', baseCommand: 'opencode', allocate })).toBeUndefined();
+    expect(resolveChosenSessionLaunch({ agent: 'agy', baseCommand: 'agy --dangerously-skip-permissions', allocate })).toBeUndefined();
+  });
+});
+
+describe('Antigravity session launch and exit capture', () => {
+  const agyLaunch = (baseCommand: string, persistedSessionId?: string) =>
+    resolveSessionFlagLaunch({ agent: 'agy', baseCommand, persistedSessionId, allocate, platform: 'darwin' });
+
+  it.each([
+    ALLOCATED,
+    '9185c7d9-2fb6-4d7c-b961-60653809aee6',
+    'E99FD591-681E-4D96-9191-4B7A786D5E25',
+  ])('accepts conversation UUID %s', (id) => {
+    expect(isAgentSessionId('agy', id)).toBe(true);
+  });
+
+  it.each(['', 'latest', 'interactive', 'ses_123', 'not-a-uuid', '9185c7d9-2fb6-4d7c-b961-60653809aee6;ls'])('rejects %j', (id) => {
+    expect(isAgentSessionId('agy', id)).toBe(false);
+  });
+
+  it('starts a fresh launch bare without allocating a synthetic UUID', () => {
+    expect(agyLaunch('agy --dangerously-skip-permissions')).toEqual({
+      commandToRun: 'agy --dangerously-skip-permissions',
+      sessionId: undefined,
+    });
+    expect(agyLaunch('agy --dangerously-skip-permissions', 'not-a-uuid')).toEqual({
+      commandToRun: 'agy --dangerously-skip-permissions',
+      sessionId: undefined,
+    });
+  });
+
+  it('reopens a captured conversation UUID on relaunch', () => {
+    const saved = '9185c7d9-2fb6-4d7c-b961-60653809aee6';
+    expect(agyLaunch('agy --dangerously-skip-permissions', ` ${saved}\n`)).toEqual({
+      commandToRun: `agy --dangerously-skip-permissions --conversation ${saved}`,
+      sessionId: saved,
+    });
+  });
+
+  it.each([
+    'GEMINI_API_KEY=k agy --dangerously-skip-permissions',
+    '/Users/dev/.local/bin/agy --model gemini-4-neon-high',
+  ])('extends direct command %s once a conversation id is known', (command) => {
+    expect(agyLaunch(command, ALLOCATED)?.commandToRun).toBe(`${command} --conversation ${ALLOCATED}`);
+    expect(takesSessionFlag(command, 'agy', 'darwin')).toBe(true);
+  });
+
+  it.each([
+    'agy --continue',
+    'agy -c',
+    `agy --resume ${ALLOCATED}`,
+    `agy -r ${ALLOCATED}`,
+    `agy --conversation=${ALLOCATED}`,
+    'agy -i "fix build"',
+    'agy --prompt-interactive "fix build"',
+    'agy -p "summarize"',
+    'agy --print "summarize"',
+    'agy --remote-agent',
+    'agy acp',
+    'agy models',
+    'agy -- --continue',
+    'agy # comment',
+    'bash -lc "agy --dangerously-skip-permissions"',
+  ])('runs %s unchanged', (command) => {
+    expect(agyLaunch(command, '9185c7d9-2fb6-4d7c-b961-60653809aee6')?.commandToRun).toBe(command);
+    expect(takesSessionFlag(command, 'agy', 'darwin')).toBe(false);
+  });
+
+  it.each([
+    [`agy --conversation ${ALLOCATED}`, ALLOCATED],
+    [`agy --conversation=${ALLOCATED}`, ALLOCATED],
+    [`agy --resume ${ALLOCATED}`, ALLOCATED],
+    [`agy -r=${ALLOCATED}`, ALLOCATED],
+    ['agy --resume not-a-uuid', undefined],
+  ] as const)('extracts explicit command conversation id from %s', (command, expected) => {
+    expect(agyLaunch(command)?.sessionId).toBe(expected);
+  });
+
+  it('extracts the latest exit resume block at column 0 and ignores indented TUI text', () => {
+    const first = '11111111-1111-4111-8111-111111111111';
+    const second = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    const spoofed = '22222222-2222-4222-8222-222222222222';
+    const transcript = [
+      `Resume with -c (or command below):\r\nagy --conversation=${first}\r\n`,
+      `Resume with -c (or command below):\r\nagy --conversation=${second}\r\n`,
+      `  Resume with -c (or command below):\r\n  agy --conversation=${spoofed}\r\n`,
+    ].join('\n');
+    expect(extractExitSessionId('agy', transcript)).toBe(second);
+    expect(extractExitSessionId('agy', `  Resume with -c (or command below):\n  agy --conversation=${spoofed}\n`)).toBeUndefined();
+    expect(extractExitSessionId('claude', transcript)).toBeUndefined();
+  });
+});
+
+describe('readLoggedSessionId', () => {
+  // Lines as agy 1.5.13 writes them to ~/.gemini/antigravity-cli/log/cli-<time>.log.
+  const logFor = (pid: number, ...conversationLines: string[]) => [
+    `I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid ${pid}`,
+    'I1122 15:24:10.206799      82 server.go:2709] Language server version: 1.5.13',
+    ...conversationLines,
+  ].join('\n');
+  const created = (id: string) => `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${id} (backend=BACKEND_TYPE_UNSPECIFIED)`;
+  const streamed = (id: string) => `I1122 15:31:02.101233     979 server.go:1283] Starting conversation update stream for ${id}`;
+  const first = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+  const second = 'b99b1be7-0c4e-4d1a-9f3e-2a6c8d7e5f10';
+
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(os.tmpdir(), 'agy-log-'));
+    const dir = path.join(home, '.gemini/antigravity-cli/log');
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'cli-20261122_152410.log'), logFor(92970, created(first)));
+    await writeFile(path.join(dir, 'cli-20261122_153000.log'), logFor(93001, created(first), streamed(second)));
+    await writeFile(path.join(dir, 'cli-20261122_153100.log'), logFor(93002));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('reads the conversation the process with that pid has open, the last one when it switched', async () => {
+    await expect(readLoggedSessionId('agy', 92970, { home })).resolves.toBe(first);
+    await expect(readLoggedSessionId('agy', 93001, { home })).resolves.toBe(second);
+  });
+
+  it('finds nothing before the first message, for an unknown pid, or for an agent without a log', async () => {
+    await expect(readLoggedSessionId('agy', 93002, { home })).resolves.toBeUndefined();
+    await expect(readLoggedSessionId('agy', 1234, { home })).resolves.toBeUndefined();
+    await expect(readLoggedSessionId('claude', 92970, { home })).resolves.toBeUndefined();
   });
 });

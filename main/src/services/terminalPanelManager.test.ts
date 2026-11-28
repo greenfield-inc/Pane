@@ -1,6 +1,9 @@
 import * as claudeTranscripts from './claudeSessionTranscript';
 import * as pty from '@lydell/node-pty';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from './configManager';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHostRuntime } from '../core/runtime';
@@ -1323,6 +1326,47 @@ describe('TerminalPanelManager hidden output delivery', () => {
     expect(result.customState).toMatchObject({ agentSessionId: sessionId, initialInput: undefined, updateResumeId: undefined });
   });
 
+  it('starts a fresh Antigravity launch bare, then reopens the captured conversation on restart and update recovery', () => {
+    const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+    const fresh = manager.resolveCliLaunchCommand('panel-agy', 'agy --dangerously-skip-permissions', {});
+    expect(fresh.commandToRun).toBe('agy --dangerously-skip-permissions');
+    expect(fresh.isCliCommand).toBe(true);
+    expect(fresh.customState).toMatchObject({
+      agentType: 'agy',
+      agentDetection: 'command',
+      isCliPanel: true,
+      launchCommand: 'agy --dangerously-skip-permissions',
+    });
+    expect(fresh.customState.agentSessionId).toBeUndefined();
+
+    const conversationId = '9185c7d9-2fb6-4d7c-b961-60653809aee6';
+    const resumed = manager.resolveCliLaunchCommand('panel-agy', 'agy --dangerously-skip-permissions', {
+      agentSessionId: conversationId,
+      wasInterrupted: true,
+    });
+    expect(resumed.commandToRun).toBe(`agy --dangerously-skip-permissions --conversation ${conversationId}`);
+    expect(resumed.customState).toMatchObject({
+      agentType: 'agy',
+      agentSessionId: conversationId,
+      wasInterrupted: undefined,
+    });
+
+    const updated = manager.resolveCliLaunchCommand('panel-agy', 'agy --dangerously-skip-permissions', {
+      agentType: 'agy',
+      agentSessionId: conversationId,
+      updateResumeId: conversationId,
+      wasInterrupted: true,
+      initialInput: 'Do not replay this prompt',
+      initialInputMode: 'stdin',
+    });
+    expect(updated.commandToRun).toBe(`agy --dangerously-skip-permissions --conversation ${conversationId}`);
+    expect(updated.customState).toMatchObject({
+      agentSessionId: conversationId,
+      initialInput: undefined,
+      updateResumeId: undefined,
+    });
+  });
+
   it('starts a fresh native OpenCode launch without a session selector', () => {
     const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
 
@@ -2226,6 +2270,112 @@ describe('TerminalPanelManager agent session capture', () => {
       }),
     });
     disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('saves the conversation an Antigravity tab switched to with /resume after its first capture', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'agy-home-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const first = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+    const switched = 'b99b1be7-0c4e-4d1a-9f3e-2a6c8d7e5f10';
+    const logFile = path.join(home, '.gemini/antigravity-cli/log/cli-20261122_152410.log');
+    await mkdir(path.dirname(logFile), { recursive: true });
+    await writeFile(logFile, [
+      'I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid 4242',
+      `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${first} (backend=BACKEND_TYPE_UNSPECIFIED)`,
+      `I1122 15:31:02.101233     979 server.go:1283] Starting conversation update stream for ${switched}`,
+    ].join('\n'));
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => 4242));
+    const terminal = createTerminal({ agentType: 'agy', capturedAgentSessionId: first });
+    manager.terminals.set(terminal.panelId, terminal);
+    mockPanel('agy', 'agy');
+
+    await manager.saveTerminalState(terminal.panelId);
+
+    expect(terminal.capturedAgentSessionId).toBe(switched);
+    expect(panelManager.updatePanel).toHaveBeenLastCalledWith(terminal.panelId, {
+      state: expect.objectContaining({
+        customState: expect.objectContaining({ agentType: 'agy', agentSessionId: switched }),
+      }),
+    });
+    manager.terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('captures the Antigravity conversation id from its exit resume block and ignores indented TUI output', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
+    const terminal = createTerminal({ agentType: 'agy' });
+    const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    const quotedId = '11111111-2222-3333-4444-555555555555';
+    mockPanel('agy', 'agy --dangerously-skip-permissions');
+
+    manager.captureAgentSessionId(
+      terminal,
+      `  Resume with -c (or command below):\r\n  agy --conversation=${quotedId}\r\n`,
+    );
+    expect(terminal.capturedAgentSessionId).toBeUndefined();
+    expect(panelManager.updatePanel).not.toHaveBeenCalled();
+
+    manager.captureAgentSessionId(
+      terminal,
+      `\x1b[J\x1b[?2004l\x1b[0 q\x1b]7501;state=idle:app=antigravity\x07\r\nResume with -c (or command below):\r\nagy --conversation=${conversationId}\r\n`,
+    );
+
+    expect(terminal.capturedAgentSessionId).toBe(conversationId);
+    expect(panelManager.updatePanel).toHaveBeenCalledWith(
+      'panel-1',
+      expect.objectContaining({
+        state: expect.objectContaining({
+          customState: expect.objectContaining({
+            agentType: 'agy',
+            agentSessionId: conversationId,
+          }),
+        }),
+      }),
+    );
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('reads a running Antigravity tab\'s conversation id from its log, even when agy goes quiet right after replying', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'agy-home-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const conversationId = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+    const logFile = path.join(home, '.gemini/antigravity-cli/log/cli-20261122_152410.log');
+    await mkdir(path.dirname(logFile), { recursive: true });
+    await writeFile(logFile, 'I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid 4242\n');
+    const readForegroundGroup = vi.fn(async () => 4242);
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, readForegroundGroup));
+    const terminal = createTerminal({ agentType: 'agy' });
+    manager.terminals.set('panel-1', terminal);
+    mockPanel('agy', 'agy');
+
+    // agy draws its prompt: no conversation yet.
+    manager.captureAgentSessionId(terminal, '> ');
+    await vi.waitFor(() => expect(readForegroundGroup).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(terminal.loggedSessionIdReadInFlight).toBe(false));
+    expect(terminal.capturedAgentSessionId).toBeUndefined();
+
+    // The first message creates the conversation; agy replies at once, then prints nothing more.
+    await writeFile(logFile, `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${conversationId} (backend=BACKEND_TYPE_UNSPECIFIED)\n`, { flag: 'a' });
+    manager.captureAgentSessionId(terminal, 'Done.');
+    expect(readForegroundGroup).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    await vi.waitFor(() => expect(terminal.capturedAgentSessionId).toBe(conversationId));
+    expect(panelManager.updatePanel).toHaveBeenCalledWith('panel-1', {
+      state: expect.objectContaining({
+        customState: expect.objectContaining({ agentType: 'agy', agentSessionId: conversationId }),
+      }),
+    });
+    manager.terminals.delete('panel-1');
+    disposeFlowControlRecord(terminal.flowControl);
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
   });
 });
 

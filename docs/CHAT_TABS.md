@@ -4,7 +4,7 @@ A chat tab runs a coding agent as a conversation, with no terminal. Pane is an
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP) client. Any
 agent in the agents config with a `chat` section can run in a chat tab
 ([Agents](#agents)): Claude and Codex through Pane's bundled ACP adapters,
-Cursor and OpenCode as their own CLI in ACP mode. A chat tab stays a chat:
+Cursor, OpenCode and Antigravity as their own CLI in ACP mode. A chat tab stays a chat:
 there is no move back into a terminal. A terminal agent tab can move the other
 way with **Switch to chat** (below). The *In a terminal* entries of the + menu
 open terminal agent tabs, as before.
@@ -34,7 +34,7 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   With `--chat`, `--agent` takes any agent id; the host refuses one it cannot
   run. `--initial-input` is the first prompt, sent once.
 - **Sessions**: with chat tabs on, a new Session runs its orchestrator in a
-  chat tab for any chat agent, Cursor and OpenCode included (see
+  chat tab for any chat agent, Cursor, OpenCode and Antigravity included (see
   [SESSIONS.md](SESSIONS.md)).
 
 ## Agents
@@ -49,6 +49,7 @@ Its `chat` section says how its chat starts:
 | Codex | bundled `codex-acp` running `codex` | session mode `agent-full-access` | yes, most recent conversation |
 | Cursor | `cursor-agent acp` | launch flag `--force` | no |
 | OpenCode | `opencode acp` | Pane answers each approval | yes, most recent conversation |
+| Antigravity | `agy acp` | launch flag `--dangerously-skip-permissions` | yes, most recent conversation |
 
 The host's agent catalog (`chat-tab:agents`,
 `main/src/services/chatTabs/agentCatalog.ts`) lists the agents this machine can
@@ -101,7 +102,7 @@ With no copy and no connection, installed agents still show, with Remove.
 **Switch to chat** (right-click a terminal agent tab, or the command palette)
 continues the terminal's conversation in a chat tab (D-129, D-184, D-229,
 D-282). It works for agents whose config sets `chat.terminalConversationsLoad`
-(Claude, Codex and OpenCode). It asks with one plain confirmation and never
+(Claude, Codex, OpenCode and Antigravity). It asks with one plain confirmation and never
 sends anything to your agent. The menu of a tab running any agent in the
 catalog always shows it (D-337): with chat tabs off it is greyed out with
 **Turn on chat tabs** below it; for an agent whose chat can't load its
@@ -147,7 +148,7 @@ Pane never asks the running Claude.
   conversation" note instead.
 - **Not sure**: no report from this launch (a terminal started before the update
   or by an older Agent Farm, WSL and SSH tabs) and every terminal of another
-  agent (Codex, OpenCode). The chat
+  agent (Codex, OpenCode, Antigravity). The chat
   lists the folder's conversations (ACP `session/list`), leaves out any open in
   another Pane tab on this machine, and opens the newest, with the banner
   "Opened the most recent conversation here" and **Pick another**. The terminal
@@ -300,7 +301,8 @@ how each agent gets it:
 - **A session mode** (`chat.fullAccess.mode`: Claude `bypassPermissions`,
   Codex `agent-full-access`): the agent's own permission mode chip sets it.
 - **A launch flag** (`chat.fullAccess.args`: Cursor, whose terminal
-  `fullAccessArgs` are `--force`): Pane adds a **Full access** On/Off setting
+  `fullAccessArgs` are `--force`, and Antigravity, whose are
+  `--dangerously-skip-permissions`): Pane adds a **Full access** On/Off setting
   to the composer's settings menu. Switching it restarts the agent with or
   without the flag, on the same conversation.
 - **Neither** (OpenCode): the same **Full access** setting. While it is on,
