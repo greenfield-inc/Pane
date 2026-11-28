@@ -76,6 +76,8 @@ const OUTPUT_BATCH_SIZE_HIDDEN = 80_000; // 80KB — cap hidden flush size to av
 const MAX_CONCURRENT_SPAWNS = 3;
 /** How often a running agent's own log is read for its conversation id until one is found (`session.idLog`). */
 const LOGGED_SESSION_ID_POLL_MS = 5000;
+/** How long a save waits for that log's last word before saving what it has. */
+const FINAL_LOGGED_SESSION_ID_READ_MS = 1000;
 const AGENT_STATUS_POLL_MS = 500; // cadence for re-deriving blocked/working/done from the live screen
 /** After a script run by Pane's own shell program is seen holding the foreground, check again this often. */
 const PROGRAM_EXIT_RECHECK_MS = 5_000;
@@ -2716,8 +2718,28 @@ export class TerminalPanelManager extends EventEmitter {
       console.warn(`[TerminalPanelManager] Could not get CWD for terminal ${panelId}:`, error);
     }
     
+    await this.readLoggedSessionIdBeforeSave(terminal, panel);
     if (this.terminals.get(panelId) !== terminal || panelManager.getPanel(panelId) !== panel) return;
     await this.persistTerminalState(terminal, panel, cwd);
+  }
+
+  /**
+   * Before a save (quit, update), read the open conversation from an agent's log (`session.idLog`)
+   * once more: `/resume` in agy can switch it after the first capture. Bounded, so a slow `ps`
+   * never holds up quit; on a miss the save keeps the id it has.
+   */
+  private async readLoggedSessionIdBeforeSave(terminal: TerminalProcess, panel: ToolPanel): Promise<void> {
+    const agentType = terminal.agentType;
+    if (!agentType || !agentConfig(agentType)?.terminal.session?.idLog) return;
+    if (effectiveCustomResume(terminalCustomState(panel.state))) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = this.readForegroundGroup(terminal.pty.pid)
+      .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid)))
+      .catch(() => undefined);
+    const timedOut = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), FINAL_LOGGED_SESSION_ID_READ_MS); });
+    const id = await Promise.race([read, timedOut]).finally(() => clearTimeout(timer));
+    if (!id || id === terminal.capturedAgentSessionId || this.terminals.get(terminal.panelId) !== terminal) return;
+    this.recordCapturedSessionId(terminal, panel, id, false);
   }
 
   private async persistTerminalState(terminal: TerminalProcess, panel: ToolPanel, cwd: string): Promise<void> {

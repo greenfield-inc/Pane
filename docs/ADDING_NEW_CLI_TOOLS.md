@@ -148,7 +148,8 @@ launch runs bare (`agy --dangerously-skip-permissions`) and a restart or update
 recovery reopens the captured UUID with `--conversation <id>`. Pane captures the
 UUID two ways. While agy runs, it reads the log that agy process writes
 (`~/.gemini/antigravity-cli/log/cli-<time>.log`, matched to the tab by the
-foreground process id), every 5 seconds until it finds one. When agy leaves its
+foreground process id), every 5 seconds until it finds one, and once more when a quit or update saves
+the tab, so a conversation opened with `/resume` is the one that reopens. When agy leaves its
 TUI, it reads the two-line resume block agy prints at column 0
 (`Resume with -c (or command below):` followed by `agy --conversation=<uuid>`).
 On Windows only the exit block counts, so an agy conversation still open when
