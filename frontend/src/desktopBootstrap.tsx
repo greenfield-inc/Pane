@@ -5,7 +5,7 @@ import App from './App';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrowserFallback } from './components/BrowserFallback';
-import { ipcErrorCode } from './utils/ipcErrorMessage';
+import { ipcErrorCode, stripIpcWrapper } from './utils/ipcErrorMessage';
 import { READ_ONLY_ACCESS_CODE } from '../../shared/types/accessLevel';
 import { showActionError } from './stores/errorStore';
 import { startCaretRest } from './services/caretRest';
@@ -83,8 +83,7 @@ export function mountDesktopRenderer(): void {
       url: window.location.href,
     });
     event.preventDefault();
-    // Inside Pane: a native alert() brings a hidden or background window over the person's other apps.
-    showActionError('Something went wrong', getErrorMessage(event.reason));
+    alert(`Something went wrong: ${stripIpcWrapper(getErrorMessage(event.reason))}\n\nPane is still running. If something looks wrong, restart Pane.`);
   });
 
   window.addEventListener('error', (event) => {
