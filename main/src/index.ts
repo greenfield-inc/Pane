@@ -1,5 +1,7 @@
 // Answer --version before any import below logs or touches the database.
 import './versionQuery';
+// Run a script given as the first argument as Node, before the app can open a window.
+import './scriptLaunch';
 // Load ReadableStream polyfill before any other imports
 import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
@@ -1457,8 +1459,11 @@ if (launchRemoteSetup) {
   });
   pendingPaneLink = findPaneLinkArg(process.argv);
   app.on('second-instance', (_event, argv) => {
-    showMainWindow();
     const link = findPaneLinkArg(argv);
+    // On macOS the Dock, Finder and Spotlight reopen a running Pane through 'activate'; only a
+    // process that ran the binary directly lands here, so without a link it doesn't raise the window.
+    // Windows and Linux start a second process when the person opens Pane again.
+    if (link || process.platform !== 'darwin') showMainWindow();
     if (link) openPaneLink(link);
   });
   if (process.platform === 'darwin') {

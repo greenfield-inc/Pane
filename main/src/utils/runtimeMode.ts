@@ -19,3 +19,11 @@ export function hasRemoteSetupLaunchArg(args = process.argv): boolean {
 export function hasVersionQueryArg(args = process.argv): boolean {
   return args.includes('--version');
 }
+
+/**
+ * `Pane <script.js> …`: Pane's MCP registration (or the runpane shim) started without
+ * ELECTRON_RUN_AS_NODE=1, which some clients drop. Returns the script and its arguments.
+ */
+export function scriptLaunchArgs(args = process.argv): string[] | null {
+  return /\.[cm]?js$/i.test(args[1] ?? '') ? args.slice(1) : null;
+}
