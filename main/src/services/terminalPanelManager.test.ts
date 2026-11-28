@@ -2309,6 +2309,7 @@ describe('TerminalPanelManager agent session capture', () => {
   it('reads a running Antigravity tab\'s conversation id from the log its process writes', async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), 'agy-home-'));
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     const conversationId = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
     const logDir = path.join(home, '.gemini/antigravity-cli/log');
     await mkdir(logDir, { recursive: true });
