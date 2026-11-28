@@ -1127,7 +1127,8 @@ test('a Pane opened from a Session names it in the title bar as a way back, and 
 
   await page.getByRole('button', { name: 'Expand Checkout launch Panes' }).click();
   const paneRow = page.getByRole('button', { name: 'checkout-redesign', exact: true });
-  await expect(paneRow).toContainText('Pane fixtures');
+  // The row's button is an empty overlay; its name and project render beside it.
+  await expect(page.locator('[data-pane-part="sidebar-pane"]').filter({ has: paneRow })).toContainText('Pane fixtures');
   await paneRow.click();
   const label = page.getByTestId('window-title-bar-label');
   await expect(label).toHaveText('Checkout launch›checkout-redesignPane fixtures');
