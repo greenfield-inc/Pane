@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hasHeadlessDaemonLaunchArg, hasRemoteSetupLaunchArg, hasVersionQueryArg, scriptLaunchArgs } from './runtimeMode';
 
 describe('hasHeadlessDaemonLaunchArg', () => {
@@ -46,25 +49,37 @@ describe('hasVersionQueryArg', () => {
 });
 
 describe('scriptLaunchArgs', () => {
+  let dir: string;
+  const script = (name: string) => { const file = join(dir, name); writeFileSync(file, ''); return file; };
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'pane-script-launch-')); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
   it("returns the script and its arguments for Pane's MCP command started without ELECTRON_RUN_AS_NODE", () => {
-    expect(scriptLaunchArgs([
-      '/Applications/Pane.app/Contents/MacOS/Pane',
-      '/Users/me/.pane/mcp/runpane/dist/cli.js',
-      'mcp',
-      '--toolsets',
-      'core,browser',
-    ])).toEqual(['/Users/me/.pane/mcp/runpane/dist/cli.js', 'mcp', '--toolsets', 'core,browser']);
+    const cli = script('cli.js');
+    expect(scriptLaunchArgs(['/Applications/Pane.app/Contents/MacOS/Pane', cli, 'mcp', '--toolsets', 'core,browser']))
+      .toEqual([cli, 'mcp', '--toolsets', 'core,browser']);
   });
 
   it('accepts the .cjs and .mjs scripts Pane ships on Windows and Linux', () => {
-    expect(scriptLaunchArgs(['C:\\Pane\\Pane.exe', 'C:\\Users\\me\\.pane\\bin\\runpane.cjs', 'doctor'])).toEqual(['C:\\Users\\me\\.pane\\bin\\runpane.cjs', 'doctor']);
-    expect(scriptLaunchArgs(['/opt/Pane/pane', '/home/me/tool.mjs'])).toEqual(['/home/me/tool.mjs']);
+    const cjs = script('runpane.cjs');
+    const mjs = script('tool.mjs');
+    expect(scriptLaunchArgs(['Pane.exe', cjs, 'doctor'])).toEqual([cjs, 'doctor']);
+    expect(scriptLaunchArgs(['/opt/Pane/pane', mjs])).toEqual([mjs]);
   });
 
   it('leaves app launches alone: none, a pane:// link, switches, or a script named later', () => {
     expect(scriptLaunchArgs(['/Applications/Pane.app/Contents/MacOS/Pane'])).toBeNull();
     expect(scriptLaunchArgs(['Pane.exe', 'pane://open?pane=abc'])).toBeNull();
     expect(scriptLaunchArgs(['pane', '--user-data-dir=/tmp/ud'])).toBeNull();
-    expect(scriptLaunchArgs(['pane', '--pane-dir', '/tmp/x.js'])).toBeNull();
+    expect(scriptLaunchArgs(['pane', '--pane-dir', script('x.js')])).toBeNull();
+  });
+
+  it('opens a pane://new link whose prompt ends in a script name, as Windows and Linux pass it in argv', () => {
+    expect(scriptLaunchArgs(['Pane.exe', 'pane://new?repo=app&prompt=fix%20index.js'])).toBeNull();
+    expect(scriptLaunchArgs(['/opt/Pane/pane', 'pane://new?repo=app&prompt=update build.mjs'])).toBeNull();
+  });
+
+  it('leaves a .js path that is not an existing file to the app', () => {
+    expect(scriptLaunchArgs(['pane', join(dir, 'missing.js')])).toBeNull();
   });
 });
