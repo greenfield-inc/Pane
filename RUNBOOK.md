@@ -234,8 +234,8 @@ the APK with the upload key and uploads `pane-android.apk` and its SHA-256 to
 the `android-latest` pre-release, replacing the files there. The tag stays on
 the commit of the first publish; the release notes name the commit of the files.
 
-Once, before the first publish, a maintainer on the Mac that holds the upload
-key does the following.
+Once, a maintainer on the Mac that holds the upload key does steps 1 and 2
+before the first publish, and step 3 before or after it.
 
 1. Create the `android-release` environment, limit it to `main`, and add
    required reviewers.
@@ -248,11 +248,11 @@ key does the following.
    value straight into GitHub without printing it:
 
    ```bash
-   env=(--env android-release -R greenfield-inc/Pane)
-   base64 -i ~/.config/pane-android/pane-upload.jks | gh secret set PANE_ANDROID_KEYSTORE_BASE64 "${env[@]}"
-   gh secret set PANE_ANDROID_KEY_ALIAS "${env[@]}" --body pane-upload
-   security find-generic-password -s pane-android-upload -w | gh secret set PANE_ANDROID_KEYSTORE_PASSWORD "${env[@]}"
-   security find-generic-password -s pane-android-upload -w | gh secret set PANE_ANDROID_KEY_PASSWORD "${env[@]}"
+   ghenv=(--env android-release -R greenfield-inc/Pane)
+   base64 -i ~/.config/pane-android/pane-upload.jks | gh secret set PANE_ANDROID_KEYSTORE_BASE64 "${ghenv[@]}"
+   gh secret set PANE_ANDROID_KEY_ALIAS "${ghenv[@]}" --body pane-upload
+   security find-generic-password -s pane-android-upload -w | gh secret set PANE_ANDROID_KEYSTORE_PASSWORD "${ghenv[@]}"
+   security find-generic-password -s pane-android-upload -w | gh secret set PANE_ANDROID_KEY_PASSWORD "${ghenv[@]}"
    ```
 
    A PKCS12 keystore has one password for the store and the key, so both
