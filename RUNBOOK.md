@@ -261,10 +261,11 @@ before the first publish, and step 3 before or after it.
    Check the result with `gh secret list --env android-release -R greenfield-inc/Pane`.
 3. So that pairing links open the app, add the key's SHA-256 to the relay
    variable `PANE_RELAY_ANDROID_CERT_SHA256`. It is a comma-separated list, so
-   append the key and keep any Play signing certificate. The first publish's
-   release notes print the digest (`Signer #1 certificate SHA-256 digest`),
-   or run `keytool -list -v -keystore ~/.config/pane-android/pane-upload.jks`
-   (needs a JDK). The relays read it only on a `relay-deploy.yml` run, which
+   append the key and keep any Play signing certificate. Use the Digital Asset
+   Links form: uppercase hex pairs joined by colons (`AB:CD:…`). The first
+   publish's release notes print it as `App links fingerprint`, and
+   `keytool -list -v -keystore ~/.config/pane-android/pane-upload.jks` (needs a
+   JDK) prints it as `SHA256:`. The relays read it only on a `relay-deploy.yml` run, which
    only `parsakhaz` can start
    ([relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md)).
 

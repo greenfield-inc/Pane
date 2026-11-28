@@ -4,7 +4,7 @@ name: Native Android APK
 # JavaScript inside, unlike the dev client in native-android.yml. Every run
 # uploads the APK as an artifact, signed with the debug key from the Expo
 # template. A run with `publish` re-signs it with the upload key and uploads it
-# to the rolling `android-latest` pre-release. See native/README.md.
+# to the rolling `android-latest` pre-release. See docs/ANDROID_APK.md.
 on:
   workflow_dispatch:
     inputs:
@@ -166,6 +166,12 @@ jobs:
           --v4-signing-enabled false --out pane-android.apk app-release.apk
         "$apksigner" verify --print-certs pane-android.apk | tee certificates.txt
         sha256sum pane-android.apk > pane-android.apk.sha256
+        # Digital Asset Links (assetlinks.json) wants the certificate digest as
+        # uppercase hex pairs joined by colons, as keytool prints it.
+        sed -n 's/^Signer #1 certificate SHA-256 digest: //p' certificates.txt \
+          | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//' > app-links-fingerprint.txt
+        grep -Eq '^([0-9A-F]{2}:){31}[0-9A-F]{2}$' app-links-fingerprint.txt \
+          || { echo "::error::Could not read the signing certificate's SHA-256 from apksigner."; exit 1; }
 
     - name: Publish to the android-latest pre-release
       env:
@@ -182,6 +188,8 @@ jobs:
           echo "3. In Pane on your computer, choose **Pair a device**, then scan the code from inside the phone app."
           echo
           echo "SHA-256: \`$(cut -d ' ' -f 1 pane-android.apk.sha256)\`"
+          echo
+          echo "App links fingerprint (for \`PANE_RELAY_ANDROID_CERT_SHA256\`): \`$(cat app-links-fingerprint.txt)\`"
           echo
           echo '```'
           cat certificates.txt
