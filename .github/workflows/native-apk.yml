@@ -3,13 +3,13 @@ name: Native Android APK
 # Builds an installable release APK of the Expo app (arm64-v8a), with its
 # JavaScript inside, unlike the dev client in native-android.yml. Every run
 # uploads the APK as an artifact, signed with the debug key from the Expo
-# template. A run with `publish` re-signs it with the release key and uploads it
+# template. A run with `publish` re-signs it with the upload key and uploads it
 # to the rolling `android-latest` pre-release. See native/README.md.
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Sign with the release key and publish to the android-latest pre-release (main only)'
+        description: 'Sign with the upload key and publish to the android-latest pre-release (main only)'
         type: boolean
         default: false
 
@@ -43,6 +43,17 @@ jobs:
       with:
         distribution: temurin
         java-version: '17'
+
+    # Reuses the Gradle cache that native-android.yml saves on main. This
+    # workflow only restores it.
+    - name: Restore the Gradle cache
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'native/package.json', 'native/app.json', 'native/app.config.js') }}
+        restore-keys: gradle-${{ runner.os }}-
 
     - name: Install dependencies
       run: pnpm install --frozen-lockfile --ignore-scripts
@@ -82,7 +93,7 @@ jobs:
       env:
         NODE_ENV: production
       run: >-
-        ./gradlew assembleRelease --no-daemon
+        ./gradlew assembleRelease --no-daemon --build-cache
         -PreactNativeArchitectures=arm64-v8a
         "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g"
 
@@ -111,7 +122,7 @@ jobs:
           echo 'or copy the APK to the phone and open it. Then scan the code that **Pair a device** shows on your computer from inside the app.'
         } >> "$GITHUB_STEP_SUMMARY"
 
-  # Holds the release key, so it checks nothing out and runs no dependency code.
+  # Holds the upload key, so it checks nothing out and runs no dependency code.
   publish:
     name: Sign and publish
     needs: build
@@ -131,7 +142,7 @@ jobs:
       with:
         name: pane-android-apk
 
-    - name: Sign with the release key
+    - name: Sign with the upload key
       env:
         ANDROID_KEYSTORE_BASE64: ${{ secrets.PANE_ANDROID_KEYSTORE_BASE64 }}
         ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PANE_ANDROID_KEYSTORE_PASSWORD }}

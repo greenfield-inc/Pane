@@ -23,6 +23,7 @@ which opens on the **Phone** tab. It has four tabs:
 
 Get the iPhone app on the App Store: [Pane - Remote Coding Agents](https://apps.apple.com/app/id6808839038).
 In the EU? [Get it on TestFlight](https://testflight.apple.com/join/eKJmnzXF) for now.
+On Android, [install the APK](../native/README.md#install-on-an-android-phone).
 
 After installing it, go back to the pairing page and tap **Open in Pane app**,
 or scan the code again. If the code expired, scan the new one in the dialog.

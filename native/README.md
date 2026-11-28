@@ -10,7 +10,7 @@ The app talks to a Pane host (daemon) over its HTTP API: `POST /invoke`, the `GE
 
 The `Native Android APK` workflow (`.github/workflows/native-apk.yml`) builds a release APK for 64-bit Arm (`arm64-v8a`) phones. It runs only when started by hand.
 
-**Published build.** After a maintainer runs the workflow with **publish** checked, download `https://github.com/greenfield-inc/Pane/releases/download/android-latest/pane-android.apk` on the phone, open it, and allow your browser to install apps when Android asks. Publishing needs a release key ([RUNBOOK](../RUNBOOK.md#android-apk)); until the first publish that address answers 404.
+**Published build.** After a maintainer runs the workflow with **publish** checked, download `https://github.com/greenfield-inc/Pane/releases/download/android-latest/pane-android.apk` on the phone, open it, and allow your browser to install apps when Android asks. It is signed with the same upload key as the APKs maintainers sideloaded, so it installs over them ([RUNBOOK](../RUNBOOK.md#android-apk)). Until the first publish that address answers 404.
 
 **Test build.** Run the workflow with **publish** unchecked, on any branch (`gh workflow run native-apk.yml --ref <branch>`; a fork can run it too, once the workflow is on its default branch). Download the artifact and install it over USB, with USB debugging on:
 

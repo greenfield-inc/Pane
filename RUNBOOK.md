@@ -18,6 +18,7 @@ each computer its `runpane.net` address for QR pairing.
 | Phone app updates | `Native OTA Updates` (`native-updates.yml`) | push to `main` touching `native/`, `shared/`, `pnpm-lock.yaml` or `deploy/native-updates/`; manual on `main` | Exports the phone app's JavaScript, writes one update manifest per platform, and deploys it to the Cloud Run service `pane-native-updates`. On pull requests it builds and smoke-tests the image without deploying |
 | Native runtime check | `Native Runtime` (`native-runtime.yml`) | pull requests that touch `native/` or `pnpm-lock.yaml` | Fails when the phone app's native code changed without a `runtimeVersion` bump, and labels bumped PRs `native-change` |
 | Android build check | `Native Android Build` (`native-android.yml`) | pull requests and pushes to `main` whose Expo Android fingerprint changed, or that change the workflow; weekly; manual | Builds the Android dev client APK with the Firebase config. Pull requests build `arm64-v8a` only; pushes to `main`, the weekly run and manual runs build all four ABIs, one job per ABI |
+| Android APK | `Native Android APK` (`native-apk.yml`) | manual only, with `publish` | Builds the phone app's release APK as an artifact; with `publish`, on `main`, signs it with the upload key and uploads it to the `android-latest` pre-release. See [Android APK](#android-apk) |
 | Relays | `Deploy Pane relays` (`relay-deploy.yml`) | manual only | Builds `relay/`, pushes the image to Google Artifact Registry, and creates or updates the three relay VMs; see [relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md) |
 | Website notification | `Notify website on release` (`notify-website.yml`) | manual only | Re-sends the release event to the website repo; tag releases already do this from `Build & Release` |
 | PR checks | `Code Quality` (`quality.yml`) | pull requests and pushes to `main` | Typecheck, lint, markdown link check, runpane contract drift check, unit tests on Linux and Windows (plus the native, glasses and mobile apps), the runpane wrapper matrix, the Playwright browser and Electron suites, and a check that every test file runs in one of them |
@@ -229,31 +230,50 @@ namespace. Check the listing with
 `Native Android APK` (`native-apk.yml`) builds the phone app's release APK. It
 is manual and separate from the stable release. With `publish` unchecked it
 uploads a debug-key artifact. With `publish` checked, on `main`, it also signs
-the APK with the release key and uploads `pane-android.apk` and its SHA-256 to
+the APK with the upload key and uploads `pane-android.apk` and its SHA-256 to
 the `android-latest` pre-release, replacing the files there. The tag stays on
 the commit of the first publish; the release notes name the commit of the files.
 
-Once, before the first publish:
+Once, before the first publish, a maintainer on the Mac that holds the upload
+key does the following.
 
-1. Create the release key and keep a copy outside GitHub. Losing it means
-   every user must uninstall to take a later build.
+1. Create the `android-release` environment, limit it to `main`, and add
+   required reviewers.
+2. Save the upload key in it. Publishing signs with the existing upload key
+   (alias `pane-upload`, created 2026-11-25), never a new one: phones that
+   sideloaded an APK signed with it then install the published APK over it.
+   Android refuses an update signed with a different key. The keystore is
+   `~/.config/pane-android/pane-upload.jks`, and its password is in the macOS
+   Keychain under the service `pane-android-upload`. These commands pipe each
+   value straight into GitHub without printing it:
 
    ```bash
-   keytool -genkeypair -keystore pane-release.keystore -alias pane \
-     -keyalg RSA -keysize 4096 -validity 10000
+   env=(--env android-release -R greenfield-inc/Pane)
+   base64 -i ~/.config/pane-android/pane-upload.jks | gh secret set PANE_ANDROID_KEYSTORE_BASE64 "${env[@]}"
+   gh secret set PANE_ANDROID_KEY_ALIAS "${env[@]}" --body pane-upload
+   security find-generic-password -s pane-android-upload -w | gh secret set PANE_ANDROID_KEYSTORE_PASSWORD "${env[@]}"
+   security find-generic-password -s pane-android-upload -w | gh secret set PANE_ANDROID_KEY_PASSWORD "${env[@]}"
    ```
 
-2. Create the `android-release` environment, limit it to `main`, add required
-   reviewers, and save the four `PANE_ANDROID_KEY*` secrets in it
-   ([Secrets and variables](#secrets-and-variables)). Encode the keystore with
-   `base64 -w0 pane-release.keystore`.
-3. Add the key's SHA-256 (`keytool -list -v -keystore pane-release.keystore`)
-   to the relay's `PANE_RELAY_ANDROID_CERT_SHA256`, so pairing links open the
-   app ([relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md)).
+   A PKCS12 keystore has one password for the store and the key, so both
+   password secrets get the same value. If the Keychain holds separate store
+   and key entries for that service, add `-a <account>` to pick each one.
+   Check the result with `gh secret list --env android-release -R greenfield-inc/Pane`.
+3. So that pairing links open the app, add the key's SHA-256 to the relay
+   variable `PANE_RELAY_ANDROID_CERT_SHA256`. It is a comma-separated list, so
+   append the key and keep any Play signing certificate. The first publish's
+   release notes print the digest (`Signer #1 certificate SHA-256 digest`),
+   or run `keytool -list -v -keystore ~/.config/pane-android/pane-upload.jks`
+   (needs a JDK). The relays read it only on a `relay-deploy.yml` run, which
+   only `parsakhaz` can start
+   ([relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md)).
 
-To publish: `gh workflow run native-apk.yml --ref main -f publish=true`. To roll
-back, revert on `main` and publish again; phones that already installed the bad
-APK need the new one installed over it.
+To publish: `gh workflow run native-apk.yml --ref main -f publish=true`.
+
+To roll back a JavaScript change, revert it on `main`: the
+[over-the-air update](native/README.md#over-the-air-updates) reaches installed
+APKs, with no reinstall. Only a native change needs a new APK: fix it on
+`main`, publish again, and install the new APK over the old one.
 
 ## CI
 
