@@ -402,6 +402,8 @@ interface TerminalProcess {
   /** When the agent's own log was last read for its conversation id, and whether that read is still running. */
   loggedSessionIdReadAt?: number;
   loggedSessionIdReadInFlight?: boolean;
+  /** A read asked for while one ran or too soon after the last, run once the wait is over. */
+  loggedSessionIdReadTimer?: ReturnType<typeof setTimeout>;
   /** Fresh per-PTY challenge; only a post-acceptance harness signal can satisfy it. */
   updateResumeNonce?: string;
   updateResumeReadyId?: string;
@@ -1275,14 +1277,25 @@ export class TerminalPanelManager extends EventEmitter {
   /**
    * An agent that logs its open conversation (`session.idLog`) and has printed no id yet: read
    * the id from the log of the tab's foreground process, at most every few seconds, so a tab
-   * still in its first conversation reopens it after Pane quits or updates. POSIX only.
+   * still in its first conversation reopens it after Pane quits or updates. Output that arrives
+   * while a read is due later still gets one read, so a reply followed by silence is not missed.
+   * POSIX only.
    */
   private readLoggedSessionIdSoon(terminal: TerminalProcess): void {
     const agentType = terminal.agentType;
-    if (!agentType || terminal.capturedAgentSessionId || terminal.loggedSessionIdReadInFlight) return;
+    if (!agentType || terminal.capturedAgentSessionId || terminal.loggedSessionIdReadTimer) return;
     if (!agentConfig(agentType)?.terminal.session?.idLog) return;
     const now = Date.now();
-    if (terminal.loggedSessionIdReadAt !== undefined && now - terminal.loggedSessionIdReadAt < LOGGED_SESSION_ID_POLL_MS) return;
+    const wait = terminal.loggedSessionIdReadInFlight
+      ? LOGGED_SESSION_ID_POLL_MS
+      : (terminal.loggedSessionIdReadAt ?? -Infinity) + LOGGED_SESSION_ID_POLL_MS - now;
+    if (wait > 0) {
+      terminal.loggedSessionIdReadTimer = setTimeout(() => {
+        terminal.loggedSessionIdReadTimer = undefined;
+        if (this.terminals.get(terminal.panelId) === terminal && !terminal.destroying) this.readLoggedSessionIdSoon(terminal);
+      }, wait);
+      return;
+    }
     terminal.loggedSessionIdReadAt = now;
     terminal.loggedSessionIdReadInFlight = true;
     void this.readForegroundGroup(terminal.pty.pid)

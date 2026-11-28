@@ -2306,23 +2306,32 @@ describe('TerminalPanelManager agent session capture', () => {
     disposeFlowControlRecord(terminal.flowControl);
   });
 
-  it('reads a running Antigravity tab\'s conversation id from the log its process writes', async () => {
+  it('reads a running Antigravity tab\'s conversation id from its log, even when agy goes quiet right after replying', async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), 'agy-home-'));
     vi.stubEnv('HOME', home);
     vi.stubEnv('USERPROFILE', home);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const conversationId = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
-    const logDir = path.join(home, '.gemini/antigravity-cli/log');
-    await mkdir(logDir, { recursive: true });
-    await writeFile(path.join(logDir, 'cli-20261122_152410.log'), [
-      'I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid 4242',
-      `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${conversationId} (backend=BACKEND_TYPE_UNSPECIFIED)`,
-    ].join('\n'));
-    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => 4242));
+    const logFile = path.join(home, '.gemini/antigravity-cli/log/cli-20261122_152410.log');
+    await mkdir(path.dirname(logFile), { recursive: true });
+    await writeFile(logFile, 'I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid 4242\n');
+    const readForegroundGroup = vi.fn(async () => 4242);
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, readForegroundGroup));
     const terminal = createTerminal({ agentType: 'agy' });
     manager.terminals.set('panel-1', terminal);
     mockPanel('agy', 'agy');
 
-    manager.captureAgentSessionId(terminal, 'Thinking about the plan…');
+    // agy draws its prompt: no conversation yet.
+    manager.captureAgentSessionId(terminal, '> ');
+    await vi.waitFor(() => expect(readForegroundGroup).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(terminal.loggedSessionIdReadInFlight).toBe(false));
+    expect(terminal.capturedAgentSessionId).toBeUndefined();
+
+    // The first message creates the conversation; agy replies at once, then prints nothing more.
+    await writeFile(logFile, `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${conversationId} (backend=BACKEND_TYPE_UNSPECIFIED)\n`, { flag: 'a' });
+    manager.captureAgentSessionId(terminal, 'Done.');
+    expect(readForegroundGroup).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
 
     await vi.waitFor(() => expect(terminal.capturedAgentSessionId).toBe(conversationId));
     expect(panelManager.updatePanel).toHaveBeenCalledWith('panel-1', {
@@ -2332,6 +2341,7 @@ describe('TerminalPanelManager agent session capture', () => {
     });
     manager.terminals.delete('panel-1');
     disposeFlowControlRecord(terminal.flowControl);
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     await rm(home, { recursive: true, force: true });
   });
