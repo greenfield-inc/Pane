@@ -396,6 +396,11 @@ export const AGENTS_CONFIG = {
             "-r"
           ],
           "exitIdPattern": "^Resume with -c \\(or command below\\):\\r?\\nagy --conversation=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})[ \\t]*\\r?$",
+          "idLog": {
+            "dir": ".gemini/antigravity-cli/log",
+            "pidPattern": "^I\\d{4} [\\d:.]+ +\\d+ server\\.go:\\d+\\] Starting language server process with pid (\\d+)$",
+            "idPattern": "^I\\d{4} [\\d:.]+ +\\d+ server\\.go:\\d+\\] (?:Created conversation|Starting conversation update stream for) ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\\b"
+          },
           "selectors": [
             "--continue",
             "-c",
@@ -442,7 +447,14 @@ export const AGENTS_CONFIG = {
       },
       "models": {
         "flag": "--model",
-        "effortFlag": "--effort"
+        "effortFlag": "--effort",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       }
     }
   }

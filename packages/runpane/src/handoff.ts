@@ -107,9 +107,13 @@ export function parseDestination(text: string, machines: readonly TailnetMachine
   const effort = overrides.effort ?? efforts[0];
   if (model !== undefined && !/^[A-Za-z0-9._:/-]+$/.test(model)) throw new Error('Invalid model identifier. Use letters, numbers, dots, underscores, colons, slashes, or hyphens.');
   if (effort !== undefined && !EFFORTS.has(effort)) throw new Error(`Invalid effort. Use ${[...EFFORTS].join(', ')}.`);
-  const agentModels: { flag: string; effortFlag?: string; effortConfig?: string } | undefined = RUNPANE_CONTRACT.agents.entries[agent].models;
+  const agentModels: { flag: string; effortFlag?: string; effortConfig?: string; efforts?: readonly string[] } | undefined = RUNPANE_CONTRACT.agents.entries[agent].models;
+  const label = RUNPANE_CONTRACT.agents.entries[agent].label;
   if (effort !== undefined && !agentModels?.effortFlag && !agentModels?.effortConfig) {
-    throw new Error(`${RUNPANE_CONTRACT.agents.entries[agent].label} effort is not supported. Omit --effort and effort text; nothing was committed or sent.`);
+    throw new Error(`${label} effort is not supported. Omit --effort and effort text; nothing was committed or sent.`);
+  }
+  if (effort !== undefined && agentModels?.efforts && !agentModels.efforts.includes(effort)) {
+    throw new Error(`${label} takes effort ${agentModels.efforts.join(', ')}, not ${effort}. Nothing was committed or sent.`);
   }
   if (model) destination.model = model;
   if (effort) destination.effort = effort;

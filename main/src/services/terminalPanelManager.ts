@@ -74,6 +74,8 @@ const OUTPUT_BATCH_INTERVAL_HIDDEN = 250; // ms — background / hidden cadence 
 const OUTPUT_BATCH_SIZE = 131072; // 128KB — timer-based flush preferred; size trigger is safety net
 const OUTPUT_BATCH_SIZE_HIDDEN = 80_000; // 80KB — cap hidden flush size to avoid foreground backpressure churn
 const MAX_CONCURRENT_SPAWNS = 3;
+/** How often a running agent's own log is read for its conversation id until one is found (`session.idLog`). */
+const LOGGED_SESSION_ID_POLL_MS = 5000;
 const AGENT_STATUS_POLL_MS = 500; // cadence for re-deriving blocked/working/done from the live screen
 /** After a script run by Pane's own shell program is seen holding the foreground, check again this often. */
 const PROGRAM_EXIT_RECHECK_MS = 5_000;
@@ -140,7 +142,7 @@ import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
-import { extractExitSessionId, resolveSessionFlagLaunch } from './agents/chosenSessionLaunch';
+import { extractExitSessionId, readLoggedSessionId, resolveSessionFlagLaunch } from './agents/chosenSessionLaunch';
 import { agentConfig, agentLabel } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
@@ -397,6 +399,9 @@ interface TerminalProcess {
    *  differ transiently from isAlternateScreen which is chunk-granular). */
   filterInAltScreen: boolean;
   capturedAgentSessionId?: string;
+  /** When the agent's own log was last read for its conversation id, and whether that read is still running. */
+  loggedSessionIdReadAt?: number;
+  loggedSessionIdReadInFlight?: boolean;
   /** Fresh per-PTY challenge; only a post-acceptance harness signal can satisfy it. */
   updateResumeNonce?: string;
   updateResumeReadyId?: string;
@@ -658,7 +663,7 @@ export class TerminalPanelManager extends EventEmitter {
           ? this.resolveCursorLaunch(panelId, initialCommand, customState, nextState, shellType)
           : agentType === 'opencode'
             ? this.resolveOpenCodeLaunch(initialCommand, customState, nextState, isWSL ? 'bash' : shellType)
-          : this.resolveChosenSession(agentType, initialCommand, customState, nextState, isWSL);
+          : this.resolveSessionFlag(agentType, initialCommand, customState, nextState, isWSL);
 
     return resolution ?? { commandToRun: initialCommand, customState: nextState, isCliCommand: true };
   }
@@ -695,10 +700,11 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   /**
-   * An agent whose session flag also creates the conversation (`terminal.session.paneChoosesId`)
-   * opens a Pane-chosen id, so the first launch and every restart run the same command.
+   * An agent whose session flag and selectors live in the config (`terminal.session`): a
+   * Pane-chosen id when the flag also creates the conversation (`paneChoosesId`), otherwise the
+   * id captured from an earlier launch.
    */
-  private resolveChosenSession(
+  private resolveSessionFlag(
     agentType: CliAgentType,
     initialCommand: string,
     customState: TerminalPanelState,
@@ -1258,9 +1264,40 @@ export class TerminalPanelManager extends EventEmitter {
     const agentSessionId = reported
       ? (firstLineOnly ? reported[0] : reported.at(-1))?.[1]
       : this.extractAgentSessionId(terminal.agentType, terminal.agentSessionScrapeBuffer);
-    if (!agentSessionId) return;
+    if (!agentSessionId) {
+      if (!resume) this.readLoggedSessionIdSoon(terminal);
+      return;
+    }
     if (firstLineOnly) terminal.reportedSessionIdLocked = true;
+    this.recordCapturedSessionId(terminal, panel, agentSessionId, firstLineOnly);
+  }
 
+  /**
+   * An agent that logs its open conversation (`session.idLog`) and has printed no id yet: read
+   * the id from the log of the tab's foreground process, at most every few seconds, so a tab
+   * still in its first conversation reopens it after Pane quits or updates. POSIX only.
+   */
+  private readLoggedSessionIdSoon(terminal: TerminalProcess): void {
+    const agentType = terminal.agentType;
+    if (!agentType || terminal.capturedAgentSessionId || terminal.loggedSessionIdReadInFlight) return;
+    if (!agentConfig(agentType)?.terminal.session?.idLog) return;
+    const now = Date.now();
+    if (terminal.loggedSessionIdReadAt !== undefined && now - terminal.loggedSessionIdReadAt < LOGGED_SESSION_ID_POLL_MS) return;
+    terminal.loggedSessionIdReadAt = now;
+    terminal.loggedSessionIdReadInFlight = true;
+    void this.readForegroundGroup(terminal.pty.pid)
+      .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid)))
+      .then(id => {
+        const panel = panelManager.getPanel(terminal.panelId);
+        if (!id || !panel || this.terminals.get(terminal.panelId) !== terminal || terminal.capturedAgentSessionId) return;
+        this.recordCapturedSessionId(terminal, panel, id, false);
+      })
+      .catch(error => console.warn(`[TerminalPanelManager] Could not read the ${agentType} log for panel ${terminal.panelId}:`, error))
+      .finally(() => { terminal.loggedSessionIdReadInFlight = false; });
+  }
+
+  private recordCapturedSessionId(terminal: TerminalProcess, panel: ToolPanel, agentSessionId: string, firstLineOnly: boolean): void {
+    const customState = terminalCustomState(panel.state);
     // The agent behind Agent Farm may be declared or detected differently from
     // the terminal; its reported ID belongs to the launch either way.
     const agentType = this.resolveTerminalAgentType(customState);

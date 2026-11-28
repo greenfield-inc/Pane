@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isAgentSessionId } from '../../../../shared/agents';
 import {
   extractExitSessionId,
+  readLoggedSessionId,
   resolveChosenSessionLaunch,
   resolveSessionFlagLaunch,
-  takesChosenSession,
   takesSessionFlag,
 } from './chosenSessionLaunch';
 
@@ -50,7 +53,7 @@ describe('resolveChosenSessionLaunch for pi', () => {
     'C:\\Users\\me\\AppData\\Roaming\\npm\\pi.cmd',
   ])('adds the id to the direct command %s', (command) => {
     expect(launch(command)?.commandToRun).toBe(`${command} --session-id ${ALLOCATED}`);
-    expect(takesChosenSession(command, 'pi', 'linux')).toBe(true);
+    expect(takesSessionFlag(command, 'pi', 'linux')).toBe(true);
   });
 
   it.each([
@@ -71,7 +74,7 @@ describe('resolveChosenSessionLaunch for pi', () => {
     'pipx run something',
   ])('runs %s unchanged', (command) => {
     expect(launch(command)).toEqual({ commandToRun: command, sessionId: undefined });
-    expect(takesChosenSession(command, 'pi', 'linux')).toBe(false);
+    expect(takesSessionFlag(command, 'pi', 'linux')).toBe(false);
   });
 
   it('records the id a command chooses itself', () => {
@@ -172,5 +175,42 @@ describe('Antigravity session launch and exit capture', () => {
     expect(extractExitSessionId('agy', transcript)).toBe(second);
     expect(extractExitSessionId('agy', `  Resume with -c (or command below):\n  agy --conversation=${spoofed}\n`)).toBeUndefined();
     expect(extractExitSessionId('claude', transcript)).toBeUndefined();
+  });
+});
+
+describe('readLoggedSessionId', () => {
+  // Lines as agy 1.5.13 writes them to ~/.gemini/antigravity-cli/log/cli-<time>.log.
+  const logFor = (pid: number, ...conversationLines: string[]) => [
+    `I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid ${pid}`,
+    'I1122 15:24:10.206799      82 server.go:2709] Language server version: 1.5.13',
+    ...conversationLines,
+  ].join('\n');
+  const created = (id: string) => `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${id} (backend=BACKEND_TYPE_UNSPECIFIED)`;
+  const streamed = (id: string) => `I1122 15:31:02.101233     979 server.go:1283] Starting conversation update stream for ${id}`;
+  const first = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+  const second = 'b99b1be7-0c4e-4d1a-9f3e-2a6c8d7e5f10';
+
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(os.tmpdir(), 'agy-log-'));
+    const dir = path.join(home, '.gemini/antigravity-cli/log');
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'cli-20261122_152410.log'), logFor(92970, created(first)));
+    await writeFile(path.join(dir, 'cli-20261122_153000.log'), logFor(93001, created(first), streamed(second)));
+    await writeFile(path.join(dir, 'cli-20261122_153100.log'), logFor(93002));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('reads the conversation the process with that pid has open, the last one when it switched', async () => {
+    await expect(readLoggedSessionId('agy', 92970, { home })).resolves.toBe(first);
+    await expect(readLoggedSessionId('agy', 93001, { home })).resolves.toBe(second);
+  });
+
+  it('finds nothing before the first message, for an unknown pid, or for an agent without a log', async () => {
+    await expect(readLoggedSessionId('agy', 93002, { home })).resolves.toBeUndefined();
+    await expect(readLoggedSessionId('agy', 1234, { home })).resolves.toBeUndefined();
+    await expect(readLoggedSessionId('claude', 92970, { home })).resolves.toBeUndefined();
   });
 });

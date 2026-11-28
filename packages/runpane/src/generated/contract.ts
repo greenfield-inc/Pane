@@ -531,6 +531,11 @@ const CONTRACT_SECTION_9 = {
             "-r"
           ],
           "exitIdPattern": "^Resume with -c \\(or command below\\):\\r?\\nagy --conversation=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})[ \\t]*\\r?$",
+          "idLog": {
+            "dir": ".gemini/antigravity-cli/log",
+            "pidPattern": "^I\\d{4} [\\d:.]+ +\\d+ server\\.go:\\d+\\] Starting language server process with pid (\\d+)$",
+            "idPattern": "^I\\d{4} [\\d:.]+ +\\d+ server\\.go:\\d+\\] (?:Created conversation|Starting conversation update stream for) ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\\b"
+          },
           "selectors": [
             "--continue",
             "-c",
@@ -577,7 +582,14 @@ const CONTRACT_SECTION_9 = {
       },
       "models": {
         "flag": "--model",
-        "effortFlag": "--effort"
+        "effortFlag": "--effort",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       }
     }
   }
@@ -6331,7 +6343,7 @@ const CONTRACT_SECTION_13 = {
       "  --machine <name>                Destination machine (Tailscale name or unique prefix); overrides the text.",
       "  --agent <codex|claude|cursor|opencode|pi|agy>   Receiving agent; overrides the text.",
       "  --model <model>                 Model for the receiving agent; overrides the text.",
-      "  --effort <level>                minimal, low, medium, high, xhigh, or max; supported for Claude and Codex only; overrides the text. Cursor effort is rejected.",
+      "  --effort <level>                minimal, low, medium, high, xhigh, or max; supported for Claude, Codex and Antigravity (which takes low to max); overrides the text. Cursor effort is rejected.",
       "  --repo <selector>               Saved repository on the destination; defaults to the one with the same remote.",
       "  --push                          Commit uncommitted work (not the note) as WIP and push the branch first (never forces).",
       "  --note-only                     Start a fresh agent with the note instead of carrying your own session.",
@@ -28715,7 +28727,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--effort",
           "value": "<level>",
           "required": false,
-          "description": "minimal, low, medium, high, xhigh, or max; supported for Claude and Codex only; overrides the text. Cursor effort is rejected."
+          "description": "minimal, low, medium, high, xhigh, or max; supported for Claude, Codex and Antigravity (which takes low to max); overrides the text. Cursor effort is rejected."
         },
         {
           "name": "--repo",

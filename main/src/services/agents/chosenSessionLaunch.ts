@@ -1,3 +1,6 @@
+import { promises as fs } from 'fs';
+import os from 'os';
+import path from 'path';
 import { PaneError } from '../../../../shared/paneError';
 import { agentConfig, isAgentSessionId, type AgentSessionConfig } from '../../../../shared/agents';
 import { directAgentArguments, type CliAgentType } from './agentIdentity';
@@ -42,12 +45,6 @@ function commandSessionId(command: string, agent: CliAgentType, session: AgentSe
     }
   }
   return undefined;
-}
-
-/** Whether `--resume` can reopen a conversation for this command: Pane will add the session flag to it. */
-export function takesChosenSession(command: string, agent: CliAgentType, platform: NodeJS.Platform = process.platform): boolean {
-  const session = chosenSession(agent);
-  return session !== undefined && extendableArguments(command, agent, session, platform) !== undefined;
 }
 
 /** Whether `--resume` can reopen a conversation for an agent whose session flag and selectors live in the config. */
@@ -122,4 +119,31 @@ export function extractExitSessionId(agent: CliAgentType | undefined, cleanText:
   if (!agent || !session?.exitIdPattern) return undefined;
   const candidate = Array.from(cleanText.matchAll(new RegExp(session.exitIdPattern, 'gmu'))).at(-1)?.[1];
   return isAgentSessionId(agent, candidate) ? candidate : undefined;
+}
+
+/** A log past this size is skipped: the id is found while the log is still short. */
+const MAX_ID_LOG_BYTES = 4 * 1024 * 1024;
+
+/**
+ * The conversation the running CLI process `pid` has open, read from the log it writes
+ * (`session.idLog`): the file whose pid line names `pid`, and its last id line. Undefined
+ * before the first message, and for an agent without such a log.
+ */
+export async function readLoggedSessionId(agent: CliAgentType, pid: number, options: { home?: string } = {}): Promise<string | undefined> {
+  const log = agentConfig(agent)?.terminal.session?.idLog;
+  if (!log) return undefined;
+  const dir = path.join(options.home ?? os.homedir(), log.dir);
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const pidLine = new RegExp(log.pidPattern, 'mu');
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const file = path.join(dir, entry.name);
+    const stat = await fs.stat(file).catch(() => undefined);
+    if (!stat || stat.size > MAX_ID_LOG_BYTES) continue;
+    const text = await fs.readFile(file, 'utf8').catch(() => '');
+    if (Number(pidLine.exec(text)?.[1]) !== pid) continue;
+    const id = Array.from(text.matchAll(new RegExp(log.idPattern, 'gmu'))).at(-1)?.[1];
+    return isAgentSessionId(agent, id) ? id : undefined;
+  }
+  return undefined;
 }

@@ -78,22 +78,13 @@ export function assessComposerEvidence(args: {
     return before === after ? 'staged' : 'unknown';
   }
 
-  if (args.agentType === 'pi') {
-    const before = piComposer(args.beforeText);
-    const after = piComposer(args.afterText);
+  const reader = args.agentType ? FIXED_COMPOSER_READERS.get(args.agentType) : undefined;
+  if (reader) {
+    const before = reader.composer(args.beforeText);
+    const after = reader.composer(args.afterText);
     if (before === undefined || after === undefined) return 'unknown';
-    // A paste over 10 lines or 1000 characters shows as `[paste #1 +12 lines]`.
-    const content = (PI_PASTE_MARKER.exec(before)?.[0] ?? marker).replace(/\s/gu, '');
-    if (!before.replace(/\s/gu, '').includes(content)) return 'unknown';
-    if (!after.replace(/\s/gu, '').includes(content)) return 'cleared';
-    return before === after ? 'staged' : 'unknown';
-  }
-
-  if (args.agentType === 'agy') {
-    const before = agyComposer(args.beforeText);
-    const after = agyComposer(args.afterText);
-    if (before === undefined || after === undefined) return 'unknown';
-    const content = (AGY_PASTE_MARKER.exec(before)?.[0] ?? marker).replace(/\s/gu, '');
+    // A long paste shows as a marker (`[paste #1 +12 lines]` in Pi) instead of the text.
+    const content = (reader.pasteMarker.exec(before)?.[0] ?? marker).replace(/\s/gu, '');
     if (!before.replace(/\s/gu, '').includes(content)) return 'unknown';
     if (!after.replace(/\s/gu, '').includes(content)) return 'cleared';
     return before === after ? 'staged' : 'unknown';
@@ -181,6 +172,16 @@ function piComposer(text: string): string | undefined {
   if (top < 0) return undefined;
   return lines.slice(top + 1, bottom).map(line => line.trim()).filter(Boolean).join('\n');
 }
+
+/** Agents whose composer a reader finds on screen, and the marker a long paste shows as. */
+interface ComposerReader {
+  composer: (text: string) => string | undefined;
+  pasteMarker: RegExp;
+}
+const FIXED_COMPOSER_READERS = new Map<string, ComposerReader>([
+  ['pi', { composer: piComposer, pasteMarker: PI_PASTE_MARKER }],
+  ['agy', { composer: agyComposer, pasteMarker: AGY_PASTE_MARKER }],
+]);
 
 function firstNonEmptyLine(text: string): string | undefined {
   return text

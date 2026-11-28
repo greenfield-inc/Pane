@@ -1,6 +1,9 @@
 import * as claudeTranscripts from './claudeSessionTranscript';
 import * as pty from '@lydell/node-pty';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from './configManager';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHostRuntime } from '../core/runtime';
@@ -2301,6 +2304,35 @@ describe('TerminalPanelManager agent session capture', () => {
       }),
     );
     disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('reads a running Antigravity tab\'s conversation id from the log its process writes', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'agy-home-'));
+    vi.stubEnv('HOME', home);
+    const conversationId = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+    const logDir = path.join(home, '.gemini/antigravity-cli/log');
+    await mkdir(logDir, { recursive: true });
+    await writeFile(path.join(logDir, 'cli-20261122_152410.log'), [
+      'I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid 4242',
+      `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${conversationId} (backend=BACKEND_TYPE_UNSPECIFIED)`,
+    ].join('\n'));
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => 4242));
+    const terminal = createTerminal({ agentType: 'agy' });
+    manager.terminals.set('panel-1', terminal);
+    mockPanel('agy', 'agy');
+
+    manager.captureAgentSessionId(terminal, 'Thinking about the plan…');
+
+    await vi.waitFor(() => expect(terminal.capturedAgentSessionId).toBe(conversationId));
+    expect(panelManager.updatePanel).toHaveBeenCalledWith('panel-1', {
+      state: expect.objectContaining({
+        customState: expect.objectContaining({ agentType: 'agy', agentSessionId: conversationId }),
+      }),
+    });
+    manager.terminals.delete('panel-1');
+    disposeFlowControlRecord(terminal.flowControl);
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
   });
 });
 
