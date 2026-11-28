@@ -237,7 +237,7 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
       )}
       {title && !offlineNotice && (
         <div className="relative flex min-w-0 items-center">
-          {/* A trailing project gives way first, then the name; the project or parent Session (up to 16rem) shrinks only once the name can't. */}
+          {/* A trailing project gives way first, then the name (shrink weights scale with width, so the project's must dwarf the name's); the project or parent Session (up to 16rem) shrinks only once the name can't. */}
           <div
             className="flex min-w-0 items-center gap-1.5 text-xs"
             data-testid="window-title-bar-label"
@@ -271,7 +271,7 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
             )}
             {parentSessionProject && (
               <span
-                className="min-w-0 shrink-[99999] truncate text-[11px] text-text-muted"
+                className="min-w-0 shrink-[1000000000] truncate text-[11px] text-text-muted"
                 data-testid="window-title-bar-project"
               >
                 {parentSessionProject}
