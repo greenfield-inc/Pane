@@ -43,7 +43,7 @@ function linkOf(target: string): NotifyLink {
 }
 
 /** The first sentence, without its full stop, and what follows. Undefined when there is only one. */
-function firstSentence(text: string): { head: string; rest: string } | undefined {
+export function firstSentence(text: string): { head: string; rest: string } | undefined {
   // A parenthesis can hold a sentence end ("(…; cover sheet ready.)"): skip ends inside one.
   let depth = 0;
   for (let index = 0; index < text.length; index += 1) {

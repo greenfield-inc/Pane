@@ -116,13 +116,22 @@ can assign a worker.
 ## The requester
 
 A to-do's orchestrator asks its requester first, with
-`runpane todos ask T-n "<question>"`:
+`runpane todos ask T-n "<question>"`, adding the card the person would see
+if it reaches them: `--title`, `--context` and `--choices` (or `--questions`),
+the JSON `runpane notify` takes. Pane checks them as it checks notify's: it
+refuses a title over 160 characters or with a line break and two recommended
+options, and prints the softer misses as warnings on stderr.
 
 - When the requester is an orchestrator, Pane types the question into its tab
   when it is idle. Its answer (`runpane todos comment T-n "<answer>"`) comes
   back to the to-do's orchestrator. If it can't settle the question, it runs
-  `runpane todos comment T-n --escalate "<why>"` and the question comes to
-  you.
+  `runpane todos comment T-n "<why>" --escalate` and the question comes to
+  you. It may give its own `--title`, `--context` and `--choices`; any it
+  leaves out come from the orchestrator's question.
+- Either way the card has a short title, a one- or two-sentence subtitle and
+  the options it was given. When nobody gave a title, Pane writes one from the
+  question's first sentence (never the whole text). The whole question, and
+  the requester's reason when it escalated, are in the card's Summary.
 - When the requester is you, or the requesting Session is gone, the question
   comes to you as an approval linked to the to-do. Your answer, picked or
   typed, is typed into the tab that asked as `[From the person, via To-dos
@@ -692,8 +701,8 @@ runpane todos detach T-n <attachment-id>
 runpane todos show T-n
 runpane todos list [--all] [--status waiting|working|queued|snoozed|idle|done|dropped]
 runpane todos assign T-n [--panel <tab-id>]
-runpane todos ask T-n "<question>"
-runpane todos comment T-n "<text>" [--escalate]
+runpane todos ask T-n "<question>" [--title <text>] [--context <text>] [--choices <json>|--questions <json>]
+runpane todos comment T-n "<text>" [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]]
 runpane todos review T-n [--summary <text>] [--no-attachments "<why>"]
 runpane todos done T-n [--person-said "<their words>"]
 runpane todos drop T-n [--reason <text>]

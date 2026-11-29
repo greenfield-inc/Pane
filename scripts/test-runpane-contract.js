@@ -5563,6 +5563,117 @@ sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": er
   assert.match(stderr[0], /^Warning: the agent started, but T-12 was not assigned to its tab: No to-do T-12\. Assign it with `runpane todos assign T-12 --panel panel-new`\.$/);
 }
 
+/** T-147: todos ask and todos comment --escalate take notify's card flags, checked by notify's parser, in both CLIs alike. */
+async function checkTodoCardFlagsParity() {
+  const { decodeBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const { runTodos } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'todos.js'));
+  const choices = '[{"label":"Accept","detail":"Clear error","recommended":true},{"label":"Bundle both","detail":"Two copies"}]';
+  const questions = '[{"title":"Profiles off","choices":[{"label":"Error","recommended":true},{"label":"Fallback"}]},{"title":"Release notes","choices":[{"label":"Say so"},{"label":"Skip"}]}]';
+  const scripted = [
+    { ok: true, todo: 'T-12', routedTo: 'requester', approvalId: null, warnings: ['No subtitle: add --context with one or two sentences on why it matters.'] },
+    { ok: true, todo: 'T-12', activityId: 9 },
+    { ok: true, todo: 'T-12', routedTo: 'person', approvalId: 'Q-7' },
+  ];
+  const argvs = [
+    ['todos', 'ask', 'T-12', 'Ship 0.3.0 to everyone?', '--title', 'Ship Agent Farm 0.3.0 to everyone?', '--choices', choices, '--json'],
+    ['todos', 'comment', 'T-12', 'It bends D-474.', '--escalate', '--title', 'Retire the old profile names?', '--context', 'Old names fail with Profiles off.', '--questions', questions],
+    ['todos', 'ask', 'T-12', 'Which?'],
+  ];
+  const invalidArgvs = [
+    ['todos', 'ask', 'T-12', 'Which?', '--choices', '{"label":"not an array"}'],
+    ['todos', 'ask', 'T-12', 'Which?', '--choices', choices, '--questions', questions],
+    ['todos', 'comment', 'T-12', 'No.', '--escalate', '--title', '  '],
+    ['todos', 'comment', 'T-12', 'No.', '--escalate', '--questions', '[{"title":"Only one","choices":[{"label":"A"}]}]'],
+  ];
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  const originalStderrWrite = process.stderr.write;
+  const originalPanel = process.env.PANE_PANEL_ID;
+  const calls = [];
+  const codes = [];
+  const errors = [];
+  const lines = [];
+  const stderr = [];
+  process.env.PANE_PANEL_ID = 'panel-caller';
+  daemonClient.invokeDaemon = async (channel, args, schema) => {
+    calls.push({ channel, args });
+    return decodeBoundary(scripted[calls.length - 1], schema);
+  };
+  console.log = (line) => { lines.push(line); };
+  process.stderr.write = (chunk) => { stderr.push(String(chunk)); return true; };
+  try {
+    for (const argv of argvs) codes.push(await runTodos(parseRunpaneArgs(argv)));
+    for (const argv of invalidArgvs) {
+      try {
+        await runTodos(parseRunpaneArgs(argv));
+        errors.push(null);
+      } catch (error) {
+        errors.push(`${error.code}: ${error.message}`);
+      }
+    }
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+    process.stderr.write = originalStderrWrite;
+  }
+
+  assert.deepStrictEqual(codes, [0, 0, 0]);
+  assert.deepStrictEqual(calls, [
+    { channel: 'runpane:todos:ask', args: [{ todo: 'T-12', question: 'Ship 0.3.0 to everyone?', title: 'Ship Agent Farm 0.3.0 to everyone?', choices: JSON.parse(choices), callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:todos:comment', args: [{ todo: 'T-12', body: 'It bends D-474.', title: 'Retire the old profile names?', context: 'Old names fail with Profiles off.', questions: JSON.parse(questions), escalate: true, callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:todos:ask', args: [{ todo: 'T-12', question: 'Which?', callerPanelId: 'panel-caller' }] },
+  ]);
+  // Every bad flag is refused before anything reaches Pane, with notify's own code.
+  assert.ok(errors.every((message) => message?.startsWith('ERR_NOTIFY_INVALID: ')), errors.join('\n'));
+  assert.deepStrictEqual(stderr, ['Warning: No subtitle: add --context with one or two sentences on why it matters.\n']);
+  assert.deepStrictEqual(JSON.parse(lines[0]).warnings, ['No subtitle: add --context with one or two sentences on why it matters.']);
+
+  const python = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import os
+import sys
+import runpane.todos as todos
+from runpane.cli import COMMAND_HANDLERS, parse_args
+
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+os.environ["PANE_PANEL_ID"] = "panel-caller"
+scripted = data["scripted"]
+calls = []
+def fake_invoke(channel, args=None, **kwargs):
+    calls.append({"channel": channel, "args": args or []})
+    return scripted[len(calls) - 1]
+
+todos.invoke_daemon = fake_invoke
+codes = []
+errors = []
+stdout = io.StringIO()
+stderr = io.StringIO()
+with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+    for argv in data["argvs"]:
+        parsed = parse_args(argv)
+        codes.append(COMMAND_HANDLERS[parsed.command](parsed, {}))
+    for argv in data["invalidArgvs"]:
+        try:
+            parsed = parse_args(argv)
+            COMMAND_HANDLERS[parsed.command](parsed, {})
+            errors.append(None)
+        except Exception as error:
+            errors.append(f"{getattr(error, 'code', '')}: {error}")
+sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": errors, "stdout": stdout.getvalue(), "stderr": stderr.getvalue()}).encode("utf-8"))
+`, JSON.stringify({ scripted, argvs, invalidArgvs })));
+  if (originalPanel === undefined) delete process.env.PANE_PANEL_ID;
+  else process.env.PANE_PANEL_ID = originalPanel;
+  assert.deepStrictEqual(python.calls, calls);
+  assert.deepStrictEqual(python.codes, codes);
+  assert.deepStrictEqual(python.errors, errors);
+  assert.strictEqual(python.stderr, stderr.join(''));
+  assert.strictEqual(python.stdout, `${lines.join('\n')}\n`);
+}
+
 /** `sessions overview` carries both a Pane's worker report (#839) and the Session's named locks (#834). */
 async function checkOverviewReportsAndLocks() {
   const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
@@ -7706,6 +7817,7 @@ const checks = [
   checkMachineParity,
   checkLoopsParity,
   checkTodosParity,
+  checkTodoCardFlagsParity,
   function checkTodoSnoozeTimes() { require('./test-runpane-todo-times.js').checkTodoSnoozeTimes(); },
   checkInstallerFailures,
   compareArtifactSelectionParity,

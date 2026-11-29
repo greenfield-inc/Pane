@@ -239,6 +239,16 @@ test('todos tools need no yes, take the to-do and text as inputs, and pass lists
   const parsed = parseRunpaneArgs(argv);
   assert.deepEqual([parsed.todoArgs, parsed.doneWhen, parsed.noStart], [['- Fix the sheet'], ['Opens with ?', 'Approvals work'], true]);
   assert.deepEqual(buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: '- done', escalate: true }), ['todos', 'comment', 'T-12', '- done', '--escalate', '--json']);
+  // T-147: the card fields go as notify's JSON flags.
+  const cardChoices = [{ label: 'Accept', detail: 'Clear error', recommended: true }, { label: 'Wait' }];
+  assert.deepEqual(
+    buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: 'Not mine to say.', escalate: true, title: 'Retire old names?', context: 'It bends D-474.', choices: cardChoices }),
+    ['todos', 'comment', 'T-12', 'Not mine to say.', '--escalate', '--title=Retire old names?', '--context=It bends D-474.', `--choices=${JSON.stringify(cardChoices)}`, '--json'],
+  );
+  assert.deepEqual(
+    buildToolArgv(byName('todos_ask'), { todo: 'T-12', question: 'Which?', title: 'Which currency?', questions: [{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }] }),
+    ['todos', 'ask', 'T-12', 'Which?', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json'],
+  );
   // todos_snooze takes the same --until text as the CLI, which reads it in its own zone (round 9, T-17).
   assert.deepEqual(byName('todos_snooze').inputSchema.required.sort(), ['todo', 'until']);
   assert.equal(byName('todos_snooze').annotations.destructiveHint, true);

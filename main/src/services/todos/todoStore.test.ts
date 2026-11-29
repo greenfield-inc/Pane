@@ -122,6 +122,20 @@ describe('to-dos migration', () => {
     db.close();
   });
 
+  it('adds todo_activity.card to an earlier database and keeps a question card with its row (T-147)', () => {
+    const db = new Database(':memory:');
+    db.prepare(`CREATE TABLE todo_activity (id INTEGER PRIMARY KEY AUTOINCREMENT, todo_id INTEGER NOT NULL, kind TEXT NOT NULL, author_kind TEXT NOT NULL,
+      author TEXT NOT NULL, author_tab TEXT, body TEXT NOT NULL, chat_ref TEXT, to_tab TEXT, to_name TEXT, delivered_at INTEGER, reply_to INTEGER, created_at INTEGER NOT NULL)`).run();
+    db.prepare("INSERT INTO todo_activity (todo_id, kind, author_kind, author, body, created_at) VALUES (1, 'event', 'agent', 'o', 'Asked the requester: old', 1)").run();
+    for (let run = 0; run < 2; run += 1) ensureTodosSchema(db);
+    const store = new TodoStore(db);
+    const card = { title: 'Which currency?', choices: [{ label: 'EUR', detail: 'Local', recommended: true }, { label: 'USD' }] };
+    store.addActivity({ todoNumber: 1, kind: 'event', authorKind: 'agent', authorName: 'o', body: 'Asked the requester: new', card, now: 2 });
+    db.prepare("UPDATE todo_activity SET card = '{not json' WHERE id = 1").run();
+    expect(store.activity(1).map(row => row.card)).toEqual([undefined, card]);
+    db.close();
+  });
+
   it('adds the seven snooze columns and their index to a database from an earlier build, keeping its rows (S14)', () => {
     const db = new Database(':memory:');
     ensureTodosSchema(db);

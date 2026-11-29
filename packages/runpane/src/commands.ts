@@ -325,7 +325,7 @@ const AUTOPILOT_ITEM_COMMANDS = new Set(['autopilot answer', 'autopilot close', 
 const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--relays', ['notify']],
   ['--about-session', ['notify']],
-  ['--questions', ['notify', 'report']],
+  ['--questions', ['notify', 'report', 'todos ask', 'todos comment']],
   ['--took', ['notify']],
   ['--took-as', ['notify']],
   ['--close', ['notify']],

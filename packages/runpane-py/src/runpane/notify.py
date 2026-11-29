@@ -233,6 +233,33 @@ def parse_report_options(title: str, choices: Optional[str], questions: Optional
     return {"questions": parsed["questions"]} if "questions" in parsed else {"choices": parsed["choices"]}
 
 
+def parse_todo_card_flags(given: Mapping[str, Optional[str]], next: str) -> Dict[str, Any]:
+    """`runpane todos ask` and `todos comment --escalate` (T-147): the card fields notify takes, with notify's own checks.
+
+    Pane checks the card itself (a title over 160 characters or with a line break, two recommended options) as it does notify's.
+    """
+    card: Dict[str, Any] = {}
+    try:
+        title = given.get("title")
+        if title is not None:
+            if not title.strip():
+                raise invalid("title", "title is empty: give one line saying what you need, or leave --title out.")
+            card["title"] = title
+        if given.get("context") is not None:
+            card["context"] = given["context"]
+        choices = given.get("choices")
+        questions = given.get("questions")
+        if choices is not None and questions is not None:
+            raise invalid("questions", "questions asks several questions in place of choices; give choices or questions, not both.")
+        if choices is not None:
+            card["choices"] = parse_choices(parse_json(choices), "choices", "choices", False)
+        if questions is not None:
+            card["questions"] = parse_questions(questions, False)
+    except RunpaneError as error:
+        raise RunpaneError(error.code, str(error), next) from None
+    return card
+
+
 def notify_caller_fields(env: Mapping[str, str], cwd: str) -> Tuple[Dict[str, str], Dict[str, int]]:
     """Who is asking, from the Pane terminal's environment, and how soon to return waiting; shared with `secrets request`."""
     caller = {"cwd": cwd}

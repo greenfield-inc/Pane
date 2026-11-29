@@ -32,7 +32,7 @@ export function orchestratorStartText(todo: TodoRecord, groups: readonly TodoAtt
     doneWhenBlock(todo),
     subTodos.length > 0 ? ['Sub-to-dos:', ...subTodos.map(sub => `- ${sub.ref} ${sub.title}`)].join('\n') : '',
     attachmentsBlock(groups),
-    `Keep an agent working on ${todo.ref} until it is ready for review. Split it into sub-to-dos (runpane todos create --parent ${todo.ref} "…") and assign workers (runpane todos assign <T-n> --panel <tab>). Attach what you make or use (runpane todos attach ${todo.ref} <file|url>). Ask ${todo.requester.kind === 'person' ? 'the person with runpane todos ask' : 'your requester first with runpane todos ask'} ${todo.ref} "…". Post short summaries to the to-do’s chat with runpane todos comment ${todo.ref} "…": the person reads that chat, not this tab. When every done-when check is met, run runpane todos review ${todo.ref}. If an agent start fails with machine_busy, wait: Pane tells you when capacity is back. To check something later (after a deploy, or waiting on a reply), run runpane todos snooze ${todo.ref} --until … --note … instead of waiting in a turn: Pane wakes you then with the note. Full detail: runpane todos show ${todo.ref}.`,
+    `Keep an agent working on ${todo.ref} until it is ready for review. Split it into sub-to-dos (runpane todos create --parent ${todo.ref} "…") and assign workers (runpane todos assign <T-n> --panel <tab>). Attach what you make or use (runpane todos attach ${todo.ref} <file|url>). Ask ${todo.requester.kind === 'person' ? 'the person with runpane todos ask' : 'your requester first with runpane todos ask'} ${todo.ref} "…" --title "…" --context "…" --choices '<json>' (the card fields runpane notify takes). Post short summaries to the to-do’s chat with runpane todos comment ${todo.ref} "…": the person reads that chat, not this tab. When every done-when check is met, run runpane todos review ${todo.ref}. If an agent start fails with machine_busy, wait: Pane tells you when capacity is back. To check something later (after a deploy, or waiting on a reply), run runpane todos snooze ${todo.ref} --until … --note … instead of waiting in a turn: Pane wakes you then with the note. Full detail: runpane todos show ${todo.ref}.`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -57,7 +57,7 @@ export function requesterReplyText(todo: TodoRecord, from: string, body: string)
 }
 
 export function requesterQuestionText(todo: TodoRecord, question: string): string {
-  return `[From To-dos ${todo.ref}, asked by its orchestrator] ${question}\nReply with runpane todos comment ${todo.ref} "…". If you can't settle it, run runpane todos comment ${todo.ref} --escalate "why" and Pane asks the person.`;
+  return `[From To-dos ${todo.ref}, asked by its orchestrator] ${question}\nReply with runpane todos comment ${todo.ref} "…". If you can't settle it, run runpane todos comment ${todo.ref} "why" --escalate and Pane asks the person: add --title, --context and --choices (as runpane notify takes them) so the card is decidable on its own, or Pane uses the orchestrator's.`;
 }
 
 export type RequesterUpdate = 'review' | 'done' | 'dropped' | 'stuck';

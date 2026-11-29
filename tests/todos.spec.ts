@@ -84,6 +84,62 @@ test('an orchestrator creates a to-do: own hidden Session, requester asked first
   }
 });
 
+test('an escalated question is a readable card: short title, subtitle, option buttons, the whole text in the Summary (T-147)', async ({ baseURL }) => {
+  test.setTimeout(240_000);
+  const { pane, page, close } = await setup('pane-todos-escalate', { VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port });
+  try {
+    const sessionA = await createSession(page, 'Pane Development');
+    await json(pane, ['todos', 'create', 'Session profiles', '--summary', 'Pick a profile when creating a Session'], sessionA);
+    await json(pane, ['todos', 'create', 'Release notes', '--summary', 'Write the notes'], sessionA);
+    const t1Ref = await ownCaller(page, 1);
+    const t2Ref = await ownCaller(page, 2);
+    // The T-63 question that made the unreadable card (Nov 29): a long paragraph listing (a)/(b)/(c).
+    const question = "Scope/approach finding from the Codex review of #1740 (T-83 P1, F-2, Must-Fix). P1 bundles Agent Farm 0.3.0 for everyone, which isn't gated by the switch, since it's the package Pane ships. On a Mac with no agent-farm on PATH, main today falls back to Pane's bundled 0.2.34, so an old profile name like greenfield/free-range still works there. On 0.3.0 the old names are gone (T-83 D8: no aliases, no compatibility), so with Profiles OFF that fallback now fails. 'Off = main' (D-474) doesn't hold for that case. Options: (a) RECOMMENDED: accept it as an explicit D-474 exception. (b) Ship both 0.2.34 and 0.3.0. (c) Gate the bump itself behind the switch. Please settle with the person.";
+    const choices = [
+      { label: 'Accept as a D-474 exception', detail: 'A retired name gets a clear error naming the new profiles; the release notes say so.', recommended: true },
+      { label: 'Bundle 0.2.34 and 0.3.0', detail: 'Larger, with two copies to maintain.' },
+      { label: 'Gate the upgrade behind the switch', detail: 'The same cost, plus switching logic.' },
+    ];
+    // Refused as notify refuses it, before anything reaches the requester.
+    expect(await failure(pane, ['todos', 'ask', 'T-1', question, '--title', question], t1Ref)).toContain('past the 160 a card takes');
+    await json(pane, ['todos', 'ask', 'T-1', question, '--title', 'Ship Agent Farm 0.3.0 to everyone, retiring the old profile names?', '--context', "With Profiles off, a Session asking for an old name fails, which bends D-474 ('off = main').", '--choices', JSON.stringify(choices)], t1Ref);
+    await expect.poll(() => transcript(page, sessionA.panelId), { timeout: 30_000 }).toContain('Scope/approach finding from the Codex review');
+    // The requester escalates with words only: the orchestrator's title, subtitle and buttons carry over.
+    await json(pane, ['todos', 'comment', 'T-1', "I can't settle it: it bends D-474, so it is the person's call.", '--escalate'], sessionA);
+    // A bare question, escalated bare: Pane writes a short title and keeps the whole text for the Summary.
+    await json(pane, ['todos', 'ask', 'T-2', question], t2Ref);
+    await json(pane, ['todos', 'comment', 'T-2', "Not mine to say. The release notes depend on the D-474 call, which only the person can make.", '--escalate'], sessionA);
+
+    // oxlint-disable-next-line pane/no-bare-todo-number -- one isolated Pane, so every card here is this machine's.
+    const waiting = async (number: number) => (await approvals(page)).items.find(item => item.todo?.number === number && item.state === 'waiting');
+    await expect.poll(async () => (await waiting(1))?.title, { timeout: 15_000 }).toBe('Ship Agent Farm 0.3.0 to everyone, retiring the old profile names?');
+    expect(await waiting(1)).toMatchObject({ ui: 'options', context: "With Profiles off, a Session asking for an old name fails, which bends D-474 ('off = main').", choices });
+    expect((await waiting(1))?.summarySections?.map(section => section.heading)).toEqual(['The question', "Why Pane Development orchestrator couldn't settle it"]);
+    await expect.poll(async () => (await waiting(2))?.title, { timeout: 15_000 }).toBe('Scope/approach finding from the Codex review of #1740 (T-83 P1, F-2, Must-Fix)');
+    const bare = await waiting(2);
+    expect(bare?.context).toBe("Pane Development orchestrator couldn't settle it: Not mine to say");
+    expect(bare?.summarySections?.[0]).toEqual({ heading: 'The question', text: question });
+
+    // On screen: the short title, the subtitle and one button per option.
+    await page.getByTestId('approvals-nav').click();
+    const card = page.getByText('Ship Agent Farm 0.3.0 to everyone, retiring the old profile names?').first();
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await card.click();
+    for (const choice of choices) await expect(page.getByText(choice.label, { exact: true }).first()).toBeVisible();
+    await shot(page, 't147-escalated-card');
+    await page.getByText('Scope/approach finding from the Codex review of #1740 (T-83 P1, F-2, Must-Fix)').first().click();
+    await shot(page, 't147-escalated-bare-card');
+    // The Summary has the whole question and the requester's reason.
+    await page.getByRole('tab', { name: 'Summary' }).click();
+    const summary = page.frameLocator('iframe').first();
+    await expect(summary.getByText("Why Pane Development orchestrator couldn't settle it")).toBeVisible({ timeout: 15_000 });
+    await expect(summary.getByText('Please settle with the person.', { exact: false })).toBeVisible();
+    await shot(page, 't147-escalated-summary');
+  } finally {
+    await close();
+  }
+});
+
 test('the supervisor reminds, restarts and asks you on a quiet to-do, on a fast clock (J24, J26)', async ({ baseURL }) => {
   test.setTimeout(240_000);
   const { pane, page, close } = await setup('pane-todos-supervisor', { VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port });

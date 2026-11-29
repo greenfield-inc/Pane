@@ -186,7 +186,7 @@ AUTOPILOT_ITEM_COMMANDS = {"autopilot answer", "autopilot close", "autopilot rew
 FLAG_OWNERS = {
     "--relays": ("notify",),
     "--about-session": ("notify",),
-    "--questions": ("notify", "report"),
+    "--questions": ("notify", "report", "todos ask", "todos comment"),
     "--took": ("notify",),
     "--took-as": ("notify",),
     "--close": ("notify",),

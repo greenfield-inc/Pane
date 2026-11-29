@@ -223,9 +223,12 @@ and link questions, reports and agent starts with `--todo T-n`.
 [`pane-orchestration`](../pane-orchestration/SKILL.md#to-dos) holds the rules.
 
 - Attach every plan, mock-up, design, PR, findings file and decision page you produce or rely on, as soon as it exists. Read a to-do's attachments before you start on it.
-- Ask the requester first (`runpane todos ask T-n`), then the person with
-  `--todo T-n`; reply in the to-do's chat with short summaries
-  (`runpane todos comment`, at most 2,000 characters).
+- Ask the requester first (`runpane todos ask T-n "<question>" --title … --context … --choices …`,
+  the card fields notify takes), then the person with `--todo T-n`; a requester
+  that can't settle it runs `runpane todos comment T-n "<why>" --escalate`
+  (with its own card fields, or the orchestrator's carry over). Reply in the
+  to-do's chat with short summaries (`runpane todos comment`, at most 2,000
+  characters).
 - Ask for review with `runpane todos review T-n`; mark a top-level to-do done
   only after the person's Accept, or with `--person-said "<their words>"`.
 - `machine_busy` means wait: Pane types "Capacity is back" into your tab.

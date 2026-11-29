@@ -245,6 +245,7 @@ const notifyItemSchema = boundary.object({
   summaryPage: boundary.optional(boundary.string),
   machineHealth: machineHealthField,
   statusFile: boundary.optional(boundary.string),
+  summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
   optionsOnly: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
@@ -1112,6 +1113,22 @@ function checkQuestions(questions: NonNullable<NotifyRequest['questions']>): voi
     if (question.title.length > MAX_TEXT) throw invalid(`questions[${index}].title takes up to ${MAX_TEXT} characters.`);
     checkChoices(question.choices, `questions[${index}].choices`);
   });
+}
+
+/** The card fields another command takes exactly as notify does (T-147: `todos ask`, `todos comment --escalate`). */
+export const askedCardFields = {
+  title: boundary.optional(boundary.string),
+  context: boundary.optional(boundary.string),
+  choices: boundary.optional(boundary.array(choiceSchema)),
+  questions: boundary.optional(boundary.array(subQuestionSchema)),
+};
+
+/** Notify's own checks on those fields; card rules (title length, one recommended) are admitCard's. */
+export function checkCardFields(fields: { title?: string; context?: string; choices?: NotifyRequest['choices']; questions?: NotifyRequest['questions'] }): void {
+  if ((fields.title?.length ?? 0) > MAX_TEXT || (fields.context?.length ?? 0) > MAX_TEXT) throw invalid(`title and context take up to ${MAX_TEXT} characters.`);
+  if (fields.choices && fields.questions) throw invalid('pass choices or questions, not both.');
+  if (fields.choices) checkChoices(fields.choices, 'choices');
+  if (fields.questions) checkQuestions(fields.questions);
 }
 
 /** Autopilot's rewrite takes the same checks as any notify call. */
