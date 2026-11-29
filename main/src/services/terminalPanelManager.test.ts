@@ -2278,12 +2278,14 @@ describe('TerminalPanelManager agent session capture', () => {
     vi.stubEnv('USERPROFILE', home);
     const first = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
     const switched = 'b99b1be7-0c4e-4d1a-9f3e-2a6c8d7e5f10';
+    const subagent = 'eddf6250-6b1e-4892-86d2-7857dfd9c089';
     const logFile = path.join(home, '.gemini/antigravity-cli/log/cli-20261122_152410.log');
     await mkdir(path.dirname(logFile), { recursive: true });
     await writeFile(logFile, [
       'I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid 4242',
       `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${first} (backend=BACKEND_TYPE_UNSPECIFIED)`,
-      `I1122 15:31:02.101233     979 server.go:1283] Starting conversation update stream for ${switched}`,
+      `I1122 15:31:02.101233     979 conversation_manager.go:210] Streaming conversation ${switched}`,
+      `I1122 15:31:05.440112    1024 server.go:1283] Starting conversation update stream for ${subagent}`,
     ].join('\n'));
     const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => 4242));
     const terminal = createTerminal({ agentType: 'agy', capturedAgentSessionId: first });
