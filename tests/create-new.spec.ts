@@ -655,6 +655,21 @@ test('New opens the New Session page in the main area: the sidebar stays, no dia
   await expect(page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true })).not.toHaveAttribute('aria-current', 'page');
 });
 
+test('a quick second Esc after closing the To list leaves the page (QA #1809, finding 2)', async ({ page }) => {
+  await openApp(page);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await page.getByTestId('new-orchestration-session').click();
+    await expect(to(page)).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(toList(page)).toBeVisible();
+    // Both presses in one call, with no wait between them.
+    await to(page).evaluate(input => {
+      for (let press = 0; press < 2; press += 1) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await expect(dialog(page)).toHaveCount(0);
+  }
+});
+
 test('the New Session page by keyboard alone: To → Session name → message → Run on, and Enter on Run on creates', async ({ page }) => {
   await openApp(page);
   await page.getByTestId('new-orchestration-session').click();
@@ -738,6 +753,11 @@ test('going elsewhere from the sidebar leaves the page, and a recent Session ope
     sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z'),
     sessionFixture('s2', 'Weekend blog post', '', '', '2026-11-29T12:00:00.000Z'),
   ] });
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await page.getByTestId('orchestration-session-s2').click();
+  await expect(dialog(page)).toHaveCount(0);
+  // The row of the Session already shown leaves the page too (QA #1809, finding 1).
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
   await expect(dialog(page)).toBeVisible();
   await page.getByTestId('orchestration-session-s2').click();

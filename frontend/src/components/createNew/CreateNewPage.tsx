@@ -163,6 +163,9 @@ const CREATE_LABELS = { session: 'Create session', pane: 'Create pane' } satisfi
 /** How many recent Sessions the page shows under the composer. */
 const RECENT_SESSIONS = 3;
 
+/** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
+const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|autopilot|loops|approvals|mission-control)$)/;
+
 /**
  * The New Session page (T-63 round 6, behind the Profiles switch): a page in the main area, not a
  * dialog. To → Session name → message → Run on, and Create. Create's menu switches between a
@@ -197,7 +200,6 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
-  const [toListOpen, setToListOpen] = useState(false);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   // Already open, the + beside Sessions switches the page to a Session and keeps the draft.
   useEffect(() => {
@@ -223,6 +225,16 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     const leaveOnMove = () => { if (where() !== opened) closeRef.current(); };
     const unsubscribe = [useNavigationStore.subscribe(leaveOnMove), useSessionStore.subscribe(leaveOnMove), useOrchestrationSessionStore.subscribe(leaveOnMove)];
     return () => unsubscribe.forEach(stop => stop());
+  }, []);
+  // A sidebar row for what's already shown changes nothing above, so its click leaves the page too
+  // (QA #1809: the selected Session's own row). Rows that only expand, and New and Search, don't.
+  useEffect(() => {
+    const leaveOnRow = (event: MouseEvent) => {
+      const row = event.target instanceof Element ? event.target.closest('[data-focus-region="sidebar"] [data-sidebar-key]') : null;
+      if (row && SIDEBAR_DESTINATION.test(row.getAttribute('data-sidebar-key') ?? '')) closeRef.current();
+    };
+    document.addEventListener('click', leaveOnRow);
+    return () => document.removeEventListener('click', leaveOnRow);
   }, []);
 
   // Run on: the machine you created on last, while it can take a create; else this computer.
@@ -583,7 +595,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const sessionMain = (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2" data-testid="create-new-picker-row">
-        <ToField ref={toRef} variant="chip" minListWidth={640} choices={choices} value={to} disabled={busy} profilesStatus={profilesStatus} onOpenChange={setToListOpen}
+        <ToField ref={toRef} variant="chip" minListWidth={640} choices={choices} value={to} disabled={busy} profilesStatus={profilesStatus}
           onPick={pickTo} onPicked={() => nameRef.current?.focus()} />
         {plainChoices.length > 0 && <span className="px-1 text-sm text-text-tertiary">or</span>}
         {plainChoices.map(choice => (
@@ -752,7 +764,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
 
   // Esc leaves the page, unless an open list or menu takes it first, or a create is under way.
   const onPageKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen || toListOpen) return;
+    // To stops the Esc that closes its list, so a quick second Esc reaches here at once.
+    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen) return;
     event.preventDefault();
     onClose();
   };

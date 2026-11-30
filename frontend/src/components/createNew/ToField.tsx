@@ -36,7 +36,10 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
   const inputRef = useRef<HTMLInputElement>(null);
   // SAFETY: the input is always rendered, so the ref is set before a parent reads it after mount.
   useImperativeHandle(ref, () => inputRef.current as HTMLInputElement);
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
+  // Read by the keys: a second Esc in the same tick sees the list already closed (QA #1809).
+  const openRef = useRef(false);
+  const setOpen = (next: boolean) => { openRef.current = next; setOpenState(next); };
   const fieldRef = useRef<HTMLDivElement>(null);
   // Inside a dialog the list floats in its portal layer, so the dialog neither clips it nor scrolls.
   const portal = usePortalContainer();
@@ -102,7 +105,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
       event.preventDefault();
       if (open) pick(active);
       else onPicked();
-    } else if (event.key === 'Escape' && open) {
+    } else if (event.key === 'Escape' && openRef.current) {
       // Esc closes the list first; the dialog closes on the next one.
       event.preventDefault();
       event.stopPropagation();
