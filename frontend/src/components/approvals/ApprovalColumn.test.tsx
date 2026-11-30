@@ -64,6 +64,27 @@ describe('ApprovalColumn', () => {
     expect(text(renderToStaticMarkup(<ApprovalSentBefore item={{ ...sent, state: 'answered' }} left={2} onUndo={() => undefined} />))).toBe('Sent “Ship it” to doozy-overhaul 2 left');
   });
 
+  it('T-154: a review card lists its References and a +N more chip, with only the summary as its subtitle', () => {
+    const review: NotifyItem = {
+      ...q20, id: 'r1', title: 'Review T-116: Plan', context: 'Switching is instant on every machine.', questions: undefined,
+      choices: [{ label: 'Accept', recommended: true }, { label: 'Ask for changes' }],
+      links: [{ label: 'T-116-plan.html', path: '/p/T-116-plan.html' }, { label: 'PR #1781', url: 'https://github.com/x/y/pull/1781' }],
+      todo: { number: 116, title: 'Plan', kind: 'review', moreAttachments: 84 },
+    };
+    const markup = show(review);
+    expect(markup.match(/data-testid="approval-subtitle"[^>]*>([^<]*)</)?.[1]).toBe('Switching is instant on every machine.');
+    expect(text(markup)).toContain('References T-116-plan.html PR #1781 +84 more');
+    expect(markup).toContain('data-testid="approval-references-more"');
+    expect(text(show({ ...review, todo: { number: 116, title: 'Plan', kind: 'review' } }))).not.toContain('more');
+  });
+
+  it('T-152: the reply box is the chat composer, its Send the chat’s round arrow', () => {
+    const markup = show(q20);
+    expect(markup).toContain('data-testid="approval-composer"');
+    expect(markup).toMatch(/<textarea[^>]*class="chat-input"[^>]*data-testid="approval-reply-box"/);
+    expect(markup).toMatch(/<button[^>]*aria-label="Send"[^>]*class="chat-send[^"]*"[^>]*data-testid="approval-send"/);
+  });
+
   it('T-88: each option shows the number key that picks it', () => {
     const markup = show(q20);
     expect(markup).toContain('aria-keyshortcuts="1"');
