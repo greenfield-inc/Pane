@@ -7,7 +7,9 @@ import { NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyLink, type NotifySubQue
  * a consequence and one recommended, and linked references. Pane refuses only the two clear
  * mistakes (a title over 160 characters or with a line break, and two recommended options in one
  * question) and warns on the rest, bare ids included: an approval is read by someone who never saw
- * the Session. Every way of asking reaches this: runpane notify, runpane
+ * the Session. It warns too when no HTML page explains the decision (no Summary page and no linked
+ * .html, such as the plan it approves) or the links are mostly files written for agents (.md, .json,
+ * .log, .txt) rather than what the person reviews. Every way of asking reaches this: runpane notify, runpane
  * report and the MCP notify tool.
  */
 
@@ -26,6 +28,8 @@ export interface CardFields {
   choices?: NotifyChoice[];
   questions?: NotifySubQuestion[];
   links?: NotifyLink[];
+  /** The asker's own `.html` Summary page: the card's explainer, written for the person. */
+  summaryPage?: string;
 }
 
 interface CardRefusal {
@@ -69,6 +73,30 @@ export function bareIds(text: string): string[] {
     bare.push(id);
   }
   return [...new Set(bare)];
+}
+
+/** Files written for agents, not the person: briefs, status files, logs, handoff notes. */
+const AGENT_FACING = /\.(?:md|markdown|json|jsonl|ndjson|log|txt)$/iu;
+
+/** An HTML page: a plan, design or explainer the person can read. */
+const HTML_PAGE = /\.html?$/iu;
+
+/** Whether a link opens an HTML page, a local file or an http(s) page. */
+function isHtmlPage(link: NotifyLink): boolean {
+  if ('path' in link) return HTML_PAGE.test(link.path.replace(/#.*$/u, ''));
+  if (!('url' in link)) return false;
+  try {
+    return HTML_PAGE.test(new URL(link.url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** The card's file links written for agents, when they are all or most of its links. */
+export function agentFacingLinks(links: NotifyLink[] | undefined): string[] {
+  const all = links ?? [];
+  const agentFacing = all.flatMap(link => ('path' in link && AGENT_FACING.test(link.path.replace(/#.*$/u, '')) ? [link.label] : []));
+  return agentFacing.length * 2 > all.length ? agentFacing : [];
 }
 
 /** Code points, as the CLIs count them. */
@@ -135,6 +163,9 @@ export function checkCard(card: CardFields): CardCheck {
     ...question.choices.flatMap(choice => [...bareIds(choice.label), ...bareIds(choice.detail ?? '')]),
   ]))];
   if (optionIds.length) warnings.push(`Some options name ${optionIds.join(', ')} only by id: say what each is beside it, or name it instead, for a reader who never saw the Session.`);
+  if (!card.summaryPage?.trim() && !(card.links ?? []).some(isHtmlPage)) warnings.push('No HTML page explains this decision: link the plan, design or page that does, or give the card a Summary page, a self-contained .html written for the person (a worker\'s --summary-file, or summary in needs_you) saying what is being decided, the current state, what each option does, the risk of waiting and what you recommend, with images inlined and no scripts.');
+  const agentFacing = agentFacingLinks(card.links);
+  if (agentFacing.length) warnings.push(`The card's links are ${agentFacing.length === card.links?.length ? 'all' : 'mostly'} files written for agents (${agentFacing.join(', ')}): attach what the person reviews (PRs, HTML pages, mock-ups, screenshots), and leave briefs, status files, logs and findings notes off unless this decision needs one.`);
   return { warnings };
 }
 

@@ -902,10 +902,11 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
 /**
  * The card check every way of asking reaches (P3): a new card, a relayed one and an update are
  * tidied when they are old paragraph cards, refused for the two clear mistakes and warned on the
- * rest. Leaves the request as Pane posts it and returns the warnings. Info and secret cards, and
- * calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
+ * rest. Leaves the request as Pane posts it and returns the warnings. Info, secret and lease cards
+ * (Pane words a lease), and calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
  * --update or --relays call changes: the new version is checked as it will stand (its fields over
- * the stored ones, its links or else the stored links), and only paths it adds are checked.
+ * the stored ones, its links or else the stored links, its Summary page or else the stored one),
+ * and only paths it adds are checked.
  */
 function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] {
   if (request.resume || request.took !== undefined || request.close !== undefined) return [];
@@ -922,10 +923,10 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
     if (admitted.attached.length) request.links = admitted.card.links;
     return admitted.fileWarnings;
   }
-  if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.title === undefined) return [];
+  if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.lease || request.title === undefined) return [];
   // Only a card asked in words (or with options it hasn't got) is tidied into buttons.
   const tidy = request.ui === 'ask' || request.ui === 'options';
-  const fields = stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links };
+  const fields = stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links, summaryPage: request.summaryPage };
   const admitted = admitCard(fields, { tidy, known: stored });
   // Files the card's text names are attached as links; a relay without --links keeps the worker's.
   if (admitted.attached.length) request.links = admitted.card.links;
@@ -963,6 +964,8 @@ function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   }
   const links = request.links ?? stored.links;
   if (links) card.links = links;
+  const summaryPage = request.summaryPage ?? stored.summaryPage;
+  if (summaryPage) card.summaryPage = summaryPage;
   return card;
 }
 
