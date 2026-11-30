@@ -52,6 +52,7 @@ interface SyncRun {
   installCommand: string | null;
   nodeModulesCopySkipped: boolean;
   installLinksNodeModules?: Promise<boolean>;
+  workspaceFolders?: Promise<ReadonlySet<string>>;
   cpClones?: Promise<boolean>;
 }
 
@@ -139,9 +140,12 @@ function shouldSkipMatch(relativePath: string): boolean {
     return true;
   }
 
-  if (normalized.endsWith('/node_modules')) {
-    const beforeNodeModules = normalized.slice(0, -'/node_modules'.length);
-    return beforeNodeModules.includes('/node_modules');
+  // A node_modules inside another one travels with the outer folder, or is
+  // rebuilt with it by the install: it is never a copy of its own. That
+  // includes one reached through a workspace link such as
+  // node_modules/<package>/node_modules.
+  if (segments[segments.length - 1] === 'node_modules') {
+    return segments.slice(0, -1).includes('node_modules');
   }
 
   return false;
@@ -311,7 +315,9 @@ function isNodeModulesPath(relativePath: string): boolean {
  *
  * Covers the root folder and workspace packages' folders, which the root
  * install rebuilds. A subfolder with a lockfile of its own is a separate
- * project that Pane never installs, so its node_modules is still copied.
+ * project that Pane never installs, so its node_modules is still copied,
+ * unless the root lockfile lists that subfolder as a workspace package (a
+ * stray lockfile left in one, as in a repo that moved from npm to pnpm).
  */
 async function leftToInstall(run: SyncRun, relativePath: string): Promise<boolean> {
   const normalized = relativePath.replace(/\\/g, '/');
@@ -322,10 +328,57 @@ async function leftToInstall(run: SyncRun, relativePath: string): Promise<boolea
 
   const parent = normalized.slice(0, -'node_modules'.length).replace(/\/$/, '');
   if (parent.length > 0 && await hasLockFile(run, envJoin(run.environment, run.mainRepoPath, parent))) {
-    return false;
+    run.workspaceFolders ??= pnpmWorkspaceFolders(run);
+    if (!(await run.workspaceFolders).has(parent)) return false;
   }
   run.nodeModulesCopySkipped = true;
   return true;
+}
+
+/**
+ * The folders `pnpm install` at the root installs into: the `importers` of
+ * the root pnpm-lock.yaml, as repo-relative `/`-separated paths. Empty when
+ * the lockfile cannot be read, which keeps the copy for every subfolder that
+ * has a lockfile.
+ */
+async function pnpmWorkspaceFolders(run: SyncRun): Promise<ReadonlySet<string>> {
+  const lockPath = envJoin(run.environment, run.mainRepoPath, 'pnpm-lock.yaml');
+  try {
+    let importerLines: string[];
+    if (run.environment === 'windows') {
+      importerLines = importerKeyLines(await fs.promises.readFile(lockPath, 'utf8'));
+    } else {
+      // Only the importer keys leave the shell: a lockfile can run to megabytes. No `$` in the
+      // program, because a WSL command's first shell would expand it.
+      const program = '/^importers:/{f=1;next} /^[^ ]/{f=0} f&&/^  [^ ]/';
+      const { stdout } = await run.commandRunner.execAsync(`awk '${program}' "${lockPath}"`, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
+      importerLines = stdout.split('\n');
+    }
+    return new Set(importerLines.map(importerPath).filter((folder) => folder.length > 0 && folder !== '.'));
+  } catch {
+    return new Set();
+  }
+}
+
+/** The lines of a pnpm-lock.yaml that name an importer: two-space keys under `importers:`. */
+function importerKeyLines(lockText: string): string[] {
+  const lines: string[] = [];
+  let inImporters = false;
+  for (const line of lockText.split(/\r?\n/)) {
+    if (/^importers:/.test(line)) {
+      inImporters = true;
+    } else if (/^[^ ]/.test(line)) {
+      inImporters = false;
+    } else if (inImporters && /^ {2}[^ ]/.test(line)) {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+/** `  packages/app:` or `  'packages/my app':` to `packages/app`. */
+function importerPath(keyLine: string): string {
+  return keyLine.trim().replace(/:$/, '').replace(/^(['"])(.*)\1$/, '$2').replace(/\/+$/, '');
 }
 
 /**

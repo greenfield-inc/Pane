@@ -905,6 +905,8 @@ describe('worktreeFileSyncService', () => {
     /** Repo-relative directories that exist in the main checkout. */
     dirs: string[];
     pnpmRuns?: boolean;
+    /** Workspace folders the root pnpm-lock.yaml lists as importers, besides the root. */
+    importers?: string[];
     cpAcceptsReflink?: boolean;
     failCopies?: boolean;
   }
@@ -932,6 +934,13 @@ describe('worktreeFileSyncService', () => {
     let repo = environment === 'macos' ? '/Users/user/repo' : '/home/user/repo';
     let worktree = environment === 'macos' ? '/Users/user/worktree' : '/home/user/worktree';
     const join = (root: string, relative: string) => (environment === 'windows' ? path.join(root, relative) : `${root}/${relative}`);
+    const importerKeys = (fixture.importers ?? []).map((folder) => (folder.includes(' ') ? `  '${folder}':` : `  ${folder}:`));
+    // The shape pnpm writes: importer keys and package keys share the two-space indent.
+    const pnpmLock = [
+      "lockfileVersion: '9.0'", '', 'importers:', '', '  .:', '    dependencies:', '      react:', '        version: 19.0.0',
+      ...importerKeys.flatMap((key) => ['', key, '    dependencies:', '      react:', '        version: 19.0.0']),
+      '', 'packages:', '', '  react@19.0.0:', '    resolution: {integrity: sha512-x}', '', '  tools/site:', '    resolution: {integrity: sha512-y}', '',
+    ].join('\n');
     if (environment === 'windows') {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-file-sync-'));
       tempRoots.push(root);
@@ -942,7 +951,7 @@ describe('worktreeFileSyncService', () => {
       for (const dir of fixture.dirs) fs.mkdirSync(path.join(repo, dir), { recursive: true });
       for (const file of fixture.files) {
         fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-        fs.writeFileSync(path.join(repo, file), '');
+        fs.writeFileSync(path.join(repo, file), file === 'pnpm-lock.yaml' ? pnpmLock : '');
       }
     }
     const files = new Set(fixture.files.map((file) => join(repo, file)));
@@ -961,6 +970,10 @@ describe('worktreeFileSyncService', () => {
       if (cmd.startsWith('test -f ')) {
         if (quotedPaths(cmd).some((tested) => files.has(tested))) return ok;
         throw new Error('not a file');
+      }
+      if (cmd.startsWith('awk ')) {
+        if (!cmd.endsWith(` "${join(repo, 'pnpm-lock.yaml')}"`) || cmd.includes('$')) throw new Error('unexpected awk command');
+        return { stdout: ['  .:', ...importerKeys].join('\n') + '\n', stderr: '' };
       }
       if (cmd === 'pnpm --version') {
         if (fixture.pnpmRuns === false) throw new Error('pnpm: command not found');
@@ -1071,6 +1084,37 @@ describe('worktreeFileSyncService', () => {
         expect(run.copied).toEqual(['tools/site/node_modules']);
       },
     );
+
+    it('skips a workspace package that kept a stray lockfile, and still copies a separate project', async () => {
+      const run = await syncProject(environment, {
+        files: ['pnpm-lock.yaml', 'frontend/package-lock.json', 'packages/my app/yarn.lock', 'tools/site/package-lock.json'],
+        dirs: [
+          'node_modules', 'frontend', 'frontend/node_modules', 'packages', 'packages/my app', 'packages/my app/node_modules',
+          'tools', 'tools/site', 'tools/site/node_modules',
+        ],
+        importers: ['frontend', 'packages/my app'],
+      });
+
+      expect(run.result.nodeModulesCopySkipped).toBe(true);
+      expect(run.copied).toEqual(['tools/site/node_modules']);
+    });
+
+    it.each([
+      ['pnpm-lock.yaml', []],
+      ['package-lock.json', ['node_modules']],
+    ])('never copies a node_modules that sits inside another one (%s)', async (lockfile, copied) => {
+      const run = await syncProject(environment, {
+        // A workspace link: node_modules/frontend is the frontend folder, lockfile and all.
+        files: [lockfile, 'node_modules/frontend/package-lock.json', 'node_modules/.pnpm/a@1/node_modules/a/index.js'],
+        dirs: [
+          'node_modules', 'node_modules/frontend', 'node_modules/frontend/node_modules',
+          'node_modules/.pnpm', 'node_modules/.pnpm/a@1', 'node_modules/.pnpm/a@1/node_modules', 'node_modules/.pnpm/a@1/node_modules/a',
+        ],
+      }, [nodeModulesEntry]);
+
+      expect(run.copied).toEqual(copied);
+      expect(run.commands.filter((cmd) => cmd.startsWith('test -e ') && cmd.includes('node_modules/frontend/'))).toEqual([]);
+    });
 
     it('copies nothing and reports no skip when the node_modules entry is off', async () => {
       const run = await syncProject(
