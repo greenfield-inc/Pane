@@ -614,7 +614,15 @@ came from is kept, and the log says so. A retired plugin's receipt that isn't va
 would make every Agent Farm install there fail, so Pane renames it to
 `<name>.json.unreadable-<time>` (keeping its bytes and the plugin's files) and
 logs where it went. When an unchanged bundle's manifest still lists a retired
-plugin, Pane rewrites only the manifest and leaves greenfield's files alone. A
+plugin, Pane rewrites only the manifest and leaves greenfield's files alone.
+A chat or Session that asks Agent Farm 0.3.0 for a name it retired (any dcouple or
+bigbrain profile, or a greenfield 0.0.46 profile other than orchestrator, business
+and seo), with Profiles on or off, gets `AGENT_FARM_PROFILE_RETIRED` when Agent
+Farm says it can't find the name: the name is retired, the profiles now are
+greenfield/orchestrator, greenfield/business and greenfield/seo, and the fix is to
+pick one in Create New or edit the saved command (D-510). The names live in one
+list, `agentFarm/retiredProfiles.ts`; a plugin of a retired name that still runs
+here is left alone. A
 bundled plugin whose files no longer match Agent Farm's install receipt
 (`.plugins/<name>.json`), because someone edited, added or removed a file, is
 kept as it is: Pane updates no longer replace it, the log names it, and the

@@ -425,6 +425,8 @@ describe('OrchestrationSessionManager', () => {
       // Marked as Pane's choice that started through Agent Farm, so it keeps Agent Farm with Profiles off (D-510).
       expect(created.panel.state.customState).toMatchObject({ agent: 'codex', launch: { kind: 'profile', profile: 'greenfield/product-researcher', fromSession: true } });
       await expect(fixture.manager.create({ name: 'Unknown', agentProfile: 'team/missing' })).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNKNOWN' });
+      // D-510: a name Agent Farm 0.3.0 retired says so, and names the profiles now.
+      await expect(fixture.manager.create({ name: 'Retired', agentProfile: 'greenfield/free-range' })).rejects.toMatchObject({ code: 'AGENT_FARM_PROFILE_RETIRED', message: expect.stringContaining('The profiles now are greenfield/orchestrator, greenfield/business and greenfield/seo. No Session was created.'), next: expect.stringContaining('Create New') });
       await expect(fixture.manager.create({ name: 'Resumed', agent: 'claude', agentProfile: 'pane/claude', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' })).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNSUPPORTED' });
       expect(fixture.store.read().sessions.map(session => session.name)).not.toEqual(expect.arrayContaining(['Unknown']));
       expect(fixture.store.read().sessions.map(session => session.name)).not.toEqual(expect.arrayContaining(['Resumed']));

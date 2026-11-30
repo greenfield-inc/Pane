@@ -10,6 +10,7 @@ import { hostCommand, type HostCommand } from '../agentChat/hostCommand';
 import { agentConfig } from '../../../../shared/agents';
 import type { AgentFarmProcess } from '../agentFarm/bundledAgentFarm';
 import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
+import { retiredProfileFailure } from '../agentFarm/retiredProfiles';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { grantPaneMcp, paneMcpChatServer } from '../paneMcpEndpoint';
 import { PANE_MCP_PLUGIN_DENY_SETTINGS } from '../paneMcpNames';
@@ -191,6 +192,9 @@ export class AgentFarmProfiles implements ChatProfileResolver {
       const stderr = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim().split('\n').at(-1);
       // Agent Farm before package 2 has no --print-acp.
       const outdated = !!stderr && /unknown option.*--print-acp/i.test(stderr);
+      // A name Agent Farm 0.3.0 retired says so, and which profiles replace it (D-510).
+      const retired = retiredProfileFailure(profile, stderr ?? '');
+      if (retired) throw retired;
       throw new PaneError('CHAT_PROFILE_FAILED', `Agent Farm could not prepare ${profile}: ${stderr || reasonOf(error)}.`, outdated ? 'Update Agent Farm to a version with run --print-acp, then try again.' : 'Check the profile name and its launch arguments, then try again.');
     }
     let decoded;
