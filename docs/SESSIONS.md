@@ -70,7 +70,16 @@ command changes.
 ### Create New and Session rows (Profiles on)
 
 With Profiles on, **New**, the `+` beside Sessions and Search's **New Session**
-open **Create New** instead of the dialogs below. It asks, in order:
+open **Create New**, the New Session page, instead of the dialogs below. It is a
+page in the main area, not a dialog: the sidebar stays, and the view it covers
+comes back when you leave. **Esc**, **Close** or going anywhere from the sidebar
+leaves it. The page has a large composer (an optional Session name, then the
+message and its images) with compact chips around it: the agent or profile
+picker above, with plain Claude and Codex one click away beside a profile; Run
+on and Create in the composer; the model and More options below; and the three
+most recent Sessions under it, each of which opens on a click. The model chip
+shows a plain agent's model; for a profile with variants it picks one, which
+the Session takes as `plugin/profile:variant`. The page asks, in order:
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
    machine's Agent Farm profiles (`profiles list --json`, by their titles), then
@@ -86,7 +95,8 @@ open **Create New** instead of the dialogs below. It asks, in order:
    not WSL. They go to its chat with the message; if that send fails, the message
    and images wait unsent in the chat's composer. **Return** creates;
    **Shift+Return** adds a line.
-4. **Run on**: the machine you last created on, else this one. Another machine
+4. **Run on**: the machine you last created on, else this one; **Return** on it
+   creates. Another machine
    lists its own profiles and WSL distributions, creates there, and Pane
    switches to it. The draft stays on the machine it shows: if that machine
    drops offline, Create waits until it is back or you pick another.
@@ -104,11 +114,13 @@ resumes holds Create. Launch settings left alone
 are the chosen agent's defaults; a profile sends none.
 
 **Create session** has a menu that switches it to **Create pane** (the project,
-base branch and Pane name), and Create New opens in that mode next time.
+base branch and Pane name, with the project as a chip), and Create New opens in
+that mode next time.
 **More options** holds the old dialogs' settings: for a Session, what it's for,
 Start pinned, Run agent in (the Run on machine's WSL distributions), and the
 launch command and behavior; for a Pane, Start pinned, Use worktree and the
 number of Panes. Create is only on the main screen: **Back** returns there.
+The page shows no hotkey hints.
 Create New has no resume options: Pane reconnects a chat Session itself, and
 Agent Farm resumes a profile or plain Claude or Codex. A custom launch command
 takes its resume template from Settings (a saved custom command's own, or

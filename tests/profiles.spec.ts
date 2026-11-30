@@ -286,7 +286,7 @@ test('the list shows every profile Agent Farm lists, by title, pinned first, and
 test('pins lead Create New\'s To, which shows each profile by its title', async ({ page }) => {
   await openProfilesTab(page, { pins: ['greenfield/business'] });
   await page.getByTestId('new-orchestration-session').click();
-  const dialog = page.getByTestId('create-new-dialog');
+  const dialog = page.getByTestId('create-new-page');
   await dialog.getByRole('combobox', { name: 'To', exact: true }).focus();
   await page.keyboard.type('green');
   // To's list floats in the dialog's portal layer, outside the dialog's own box (round 6).

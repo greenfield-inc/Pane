@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Check } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
 import { filterSessionChoices, type SessionChoice } from '../../utils/sessionChoices';
@@ -19,6 +19,10 @@ interface ToFieldProps {
   disabled?: boolean;
   /** The list opened or closed: the dialog keeps Esc for it while it's open. */
   onOpenChange?: (open: boolean) => void;
+  /** `chip`: the New Session page's compact picker, sized to the choice, with a wider list (round 6). */
+  variant?: 'field' | 'chip';
+  /** The list is at least this wide, when the window has the room. */
+  minListWidth?: number;
 }
 
 /**
@@ -26,7 +30,7 @@ interface ToFieldProps {
  * the chosen agent or profile; typing filters the list, ↑↓ move, Return picks and focus moves on,
  * and Esc or leaving the field puts the choice back.
  */
-export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToField({ choices, value, onPick, onPicked, profilesStatus, disabled, onOpenChange }, ref) {
+export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToField({ choices, value, onPick, onPicked, profilesStatus, disabled, onOpenChange, variant = 'field', minListWidth = 0 }, ref) {
   const listboxId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -43,13 +47,19 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
       const field = fieldRef.current?.getBoundingClientRect();
       if (!field) return;
       const layer = portal.getBoundingClientRect();
+      const left = field.left - layer.left;
       // All the room below To, down to the window's edge, without growing past a comfortable list.
-      setPlace({ top: field.bottom - layer.top + 4, left: field.left - layer.left, width: field.width, maxHeight: Math.max(160, Math.min(440, window.innerHeight - field.bottom - 16)) });
+      setPlace({
+        top: field.bottom - layer.top + 4,
+        left,
+        width: Math.max(field.width, Math.min(minListWidth, layer.width - left - 16)),
+        maxHeight: Math.max(160, Math.min(variant === 'chip' ? 560 : 440, window.innerHeight - field.bottom - 16)),
+      });
     };
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, [open, portal]);
+  }, [open, portal, minListWidth, variant]);
   useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   const [query, setQuery] = useState('');
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -184,36 +194,59 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
     </div>
   );
 
+  const chip = variant === 'chip';
+  // Not typing, the field reads as the chosen agent or profile; typing replaces it.
+  const shownText = query || (open ? '' : value?.label ?? '');
+  const placeholder = value?.label ?? 'Pick an agent or profile';
+  const input = (
+    <input
+      ref={inputRef}
+      // The chip sizes to its text (below), not to an input's default width.
+      size={chip ? 1 : undefined}
+      type="text"
+      role="combobox"
+      aria-label="To"
+      aria-autocomplete="list"
+      aria-expanded={open}
+      aria-controls={listboxId}
+      aria-activedescendant={open && active ? optionId(active) : undefined}
+      autoComplete="off"
+      spellCheck={false}
+      disabled={disabled}
+      value={shownText}
+      placeholder={placeholder}
+      onChange={event => { setQuery(event.target.value); setActiveKey(null); setOpen(true); }}
+      onFocus={event => event.currentTarget.select()}
+      onBlur={close}
+      onClick={() => setOpen(true)}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        'h-full min-w-0 bg-transparent text-text-primary placeholder:text-text-muted focus:outline-none',
+        chip ? 'col-start-1 row-start-1 w-full text-[15px] font-semibold' : 'flex-1 text-[13.5px]',
+      )}
+    />
+  );
+  // The plugin a profile comes from, beside its name on the chip.
+  const plugin = chip && !query && !open && value?.profileRef ? value.profileRef.split('/')[0] : undefined;
+
   return (
-    <div className="relative min-w-0 flex-1">
-      <div ref={fieldRef} className={cn(
-        'flex h-9 items-center gap-2 rounded-md border border-border-primary bg-bg-primary px-2.5 transition-colors',
+    <div className={cn('relative min-w-0', chip ? 'flex-none' : 'flex-1')}>
+      <div ref={fieldRef} data-testid={chip ? 'to-chip' : undefined} className={cn(
+        'flex items-center gap-2 border border-border-primary bg-bg-primary transition-colors',
         'focus-within:border-interactive focus-within:ring-2 focus-within:ring-interactive',
+        chip ? 'h-10 max-w-[28rem] cursor-text rounded-full pl-1.5 pr-3 hover:bg-surface-hover' : 'h-9 rounded-md px-2.5',
         disabled && 'opacity-60',
       )}>
-        {!query && value && <ProfileAvatar profileRef={value.profileRef} agent={value.agent} size={20} />}
-        <input
-          ref={inputRef}
-          type="text"
-          role="combobox"
-          aria-label="To"
-          aria-autocomplete="list"
-          aria-expanded={open}
-          aria-controls={listboxId}
-          aria-activedescendant={open && active ? optionId(active) : undefined}
-          autoComplete="off"
-          spellCheck={false}
-          disabled={disabled}
-          // Not typing, the field reads as the chosen agent or profile; typing replaces it.
-          value={query || (open ? '' : value?.label ?? '')}
-          placeholder={value?.label ?? 'Pick an agent or profile'}
-          onChange={event => { setQuery(event.target.value); setActiveKey(null); setOpen(true); }}
-          onFocus={event => event.currentTarget.select()}
-          onBlur={close}
-          onClick={() => setOpen(true)}
-          onKeyDown={handleKeyDown}
-          className="h-full min-w-0 flex-1 bg-transparent text-[13.5px] text-text-primary placeholder:text-text-muted focus:outline-none"
-        />
+        {!query && value && <ProfileAvatar profileRef={value.profileRef} agent={value.agent} size={chip ? 26 : 20} />}
+        {chip ? (
+          // The chip is as wide as what it shows: an invisible copy of the text sizes the input.
+          <span className="inline-grid h-full min-w-[4rem] items-center">
+            <span aria-hidden="true" className="invisible col-start-1 row-start-1 truncate whitespace-pre text-[15px] font-semibold">{shownText || placeholder}</span>
+            {input}
+          </span>
+        ) : input}
+        {plugin && <span className="flex-none truncate text-[13px] text-text-tertiary">{plugin}</span>}
+        {chip && <ChevronDown className="h-4 w-4 flex-none text-text-tertiary" aria-hidden="true" />}
       </div>
       {portal ? createPortal(list, portal) : list}
     </div>

@@ -30,7 +30,7 @@ import { cn } from '../utils/cn';
 import { openPaneTarget } from './terminal/openPaneLink';
 import { rememberOnMachine } from '../utils/machineRowActions';
 import { OrchestrationSessionForm } from './CreateOrchestrationSessionDialog';
-import { CreateNewDialog } from './createNew/CreateNewDialog';
+import { CreateNewPage } from './createNew/CreateNewPage';
 import { isProfilesEnabled, useConfigStore } from '../stores/configStore';
 import { CreatePaneForm } from './CreateSessionDialog';
 import { MachineMark } from './machines/MachineMark';
@@ -158,9 +158,9 @@ function MachinePicker({ machines, selectedId, lastUsedId, disabled, onPick }: {
 // One modal owns focus for both forms. The section + controls continue to use
 // the standalone dialogs around these same forms.
 export function NewDialog(props: NewDialogProps) {
-  // With Profiles on (T-63), New is the Create New dialog; off, it stays as it was.
+  // With Profiles on (T-63 round 6), New is the New Session page in the main area; off, it stays as it was.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
-  return profiles ? <CreateNewDialog {...props} /> : <ClassicNewDialog {...props} />;
+  return profiles ? <CreateNewPage {...props} /> : <ClassicNewDialog {...props} />;
 }
 
 function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose }: NewDialogProps) {

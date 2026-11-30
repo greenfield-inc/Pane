@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoApp } from './electronApiMock';
-import { dismissStartupDialogs, installSessionsFixture, layoutBox, paneFixture, sessionFixture, type SessionFixtureOptions } from './orchestrationSessionsFixture';
+import { dismissStartupDialogs, installSessionsFixture, layoutBox, paneFixture, sessionFixture, type SessionFixtureOptions, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { DEFAULT_NOTIFY_SETTINGS } from '../shared/types/notify';
 
 /**
- * T-63 PR 3 behind the Profiles switch (sessionProfilesEnabled): Create New (To → Session name →
- * message → Run on, Create's Session/Pane menu, More options) and the Session rows' avatars.
+ * T-63 behind the Profiles switch (sessionProfilesEnabled): Create New, the New Session page since
+ * round 6 (To → Session name → message → Run on, Create's Session/Pane menu, More options), and the
+ * Session rows' avatars.
  * Off, New and the rows are as before; orchestration-sessions.spec.ts covers those.
  */
 
@@ -31,13 +32,15 @@ const createInputs = (page: Page) => page.evaluate(() => {
   return mockWindow.__paneTestElectronMock.getOrchestrationCreateInputs();
 });
 
-async function openApp(page: Page, options: SessionFixtureOptions = {}) {
-  await installSessionsFixture(page, [], [], { agentFarmProfiles: PROFILES, ...options, initialConfig: { ...PROFILES_ON, ...options.initialConfig } });
+async function openApp(page: Page, options: SessionFixtureOptions & { sessions?: UiSessionFixture[] } = {}) {
+  const { sessions = [], ...fixture } = options;
+  await installSessionsFixture(page, sessions, [], { agentFarmProfiles: PROFILES, ...fixture, initialConfig: { ...PROFILES_ON, ...fixture.initialConfig } });
   await gotoApp(page);
   await dismissStartupDialogs(page);
 }
 
-const dialog = (page: Page) => page.getByTestId('create-new-dialog');
+// Round 6: Create New is a page in the main area; `dialog` keeps the name the older tests use.
+const dialog = (page: Page) => page.getByTestId('create-new-page');
 const to = (page: Page) => dialog(page).getByRole('combobox', { name: 'To', exact: true });
 // To's list floats in the dialog's portal layer, outside the dialog's own box (round 6).
 const toList = (page: Page) => page.getByRole('listbox', { name: 'Agents and profiles' });
@@ -48,11 +51,11 @@ test('with Profiles off, New and the + beside Sessions open the dialogs they alw
   await dismissStartupDialogs(page);
   await page.getByTestId('new-orchestration-session').click();
   await expect(page.getByRole('dialog', { name: 'Create Session', exact: true })).toBeVisible();
-  await expect(page.getByTestId('create-new-dialog')).toHaveCount(0);
+  await expect(page.getByTestId('create-new-page')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('radio', { name: 'Session', exact: true })).toBeChecked();
-  await expect(page.getByTestId('create-new-dialog')).toHaveCount(0);
+  await expect(page.getByTestId('create-new-page')).toHaveCount(0);
   await page.keyboard.press('Escape');
   const row = page.getByTestId('orchestration-session-s1');
   await expect(row.getByTestId('profile-avatar')).toHaveCount(0);
@@ -77,7 +80,7 @@ test('Create New by keyboard: To filters profiles by title or ref, Return picks 
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
-  const name = dialog(page).getByRole('textbox', { name: 'Name', exact: true });
+  const name = dialog(page).getByRole('textbox', { name: 'Session name', exact: true });
   await expect(name).toBeFocused();
   await expect(to(page)).toHaveValue('Orchestrator');
   await page.keyboard.type('Refund tickets');
@@ -506,7 +509,7 @@ test('Create is only on the main screen; Back returns to it (F-6)', async ({ pag
   await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
   await expect(dialog(page).getByRole('heading', { name: 'Session options', exact: true })).toBeVisible();
   await expect(dialog(page).getByTestId('create-new-submit')).toHaveCount(0);
-  await expect(dialog(page).getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole('button', { name: 'Close', exact: true })).toBeVisible();
   await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
   await expect(dialog(page).getByTestId('create-new-submit')).toBeVisible();
 });
@@ -631,17 +634,118 @@ test('a pinned profile leads the profiles, after Claude and Codex, under one Pro
   expect(duplicateKeys).toEqual([]);
 });
 
-test('New Session: To and Name sit 8 px apart, closer than the message box below them (build 9 feedback 5)', async ({ page }) => {
+// Round 6 (the person's pick, option 1): New is a page in the main area, not a dialog.
+test('New opens the New Session page in the main area: the sidebar stays, no dialog, and Esc leaves it', async ({ page }) => {
+  await openApp(page, { sessions: [sessionFixture('s1', 'Onboarding checklist', 'Plan the onboarding checklist.', '', '2026-11-30T12:00:00.000Z')] });
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(dialog(page).getByRole('heading', { name: 'New Session', exact: true, level: 1 })).toBeVisible();
+  // It lies in the main area, beside the sidebar, which stays usable.
+  const main = await layoutBox(page.locator('[data-pane-part="main"]'));
+  const shown = await layoutBox(dialog(page));
+  expect(shown).toEqual(main);
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(to(page)).toBeFocused();
+  // Recent Sessions sit below the composer.
+  await expect(dialog(page).getByRole('heading', { name: 'Recent Sessions' })).toBeVisible();
+  await expect(dialog(page).getByTestId('create-new-recent-s1')).toContainText('Onboarding checklist');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true })).not.toHaveAttribute('aria-current', 'page');
+});
+
+test('the New Session page by keyboard alone: To → Session name → message → Run on, and Enter on Run on creates', async ({ page }) => {
   await openApp(page);
   await page.getByTestId('new-orchestration-session').click();
-  // The To box, around its input.
-  const toBox = await to(page).locator('..').boundingBox();
-  const name = await dialog(page).getByLabel('Name', { exact: true }).boundingBox();
-  const message = await dialog(page).getByLabel('Message', { exact: true }).locator('..').boundingBox();
-  if (!toBox || !name || !message) throw new Error('The fields are not on screen.');
-  // 8 px between the two header fields (was 12), 12 px from Name down to the message box.
-  expect(Math.round(name.y - (toBox.y + toBox.height))).toBe(8);
-  expect(Math.round(message.y - (name.y + name.height))).toBe(12);
+  await expect(to(page)).toBeFocused();
+  // Down opens the list with plain Claude and Codex first; Return picks and moves on to the name.
+  await page.keyboard.press('ArrowDown');
+  await expect(toList(page)).toBeVisible();
+  await expect(toList(page).getByRole('option').first()).toHaveText(/^Claude/);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(to(page)).toHaveValue('Codex');
+  const name = dialog(page).getByRole('textbox', { name: 'Session name', exact: true });
+  const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
+  const runOn = dialog(page).getByRole('combobox', { name: 'Run on', exact: true });
+  await expect(name).toBeFocused();
+  // Tab skips the plain Claude and Codex chips, which are To's first rows by keyboard.
+  await page.keyboard.press('Shift+Tab');
+  await expect(to(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(name).toBeFocused();
+  await page.keyboard.type('Weekly metrics');
+  await page.keyboard.press('Tab');
+  await expect(message).toBeFocused();
+  await page.keyboard.type('Pull this week\'s numbers.');
+  await page.keyboard.press('Tab');
+  await expect(runOn).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(runOn).toBeFocused();
+  // No hotkey hints anywhere on the page.
+  await expect(dialog(page).locator('kbd')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(dialog(page)).toHaveCount(0);
+  const [input] = await createInputs(page);
+  expect(input).toMatchObject({ agent: 'codex', name: 'Weekly metrics', nameFromFirstMessage: false });
+  expect(input.openingPrompt).toContain('Pull this week\'s numbers.');
+});
+
+test('the page keeps plain Claude and Codex one click away beside a picked profile', async ({ page }) => {
+  await openApp(page, { initialConfig: { pinnedProfiles: ['greenfield/orchestrator'] } });
+  await page.getByTestId('new-orchestration-session').click();
+  await page.keyboard.type('orch');
+  await page.keyboard.press('Enter');
+  await expect(to(page)).toHaveValue('Orchestrator');
+  // The chip names the profile's plugin beside it.
+  await expect(page.getByTestId('to-chip')).toContainText('greenfield');
+  await expect(dialog(page).getByTestId('create-new-plain-claude')).toBeVisible();
+  await dialog(page).getByTestId('create-new-plain-codex').click();
+  await expect(to(page)).toHaveValue('Codex');
+  await expect(dialog(page).getByRole('textbox', { name: 'Session name', exact: true })).toBeFocused();
+  await expect(dialog(page).getByTestId('create-new-plain-codex')).toHaveCount(0);
+  await expect(dialog(page).getByTestId('create-new-plain-claude')).toBeVisible();
+  // The To list is wider than the chip, and floats below it over the page.
+  await to(page).click();
+  const chip = await layoutBox(page.getByTestId('to-chip'));
+  const list = await layoutBox(toList(page));
+  expect(list.width).toBeGreaterThan(chip.width);
+  expect(list.y).toBeGreaterThanOrEqual(chip.y + chip.height);
+});
+
+test('the Model chip picks a profile\'s variant, which rides on its ref; a plain agent shows its model', async ({ page }) => {
+  await openApp(page, { agentFarmProfiles: { profiles: [
+    ...PROFILES.profiles,
+    profile('greenfield/researcher', 'claude', { title: 'Researcher', model: 'claude-opus-5-5', defaultVariant: 'deep', variants: [{ name: 'deep', model: 'claude-opus-5-5' }, { name: 'quick', model: 'claude-haiku-5-5' }] }),
+  ] } });
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(dialog(page).getByTestId('create-new-model')).toBeVisible();
+  await page.keyboard.type('researcher');
+  await page.keyboard.press('Enter');
+  const model = dialog(page).getByRole('combobox', { name: 'Model', exact: true });
+  await expect(model).toHaveValue('deep');
+  await model.selectOption('quick');
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await createInputs(page))[0]).toMatchObject({ agentProfile: 'greenfield/researcher:quick' });
+});
+
+test('going elsewhere from the sidebar leaves the page, and a recent Session opens from it', async ({ page }) => {
+  await openApp(page, { sessions: [
+    sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z'),
+    sessionFixture('s2', 'Weekend blog post', '', '', '2026-11-29T12:00:00.000Z'),
+  ] });
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await page.getByTestId('orchestration-session-s2').click();
+  await expect(dialog(page)).toHaveCount(0);
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await dialog(page).getByTestId('create-new-recent-s1').click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByTestId('orchestration-session-s1')).toHaveAttribute('aria-current', 'page');
 });
 
 // PANE_PROFILES_SHOTS=<dir> saves the New Session dialog, light and dark (build 9 feedback 5).
@@ -712,4 +816,50 @@ test('with Profiles off, the Create Session dialog keeps its resume options', as
   const classic = page.getByRole('dialog', { name: 'Create Session', exact: true });
   await classic.getByText('Launch command and behavior').click();
   await expect(classic.getByText('Enable custom command resume')).toBeVisible();
+});
+
+// PANE_R6_SHOTS=<dir> saves New, light and dark, with the picker closed and open, and with the profiles failed (round 6).
+test('New Session round 6 screenshots: picker closed and open, and profiles failed, light and dark', async ({ page }) => {
+  const folder = process.env.PANE_R6_SHOTS;
+  test.skip(!folder, 'Set PANE_R6_SHOTS to save the screenshots.');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const picker = page.getByRole('combobox', { name: 'To', exact: true });
+  const sessions = [
+    sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z'),
+    sessionFixture('s2', 'Weekend blog post', '', '', '2026-11-29T12:00:00.000Z'),
+    sessionFixture('s3', 'Refund tickets', '', '', '2026-11-28T12:00:00.000Z'),
+  ];
+  for (const theme of ['light', 'dark']) {
+    for (const failed of [false, true]) {
+      await installSessionsFixture(page, sessions, [], {
+        agentFarmProfiles: failed ? { profiles: [], error: "Pane couldn't list its Agent Farm profiles: agent-farm exited 1. Restart Pane, then try again." } : PROFILES,
+        initialConfig: { ...PROFILES_ON, theme, pinnedProfiles: ['greenfield/orchestrator'] },
+      });
+      await gotoApp(page);
+      await dismissStartupDialogs(page);
+      await page.getByTestId('new-orchestration-session').click();
+      await expect(picker).toBeVisible();
+      await page.waitForTimeout(400);
+      const suffix = `${failed ? 'failed-' : ''}${theme}`;
+      if (!failed) await page.screenshot({ path: `${folder}/closed-${suffix}.png` });
+      await picker.click();
+      await expect(toList(page)).toBeVisible();
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: `${folder}/open-${suffix}.png` });
+      if (failed) continue;
+      await page.keyboard.press('Escape');
+      await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: `${folder}/more-options-${theme}.png` });
+      await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
+      await dialog(page).getByRole('button', { name: 'Create a Session or a Pane' }).click();
+      await page.getByRole('menuitemradio', { name: 'Create pane' }).click();
+      await expect(dialog(page)).toHaveAttribute('data-mode', 'pane');
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${folder}/pane-${theme}.png` });
+      // Back to a Session, so the next opening starts there.
+      await dialog(page).getByRole('button', { name: 'Create a Session or a Pane' }).click();
+      await page.getByRole('menuitemradio', { name: 'Create session' }).click();
+    }
+  }
 });
