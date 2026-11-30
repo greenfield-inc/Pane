@@ -286,6 +286,11 @@ const MEDIA_RESPONSE_HEADERS = [
 ] as const;
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 const CONNECTION_CHECK_TIMEOUT_MS = 5_000;
+/**
+ * Restore bookkeeping that changes something each time it runs: a reply is written to the terminal
+ * and an ack adds to a byte count. Neither may be sent twice, so neither rides a shared connection.
+ */
+const RUNS_EVERY_TIME_CHANNELS = new Set(['terminal:reply', 'terminal:ack']);
 /** How many kept-alive connections a key-pinned host's requests share; more requests than this wait their turn. */
 const PINNED_CONNECTIONS = 16;
 /** What a reverse proxy such as Tailscale Serve answers when nothing listens behind it. */
@@ -895,8 +900,9 @@ export class RemotePaneClient {
     // Reads and viewer bookkeeping change nothing the person must check, so losing one is only an interruption.
     const nothingToCheck = REMOTE_READ_CHANNELS.has(channel) || REMOTE_RESTORE_CHANNELS.has(channel);
     // A kept-alive connection can die unnoticed, losing the request sent on it. That only costs a
-    // retry for a read, bookkeeping or a write the host runs once per id; any other write keeps its own connection.
-    const sharesConnection = nothingToCheck || requestId !== undefined;
+    // retry for a read, bookkeeping that is safe to repeat, or a write the host runs once per id;
+    // anything else keeps its own connection.
+    const sharesConnection = (nothingToCheck && !RUNS_EVERY_TIME_CHANNELS.has(channel)) || requestId !== undefined;
     const request: RequestOptions = {
       method: 'POST', signal,
       headers: {
@@ -911,8 +917,9 @@ export class RemotePaneClient {
         this.buildRequestOptions(endpoint, request, this.currentProfile, sharesConnection),
         JSON.stringify(requestId ? { channel, args, requestId } : { channel, args }),
         this.requestTimeoutMs,
-        // The host may have closed a kept-alive connection as this request went out on it: send it once more on its own connection.
-        sharesConnection ? this.buildRequestOptions(endpoint, request) : undefined,
+        // The host may have closed a kept-alive connection as this request went out on it: send it once
+        // more on its own connection. Not when this client closed the connection itself, on leaving the host.
+        sharesConnection ? { options: this.buildRequestOptions(endpoint, request), allowed: () => !this.closedByClient } : undefined,
       );
       if (response.statusCode === 401 || response.statusCode === 403) {
         this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');
@@ -2594,15 +2601,16 @@ function createRequest(
 
 /**
  * `afterDeadConnection`: options for one more try on a new connection, used when the request went
- * out on a kept-alive connection the host had already closed (Node's documented keep-alive retry).
- * Only for requests that are safe to send twice.
+ * out on a kept-alive connection that was reset before any answer (Node's documented keep-alive
+ * retry), and `allowed` still says yes then. The host may have run the first try, so this is only
+ * for requests that are safe to send twice.
  */
 async function requestJson(
   url: URL,
   options: RemoteRequestOptions,
   body: string,
   timeoutMs: number,
-  afterDeadConnection?: RemoteRequestOptions,
+  afterDeadConnection?: { options: RemoteRequestOptions; allowed: () => boolean },
 ): Promise<JsonResponse> {
   return await new Promise<JsonResponse>((resolve, reject) => {
     let answered = false;
@@ -2627,7 +2635,7 @@ async function requestJson(
     request.setTimeout(timeoutMs, () => request.destroy(new Error(`Remote response timed out after ${timeoutMs}ms`)));
     request.on('error', (error: NodeJS.ErrnoException) => {
       const deadConnection = request.reusedSocket && !answered && (error.code === 'ECONNRESET' || error.code === 'EPIPE');
-      if (deadConnection && afterDeadConnection) resolve(requestJson(url, afterDeadConnection, body, timeoutMs));
+      if (deadConnection && afterDeadConnection?.allowed()) resolve(requestJson(url, afterDeadConnection.options, body, timeoutMs));
       else reject(error);
     });
     request.write(body);

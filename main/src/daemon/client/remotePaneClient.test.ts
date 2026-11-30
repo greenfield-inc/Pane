@@ -1910,6 +1910,59 @@ describe('RemotePaneClient latency', () => {
     }
   });
 
+  it('does not send a request again after this window closed the connection, and never shares a connection for a reply or an ack', async () => {
+    const fixtures = path.join(__dirname, '../relay/__fixtures__');
+    const cert = readFileSync(path.join(fixtures, 'computer.pem'), 'utf8');
+    const seen: string[] = [];
+    let holding: (() => void) | null = null;
+    const server = https.createServer({ cert, key: readFileSync(path.join(fixtures, 'computer.key'), 'utf8') }, (request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+        const { channel } = decodeBoundary(JSON.parse(Buffer.concat(chunks).toString('utf8')), boundary.object({ channel: boundary.string }));
+        seen.push(channel);
+        // The host has the visibility call and is still working on it when the window leaves.
+        if (seen.filter((name) => name === 'terminal:setVisibility').length === 2) { holding?.(); return; }
+        response.end(JSON.stringify({ ok: true, result: 'answered' }));
+      });
+    });
+    let handshakes = 0;
+    server.on('secureConnection', () => { handshakes += 1; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const { port } = server.address() as import('net').AddressInfo;
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(path.join(fixtures, 'ca.pem'), 'utf8')]);
+    const fingerprint = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64url');
+    const client = new RemotePaneClient({
+      id: 'box', label: 'Box', token: 't', transport: 'http+sse', baseUrl: `https://75rnqtlvttepjja3.relay.test:${port}`,
+      relay: { computerId: '75rnqtlvttepjja3', fingerprint },
+      tunnel: { kind: 'tailscale', tailscaleIp: '127.0.0.1', selected: true },
+    }, { dnsLookup: (_host, _options, callback) => callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), '', 4), requestTimeoutMs: 2_000 });
+    try {
+      await expect(client.invoke('terminal:setVisibility', ['panel', true, 'viewer'])).resolves.toBe('answered');
+      expect(handshakes).toBe(1);
+      // A reply and an ack each change the host when they run, so each gets a connection nothing else reuses.
+      await expect(client.invoke('terminal:reply', ['panel', 'bytes'])).resolves.toBe('answered');
+      await expect(client.invoke('terminal:ack', ['panel', 12])).resolves.toBe('answered');
+      expect(handshakes).toBe(3);
+
+      const received = new Promise<void>((resolve) => { holding = resolve; });
+      const inFlight = client.invoke('terminal:setVisibility', ['panel', false, 'viewer']);
+      const failed = expect(inFlight).rejects.toBeInstanceOf(Error);
+      await received;
+      expect(handshakes).toBe(3);
+      await client.disconnect();
+      await failed;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(seen).toEqual(['terminal:setVisibility', 'terminal:reply', 'terminal:ack', 'terminal:setVisibility']);
+      expect(handshakes).toBe(3);
+    } finally {
+      await client.disconnect();
+      tls.setDefaultCACertificates(defaults);
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+    }
+  });
+
   it('answers null when the host drops the connection partway through its answer', async () => {
     const server = http.createServer((_request, response) => {
       response.writeHead(200, { 'Content-Length': '100' });
