@@ -1,6 +1,7 @@
 import { TerminalPanelState } from '../../../../shared/types/panels';
 import { effectiveCustomResume } from '../../../../shared/types/customCommandResume';
 import { CliAgentType } from './agentIdentity';
+import { readPanelLoggedSessionIdSync, usesPanelSessionIdLog } from './chosenSessionLaunch';
 import { isValidOpenCodeSessionId } from './opencodeLaunch';
 import { isAgentSessionId } from '../../../../shared/agents';
 
@@ -29,7 +30,12 @@ export function resolveResumeId(
       return state.agentSessionId && isValidOpenCodeSessionId(state.agentSessionId)
         ? state.agentSessionId
         : undefined;
-    default:
-      return isAgentSessionId(agentType, state.agentSessionId) ? state.agentSessionId : undefined;
+    default: {
+      const logged = agentType && (!state.initialCommand || usesPanelSessionIdLog(state.initialCommand, agentType))
+        ? readPanelLoggedSessionIdSync(agentType, panelId)
+        : undefined;
+      const candidate = logged ?? state.agentSessionId;
+      return isAgentSessionId(agentType, candidate) ? candidate : undefined;
+    }
   }
 }

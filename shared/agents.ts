@@ -35,8 +35,8 @@ export interface AgentSessionConfig {
   idFlags?: readonly string[];
   /** Multiline pattern whose first capture group reads the conversation id printed when the TUI exits. */
   exitIdPattern?: string;
-  /** A per-process log the running CLI writes; Pane reads the open conversation's id from it before the TUI exits. */
-  idLog?: { dir: string; pidPattern: string; idPattern: string };
+  /** A log the running CLI writes; Pane directs each launch with `flag` or matches `dir` by pid and reads the open conversation's id. */
+  idLog?: { flag?: string; dir: string; pidPattern: string; idPattern: string };
   /** The flag also creates the conversation, so Pane picks the id and every launch runs the same command. */
   paneChoosesId?: boolean;
   /** Flags with which a command picks its own conversation; Pane runs that command unchanged. */

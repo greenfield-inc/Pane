@@ -144,7 +144,15 @@ import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
-import { extractExitSessionId, readLoggedSessionId, resolveSessionFlagLaunch } from './agents/chosenSessionLaunch';
+import {
+  extractExitSessionId,
+  readLoggedSessionId,
+  readLoggedSessionIdFromFile,
+  readPanelLoggedSessionIdSync,
+  resolveSessionFlagLaunch,
+  usesPanelSessionIdLog,
+  withSessionIdLog,
+} from './agents/chosenSessionLaunch';
 import { agentConfig, agentLabel } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
@@ -401,6 +409,8 @@ interface TerminalProcess {
    *  differ transiently from isAlternateScreen which is chunk-granular). */
   filterInAltScreen: boolean;
   capturedAgentSessionId?: string;
+  /** Per-panel log file passed via `session.idLog.flag` on direct launches. */
+  sessionIdLogFile?: string;
   /** When the agent's own log was last read for its conversation id, and whether that read is still running. */
   loggedSessionIdReadAt?: number;
   loggedSessionIdReadInFlight?: boolean;
@@ -411,6 +421,7 @@ interface TerminalProcess {
   updateResumeReadyId?: string;
   updateResumeReadyBuffer?: string;
   agentSessionScrapeBuffer: string;
+  agentSessionAnsiTail?: string;
   /** Agent Farm reported its ID for this launch; later ID lines are agent output. */
   reportedSessionIdLocked?: boolean;
   /** This process's launch: new at every spawn and every launch in its shell. A conversation report counts only for it. */
@@ -448,6 +459,7 @@ interface CliLaunchResolution {
   commandToRun: string;
   customState: TerminalPanelState;
   isCliCommand: boolean;
+  sessionIdLogFile?: string;
 }
 
 export class TerminalPanelManager extends EventEmitter {
@@ -569,6 +581,11 @@ export class TerminalPanelManager extends EventEmitter {
     if (direct && state.agentType === 'claude') {
       resolution.commandToRun = withClaudePromptHooks(panelId, resolution.commandToRun, state.cwd ?? process.cwd(), shellType, paneMcpTabSettings(panelId, state.agentType)) ?? resolution.commandToRun;
     }
+    if (direct && usesPanelSessionIdLog(initialCommand, state.agentType, isWSL ? 'linux' : process.platform)) {
+      const withLog = withSessionIdLog(panelId, state.agentType, resolution.commandToRun, shellType);
+      resolution.commandToRun = withLog.commandToRun;
+      resolution.sessionIdLogFile = withLog.logFile;
+    }
     // Only a tab that holds a live token gets the flag: a relaunch in a shell spawned without one stays on stdio.
     if (direct) resolution.commandToRun = withPaneMcpConfig(panelId, state.agentType, resolution.commandToRun, shellType);
     return resolution;
@@ -667,7 +684,7 @@ export class TerminalPanelManager extends EventEmitter {
           ? this.resolveCursorLaunch(panelId, initialCommand, customState, nextState, shellType)
           : agentType === 'opencode'
             ? this.resolveOpenCodeLaunch(initialCommand, customState, nextState, isWSL ? 'bash' : shellType)
-          : this.resolveSessionFlag(agentType, initialCommand, customState, nextState, isWSL);
+          : this.resolveSessionFlag(panelId, agentType, initialCommand, customState, nextState, isWSL);
 
     return resolution ?? { commandToRun: initialCommand, customState: nextState, isCliCommand: true };
   }
@@ -709,18 +726,24 @@ export class TerminalPanelManager extends EventEmitter {
    * id captured from an earlier launch.
    */
   private resolveSessionFlag(
+    panelId: string,
     agentType: CliAgentType,
     initialCommand: string,
     customState: TerminalPanelState,
     nextState: TerminalPanelState,
     isWSL: boolean,
   ): CliLaunchResolution | undefined {
+    const platform = isWSL ? 'linux' : process.platform;
+    const direct = !isWSL && !customState.sshHost && customState.launchMode !== 'wrapped' && !customState.preserveLaunchCommand;
+    const loggedSessionId = direct && !customState.updateResumeId && usesPanelSessionIdLog(initialCommand, agentType, platform)
+      ? readPanelLoggedSessionIdSync(agentType, panelId)
+      : undefined;
     const launch = resolveSessionFlagLaunch({
       agent: agentType,
       baseCommand: initialCommand,
-      persistedSessionId: customState.agentSessionId,
+      persistedSessionId: loggedSessionId ?? customState.agentSessionId,
       allocate: randomUUID,
-      platform: isWSL ? 'linux' : process.platform,
+      platform,
     });
     if (!launch) return undefined;
     nextState.wasInterrupted = undefined;
@@ -1248,16 +1271,24 @@ export class TerminalPanelManager extends EventEmitter {
       // (model replies, another tab's output) never names this tab's conversation.
       if (terminal.isAlternateScreen) {
         terminal.agentSessionScrapeBuffer = '';
+        terminal.agentSessionAnsiTail = undefined;
         return;
       }
       const leftTui = output.lastIndexOf('\x1b[?1049l');
       if (leftTui !== -1) {
         terminal.agentSessionScrapeBuffer = '';
+        terminal.agentSessionAnsiTail = undefined;
         scraped = output.slice(leftTui);
       }
     }
+    const combined = (terminal.agentSessionAnsiTail ?? '') + scraped;
+    // Hold back an unclosed ESC sequence at chunk end so OSC/CSI split across chunks strips cleanly.
+    // oxlint-disable-next-line eslint/no-control-regex
+    const incomplete = combined.match(/\x1b(?:\][^\x07\x1b]{0,1024}|\[[0-?]*[ -/]*|)$/u);
+    const complete = incomplete ? combined.slice(0, incomplete.index) : combined;
+    terminal.agentSessionAnsiTail = incomplete?.[0];
     terminal.agentSessionScrapeBuffer = trimAnsiSafe(
-      terminal.agentSessionScrapeBuffer + scraped,
+      terminal.agentSessionScrapeBuffer + this.stripAnsiSequences(complete),
       2000
     );
 
@@ -1277,15 +1308,13 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   /**
-   * An agent that logs its open conversation (`session.idLog`) and has printed no id yet: read
-   * the id from the log of the tab's foreground process, at most every few seconds, so a tab
-   * still in its first conversation reopens it after Pane quits or updates. Output that arrives
-   * while a read is due later still gets one read, so a reply followed by silence is not missed.
-   * POSIX only.
+   * An agent that logs its open conversation (`session.idLog`) and has printed no exit id yet:
+   * read the latest id from the panel's own log file when `idLog.flag` is set, else from the log
+   * of the tab's foreground process, at most every few seconds across `/new` and `/resume` switches.
    */
   private readLoggedSessionIdSoon(terminal: TerminalProcess): void {
     const agentType = terminal.agentType;
-    if (!agentType || terminal.capturedAgentSessionId || terminal.loggedSessionIdReadTimer) return;
+    if (!agentType || terminal.loggedSessionIdReadTimer) return;
     if (!agentConfig(agentType)?.terminal.session?.idLog) return;
     const now = Date.now();
     const wait = terminal.loggedSessionIdReadInFlight
@@ -1300,11 +1329,14 @@ export class TerminalPanelManager extends EventEmitter {
     }
     terminal.loggedSessionIdReadAt = now;
     terminal.loggedSessionIdReadInFlight = true;
-    void this.readForegroundGroup(terminal.pty.pid)
-      .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid)))
+    const read = terminal.sessionIdLogFile
+      ? readLoggedSessionIdFromFile(agentType, terminal.sessionIdLogFile)
+      : this.readForegroundGroup(terminal.pty.pid)
+        .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid)));
+    void read
       .then(id => {
         const panel = panelManager.getPanel(terminal.panelId);
-        if (!id || !panel || this.terminals.get(terminal.panelId) !== terminal || terminal.capturedAgentSessionId) return;
+        if (!id || id === terminal.capturedAgentSessionId || !panel || this.terminals.get(terminal.panelId) !== terminal) return;
         this.recordCapturedSessionId(terminal, panel, id, false);
       })
       .catch(error => console.warn(`[TerminalPanelManager] Could not read the ${agentType} log for panel ${terminal.panelId}:`, error))
@@ -1844,7 +1876,10 @@ export class TerminalPanelManager extends EventEmitter {
     if (terminal) {
       // A new launch in this shell reports its own ID, and its own conversation.
       terminal.reportedSessionIdLocked = undefined;
+      terminal.capturedAgentSessionId = undefined;
+      terminal.sessionIdLogFile = launch.sessionIdLogFile;
       terminal.agentSessionScrapeBuffer = '';
+      terminal.agentSessionAnsiTail = undefined;
       terminal.launchId = randomUUID();
     }
     console.log(`[TerminalPanelManager] Relaunching panel ${panelId} in its shell, ${relaunchLogDetail(launch.customState)}.`);
@@ -2301,6 +2336,7 @@ export class TerminalPanelManager extends EventEmitter {
     }
     if (initialCommand && launchResolution) {
       commandToRun = launchResolution.commandToRun;
+      terminalProcess.sessionIdLogFile = launchResolution.sessionIdLogFile;
       const isCliCommand = launchResolution.isCliCommand;
       if (relaunch) console.log(`[TerminalPanelManager] Relaunching panel ${panel.id} in a new shell, ${relaunchLogDetail(launchResolution.customState)}.`);
 
@@ -2733,8 +2769,10 @@ export class TerminalPanelManager extends EventEmitter {
     if (!agentType || !agentConfig(agentType)?.terminal.session?.idLog) return;
     if (effectiveCustomResume(terminalCustomState(panel.state))) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = this.readForegroundGroup(terminal.pty.pid)
-      .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid)))
+    const read = (terminal.sessionIdLogFile
+      ? readLoggedSessionIdFromFile(agentType, terminal.sessionIdLogFile)
+      : this.readForegroundGroup(terminal.pty.pid)
+        .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid))))
       .catch(() => undefined);
     const timedOut = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), FINAL_LOGGED_SESSION_ID_READ_MS); });
     const id = await Promise.race([read, timedOut]).finally(() => clearTimeout(timer));
@@ -3560,6 +3598,10 @@ export class TerminalPanelManager extends EventEmitter {
       clearTimeout(terminal.outputFlushTimer);
       terminal.outputFlushTimer = null;
     }
+    if (terminal.loggedSessionIdReadTimer) {
+      clearTimeout(terminal.loggedSessionIdReadTimer);
+      terminal.loggedSessionIdReadTimer = undefined;
+    }
     try {
       this.flushOutputBuffer(terminal);
     } finally {
@@ -3796,6 +3838,10 @@ export class TerminalPanelManager extends EventEmitter {
         clearTimeout(terminal.outputFlushTimer);
         terminal.outputFlushTimer = null;
       }
+      if (terminal.loggedSessionIdReadTimer) {
+        clearTimeout(terminal.loggedSessionIdReadTimer);
+        terminal.loggedSessionIdReadTimer = undefined;
+      }
       disposeFlowControlRecord(terminal.flowControl);
       terminal.screenEmulator?.dispose();
       this.terminals.delete(panelId);
@@ -3943,6 +3989,10 @@ export class TerminalPanelManager extends EventEmitter {
         if (terminal.outputFlushTimer) {
           clearTimeout(terminal.outputFlushTimer);
           terminal.outputFlushTimer = null;
+        }
+        if (terminal.loggedSessionIdReadTimer) {
+          clearTimeout(terminal.loggedSessionIdReadTimer);
+          terminal.loggedSessionIdReadTimer = undefined;
         }
         disposeFlowControlRecord(terminal.flowControl);
 

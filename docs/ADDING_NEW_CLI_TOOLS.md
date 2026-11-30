@@ -45,7 +45,7 @@ same ids. The schema is `$defs/agent` and `$defs/agentChat` in
 | `terminal.paneMcpConfigFlag` | The flag that takes an MCP config file for one launch (`<flag>=<file>`) whose `pane` server replaces the user-level one; Pane's terminal tabs then reach its tools over HTTP. Set it only when a probe shows the CLI replaces, not duplicates, the user entry |
 | `terminal.promptArgument` | The CLI takes the starting message as a command argument. Without it, Pane types the message once the status manifest shows the agent's idle input box (below) |
 | `terminal.configDir` | The CLI's project config folder (`.claude`), copied into new worktrees by default |
-| `terminal.session` | How the CLI opens a saved conversation: `flag`, `minimumVersion` (the doctor checks `--help` for the flag), `idPattern`, `idFlags` (other flags that open a conversation by id), `selectors` (flags with which a command picks its own conversation), `paneChoosesId` (the flag also creates the conversation, so Pane picks the id), `exitIdPattern` (reads the id the CLI prints when its TUI exits) and `idLog` (a per-process log the running CLI writes, from which Pane reads the id before it exits) |
+| `terminal.session` | How the CLI opens a saved conversation: `flag`, `minimumVersion` (the doctor checks `--help` for the flag), `idPattern`, `idFlags` (other flags that open a conversation by id), `selectors` (flags with which a command picks its own conversation), `paneChoosesId` (the flag also creates the conversation, so Pane picks the id), `exitIdPattern` (reads the id the CLI prints when its TUI exits) and `idLog` (a log the running CLI writes, directed per panel with `idLog.flag` or matched in `idLog.dir` by process id, from which Pane reads the open conversation id) |
 | `install` | Install page `url` and install `command`, shown when the CLI is missing or too old, and `fallbackPaths` where the installer puts the CLI when it is not on PATH |
 | `transcriptDirs` | Folders, relative to the home the CLI runs with, that hold its session transcripts. Before Pane deletes a folder it owns, it moves these out of it into `<pane-dir>/agent-logs/<agent>/` ([The scratch folder](SESSIONS.md#the-scratch-folder)) |
 | `signIn` | Arguments to the CLI that sign it in, run in a terminal tab when a chat agent advertises no terminal sign-in of its own; required with `chat` |
@@ -144,16 +144,16 @@ file to attach and sends a slash command to the model as text.
 Antigravity (`agy`) allocates its own conversation UUID on the first message.
 Its config entry sets `terminal.session` (`flag: "--conversation"`, `idFlags`,
 `exitIdPattern`, `idLog`, `selectors`) without `paneChoosesId`, so a fresh
-launch runs bare (`agy --dangerously-skip-permissions`) and a restart or update
-recovery reopens the captured UUID with `--conversation <id>`. Pane captures the
-UUID two ways. While agy runs, it reads the log that agy process writes
-(`~/.gemini/antigravity-cli/log/cli-<time>.log`, matched to the tab by the
-foreground process id), every 5 seconds until it finds one, and once more when a quit or update saves
-the tab, so a conversation opened with `/resume` is the one that reopens. When agy leaves its
-TUI, it reads the two-line resume block agy prints at column 0
-(`Resume with -c (or command below):` followed by `agy --conversation=<uuid>`).
-On Windows only the exit block counts, so an agy conversation still open when
-Pane quits starts fresh there.
+launch starts without `--conversation` and a restart or update recovery reopens
+the captured UUID with `--conversation <id>`. Direct launches pass
+`--log-file <pane-dir>/agent-id-logs/<panel-hash>.log` (`idLog.flag`); Pane
+reads the last conversation id from that log's tail every 5 seconds on output
+(including `/new` and `/resume` switches), when saving the tab, and synchronously
+when resolving the next launch. Launches that do not take `--log-file` fall back
+to matching `~/.gemini/antigravity-cli/log/cli-<time>.log` by foreground process
+id on macOS and Linux, and to the two-line resume block agy prints at column 0
+when leaving its TUI (`Resume with -c (or command below):` followed by
+`agy --conversation=<uuid>`).
 
 A held starting message waits for positive evidence of the agent's own input
 box: its manifest's `visibleIdle` rule, or the composer signature in

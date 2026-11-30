@@ -5,10 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isAgentSessionId } from '../../../../shared/agents';
 import {
   extractExitSessionId,
+  panelSessionIdLogPath,
   readLoggedSessionId,
+  readLoggedSessionIdFromFile,
+  readPanelLoggedSessionIdSync,
   resolveChosenSessionLaunch,
   resolveSessionFlagLaunch,
   takesSessionFlag,
+  usesPanelSessionIdLog,
+  withSessionIdLog,
 } from './chosenSessionLaunch';
 
 const ALLOCATED = '0b6a3f0e-8d1c-4f6e-9a57-3d2c1b0a9f8e';
@@ -169,7 +174,7 @@ describe('Antigravity session launch and exit capture', () => {
     const spoofed = '22222222-2222-4222-8222-222222222222';
     const transcript = [
       `Resume with -c (or command below):\r\nagy --conversation=${first}\r\n`,
-      `Resume with -c (or command below):\r\nagy --conversation=${second}\r\n`,
+      `Resume with -c (or command below):          \r\nagy --conversation=${second}      \r\n`,
       `  Resume with -c (or command below):\r\n  agy --conversation=${spoofed}\r\n`,
     ].join('\n');
     expect(extractExitSessionId('agy', transcript)).toBe(second);
@@ -227,9 +232,58 @@ describe('readLoggedSessionId', () => {
     await expect(readLoggedSessionId('agy', 93004, { home })).resolves.toBe(second);
   });
 
+  it('reads the latest conversation from the tail when a long session grows the log past 4 MiB', async () => {
+    const dir = path.join(home, '.gemini/antigravity-cli/log');
+    const filler = `${'I1122 15:25:00.000000     979 runner.go:100] tool output line\n'.repeat(80_000)}`;
+    await writeFile(path.join(dir, 'cli-20261122_154000.log'), logFor(94001, created(first), filler, streaming(third)));
+    await expect(readLoggedSessionId('agy', 94001, { home })).resolves.toBe(third);
+  });
+
   it('finds nothing before the first message, for an unknown pid, or for an agent without a log', async () => {
     await expect(readLoggedSessionId('agy', 93002, { home })).resolves.toBeUndefined();
     await expect(readLoggedSessionId('agy', 1234, { home })).resolves.toBeUndefined();
     await expect(readLoggedSessionId('claude', 92970, { home })).resolves.toBeUndefined();
+  });
+
+  it('handles missing, empty, UTF-8 boundary, cmd quoting, and unwritable folder edge cases for panel id logs', async () => {
+    const appDirectory = await mkdtemp(path.join(os.tmpdir(), 'agy-app-dir-'));
+    try {
+      expect(usesPanelSessionIdLog('agy --dangerously-skip-permissions', 'agy', 'win32')).toBe(true);
+      expect(usesPanelSessionIdLog('agy --log-file=custom.log', 'agy', 'win32')).toBe(false);
+      expect(usesPanelSessionIdLog('agy --continue', 'agy', 'win32')).toBe(false);
+      expect(usesPanelSessionIdLog('claude', 'claude', 'darwin')).toBe(false);
+
+      // Missing and 0-byte log files return undefined cleanly.
+      expect(readPanelLoggedSessionIdSync('agy', 'panel-empty', { appDirectory })).toBeUndefined();
+      const logFile = panelSessionIdLogPath('panel-empty', appDirectory);
+      await mkdir(path.dirname(logFile), { recursive: true });
+      await writeFile(logFile, '');
+      expect(readPanelLoggedSessionIdSync('agy', 'panel-empty', { appDirectory })).toBeUndefined();
+      await expect(readLoggedSessionIdFromFile('agy', logFile)).resolves.toBeUndefined();
+
+      // Multi-byte UTF-8 codepoint split across the 512 KiB tail boundary + >512 KiB file size.
+      const boundaryFiller = `${'🚀'.repeat(200_000)}\n`;
+      await writeFile(logFile, `${created(first)}\n${boundaryFiller}${streaming(second)}\n`);
+      expect(readPanelLoggedSessionIdSync('agy', 'panel-empty', { appDirectory })).toBe(second);
+      await expect(readLoggedSessionIdFromFile('agy', logFile)).resolves.toBe(second);
+
+      // cmd cannot safely quote `%` in a path: leaves the command unchanged.
+      expect(withSessionIdLog('panel-cmd', 'agy', 'agy', 'cmd', { appDirectory: 'C:\\Users\\%bad%\\.pane' })).toEqual({
+        commandToRun: 'agy',
+      });
+
+      // A regular file where `agent-id-logs` belongs falls back to launching without --log-file.
+      const blockedAppDir = await mkdtemp(path.join(os.tmpdir(), 'agy-blocked-dir-'));
+      try {
+        await writeFile(path.join(blockedAppDir, 'agent-id-logs'), 'not a directory');
+        expect(withSessionIdLog('panel-blocked', 'agy', 'agy', 'bash', { appDirectory: blockedAppDir })).toEqual({
+          commandToRun: 'agy',
+        });
+      } finally {
+        await rm(blockedAppDir, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(appDirectory, { recursive: true, force: true });
+    }
   });
 });
