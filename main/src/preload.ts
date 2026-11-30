@@ -32,6 +32,7 @@ import type {
   RemoteHostSetupResult,
   RemoteHostSetupTerminalCommandResult,
   RemotePaneConnectionState,
+  RestorePhase,
   RemoteConnectionCheckStage,
   RemoteHostSetupProgress,
   RemotePaneConnectionProfile,
@@ -875,7 +876,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   remoteDaemon: {
-    restoreComplete: (restoreId: number, error?: string): Promise<void> => ipcRenderer.invoke('remote-daemon:restore-complete', restoreId, error),
+    restoreComplete: (restoreId: number, error?: string, phases?: RestorePhase[]): Promise<void> => ipcRenderer.invoke('remote-daemon:restore-complete', restoreId, error, phases),
     /** The renderer now handles restorations; main resends one it sent too early. */
     restoreReady: (): void => ipcRenderer.send('remote-daemon:restore-ready'),
     getConfig: (): Promise<IPCResponse<RemoteDaemonConfig>> => invokeIpc('remote-daemon:get-config'),
@@ -926,8 +927,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       invokeIpc('remote-daemon:save-tailnet-machine', input),
     runCheckFix: (checkId: number, stage: RemoteConnectionCheckStage): Promise<IPCResponse<RemotePaneConnectionState>> =>
       invokeIpc('remote-daemon:run-check-fix', { checkId, stage }),
-    dismissCheck: (checkId: number): Promise<IPCResponse<RemotePaneConnectionState>> =>
-      invokeIpc('remote-daemon:dismiss-check', { checkId }),
     cancelSwitch: (computerId: string): Promise<IPCResponse<{ cancelled: boolean }>> =>
       invokeIpc('remote-daemon:cancel-switch', computerId),
     onSetupProgress: (callback: (progress: RemoteHostSetupProgress) => void) => {

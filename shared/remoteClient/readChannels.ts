@@ -111,6 +111,13 @@ export const REMOTE_READ_CHANNELS = new Set([
   'sessions:get-file-diff',
   // A Pane's git status, for the chat's PR item: returns the cached status and starts a refresh, safe to resend.
   'sessions:get-git-status',
+  // What the window reads about a host while it restores a switch to it; each only reads the host's state.
+  'sessions:get-pane-order',
+  'sessions:get-resumable',
+  'archive:get-progress',
+  'ssh-hosts:list',
+  'terminal:get-shell-settings',
+  'pane-chat:intro-offer',
 ]);
 
 
@@ -137,11 +144,14 @@ export const REMOTE_STREAMLESS_CHANNELS = new Set([
   'relay:client:preview-address',
 ]);
 
-/** Idempotent viewer bookkeeping required to restore a connected workspace. `panels:initialize` starts a terminal only once. */
+/**
+ * Idempotent viewer bookkeeping required to restore a connected workspace. `panels:initialize` starts a terminal only once;
+ * `sessions:set-active-session` only tells the host which Pane to refresh git status for first.
+ */
 export const REMOTE_RESTORE_CHANNELS = new Set([
   'panels:initialize', 'terminal:resize', 'panels:resize-terminal', 'terminal:setVisibility',
   'terminal:ack', 'terminal:resetFlowControl', 'sessions:mark-viewed',
-  'panels:set-active', 'terminal:reply',
+  'panels:set-active', 'terminal:reply', 'sessions:set-active-session',
 ]);
 
 /** A host that runs each request id once refuses a write with this code, before running it, while its memory of answers is full; resending is safe. */

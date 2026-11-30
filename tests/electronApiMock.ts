@@ -2255,10 +2255,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         onSetupProgress: (callback: MockEventCallback) =>
           subscribe('remote-daemon:setup-progress', callback),
         runCheckFix: () => success(clone(remoteConnectionState)),
-        dismissCheck: () => {
-          setRemoteConnectionState({ check: null });
-          return success(clone(remoteConnectionState));
-        },
         cancelSwitch: () => success({ cancelled: false }),
       }),
       uiState: namespace({

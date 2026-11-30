@@ -975,19 +975,6 @@ function App() {
     setIsUpdateDialogOpen(true);
   }, []);
 
-  // Pane's own update dialog, for a host that runs a newer Pane; Settings → General when the check fails.
-  const updatePane = useCallback(async () => {
-    try {
-      const response = await API.checkForUpdates();
-      if (response.success && response.data) {
-        handleUpdateRequest(response.data);
-        return;
-      }
-    } catch (error) {
-      console.warn('Update check failed:', error);
-    }
-    openSettings({ category: 'general', setting: 'check-updates-now' });
-  }, [handleUpdateRequest, openSettings]);
 
   // The release the version check found; a renderer reload loses it, so ask again.
   const openAvailableUpdate = useCallback(async () => {
@@ -1095,7 +1082,7 @@ function App() {
         {/* The checklist carries its own fix buttons, so it never dims. */}
         <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck} covered={sidebarMaximized}>
           {shownConnectionCheck
-            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} onUpdatePane={() => void updatePane()} />
+            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} />
             : offlineMachineShown
               ? <MachineOfflineView onMachineDetails={() => openSettings({ category: 'remote-access', setting: 'remote-machines' })} />
               : <SessionView />}

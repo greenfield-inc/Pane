@@ -390,7 +390,8 @@ the connection's stages. The first stage that fails shows what went wrong and a
 fix. A computer this desktop heard from in the last 30 seconds (its dot is
 green) connects without the checklist. If its last address stops answering,
 Pane looks the computer up and tries once more; only when that also fails does
-the checklist show. Pressing another computer while a connection is still being checked
+the checklist show. Once the workspace loads the checklist closes by itself:
+nothing on it waits for a click. Pressing another computer while a connection is still being checked
 stops that check and leaves the window where it was. The same checklist appears when Pane gives up reconnecting after five
 minutes, and from **Retry now** on the "Reconnecting to <machine>…" banner. That
 banner appears once the connection has been down for 10 seconds; until then
@@ -403,6 +404,10 @@ without one reconnects. One failed request fails only itself; three requests in
 a row that get no answer reconnect. Reconnects wait 250 ms, 750 ms and 2 s, then
 double up to 30 s between tries. A computer linked through Pane's relay is
 retried at least every 5 seconds and never given up on while Pane is open.
+After an hour without an answer a relay computer is retried about once a
+minute. A saved relay computer that is not on screen and has not answered once
+since Pane opened slows down after two minutes. Either reconnects at once when
+it comes back and reaches this computer, when you switch to it, or on Retry.
 
 | Stage | Fails when | Fix |
 |---|---|---|
@@ -410,11 +415,11 @@ retried at least every 5 seconds and never given up on while Pane is open.
 | Host reachable | The host times out or its name does not resolve; a Tailscale machine is offline | Check that both computers are on the same network or tailnet |
 | Pane daemon running / Pane open | The host refuses the connection, or a proxy such as Tailscale Serve answers 502-504 | Start it, or Copy command |
 | Signed in | The host rejects this computer's token or password | Paste new code, or Enter password |
-| Versions match | The host runs a different Pane version (a warning; the workspace still loads) | Update it, or Update Pane on this computer |
+| Versions match | Never: a host on another Pane version connects all the same. The row names the older side, and the computer's row in the machine menu and in Settings says "Update available" | Update Pane on the older side when convenient |
 | Workspace loaded | The host answered but the workspace did not restore | Retry |
 
-**Start it** and **Update it** run one fixed command on the host over your own
-SSH config. They appear only when exactly one `Host` alias in `~/.ssh/config`
+**Start it** runs one fixed command on the host over your own
+SSH config. It appears only when exactly one `Host` alias in `~/.ssh/config`
 matches the host: its Tailscale machine name, or the first label of the host
 name in its address (`devbox` for `devbox.tail1234.ts.net`). Pane runs:
 
@@ -430,7 +435,9 @@ host yourself:
 | Fix | Code host (daemon) | Tailscale machine (Pane app) |
 |---|---|---|
 | Start it | `npx --yes runpane@latest daemon repair --yes` | `open -a Pane` (macOS hosts only; otherwise open Pane there) |
-| Update it | `npx --yes runpane@latest update && npx --yes runpane@latest daemon repair --yes` | `npx --yes runpane@latest update` |
+
+To update a host, run `npx --yes runpane@latest update` on it (then
+`npx --yes runpane@latest daemon repair --yes` for a code host's daemon).
 
 `daemon repair` uses the default daemon data directory, `~/.pane_remote`. For a
 host set up with another `--pane-dir`, run `runpane daemon repair --pane-dir

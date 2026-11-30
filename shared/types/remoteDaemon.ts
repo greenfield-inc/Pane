@@ -394,18 +394,35 @@ export interface RemotePaneConnectionState {
   access?: ReadOnlyMark;
   lastError: string | null;
   lastSeenAt: string | null;
-  /** The latest connection checklist, while a connect the user started runs, failed or warns. */
+  /** The latest connection checklist, while a connect the user started runs or failed. */
   check?: RemoteConnectionCheck | null;
+  /** Set while the active host runs another Pane version than this app. */
+  versionNotice?: RemoteVersionNotice | null;
+}
+
+/** One part of a window's restoration after a connect, and how long it took; main logs them so a slow switch can be traced. */
+export interface RestorePhase {
+  phase: string;
+  ms: number;
+}
+
+/** The active host and this app run different Pane versions. Shown as a quiet note on the machine's row; it never stops a connect. */
+export interface RemoteVersionNotice {
+  /** Which side runs the older Pane. */
+  older: 'host' | 'app';
+  /** The host's Pane version; null from a host too old to report one. */
+  hostVersion: string | null;
+  appVersion: string;
 }
 
 /** The stages of connecting to a remote Pane, in checklist order. `tailscale` runs only for codeless hosts. */
 export type RemoteConnectionCheckStage = 'tailscale' | 'reachable' | 'running' | 'signed-in' | 'version' | 'workspace';
 
-export type RemoteConnectionCheckRowStatus = 'waiting' | 'running' | 'passed' | 'failed' | 'warning';
+export type RemoteConnectionCheckRowStatus = 'waiting' | 'running' | 'passed' | 'failed';
 
 /**
  * What a row's button does. `run-on-host` asks main to run the row's fixed command on the host over
- * the user's SSH config (Start it, Update it); `copy-command` copies `command` to run there by hand.
+ * the user's SSH config (Start it); `copy-command` copies `command` to run there by hand.
  */
 export type RemoteConnectionCheckFixKind =
   | 'run-on-host'
@@ -413,8 +430,7 @@ export type RemoteConnectionCheckFixKind =
   | 'open-tailscale'
   | 'download-tailscale'
   | 'paste-code'
-  | 'enter-password'
-  | 'update-pane';
+  | 'enter-password';
 
 export interface RemoteConnectionCheckFix {
   kind: RemoteConnectionCheckFixKind;
@@ -426,11 +442,11 @@ export interface RemoteConnectionCheckFix {
 export interface RemoteConnectionCheckRow {
   stage: RemoteConnectionCheckStage;
   status: RemoteConnectionCheckRowStatus;
-  /** The row's text: the stage name once it passes or while it waits, the problem when it fails or warns. */
+  /** The row's text: the stage name once it passes or while it waits, the problem when it fails. */
   label: string;
   /** A short value on the right of a passed row, such as "38 ms" or a version. */
   metric?: string;
-  /** One more line under a failed or warning row. */
+  /** One more line under a failed row. */
   detail?: string;
   fix?: RemoteConnectionCheckFix;
 }
@@ -443,8 +459,8 @@ export interface RemoteConnectionCheck {
   /** How this computer reaches the host, for the card's subtitle: the route's name when the computer has several. */
   route: 'Tailscale' | 'SSH tunnel' | 'URL' | ComputerRouteLabel;
   address: string;
-  /** `warning`: connected, but a row warns, so the card waits for "Continue to workspace". */
-  outcome: 'running' | 'failed' | 'warning' | 'passed';
+  /** `passed` closes the card on its own; only `failed` keeps it open. */
+  outcome: 'running' | 'failed' | 'passed';
   rows: RemoteConnectionCheckRow[];
   /** When this app last heard from the host since it launched; not saved. */
   lastConnectedAt: string | null;

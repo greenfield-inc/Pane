@@ -31,6 +31,12 @@ import {
 
 /** A client gives up after its reconnect budget; a saved machine may sleep for hours, so try again this often. */
 const RETRY_AFTER_GIVE_UP_MS = 60_000;
+/**
+ * A saved relay computer that has not answered once since Pane opened is probably gone, not asleep:
+ * after this long it is retried about once a minute instead of every 5 s. It still reconnects at
+ * once when it reaches this computer first, or on Retry.
+ */
+const UNANSWERED_SLOW_AFTER_MS = 2 * 60_000;
 /** A computer the side check proved is checked again after this long. */
 const SIDE_CHECK_AGAIN_MS = 24 * 60 * 60 * 1000;
 /** After a side check that proved nothing, the next waits this long, doubling up to an hour. */
@@ -282,6 +288,14 @@ export class MachineConnections {
     }
   }
 
+  /**
+   * The window just connected to this machine, so it answers: an offline background connection to it
+   * retries now instead of waiting out its backoff, which is up to a minute for one that had not answered.
+   */
+  retryIfOffline(machineId: string): void {
+    if (this.machines.get(machineId)?.state.status === 'offline') void this.retry(machineId).catch(() => undefined);
+  }
+
   /** Reconnects a saved machine now instead of waiting for its next retry. */
   async retry(machineId: string): Promise<void> {
     const machine = this.machines.get(machineId);
@@ -345,6 +359,7 @@ export class MachineConnections {
       client: this.createClient(profile, {
         machineId: this.deps.configManager.getConfig().machineId,
         routes,
+        unansweredSlowAfterMs: UNANSWERED_SLOW_AFTER_MS,
         prepareRoute: (route) => this.deps.routes?.prepare(route) ?? Promise.resolve(route.profile),
         eventSink: { send: (channel, ...args) => { if (isCurrent() && isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: id, channel, args }); } },
         onConnectionStateChange: (status, _error, metadata) => {
