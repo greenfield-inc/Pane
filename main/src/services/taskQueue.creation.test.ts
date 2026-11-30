@@ -462,7 +462,8 @@ describe('setup line for a skipped node_modules copy', () => {
     await queue.waitForSetup(created.id);
     // SAFETY: setupLineWrites holds the line writes that waitForSetup does not await.
     await Promise.allSettled([...testAccess<{ setupLineWrites: Map<string, Promise<void>> }>(queue).setupLineWrites.values()]);
-    return notices.mock.calls.map(([, line]) => line);
+    // Only this Pane's terminal: a late line from an earlier test's Pane can still arrive here.
+    return notices.mock.calls.filter(([panelId]) => panelId === `terminal-${created.id}`).map(([, line]) => line);
   }
 
   it('says once that node_modules was not copied, before the install starts', async () => {
