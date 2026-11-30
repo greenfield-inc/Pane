@@ -36,6 +36,8 @@ async function openApp(page: Page, options: SessionFixtureOptions = {}) {
 
 const dialog = (page: Page) => page.getByTestId('create-new-dialog');
 const to = (page: Page) => dialog(page).getByRole('combobox', { name: 'To', exact: true });
+// To's list floats in the dialog's portal layer, outside the dialog's own box (round 6).
+const toList = (page: Page) => page.getByRole('listbox', { name: 'Agents and profiles' });
 
 test('with Profiles off, New and the + beside Sessions open the dialogs they always did', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('s1', 'Before', '', '', '2026-09-16T12:00:00.000Z')], [], { agentFarmProfiles: PROFILES });
@@ -66,7 +68,7 @@ test('Create New by keyboard: To filters to listed profiles, Return picks and mo
   await expect(dialog(page).locator('kbd')).toHaveCount(0);
   await expect(dialog(page)).not.toContainText('↵');
   await page.keyboard.type('green');
-  const options = dialog(page).getByRole('listbox', { name: 'Agents and profiles' }).getByRole('option');
+  const options = toList(page).getByRole('option');
   await expect(options).toHaveText([/Greenfield orchestrator/, /Greenfield seo/]);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowUp');
@@ -94,9 +96,9 @@ test('Create New skips the optional name and message: the Session is named from 
   await openApp(page);
   await page.getByTestId('new-orchestration-session').click();
   await page.keyboard.type('seo');
-  await expect(dialog(page).getByRole('listbox', { name: 'Agents and profiles' })).toBeVisible();
+  await expect(toList(page)).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(dialog(page).getByRole('listbox', { name: 'Agents and profiles' })).toBeHidden();
+  await expect(toList(page)).toBeHidden();
   await expect(dialog(page)).toBeVisible();
   await expect(to(page)).toHaveValue('Claude');
   await page.keyboard.press('Tab');
@@ -129,7 +131,7 @@ test('a remembered profile in To stays selected when the profiles arrive, so typ
   await expect(to(page)).toHaveValue('Greenfield orchestrator');
   await page.keyboard.type('codex');
   await expect(to(page)).toHaveValue('codex');
-  await expect(dialog(page).getByRole('listbox', { name: 'Agents and profiles' }).getByRole('option')).toHaveText([/^Codex/]);
+  await expect(toList(page).getByRole('option')).toHaveText([/^Codex/]);
 });
 
 test('Run on has a default, lists the other machines, and Create names no machine; another machine creates there', async ({ page }) => {
@@ -141,7 +143,8 @@ test('Run on has a default, lists the other machines, and Create names no machin
         { id: 'travel', label: 'travel-laptop', kind: 'remote', status: 'offline', offlineSince: '2026-10-30T09:14:00' },
       ],
       reads: { build: {
-        'chat-tab:profiles': { success: true, data: { profiles: [profile('pane/claude'), profile('greenfield/business')] } },
+        // The host answers chat-tab:profiles with the list itself, not { success, data } (round 6, build 13).
+        'chat-tab:profiles': { profiles: [profile('pane/claude'), profile('greenfield/business')] },
         'orchestration-sessions:list': { success: true, data: { sessions: [{ name: 'New chat' }] } },
       } },
     },
@@ -192,7 +195,7 @@ test('More options holds the old Create Session settings, Back returns, and they
   // In WSL, profiles can't start and images can't be attached.
   await to(page).focus();
   await page.keyboard.type('orch');
-  await expect(dialog(page).getByTestId('to-choice-profile:greenfield/orchestrator')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('to-choice-profile:greenfield/orchestrator')).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape');
   await dialog(page).getByTestId('create-new-submit').click();
   await expect(dialog(page)).toHaveCount(0);
@@ -523,4 +526,56 @@ test('a project\'s + opens Create New as a Pane in that project, on this compute
   await expect(dialog(page).getByRole('heading', { name: 'New Pane', exact: true })).toBeVisible();
   await expect(dialog(page).getByLabel('Project', { exact: true })).toHaveValue('2');
   await expect(page.getByRole('dialog', { name: 'Create Pane' })).toHaveCount(0);
+});
+
+// Round 6, build 13 bugs: plain Claude and Codex are always first and in view, the To list floats over
+// the dialog without clipping, and the dialog itself never scrolls for it.
+const ROUND6_VIEWPORT = { width: 1100, height: 620 };
+
+async function expectAgentsFirstAndInView(page: Page) {
+  const agents = page.getByTestId('to-list-agents');
+  await expect(agents.getByRole('option')).toHaveText([/^Claude/, /^Codex/]);
+  await expect(toList(page).getByRole('option').first()).toHaveText(/^Claude/);
+  for (const key of ['agent:claude', 'agent:codex']) await expect(page.getByTestId(`to-choice-${key}`)).toBeInViewport({ ratio: 1 });
+}
+
+async function expectListFloatsOverDialog(page: Page) {
+  const field = await layoutBox(to(page));
+  const list = await layoutBox(toList(page));
+  // Below To, inside the window, and To itself still in view: the dialog didn't scroll it away.
+  expect(list.y).toBeGreaterThanOrEqual(field.y + field.height);
+  expect(list.y + list.height).toBeLessThanOrEqual(ROUND6_VIEWPORT.height);
+  await expect(to(page)).toBeInViewport({ ratio: 1 });
+  const scrolled = await dialog(page).evaluate(element => [...element.querySelectorAll('*')].some(node => node.scrollTop > 0));
+  expect(scrolled).toBe(false);
+}
+
+test('To keeps Claude and Codex first and in view when the profiles fail to load (round 6)', async ({ page }) => {
+  await page.setViewportSize(ROUND6_VIEWPORT);
+  await openApp(page, { agentFarmProfiles: { profiles: [], error: "Pane couldn't list its Agent Farm profiles: agent-farm exited 1. Restart Pane, then try again." } });
+  await page.getByTestId('new-orchestration-session').click();
+  await to(page).click();
+  await expectAgentsFirstAndInView(page);
+  await expect(toList(page)).toContainText("Pane couldn't list its Agent Farm profiles");
+  await expectListFloatsOverDialog(page);
+});
+
+for (const scheme of ['light', 'dark'] as const) test(`To keeps Claude and Codex in view above a selected profile and a long list, and floats over the dialog (round 6, ${scheme})`, async ({ page }, testInfo) => {
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.setViewportSize(ROUND6_VIEWPORT);
+  await openApp(page);
+  await page.getByTestId('new-orchestration-session').click();
+  await page.keyboard.type('seo');
+  await page.keyboard.press('Enter');
+  await expect(to(page)).toHaveValue('Greenfield seo');
+  await to(page).click();
+  await expect(page.getByTestId('to-choice-profile:greenfield/seo')).toHaveAttribute('aria-selected', 'true');
+  await expectAgentsFirstAndInView(page);
+  await expectListFloatsOverDialog(page);
+  await page.screenshot({ path: testInfo.outputPath(`round6-to-list-${scheme}.png`) });
+  // Scrolled to the end of the list, Claude and Codex are still there.
+  await page.getByTestId('to-list-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expectAgentsFirstAndInView(page);
+  // One heading per group.
+  await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
 });

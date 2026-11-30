@@ -124,6 +124,19 @@ function toReply(result: MachineResult): MachineReply & { data?: JsonValue } {
   return { success: reply.success, error: reply.error ?? undefined, details: reply.details ?? undefined, command: reply.command ?? undefined, data: reply.data };
 }
 
+/**
+ * A read whose host command answers with the value itself, not `{ success, data }` (such as
+ * chat-tab:profiles); a failure there already rejects with the host's error.
+ */
+async function readValue<Value>(machineId: string, machineName: string, channel: MachineReadChannel, what: string, schema: BoundarySchema<Value>): Promise<Value> {
+  const result = await machinesApi().read(machineId, channel, []);
+  try {
+    return decodeBoundary(result.data, schema);
+  } catch (cause) {
+    throw new Error(`${machineName}'s ${what} weren't readable: ${cause instanceof Error ? cause.message : String(cause)}. Pick the machine again to retry.`);
+  }
+}
+
 async function read<Value>(machineId: string, machineName: string, channel: MachineReadChannel, args: JsonValue[], schema: BoundarySchema<Value>): Promise<Value> {
   const reply = toReply(await machinesApi().read(machineId, channel, args));
   if (!reply.success) throw new Error(`${machineName} did not answer: ${reply.error ?? 'it gave no reason'}. Pick the machine again to retry.`);
@@ -151,7 +164,7 @@ export async function readRuntimes(machine: Pick<NewMachine, 'id' | 'name'>): Pr
 
 /** The Agent Farm profiles a Session can start with on that machine (T-63); Pane's plain ones are marked hidden. */
 export function readProfiles(machine: Pick<NewMachine, 'id' | 'name'>): Promise<AgentFarmProfileList> {
-  return read(machine.id, machine.name, 'chat-tab:profiles', [], agentFarmProfileListSchema);
+  return readValue(machine.id, machine.name, 'chat-tab:profiles', 'profiles', agentFarmProfileListSchema);
 }
 
 /** The names of the machine's Sessions, so an unnamed Session gets the next free name there. */
