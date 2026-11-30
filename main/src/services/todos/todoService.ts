@@ -16,6 +16,7 @@ import {
 } from './todoMessages';
 import { clockText, durationText, isKnownZone, nextMorning, snoozeWhen } from './snoozeClock';
 import { reviewLinks } from './reviewLinks';
+import { checkReviewSummary } from './reviewSummary';
 import { SUPERVISOR, dayOf, decideSupervisorAction, lastMovedAt, reminderText, attachReminderText, stuckCardText, type SupervisorInputs } from './supervisorRules';
 import { STATUS_ORDER, deriveTodoStatus, workingTabOf } from './todoStatus';
 import { NO_WAKE, type LinkedApproval, type StoredWake, type TodoPatch, type TodoStore } from './todoStore';
@@ -51,6 +52,9 @@ export interface CreatedTodoSession {
 }
 
 export type TypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
+
+/** A review card's References chips (T-157): the five most useful, then "+N more". */
+const REVIEW_REFERENCES_MAX = 5;
 
 export interface TodoCard {
   id: string;
@@ -983,7 +987,7 @@ export class TodoService extends EventEmitter {
 
   // ── Review, done, drop ──────────────────────────────────────────────────
 
-  async review(number: number, options: { summary?: string; noAttachments?: string }, actor: TodoActor): Promise<{ todo: TodoRecord; approvalId: string }> {
+  async review(number: number, options: { summary?: string; noAttachments?: string }, actor: TodoActor): Promise<{ todo: TodoRecord; approvalId: string; warnings?: string[] }> {
     const todo = this.require(number);
     this.requireOpen(todo, 'sent for review');
     const count = this.attachmentCount(todo);
@@ -991,8 +995,8 @@ export class TodoService extends EventEmitter {
       throw new PaneError('ERR_TODO_REVIEW_NO_ATTACHMENTS', `${todo.ref} has no attachments, so there is nothing for the person to review. Nothing was sent.`,
         `Attach what you are asking them to review (runpane todos attach ${todo.ref} <file|url>), or pass --no-attachments "<why>".`);
     }
-    // References only (T-154): each file once, the plan, PR and explainer first; "+N more" opens the to-do.
-    const { links, more } = reviewLinks(this.attachmentGroups(todo));
+    // References only (T-154): each file once, the plan, PR and explainer first, at most five (T-157); "+N more" opens the to-do.
+    const { links, more } = reviewLinks(this.attachmentGroups(todo), REVIEW_REFERENCES_MAX);
     // Asking again replaces the open review card, so one waits (T-19).
     const reviewTitle = `Review ${todo.ref}: `;
     for (const open of this.store.waitingApprovals()) {
@@ -1009,7 +1013,9 @@ export class TodoService extends EventEmitter {
       .then(result => this.onReviewAnswered(number, result))
       .catch(error => this.host.log(`[Todos] ${todo.ref} review failed`, error));
     this.changed();
-    return { todo: updated, approvalId: id };
+    // Posted anyway; the agent hears what would make the card decidable on its own (T-157).
+    const warnings = checkReviewSummary(options.summary);
+    return warnings.length ? { todo: updated, approvalId: id, warnings } : { todo: updated, approvalId: id };
   }
 
   private onReviewAnswered(number: number, result: NotifyResult): void {

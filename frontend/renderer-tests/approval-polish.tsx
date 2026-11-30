@@ -60,13 +60,16 @@ const REVIEW_LINKS = [
   { label: 'cross-machine-switching-explained.html', path: '/Users/you/.pane/todos/116/cross-machine-switching-explained.html' },
   { label: '#1780 Arrow keys show your other machines’ chat Sessions', url: 'https://github.com/greenfield-inc/Pane/pull/1780' },
   { label: 'build.md', path: '/Users/you/.pane/todos/116/build.md' },
-  { label: 'qa-1781.md', path: '/Users/you/.pane/todos/116/qa-1781.md' },
 ];
 // What main sent before T-154: every attachment in the subtitle (the person's screenshot).
 const DUMP = `Attachments: ${Array.from({ length: 90 }, (_, at) => ['doc · index.html', 'pr · PR #1767', 'findings · review-1770.md', 'plan · T-116-plan.html', 'doc · QA record'][at % 5]).join('; ')}`;
 const review: NotifyItem = {
   id: 'r116', ui: 'options', title: 'Review T-116: Plan: instant switching for Sessions on any machine (All machines)',
-  context: params.has('dump') ? DUMP : 'Switching to another machine’s Session is instant: the last PR lands typing, Enter and clicks there. QA passed on both Macs.',
+  context: params.has('dump') ? DUMP : [
+    'Switching to another Mac’s chat Sessions is now instant, and you can type into them from here.',
+    'Try it: on build 13 on both Macs, open All machines, arrow over the other Mac’s chats (they show at once), then rest on one or type to switch there.',
+    'Accept means: the last three PRs merge in order: the arrow keys for this Mac, the read-only mirror of the other Mac, then typing into it. They wait only on the base switching PR you approved yesterday; four of the eight are already merged.',
+  ].join('\n'),
   choices: [{ label: 'Accept', recommended: true }, { label: 'Ask for changes' }],
   links: REVIEW_LINKS,
   todo: { number: 116, title: 'Plan: instant switching for Sessions on any machine (All machines)', kind: 'review', moreAttachments: 84 },

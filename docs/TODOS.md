@@ -419,9 +419,16 @@ the desktop, and its approvals through `notify:remote-snapshot` and
 ## Review, accept, done
 
 1. When every done-when check is met, the orchestrator runs
-   `runpane todos review T-n --summary "<what to look at>"`. Pane raises a
-   review approval listing the attachments, and the to-do reads Waiting on
-   you. Asking again replaces the open review card, so only one waits.
+   `runpane todos review T-n --summary "<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>"`.
+   Pane raises a review approval whose subtitle is that summary, so you can
+   decide from the card alone: a plain headline of what was built, `Try it:`
+   with steps to follow, and `Accept means:` with which PRs merge, in what
+   order, and what blocks them, in words. Its References show the five most
+   useful attachments, each once (the plan, the newest PR and the explainer
+   first), and "+N more" opens the to-do's page. Pane warns the orchestrator
+   about a missing part or an id with nothing saying what it is (T-n, Q-n,
+   D-n, #n). The to-do reads Waiting on you. Asking again replaces the open
+   review card, so only one waits.
 2. You choose **Accept** or **Ask for changes**. Asking for changes sends your
    note back and returns the to-do to In progress. Commenting in the to-do's
    chat instead does the same, and closes the review card.

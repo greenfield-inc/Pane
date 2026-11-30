@@ -544,7 +544,9 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
             )}
           </div>
         )}
-        {item.context && <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-text-secondary" data-testid="approval-subtitle">{item.context}</p>}
+        {item.context && (item.todo?.kind === 'review'
+          ? <ReviewSubtitle text={item.context} />
+          : <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-text-secondary" data-testid="approval-subtitle">{item.context}</p>)}
         {item.revision && waiting && (
           <section className="mt-4 rounded-xl border border-status-info/30 bg-status-info/10 p-4" data-testid="approval-revision">
             <div className="flex items-center gap-2 text-[14px] font-semibold text-text-primary">
@@ -688,6 +690,32 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A review summary's labelled lines (T-157), shown with their label in bold. */
+const REVIEW_LABEL = /^(Try it:|Accept means:)\s*/iu;
+
+/**
+ * A to-do review card's subtitle (T-157): its headline, then "Try it:" and "Accept means:", one
+ * per line as the orchestrator wrote them, so the person decides from the card alone.
+ */
+function ReviewSubtitle({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="mt-1.5 text-[14px] leading-relaxed text-text-secondary" data-testid="approval-subtitle">
+      {lines.map((line, at) => {
+        const label = REVIEW_LABEL.exec(line);
+        if (label) {
+          return (
+            <p key={at} className="mt-1.5 whitespace-pre-wrap" data-review-part={label[1].toLowerCase().startsWith('try') ? 'try' : 'accept'}>
+              <span className="font-semibold text-text-primary">{label[1]}</span> {line.slice(label[0].length)}
+            </p>
+          );
+        }
+        return <p key={at} className={cn('whitespace-pre-wrap', at === 0 && 'font-medium text-text-primary')} data-review-part={at === 0 ? 'headline' : undefined}>{line}</p>;
+      })}
     </div>
   );
 }

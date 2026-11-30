@@ -112,8 +112,10 @@ test.describe('right-click on an approval tab (T-153)', () => {
 
 test('a to-do review card: the summary as its subtitle, References and +84 more (T-154)', async ({ page }) => {
   await page.goto('/renderer-tests/approval-polish.html?card=review');
-  await expect(page.getByTestId('approval-subtitle')).toHaveText(/^Switching to another machine’s Session is instant/);
-  await expect(page.getByTestId('approval-reference')).toHaveCount(6);
+  await expect(page.locator('[data-review-part="headline"]')).toHaveText(/^Switching to another Mac’s chat Sessions is now instant/);
+  await expect(page.locator('[data-review-part="try"]')).toHaveText(/^Try it: on build 13/);
+  await expect(page.locator('[data-review-part="accept"]')).toHaveText(/^Accept means: the last three PRs merge in order/);
+  await expect(page.getByTestId('approval-reference')).toHaveCount(5);
   await expect(page.getByTestId('approval-references-more')).toHaveText('+84 more');
 });
 

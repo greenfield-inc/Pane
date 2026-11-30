@@ -101,11 +101,26 @@ describe('TodoService', () => {
       }
       now += 1000;
       service.attach(todo.number, { target: 'https://github.com/o/r/pull/7' }, { kind: 'agent' });
-      await service.review(todo.number, { summary: 'Switching is instant on every machine.' }, { kind: 'agent' });
+      const summary = 'Switching is instant on every machine.\nTry it: arrow to the other Mac.\nAccept means: the switching PR merges; nothing blocks it.';
+      const result = await service.review(todo.number, { summary }, { kind: 'agent' });
       const card = host.cards[0];
-      expect(card.context).toBe('Switching is instant on every machine.');
-      expect(card.links?.map(link => link.label)).toEqual(['plan.html', 'PR #7', 'switching-explainer.html', 'a.md', 'd.md', 'c.md']);
-      expect(card.moreAttachments).toBe(1);
+      expect(card.context).toBe(summary);
+      // The five most useful (T-157); the rest are on the to-do's page.
+      expect(card.links?.map(link => link.label)).toEqual(['plan.html', 'PR #7', 'switching-explainer.html', 'a.md', 'd.md']);
+      expect(card.moreAttachments).toBe(2);
+      expect(result.warnings).toBeUndefined();
+    });
+
+    it('warns, and still posts, when a review summary can’t be decided from alone (T-157)', async () => {
+      const todo = await service.create({ title: 'Switching' }, person);
+      service.attach(todo.number, { target: '/r/plan.html' }, { kind: 'agent' });
+      const result = await service.review(todo.number, { summary: 'Merge after T-87.' }, { kind: 'agent' });
+      expect(host.cards).toHaveLength(1);
+      expect(result.warnings).toEqual([
+        expect.stringContaining('no "Try it:" line'),
+        expect.stringContaining('no "Accept means:" line'),
+        expect.stringContaining('names T-87 only by id'),
+      ]);
     });
 
     it('a sub-to-do’s attachment satisfies its parent’s review check', async () => {

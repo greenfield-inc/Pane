@@ -66,13 +66,17 @@ describe('ApprovalColumn', () => {
 
   it('T-154: a review card lists its References and a +N more chip, with only the summary as its subtitle', () => {
     const review: NotifyItem = {
-      ...q20, id: 'r1', title: 'Review T-116: Plan', context: 'Switching is instant on every machine.', questions: undefined,
+      ...q20, id: 'r1', title: 'Review T-116: Plan', context: 'Switching is instant on every machine.\nTry it: arrow to the other Mac.\nAccept means: the switching PR merges.', questions: undefined,
       choices: [{ label: 'Accept', recommended: true }, { label: 'Ask for changes' }],
       links: [{ label: 'T-116-plan.html', path: '/p/T-116-plan.html' }, { label: 'PR #1781', url: 'https://github.com/x/y/pull/1781' }],
       todo: { number: 116, title: 'Plan', kind: 'review', moreAttachments: 84 },
     };
     const markup = show(review);
-    expect(markup.match(/data-testid="approval-subtitle"[^>]*>([^<]*)</)?.[1]).toBe('Switching is instant on every machine.');
+    // The headline, then Try it and Accept means with their labels in bold (T-157); no attachment list.
+    expect(markup).toContain('data-review-part="headline">Switching is instant on every machine.</p>');
+    expect(markup).toContain('<span class="font-semibold text-text-primary">Try it:</span> arrow to the other Mac.');
+    expect(markup).toContain('<span class="font-semibold text-text-primary">Accept means:</span> the switching PR merges.');
+    expect(text(markup)).not.toContain('Attachments:');
     expect(text(markup)).toContain('References T-116-plan.html PR #1781 +84 more');
     expect(markup).toContain('data-testid="approval-references-more"');
     expect(text(show({ ...review, todo: { number: 116, title: 'Plan', kind: 'review' } }))).not.toContain('more');
