@@ -358,8 +358,10 @@ composer marks it in amber like a mode that never asks.
   as usual. The message is sent as the plain markdown you see.
 - The dock (approval and question cards, the status bar, the composer) floats
   over the conversation: only its cards and rows cover it, and the conversation
-  shows, scrolls and takes clicks in the gaps around them. Scrolled to the end,
-  the last message sits fully above the dock.
+  shows, scrolls and takes clicks in the gaps around them. Every card, row and
+  banner in it is opaque, tinted ones included, so the conversation never shows
+  through one (`tests/chat-dock-opaque.spec.ts` fails a new one that isn't).
+  Scrolled to the end, the last message sits fully above the dock.
 - **Status bar** (D-222, D-253, D-267, D-276): one muted line just above the composer,
   items split by dots, each opening what it names:
   - **Context left** ("Ctx 41%", amber at 20% or less) opens the tokens used,
