@@ -5,12 +5,13 @@ import type { CardFields } from '../notify/cardCheck';
 import { firstSentence } from '../notify/cardTidy';
 
 /**
- * A to-do question as an approval card (T-147). `runpane todos ask` and `todos comment --escalate`
- * take notify's card fields (`--title`, `--context`, `--choices`, `--questions`), checked by notify's
- * own admitCard: the same refusals and the same warnings. A requester that escalates without them
- * carries over what the orchestrator gave when it asked. With no title at all, Pane writes a short
- * one from the question, never the whole text: the question and the escalation go in full on the
- * Summary instead.
+ * A to-do question as an approval card (T-147). Approvals are only for asking a person, so only the two
+ * asks that reach the person make one: `todos comment --escalate` (the requester hands the question on)
+ * and `todos ask` when the requester is the person or is gone. Both take notify's card fields (`--title`,
+ * `--context`, `--choices`, `--questions`), checked by notify's own admitCard: the same refusals and the
+ * same warnings. A `todos ask` to an agent requester is plain text in its tab and never becomes a card.
+ * With no title, Pane writes a short one from the question, never the whole text: the question and the
+ * escalation go in full on the Summary instead.
  */
 
 /** A generated title is cut to this, as the card contract asks (80 to 100 characters). */
@@ -21,10 +22,10 @@ const SUBTITLE_MAX = 240;
 export interface TodoQuestionInput {
   /** The question in words: the orchestrator's `todos ask` text. */
   question: string;
-  /** The card fields the orchestrator gave with it. */
-  asked?: TodoQuestionCard;
-  /** Set when the requester escalates: who, their words, and the card fields they gave. */
-  escalation?: { by: string; text: string; card?: TodoQuestionCard };
+  /** The card fields whoever asks the person gave: the escalating requester, or the orchestrator asking the person. */
+  card?: TodoQuestionCard;
+  /** Set when the requester escalates: who, and their words. */
+  escalation?: { by: string; text: string };
   /** The subtitle Pane uses when nobody gave one and there is no escalation (the requester is gone, say). */
   fallbackContext?: string;
   /** For tests: the disk admitCard checks named files on. */
@@ -65,20 +66,18 @@ export function shortTitle(question: string): string {
   return clipText(firstSentence(line)?.head ?? line, TITLE_MAX);
 }
 
-function given(card: TodoQuestionCard | undefined): boolean {
+/** Whether the asker gave any card field. */
+export function hasCardFields(card: TodoQuestionCard | undefined): boolean {
   return Boolean(card && (card.title?.trim() || card.context?.trim() || card.choices?.length || card.questions?.length));
 }
 
-/** The escalation's own fields over the ones the orchestrator asked with; buttons come from one or the other, never mixed. */
-function merged(asked: TodoQuestionCard | undefined, escalated: TodoQuestionCard | undefined): TodoQuestionCard {
+/** Only the fields given, blank ones dropped; buttons are questions or choices, never both. */
+function givenFields(given: TodoQuestionCard | undefined): TodoQuestionCard {
   const card: TodoQuestionCard = {};
-  const title = escalated?.title?.trim() ? escalated.title : asked?.title;
-  const context = escalated?.context?.trim() ? escalated.context : asked?.context;
-  if (title?.trim()) card.title = title;
-  if (context?.trim()) card.context = context;
-  const buttons = escalated?.questions?.length || escalated?.choices?.length ? escalated : asked;
-  if (buttons?.questions?.length) card.questions = buttons.questions;
-  else if (buttons?.choices?.length) card.choices = buttons.choices;
+  if (given?.title?.trim()) card.title = given.title;
+  if (given?.context?.trim()) card.context = given.context;
+  if (given?.questions?.length) card.questions = given.questions;
+  else if (given?.choices?.length) card.choices = given.choices;
   return card;
 }
 
@@ -89,7 +88,7 @@ function merged(asked: TodoQuestionCard | undefined, escalated: TodoQuestionCard
  */
 export function todoQuestionCard(input: TodoQuestionInput): TodoQuestionCardResult {
   const { question, escalation } = input;
-  const card = merged(input.asked, escalation?.card);
+  const card = givenFields(input.card);
   const title = card.title ?? shortTitle(question);
   const summarySections: NotifySummarySection[] = [];
   // The question in full whenever the title doesn't already say all of it.
@@ -109,7 +108,7 @@ export function todoQuestionCard(input: TodoQuestionInput): TodoQuestionCardResu
 
   let fields: CardFields = { title, context, choices: card.choices, questions: card.questions };
   const warnings: string[] = [];
-  if (given(input.asked) || given(escalation?.card)) {
+  if (hasCardFields(input.card)) {
     const admitted = admitCard(fields, { tidy: false, files: input.files });
     warnings.push(...admitted.warnings);
     fields = admitted.card;
@@ -122,9 +121,4 @@ export function todoQuestionCard(input: TodoQuestionInput): TodoQuestionCardResu
   if (fields.questions?.length) result.questions = fields.questions;
   if (fields.links?.length) result.links = fields.links;
   return result;
-}
-
-/** Only what the asker gave, for storing with its question: Pane's generated parts are written again when it escalates. */
-export function askedCardOf(request: TodoQuestionCard): TodoQuestionCard | undefined {
-  return given(request) ? merged(request, undefined) : undefined;
 }

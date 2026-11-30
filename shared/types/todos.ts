@@ -119,14 +119,13 @@ export interface TodoActivity {
   deliveredAt?: number;
   /** The activity row this one answers (round 7): your reply under a card, or an agent's answer under your reply. */
   replyTo?: number;
-  /** On an orchestrator's question to its requester (T-147): the card fields it gave, which an escalation carries over. */
-  card?: TodoQuestionCard;
   createdAt: number;
 }
 
 /**
- * The approval card fields a to-do question takes (T-147): `runpane todos ask` and `todos comment --escalate`
- * accept `--title`, `--context`, `--choices` and `--questions` exactly as `runpane notify` does.
+ * The approval card fields a to-do question takes when it goes to the person (T-147), exactly as `runpane notify`
+ * takes them: `todos comment --escalate`, and `todos ask` when the requester is the person or is gone. A `todos ask`
+ * to an agent requester is plain text in its tab, never a card, so its fields are ignored with a warning.
  */
 export interface TodoQuestionCard {
   title?: string;

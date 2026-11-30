@@ -649,16 +649,18 @@ attachments first. `runpane docs read --doc docs/TODOS.md` has the whole model.
 - **Attach.** Attach every plan, mock-up, design, PR, findings file and decision page you produce or rely on, as soon as it exists. Read a to-do's attachments before you start on it.
   `runpane todos attach T-n <file|url> --kind plan|mockup|design|pr|findings|decision|doc`.
 - **Ask the requester first** with `runpane todos ask T-n "<question>"`, then
-  the person with `--todo T-n` on `runpane notify`. Give the question its
-  card with `--title`, `--context` and `--choices` (or `--questions`), as
-  `runpane notify` takes them: if it reaches the person, that is the card
-  they decide from. Workers ask you with
+  the person with `--todo T-n` on `runpane notify`. Asking an agent
+  requester is plain text typed into its tab, never an approval: Approvals
+  cards are only for questions to a person. So add the card fields
+  (`--title`, `--context`, `--choices` or `--questions`, as `runpane notify`
+  takes them) to `todos ask` only when the requester is the person or its
+  Session is gone. Workers ask you with
   `runpane report --state blocked --question "<question>" --todo T-n`. As a
-  requester, answer with `runpane todos comment T-n "<answer>"`, or run
-  `runpane todos comment T-n "<why>" --escalate` when you can't settle it,
-  with your own `--title`, `--context` and `--choices` when the orchestrator's
-  don't fit. Without any, Pane writes a short title and puts the whole text
-  in the card's Summary.
+  requester, answer with `runpane todos comment T-n "<answer>"`, or, when you
+  can't settle it, hand it to the person with
+  `runpane todos comment T-n "<why>" --escalate --title … --context … --choices '<json>'`:
+  that is the card they decide from. Without card fields, Pane writes a short
+  title and puts the whole question and your reason in the card's Summary.
 - **Reply with short summaries** in the to-do's chat:
   `runpane todos comment T-n "<text>"`, at most 2,000 characters. The person
   reads the full turn in the Session chat.

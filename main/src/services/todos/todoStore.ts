@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3-multiple-ciphers';
 import {
   TODO_ATTACHMENT_KINDS, TODO_STATES, TODO_WAKE_ACTIONS, todoRef,
   type TodoActivity, type TodoAttachment, type TodoAttachmentKind, type TodoAttachmentSource, type TodoAuthorKind,
-  type TodoDoneWhenItem, type TodoQuestionCard, type TodoRecord, type TodoRequester, type TodoSnooze, type TodoState, type TodoWakeAction,
+  type TodoDoneWhenItem, type TodoRecord, type TodoRequester, type TodoSnooze, type TodoState, type TodoWakeAction,
 } from '../../../../shared/types/todos';
 import { boundary, decodeBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
 import { ensureApprovalsSchema } from '../../database/approvalsSchema';
@@ -41,18 +41,9 @@ const activityRowSchema = boundary.object({
   id: boundary.number, todo_id: boundary.number, kind: boundary.enumeration('message', 'event'),
   author_kind: boundary.enumeration('person', 'agent', 'requester', 'pane'), author: boundary.string, author_tab: str,
   body: boundary.string, chat_ref: str, to_tab: str, to_name: str, delivered_at: num, reply_to: num, created_at: boundary.number,
-  // T-147: absent on a row read before ensureTodosSchema added it (never, in practice).
-  card: boundary.optional(str),
 });
 
 const chatRefSchema = boundary.object({ panelId: boundary.string, messageId: boundary.optional(boundary.string) });
-const cardChoiceSchema = boundary.object({ label: boundary.string, detail: boundary.optional(boundary.string), recommended: boundary.optional(boundary.boolean) });
-const questionCardSchema = boundary.object({
-  title: boundary.optional(boundary.string),
-  context: boundary.optional(boundary.string),
-  choices: boundary.optional(boundary.array(cardChoiceSchema)),
-  questions: boundary.optional(boundary.array(boundary.object({ title: boundary.string, choices: boundary.array(cardChoiceSchema), why: boundary.optional(boundary.string) }))),
-});
 
 /** A row or nothing; a row that doesn't decode throws instead of reading as absent. */
 function optionalRow<Value>(value: SqliteRow, schema: BoundarySchema<Value>): Value | undefined {
@@ -171,16 +162,6 @@ function decodeChatRef(json: string | null): TodoActivity['chatRef'] {
   }
 }
 
-/** A stored question card, or nothing when it doesn't read (it then asks as if none was given). */
-function decodeCard(json: string | null | undefined): TodoQuestionCard | undefined {
-  if (!json) return undefined;
-  try {
-    return decodeBoundary(JSON.parse(json), questionCardSchema);
-  } catch {
-    return undefined;
-  }
-}
-
 function toActivity(row: ReturnType<typeof activityRowSchema.decode>): TodoActivity {
   const activity: TodoActivity = {
     id: row.id, todoNumber: row.todo_id, kind: row.kind, authorKind: row.author_kind, authorName: row.author, body: row.body, createdAt: row.created_at,
@@ -192,8 +173,6 @@ function toActivity(row: ReturnType<typeof activityRowSchema.decode>): TodoActiv
   if (row.to_name) activity.toName = row.to_name;
   if (row.delivered_at !== null) activity.deliveredAt = row.delivered_at;
   if (row.reply_to !== null) activity.replyTo = row.reply_to;
-  const card = decodeCard(row.card);
-  if (card) activity.card = card;
   return activity;
 }
 
@@ -287,8 +266,6 @@ export interface NewActivity {
   toName?: string;
   /** The row this one answers (round 7). */
   replyTo?: number;
-  /** An orchestrator's question card (T-147). */
-  card?: TodoQuestionCard;
   now: number;
 }
 
@@ -480,11 +457,11 @@ export class TodoStore {
   // ── Activity (the to-do's chat) ─────────────────────────────────────────
 
   addActivity(input: NewActivity): TodoActivity {
-    const result = this.db.prepare(`INSERT INTO todo_activity (todo_id, kind, author_kind, author, author_tab, body, chat_ref, to_tab, to_name, reply_to, card, created_at)
-      VALUES (@todo_id, @kind, @author_kind, @author, @author_tab, @body, @chat_ref, @to_tab, @to_name, @reply_to, @card, @created_at)`).run({
+    const result = this.db.prepare(`INSERT INTO todo_activity (todo_id, kind, author_kind, author, author_tab, body, chat_ref, to_tab, to_name, reply_to, created_at)
+      VALUES (@todo_id, @kind, @author_kind, @author, @author_tab, @body, @chat_ref, @to_tab, @to_name, @reply_to, @created_at)`).run({
       todo_id: input.todoNumber, kind: input.kind, author_kind: input.authorKind, author: input.authorName, author_tab: input.authorTab ?? null,
       body: input.body, chat_ref: input.chatRef ? JSON.stringify(input.chatRef) : null, to_tab: input.toTab ?? null, to_name: input.toName ?? null,
-      reply_to: input.replyTo ?? null, card: input.card ? JSON.stringify(input.card) : null, created_at: input.now,
+      reply_to: input.replyTo ?? null, created_at: input.now,
     });
     const row = decodeBoundary(this.db.prepare('SELECT * FROM todo_activity WHERE id = ?').get(Number(result.lastInsertRowid)), activityRowSchema);
     return toActivity(row);

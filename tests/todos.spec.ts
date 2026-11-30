@@ -84,7 +84,7 @@ test('an orchestrator creates a to-do: own hidden Session, requester asked first
   }
 });
 
-test('an escalated question is a readable card: short title, subtitle, option buttons, the whole text in the Summary (T-147)', async ({ baseURL }) => {
+test('asking an agent requester is plain text; its escalation is a readable card: short title, subtitle, option buttons, the whole text in the Summary (T-147)', async ({ baseURL }) => {
   test.setTimeout(240_000);
   const { pane, page, close } = await setup('pane-todos-escalate', { VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port });
   try {
@@ -100,20 +100,26 @@ test('an escalated question is a readable card: short title, subtitle, option bu
       { label: 'Bundle 0.2.34 and 0.3.0', detail: 'Larger, with two copies to maintain.' },
       { label: 'Gate the upgrade behind the switch', detail: 'The same cost, plus switching logic.' },
     ];
-    // Refused as notify refuses it, before anything reaches the requester.
-    expect(await failure(pane, ['todos', 'ask', 'T-1', question, '--title', question], t1Ref)).toContain('past the 160 a card takes');
-    await json(pane, ['todos', 'ask', 'T-1', question, '--title', 'Ship Agent Farm 0.3.0 to everyone, retiring the old profile names?', '--context', "With Profiles off, a Session asking for an old name fails, which bends D-474 ('off = main').", '--choices', JSON.stringify(choices)], t1Ref);
+    const title = 'Ship Agent Farm 0.3.0 to everyone, retiring the old profile names?';
+    const context = "With Profiles off, a Session asking for an old name fails, which bends D-474 ('off = main').";
+    // Asking an agent requester is plain text in its tab, never an approval: card fields are ignored with a warning.
+    const asked = await json<{ routedTo: string; approvalId: string | null; warnings?: string[] }>(pane, ['todos', 'ask', 'T-1', question, '--title', title, '--context', context, '--choices', JSON.stringify(choices)], t1Ref);
+    expect(asked).toMatchObject({ routedTo: 'requester', approvalId: null, warnings: [expect.stringContaining('as text in its tab, not as an approval')] });
     await expect.poll(() => transcript(page, sessionA.panelId), { timeout: 30_000 }).toContain('Scope/approach finding from the Codex review');
-    // The requester escalates with words only: the orchestrator's title, subtitle and buttons carry over.
-    await json(pane, ['todos', 'comment', 'T-1', "I can't settle it: it bends D-474, so it is the person's call.", '--escalate'], sessionA);
+    // oxlint-disable-next-line pane/no-bare-todo-number -- one isolated Pane, so every card here is this machine's.
+    expect((await approvals(page)).items.filter(item => item.todo?.number === 1)).toEqual([]);
+    // The requester hands it to the person with the card: refused as notify refuses it, before anything is posted.
+    const why = "I can't settle it: it bends D-474, so it is the person's call.";
+    expect(await failure(pane, ['todos', 'comment', 'T-1', why, '--escalate', '--title', question], sessionA)).toContain('past the 160 a card takes');
+    await json(pane, ['todos', 'comment', 'T-1', why, '--escalate', '--title', title, '--context', context, '--choices', JSON.stringify(choices)], sessionA);
     // A bare question, escalated bare: Pane writes a short title and keeps the whole text for the Summary.
     await json(pane, ['todos', 'ask', 'T-2', question], t2Ref);
     await json(pane, ['todos', 'comment', 'T-2', "Not mine to say. The release notes depend on the D-474 call, which only the person can make.", '--escalate'], sessionA);
 
     // oxlint-disable-next-line pane/no-bare-todo-number -- one isolated Pane, so every card here is this machine's.
     const waiting = async (number: number) => (await approvals(page)).items.find(item => item.todo?.number === number && item.state === 'waiting');
-    await expect.poll(async () => (await waiting(1))?.title, { timeout: 15_000 }).toBe('Ship Agent Farm 0.3.0 to everyone, retiring the old profile names?');
-    expect(await waiting(1)).toMatchObject({ ui: 'options', context: "With Profiles off, a Session asking for an old name fails, which bends D-474 ('off = main').", choices });
+    await expect.poll(async () => (await waiting(1))?.title, { timeout: 15_000 }).toBe(title);
+    expect(await waiting(1)).toMatchObject({ ui: 'options', context, choices });
     expect((await waiting(1))?.summarySections?.map(section => section.heading)).toEqual(['The question', "Why Pane Development orchestrator couldn't settle it"]);
     await expect.poll(async () => (await waiting(2))?.title, { timeout: 15_000 }).toBe('Scope/approach finding from the Codex review of #1740 (T-83 P1, F-2, Must-Fix)');
     const bare = await waiting(2);
@@ -122,7 +128,7 @@ test('an escalated question is a readable card: short title, subtitle, option bu
 
     // On screen: the short title, the subtitle and one button per option.
     await page.getByTestId('approvals-nav').click();
-    const card = page.getByText('Ship Agent Farm 0.3.0 to everyone, retiring the old profile names?').first();
+    const card = page.getByText(title).first();
     await expect(card).toBeVisible({ timeout: 15_000 });
     await card.click();
     for (const choice of choices) await expect(page.getByText(choice.label, { exact: true }).first()).toBeVisible();

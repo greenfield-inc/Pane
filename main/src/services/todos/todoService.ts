@@ -18,7 +18,7 @@ import { clockText, durationText, isKnownZone, nextMorning, snoozeWhen } from '.
 import { SUPERVISOR, dayOf, decideSupervisorAction, lastMovedAt, reminderText, attachReminderText, stuckCardText, type SupervisorInputs } from './supervisorRules';
 import { STATUS_ORDER, deriveTodoStatus, workingTabOf } from './todoStatus';
 import { NO_WAKE, type LinkedApproval, type StoredWake, type TodoPatch, type TodoStore } from './todoStore';
-import { askedCardOf, todoQuestionCard, type TodoQuestionCardResult } from './todoQuestionCard';
+import { hasCardFields, todoQuestionCard, type TodoQuestionCardResult } from './todoQuestionCard';
 
 /** Who acts: the person (Pane's own UI), or an agent through runpane or the MCP. */
 export type TodoActor =
@@ -851,8 +851,8 @@ export class TodoService extends EventEmitter {
       const asked = this.store.activity(number).reverse().find(row => row.kind === 'event' && row.body.startsWith(ASKED_REQUESTER));
       // Checked before anything is stored: a refused card leaves no message behind.
       const card = todoQuestionCard({
-        question: asked?.body.slice(ASKED_REQUESTER.length) ?? text, asked: asked?.card,
-        escalation: { by: todo.requester.name, text, card: options.card },
+        question: asked?.body.slice(ASKED_REQUESTER.length) ?? text, card: options.card,
+        escalation: { by: todo.requester.name, text },
       });
       options.warnings?.push(...card.warnings);
       const message = this.store.addActivity({ todoNumber: number, kind: 'message', authorKind: 'requester', authorName: todo.requester.name, authorTab: actor.panelId, body: text, now: this.now() });
@@ -922,9 +922,10 @@ export class TodoService extends EventEmitter {
   }
 
   /**
-   * The orchestrator asks: its requester first, or you when the requester is you or gone. `card` is the
-   * approval card's fields (T-147), checked as notify checks them; a requester that escalates without
-   * its own carries these over.
+   * The orchestrator asks: its requester first, or you when the requester is you or gone. Asking an agent
+   * requester is plain text typed into its tab, never an approval: Approvals are only for asking a person.
+   * `card` is the approval card's fields (T-147), checked as notify checks them, used only when the question
+   * comes to you; given for an agent requester, they are ignored with a warning.
    */
   async ask(number: number, question: string, actor: TodoActor, card: TodoQuestionCard = {}): Promise<{ routedTo: 'requester' | 'person'; approvalId?: string; warnings: string[] }> {
     const todo = this.require(number);
@@ -934,17 +935,17 @@ export class TodoService extends EventEmitter {
     const requester = owner.requester;
     const requesterSession = requester.sessionId ? this.host.session(requester.sessionId) : null;
     const requesterTab = requester.kind === 'orchestrator' && requesterSession && !requesterSession.archived ? requester.panelId ?? requesterSession.orchestratorPanelId : null;
-    const asked = askedCardOf(card);
     if (requesterTab) {
-      // The card isn't raised yet, but a refusal still comes now, while the asker can fix it.
-      const warnings = asked ? todoQuestionCard({ question: text, asked }).warnings : [];
+      const warnings = hasCardFields(card)
+        ? [`The question goes to ${requester.name} as text in its tab, not as an approval, so --title, --context, --choices and --questions were ignored. Card fields apply only when a question reaches the person: on todos comment --escalate, or todos ask when the requester is the person.`]
+        : [];
       this.progress(todo);
-      this.store.addActivity({ todoNumber: number, kind: 'event', authorKind: 'agent', authorName: this.actorName(actor), body: `${ASKED_REQUESTER}${text}`, card: asked, now: this.now() });
+      this.store.addActivity({ todoNumber: number, kind: 'event', authorKind: 'agent', authorName: this.actorName(actor), body: `${ASKED_REQUESTER}${text}`, now: this.now() });
       this.enqueue({ panelId: requesterTab, text: requesterQuestionText(todo, text), todoNumber: number, resumeIfDown: true });
       this.changed();
       return { routedTo: 'requester', warnings };
     }
-    const built = todoQuestionCard({ question: text, asked, fallbackContext: requester.kind === 'orchestrator' ? `${requester.name} is gone, so this comes to you.` : undefined });
+    const built = todoQuestionCard({ question: text, card, fallbackContext: requester.kind === 'orchestrator' ? `${requester.name} is gone, so this comes to you.` : undefined });
     this.progress(todo);
     const id = this.raiseQuestion(todo, built, actor.kind === 'agent' ? actor.panelId : undefined);
     this.changed();

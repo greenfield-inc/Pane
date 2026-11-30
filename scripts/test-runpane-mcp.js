@@ -249,6 +249,9 @@ test('todos tools need no yes, take the to-do and text as inputs, and pass lists
     buildToolArgv(byName('todos_ask'), { todo: 'T-12', question: 'Which?', title: 'Which currency?', questions: [{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }] }),
     ['todos', 'ask', 'T-12', 'Which?', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json'],
   );
+  // Fix round 1: asking an agent requester is plain text; the schema says the card fields are only for the person.
+  assert.match(byName('todos_ask').inputSchema.properties.title.description, /an agent requester gets plain text/);
+  assert.match(byName('todos_ask').description, /never an approval/);
   // todos_snooze takes the same --until text as the CLI, which reads it in its own zone (round 9, T-17).
   assert.deepEqual(byName('todos_snooze').inputSchema.required.sort(), ['todo', 'until']);
   assert.equal(byName('todos_snooze').annotations.destructiveHint, true);

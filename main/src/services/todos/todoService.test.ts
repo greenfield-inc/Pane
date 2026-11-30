@@ -412,7 +412,7 @@ describe('TodoService', () => {
       expect(host.cards[0]).toMatchObject({ kind: 'question', title: 'Which currency?', askerPanelId: 's1-orch' });
     });
 
-    it('makes an escalated long question a readable card: short title, subtitle, the asker’s buttons, full text in the Summary (T-147)', async () => {
+    it('asks an agent requester in plain text: card fields are ignored with a warning, never stored or carried to an escalation (T-147)', async () => {
       const tab = host.addRequester();
       const todo = await service.create({ title: 'Profiles' }, { kind: 'agent', panelId: tab });
       const question = `Scope finding from the review of #1740. ${'Agent Farm 0.3.0 drops the old profile names. '.repeat(15)}Options: (a) accept, (b) ship both, (c) gate it.`;
@@ -421,15 +421,19 @@ describe('TodoService', () => {
         { label: 'Ship both', detail: 'Two copies to maintain.' },
       ];
       const asked = await service.ask(todo.number, question, { kind: 'agent', panelId: 's1-orch' }, { title: 'Ship Agent Farm 0.3.0 to everyone?', choices });
-      expect(asked).toEqual({ routedTo: 'requester', warnings: [expect.stringContaining('No subtitle')] });
+      expect(asked).toEqual({ routedTo: 'requester', warnings: [expect.stringContaining('goes to Billing rewrite orchestrator as text in its tab, not as an approval')] });
+      expect(host.cards).toHaveLength(0);
+      await service.flush();
+      expect(host.typedInto(tab).at(-1)).toContain(question);
       const warnings: string[] = [];
       await service.comment(todo.number, 'I can’t settle it. It bends D-474, so it is the person’s call.', { kind: 'agent', panelId: 'tA' }, { escalate: true, warnings });
       expect(host.cards[0]).toMatchObject({
-        kind: 'question', title: 'Ship Agent Farm 0.3.0 to everyone?', options: choices,
+        kind: 'question', title: 'Scope finding from the review of #1740',
         context: 'Billing rewrite orchestrator couldn\'t settle it: I can’t settle it',
         summarySections: [{ heading: 'The question', text: question }, { heading: 'Why Billing rewrite orchestrator couldn\'t settle it', text: 'I can’t settle it. It bends D-474, so it is the person’s call.' }],
       });
-      expect(warnings).toEqual([]);
+      expect(host.cards[0].options).toBeUndefined();
+      expect(warnings).toEqual([expect.stringContaining('Pane wrote a short title')]);
     });
 
     it('lets the requester’s escalation give its own card, and refuses a card notify would refuse before posting anything (T-147)', async () => {

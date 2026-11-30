@@ -5572,7 +5572,7 @@ async function checkTodoCardFlagsParity() {
   const choices = '[{"label":"Accept","detail":"Clear error","recommended":true},{"label":"Bundle both","detail":"Two copies"}]';
   const questions = '[{"title":"Profiles off","choices":[{"label":"Error","recommended":true},{"label":"Fallback"}]},{"title":"Release notes","choices":[{"label":"Say so"},{"label":"Skip"}]}]';
   const scripted = [
-    { ok: true, todo: 'T-12', routedTo: 'requester', approvalId: null, warnings: ['No subtitle: add --context with one or two sentences on why it matters.'] },
+    { ok: true, todo: 'T-12', routedTo: 'requester', approvalId: null, warnings: ['The question goes to Billing as text in its tab, not as an approval, so --title, --context, --choices and --questions were ignored.'] },
     { ok: true, todo: 'T-12', activityId: 9 },
     { ok: true, todo: 'T-12', routedTo: 'person', approvalId: 'Q-7' },
   ];
@@ -5627,8 +5627,9 @@ async function checkTodoCardFlagsParity() {
   ]);
   // Every bad flag is refused before anything reaches Pane, with notify's own code.
   assert.ok(errors.every((message) => message?.startsWith('ERR_NOTIFY_INVALID: ')), errors.join('\n'));
-  assert.deepStrictEqual(stderr, ['Warning: No subtitle: add --context with one or two sentences on why it matters.\n']);
-  assert.deepStrictEqual(JSON.parse(lines[0]).warnings, ['No subtitle: add --context with one or two sentences on why it matters.']);
+  const ignored = 'The question goes to Billing as text in its tab, not as an approval, so --title, --context, --choices and --questions were ignored.';
+  assert.deepStrictEqual(stderr, [`Warning: ${ignored}\n`]);
+  assert.deepStrictEqual(JSON.parse(lines[0]).warnings, [ignored]);
 
   const python = JSON.parse(runPythonSnippet(`
 import contextlib

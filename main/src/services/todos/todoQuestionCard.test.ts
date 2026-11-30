@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CardFiles } from '../notify/cardAdmit';
-import { askedCardOf, clipText, shortTitle, todoQuestionCard } from './todoQuestionCard';
+import { clipText, hasCardFields, shortTitle, todoQuestionCard } from './todoQuestionCard';
 
 /** No files on this disk: a card that names none is never refused for one. */
 const NO_FILES: CardFiles = { kind: () => undefined, home: '/home/nobody' };
@@ -30,34 +30,33 @@ describe('to-do question cards (T-147)', () => {
     expect(card.warnings).toEqual([expect.stringContaining('Pass --title, --context and --choices')]);
   });
 
-  it('carries over the title, subtitle and options the orchestrator asked with when the escalation gives none', () => {
-    const asked = { title: 'Ship Agent Farm 0.3.0 to everyone, breaking old profile names with Profiles off?', context: 'Old names fail on 0.3.0, which bends D-474 (off = main).', choices: CHOICES };
-    const card = todoQuestionCard({ question: QUESTION, asked, escalation: { by: 'Pane Development orchestrator', text: ESCALATION }, files: NO_FILES });
-    expect(card).toMatchObject({ title: asked.title, context: asked.context, choices: CHOICES });
-    expect(card.summarySections.map(section => section.heading)).toEqual(['The question', "Why Pane Development orchestrator couldn't settle it"]);
-    expect(card.warnings).toEqual([]);
+  it('makes the escalation’s own fields the card, with its buttons, and still puts the full text in the Summary', () => {
+    const card = { title: 'Ship Agent Farm 0.3.0 to everyone, breaking old profile names with Profiles off?', context: 'Old names fail on 0.3.0, which bends D-474 (off = main).', choices: CHOICES };
+    const built = todoQuestionCard({ question: QUESTION, card, escalation: { by: 'Pane Development orchestrator', text: ESCALATION }, files: NO_FILES });
+    expect(built).toMatchObject({ title: card.title, context: card.context, choices: CHOICES });
+    expect(built.summarySections.map(section => section.heading)).toEqual(['The question', "Why Pane Development orchestrator couldn't settle it"]);
+    expect(built.warnings).toEqual([]);
   });
 
-  it('takes the escalation’s own fields over the orchestrator’s, field by field, and its buttons whole', () => {
-    const asked = { title: 'Old title for the question', context: 'Orchestrator context.', choices: CHOICES };
+  it('takes questions or choices, never both, and keeps Pane’s subtitle when the escalation gives only a title', () => {
     const questions = [
       { title: 'Profiles off', choices: [{ label: 'Error', detail: 'Clear error', recommended: true }, { label: 'Fallback', detail: 'Keep 0.2.34' }] },
       { title: 'Release notes', choices: [{ label: 'Say so', detail: 'One line', recommended: true }, { label: 'Skip', detail: 'Nothing' }] },
     ];
-    const card = todoQuestionCard({ question: QUESTION, asked, escalation: { by: 'R', text: ESCALATION, card: { title: 'Requester title for the person', questions } }, files: NO_FILES });
-    expect(card).toMatchObject({ title: 'Requester title for the person', context: 'Orchestrator context.', questions });
-    expect(card.choices).toBeUndefined();
+    const built = todoQuestionCard({ question: QUESTION, card: { title: 'Requester title for the person', questions, choices: CHOICES }, escalation: { by: 'R', text: ESCALATION }, files: NO_FILES });
+    expect(built).toMatchObject({ title: 'Requester title for the person', context: "R couldn't settle it: Scope finding F-2 on #1740, a Must-Fix", questions });
+    expect(built.choices).toBeUndefined();
   });
 
   it('refuses what notify refuses: a title over 160 characters or with a line break, two recommended options', () => {
-    expect(() => todoQuestionCard({ question: 'Q?', asked: { title: 'x'.repeat(161) }, files: NO_FILES })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_TITLE' }));
-    expect(() => todoQuestionCard({ question: 'Q?', escalation: { by: 'R', text: 'no', card: { title: 'Line one\nline two' } }, files: NO_FILES })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_TITLE' }));
+    expect(() => todoQuestionCard({ question: 'Q?', card: { title: 'x'.repeat(161) }, files: NO_FILES })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_TITLE' }));
+    expect(() => todoQuestionCard({ question: 'Q?', card: { title: 'Line one\nline two' }, escalation: { by: 'R', text: 'no' }, files: NO_FILES })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_TITLE' }));
     const twice = CHOICES.map(choice => ({ ...choice, recommended: true }));
-    expect(() => todoQuestionCard({ question: 'Q?', asked: { title: 'Pick one', choices: twice }, files: NO_FILES })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_RECOMMENDED' }));
+    expect(() => todoQuestionCard({ question: 'Q?', card: { title: 'Pick one', choices: twice }, files: NO_FILES })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_RECOMMENDED' }));
   });
 
   it('warns as notify warns: no subtitle, no recommendation, options without a consequence', () => {
-    const card = todoQuestionCard({ question: 'Which currency?', asked: { title: 'Which currency should invoices use?', choices: [{ label: 'EUR' }, { label: 'USD' }] }, files: NO_FILES });
+    const card = todoQuestionCard({ question: 'Which currency?', card: { title: 'Which currency should invoices use?', choices: [{ label: 'EUR' }, { label: 'USD' }] }, files: NO_FILES });
     expect(card.warnings).toEqual([
       expect.stringContaining('No subtitle'),
       expect.stringContaining('No option is recommended'),
@@ -85,9 +84,9 @@ describe('to-do question cards (T-147)', () => {
     expect(clipText('One. Two three four five six seven.', 12)).toBe('One. Two…');
   });
 
-  it('stores only the fields the asker gave', () => {
-    expect(askedCardOf({})).toBeUndefined();
-    expect(askedCardOf({ title: '  ', choices: [] })).toBeUndefined();
-    expect(askedCardOf({ title: 'T', choices: CHOICES })).toEqual({ title: 'T', choices: CHOICES });
+  it('counts only fields with something in them as given', () => {
+    expect(hasCardFields({})).toBe(false);
+    expect(hasCardFields({ title: '  ', choices: [] })).toBe(false);
+    expect(hasCardFields({ title: 'T', choices: CHOICES })).toBe(true);
   });
 });

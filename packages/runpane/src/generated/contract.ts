@@ -3687,7 +3687,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--title",
       "value": "<title>",
-      "description": "Terminal tab title. Defaults to the selected agent title or Terminal. todos ask and todos comment --escalate: the person's card title, as notify takes it."
+      "description": "Terminal tab title. Defaults to the selected agent title or Terminal. todos comment --escalate (and todos ask when it goes to the person): the person's card title, as notify takes it."
     },
     {
       "name": "--url",
@@ -4043,12 +4043,12 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--context",
       "value": "<text>",
-      "description": "notify: the card's subtitle: one or two sentences on why it matters (up to 240 characters). todos ask and todos comment --escalate take the same, for the person's card."
+      "description": "notify: the card's subtitle: one or two sentences on why it matters (up to 240 characters). todos comment --escalate (and todos ask when it goes to the person) take the same, for the person's card."
     },
     {
       "name": "--choices",
       "value": "<json>",
-      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos ask and todos comment --escalate take the same, as the person's card's buttons."
+      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos comment --escalate (and todos ask when it goes to the person) take the same, as the person's card's buttons."
     },
     {
       "name": "--detail",
@@ -4108,7 +4108,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--questions",
       "value": "<json>",
-      "description": "notify --ui options, instead of --choices: 2 to 4 questions as a JSON array of {title, choices}, each with 1 to 9 choices and one pick. report --state blocked takes the same. todos ask and todos comment --escalate take the same."
+      "description": "notify --ui options, instead of --choices: 2 to 4 questions as a JSON array of {title, choices}, each with 1 to 9 choices and one pick. report --state blocked takes the same. todos comment --escalate (and todos ask when it goes to the person) take the same."
     },
     {
       "name": "--took",
@@ -7195,12 +7195,14 @@ const CONTRACT_SECTION_13 = {
       "  runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]",
       "",
       "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Give the card's --title, --context and --choices (or --questions) as `runpane notify` takes them: Pane checks them as it checks notify's, and an escalation that gives none of its own uses yours. Without them Pane writes a short title and puts the whole question in the card's Summary.",
+      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
       "",
       "Rules:",
       "  - When you need an answer, ask the to-do's requester first with `runpane todos ask`; Pane routes it to the person only when the requester is the person or can't answer. Don't post your own notify card for a to-do's question.",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
       "",
+      "Asking an agent requester is plain text in its tab, never an approval: card fields",
+      "apply only when the question comes to the person (the requester is the person or gone).",
       "The card follows notify's rules: Pane refuses a title over 160 characters or with a line break,",
       "and two recommended options; softer misses print as warnings on stderr.",
       "",
@@ -7224,7 +7226,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]",
       "",
       "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with the ones the orchestrator asked with, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
+      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
       "",
       "Rules:",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
@@ -9834,12 +9836,14 @@ const CONTRACT_SECTION_13 = {
       "  python -m runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]",
       "",
       "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Give the card's --title, --context and --choices (or --questions) as `runpane notify` takes them: Pane checks them as it checks notify's, and an escalation that gives none of its own uses yours. Without them Pane writes a short title and puts the whole question in the card's Summary.",
+      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
       "",
       "Rules:",
       "  - When you need an answer, ask the to-do's requester first with `runpane todos ask`; Pane routes it to the person only when the requester is the person or can't answer. Don't post your own notify card for a to-do's question.",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
       "",
+      "Asking an agent requester is plain text in its tab, never an approval: card fields",
+      "apply only when the question comes to the person (the requester is the person or gone).",
       "The card follows notify's rules: Pane refuses a title over 160 characters or with a line break,",
       "and two recommended options; softer misses print as warnings on stderr.",
       "",
@@ -9863,7 +9867,7 @@ const CONTRACT_SECTION_13 = {
       "  python -m runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]",
       "",
       "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with the ones the orchestrator asked with, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
+      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
       "",
       "Rules:",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
@@ -32024,7 +32028,7 @@ const CONTRACT_SECTION_17 = {
     "todos ask": {
       "name": "todos ask",
       "summary": "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "details": "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Give the card's --title, --context and --choices (or --questions) as `runpane notify` takes them: Pane checks them as it checks notify's, and an escalation that gives none of its own uses yours. Without them Pane writes a short title and puts the whole question in the card's Summary.",
+      "details": "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -32042,19 +32046,19 @@ const CONTRACT_SECTION_17 = {
           "name": "--title",
           "value": "<text>",
           "required": false,
-          "description": "The person's card title: what you need, about 80 to 100 characters on one line, as `runpane notify --title` takes it."
+          "description": "The person's card title: what you need, about 80 to 100 characters on one line, as `runpane notify --title` takes it. Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning."
         },
         {
           "name": "--context",
           "value": "<text>",
           "required": false,
-          "description": "The card's subtitle: one or two sentences on why it matters (up to 240 characters)."
+          "description": "The card's subtitle: one or two sentences on why it matters (up to 240 characters). Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning."
         },
         {
           "name": "--choices",
           "value": "<json>",
           "required": false,
-          "description": "The card's buttons, exactly as `runpane notify --choices` takes them: 1 to 9 of {label, detail?, recommended?}; offer 2 to 4, each with a consequence, one recommended.",
+          "description": "The card's buttons, exactly as `runpane notify --choices` takes them: 1 to 9 of {label, detail?, recommended?}; offer 2 to 4, each with a consequence, one recommended. Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning.",
           "schema": {
             "type": "array",
             "minItems": 1,
@@ -32068,7 +32072,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--questions",
           "value": "<json>",
           "required": false,
-          "description": "Instead of --choices: 2 to 4 questions as `runpane notify --questions` takes them ({title, choices, why?}), each with its own buttons.",
+          "description": "Instead of --choices: 2 to 4 questions as `runpane notify --questions` takes them ({title, choices, why?}), each with its own buttons. Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning.",
           "schema": {
             "type": "array",
             "minItems": 2,
@@ -32098,6 +32102,7 @@ const CONTRACT_SECTION_17 = {
         "todoAskResult"
       ],
       "notes": [
+        "Asking an agent requester is plain text typed into its tab, never an approval. Card fields belong only where the person is asked: todos comment --escalate, or todos ask when the requester is the person.",
         "When you need an answer, ask the to-do's requester first with `runpane todos ask`; Pane routes it to the person only when the requester is the person or can't answer. Don't post your own notify card for a to-do's question.",
         "Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
         "A to-do question's card follows notify's rules: a title of about 80 to 100 characters on one line (over 160 characters or with a line break is refused), a one- or two-sentence --context, and 2 to 4 options each with a detail and exactly one recommended (two recommended is refused). Softer misses print as warnings on stderr and in `warnings`."
@@ -32106,7 +32111,7 @@ const CONTRACT_SECTION_17 = {
     "todos comment": {
       "name": "todos comment",
       "summary": "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "details": "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with the ones the orchestrator asked with, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
+      "details": "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [

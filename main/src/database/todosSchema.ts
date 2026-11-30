@@ -109,8 +109,6 @@ export function ensureTodosSchema(db: Database.Database): void {
   // Round 7: the row a reply answers. Databases from earlier to-dos builds lack it; an older build ignores it.
   if (!columnsOf(db, 'todo_activity').includes('reply_to')) db.prepare('ALTER TABLE todo_activity ADD COLUMN reply_to INTEGER').run();
   db.prepare('CREATE INDEX IF NOT EXISTS idx_todo_activity_reply ON todo_activity(todo_id, reply_to)').run();
-  // T-147: the card fields an orchestrator's question to its requester gave (JSON), which an escalation carries over.
-  if (!columnsOf(db, 'todo_activity').includes('card')) db.prepare('ALTER TABLE todo_activity ADD COLUMN card TEXT').run();
   // Round 9: the snooze columns, and the index each wake check reads the due ones by.
   const todoColumns = columnsOf(db, 'todos');
   for (const [column, type] of SNOOZE_COLUMNS) if (!todoColumns.includes(column)) db.prepare(`ALTER TABLE todos ADD COLUMN ${column} ${type}`).run();
