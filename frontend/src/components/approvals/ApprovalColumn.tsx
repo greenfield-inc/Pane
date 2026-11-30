@@ -43,7 +43,7 @@ import {
   askedBy, canSend, cardChip, replyBeingRead, cardTabs, dotTone, markedQuestions, previousVersion, questionsOf, recommendedAnswer, replyLine,
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
 } from './approvalCard';
-import { APPROVAL_COLUMN, APPROVAL_COLUMN_ID, approvalStepProps } from './approvalDom';
+import { APPROVAL_COLUMN_ID, approvalStepProps } from './approvalDom';
 import { ApprovalReplyComposer } from './ApprovalReplyComposer';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
@@ -199,10 +199,6 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
 
-  if (item && open?.itemId === itemId && open.caughtUp) {
-    return <CaughtUp surface={surface} sent={item} groupLabel={groupLabel} closeLabel={closeLabel} onClose={onClose} onUndo={() => { runNotify({ type: 'undo', id: item.id }); select(item.id); }} />;
-  }
-
   if (!item) {
     return (
       // No tabs to mark: a thin accent edge along the top says it has focus.
@@ -273,42 +269,6 @@ function SentBefore({ item, left, onUndo }: { item: NotifyItem; left: number; on
   );
 }
 
-/**
- * Nothing else waits here (T-88): the column says so instead of closing or staying on the card just
- * answered. Its button (✕'s action) takes the keyboard focus, so Enter or Esc carries on.
- */
-function CaughtUp({ surface, sent, groupLabel, closeLabel, onClose, onUndo }: {
-  surface: ApprovalSurface; sent?: NotifyItem; groupLabel: string; closeLabel?: string; onClose?: () => void; onUndo: () => void;
-}) {
-  const button = useRef<HTMLButtonElement>(null);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // Only when focus was in the column (or nowhere): a column that opened beside the chat leaves it be.
-    const active = document.activeElement;
-    if (active && active !== document.body && !root.current?.contains(active) && !active.closest(APPROVAL_COLUMN)) return;
-    (button.current ?? root.current)?.focus({ preventScroll: true });
-  }, []);
-  const answered = sent?.state === 'sent' || sent?.state === 'answered';
-  return (
-    <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-bg-primary px-6 text-center outline-none" data-testid="approval-caught-up" data-surface={surface} data-item-id={sent?.id}>
-      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-status-success/10" aria-hidden="true"><Check className="h-4 w-4 text-status-success" /></span>
-      <p className="text-[15px] font-semibold text-text-primary">All caught up</p>
-      <p className="text-[13px] text-text-secondary">Nothing else in {groupLabel} is waiting on you.</p>
-      {sent && answered && (
-        <p className="text-[12.5px] text-text-tertiary">
-          Sent{sent.answerSummary ? ` “${sent.answerSummary}”` : ''} to {sent.source.name}
-          {sent.state === 'sent' && <> · <button type="button" className="font-medium text-interactive hover:underline" onClick={onUndo} data-testid="approval-sent-undo">Undo</button></>}
-        </p>
-      )}
-      {onClose && closeLabel && (
-        <button ref={button} type="button" onClick={onClose} className="mt-2 rounded-md border border-border-secondary px-3 py-1.5 text-[13px] font-medium text-text-primary hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive" data-testid="approval-caught-up-close">
-          {closeLabel}
-        </button>
-      )}
-    </div>
-  );
-}
-
 function Chip({ chip, testId }: { chip: NonNullable<CardChip>; testId?: string }) {
   const tone = chip.tone === 'info' ? 'bg-status-info/10 text-status-info-on-tint' : chip.tone === 'warning' ? 'bg-status-warning/10 text-status-warning-on-tint' : chip.tone === 'success' ? 'bg-status-success/10 text-status-success-on-tint' : 'bg-surface-tertiary text-text-secondary';
   const Icon = chip.tone === 'info' ? Sparkles : chip.tone === 'warning' ? Loader2 : chip.tone === 'success' ? Check : Loader2;
@@ -320,7 +280,7 @@ function Chip({ chip, testId }: { chip: NonNullable<CardChip>; testId?: string }
   );
 }
 
-export { Chip as ApprovalChip, KeyTip as ApprovalKeyTip, CaughtUp as ApprovalCaughtUp, SentBefore as ApprovalSentBefore };
+export { Chip as ApprovalChip, KeyTip as ApprovalKeyTip, SentBefore as ApprovalSentBefore };
 
 function ColumnHeader({ index, total, groupLabel, closeLabel, onClose, onStep, dots, chip, narrow = false }: {
   index: number; total: number; groupLabel: string; closeLabel?: string; onClose?: () => void; onStep: (direction: 1 | -1) => void;

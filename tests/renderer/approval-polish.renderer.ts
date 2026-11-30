@@ -116,3 +116,28 @@ test('a to-do review card: the summary as its subtitle, References and +84 more 
   await expect(page.getByTestId('approval-reference')).toHaveCount(6);
   await expect(page.getByTestId('approval-references-more')).toHaveText('+84 more');
 });
+
+test.describe('after the last approval (T-156)', () => {
+  test('Send goes straight back to where you were, with a toast saying what went to whom', async ({ page }) => {
+    await page.goto('/renderer-tests/approval-polish.html?surface=session');
+    await page.getByRole('radio', { name: /Write it/ }).click();
+    await page.getByTestId('approval-send').click();
+    await expect(page.getByTestId('approval-column')).toHaveCount(0);
+    await expect(page.getByText('All caught up')).toHaveCount(0);
+    await expect(page.getByTestId('file-tab')).toBeVisible();
+    const toast = page.getByTestId('approval-sent-toast');
+    await expect(toast).toHaveText(/Sent “Write it” to Session: Omni Chat \+ MMS/);
+    // It fades out on its own.
+    await expect(toast).toHaveCount(0, { timeout: 8000 });
+  });
+
+  test('Undo on the toast takes the answer back and shows the approval again', async ({ page }) => {
+    await page.goto('/renderer-tests/approval-polish.html?surface=session');
+    await page.getByRole('radio', { name: /Write it/ }).click();
+    await page.getByTestId('approval-send').click();
+    await page.getByTestId('approval-sent-toast-undo').click();
+    await expect(page.getByTestId('approval-sent-toast')).toHaveCount(0);
+    await expect(page.getByTestId('approval-title')).toHaveText('Q-41: Write the scrolling explainer as an HTML page?');
+    expect((await commands(page)).map((command) => command.type)).toEqual(['answer', 'undo']);
+  });
+});

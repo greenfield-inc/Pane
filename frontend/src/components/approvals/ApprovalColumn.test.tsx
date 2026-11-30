@@ -6,7 +6,7 @@ import { useNotifyStore } from '../../stores/notifyStore';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { useConfigStore } from '../../stores/configStore';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
-import { ApprovalCaughtUp, ApprovalColumn, ApprovalSentBefore, LinkTab } from './ApprovalColumn';
+import { ApprovalColumn, ApprovalSentBefore, LinkTab } from './ApprovalColumn';
 
 const q20: NotifyItem = {
   id: 'q20',
@@ -99,16 +99,6 @@ describe('ApprovalColumn', () => {
     expect(text(show(q20))).toContain('Recommended');
     expect(text(show(q20))).not.toContain(`${formatKeyDisplay('shift+Enter')} sends`);
     // A pick of the person's own hides it: tests/renderer/approval-keys.renderer.ts (a static render has no store state).
-  });
-
-  it('T-88: says all caught up when nothing else waits, with Undo and the way back', () => {
-    const sent: NotifyItem = { ...q20, state: 'sent', answerSummary: 'One train' };
-    const visible = text(renderToStaticMarkup(
-      <ApprovalCaughtUp surface="session:s1" sent={sent} groupLabel="Doozy approvals" closeLabel="Back to chat" onClose={() => undefined} onUndo={() => undefined} />,
-    ));
-    expect(visible).toBe('All caught up Nothing else in Doozy approvals is waiting on you. Sent “One train” to doozy-overhaul · Undo Back to chat');
-    // After a Dismiss there was nothing sent to name.
-    expect(text(renderToStaticMarkup(<ApprovalCaughtUp surface="approvals" groupLabel="Approvals" onUndo={() => undefined} />))).toBe('All caught up Nothing else in Approvals is waiting on you.');
   });
 
   it('opens with nothing picked, recommended or not, and Send off (D-385)', () => {
