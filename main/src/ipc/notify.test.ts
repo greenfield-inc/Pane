@@ -102,7 +102,7 @@ describe('Notify across machines, through the registered handlers', () => {
       .rejects.toMatchObject({ code: 'ERR_NOTIFY_ANSWERED', message: 'Already answered by you on parsa-air. Nothing was sent.' });
     await vi.advanceTimersByTimeAsync(3_000);
     vi.useRealTimers();
-    expect(await call).toEqual({ approved: true });
+    expect(await call).toEqual({ approved: true, warnings: [expect.stringMatching(/^No Summary page/u)] });
     host.notify.dispose();
   });
 
@@ -708,7 +708,12 @@ describe('Approvals items, through the registered handlers', () => {
     expect(result).toMatchObject({
       check: true,
       card: { ui: 'options', title: 'Ship the mock-ups?', links: [{ label: 'Plan', path: path.resolve('/tmp/plan.md') }] },
-      warnings: [expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^Some options have no consequence/u)],
+      warnings: [
+        expect.stringMatching(/^No subtitle/u),
+        expect.stringMatching(/^Some options have no consequence/u),
+        expect.stringMatching(/^No Summary page/u),
+        expect.stringMatching(/^The card's links are all files written for agents \(Plan\)/u),
+      ],
     });
     expect(result).not.toHaveProperty('card.caller');
     expect(pane.notify.snapshot().items).toEqual([]);
@@ -795,6 +800,23 @@ describe('Approvals items, through the registered handlers', () => {
     } finally {
       await fsPromises.rm(folder, { recursive: true, force: true });
     }
+  });
+
+  it("takes a card's Summary page as its explainer: a needs_you summary, or the worker's page on a relay", async () => {
+    // A worker that reported with --summary-file explainer.html: that page is its card's Summary.
+    const at = Date.now();
+    const worker = blocked(at);
+    const pane = await startWithSessions(inboxOf([{ ...worker, report: { state: 'blocked', question: 'Id or number in the PDF filename?', summaryPath: '/work/api-fix/explainer.html', reportedAt: new Date(at).toISOString() } }]));
+    const caller = { paneId: 'session-pane', panelId: 'orchestrator-panel', cwd: '/work' };
+    const choices = [{ label: 'Id', detail: 'Stable across reissues.', recommended: true }, { label: 'Number', detail: 'Matches the printed invoice.' }];
+    const check = (request: Record<string, PaneCommandValue>) => pane.registry.invoke<{ warnings: string[] }>('runpane:notify:check', [{ ui: 'options', title: 'Name invoice PDFs by id or number?', choices, caller, ...request }]);
+    const needsYou = JSON.stringify({ needs_you: { question: 'Id or number?', why: 'Ids are stable; numbers can be reissued.', summary: 'explainer.html' } });
+    expect((await check({ context: needsYou })).warnings).toEqual([]);
+    expect((await check({ context: 'Ids are stable; numbers can be reissued.' })).warnings).toEqual([expect.stringMatching(/^No Summary page/u)]);
+    await flush();
+    expect(pane.notify.snapshot().items[0]).toMatchObject({ id: 'in-1', summaryPage: '/work/api-fix/explainer.html' });
+    expect((await check({ relays: 'in-1', context: 'Ids are stable; numbers can be reissued.' })).warnings).toEqual([]);
+    pane.notify.dispose();
   });
 
   it('takes a local file given as a url (file:// or a bare path) as the path it names', async () => {
@@ -1015,7 +1037,7 @@ describe('Approvals items, through the registered handlers', () => {
 
     const long = pane.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'options', caller, choices, title: `${'word '.repeat(23)}ok?`, returnAfterMs: 1 }]);
     const result = await long;
-    expect(result.warnings).toEqual([expect.stringMatching(/^The title is 11\d characters/u), expect.stringMatching(/^No subtitle/u)]);
+    expect(result.warnings).toEqual([expect.stringMatching(/^The title is 11\d characters/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No Summary page/u)]);
     expect(pane.notify.snapshot().items).toHaveLength(1);
     pane.notify.dispose();
   });

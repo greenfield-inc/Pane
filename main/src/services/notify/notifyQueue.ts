@@ -839,8 +839,9 @@ export class NotifyQueue extends EventEmitter {
       return undefined;
     }
     if (!entry) return undefined;
-    const { title, context, choices, questions, links } = entry.item;
+    const { title, context, choices, questions, links, summaryPage } = entry.item;
     const card: CardFields = { title };
+    if (summaryPage) card.summaryPage = summaryPage;
     if (context !== undefined) card.context = context;
     if (choices) card.choices = choices;
     if (questions) card.questions = questions;
