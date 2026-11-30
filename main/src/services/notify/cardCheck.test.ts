@@ -85,11 +85,21 @@ describe('checking an approval card', () => {
     expect(bareIds('item 141 (staging access), version 2.5, Tue 11/24, sign-in, P0s, x86-64')).toEqual([]);
   });
 
-  it('warns, without refusing, on a card with no Summary page', () => {
+  it('warns, without refusing, when no HTML page explains the decision', () => {
     const result = checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices });
     expect(result.refusal).toBeUndefined();
-    expect(result.warnings).toEqual([expect.stringMatching(/^No Summary page: .*self-contained \.html.*--summary-file.*summary in needs_you/u)]);
+    expect(result.warnings).toEqual([expect.stringMatching(/^No HTML page explains this decision: link the plan, design or page that does, or give the card a Summary page.*--summary-file.*summary in needs_you/u)]);
     expect(checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices, summaryPage: '  ' }).warnings).toHaveLength(1);
+    const pr = { label: 'PR #1790', url: 'https://github.com/org/repo/pull/1790' };
+    expect(checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices, links: [pr, { label: 'Plan', path: '/Users/me/q/plan.md' }] }).warnings).toHaveLength(1);
+  });
+
+  it('takes a linked HTML page, such as the plan it approves, as the explainer', () => {
+    for (const plan of [
+      { label: 'Plan', path: '/Users/me/q/plan.html' },
+      { label: 'Design', path: '/Users/me/q/design.HTM#options' },
+      { label: 'Plan', url: 'https://example.com/plans/login.html?v=2' },
+    ]) expect(checkCard({ title: 'Approve the login timeout plan?', context: subtitle, choices, links: [plan] }).warnings, plan.label).toEqual([]);
   });
 
   it('warns when the links are all or mostly files written for agents, naming them', () => {

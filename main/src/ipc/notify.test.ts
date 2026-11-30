@@ -102,7 +102,7 @@ describe('Notify across machines, through the registered handlers', () => {
       .rejects.toMatchObject({ code: 'ERR_NOTIFY_ANSWERED', message: 'Already answered by you on parsa-air. Nothing was sent.' });
     await vi.advanceTimersByTimeAsync(3_000);
     vi.useRealTimers();
-    expect(await call).toEqual({ approved: true, warnings: [expect.stringMatching(/^No Summary page/u)] });
+    expect(await call).toEqual({ approved: true, warnings: [expect.stringMatching(/^No HTML page explains/u)] });
     host.notify.dispose();
   });
 
@@ -711,7 +711,7 @@ describe('Approvals items, through the registered handlers', () => {
       warnings: [
         expect.stringMatching(/^No subtitle/u),
         expect.stringMatching(/^Some options have no consequence/u),
-        expect.stringMatching(/^No Summary page/u),
+        expect.stringMatching(/^No HTML page explains/u),
         expect.stringMatching(/^The card's links are all files written for agents \(Plan\)/u),
       ],
     });
@@ -812,7 +812,7 @@ describe('Approvals items, through the registered handlers', () => {
     const check = (request: Record<string, PaneCommandValue>) => pane.registry.invoke<{ warnings: string[] }>('runpane:notify:check', [{ ui: 'options', title: 'Name invoice PDFs by id or number?', choices, caller, ...request }]);
     const needsYou = JSON.stringify({ needs_you: { question: 'Id or number?', why: 'Ids are stable; numbers can be reissued.', summary: 'explainer.html' } });
     expect((await check({ context: needsYou })).warnings).toEqual([]);
-    expect((await check({ context: 'Ids are stable; numbers can be reissued.' })).warnings).toEqual([expect.stringMatching(/^No Summary page/u)]);
+    expect((await check({ context: 'Ids are stable; numbers can be reissued.' })).warnings).toEqual([expect.stringMatching(/^No HTML page explains/u)]);
     await flush();
     expect(pane.notify.snapshot().items[0]).toMatchObject({ id: 'in-1', summaryPage: '/work/api-fix/explainer.html' });
     expect((await check({ relays: 'in-1', context: 'Ids are stable; numbers can be reissued.' })).warnings).toEqual([]);
@@ -1037,7 +1037,7 @@ describe('Approvals items, through the registered handlers', () => {
 
     const long = pane.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'options', caller, choices, title: `${'word '.repeat(23)}ok?`, returnAfterMs: 1 }]);
     const result = await long;
-    expect(result.warnings).toEqual([expect.stringMatching(/^The title is 11\d characters/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No Summary page/u)]);
+    expect(result.warnings).toEqual([expect.stringMatching(/^The title is 11\d characters/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No HTML page explains/u)]);
     expect(pane.notify.snapshot().items).toHaveLength(1);
     pane.notify.dispose();
   });

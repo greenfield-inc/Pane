@@ -26,7 +26,7 @@ describe('admitting a card that mentions files', () => {
   it('attaches a file the context names but no link opens, and says so', () => {
     const admitted = admitCard({ title: 'Approve the mock-ups?', context: 'Three options are in /Users/me/mock/index.html.', choices }, { files: disk(['/Users/me/mock/index.html']) });
     expect(admitted.card.links).toEqual([{ label: 'index.html', path: '/Users/me/mock/index.html' }]);
-    expect(admitted.warnings).toEqual([expect.stringMatching(/^Attached \/Users\/me\/mock\/index\.html as a link/u), expect.stringMatching(/^No Summary page/u)]);
+    expect(admitted.warnings).toEqual([expect.stringMatching(/^Attached \/Users\/me\/mock\/index\.html as a link/u)]);
   });
 
   it('attaches files named in the title, an option and a question, and a ~/ path, after the asker\'s own links', () => {

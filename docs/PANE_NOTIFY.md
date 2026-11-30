@@ -47,8 +47,10 @@ is none the tab says so rather than open another Session's Q-n of that name. A
 card asked from outside Pane has no such place, so only a link by id opens
 another approval from it.
 
-Every approval should have its own `.html` **Summary** page, an explainer
-written for the person: a worker's `--summary-file`, or `summary` in a
+Agents make sure the person has at least one HTML page that explains the
+decision. A card approving a plan, design or other HTML page that already
+explains it links that page. Otherwise it carries its own `.html` **Summary**
+page written for the person: a worker's `--summary-file`, or `summary` in a
 `needs_you` (a status file's, or one passed as `context`). It says what is
 being decided, the current state, what each option does, the risk of waiting
 and the recommendation, with images inlined and no scripts. Without one, Pane
@@ -65,8 +67,9 @@ status JSON, logs, handoff notes, review findings) unless the decision needs
 one. Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
 characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss (no Summary page and links that are
-mostly `.md`, `.json`, `.log` or `.txt` files among them), which `runpane
+and returns a warning for each softer miss (among them no Summary page and no
+linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
+`.txt` files), which `runpane
 notify` and `runpane report` print. A file the title, context, a question or an option
 names by absolute, `~/` or drive path (whole when it is in backticks or
 quotes, so spaces are fine) but no link opens is attached as a link, with a
