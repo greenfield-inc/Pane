@@ -271,11 +271,6 @@ const UNKNOWN_COMMAND_MESSAGE = 'No Pane daemon command registered';
 const PORTS_LIST_RETRY_MS = 5_000;
 /** A machine heard from this recently is reachable: switching to it skips the connection checklist (T-128). */
 const RECENT_ANSWER_MS = 30_000;
-/**
- * A machine this window was connected to this recently is dialed at once, without the checklist
- * (D-2): its checks passed minutes ago. If it no longer answers, the checklist runs and names the stage.
- */
-const RECENTLY_CONNECTED_MS = 10 * 60_000;
 
 /** Answers whether a saved machine answered in the last `ms`, and the route it is on; `MachineConnections.answeredWithin`. */
 export type RecentAnswers = (computerId: string, ms: number) => LiveRoute | null;
@@ -902,15 +897,23 @@ export class RemotePaneClient {
     // A kept-alive connection can die unnoticed, losing the request sent on it. That only costs a
     // retry for a read, bookkeeping or a write the host runs once per id; any other write keeps its own connection.
     const sharesConnection = nothingToCheck || requestId !== undefined;
+    const request: RequestOptions = {
+      method: 'POST', signal,
+      headers: {
+        ...this.authorizationHeader(),
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Pane-Remote-Runtime-Id': REMOTE_RUNTIME_ID,
+      },
+    };
     try {
-      const response = await requestJson(endpoint, this.buildRequestOptions(endpoint, {
-        method: 'POST', signal,
-        headers: {
-          ...this.authorizationHeader(),
-          'Content-Type': 'application/json; charset=utf-8',
-          'X-Pane-Remote-Runtime-Id': REMOTE_RUNTIME_ID,
-        },
-      }, this.currentProfile, sharesConnection), JSON.stringify(requestId ? { channel, args, requestId } : { channel, args }), this.requestTimeoutMs);
+      const response = await requestJson(
+        endpoint,
+        this.buildRequestOptions(endpoint, request, this.currentProfile, sharesConnection),
+        JSON.stringify(requestId ? { channel, args, requestId } : { channel, args }),
+        this.requestTimeoutMs,
+        // The host may have closed a kept-alive connection as this request went out on it: send it once more on its own connection.
+        sharesConnection ? this.buildRequestOptions(endpoint, request) : undefined,
+      );
       if (response.statusCode === 401 || response.statusCode === 403) {
         this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');
         throw new PaneError('ERR_REMOTE_AUTH', 'The host rejected your credentials.', 'Open connection settings to sign in again.');
@@ -1209,8 +1212,8 @@ export class RemotePaneClient {
     this.streamGeneration += 1;
     const failedRouteId = this.routes.length > 1 ? this.routeId : undefined;
     this.clearRouteRecheck();
-    // The network may have changed under the kept-alive connections: later requests open new ones,
-    // and the old ones finish what they carry and close when the host times them out.
+    // The network may have changed under the kept-alive connections: later requests open new ones.
+    // The old ones finish what they carry, and their idle sockets close when the host times them out.
     this.pinnedAgents.clear();
     // A host that de-duplicates gets the in-flight input resent with its id, then the queued input in order.
     if (!this.deduplicatesRequestIds) this.inputQueue.cancel(new Error(message));
@@ -1457,8 +1460,6 @@ export class RemotePaneClientController extends EventEmitter {
   private versionDifference: { profileId: string; notice: RemoteVersionNotice } | null = null;
   /** When this app last heard from each host, and its version; kept in memory only. */
   private readonly sightings = new Map<string, { at: string | null; version: string | null }>();
-  /** This computer's clock (ms) when this window last had a working connection to each host. */
-  private readonly lastConnected = new Map<string, number>();
 
   /** Holds on config syncs: a switch in flight, until its caller has committed config. */
   private configSyncHolds = 0;
@@ -1656,9 +1657,9 @@ export class RemotePaneClientController extends EventEmitter {
   }
 
   /**
-   * Connects to a profile the user chose. A host heard from or connected to recently is dialed at
-   * once, and shows the checklist only if it no longer answers; any other gets the checklist first.
-   * A failed check throws and leaves the current connection as it was; `recheck` reconnects even when connected.
+   * Connects to a profile the user chose, running the connection checklist first unless the host was
+   * heard from moments ago. A failed check throws and leaves the current connection as it was;
+   * `recheck` reconnects even when connected.
    */
   async activateProfile(
     profile: RemotePaneConnectionProfile,
@@ -1675,12 +1676,9 @@ export class RemotePaneClientController extends EventEmitter {
     }
     const generation = ++this.activationGeneration;
     const startedAt = performance.now();
-    const fresh = !sameProfile && !options.recheck;
-    const recent = fresh ? this.recentAnswers?.(profile.id, RECENT_ANSWER_MS) ?? null : null;
-    const connectedAt = fresh ? this.lastConnected.get(profile.id) : undefined;
-    const skipsChecks = recent !== null || (connectedAt !== undefined && Date.now() - connectedAt <= RECENTLY_CONNECTED_MS);
-    if (skipsChecks) {
-      // Heard from moments ago, or connected to minutes ago: no checklist, and an older one is closed.
+    const recent = sameProfile || options.recheck ? null : this.recentAnswers?.(profile.id, RECENT_ANSWER_MS) ?? null;
+    if (recent) {
+      // The machine's own connection heard from it moments ago: no checklist, and an older one is closed.
       if (this.check) {
         this.check = null;
         this.publishState();
@@ -1704,15 +1702,13 @@ export class RemotePaneClientController extends EventEmitter {
     const releaseSync = this.holdConfigSync();
     try {
       try {
-        await this.connectProfile(profile, { retryOnInitialFailure: false, resolveOnReady: true, firstRoute: recent, quietInitialFailure: skipsChecks });
+        await this.connectProfile(profile, { retryOnInitialFailure: false, resolveOnReady: true, firstRoute: recent, quietInitialFailure: Boolean(recent) });
       } catch (error) {
-        if (!skipsChecks || generation !== this.activationGeneration) throw error;
-        // The address stopped answering since the host was last heard from: look the route up and dial
-        // once more. That dial's own failure runs the checks, so the card names the stage (review F-6).
-        this.lastConnected.delete(profile.id);
+        // The live connection's address stopped answering since its heartbeat: look the route up and dial once more.
+        if (!recent || generation !== this.activationGeneration) throw error;
         await this.connectProfile(profile, { retryOnInitialFailure: false, resolveOnReady: true });
       }
-      console.info(`[Pane remote daemon] ${profile.label}: switch reached the host in ${Math.round(performance.now() - startedAt)} ms (${skipsChecks ? `checks skipped: ${recent ? 'heard from it moments ago' : 'connected to it minutes ago'}` : `checks ${checksMs} ms`})`);
+      console.info(`[Pane remote daemon] ${profile.label}: switch reached the host in ${Math.round(performance.now() - startedAt)} ms (${recent ? 'checks skipped: heard from it moments ago' : `checks ${checksMs} ms`})`);
       releaseSync();
       return this.getConnectionState();
     } catch (error) {
@@ -2061,7 +2057,6 @@ export class RemotePaneClientController extends EventEmitter {
           this.pendingRestore = null;
         }
         if (status === 'connected') {
-          this.lastConnected.set(savedProfile.id, Date.now());
           trackRemotePaneEvent(this.analyticsManager, 'remote_pane_client_connected', {
             surface: 'desktop',
             role: 'client',
@@ -2237,8 +2232,6 @@ export class RemotePaneClientController extends EventEmitter {
     this.pendingRestore?.reject(new Error('Connection changed'));
     this.pendingRestore = null;
     const client = this.activeClient;
-    // Leaving a working connection counts as hearing from the host now, so coming straight back skips its checks.
-    if (client && this.state.status === 'connected' && this.state.activeProfileId) this.lastConnected.set(this.state.activeProfileId, Date.now());
     this.activeClient = null;
     const tunnel = this.portTunnel;
     this.portTunnel = null;
@@ -2599,13 +2592,20 @@ function createRequest(
   return transport.request(url, options, onResponse);
 }
 
+/**
+ * `afterDeadConnection`: options for one more try on a new connection, used when the request went
+ * out on a kept-alive connection the host had already closed (Node's documented keep-alive retry).
+ * Only for requests that are safe to send twice.
+ */
 async function requestJson(
   url: URL,
   options: RemoteRequestOptions,
   body: string,
   timeoutMs: number,
+  afterDeadConnection?: RemoteRequestOptions,
 ): Promise<JsonResponse> {
   return await new Promise<JsonResponse>((resolve, reject) => {
+    let answered = false;
     const request = createRequest(url, {
       ...options,
       headers: {
@@ -2615,6 +2615,7 @@ async function requestJson(
         'Content-Length': Buffer.byteLength(body),
       },
     }, (response) => {
+      answered = true;
       void readResponseBody(response).then((responseBody) => {
         resolve({
           statusCode: response.statusCode ?? 500,
@@ -2624,7 +2625,11 @@ async function requestJson(
     });
 
     request.setTimeout(timeoutMs, () => request.destroy(new Error(`Remote response timed out after ${timeoutMs}ms`)));
-    request.on('error', reject);
+    request.on('error', (error: NodeJS.ErrnoException) => {
+      const deadConnection = request.reusedSocket && !answered && (error.code === 'ECONNRESET' || error.code === 'EPIPE');
+      if (deadConnection && afterDeadConnection) resolve(requestJson(url, afterDeadConnection, body, timeoutMs));
+      else reject(error);
+    });
     request.write(body);
     request.end();
   });

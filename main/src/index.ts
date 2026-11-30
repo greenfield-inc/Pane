@@ -1314,6 +1314,11 @@ async function initializeServices() {
   registerMachineConnectionHandlers(ipcMain, machineConnections);
   // A switch to a machine this connection heard from in the last 30 s skips the connection checklist.
   remotePaneClientController.setRecentAnswers((computerId, ms) => machineConnections?.answeredWithin(computerId, ms) ?? null);
+  // The window reached a machine its background connection still counts as offline: that connection retries now.
+  remotePaneClientController.on('state-changed', () => {
+    const state = remotePaneClientController.getConnectionState();
+    if (state.mode === 'remote' && state.status === 'connected' && state.activeProfileId) machineConnections?.retryIfOffline(state.activeProfileId);
+  });
   setDeviceMachines(machineConnections);
   const machines = machineConnections;
   powerMonitor.on('suspend', () => machines.suspend());

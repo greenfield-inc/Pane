@@ -237,6 +237,24 @@ describe('MachineConnections', () => {
     expect(client('mini').retryNow).not.toHaveBeenCalled();
   });
 
+  it('retries an offline machine at once when the window connects to it, and leaves a connected or unknown one alone', () => {
+    const { machines, client, connect } = setup(['devbox', 'mini']);
+    connect('mini');
+    client('devbox').options.onConnectionStateChange?.('reconnecting');
+
+    machines.retryIfOffline('devbox');
+    machines.retryIfOffline('mini');
+    machines.retryIfOffline('nowhere');
+
+    expect(client('devbox').retryNow).toHaveBeenCalledTimes(1);
+    expect(client('mini').retryNow).not.toHaveBeenCalled();
+  });
+
+  it('asks each saved machine\'s connection to slow down after two minutes without a first answer', () => {
+    const { client } = setup(['devbox']);
+    expect(client('devbox').options.unansweredSlowAfterMs).toBe(2 * 60_000);
+  });
+
   it('closes every saved machine\'s stream while this computer sleeps, and reopens them on wake', () => {
     const { machines, client } = setup(['build-box', 'mini']);
     machines.suspend();

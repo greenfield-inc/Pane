@@ -288,6 +288,14 @@ export class MachineConnections {
     }
   }
 
+  /**
+   * The window just connected to this machine, so it answers: an offline background connection to it
+   * retries now instead of waiting out its backoff, which is up to a minute for one that had not answered.
+   */
+  retryIfOffline(machineId: string): void {
+    if (this.machines.get(machineId)?.state.status === 'offline') void this.retry(machineId).catch(() => undefined);
+  }
+
   /** Reconnects a saved machine now instead of waiting for its next retry. */
   async retry(machineId: string): Promise<void> {
     const machine = this.machines.get(machineId);

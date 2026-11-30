@@ -1,7 +1,7 @@
 import http from 'http';
 import net, { type LookupFunction } from 'net';
 import { EventEmitter } from 'events';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   createDefaultRemoteDaemonConfig,
   type RemoteConnectionCheck,
@@ -17,7 +17,6 @@ import { versionNotice, versionRow, type ConnectionCheckDependencies } from './c
 const controllers: RemotePaneClientController[] = [];
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
-  vi.useRealTimers();
   // Disconnect first: a host stopped under a connected client keeps its busy connection open,
   // the client reconnects over it, and the stop never finishes.
   for (const controller of controllers.splice(0)) await controller.switchToLocalMode();
@@ -259,75 +258,6 @@ describe('version rule', () => {
       expect(row.status).toBe('passed');
       expect(row.fix).toBeUndefined();
     }
-  });
-});
-
-describe('skipping the checklist for a host this window just used', () => {
-  /** Every checklist this controller shows from now on, by outcome as it changes. */
-  function shownChecks(controller: RemotePaneClientController): string[] {
-    const shown: string[] = [];
-    controller.on('state-changed', (state: { check?: RemoteConnectionCheck | null }) => {
-      if (state.check && shown.at(-1) !== state.check.outcome) shown.push(state.check.outcome);
-    });
-    return shown;
-  }
-
-  it('dials a host it left a moment ago without running the checks again', async () => {
-    const { controller } = createController();
-    const devbox = profile(await startHost('2.4.202'));
-    await controller.activateProfile(devbox);
-    await waitFor(() => controller.getConnectionState().status === 'connected');
-    await controller.switchToLocalMode();
-    const shown = shownChecks(controller);
-    await controller.activateProfile(devbox);
-    await waitFor(() => controller.getConnectionState().status === 'connected');
-    expect(shown).toEqual([]);
-    expect(controller.getConnectionState().check).toBeNull();
-  });
-
-  it('runs the checks again once ten minutes have passed since it was connected', async () => {
-    const { controller } = createController();
-    const devbox = profile(await startHost('2.4.202'));
-    await controller.activateProfile(devbox);
-    await waitFor(() => controller.getConnectionState().status === 'connected');
-    await controller.switchToLocalMode();
-    const shown = shownChecks(controller);
-    // Only the clock is faked: the host and the connection run on real timers.
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.now() + 10 * 60_000 + 1_000);
-    await controller.activateProfile(devbox);
-    await waitFor(() => controller.getConnectionState().check?.outcome === 'passed');
-    expect(shown).toEqual(['running', 'passed']);
-  });
-
-  it('never skips the checks of a host it has not connected to, or of a recheck', async () => {
-    const { controller } = createController();
-    const devbox = profile(await startHost('2.4.202'));
-    const shown = shownChecks(controller);
-    await controller.activateProfile(devbox);
-    await waitFor(() => controller.getConnectionState().check?.outcome === 'passed');
-    await controller.activateProfile(devbox, { recheck: true });
-    await waitFor(() => shown.length === 4);
-    expect(shown).toEqual(['running', 'passed', 'running', 'passed']);
-  });
-
-  it('falls back to the checklist, naming the stage, when the host it just left no longer answers', async () => {
-    const config = createDefaultRemoteDaemonConfig();
-    config.host.config = { ...config.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0 };
-    config.host.clients = [{ id: 'laptop', label: 'Laptop', createdAt: new Date(0).toISOString(), tokenHash: hashRemoteDaemonToken(TOKEN) }];
-    const host = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({ remoteDaemon: config }) }, { paneVersion: '2.4.202' });
-    await host.start();
-    const { controller } = createController();
-    const devbox = profile(`http://127.0.0.1:${host.getAddress()!.port}`);
-    await controller.activateProfile(devbox);
-    await waitFor(() => controller.getConnectionState().status === 'connected');
-    await controller.switchToLocalMode();
-    await host.stop();
-    await expect(controller.activateProfile(devbox)).rejects.toThrow();
-    // The dial failed, so the checks run after all and the card names the stage.
-    await waitFor(() => controller.getConnectionState().check?.outcome === 'failed');
-    expect(controller.getConnectionState().check).toMatchObject({ profileId: 'devbox' });
-    expect(controller.getConnectionState().check?.rows.find((row) => row.status === 'failed')).toMatchObject({ stage: 'running', label: 'Pane daemon not running on devbox' });
   });
 });
 

@@ -388,8 +388,7 @@ Computers, Paste a connection code, the sidebar's machine menu, or Retry), the
 main area shows a checklist of
 the connection's stages. The first stage that fails shows what went wrong and a
 fix. A computer this desktop heard from in the last 30 seconds (its dot is
-green), or that this window was connected to in the last 10 minutes, connects
-without the checklist. If its last address stops answering,
+green) connects without the checklist. If its last address stops answering,
 Pane looks the computer up and tries once more; only when that also fails does
 the checklist show. Once the workspace loads the checklist closes by itself:
 nothing on it waits for a click. Pressing another computer while a connection is still being checked
@@ -404,11 +403,11 @@ The host's 5-second heartbeat decides whether a connection is alive: 12 seconds
 without one reconnects. One failed request fails only itself; three requests in
 a row that get no answer reconnect. Reconnects wait 250 ms, 750 ms and 2 s, then
 double up to 30 s between tries. A computer linked through Pane's relay is
-retried at least every 5 seconds and never given up on while Pane is open. A
-saved computer that is not the one on screen is retried about once a minute
-instead, after an hour without an answer, or after two minutes when it has not
-answered once since Pane opened. It still reconnects at once when it comes
-back and reaches this computer, or on Retry.
+retried at least every 5 seconds and never given up on while Pane is open.
+After an hour without an answer a relay computer is retried about once a
+minute. A saved relay computer that is not on screen and has not answered once
+since Pane opened slows down after two minutes. Either reconnects at once when
+it comes back and reaches this computer, when you switch to it, or on Retry.
 
 | Stage | Fails when | Fix |
 |---|---|---|
