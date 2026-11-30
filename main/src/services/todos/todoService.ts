@@ -15,6 +15,7 @@ import {
   type HandOver, type RequesterUpdate, type WakeLine,
 } from './todoMessages';
 import { clockText, durationText, isKnownZone, nextMorning, snoozeWhen } from './snoozeClock';
+import { reviewLinks } from './reviewLinks';
 import { SUPERVISOR, dayOf, decideSupervisorAction, lastMovedAt, reminderText, attachReminderText, stuckCardText, type SupervisorInputs } from './supervisorRules';
 import { STATUS_ORDER, deriveTodoStatus, workingTabOf } from './todoStatus';
 import { NO_WAKE, type LinkedApproval, type StoredWake, type TodoPatch, type TodoStore } from './todoStore';
@@ -57,6 +58,8 @@ export interface TodoCard {
   context?: string;
   choices: string[];
   links?: NotifyLink[];
+  /** A review card's attachments left off its References (T-154): its "+N more" opens the to-do. */
+  moreAttachments?: number;
   todo: TodoRecord;
   kind: 'review' | 'stuck' | 'question' | 'reminder';
   /** The tab whose question this is; its answer is typed there. Absent: Pane's own card. */
@@ -988,8 +991,8 @@ export class TodoService extends EventEmitter {
       throw new PaneError('ERR_TODO_REVIEW_NO_ATTACHMENTS', `${todo.ref} has no attachments, so there is nothing for the person to review. Nothing was sent.`,
         `Attach what you are asking them to review (runpane todos attach ${todo.ref} <file|url>), or pass --no-attachments "<why>".`);
     }
-    const groups = this.attachmentGroups(todo);
-    const links: NotifyLink[] = groups.flatMap(group => group.attachments).slice(0, 6).map(attachment => /^https?:/.test(attachment.target) ? { label: attachment.label.slice(0, 80), url: attachment.target } : { label: attachment.label.slice(0, 80), path: attachment.target });
+    // References only (T-154): each file once, the plan, PR and explainer first; "+N more" opens the to-do.
+    const { links, more } = reviewLinks(this.attachmentGroups(todo));
     // Asking again replaces the open review card, so one waits (T-19).
     const reviewTitle = `Review ${todo.ref}: `;
     for (const open of this.store.waitingApprovals()) {
@@ -997,11 +1000,12 @@ export class TodoService extends EventEmitter {
       if (open.linked && open.todoNumber === number && open.title.startsWith(reviewTitle)) this.host.closeCard(open.id, 'Replaced by a newer review request');
     }
     const id = randomUUID();
-    const context = [options.summary?.trim(), count === 0 ? `No attachments: ${options.noAttachments?.trim()}` : `Attachments: ${groups.flatMap(group => group.attachments).map(attachment => `${attachment.kind} · ${attachment.label}`).join('; ')}`].filter(Boolean).join('\n\n');
+    // The subtitle is the agent's summary; the attachments show as References, never listed in it.
+    const context = [options.summary?.trim(), count === 0 ? `No attachments: ${options.noAttachments?.trim()}` : undefined].filter(Boolean).join('\n\n') || undefined;
     const updated = this.progress(todo, { state: 'in_review', ...this.endWake(number, `${this.actorName(actor)} asked for your review`) });
     this.event(updated, `${this.actorName(actor)} asked for your review${options.summary ? `: ${options.summary.trim()}` : ''}`, 'agent', this.actorName(actor));
     this.notifyRequester(updated, 'review');
-    void this.host.ask({ id, title: `Review ${todo.ref}: ${todo.title}`, context, choices: ['Accept', 'Ask for changes'], links, todo: updated, kind: 'review' })
+    void this.host.ask({ id, title: `Review ${todo.ref}: ${todo.title}`, context, choices: ['Accept', 'Ask for changes'], links, moreAttachments: more, todo: updated, kind: 'review' })
       .then(result => this.onReviewAnswered(number, result))
       .catch(error => this.host.log(`[Todos] ${todo.ref} review failed`, error));
     this.changed();

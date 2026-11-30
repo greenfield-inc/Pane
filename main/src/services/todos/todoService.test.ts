@@ -93,6 +93,21 @@ describe('TodoService', () => {
       expect(host.cards[0].context).toContain('No attachments: a one-line config change');
     });
 
+    it('puts only the summary in a review card’s subtitle, and its attachments once each as References, plan and PR first (T-154)', async () => {
+      const todo = await service.create({ title: 'Switching' }, person);
+      for (const target of ['/r/a.md', '/r/b.md', '/r/c.md', '/r/d.md', '/r/a.md', '/r/plan.html', '/r/switching-explainer.html']) {
+        now += 1000;
+        service.attach(todo.number, { target }, { kind: 'agent' });
+      }
+      now += 1000;
+      service.attach(todo.number, { target: 'https://github.com/o/r/pull/7' }, { kind: 'agent' });
+      await service.review(todo.number, { summary: 'Switching is instant on every machine.' }, { kind: 'agent' });
+      const card = host.cards[0];
+      expect(card.context).toBe('Switching is instant on every machine.');
+      expect(card.links?.map(link => link.label)).toEqual(['plan.html', 'PR #7', 'switching-explainer.html', 'a.md', 'd.md', 'c.md']);
+      expect(card.moreAttachments).toBe(1);
+    });
+
     it('a sub-to-do’s attachment satisfies its parent’s review check', async () => {
       const parent = await service.create({ title: 'Parent' }, person);
       const sub = await service.create({ title: 'Sub', parentNumber: parent.number }, person);
