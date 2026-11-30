@@ -402,7 +402,7 @@ describe('TodoService', () => {
     it('asks the requester first; its reply reaches the to-do’s orchestrator; --escalate makes it your approval', async () => {
       const tab = host.addRequester();
       const todo = await service.create({ title: 'Invoices' }, { kind: 'agent', panelId: tab });
-      expect(await service.ask(todo.number, 'Which currency?', { kind: 'agent', panelId: 's1-orch' })).toEqual({ routedTo: 'requester' });
+      expect(await service.ask(todo.number, 'Which currency?', { kind: 'agent', panelId: 's1-orch' })).toEqual({ routedTo: 'requester', warnings: [] });
       await service.flush();
       expect(host.typedInto('tA').at(-1)).toContain('[From To-dos T-1, asked by its orchestrator] Which currency?');
       await service.comment(todo.number, 'EUR', { kind: 'agent', panelId: 'tA' });
@@ -410,6 +410,55 @@ describe('TodoService', () => {
       expect(host.typedInto('s1-orch').at(-1)).toBe('[From Billing rewrite orchestrator, via To-dos T-1] EUR');
       await service.comment(todo.number, 'I don’t know', { kind: 'agent', panelId: 'tA' }, { escalate: true });
       expect(host.cards[0]).toMatchObject({ kind: 'question', title: 'Which currency?', askerPanelId: 's1-orch' });
+    });
+
+    it('asks an agent requester in plain text: card fields are ignored with a warning, never stored or carried to an escalation (T-147)', async () => {
+      const tab = host.addRequester();
+      const todo = await service.create({ title: 'Profiles' }, { kind: 'agent', panelId: tab });
+      const question = `Scope finding from the review of #1740. ${'Agent Farm 0.3.0 drops the old profile names. '.repeat(15)}Options: (a) accept, (b) ship both, (c) gate it.`;
+      const choices = [
+        { label: 'Accept as an exception', detail: 'Clear error for a retired name.', recommended: true },
+        { label: 'Ship both', detail: 'Two copies to maintain.' },
+      ];
+      const asked = await service.ask(todo.number, question, { kind: 'agent', panelId: 's1-orch' }, { title: 'Ship Agent Farm 0.3.0 to everyone?', choices });
+      expect(asked).toEqual({ routedTo: 'requester', warnings: [expect.stringContaining('goes to Billing rewrite orchestrator as text in its tab, not as an approval')] });
+      expect(host.cards).toHaveLength(0);
+      await service.flush();
+      expect(host.typedInto(tab).at(-1)).toContain(question);
+      const warnings: string[] = [];
+      await service.comment(todo.number, 'I can’t settle it. It bends D-474, so it is the person’s call.', { kind: 'agent', panelId: 'tA' }, { escalate: true, warnings });
+      expect(host.cards[0]).toMatchObject({
+        kind: 'question', title: 'Scope finding from the review of #1740',
+        context: 'Billing rewrite orchestrator couldn\'t settle it: I can’t settle it',
+        summarySections: [{ heading: 'The question', text: question }, { heading: 'Why Billing rewrite orchestrator couldn\'t settle it', text: 'I can’t settle it. It bends D-474, so it is the person’s call.' }],
+      });
+      expect(host.cards[0].options).toBeUndefined();
+      expect(warnings).toEqual([expect.stringContaining('Pane wrote a short title')]);
+    });
+
+    it('lets the requester’s escalation give its own card, and refuses a card notify would refuse before posting anything (T-147)', async () => {
+      const tab = host.addRequester();
+      const todo = await service.create({ title: 'Invoices' }, { kind: 'agent', panelId: tab });
+      await service.ask(todo.number, 'Which currency should the invoices use, given the EU customers?', { kind: 'agent', panelId: 's1-orch' });
+      const before = service.detail(todo.number)?.activity.length;
+      await expect(service.comment(todo.number, 'Not mine to say.', { kind: 'agent', panelId: 'tA' }, { escalate: true, card: { title: 'x'.repeat(200) } }))
+        .rejects.toMatchObject({ code: 'ERR_NOTIFY_TITLE' });
+      expect(service.detail(todo.number)?.activity.length).toBe(before);
+      expect(host.cards).toHaveLength(0);
+      await service.comment(todo.number, 'Not mine to say.', { kind: 'agent', panelId: 'tA' }, {
+        escalate: true, card: { title: 'Invoice currency for EU customers?', context: 'Billing can’t pick for the person.', choices: [{ label: 'EUR', detail: 'Local', recommended: true }, { label: 'USD', detail: 'One currency' }] },
+      });
+      expect(host.cards[0]).toMatchObject({ title: 'Invoice currency for EU customers?', context: 'Billing can’t pick for the person.', options: [{ label: 'EUR' }, { label: 'USD' }] });
+    });
+
+    it('raises a long question for you with a short title when you are the requester, keeping it whole in the Summary (T-147)', async () => {
+      const todo = await service.create({ title: 'Mine' }, person);
+      const question = `Should the export include archived rows? ${'They matter for audits but double the file size. '.repeat(12)}`;
+      const result = await service.ask(todo.number, question, { kind: 'agent', panelId: 's1-orch' });
+      expect(result.warnings).toEqual([expect.stringContaining('Pane wrote a short title')]);
+      expect(host.cards[0].title).toBe('Should the export include archived rows?');
+      expect([...(host.cards[0].context ?? '')].length).toBeLessThanOrEqual(240);
+      expect(host.cards[0].summarySections).toEqual([{ heading: 'The question', text: question.trim() }]);
     });
 
     it('types your answer to a todos ask question into the tab that asked, once, as an answer or a typed reply (F-3)', async () => {
