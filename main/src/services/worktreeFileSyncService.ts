@@ -15,6 +15,8 @@ export interface WorktreeFileSyncFailure {
 export interface WorktreeFileSyncResult {
   installCommand: string | null;
   failures: WorktreeFileSyncFailure[];
+  /** A node_modules folder in the main checkout was left out because the install links it from the store. */
+  nodeModulesCopySkipped: boolean;
 }
 
 // Recursive node_modules copies on large repos can take far longer than the
@@ -22,6 +24,36 @@ export interface WorktreeFileSyncResult {
 // killing them midway and leaving a partial node_modules behind.
 const COPY_TIMEOUT_MS = 600_000;
 const GENERATED_WORKSPACE_DIR_NAMES = new Set(['worktrees']);
+// Long enough for a package manager shim (corepack, a version manager) to start; short enough not to hold up setup.
+const PROGRAM_CHECK_TIMEOUT_MS = 30_000;
+
+/** Root lockfiles in priority order: the first one found picks the install. */
+const LOCK_FILES: ReadonlyArray<{ file: string; command: string }> = [
+  { file: 'pnpm-lock.yaml', command: 'pnpm install' },
+  { file: 'package-lock.json', command: 'npm install' },
+  { file: 'yarn.lock', command: 'yarn install' },
+  { file: 'bun.lockb', command: 'bun install' },
+  { file: 'bun.lock', command: 'bun install' },
+];
+
+/**
+ * Installs that link node_modules from a shared store, mapped to the program
+ * that must be runnable. For these a copied folder is wasted work: the install
+ * keeps the copies (nothing shared) or, on Windows, pnpm refuses to run over a
+ * folder that came from another checkout.
+ */
+const STORE_LINKING_INSTALLS: ReadonlyMap<string, string> = new Map([['pnpm install', 'pnpm']]);
+
+/** What one sync has learned about the machine and project, asked at most once each. */
+interface SyncRun {
+  mainRepoPath: string;
+  commandRunner: CommandRunner;
+  environment: ProjectEnvironment;
+  installCommand: string | null;
+  nodeModulesCopySkipped: boolean;
+  installLinksNodeModules?: Promise<boolean>;
+  cpClones?: Promise<boolean>;
+}
 
 /**
  * Joins path segments correctly for the target environment.
@@ -190,16 +222,23 @@ function globMatchesAny(patterns: string[], relativePath: string): boolean {
  * original file in the main repo.
  *
  * Directories use platform-appropriate copy:
- *   - Linux / WSL  → `cp -rp`  (recursive copy, preserves permissions)
+ *   - Linux / WSL  → `cp -rp --reflink=auto` (recursive copy, preserves
+ *                    permissions; a copy-on-write clone on btrfs and XFS, a
+ *                    full copy elsewhere), or plain `cp -rp` when this
+ *                    machine's cp does not accept the flag
  *   - macOS        → `cp -c -R` (APFS clones, near-instant, copy-on-write)
  *   - Windows      → `robocopy /E /MT` (multi-threaded recursive copy)
+ *
+ * node_modules is not copied at all when the install links it from a store:
+ * see `leftToInstall`.
  */
-function getFastCopyCommand(
+async function getFastCopyCommand(
   src: string,
   dest: string,
-  environment: ProjectEnvironment,
+  run: SyncRun,
   isFile: boolean,
-): string {
+): Promise<string> {
+  const { environment } = run;
   if (isFile) {
     // Regular copy for files — no hard links
     if (environment === 'windows') {
@@ -211,14 +250,118 @@ function getFastCopyCommand(
   // Directory copy — use regular recursive copy for reliability
   // Hard links (cp -al) cause issues: .asar files crash Electron's fs.watch,
   // and shared inodes mean writes in the worktree can mutate the main repo.
-  switch (environment) {
-    case 'macos':
-      return `cp -c -R "${src}" "${dest}"`;  // APFS clones — fast, copy-on-write, no shared inodes
-    case 'linux':
-    case 'wsl':
-      return `cp -rp "${src}" "${dest}"`;    // regular recursive copy, preserves permissions
-    case 'windows':
-      return `robocopy "${src}" "${dest}" /E /MT /NJH /NJS /NDL /NFL /NC /NS`;
+  if (environment === 'windows') {
+    return `robocopy "${src}" "${dest}" /E /MT /NJH /NJS /NDL /NFL /NC /NS`;
+  }
+  return `${await posixDirectoryCopy(run)} "${src}" "${dest}"`;
+}
+
+/**
+ * The recursive copy for this machine. A clone shares disk blocks until one
+ * side is edited, so unlike a hard link it never lets a worktree edit the main
+ * checkout.
+ */
+async function posixDirectoryCopy(run: SyncRun): Promise<string> {
+  if (run.environment === 'macos') {
+    return 'cp -c -R';  // APFS clones — fast, copy-on-write, no shared inodes
+  }
+  run.cpClones ??= cpAcceptsReflink(run);
+  return (await run.cpClones) ? 'cp -rp --reflink=auto' : 'cp -rp';
+}
+
+/**
+ * Whether the cp that will do the copying (the distro's, for a WSL project)
+ * accepts `--reflink=auto`. GNU cp does; BusyBox and other cps may not, and
+ * adding the flag blind would stop their copies. Asked on a throwaway file
+ * rather than by retrying a failed copy: a retry would copy into the
+ * half-written folder and nest it.
+ *
+ * Three plain commands with no shell variables: a WSL command passes through
+ * the distro's default shell before bash runs it, and that first shell
+ * expands `$d` and `$?` to nothing.
+ */
+async function cpAcceptsReflink(run: SyncRun): Promise<boolean> {
+  const exec = (command: string) => run.commandRunner.execAsync(command, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
+  let tempDir: string | null = null;
+  try {
+    const created = (await exec('mktemp -d')).stdout.trim();
+    // Only a path that is safe to quote, and to remove afterwards, is used.
+    if (!/^\/[\w./-]+$/.test(created)) return false;
+    tempDir = created;
+    await exec(`touch "${tempDir}/a" && cp --reflink=auto "${tempDir}/a" "${tempDir}/b"`);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (tempDir !== null) {
+      await exec(`rm -rf "${tempDir}"`).catch((err: unknown) => {
+        console.warn(`[WorktreeFileSync] Could not remove the cp check folder ${tempDir}:`, err);
+      });
+    }
+  }
+}
+
+function isNodeModulesPath(relativePath: string): boolean {
+  return relativePath === 'node_modules' || relativePath.endsWith('/node_modules');
+}
+
+/**
+ * True when this node_modules folder should not be copied because the install
+ * that follows links it from the package manager's store.
+ *
+ * Covers the root folder and workspace packages' folders, which the root
+ * install rebuilds. A subfolder with a lockfile of its own is a separate
+ * project that Pane never installs, so its node_modules is still copied.
+ */
+async function leftToInstall(run: SyncRun, relativePath: string): Promise<boolean> {
+  const normalized = relativePath.replace(/\\/g, '/');
+  if (!isNodeModulesPath(normalized)) return false;
+
+  run.installLinksNodeModules ??= installLinksNodeModules(run);
+  if (!(await run.installLinksNodeModules)) return false;
+
+  const parent = normalized.slice(0, -'node_modules'.length).replace(/\/$/, '');
+  if (parent.length > 0 && await hasLockFile(run, envJoin(run.environment, run.mainRepoPath, parent))) {
+    return false;
+  }
+  run.nodeModulesCopySkipped = true;
+  return true;
+}
+
+/**
+ * macOS keeps its copy: it is already a clone, so skipping it saves no disk.
+ * A package manager that cannot be run where the project's commands run (for
+ * a WSL project, inside the distro) keeps the copy too, or the worktree would
+ * end with no dependencies at all.
+ */
+async function installLinksNodeModules(run: SyncRun): Promise<boolean> {
+  if (run.environment === 'macos' || run.installCommand === null) return false;
+  const program = STORE_LINKING_INSTALLS.get(run.installCommand);
+  if (program === undefined) return false;
+  try {
+    await run.commandRunner.execAsync(`${program} --version`, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hasLockFile(run: SyncRun, directory: string): Promise<boolean> {
+  const { environment, commandRunner } = run;
+  const lockPaths = LOCK_FILES.map(({ file }) => envJoin(environment, directory, file));
+  if (environment === 'windows') {
+    for (const lockPath of lockPaths) {
+      if (await existsAt(lockPath, commandRunner, environment, run.mainRepoPath)) return true;
+    }
+    return false;
+  }
+  try {
+    // One command, not five: each one is a round trip into the distro for a WSL project.
+    const anyExists = lockPaths.map((lockPath) => `test -e "${lockPath}"`).join(' || ');
+    await commandRunner.execAsync(anyExists, run.mainRepoPath, { silent: true });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -423,9 +566,9 @@ function failureReason(err: Error): string {
 async function copyRootDirectoryExcludingGeneratedChildren(
   srcPath: string,
   destPath: string,
-  commandRunner: CommandRunner,
-  environment: ProjectEnvironment,
+  run: SyncRun,
 ): Promise<void> {
+  const { commandRunner, environment } = run;
   if (environment === 'windows') {
     await fs.promises.mkdir(destPath, { recursive: true });
     const children = await fs.promises.readdir(srcPath, { withFileTypes: true });
@@ -440,7 +583,7 @@ async function copyRootDirectoryExcludingGeneratedChildren(
     return;
   }
 
-  const copyCommand = environment === 'macos' ? 'cp -c -R' : 'cp -rp';
+  const copyCommand = await posixDirectoryCopy(run);
   const excludedCasePatterns = Array.from(GENERATED_WORKSPACE_DIR_NAMES).join('|');
   const escapedSrc = escapeForBash(srcPath);
   const escapedDest = escapeForBash(destPath);
@@ -462,12 +605,11 @@ async function copyRootDirectoryExcludingGeneratedChildren(
  * Only copies if the source exists AND the destination is missing.
  */
 async function copyRootEntry(
-  mainRepoPath: string,
   worktreePath: string,
   entry: WorktreeFileSyncEntry,
-  commandRunner: CommandRunner,
-  environment: ProjectEnvironment,
+  run: SyncRun,
 ): Promise<void> {
+  const { mainRepoPath, commandRunner, environment } = run;
   const entryPath = normalizeSyncPath(entry.path);
   if (entryPath.length === 0) return;
 
@@ -476,18 +618,19 @@ async function copyRootEntry(
 
   const srcExists = await existsAt(srcPath, commandRunner, environment, mainRepoPath);
   if (!srcExists) return;
+  if (await leftToInstall(run, entryPath)) return;
 
   const destExists = await existsAt(destPath, commandRunner, environment, worktreePath);
   if (destExists) return;
 
   const isFile = await isFilePath(srcPath, commandRunner, environment, mainRepoPath);
   if (!isFile && !isExplicitGeneratedWorkspaceEntry(entryPath)) {
-    await copyRootDirectoryExcludingGeneratedChildren(srcPath, destPath, commandRunner, environment);
+    await copyRootDirectoryExcludingGeneratedChildren(srcPath, destPath, run);
     return;
   }
 
   await ensureParentDir(destPath, commandRunner, worktreePath, environment);
-  const cmd = getFastCopyCommand(srcPath, destPath, environment, isFile);
+  const cmd = await getFastCopyCommand(srcPath, destPath, run, isFile);
   await execCopyCommand(cmd, mainRepoPath, commandRunner, environment);
 }
 
@@ -497,12 +640,11 @@ async function copyRootEntry(
  * caller can surface them; individual failures never abort remaining matches.
  */
 async function copyRecursiveMatches(
-  mainRepoPath: string,
   worktreePath: string,
   entry: WorktreeFileSyncEntry,
-  commandRunner: CommandRunner,
-  environment: ProjectEnvironment,
+  run: SyncRun,
 ): Promise<WorktreeFileSyncFailure[]> {
+  const { mainRepoPath, commandRunner, environment } = run;
   const entryPath = normalizeSyncPath(entry.path);
   if (entryPath.length === 0) return [];
 
@@ -520,6 +662,8 @@ async function copyRecursiveMatches(
     if (shouldSkipMatch(relativePath)) continue;
 
     try {
+      if (await leftToInstall(run, relativePath)) continue;
+
       const destPath = envJoin(environment, worktreePath, relativePath);
 
       const destExists = await existsAt(destPath, commandRunner, environment, worktreePath);
@@ -527,7 +671,7 @@ async function copyRecursiveMatches(
 
       await ensureParentDir(destPath, commandRunner, worktreePath, environment);
       const isFile = await isFilePath(matchPath, commandRunner, environment, mainRepoPath);
-      const cmd = getFastCopyCommand(matchPath, destPath, environment, isFile);
+      const cmd = await getFastCopyCommand(matchPath, destPath, run, isFile);
       await execCopyCommand(cmd, mainRepoPath, commandRunner, environment);
     } catch (err) {
       console.error(`[WorktreeFileSync] Failed to copy match "${matchPath}":`, err);
@@ -550,14 +694,7 @@ async function detectInstallCommand(
   commandRunner: CommandRunner,
   environment: ProjectEnvironment,
 ): Promise<string | null> {
-  const lockFiles: Array<{ file: string; command: string }> = [
-    { file: 'pnpm-lock.yaml', command: 'pnpm install' },
-    { file: 'package-lock.json', command: 'npm install' },
-    { file: 'yarn.lock', command: 'yarn install' },
-    { file: 'bun.lockb', command: 'bun install' },
-  ];
-
-  for (const { file, command } of lockFiles) {
+  for (const { file, command } of LOCK_FILES) {
     const lockPath = envJoin(environment, mainRepoPath, file);
     const exists = await existsAt(lockPath, commandRunner, environment, mainRepoPath);
     if (exists) {
@@ -579,8 +716,11 @@ function isHeavyweightEntry(entry: WorktreeFileSyncEntry): boolean {
 
 export const worktreeFileSyncService = {
   /**
-   * Copies all enabled sync entries from `mainRepoPath` into `worktreePath`,
-   * then detects the package manager and returns its install command.
+   * Detects the package manager, copies the enabled sync entries from
+   * `mainRepoPath` into `worktreePath`, and returns the install command.
+   *
+   * node_modules is left out when that install links it from a store (pnpm on
+   * Windows, Linux and WSL): the caller must run the returned install.
    *
    * Small/critical entries (.env*, config dirs) are always copied before
    * heavyweight directories like node_modules, regardless of the order in the
@@ -598,7 +738,10 @@ export const worktreeFileSyncService = {
     entries: WorktreeFileSyncEntry[],
   ): Promise<WorktreeFileSyncResult> {
     const failures: WorktreeFileSyncFailure[] = [];
+    const run: SyncRun = { mainRepoPath, commandRunner, environment, installCommand: null, nodeModulesCopySkipped: false };
     try {
+      // The install is picked first because it decides whether node_modules is copied.
+      run.installCommand = await detectInstallCommand(mainRepoPath, commandRunner, environment);
       const enabledEntries = entries.filter((e) => e.enabled && e.path.trim().length > 0);
       const orderedEntries = [
         ...enabledEntries.filter((e) => !isHeavyweightEntry(e)),
@@ -611,22 +754,10 @@ export const worktreeFileSyncService = {
           const hasGlobPattern = entryHasGlobPattern(normalizedPath);
           const isExplicitGeneratedWorkspacePath = !hasGlobPattern && isExplicitGeneratedWorkspaceEntry(normalizedPath);
           if ((entry.recursive || hasGlobPattern) && !isExplicitGeneratedWorkspacePath) {
-            const matchFailures = await copyRecursiveMatches(
-              mainRepoPath,
-              worktreePath,
-              entry,
-              commandRunner,
-              environment,
-            );
+            const matchFailures = await copyRecursiveMatches(worktreePath, entry, run);
             failures.push(...matchFailures);
           } else {
-            await copyRootEntry(
-              mainRepoPath,
-              worktreePath,
-              entry,
-              commandRunner,
-              environment,
-            );
+            await copyRootEntry(worktreePath, entry, run);
           }
         } catch (err) {
           console.error(`[WorktreeFileSync] Failed to sync entry "${entry.path}":`, err);
@@ -635,12 +766,11 @@ export const worktreeFileSyncService = {
         }
       }
 
-      const installCommand = await detectInstallCommand(mainRepoPath, commandRunner, environment);
-      return { installCommand, failures };
+      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped };
     } catch (err) {
       console.error('[WorktreeFileSync] syncWorktree failed:', err);
       failures.push({ path: 'worktree files', reason: err instanceof Error ? failureReason(err) : String(err) });
-      return { installCommand: null, failures };
+      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped };
     }
   },
 };

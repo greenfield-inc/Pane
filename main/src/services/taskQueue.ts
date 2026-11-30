@@ -98,6 +98,12 @@ const INSTALL_TIMEOUT_MS = 20 * 60_000;
 
 type ProjectContext = NonNullable<ReturnType<SessionManager['getProjectContextByProjectId']>>;
 
+/** Tells the person why a new worktree starts without the main checkout's node_modules. */
+function describeSkippedNodeModulesCopy(installCommand: string): string {
+  const packageManager = installCommand.split(' ')[0];
+  return `Not copying node_modules: ${installCommand} links it from the ${packageManager} store.`;
+}
+
 /** One line summarizing worktree file sync failures, or null when nothing failed. */
 function describeFileSyncFailures(failures: WorktreeFileSyncFailure[]): string | null {
   if (failures.length === 0) return null;
@@ -558,7 +564,8 @@ export class TaskQueue {
    */
   async runWorktreeSetup(session: Pick<Session, 'id'>, targetProject: Project, worktreePath: string, ctx: ProjectContext): Promise<void> {
     const { sessionManager } = this.options;
-    // Copy gitignored files (node_modules, .env, ...) before installing over them.
+    // Copy gitignored files (.env, agent config, ...) before the install. node_modules is copied
+    // too, except where the install links it from the package manager's store (pnpm).
     const syncResult = await worktreeFileSyncService.syncWorktree(
       targetProject.path,
       worktreePath,
@@ -568,6 +575,9 @@ export class TaskQueue {
     );
     const syncWarning = describeFileSyncFailures(syncResult.failures);
     if (syncWarning) await this.writeSetupLines(session.id, worktreePath, ctx, [syncWarning]);
+    if (syncResult.nodeModulesCopySkipped && syncResult.installCommand) {
+      await this.writeSetupLines(session.id, worktreePath, ctx, [describeSkippedNodeModulesCopy(syncResult.installCommand)]);
+    }
     if (syncResult.installCommand) {
       await this.installDependencies(session.id, syncResult.installCommand, worktreePath, ctx);
     }

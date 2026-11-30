@@ -216,7 +216,7 @@ the Pane is archived.
 | --- | --- | --- | --- | --- |
 | Memory signal | kernel pressure level | available memory | PSI, else MemAvailable | the Windows host's |
 | Process memory | footprint for leaks, resident size elsewhere | working set | resident size | resident size, read inside the distro |
-| Deleting `node_modules` frees | only blocks that changed: Pane clones node_modules with APFS, so the listed size is an upper bound | its full size | its full size (less on btrfs or XFS reflinks) | space inside the WSL disk image |
+| Deleting `node_modules` frees | only blocks that changed: Pane clones node_modules with APFS, so the listed size is an upper bound | its full size; far less in a pnpm project, where Pane leaves node_modules to the install and most files are links into pnpm's store | its full size (less on btrfs or XFS reflinks); far less in a pnpm project, as on Windows | space inside the WSL disk image |
 
 The WSL disk image (`ext4.vhdx`) grows and does not shrink by itself. Resources
 lists it in tier 3 with its size. To shrink it, run `wsl --shutdown`, then

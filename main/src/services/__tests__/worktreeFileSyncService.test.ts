@@ -894,4 +894,304 @@ describe('worktreeFileSyncService', () => {
       expect(cpCommands).toHaveLength(0);
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Which projects skip the node_modules copy, and which install follows
+  // -------------------------------------------------------------------------
+
+  interface ProjectFixture {
+    /** Repo-relative files that exist in the main checkout. */
+    files: string[];
+    /** Repo-relative directories that exist in the main checkout. */
+    dirs: string[];
+    pnpmRuns?: boolean;
+    cpAcceptsReflink?: boolean;
+    failCopies?: boolean;
+  }
+
+  interface ProjectRun {
+    result: Awaited<ReturnType<typeof worktreeFileSyncService.syncWorktree>>;
+    /** Every copy command issued, as written. */
+    copyCommands: string[];
+    /** Repo-relative, `/`-separated source of each copy command. */
+    copied: string[];
+    commands: string[];
+    repo: string;
+    worktree: string;
+  }
+
+  /**
+   * Runs a sync against a described main checkout. Windows checks existence
+   * through Node's fs, so it gets a real folder; the others ask the shell.
+   */
+  async function syncProject(
+    environment: ProjectEnvironment,
+    fixture: ProjectFixture,
+    entries: WorktreeFileSyncEntry[] = [envEntry, nodeModulesEntry],
+  ): Promise<ProjectRun> {
+    let repo = environment === 'macos' ? '/Users/user/repo' : '/home/user/repo';
+    let worktree = environment === 'macos' ? '/Users/user/worktree' : '/home/user/worktree';
+    const join = (root: string, relative: string) => (environment === 'windows' ? path.join(root, relative) : `${root}/${relative}`);
+    if (environment === 'windows') {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-file-sync-'));
+      tempRoots.push(root);
+      repo = path.join(root, 'repo');
+      worktree = path.join(root, 'worktree');
+      fs.mkdirSync(repo);
+      fs.mkdirSync(worktree);
+      for (const dir of fixture.dirs) fs.mkdirSync(path.join(repo, dir), { recursive: true });
+      for (const file of fixture.files) {
+        fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+        fs.writeFileSync(path.join(repo, file), '');
+      }
+    }
+    const files = new Set(fixture.files.map((file) => join(repo, file)));
+    const present = new Set([...files, ...fixture.dirs.map((dir) => join(repo, dir))]);
+    const copyCommands: string[] = [];
+    const commands: string[] = [];
+    const ok = { stdout: '', stderr: '' };
+    const quotedPaths = (cmd: string) => Array.from(cmd.matchAll(/"([^"]+)"/g), (match) => match[1]);
+    const execAsync = vi.fn().mockImplementation(async (cmd: string) => {
+      commands.push(cmd);
+      if (isMatchCommand(cmd)) return { stdout: Array.from(present).join('\n'), stderr: '' };
+      if (cmd.startsWith('test -e ')) {
+        if (quotedPaths(cmd).some((tested) => present.has(tested))) return ok;
+        throw new Error('not exists');
+      }
+      if (cmd.startsWith('test -f ')) {
+        if (quotedPaths(cmd).some((tested) => files.has(tested))) return ok;
+        throw new Error('not a file');
+      }
+      if (cmd === 'pnpm --version') {
+        if (fixture.pnpmRuns === false) throw new Error('pnpm: command not found');
+        return { stdout: '10.19.0\n', stderr: '' };
+      }
+      if (cmd === 'mktemp -d') return { stdout: '/tmp/tmp.cpCheck\n', stderr: '' };
+      if (cmd.includes('"/tmp/tmp.cpCheck')) {
+        if (cmd.includes('--reflink=auto') && fixture.cpAcceptsReflink === false) throw new Error("cp: unrecognized option '--reflink=auto'");
+        return ok;
+      }
+      if (cmd.startsWith('cp ') || cmd.startsWith('copy ') || cmd.startsWith('robocopy ') || cmd.includes('for item in')) {
+        copyCommands.push(cmd);
+        if (fixture.failCopies) throw new Error('copy failed');
+      }
+      return ok;
+    });
+
+    const result = await worktreeFileSyncService.syncWorktree(repo, worktree, commandRunnerWith(execAsync), environment, entries);
+
+    const copied = copyCommands.map((cmd) => {
+      const source = quotedPaths(cmd)[0] ?? '';
+      const relative = environment === 'windows' ? path.relative(repo, source) : path.posix.relative(repo, source);
+      return relative.replace(/\\/g, '/');
+    });
+    return { result, copyCommands, copied, commands, repo, worktree };
+  }
+
+  describe.each<ProjectEnvironment>(['windows', 'linux', 'wsl'])('node_modules copy and install on %s', (environment) => {
+    it('skips node_modules and returns pnpm install for a pnpm project', async () => {
+      const run = await syncProject(environment, { files: ['pnpm-lock.yaml', '.env'], dirs: ['node_modules'] });
+
+      expect(run.result.installCommand).toBe('pnpm install');
+      expect(run.result.nodeModulesCopySkipped).toBe(true);
+      expect(run.result.failures).toEqual([]);
+      expect(run.copied).toEqual(['.env']);
+    });
+
+    it('lets pnpm win over other lockfiles and still skips', async () => {
+      const run = await syncProject(environment, {
+        files: ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', '.env'],
+        dirs: ['node_modules'],
+      });
+
+      expect(run.result.installCommand).toBe('pnpm install');
+      expect(run.result.nodeModulesCopySkipped).toBe(true);
+      expect(run.copied).toEqual(['.env']);
+    });
+
+    it.each([
+      ['bun.lock', 'bun install'],
+      ['bun.lockb', 'bun install'],
+      ['package-lock.json', 'npm install'],
+      ['yarn.lock', 'yarn install'],
+    ])('copies node_modules when %s picks %s', async (lockfile, installCommand) => {
+      const run = await syncProject(environment, { files: [lockfile, '.env'], dirs: ['node_modules'] });
+
+      expect(run.result.installCommand).toBe(installCommand);
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.copied).toEqual(['.env', 'node_modules']);
+    });
+
+    it('picks npm over Bun and Yarn over Bun, and copies', async () => {
+      const npm = await syncProject(environment, { files: ['package-lock.json', 'bun.lock'], dirs: ['node_modules'] });
+      const yarn = await syncProject(environment, { files: ['yarn.lock', 'bun.lockb'], dirs: ['node_modules'] });
+
+      expect(npm.result.installCommand).toBe('npm install');
+      expect(npm.copied).toEqual(['node_modules']);
+      expect(yarn.result.installCommand).toBe('yarn install');
+      expect(yarn.copied).toEqual(['node_modules']);
+    });
+
+    it('copies node_modules and runs no install when there is no lockfile', async () => {
+      const run = await syncProject(environment, { files: ['.env'], dirs: ['node_modules'] });
+
+      expect(run.result.installCommand).toBeNull();
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.copied).toEqual(['.env', 'node_modules']);
+    });
+
+    it('copies node_modules when pnpm cannot be run where the project runs', async () => {
+      const run = await syncProject(environment, { files: ['pnpm-lock.yaml', '.env'], dirs: ['node_modules'], pnpmRuns: false });
+
+      expect(run.result.installCommand).toBe('pnpm install');
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.copied).toEqual(['.env', 'node_modules']);
+    });
+
+    it('skips the node_modules of workspace packages under a pnpm root', async () => {
+      const run = await syncProject(environment, {
+        files: ['pnpm-lock.yaml', 'packages/app/package.json', 'packages/app/.env'],
+        dirs: ['node_modules', 'packages', 'packages/app', 'packages/app/node_modules'],
+      });
+
+      expect(run.result.nodeModulesCopySkipped).toBe(true);
+      expect(run.copied).toEqual(['packages/app/.env']);
+    });
+
+    it.each(['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lockb', 'bun.lock'])(
+      'still copies the node_modules of a subfolder that has its own %s',
+      async (lockfile) => {
+        const run = await syncProject(environment, {
+          files: ['pnpm-lock.yaml', `tools/site/${lockfile}`],
+          dirs: ['node_modules', 'tools', 'tools/site', 'tools/site/node_modules', 'packages', 'packages/app', 'packages/app/node_modules'],
+        });
+
+        expect(run.result.installCommand).toBe('pnpm install');
+        expect(run.result.nodeModulesCopySkipped).toBe(true);
+        expect(run.copied).toEqual(['tools/site/node_modules']);
+      },
+    );
+
+    it('copies nothing and reports no skip when the node_modules entry is off', async () => {
+      const run = await syncProject(
+        environment,
+        { files: ['pnpm-lock.yaml', '.env'], dirs: ['node_modules'] },
+        [envEntry, { ...nodeModulesEntry, enabled: false }],
+      );
+
+      expect(run.result.installCommand).toBe('pnpm install');
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.copied).toEqual(['.env']);
+      expect(run.commands).not.toContain('pnpm --version');
+    });
+
+    it('reports no skip when the main checkout has no node_modules', async () => {
+      const run = await syncProject(environment, { files: ['pnpm-lock.yaml', '.env'], dirs: [] });
+
+      expect(run.result.installCommand).toBe('pnpm install');
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.copied).toEqual(['.env']);
+    });
+
+    it('skips a node_modules entry that is not recursive', async () => {
+      const run = await syncProject(
+        environment,
+        { files: ['pnpm-lock.yaml'], dirs: ['node_modules'] },
+        [{ ...nodeModulesEntry, recursive: false }],
+      );
+
+      expect(run.result.nodeModulesCopySkipped).toBe(true);
+      expect(run.copyCommands).toEqual([]);
+    });
+  });
+
+  describe('node_modules copy and install on macOS', () => {
+    it.each([
+      [['pnpm-lock.yaml'], 'pnpm install'],
+      [['pnpm-lock.yaml', 'package-lock.json'], 'pnpm install'],
+      [['bun.lock'], 'bun install'],
+      [['bun.lockb'], 'bun install'],
+      [['package-lock.json'], 'npm install'],
+      [['yarn.lock'], 'yarn install'],
+      [[], null],
+    ])('copies node_modules with lockfiles %j', async (lockfiles, installCommand) => {
+      const run = await syncProject('macos', {
+        files: [...lockfiles, '.env'],
+        dirs: ['node_modules', 'packages', 'packages/app', 'packages/app/node_modules'],
+      });
+
+      expect(run.result.installCommand).toBe(installCommand);
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.copied.sort()).toEqual(['.env', 'node_modules', 'packages/app/node_modules']);
+      expect(run.copyCommands).toContain('cp -c -R "/Users/user/repo/node_modules" "/Users/user/worktree/node_modules"');
+      expect(run.commands).not.toContain('pnpm --version');
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // The directory copy command per platform
+  // -------------------------------------------------------------------------
+
+  describe('directory copy command', () => {
+    const npmProject: ProjectFixture = { files: ['package-lock.json', '.env'], dirs: ['node_modules', '.claude'] };
+    const entries = [envEntry, claudeEntry, nodeModulesEntry];
+
+    it.each<ProjectEnvironment>(['linux', 'wsl'])('asks for a clone on %s when cp accepts the flag', async (environment) => {
+      const run = await syncProject(environment, npmProject, entries);
+
+      expect(run.copyCommands).toHaveLength(3);
+      expect(run.copyCommands[0]).toBe('cp "/home/user/repo/.env" "/home/user/worktree/.env"');
+      expect(run.copyCommands[1]).toContain('  cp -rp --reflink=auto "$item" \'/home/user/worktree/.claude\'/');
+      expect(run.copyCommands[2]).toBe('cp -rp --reflink=auto "/home/user/repo/node_modules" "/home/user/worktree/node_modules"');
+      expect(run.commands.filter((cmd) => cmd.includes('mktemp'))).toHaveLength(1);
+      expect(run.commands).toContain('rm -rf "/tmp/tmp.cpCheck"');
+    });
+
+    it('tests cp without shell variables, which a WSL command would lose', async () => {
+      const run = await syncProject('wsl', npmProject, entries);
+
+      const checkCommands = run.commands.filter((cmd) => cmd.includes('mktemp') || cmd.includes('/tmp/tmp.cpCheck'));
+      expect(checkCommands).toEqual([
+        'mktemp -d',
+        'touch "/tmp/tmp.cpCheck/a" && cp --reflink=auto "/tmp/tmp.cpCheck/a" "/tmp/tmp.cpCheck/b"',
+        'rm -rf "/tmp/tmp.cpCheck"',
+      ]);
+    });
+
+    it.each<ProjectEnvironment>(['linux', 'wsl'])('keeps cp -rp on %s when cp rejects the flag', async (environment) => {
+      const run = await syncProject(environment, { ...npmProject, cpAcceptsReflink: false }, entries);
+
+      expect(run.copyCommands).toHaveLength(3);
+      expect(run.copyCommands[1]).toContain('  cp -rp "$item" \'/home/user/worktree/.claude\'/');
+      expect(run.copyCommands[2]).toBe('cp -rp "/home/user/repo/node_modules" "/home/user/worktree/node_modules"');
+      expect(run.commands).toContain('rm -rf "/tmp/tmp.cpCheck"');
+    });
+
+    it.each<ProjectEnvironment>(['linux', 'wsl'])('does not retry a failed clone copy into the same destination on %s', async (environment) => {
+      const run = await syncProject(environment, { ...npmProject, failCopies: true }, [nodeModulesEntry]);
+
+      expect(run.copyCommands).toEqual(['cp -rp --reflink=auto "/home/user/repo/node_modules" "/home/user/worktree/node_modules"']);
+      expect(run.result.failures).toEqual([{ path: 'node_modules', reason: 'copy failed' }]);
+    });
+
+    it('leaves the macOS copy as it was and never tests cp', async () => {
+      const run = await syncProject('macos', npmProject, entries);
+
+      expect(run.copyCommands[1]).toContain('  cp -c -R "$item" \'/Users/user/worktree/.claude\'/');
+      expect(run.copyCommands[2]).toBe('cp -c -R "/Users/user/repo/node_modules" "/Users/user/worktree/node_modules"');
+      expect(run.commands.some((cmd) => cmd.includes('mktemp') || cmd.includes('reflink'))).toBe(false);
+    });
+
+    it('leaves the Windows copy as it was and never tests cp', async () => {
+      const run = await syncProject('windows', { files: ['package-lock.json', '.env'], dirs: ['node_modules'] });
+
+      const source = path.join(run.repo, 'node_modules');
+      const dest = path.join(run.worktree, 'node_modules');
+      expect(run.copyCommands).toEqual([
+        `copy "${path.join(run.repo, '.env')}" "${path.join(run.worktree, '.env')}"`,
+        `robocopy "${source}" "${dest}" /E /MT /NJH /NJS /NDL /NFL /NC /NS`,
+      ]);
+      expect(run.commands.some((cmd) => cmd.includes('mktemp') || cmd.includes('reflink'))).toBe(false);
+    });
+  });
 });

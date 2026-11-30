@@ -44,7 +44,7 @@ function buildSetupRunScriptPrompt(fileSyncEntries?: WorktreeFileSyncEntry[]): s
   const envEnabled = fileSyncEntries?.some(e => e.path.startsWith('.env') && e.enabled) ?? true;
 
   const depsStep = nodeModulesEnabled
-    ? '3. Dependencies are pre-installed by Pane (node_modules is copied and install runs automatically in new worktrees). Just verify freshness — if the lock file has changed since node_modules was last updated, re-run the appropriate install command'
+    ? '3. Dependencies are pre-installed by Pane (it runs the install automatically in new worktrees). Just verify freshness — if the lock file has changed since node_modules was last updated, re-run the appropriate install command'
     : '3. Auto-detects if deps need installing (package.json mtime > node_modules mtime)';
 
   const envNote = envEnabled

@@ -45,7 +45,7 @@ beforeEach(async () => {
   vi.spyOn(panelManager, 'getPanelsForSession').mockReturnValue([]);
   vi.spyOn(worktreePoolManager, 'claimReserve').mockResolvedValue(null);
   vi.spyOn(worktreePoolManager, 'createReserve').mockResolvedValue();
-  vi.spyOn(worktreeFileSyncService, 'syncWorktree').mockResolvedValue({ failures: [], installCommand: null });
+  vi.spyOn(worktreeFileSyncService, 'syncWorktree').mockResolvedValue({ failures: [], installCommand: null, nodeModulesCopySkipped: false });
   setPaneRuntime(partialMock({ eventSink: { send }, getConfigManager: () => partialMock({ getWorktreeFileSyncEntries: () => [] }) }));
   tempDir = mkdtempSync(path.join(tmpdir(), 'pane-creation-'));
   const repoPath = path.join(tempDir, 'repo');
@@ -255,7 +255,7 @@ describe('pane creation name reuse', () => {
       if (started.length === 2) admitSecond();
       if (started.length === 3) admitThird();
       return new Promise((resolve, reject) => {
-        const finish = (failure?: Error) => (failure ? reject(failure) : resolve({ failures: [], installCommand: null }));
+        const finish = (failure?: Error) => (failure ? reject(failure) : resolve({ failures: [], installCommand: null, nodeModulesCopySkipped: false }));
         settle.push(finish);
         if (cleaningUp) finish();
       });
@@ -437,5 +437,49 @@ describe('pane creation name reuse', () => {
     expect(send).toHaveBeenCalledWith('session:creation-failed', {
       name: 'Feature', error: "Failed to create worktree: Base branch 'missing-branch' does not exist",
     });
+  });
+});
+
+describe('setup line for a skipped node_modules copy', () => {
+  const notCopying = 'Not copying node_modules: pnpm install links it from the pnpm store.';
+
+  /** Creates a Pane whose file sync reports `sync`, and returns the lines its terminal showed. */
+  async function setupLinesAfter(sync: Awaited<ReturnType<typeof worktreeFileSyncService.syncWorktree>>): Promise<string[]> {
+    vi.spyOn(worktreeFileSyncService, 'syncWorktree').mockResolvedValue(sync);
+    const execAsync = runner.execAsync.bind(runner);
+    // The install itself is not under test: a real one would fetch packages.
+    vi.spyOn(runner, 'execAsync').mockImplementation((command, cwd, options) => (
+      command.endsWith(' install') ? Promise.resolve({ stdout: '', stderr: '' }) : execAsync(command, cwd, options)
+    ));
+    Object.assign(queueOptions.sessionManager, { updateSessionStatus: vi.fn() });
+    vi.spyOn(panelManager, 'getPanelsForSession').mockImplementation(sessionId => [
+      partialMock<ToolPanel>({ id: `terminal-${sessionId}`, sessionId, type: 'terminal' }),
+    ]);
+    vi.spyOn(terminalPanelManager, 'isTerminalInitialized').mockReturnValue(true);
+    const notices = vi.spyOn(terminalPanelManager, 'showNotice').mockImplementation(() => {});
+
+    const created = await createPane();
+    await queue.waitForSetup(created.id);
+    // SAFETY: setupLineWrites holds the line writes that waitForSetup does not await.
+    await Promise.allSettled([...testAccess<{ setupLineWrites: Map<string, Promise<void>> }>(queue).setupLineWrites.values()]);
+    return notices.mock.calls.map(([, line]) => line);
+  }
+
+  it('says once that node_modules was not copied, before the install starts', async () => {
+    const lines = await setupLinesAfter({ failures: [], installCommand: 'pnpm install', nodeModulesCopySkipped: true });
+
+    expect(lines.slice(0, 2)).toEqual([notCopying, 'Installing dependencies: pnpm install']);
+    expect(lines.filter(line => line === notCopying)).toHaveLength(1);
+  });
+
+  it.each([
+    ['pnpm install'],
+    ['bun install'],
+    ['npm install'],
+    [null],
+  ])('says nothing about the copy when it was not skipped (install: %s)', async (installCommand) => {
+    const lines = await setupLinesAfter({ failures: [], installCommand, nodeModulesCopySkipped: false });
+
+    expect(lines.filter(line => line.startsWith('Not copying'))).toEqual([]);
   });
 });
