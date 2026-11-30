@@ -591,6 +591,7 @@ for (const scheme of ['light', 'dark'] as const) test(`To keeps Claude and Codex
   await expectAgentsFirstAndInView(page);
   // One heading per group.
   await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
+});
 
 // PANE_PROFILES_SHOTS=<dir> saves To's profile list, light and dark, for review (T-83 P2).
 test('To lists profiles by title and description, light and dark', async ({ page }) => {
