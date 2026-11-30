@@ -4,6 +4,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isAgentSessionId } from '../../../../shared/agents';
 import {
+  clearPanelSessionIdLog,
   extractExitSessionId,
   panelSessionIdLogPath,
   readLoggedSessionId,
@@ -232,11 +233,14 @@ describe('readLoggedSessionId', () => {
     await expect(readLoggedSessionId('agy', 93004, { home })).resolves.toBe(second);
   });
 
-  it('reads the latest conversation from the tail when a long session grows the log past 4 MiB', async () => {
+  it('reads the latest conversation from the tail when a long session grows the log past 4 MiB, or from earlier chunks when one turn logs >512 KiB', async () => {
     const dir = path.join(home, '.gemini/antigravity-cli/log');
     const filler = `${'I1122 15:25:00.000000     979 runner.go:100] tool output line\n'.repeat(80_000)}`;
     await writeFile(path.join(dir, 'cli-20261122_154000.log'), logFor(94001, created(first), filler, streaming(third)));
     await expect(readLoggedSessionId('agy', 94001, { home })).resolves.toBe(third);
+
+    await writeFile(path.join(dir, 'cli-20261122_154100.log'), logFor(94002, created(first), filler));
+    await expect(readLoggedSessionId('agy', 94002, { home })).resolves.toBe(first);
   });
 
   it('finds nothing before the first message, for an unknown pid, or for an agent without a log', async () => {
@@ -250,6 +254,7 @@ describe('readLoggedSessionId', () => {
     try {
       expect(usesPanelSessionIdLog('agy --dangerously-skip-permissions', 'agy', 'win32')).toBe(true);
       expect(usesPanelSessionIdLog('agy --log-file=custom.log', 'agy', 'win32')).toBe(false);
+      expect(usesPanelSessionIdLog('agy -log-file custom.log', 'agy', 'win32')).toBe(false);
       expect(usesPanelSessionIdLog('agy --continue', 'agy', 'win32')).toBe(false);
       expect(usesPanelSessionIdLog('claude', 'claude', 'darwin')).toBe(false);
 
@@ -266,6 +271,30 @@ describe('readLoggedSessionId', () => {
       await writeFile(logFile, `${created(first)}\n${boundaryFiller}${streaming(second)}\n`);
       expect(readPanelLoggedSessionIdSync('agy', 'panel-empty', { appDirectory })).toBe(second);
       await expect(readLoggedSessionIdFromFile('agy', logFile)).resolves.toBe(second);
+
+      // Single-turn >512 KiB log without later conversation lines, plus a conversation line split across size - 512 KiB.
+      await writeFile(logFile, `${created(first)}\n${boundaryFiller}`);
+      expect(readPanelLoggedSessionIdSync('agy', 'panel-empty', { appDirectory })).toBe(first);
+      await expect(readLoggedSessionIdFromFile('agy', logFile)).resolves.toBe(first);
+
+      const exactBoundaryTail = `${'x'.repeat(512 * 1024 - 24)}\n`;
+      await writeFile(logFile, `${created(second)}\n${exactBoundaryTail}`);
+      expect(readPanelLoggedSessionIdSync('agy', 'panel-empty', { appDirectory })).toBe(second);
+      await expect(readLoggedSessionIdFromFile('agy', logFile)).resolves.toBe(second);
+
+      // Preparing a new launch truncates the previous launch's log so shell startup never reads stale ids.
+      expect(withSessionIdLog('panel-empty', 'agy', 'agy', 'bash', { appDirectory }).logFile).toBe(logFile);
+      expect(readPanelLoggedSessionIdSync('agy', 'panel-empty', { appDirectory })).toBeUndefined();
+      await writeFile(logFile, `${created(first)}\n`);
+      clearPanelSessionIdLog('panel-empty', { appDirectory });
+      expect(readPanelLoggedSessionIdSync('agy', 'panel-empty', { appDirectory })).toBeUndefined();
+
+      // A directory where the panel's log file itself belongs falls back without --log-file.
+      const dirCollisionLog = panelSessionIdLogPath('panel-dir-collision', appDirectory);
+      await mkdir(dirCollisionLog, { recursive: true });
+      expect(withSessionIdLog('panel-dir-collision', 'agy', 'agy', 'bash', { appDirectory })).toEqual({
+        commandToRun: 'agy',
+      });
 
       // cmd cannot safely quote `%` in a path: leaves the command unchanged.
       expect(withSessionIdLog('panel-cmd', 'agy', 'agy', 'cmd', { appDirectory: 'C:\\Users\\%bad%\\.pane' })).toEqual({

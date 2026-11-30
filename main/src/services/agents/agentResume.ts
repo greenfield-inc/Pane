@@ -16,7 +16,7 @@ import { isAgentSessionId } from '../../../../shared/agents';
 export function resolveResumeId(
   agentType: CliAgentType | undefined,
   panelId: string,
-  state: Pick<TerminalPanelState, 'agentSessionId' | 'customResume' | 'initialCommand'>,
+  state: Pick<TerminalPanelState, 'agentSessionId' | 'customResume' | 'initialCommand' | 'launchMode' | 'preserveLaunchCommand' | 'sshHost'>,
 ): string | undefined {
   if (effectiveCustomResume(state)) return state.agentSessionId;
   switch (agentType) {
@@ -31,7 +31,8 @@ export function resolveResumeId(
         ? state.agentSessionId
         : undefined;
     default: {
-      const logged = agentType && (!state.initialCommand || usesPanelSessionIdLog(state.initialCommand, agentType))
+      const direct = !state.sshHost && state.launchMode !== 'wrapped' && !state.preserveLaunchCommand;
+      const logged = agentType && direct && state.initialCommand !== undefined && usesPanelSessionIdLog(state.initialCommand, agentType)
         ? readPanelLoggedSessionIdSync(agentType, panelId)
         : undefined;
       const candidate = logged ?? state.agentSessionId;

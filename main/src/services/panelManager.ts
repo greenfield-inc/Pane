@@ -14,6 +14,7 @@ import { assertHostBrowserFileNavigation } from './browserPanelFiles';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { sessionWorkspacePath } from './sessionWorkspace';
 import { getAppDirectory } from '../utils/appDirectory';
+import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { withSessionFolderAccess } from './agents/sessionFolderAccess';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import type { ChatPanelState } from '../../../shared/types/chatTab';
@@ -309,6 +310,7 @@ class PanelManager {
 
       // Remove from database
       databaseService.deletePanel(panelId);
+      if (panel.type === 'terminal') clearPanelSessionIdLog(panelId);
 
       // Remove from cache
       this.panels.delete(panelId);

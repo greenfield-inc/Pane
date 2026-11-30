@@ -1389,6 +1389,10 @@ describe('TerminalPanelManager hidden output delivery', () => {
       expect(manager.resolveCliLaunchCommand(panelId, 'agy', { launchMode: 'wrapped', agentType: 'agy' }, 'powershell').commandToRun).toBe('agy');
       expect(manager.resolveCliLaunchCommand(panelId, 'agy', { sshHost: 'box' }, 'bash').commandToRun).toBe('agy');
       expect(manager.resolveCliLaunchCommand(panelId, 'agy', {}, 'bash', true).commandToRun).toBe('agy');
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy --dangerously-skip-permissions', {
+        agentType: 'agy',
+        customResume: { mode: 'reported', initialTemplate: '{command} --continue', resumeTemplate: '{command} --resume {sessionId}' },
+      }, 'powershell').commandToRun).toBe('agy --dangerously-skip-permissions --continue');
 
       const createdId = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
       const switchedId = 'b99b1be7-0c4e-4d1a-9f3e-2a6c8d7e5f10';
@@ -2464,22 +2468,51 @@ describe('TerminalPanelManager agent session capture', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('captures the Antigravity exit block when preceded by a split OSC sequence and followed by >2 KB of ANSI shell prompt bytes', () => {
-    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
-    const terminal = createTerminal({ agentType: 'agy' });
+  it('captures the Antigravity exit block across split ST OSC terminators, surrounding ST OSC prompts, TUI alt-screen spoofing, and manual shell reruns', async () => {
+    const manager = testAccess<AgentSessionCaptureAccess & LaunchCommandAccess>(new TerminalPanelManager(undefined, undefined, async () => undefined));
+    const panelId = 'panel-1';
+    const logFile = path.join(getAppDirectory(), 'agent-id-logs', `${createHash('sha256').update(panelId).digest('hex').slice(0, 32)}.log`);
+    const first = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+    const spoofed = '22222222-2222-4222-8222-222222222222';
     const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
-    mockPanel('agy', 'agy --continue');
+    mkdirSync(path.dirname(logFile), { recursive: true });
+    writeFileSync(logFile, `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${first} (backend=BACKEND_TYPE_UNSPECIFIED)\n`);
+    const terminal = createTerminal({ agentType: 'agy', isAlternateScreen: true, sessionIdLogFile: logFile });
+    manager.terminals.set(panelId, terminal);
+    mockPanel('agy', 'agy --dangerously-skip-permissions');
 
-    manager.captureAgentSessionId(terminal, '\x1b]7501;state=idle');
-    const heavyAnsiPrompt = `${'\x1b[38;2;120;180;240m\x1b[48;2;20;24;32m'.repeat(120)}PS C:\\repo> \x1b[0m`;
-    expect(heavyAnsiPrompt.length).toBeGreaterThan(3000);
-    manager.captureAgentSessionId(
-      terminal,
-      `:app=antigravity\x07\r\nResume with -c (or command below):        \r\nagy --conversation=${conversationId}    \r\n${heavyAnsiPrompt}`,
-    );
+    try {
+      // Column-0 exit text displayed inside the full-screen TUI never spoofs the tab's conversation, while idLog still polls.
+      manager.captureAgentSessionId(terminal, `\r\nResume with -c (or command below):\r\nagy --conversation=${spoofed}\r\n`);
+      expect(terminal.capturedAgentSessionId).not.toBe(spoofed);
+      await vi.waitFor(() => expect(terminal.capturedAgentSessionId).toBe(first));
 
-    expect(terminal.capturedAgentSessionId).toBe(conversationId);
-    disposeFlowControlRecord(terminal.flowControl);
+      // Leaving the TUI with a split BEL OSC, then exiting a manual shell run with an ST-terminated OSC split
+      // at `\x1b` + `\\` and followed by an ST-terminated OSC 7 + heavy ANSI shell prompt, keeps the manual run's id.
+      terminal.isAlternateScreen = false;
+      manager.captureAgentSessionId(terminal, '\x1b[?1049l\x1b]7501;state=idle');
+      manager.captureAgentSessionId(terminal, `:app=antigravity\x07\r\nResume with -c (or command below):\r\nagy --conversation=${first}\r\n$ `);
+      expect(terminal.capturedAgentSessionId).toBe(first);
+
+      manager.captureAgentSessionId(terminal, '\x1b[?1049l\x1b]11;rgb:1e1e/1e1e/2e2e\x1b');
+      const heavyAnsiPrompt = `\x1b]7;file://host/repo\x1b\\${'\x1b[38;2;120;180;240m\x1b[48;2;20;24;32m'.repeat(120)}PS C:\\repo> \x1b[0m`;
+      expect(heavyAnsiPrompt.length).toBeGreaterThan(3000);
+      manager.captureAgentSessionId(
+        terminal,
+        `\\Resume with -c (or command below):        \r\nagy --conversation=${conversationId}    \r\n${heavyAnsiPrompt}`,
+      );
+
+      expect(terminal.capturedAgentSessionId).toBe(conversationId);
+      await manager.saveTerminalState(panelId);
+      expect(terminal.capturedAgentSessionId).toBe(conversationId);
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy --dangerously-skip-permissions', {
+        agentSessionId: conversationId,
+      }, 'powershell').customState.agentSessionId).toBe(conversationId);
+    } finally {
+      manager.terminals.delete(panelId);
+      disposeFlowControlRecord(terminal.flowControl);
+      rmSync(path.dirname(logFile), { recursive: true, force: true });
+    }
   });
 });
 

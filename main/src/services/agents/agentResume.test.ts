@@ -54,7 +54,11 @@ describe('resolveResumeId', () => {
     writeFileSync(logFile, `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${CAPTURED_ID} (backend=BACKEND_TYPE_UNSPECIFIED)\n`);
     try {
       expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy --dangerously-skip-permissions' })).toBe(CAPTURED_ID);
+      expect(resolveResumeId('agy', PANEL_ID, {})).toBeUndefined();
       expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy --continue' })).toBeUndefined();
+      expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy', launchMode: 'wrapped' })).toBeUndefined();
+      expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy', preserveLaunchCommand: true })).toBeUndefined();
+      expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy', sshHost: 'box' })).toBeUndefined();
     } finally {
       rmSync(logDir, { recursive: true, force: true });
     }
