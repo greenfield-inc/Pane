@@ -100,9 +100,9 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
     appVersion: services.app.getVersion(),
     freshBoot: startedOnFreshBoot,
   });
-  ipcMain.handle('remote-daemon:restore-complete', (event, restoreId: PaneCommandValue, error: PaneCommandValue) => {
-    const result = decodeBoundary({ restoreId, error }, boundary.object({ restoreId: boundary.number, error: boundary.optional(boundary.string) }));
-    remotePaneClientController.acknowledgeRestore(event.sender.id, result.restoreId, result.error);
+  ipcMain.handle('remote-daemon:restore-complete', (event, restoreId: PaneCommandValue, error: PaneCommandValue, phases: PaneCommandValue) => {
+    const result = decodeBoundary({ restoreId, error, phases }, boundary.object({ restoreId: boundary.number, error: boundary.optional(boundary.string), phases: boundary.optional(boundary.array(boundary.object({ phase: boundary.string, ms: boundary.number }))) }));
+    remotePaneClientController.acknowledgeRestore(event.sender.id, result.restoreId, result.error, result.phases);
   });
   ipcMain.on('remote-daemon:restore-ready', event => remotePaneClientController.rendererReady(event.sender.id));
   // Pause the remote connection while the system sleeps and reconnect on wake.

@@ -1,7 +1,7 @@
 import http from 'http';
 import net, { type LookupFunction } from 'net';
 import { EventEmitter } from 'events';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createDefaultRemoteDaemonConfig,
   type RemoteConnectionCheck,
@@ -12,11 +12,12 @@ import { PaneCommandRegistry } from '../commandRegistry';
 import { PaneRemoteHttpApiServer } from '../httpApiServer';
 import type { WorkspaceProbeResult } from '../../services/tailnetMachines';
 import { RemotePaneClientController } from './remotePaneClient';
-import type { ConnectionCheckDependencies } from './connectionChecks';
+import { versionNotice, versionRow, type ConnectionCheckDependencies } from './connectionChecks';
 
 const controllers: RemotePaneClientController[] = [];
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
+  vi.useRealTimers();
   // Disconnect first: a host stopped under a connected client keeps its busy connection open,
   // the client reconnects over it, and the stop never finishes.
   for (const controller of controllers.splice(0)) await controller.switchToLocalMode();
@@ -157,18 +158,36 @@ describe('connection checklist', () => {
     expect(controller.getConnectionState().check?.rows[2].fix).toEqual({ kind: 'paste-code', label: 'Paste new code' });
   });
 
-  it('warns about a host too old to report its version and keeps the card open after connecting', async () => {
+  it('continues to the workspace on its own when the host runs an older Pane, and leaves a version notice', async () => {
     const { controller } = createController();
-    await controller.activateProfile(profile(await startHost()));
-    await waitFor(() => controller.getConnectionState().check?.outcome === 'warning');
-    const check = controller.getConnectionState().check;
-    expect(rowsOf(check).slice(3)).toEqual([
-      { stage: 'version', status: 'warning', label: 'devbox runs an older Pane (version unknown)', fix: 'Copy command' },
+    await controller.activateProfile(profile(await startHost('2.4.190')));
+    // `passed` is the outcome that closes the card without a click.
+    await waitFor(() => controller.getConnectionState().check?.outcome === 'passed');
+    const state = controller.getConnectionState();
+    expect(rowsOf(state.check).slice(3)).toEqual([
+      { stage: 'version', status: 'passed', label: 'devbox runs an older Pane', fix: undefined },
       { stage: 'workspace', status: 'passed', label: 'Workspace loaded', fix: undefined },
     ]);
-    expect(controller.getConnectionState().status).toBe('connected');
-    controller.dismissCheck(check!.id);
-    expect(controller.getConnectionState().check).toBeNull();
+    expect(state.check?.rows[3].metric).toBe('2.4.190');
+    expect(state.status).toBe('connected');
+    expect(state.versionNotice).toEqual({ older: 'host', hostVersion: '2.4.190', appVersion: '2.4.202' });
+  });
+
+  it('continues on its own for a host too old to report its version', async () => {
+    const { controller } = createController();
+    await controller.activateProfile(profile(await startHost()));
+    await waitFor(() => controller.getConnectionState().check?.outcome === 'passed');
+    expect(controller.getConnectionState().check?.rows[3]).toMatchObject({ status: 'passed', label: 'devbox runs an older Pane', metric: 'version unknown' });
+    expect(controller.getConnectionState().versionNotice).toEqual({ older: 'host', hostVersion: null, appVersion: '2.4.202' });
+  });
+
+  it('drops the version notice when the window goes back to this computer', async () => {
+    const { controller } = createController();
+    await controller.activateProfile(profile(await startHost('2.4.190')));
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    expect(controller.getConnectionState().versionNotice).not.toBeNull();
+    await controller.switchToLocalMode();
+    expect(controller.getConnectionState().versionNotice).toBeNull();
   });
 
   it('closes the card of a failed switch when the connected host is chosen again', async () => {
@@ -182,14 +201,12 @@ describe('connection checklist', () => {
     expect(controller.getConnectionState().check).toBeNull();
   });
 
-  it('offers to update this Pane when the host is newer', async () => {
+  it('continues on its own when the host is newer, and says this Pane is the older one', async () => {
     const { controller } = createController();
     await controller.activateProfile(profile(await startHost('2.4.210')));
-    await waitFor(() => controller.getConnectionState().check?.outcome === 'warning');
-    expect(controller.getConnectionState().check?.rows[3]).toMatchObject({
-      label: 'This Pane is older than devbox (2.4.210)',
-      fix: { kind: 'update-pane', label: 'Update Pane' },
-    });
+    await waitFor(() => controller.getConnectionState().check?.outcome === 'passed');
+    expect(controller.getConnectionState().check?.rows[3]).toMatchObject({ status: 'passed', label: 'This Pane is older than devbox', metric: '2.4.210' });
+    expect(controller.getConnectionState().versionNotice).toEqual({ older: 'app', hostVersion: '2.4.210', appVersion: '2.4.202' });
   });
 
   it('starts the daemon over the one matching SSH host, and falls back to the command when ssh fails', async () => {
@@ -217,6 +234,100 @@ describe('connection checklist', () => {
       fix: { kind: 'copy-command', label: 'Copy command', command: 'npx --yes runpane@latest daemon repair --yes' },
       detail: expect.stringContaining('ssh devbox failed: Permission denied (publickey).'),
     });
+  });
+});
+
+describe('version rule', () => {
+  const devbox = profile('http://devbox.test');
+
+  it('has no notice for the same version, whatever the prefix or prerelease suffix', () => {
+    expect(versionNotice('2.4.262', '2.4.262')).toBeNull();
+    expect(versionNotice('v2.4.262', '2.4.262-beta.1')).toBeNull();
+  });
+
+  it('names the older side for a patch, minor or major difference, comparing numbers and not text', () => {
+    expect(versionNotice('2.4.256', '2.4.262')).toEqual({ older: 'host', hostVersion: '2.4.256', appVersion: '2.4.262' });
+    expect(versionNotice('2.4.262', '2.4.256')).toEqual({ older: 'app', hostVersion: '2.4.262', appVersion: '2.4.256' });
+    expect(versionNotice('2.4.9', '2.4.10')?.older).toBe('host');
+    expect(versionNotice('3.0.0', '2.9.9')?.older).toBe('app');
+    expect(versionNotice(null, '2.4.262')).toEqual({ older: 'host', hostVersion: null, appVersion: '2.4.262' });
+  });
+
+  it('never makes a row that fails or offers a button, so no difference can hold the card', () => {
+    for (const hostVersion of ['2.4.262', '2.4.256', '2.5.0', '1.0.0', null]) {
+      const row = versionRow(devbox, versionNotice(hostVersion, '2.4.262'), '2.4.262');
+      expect(row.status).toBe('passed');
+      expect(row.fix).toBeUndefined();
+    }
+  });
+});
+
+describe('skipping the checklist for a host this window just used', () => {
+  /** Every checklist this controller shows from now on, by outcome as it changes. */
+  function shownChecks(controller: RemotePaneClientController): string[] {
+    const shown: string[] = [];
+    controller.on('state-changed', (state: { check?: RemoteConnectionCheck | null }) => {
+      if (state.check && shown.at(-1) !== state.check.outcome) shown.push(state.check.outcome);
+    });
+    return shown;
+  }
+
+  it('dials a host it left a moment ago without running the checks again', async () => {
+    const { controller } = createController();
+    const devbox = profile(await startHost('2.4.202'));
+    await controller.activateProfile(devbox);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    await controller.switchToLocalMode();
+    const shown = shownChecks(controller);
+    await controller.activateProfile(devbox);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    expect(shown).toEqual([]);
+    expect(controller.getConnectionState().check).toBeNull();
+  });
+
+  it('runs the checks again once ten minutes have passed since it was connected', async () => {
+    const { controller } = createController();
+    const devbox = profile(await startHost('2.4.202'));
+    await controller.activateProfile(devbox);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    await controller.switchToLocalMode();
+    const shown = shownChecks(controller);
+    // Only the clock is faked: the host and the connection run on real timers.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 10 * 60_000 + 1_000);
+    await controller.activateProfile(devbox);
+    await waitFor(() => controller.getConnectionState().check?.outcome === 'passed');
+    expect(shown).toEqual(['running', 'passed']);
+  });
+
+  it('never skips the checks of a host it has not connected to, or of a recheck', async () => {
+    const { controller } = createController();
+    const devbox = profile(await startHost('2.4.202'));
+    const shown = shownChecks(controller);
+    await controller.activateProfile(devbox);
+    await waitFor(() => controller.getConnectionState().check?.outcome === 'passed');
+    await controller.activateProfile(devbox, { recheck: true });
+    await waitFor(() => shown.length === 4);
+    expect(shown).toEqual(['running', 'passed', 'running', 'passed']);
+  });
+
+  it('falls back to the checklist, naming the stage, when the host it just left no longer answers', async () => {
+    const config = createDefaultRemoteDaemonConfig();
+    config.host.config = { ...config.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0 };
+    config.host.clients = [{ id: 'laptop', label: 'Laptop', createdAt: new Date(0).toISOString(), tokenHash: hashRemoteDaemonToken(TOKEN) }];
+    const host = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({ remoteDaemon: config }) }, { paneVersion: '2.4.202' });
+    await host.start();
+    const { controller } = createController();
+    const devbox = profile(`http://127.0.0.1:${host.getAddress()!.port}`);
+    await controller.activateProfile(devbox);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    await controller.switchToLocalMode();
+    await host.stop();
+    await expect(controller.activateProfile(devbox)).rejects.toThrow();
+    // The dial failed, so the checks run after all and the card names the stage.
+    await waitFor(() => controller.getConnectionState().check?.outcome === 'failed');
+    expect(controller.getConnectionState().check).toMatchObject({ profileId: 'devbox' });
+    expect(controller.getConnectionState().check?.rows.find((row) => row.status === 'failed')).toMatchObject({ stage: 'running', label: 'Pane daemon not running on devbox' });
   });
 });
 

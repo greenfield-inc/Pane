@@ -1272,7 +1272,7 @@ describe('RemotePaneClientController', () => {
 });
 
 describe('RemotePaneClientController switches fast (T-128)', () => {
-  it('skips the connection checklist for a machine that answered in the last 30 s, and runs it for one that did not', async () => {
+  it('skips the connection checklist for a machine that answered in the last 30 s, and runs it for one that did not answer and was never connected to', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);
     const config = createDefaultRemoteDaemonConfig();
@@ -1283,11 +1283,10 @@ describe('RemotePaneClientController switches fast (T-128)', () => {
     controller.initialize({ configManager: createConfigManagerStub(config), rendererEventSink: { send() {
       if (controller.getConnectionState().check) checklistShown = true;
     } } });
-    let fresh = true;
     const asked: Array<[string, number]> = [];
     controller.setRecentAnswers((computerId, ms) => {
       asked.push([computerId, ms]);
-      return fresh ? { routeId: studio.routes[0].id, baseUrl: server.baseUrl } : null;
+      return { routeId: studio.routes[0].id, baseUrl: server.baseUrl };
     });
 
     await controller.activateProfile(primaryProfile(studio));
@@ -1296,11 +1295,16 @@ describe('RemotePaneClientController switches fast (T-128)', () => {
     expect(checklistShown).toBe(false);
 
     await controller.switchToLocalMode();
-    fresh = false;
-    await controller.activateProfile(primaryProfile(studio));
-    await waitFor(() => controller.getConnectionState().status === 'connected');
+    // Another window's first connect to it: nothing says its checks passed lately.
+    const first = createController();
+    first.initialize({ configManager: createConfigManagerStub(config), rendererEventSink: { send() {
+      if (first.getConnectionState().check) checklistShown = true;
+    } } });
+    first.setRecentAnswers(() => null);
+    await first.activateProfile(primaryProfile(studio));
+    await waitFor(() => first.getConnectionState().status === 'connected');
     expect(checklistShown).toBe(true);
-    await controller.switchToLocalMode();
+    await first.switchToLocalMode();
   });
 
   it('dials the address the machine\'s live connection uses, without a Tailscale lookup, and looks it up only when that dial fails', async () => {
@@ -1790,6 +1794,45 @@ describe('RemotePaneClient latency', () => {
     } finally {
       tls.setDefaultCACertificates(defaults);
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('sends reads to a key-pinned host over one TLS connection, and a write the host cannot run once over its own', async () => {
+    const fixtures = path.join(__dirname, '../relay/__fixtures__');
+    const cert = readFileSync(path.join(fixtures, 'computer.pem'), 'utf8');
+    const server = https.createServer({ cert, key: readFileSync(path.join(fixtures, 'computer.key'), 'utf8') }, (request, response) => {
+      request.resume().on('end', () => response.end(JSON.stringify({ ok: true, result: 'answered' })));
+    });
+    let handshakes = 0;
+    server.on('secureConnection', () => { handshakes += 1; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const { port } = server.address() as import('net').AddressInfo;
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(path.join(fixtures, 'ca.pem'), 'utf8')]);
+    const fingerprint = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64url');
+    const pinned = (pin: string) => new RemotePaneClient({
+      id: 'box', label: 'Box', token: 't', transport: 'http+sse', baseUrl: `https://75rnqtlvttepjja3.relay.test:${port}`,
+      relay: { computerId: '75rnqtlvttepjja3', fingerprint: pin },
+      tunnel: { kind: 'tailscale', tailscaleIp: '127.0.0.1', selected: true },
+    }, { dnsLookup: (_host, _options, callback) => callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), '', 4), requestTimeoutMs: 2_000 });
+    const client = pinned(fingerprint);
+    const stranger = pinned('another-key');
+    try {
+      for (const channel of ['config:get', 'sessions:get-all', 'orchestration-sessions:list']) {
+        await expect(client.invoke(channel, [])).resolves.toBe('answered');
+      }
+      expect(handshakes).toBe(1);
+      // No ready event said this host runs a write once per id, so losing it on a dead connection could not be retried.
+      await expect(client.invoke('panels:rename', ['panel', 'name'])).resolves.toBe('answered');
+      expect(handshakes).toBe(2);
+      // The shared connections check the key like any other: a host with another key gets no request.
+      await expect(stranger.invoke('terminal:setVisibility', ['panel', true, 'viewer'])).rejects.toMatchObject({ code: 'ERR_REMOTE_TRANSPORT' });
+    } finally {
+      await client.disconnect();
+      await stranger.disconnect();
+      tls.setDefaultCACertificates(defaults);
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
     }
   });
 

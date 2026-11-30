@@ -191,6 +191,18 @@ describe('buildMachineList', () => {
       .toMatchObject({ subtitle: 'Linux · Connection failed · Retry', action: 'retry', presence: 'dimmed' });
   });
 
+  it('notes which side to update when the connected computer runs another Pane version, and only then', () => {
+    const noted = (state: Parameters<typeof input>[0]) => byName(buildMachineList(input(state)), 'build-box').versionNote;
+    const older = { older: 'host' as const, hostVersion: '2.4.256', appVersion: '2.4.262' };
+    expect(noted({ connectionState: { ...on('build-box', 'connected'), versionNotice: older } }))
+      .toEqual({ text: "Older than this computer's Pane 2.4.262. Update Pane on build-box.", hostVersion: '2.4.256' });
+    expect(noted({ connectionState: { ...on('build-box', 'connected'), versionNotice: { older: 'app', hostVersion: '2.5.0', appVersion: '2.4.262' } } }))
+      .toEqual({ text: "Newer than this computer's Pane 2.4.262. Update Pane here.", hostVersion: '2.5.0' });
+    expect(noted({ connectionState: on('build-box', 'connected') })).toBeUndefined();
+    // Still restoring: the note waits for the workspace, so the row does not change twice.
+    expect(noted({ connectionState: { ...on('build-box', 'restoring'), versionNotice: older } })).toBeUndefined();
+  });
+
   it('dims the active computer once the grace window passes, not only when the client gives up', () => {
     const presence = (connection: ConnectionPresence) =>
       byName(buildMachineList(input({ connectionState: on('build-box', 'reconnecting'), connectionPresence: connection })), 'build-box').presence;

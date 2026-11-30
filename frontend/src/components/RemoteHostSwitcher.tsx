@@ -71,6 +71,8 @@ function MachineLine({ machine, latencies }: { machine: MachineEntry; latencies:
         <span className="sr-only">{spoken}</span>
       </span>
       {machine.os && <span className="truncate">{machine.os}</span>}
+      {/* Quiet on purpose: a version difference never stops a switch (D-2). */}
+      {machine.versionNote && <span className="flex-none text-text-tertiary" title={`Pane ${machine.versionNote.hostVersion}. ${machine.versionNote.text}`}>· Update available</span>}
     </span>
   );
 }

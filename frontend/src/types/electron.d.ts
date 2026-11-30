@@ -24,6 +24,7 @@ import type {
   RemoteHostSetupResult,
   RemoteHostSetupTerminalCommandResult,
   RemotePaneConnectionState,
+  RestorePhase,
   RemoteConnectionCheckStage,
   RemoteHostSetupProgress,
   RemotePaneConnectionProfile,
@@ -529,7 +530,8 @@ interface ElectronAPI {
   };
 
   remoteDaemon: {
-    restoreComplete: (restoreId: number, error?: string) => Promise<void>;
+    /** `phases`: how long each part of the restoration took, for main's log. */
+    restoreComplete: (restoreId: number, error?: string, phases?: RestorePhase[]) => Promise<void>;
     restoreReady?: () => void;
     getConfig: () => Promise<IPCResponse<RemoteDaemonConfig>>;
     getConnectionState: () => Promise<IPCResponse<RemotePaneConnectionState>>;
@@ -557,7 +559,6 @@ interface ElectronAPI {
     setGlassesOrigin: (update: { origin: string; allowed: boolean }) => Promise<IPCResponse<GlassesAccessState>>;
     saveTailnetMachine: (input: { name: string; password?: string }) => Promise<IPCResponse<RemotePaneConnectionProfile>>;
     runCheckFix: (checkId: number, stage: RemoteConnectionCheckStage) => Promise<IPCResponse<RemotePaneConnectionState>>;
-    dismissCheck: (checkId: number) => Promise<IPCResponse<RemotePaneConnectionState>>;
     /** Stops a switch to `computerId` still checking that machine; the window stays where it is. */
     cancelSwitch: (computerId: string) => Promise<IPCResponse<{ cancelled: boolean }>>;
     onSetupProgress: (callback: (progress: RemoteHostSetupProgress) => void) => () => void;

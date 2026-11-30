@@ -861,11 +861,6 @@ export class API {
       return window.electronAPI.remoteDaemon.runCheckFix(checkId, stage);
     },
 
-    async dismissCheck(checkId: number) {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.remoteDaemon.dismissCheck(checkId);
-    },
-
     async cancelSwitch(computerId: string) {
       if (!isElectron()) throw new Error('Electron API not available');
       return window.electronAPI.remoteDaemon.cancelSwitch(computerId);

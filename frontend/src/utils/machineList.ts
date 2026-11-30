@@ -67,6 +67,8 @@ export interface MachineEntry {
   action: MachineAction;
   /** Its routes in the order Pane tries them; none for this computer. */
   routes?: RoutePill[];
+  /** The connected machine runs another Pane version than this app: which side to update. Never blocks anything. */
+  versionNote?: { text: string; hostVersion: string };
   /** Every route it has is down from here, so it takes a new link (the row's Link button). */
   needsLink?: boolean;
   computer?: RemoteComputer;
@@ -116,6 +118,16 @@ function activeStateText(state: RemotePaneConnectionState): string {
   if (state.status === 'connected') return 'Agents run here';
   if (state.status === 'error') return 'Connection failed · Retry';
   return 'Reconnecting…';
+}
+
+/** Says which side to update when the connected machine and this app run different Pane versions. */
+function versionNote(name: string, state: RemotePaneConnectionState): MachineEntry['versionNote'] {
+  const notice = state.status === 'connected' ? state.versionNotice : null;
+  if (!notice) return undefined;
+  const text = notice.older === 'app'
+    ? `Newer than this computer's Pane ${notice.appVersion}. Update Pane here.`
+    : `Older than this computer's Pane ${notice.appVersion}. Update Pane on ${name}.`;
+  return { text, hostVersion: notice.hostVersion ?? 'Unknown' };
 }
 
 function activePresence(state: RemotePaneConnectionState, presence: ConnectionPresence | undefined): MachinePresence {
@@ -221,6 +233,7 @@ function listMachines({ connectionState, computers, tailnet, localName, localOs,
       stateText,
       subtitle: subtitle(os, stateText),
       action: needsPassword ? 'password' : connectionState.status === 'connected' ? 'none' : 'retry',
+      versionNote: versionNote(computer.label, connectionState),
     };
   });
 
