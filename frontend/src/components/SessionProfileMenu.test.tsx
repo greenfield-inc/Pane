@@ -5,7 +5,7 @@ import { SessionProfileMenuItems } from './SessionProfileMenu';
 
 const noop = () => undefined;
 const session = (fields: Partial<OrchestrationSessionRecord>): OrchestrationSessionRecord => ({
-  id: 's1', name: 'S', agent: 'claude', internalSessionId: 'own', panelIds: { claude: 'c', codex: 'x', cursor: 'u', opencode: 'o', pi: 'p' },
+  id: 's1', name: 'S', agent: 'claude', internalSessionId: 'own', panelIds: { claude: 'c', codex: 'x', cursor: 'u', opencode: 'o', pi: 'p', agy: 'a' },
   goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], associations: [], activity: [],
   revision: 1, createdAt: '', updatedAt: '', ...fields,
 });
