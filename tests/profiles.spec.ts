@@ -169,7 +169,8 @@ test('pins lead Create New\'s To, and a profile Agent Farm doesn\'t list is left
   const dialog = page.getByTestId('create-new-dialog');
   await dialog.getByRole('combobox', { name: 'To', exact: true }).focus();
   await page.keyboard.type('green');
-  const options = dialog.getByRole('listbox', { name: 'Agents and profiles' }).getByRole('option');
+  // To's list floats in the dialog's portal layer, outside the dialog's own box (round 6).
+  const options = page.getByRole('listbox', { name: 'Agents and profiles' }).getByRole('option');
   await expect(options).toHaveText([/Greenfield business/, /Greenfield orchestrator/, /Greenfield seo/]);
 });
 

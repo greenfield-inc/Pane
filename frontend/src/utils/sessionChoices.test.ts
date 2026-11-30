@@ -43,10 +43,13 @@ describe('sessionChoices', () => {
     expect(choices.filter(choice => choice.group === 'profiles').map(choice => choice.profileRef)).toEqual(['greenfield/orchestrator:codex', 'greenfield/business']);
   });
 
-  it('puts pinned profiles first, in pin order, and leaves out profiles Agent Farm doesn\'t list', () => {
+  it('puts pinned profiles first among the profiles, in pin order, after Claude and Codex, and leaves out profiles Agent Farm doesn\'t list', () => {
     const profiles = [...PROFILES, profile('greenfield/planner', 'claude', { listed: false })];
     const choices = sessionChoices({ agents: ['claude', 'codex'], profiles, pins: ['greenfield/business', 'greenfield/orchestrator'] });
-    expect(choices.map(choice => choice.label)).toEqual(['Greenfield business', 'Greenfield orchestrator', 'Claude', 'Codex', 'Greenfield seo']);
+    expect(choices.map(choice => choice.label)).toEqual(['Claude', 'Codex', 'Greenfield business', 'Greenfield orchestrator', 'Greenfield seo']);
+    // Profiles stay together, so To shows their heading once (round 6: a pinned profile ahead of the agents made two).
+    const groups = choices.map(choice => choice.group).filter((group, index, all) => group !== all[index - 1]);
+    expect(groups).toEqual(['agents', 'profiles']);
   });
 
   it('keeps profiles listed but unavailable, with the reason, when they cannot start', () => {

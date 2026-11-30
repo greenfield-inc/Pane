@@ -8,7 +8,8 @@ import { pinnedFirst } from '../components/profiles/profilePins';
 /**
  * What Create New's To offers (T-63), in this order: Claude and Codex on their own, the machine's
  * listed Agent Farm profiles, and the other agents, which start directly with no profile (A-1).
- * Profiles pinned in the Profiles tab go first, in pin order.
+ * Profiles pinned in the Profiles tab lead the profiles, in pin order; Claude and Codex on their own
+ * always come first (round 6), and profiles stay together under one heading.
  */
 export interface SessionChoice {
   key: string;
@@ -73,7 +74,7 @@ export function sessionChoices({ agents, profiles, profilesUnavailable, pins = [
   }));
   const pinned = (choice: SessionChoice) => !!choice.profileRef && pins.includes(choice.profileRef.split(':')[0]);
   const pinnedChoices = pinnedFirst(named.filter(pinned), pins, choice => choice.profileRef);
-  return [...pinnedChoices, ...plain, ...named.filter(choice => !pinned(choice)), ...others];
+  return [...plain, ...pinnedChoices, ...named.filter(choice => !pinned(choice)), ...others];
 }
 
 export function filterSessionChoices(choices: readonly SessionChoice[], query: string): SessionChoice[] {
