@@ -298,8 +298,8 @@ async function cpAcceptsReflink(run: SyncRun): Promise<boolean> {
     return false;
   } finally {
     if (tempDir !== null) {
-      await exec(`rm -rf "${tempDir}"`).catch((err: unknown) => {
-        console.warn(`[WorktreeFileSync] Could not remove the cp check folder ${tempDir}:`, err);
+      await exec(`rm -rf "${tempDir}"`).catch(() => {
+        console.warn(`[WorktreeFileSync] Could not remove the cp check folder ${tempDir}`);
       });
     }
   }
@@ -365,7 +365,7 @@ function importerKeyLines(lockText: string): string[] {
   const lines: string[] = [];
   let inImporters = false;
   for (const line of lockText.split(/\r?\n/)) {
-    if (/^importers:/.test(line)) {
+    if (line.startsWith('importers:')) {
       inImporters = true;
     } else if (/^[^ ]/.test(line)) {
       inImporters = false;
