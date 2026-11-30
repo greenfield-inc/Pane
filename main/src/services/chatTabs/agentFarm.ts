@@ -127,13 +127,16 @@ export class AgentFarmProfiles implements ChatProfileResolver {
 
   async resolve(panel: ToolPanel, state: ChatPanelState, env: ChatAgentEnv): Promise<ResolvedLaunch> {
     if (state.launch.kind !== 'profile') throw new PaneError('CHAT_PROFILE_MISSING', 'This chat tab has no Agent Farm profile.', 'Open a new chat tab.');
-    const printed = await this.print(state.launch.profile, state.launch.args ?? {}, state.agent, state.cwd, env);
+    // A Session that started through Agent Farm runs as with Profiles on even once it is off (D-510):
+    // Pane's own Agent Farm, so Codex finds its conversation in the same private CODEX_HOME.
+    const on = this.options.profilesOn() || state.launch.keepsAgentFarm === true;
+    const printed = await this.print(state.launch.profile, state.launch.args ?? {}, state.agent, state.cwd, env, on);
     if (printed.harness !== state.agent) {
       throw new PaneError('CHAT_PROFILE_AGENT_CHANGED', `The profile ${state.launch.profile} now runs ${printed.harness}, but this tab was started for ${state.agent}.`, 'Open a new chat tab for the profile.');
     }
     const launch = printed.launch;
     // Profiles off: the launch runs as Agent Farm printed it, as before T-63 (no PROFILE.md, no plain permissions).
-    if (!this.options.profilesOn()) return launch;
+    if (!on) return launch;
     if (plainProfileAgent(state.launch.profile)) plainPermissions(launch, printed.harness, state.launch.fullAccess === true);
     if (state.orchestrationSessionId && state.sessionFolder) await this.sessionLaunch(panel, state, state.launch.profile, printed.harness, launch);
     return launch;
@@ -166,12 +169,12 @@ export class AgentFarmProfiles implements ChatProfileResolver {
   }
 
   /** Prints a profile's launch. `agent` picks the adapter to pass; the printed harness is the truth. */
-  async print(profile: string, args: Record<string, string>, agent: ChatAgent, cwd: string, env: ChatAgentEnv): Promise<PrintedAcpLaunch> {
+  async print(profile: string, args: Record<string, string>, agent: ChatAgent, cwd: string, env: ChatAgentEnv, bundledOnly = this.options.profilesOn()): Promise<PrintedAcpLaunch> {
     const adapter = await this.options.adapter(agent);
     const argv = ['run', profile, '--print-acp', '--acp-adapter', adapter, ...Object.entries(args).flatMap(([key, value]) => ['--arg', `${key}=${value}`])];
-    // Profiles on: Pane's bundled copy only. Off: the person's own agent-farm when one is on PATH,
-    // otherwise the bundled copy, as before T-63.
-    const profilesOn = this.options.profilesOn();
+    // Profiles on (or a Session that started through Agent Farm): Pane's bundled copy only. Off: the
+    // person's own agent-farm when one is on PATH, otherwise the bundled copy, as before T-63.
+    const profilesOn = bundledOnly;
     const cli = profilesOn ? undefined : this.options.executable();
     const bundled = cli ? undefined : await this.options.bundled(argv, cwd, env);
     if (!cli && !bundled) {

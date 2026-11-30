@@ -348,9 +348,39 @@ describe('OrchestrationSessionManager', () => {
       expect(fixture.store.read().sessions.map(session => session.name)).not.toContain('Named');
     }));
 
+    // D-510: a Session records how it started; one started through Agent Farm keeps it once Profiles is off.
+    it('keeps a Session that started through Agent Farm on it once Profiles is off, and starts new ones directly', async () => withChatTabs(async fixture => {
+      const created = await fixture.manager.create({ name: 'Plain Codex', agent: 'codex', launchCommand: 'codex' });
+      expect(created.session).toMatchObject({ startedThrough: 'agent-farm', agentProfile: { ref: 'pane/codex' } });
+      expect(created.panel.state.customState).toMatchObject({ launch: { kind: 'profile', profile: 'pane/codex', fromSession: true, keepsAgentFarm: true } });
+      const folder = sessionWorkspacePath(created.session.id);
+      writeSessionProfile(folder, 'pane/codex', 'Profile pane/codex');
+      Object.assign(fixture.configManager.getConfig(), { sessionProfilesEnabled: false });
+      const made = await fixture.manager.create({ name: 'Made off', agent: 'codex', launchCommand: 'codex' });
+      expect(made.session).toMatchObject({ startedThrough: 'direct' });
+      expect(made.session.agentProfile).toBeUndefined();
+      // Pane restarts with Profiles off: the Session's profile and its files stay, and a new launch command keeps it.
+      const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+      restarted.attachChatTabs({ ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' });
+      restarted.attachAgentFarm(agentFarm());
+      await restarted.initialize();
+      await restarted.getView({ sessionId: created.session.id });
+      expect(fs.existsSync(path.join(folder, 'PROFILE.md'))).toBe(true);
+      const updated = await restarted.update({ sessionId: created.session.id }, { launchCommand: 'codex' });
+      expect(updated).toMatchObject({ startedThrough: 'agent-farm', agentProfile: { ref: 'pane/codex' } });
+      expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.startedThrough).toBe('agent-farm');
+    }));
+
     it('starts a profile saved while Profiles was on without it once it is off, and drops it when the agent changes', async () => withChatTabs(async fixture => {
       const created = await fixture.manager.create({ name: 'Was on', agent: 'claude' });
       expect(created.session.agentProfile?.ref).toBe('pane/claude');
+      // A Session saved before D-510 has no record of how it started, and follows the switch.
+      const data = fixture.store.read();
+      fixture.store.write({ ...data, sessions: data.sessions.map(record => {
+        if (record.id !== created.session.id) return record;
+        const { startedThrough: _dropped, ...older } = record;
+        return older;
+      }) });
       const folder = sessionWorkspacePath(created.session.id);
       writeSessionProfile(folder, 'pane/claude', 'Profile pane/claude');
       Object.assign(fixture.configManager.getConfig(), { sessionProfilesEnabled: false });
@@ -391,7 +421,7 @@ describe('OrchestrationSessionManager', () => {
     it('starts a named profile with the agent it runs, and refuses one this computer lacks', async () => withChatTabs(async fixture => {
       const created = await fixture.manager.create({ name: 'Researcher', agentProfile: 'greenfield/product-researcher' });
       expect(created.session).toMatchObject({ agent: 'codex', launchCommand: '', agentProfile: { ref: 'greenfield/product-researcher', hash: 'hash-greenfield' } });
-      // Marked as Pane's choice, so the next start with Profiles off runs Codex directly (review F-2).
+      // Marked as Pane's choice that started through Agent Farm, so it keeps Agent Farm with Profiles off (D-510).
       expect(created.panel.state.customState).toMatchObject({ agent: 'codex', launch: { kind: 'profile', profile: 'greenfield/product-researcher', fromSession: true } });
       await expect(fixture.manager.create({ name: 'Unknown', agentProfile: 'team/missing' })).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNKNOWN' });
       await expect(fixture.manager.create({ name: 'Resumed', agent: 'claude', agentProfile: 'pane/claude', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' })).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNSUPPORTED' });

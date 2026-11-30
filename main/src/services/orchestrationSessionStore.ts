@@ -126,6 +126,7 @@ const sessionSchema = boundary.object({
   openingPrompt: boundary.optional(boundary.nonEmptyString),
   profile: boundary.optional(boundary.string),
   agentProfile: boundary.optional(sessionAgentProfileSchema),
+  startedThrough: boundary.optional(boundary.enumeration('agent-farm', 'direct')),
   internalSessionId: boundary.nonEmptyString,
   // One panel id per configured agent, rebuilt in sanitizeSession.
   panelIds: boundary.jsonObject,

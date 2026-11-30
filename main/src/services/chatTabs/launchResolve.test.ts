@@ -120,6 +120,12 @@ describe('a plain profile tab with Profiles off', () => {
     expect(withoutPaneProfile(state({ kind: 'profile', profile: 'greenfield/orchestrator', fromSession: true, fullAccess: true }), () => false).launch).toEqual({ kind: 'agent', fullAccess: true });
     expect(withoutPaneProfile(state({ kind: 'profile', profile: 'greenfield/orchestrator', fromSession: true }), () => true).launch).toEqual({ kind: 'profile', profile: 'greenfield/orchestrator', fromSession: true });
   });
+
+  // D-510: a Session that started through Agent Farm keeps it, so Codex still finds its conversation.
+  it('keeps the profile of a Session that started through Agent Farm while Profiles is off', () => {
+    const kept = { kind: 'profile', profile: 'pane/codex', fromSession: true, keepsAgentFarm: true } as const;
+    expect(withoutPaneProfile(state(kept, 'codex'), () => false).launch).toEqual(kept);
+  });
 });
 
 describe.skipIf(process.platform === 'win32')("a Session's chat that starts without Agent Farm (review F-2)", () => {
@@ -148,6 +154,12 @@ describe.skipIf(process.platform === 'win32')("a Session's chat that starts with
     const cleared: string[] = [];
     await expect(sessionLauncher(true, cleared).resolve(panel, sessionState('claude', { kind: 'profile', profile: 'greenfield/orchestrator', fromSession: true }))).rejects.toThrow('Agent Farm must not run');
     await sessionLauncher(false, cleared).resolve(panel, { agent: 'claude', launch: { kind: 'agent' }, cwd: bin, status: 'starting' });
+    expect(cleared).toEqual([]);
+  });
+
+  it('runs a Session that started through Agent Farm through it with Profiles off, and keeps its profile in the folder (D-510)', async () => {
+    const cleared: string[] = [];
+    await expect(sessionLauncher(false, cleared).resolve(panel, sessionState('claude', { kind: 'profile', profile: 'pane/claude', fromSession: true, keepsAgentFarm: true }))).rejects.toThrow('Agent Farm must not run');
     expect(cleared).toEqual([]);
   });
 });

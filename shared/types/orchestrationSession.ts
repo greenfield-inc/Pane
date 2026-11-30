@@ -148,6 +148,13 @@ export interface OrchestrationSessionRecord {
    * from before T-63, and those whose agent keeps a terminal, have none and start the agent directly.
    */
   agentProfile?: SessionAgentProfile;
+  /**
+   * How the Session started (D-510): through Pane's Agent Farm (a profile, or plain Claude or Codex with
+   * Profiles on), or directly. One started through Agent Farm keeps launching and resuming through it
+   * after Profiles turns off, so its conversation is still found. Sessions saved before this have none
+   * and follow the switch.
+   */
+  startedThrough?: 'agent-farm' | 'direct';
   /** Hidden detached Pane session that owns the durable terminal conversation. */
   internalSessionId: string;
   /** Deterministic terminal panel for each supported agent. */

@@ -691,7 +691,10 @@ on, is removed at the agent's next start, a chat restart included), a tab saved 
 a profile Pane chose (`pane/<agent>`, or the Session's named profile, marked
 `fromSession`) starts that agent on its own (`withoutPaneProfile` in
 `chatTabs/launch.ts`), and
-`chat-tab:profiles` lists nothing. Pane still installs its `pane` plugin into its own
+`chat-tab:profiles` lists nothing. The exception is a Session that started through
+Agent Farm (D-510): its tab's launch is marked `keepsAgentFarm`, and it keeps running
+as with Profiles on, through Pane's bundled Agent Farm with its `PROFILE.md`, so
+Codex finds its conversation in the same private Codex home. Pane still installs its `pane` plugin into its own
 Agent Farm at start either way: nothing reads it while Profiles is off, and turning
 Profiles on then needs no restart.
 

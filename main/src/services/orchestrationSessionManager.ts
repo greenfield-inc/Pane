@@ -482,6 +482,9 @@ export class OrchestrationSessionManager extends EventEmitter {
         updatedAt: now,
       };
       if (agentProfile) record.agentProfile = agentProfile;
+      // How it starts is kept (D-510): a Session started through Agent Farm keeps its private CODEX_HOME.
+      const started = this.chatLaunch(record);
+      record.startedThrough = started && 'launch' in started && started.launch.kind === 'profile' && started.launch.fromSession ? 'agent-farm' : 'direct';
       const next: OrchestrationSessionStoreData = {
         ...data,
         selectedSessionId: record.id,
@@ -1393,7 +1396,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     if (!Object.values(record.panelIds).some(id => this.agentStarted(id))) {
       prepareSessionWorkspace(record.id, record.profile, record);
       // A profile written while Profiles was on doesn't follow the agent once it is off.
-      if (!this.profilesOn()) clearSessionProfile(sessionWorkspacePath(record.id));
+      if (!this.throughAgentFarm(record)) clearSessionProfile(sessionWorkspacePath(record.id));
     }
     await this.finishPromotion(record);
     const panelId = record.panelIds[record.agent];
@@ -1433,7 +1436,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * tab. Sessions that resume or promote a terminal conversation, run in WSL, use a truly
    * custom resume, or launch a wrapper keep their terminal (`sessionChatLaunch` says why).
    */
-  private chatLaunch(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'promotedFrom' | 'customResume' | 'launchCommand' | 'agentProfile'>) {
+  private chatLaunch(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'promotedFrom' | 'customResume' | 'launchCommand' | 'agentProfile' | 'startedThrough'>) {
     if (this.configManager.getConfig().chatTabsEnabled !== true) return undefined;
     const result = sessionChatLaunch({
       agent: record.agent, runtime: record.runtime, resume: record.resume, promoted: !!record.promotedFrom, customResume: record.customResume,
@@ -1441,9 +1444,11 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
     // T-63: a Session with a profile runs it through Agent Farm; the agent on its own is pane/<agent>,
     // which keeps the full access its launch command gave it. A launch command's own profile stays as it is.
-    // With Profiles off (Settings › Advanced), a saved profile is ignored and the agent starts as on main.
-    if (!record.agentProfile || !this.profilesOn() || !('launch' in result) || result.launch.kind !== 'agent') return result;
+    // With Profiles off (Settings › Advanced), a saved profile is ignored and the agent starts as on main,
+    // unless the Session started through Agent Farm (D-510).
+    if (!record.agentProfile || !this.throughAgentFarm(record) || !('launch' in result) || result.launch.kind !== 'agent') return result;
     const launch: ChatTabLaunch = { kind: 'profile', profile: record.agentProfile.ref, fromSession: true };
+    if (record.startedThrough === 'agent-farm') launch.keepsAgentFarm = true;
     if (result.launch.fullAccess === true || result.launch.mode) launch.fullAccess = true;
     return { launch };
   }
@@ -1452,6 +1457,14 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** Settings › Advanced › Profiles (T-63): off, Sessions start their agent directly, as before T-63. */
   private profilesOn(): boolean { return profilesEnabled(this.configManager.getConfig()); }
+
+  /**
+   * Whether a Session's agent runs through Pane's Agent Farm now: always for one that started through it
+   * (D-510), so its conversation stays where it was saved; otherwise only while Profiles is on.
+   */
+  private throughAgentFarm(record: Pick<OrchestrationSessionRecord, 'startedThrough'>): boolean {
+    return record.startedThrough === 'agent-farm' || this.profilesOn();
+  }
 
   /** Pane's own Agent Farm, for a Session's profile; tests pass their own. */
   attachAgentFarm(port: SessionAgentFarm): void { this.agentFarmPort = port; }
@@ -1469,10 +1482,10 @@ export class OrchestrationSessionManager extends EventEmitter {
    * Agent Farm profile, or the agent on its own (`pane/<agent>`). Undefined when the Session keeps a
    * terminal, its agent isn't one Agent Farm runs, or Pane's plugin isn't installed: it then starts
    * its agent directly, as before. Always undefined while Profiles is off, so a Session created or
-   * changed then has no profile.
+   * changed then has no profile, except one that started through Agent Farm (D-510).
    */
-  private async implicitAgentProfile(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'customResume' | 'launchCommand'>): Promise<SessionAgentProfile | undefined> {
-    if (!this.profilesOn()) return undefined;
+  private async implicitAgentProfile(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'customResume' | 'launchCommand' | 'startedThrough'>): Promise<SessionAgentProfile | undefined> {
+    if (!this.throughAgentFarm(record)) return undefined;
     const chat = this.chatLaunch({ ...record, promotedFrom: undefined, agentProfile: undefined });
     if (!chat || !('launch' in chat)) return undefined;
     const ref = chat.launch.kind === 'profile' ? chat.launch.profile : plainProfileRef(record.agent);

@@ -218,6 +218,46 @@ describe('a Session\'s orchestrator through Agent Farm (T-63)', () => {
     expect(grants).toEqual([]);
   });
 
+  // D-510: Agent Farm keeps a Codex conversation in its private CODEX_HOME, so a Session that started
+  // through it keeps running through Pane's copy once Profiles is off, and resumes the same conversation.
+  it('resumes a plain Codex Session started with Profiles on after Profiles turns off', async () => {
+    const directory = scratch();
+    const privateStore = path.join(directory, 'agent-farm-codex-home');
+    let on = true;
+    const profiles = new AgentFarmProfiles({
+      profilesOn: () => on,
+      // The person's own agent-farm on PATH keeps no private store: the conversation wouldn't be there.
+      executable: () => fakeCli(directory),
+      bundled: async (args, cwd, env) => bundled(args, cwd, { ...env, FAKE_AGENT_FARM_STORE: privateStore }),
+      adapter: async () => '/adapter.js', checkCli: async () => undefined, sessionProfile: async () => undefined,
+    });
+    const saved = new Map<string, string>();
+    const store: ChatTabStore = {
+      panel: () => panel,
+      state: () => (saved.has('orch') ? JSON.parse(saved.get('orch')!) : undefined),
+      commit: (_id, state) => saved.set('orch', JSON.stringify(state)),
+    };
+    store.commit('orch', { agent: 'codex', launch: { kind: 'profile', profile: 'pane/codex', fromSession: true, keepsAgentFarm: true }, cwd: directory, status: 'starting', orchestrationSessionId: 'session-1', sessionFolder: directory } satisfies ChatPanelState);
+    const manager = new ChatTabManager({
+      store, spoolDirectory: path.join(directory, 'spool'), send: () => undefined,
+      launcher: { resolve: (target, state) => profiles.resolve(target, state, { ...inherited(), FAKE_AGENT_FARM_HARNESS: 'codex', SCRIPTED_AGENT_STORE: path.join(directory, 'codex-home') }) },
+    });
+    cleanup.push(() => manager.stopAll());
+    await manager.ensure('orch');
+    manager.send('orch', { operationId: 'a', text: 'remember the plan' });
+    await expect.poll(() => manager.receipt('orch', 'a')?.state).toBe('completed');
+    const conversation = store.state('orch')?.acpSessionId;
+    expect(conversation).toBeTruthy();
+
+    on = false;
+    await manager.restart('orch');
+    manager.send('orch', { operationId: 'b', text: 'env SCRIPTED_AGENT_STORE' });
+    await expect.poll(() => manager.receipt('orch', 'b')?.state).toBe('completed');
+    // The same conversation, loaded from Agent Farm's private store.
+    expect(store.state('orch')?.acpSessionId).toBe(conversation);
+    expect(JSON.stringify(manager.view('orch').transcript?.messages)).toContain(JSON.stringify(privateStore).slice(1, -1).replace(/\\/g, '\\\\'));
+  });
+
   it('leaves a profile chat tab outside a Session as Agent Farm printed it', async () => {
     const written: string[] = [];
     const profiles = new AgentFarmProfiles({ ...PROFILES_ON, bundled, adapter: async () => '/adapter.js', checkCli: async () => undefined, sessionProfile: async (_folder, profile) => { written.push(profile); } });

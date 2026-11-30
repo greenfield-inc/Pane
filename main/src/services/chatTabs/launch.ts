@@ -110,7 +110,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     const state = withoutPaneProfile(saved, on);
     // A Session's agent that starts without Agent Farm writing its profile (Profiles off, a direct
     // agent such as OpenCode) starts without the profile an earlier start left in its folder (review F-2).
-    if (state.orchestrationSessionId && state.sessionFolder && !(state.launch.kind === 'profile' && on())) {
+    if (state.orchestrationSessionId && state.sessionFolder && !(state.launch.kind === 'profile' && (on() || state.launch.keepsAgentFarm))) {
       (this.options.clearSessionProfile ?? clearSessionProfile)(state.sessionFolder);
     }
     const unsupported = this.options.context.unsupportedHost(panel);
@@ -320,10 +320,10 @@ export function sessionFolderMeta(state: Pick<ChatPanelState, 'agent' | 'cwd' | 
  * A tab saved with a profile Pane chose (T-63) while Profiles was on (Pane's plain pane/<agent>, or
  * the Session's own Agent Farm profile) starts its agent on its own once Profiles is off, with the
  * access the profile kept, as main starts it (review F-2). Every other launch, a launch command's
- * `agent-farm run` included, is returned as it is.
+ * `agent-farm run` and a Session that started through Agent Farm (D-510) included, is returned as it is.
  */
 export function withoutPaneProfile(state: ChatPanelState, on: () => boolean = profilesOn): ChatPanelState {
-  if (state.launch.kind !== 'profile' || on()) return state;
+  if (state.launch.kind !== 'profile' || state.launch.keepsAgentFarm || on()) return state;
   if (plainProfileAgent(state.launch.profile) !== state.agent && state.launch.fromSession !== true) return state;
   return { ...state, launch: state.launch.fullAccess ? { kind: 'agent', fullAccess: true } : { kind: 'agent' } };
 }
