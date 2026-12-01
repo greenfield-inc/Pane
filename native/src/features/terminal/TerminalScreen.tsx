@@ -14,9 +14,7 @@ import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { alertFailure, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, SkeletonSwap, Text } from '@/ui';
-import { KeyboardBottomGap } from '@/ui/KeyboardAvoider';
-import { KEYBOARD_GAP } from '@/ui/keyboardLift';
+import { alertFailure, BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, SkeletonSwap, Text } from '@/ui';
 import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -70,7 +68,6 @@ import { TerminalTouchSurface } from './TerminalTouchSurface';
 import { TerminalWebView } from './TerminalWebView';
 import { useTerminal } from './useTerminal';
 
-/** Space between the box and the keyboard while it is up. */
 /** How long "Voice keys saved" stays above the box. */
 const NOTICE_MS = 4000;
 const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:activeChanged', 'panel:layoutChanged'];
@@ -770,31 +767,6 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       </>}
     </>
   );
-}
-
-/** The space under a screen's last row: the bottom safe area, or a hair above the keyboard while it is up. */
-export function BottomGap() {
-  // Android moves it with the keyboard's own animation; iOS announces the keyboard before it moves.
-  return KeyboardBottomGap ? <KeyboardBottomGap /> : <IosBottomGap />;
-}
-
-function IosBottomGap() {
-  const insets = useSafeAreaInsets();
-  const keyboardVisible = useKeyboardVisible();
-  return <View style={{ height: keyboardVisible ? KEYBOARD_GAP : insets.bottom }} />;
-}
-
-function useKeyboardVisible(): boolean {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setVisible(true));
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setVisible(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  return visible;
 }
 
 /** Lines the right stick scrolls per step (about 16 a second at its repeat rate). */
