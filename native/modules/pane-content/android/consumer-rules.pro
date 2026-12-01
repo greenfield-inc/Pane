@@ -2,3 +2,6 @@
 -keepclassmembers class com.facebook.react.ReactActivity {
   *** mBackPressedCallback;
 }
+-keepclassmembers class androidx.activity.OnBackPressedCallback {
+  public void setEnabled(boolean);
+}
