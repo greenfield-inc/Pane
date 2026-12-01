@@ -323,8 +323,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       enabled={avoidsKeyboard}
       style={[styles.fill, { backgroundColor: theme.colors.surface }]}
     >
-      {/* A watched terminal pans sideways, so swipe-back there starts from the left edge only. */}
-      <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) }} />
+      {/* A watched terminal pans sideways, and a screen's own tabs can take a sideways flick (an approval's card), so swipe-back there starts from the left edge only. */}
+      <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) && !(leadingTab && leading?.edgeBack) }} />
       {topBar ?? <TerminalTopBar paneName={title} onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined} />}
       {/* An approval's layout is final once the tabs and the tab body stop moving (perf marks). */}
       <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
@@ -387,6 +387,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       </View>
       )}
       </View>
+      {leadingTab ? leading?.footer : null}
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
     </KeyboardAvoider>
@@ -398,6 +399,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 export interface LeadingTabs {
   tabs: readonly LeadingTab[];
   render: (id: string) => ReactNode;
+  /** Sits under these tabs' bodies, above the bottom safe area (an approval's pager bar). */
+  footer?: ReactNode;
+  /** These tabs take sideways drags themselves, so the iPhone's swipe-back starts from the left edge only while one shows. */
+  edgeBack?: boolean;
 }
 
 /**

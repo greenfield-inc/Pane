@@ -202,11 +202,49 @@ export function approvalPosition(order: readonly string[], id: string): string |
   return index < 0 ? null : `${index + 1} of ${order.length}`;
 }
 
-/** The item after `id`, wrapping to the first; null when `id` is the only one. */
-export function nextApproval(order: readonly string[], id: string): string | null {
+/** The cards Previous and Next step to from `id`. Null at either end: the pager never wraps around. */
+export interface ApprovalNeighbours {
+  previous: string | null;
+  next: string | null;
+}
+
+export function approvalNeighbours(order: readonly string[], id: string): ApprovalNeighbours {
   const index = order.indexOf(id);
-  const next = order[(index + 1) % order.length];
-  return next !== undefined && next !== id ? next : null;
+  if (index < 0) return { previous: null, next: null };
+  return { previous: order[index - 1] ?? null, next: order[index + 1] ?? null };
+}
+
+/** What the pager bar calls each of Approvals' lists, under its count. */
+const LIST_NAMES: Record<ApprovalList, string> = { waiting: 'waiting', agent: 'with the agent', stale: 'stale', answered: 'answered' };
+
+/**
+ * The pager bar's count: "3 of 36" over the name of the list it steps through. Tapping it goes
+ * back to the Approvals list (D-38), which `spoken` says to a screen reader. Null when `id` isn't listed.
+ */
+export function approvalPager(order: readonly string[], id: string, list: ApprovalList): { count: string; list: string; spoken: string } | null {
+  const count = approvalPosition(order, id);
+  if (!count) return null;
+  return { count, list: LIST_NAMES[list], spoken: `Approvals, ${count} ${LIST_NAMES[list]}. Back to the list` };
+}
+
+/** A flick must be at least this far sideways to count, however fast. */
+const FLICK_MIN_DISTANCE = 24;
+/** Points a second: a drag released faster than this flips without reaching the distance. */
+const FLICK_VELOCITY = 600;
+
+/**
+ * What a sideways drag on the card does when the finger lifts. Left flips to the next card and
+ * right to the one before, once it travelled a quarter of the card (at most 96 points) or was
+ * flicked that way. `refused`: it would have flipped past the first or last card.
+ */
+export function flickOutcome({ dx, vx, width }: { dx: number; vx: number; width: number }, { previous, next }: ApprovalNeighbours): 'next' | 'previous' | 'refused' | 'stay' {
+  'worklet';
+  const distance = Math.abs(dx);
+  const far = distance >= Math.min(96, width / 4);
+  const fast = distance >= FLICK_MIN_DISTANCE && Math.abs(vx) >= FLICK_VELOCITY && Math.sign(vx) === Math.sign(dx);
+  if (!far && !fast) return 'stay';
+  if (dx < 0) return next ? 'next' : 'refused';
+  return previous ? 'previous' : 'refused';
 }
 
 /**

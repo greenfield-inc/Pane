@@ -1,0 +1,179 @@
+import * as Haptics from 'expo-haptics';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+
+import { useWideLayout } from '@/features/layout/wideLayout';
+import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
+import { useTheme } from '@/theme';
+import { Button, Icon, Text } from '@/ui';
+
+import { flickOutcome, type ApprovalNeighbours } from './approvals';
+
+/** The screen's left edge belongs to Back (Android's edge strip, the iPhone's edge swipe): a flick starts inside it. */
+const BACK_EDGE = 20;
+/** How far a card comes in from when the screen steps to it. */
+const ENTER_OFFSET = 0.3;
+
+export interface ApprovalPagerBarProps {
+  /** "3 of 36", the list's name under it, and what a screen reader says. */
+  pager: { count: string; list: string; spoken: string };
+  onPrevious?: () => void;
+  onNext?: () => void;
+  /** An answer is held for Undo: Next turns primary, since it is where the thumb goes next. */
+  held: boolean;
+  /** Tapping the count leaves for the Approvals list. */
+  onOpenList: () => void;
+}
+
+/**
+ * Previous, the count and Next under the approval (D-36): within a thumb's reach, and nothing at
+ * the top flips cards. Both stop at the ends. The count is a button back to the Approvals list
+ * (D-38). Hidden while the keyboard is up; in a wide window the three gather at the right.
+ */
+export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList }: ApprovalPagerBarProps) {
+  const theme = useTheme();
+  const { colors } = theme;
+  const wide = useWideLayout(state => state.wide);
+  const keyboardVisible = useKeyboardVisible();
+  if (keyboardVisible) return null;
+
+  const previous = (
+    <Button
+      testID="approval-previous"
+      title="Previous"
+      accessibilityLabel="Previous approval"
+      variant="secondary"
+      disabled={!onPrevious}
+      icon={<Icon ios="chevron.left" android="chevron_left" size={16} color={colors.text} />}
+      onPress={() => onPrevious?.()}
+    />
+  );
+  const next = (
+    <Button
+      testID="approval-next"
+      title="Next"
+      accessibilityLabel="Next approval"
+      variant={held && onNext ? 'primary' : 'secondary'}
+      disabled={!onNext}
+      trailingIcon={<Icon ios="chevron.right" android="chevron_right" size={16} color={held && onNext ? colors.onAccent : colors.text} />}
+      onPress={() => onNext?.()}
+    />
+  );
+  const count = (
+    <Pressable
+      testID="approval-position"
+      accessibilityRole="button"
+      accessibilityLabel={pager.spoken}
+      hitSlop={4}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onOpenList();
+      }}
+      android_ripple={{ color: colors.surfacePressed, borderless: false }}
+      style={({ pressed }) => [styles.count, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
+    >
+      <Text variant="callout" numberOfLines={1} style={styles.countText}>{pager.count}</Text>
+      <Text variant="footnote" tone="muted" numberOfLines={1}>{pager.list}</Text>
+    </Pressable>
+  );
+
+  return (
+    <View
+      testID="approval-pager"
+      style={[styles.bar, wide && styles.barWide, { backgroundColor: colors.surface, borderTopColor: colors.border }]}
+    >
+      {wide ? (
+        <>
+          {count}
+          <View style={styles.wideButton}>{previous}</View>
+          <View style={styles.wideButton}>{next}</View>
+        </>
+      ) : (
+        <>
+          <View style={styles.button}>{previous}</View>
+          {count}
+          <View style={styles.button}>{next}</View>
+        </>
+      )}
+    </View>
+  );
+}
+
+/**
+ * The approval card, flipped by a sideways flick: left for the next card, right for the one
+ * before. The card follows the finger; past the first or last card it drags stiffly and springs
+ * back with a firmer bump. Up-and-down drags still scroll the card. A card the screen steps to
+ * (a flick, the bar, or an answered card leaving) slides in from the side it came from.
+ */
+export function FlickCard({ cardId, enterFrom, neighbours, onFlip, children }: {
+  cardId: string;
+  /** The side the card showing came in from: 1 the right (a later card), -1 the left. */
+  enterFrom: 1 | -1;
+  neighbours: ApprovalNeighbours;
+  onFlip: (to: 'next' | 'previous') => void;
+  children: ReactNode;
+}) {
+  const width = useSharedValue(0);
+  const x = useSharedValue(0);
+  const shown = useRef(cardId);
+  useEffect(() => {
+    if (shown.current === cardId) return;
+    shown.current = cardId;
+    x.value = enterFrom * width.value * ENTER_OFFSET;
+    x.value = withTiming(0, { duration: 180 });
+  }, [cardId, enterFrom, width, x]);
+
+  const landed = () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const refused = () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+  const { previous, next } = neighbours;
+  const flick = Gesture.Pan()
+    // Mostly sideways: a drag that goes up or down first is the card's scroll.
+    .activeOffsetX([-16, 16])
+    .failOffsetY([-12, 12])
+    .hitSlop({ left: -BACK_EDGE })
+    .onUpdate(event => {
+      const open = event.translationX < 0 ? next !== null : previous !== null;
+      x.value = open ? event.translationX : event.translationX / 4;
+    })
+    .onEnd(event => {
+      const outcome = flickOutcome({ dx: event.translationX, vx: event.velocityX, width: width.value }, { previous, next });
+      if (outcome === 'next' || outcome === 'previous') {
+        x.value = withTiming((outcome === 'next' ? -1 : 1) * width.value, { duration: 140 });
+        scheduleOnRN(landed);
+        scheduleOnRN(onFlip, outcome);
+        return;
+      }
+      if (outcome === 'refused') scheduleOnRN(refused);
+      x.value = withSpring(0, { damping: 22, stiffness: 260 });
+    })
+    .onFinalize((_event, success) => {
+      // A drag the system took over (the back swipe) leaves the card where it was.
+      if (!success) x.value = withSpring(0, { damping: 22, stiffness: 260 });
+    });
+
+  const style = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  return (
+    <GestureDetector gesture={flick}>
+      <Animated.View
+        testID="approval-flick"
+        onLayout={({ nativeEvent: { layout } }) => { width.value = layout.width; }}
+        style={[styles.fill, style]}
+      >
+        {children}
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  barWide: { justifyContent: 'flex-end' },
+  button: { flex: 1 },
+  wideButton: { width: 132 },
+  count: { minWidth: 72, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  countText: { fontWeight: '600', fontVariant: ['tabular-nums'] },
+});
