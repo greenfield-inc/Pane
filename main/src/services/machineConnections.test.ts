@@ -215,6 +215,30 @@ describe('MachineConnections', () => {
     expect(build()).not.toHaveProperty('lastHeardAt');
   });
 
+  it('counts no outage for the time this computer slept: a machine last heard before the sleep is offline from the wake', () => {
+    const { machines, client, connect } = setup(['build-box']);
+    connect('build-box');
+    const build = () => machines.list().find(machine => machine.id === 'build-box');
+
+    // This computer slept for an hour; on wake the stream reopens and has not answered yet.
+    client('build-box').lastHeardAt.mockReturnValue(Date.parse('2026-10-30T09:14:00.000Z'));
+    vi.setSystemTime(new Date('2026-10-30T10:14:00.000Z'));
+    client('build-box').options.onConnectionStateChange?.('reconnecting');
+
+    expect(build()).toMatchObject({ status: 'offline', offlineSince: '2026-10-30T10:14:00.000Z' });
+    expect(build()).not.toHaveProperty('lastHeardAt');
+
+    // The edge: 30 s of silence still counts as the machine's, 31 s does not.
+    connect('build-box');
+    client('build-box').lastHeardAt.mockReturnValue(Date.parse('2026-10-30T10:13:30.000Z'));
+    client('build-box').options.onConnectionStateChange?.('reconnecting');
+    expect(build()).toMatchObject({ lastHeardAt: '2026-10-30T10:13:30.000Z' });
+    connect('build-box');
+    client('build-box').lastHeardAt.mockReturnValue(Date.parse('2026-10-30T10:13:29.000Z'));
+    client('build-box').options.onConnectionStateChange?.('reconnecting');
+    expect(build()).not.toHaveProperty('lastHeardAt');
+  });
+
   it('learns each machine\'s install id from its ready event, and when it came online', () => {
     vi.setSystemTime(new Date('2026-11-12T20:00:00.000Z'));
     const { machines, client, connect } = setup(['build-box']);

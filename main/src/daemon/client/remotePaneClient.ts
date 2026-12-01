@@ -354,7 +354,7 @@ export class RemotePaneClient {
   private lastSeenAt: string | null = null;
   /** This computer's clock (ms) when the host last sent an event or heartbeat; `lastSeenAt` is the host's. */
   private lastHeardMs: number | null = null;
-  /** Retry now was asked while an attempt was in flight: if that attempt fails, the next one skips its wait. */
+  /** Retry now was asked while an attempt was in flight: if that attempt fails, the next one skips its wait. Cleared whenever the attempt ends another way. */
   private retryAskedMidAttempt = false;
   private closedByClient = false;
   /** Set while the system sleeps: no stream, heartbeat or reconnect until resume(). */
@@ -600,6 +600,7 @@ export class RemotePaneClient {
 
   async disconnect(): Promise<void> {
     this.closedByClient = true;
+    this.retryAskedMidAttempt = false;
     this.streamGeneration += 1;
     this.clearDeadline();
     this.inputQueue.cancel(new Error('Remote Pane disconnected; pending terminal input was discarded'));
@@ -800,6 +801,7 @@ export class RemotePaneClient {
   suspend(): void {
     if (this.closedByClient || this.suspended) return;
     this.suspended = true;
+    this.retryAskedMidAttempt = false;
     this.streamGeneration += 1;
     this.clearReconnectTimer();
     this.clearHeartbeatStaleTimer();
@@ -1281,6 +1283,7 @@ export class RemotePaneClient {
 
   private stopRecovery(message: string): void {
     this.recoveryStopped = true;
+    this.retryAskedMidAttempt = false;
     this.streamGeneration += 1;
     this.clearDeadline();
     this.clearReconnectTimer();

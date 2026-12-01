@@ -277,6 +277,39 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline briefly
   await expect(line.getByRole('button', { name: /^Expand build-box/ })).toHaveAttribute('aria-expanded', 'false');
 });
 
+test('a machine offline for 15 minutes keeps a Session whose Pane is open and one with a request waiting, and with nothing to fold it keeps its banner', async ({ page }) => {
+  const fleet = machines.map(machine => (machine.id === 'travel' ? { ...machine, status: 'online' as const, offlineSince: null } : machine));
+  // build-box has two Sessions: one holds the Pane about to be opened, the other a Pane with a permission request waiting.
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines: fleet, reads: {
+    ...reads,
+    build: {
+      ...lists(
+        [project(1, 'acme-web', [pane('a1', 'load-test-checkout', 1, '2026-10-30T08:30:00Z')]), project(2, 'infra', [pane('b3', 'rotate-keys', 2, '2026-10-30T08:35:00Z')])],
+        [session('s1', 'Load testing', ['a1']), session('s2', 'Key rotation', ['b3'])],
+      ),
+      'permission:getPending': { success: true, data: [{ id: 'r1', sessionId: 'b3', toolName: 'Bash', input: { command: 'vault rotate' }, timestamp: 1 }] },
+    },
+  } } } });
+  await page.getByRole('button', { name: 'load-test-checkout on build-box' }).click();
+  // The switch leaves the Pane in build-box's navigation memory; main's host-change resync restores it.
+  await expect.poll(async () => (await mock(page)).evaluate(api => api.getNavigationMemory('build')))
+    .toEqual({ view: 'sessions', projectId: null, paneId: 'a1' });
+  await (await mock(page)).evaluate(api => api.emitRemoteDaemonResyncRequested({ hostChanged: true }));
+  await expect(page.getByRole('button', { name: 'load-test-checkout on build-box' })).toHaveAttribute('aria-current', 'page');
+
+  const heard = Date.now() - 16 * 60_000;
+  const offline = fleet.map(machine => (machine.id === 'build'
+    ? { ...machine, status: 'offline' as const, offlineSince: new Date(heard + 12_000).toISOString(), lastHeardAt: new Date(heard).toISOString() }
+    : machine));
+  await (await mock(page)).evaluate((api, next) => api.emitMachineEvent({ type: 'machines', machines: next }), offline);
+
+  // Past fifteen minutes both Sessions are still in the list, so there is no line, and the banner stays.
+  await expect(page.getByRole('status').filter({ hasText: 'build-box went offline' })).toBeVisible();
+  await expect(sessionRows(page).filter({ hasText: 'Load testing' })).toBeVisible();
+  await expect(sessionRows(page).filter({ hasText: 'Key rotation' })).toBeVisible();
+  await expect(page.getByTestId('all-machines-away')).toHaveCount(0);
+});
+
 /** How a row's name is drawn: its colour, its weight, and the opacity its ancestors leave it. */
 const ink = (name: Locator) => name.evaluate((element) => {
   let opacity = 1;

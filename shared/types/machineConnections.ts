@@ -26,7 +26,8 @@ export interface MachineState {
   /**
    * When a saved machine last sent an event or heartbeat, by this computer's clock (ISO 8601): how
    * long it has been offline is measured from here. Set when it goes offline; absent while it is
-   * online, and for one that has not answered since Pane opened (nothing is kept across a restart).
+   * online, for one that has not answered since Pane opened (nothing is kept across a restart), and
+   * when this computer was not listening before the outage (it was asleep): then `offlineSince` starts the count.
    */
   lastHeardAt?: string;
   /** When a saved machine last came online (ISO 8601); absent unless `status` is `online`. */

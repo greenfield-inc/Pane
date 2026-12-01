@@ -34,7 +34,8 @@ describe('AwayMachineLine', () => {
     // No zone suffix: local time, so it reads 3:10 in any time zone.
     const since = '2026-10-30T15:10:00';
     const today = new Date('2026-10-30T18:00:00');
-    expect(formatOfflineSince(since, today)).toMatch(/^3:10\b/);
+    // 3:10 PM or 15:10, as this computer's clock is set.
+    expect(formatOfflineSince(since, today)).toMatch(/^(3|15):10\b/);
     // A clock time alone would read as today's.
     const nextDay = formatOfflineSince(since, new Date('2026-10-31T08:00:00'));
     expect(nextDay).toContain('30');
