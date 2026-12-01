@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AlertTriangle, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, ImageIcon, Pencil, Pin, Plus, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, ImageIcon, Pencil, Pin, Plus, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react';
 import { DEFAULT_AGENT_ID, agentLabel, configuredAgent } from '../../../../shared/agents';
 import { plainProfileAgents } from '../../../../shared/agentProfiles';
 import { MAX_PROFILE_PHOTO_BYTES, PROFILE_NAME_PATTERN, type ProfileNewFileKind, type ProfilePlugin, type ProfileRecovery, type ProfileSubagentNode, type ProfileSummary } from '../../../../shared/types/profileEditor';
@@ -352,6 +352,7 @@ function ProfilesFooter() {
 
 function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugin; profile: ProfileSummary; file: string; notify: (text: string) => void }) {
   const restore = useProfilesStore(state => state.restore);
+  const back = useProfilesStore(state => state.back);
   const openFile = useProfilesStore(state => state.openFile);
   const pins = usePinnedProfiles();
   const [newKind, setNewKind] = useState<ProfileNewFileKind | null>(null);
@@ -385,6 +386,17 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
   return (
     <>
       <div className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-border-primary px-4">
+        {/* Back to the list, as Esc does (build 17 feedback 4). */}
+        <button
+          type="button"
+          aria-label="All profiles"
+          title="All profiles (Esc)"
+          data-testid="profiles-back"
+          onClick={back}
+          className="-ml-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-tertiary hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
         <PhotoMenu profile={profile} notify={notify} />
         <span className="flex min-w-0 flex-col leading-tight">
           <span className="truncate text-[15px] font-semibold" data-testid="profiles-title">{titleOf(profile)}</span>

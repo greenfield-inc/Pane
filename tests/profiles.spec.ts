@@ -719,11 +719,25 @@ test('while Profiles is open the sidebar lists every profile, pinned first; one 
   const sectionBox = await section.boundingBox();
   const sessionsBox = await page.getByTestId('sessions-section-header').boundingBox();
   expect(sessionsBox!.y).toBeGreaterThan(sectionBox!.y + sectionBox!.height - 1);
-  // One click from the list, and from one profile to another: no ‹ Profiles step.
+  // One click from the list, and from one profile to another.
   await rows.nth(1).click();
   await expect(page.getByTestId('profiles-title')).toHaveText('Orchestrator');
   await expect(rows.nth(1)).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('profiles-back')).toHaveCount(0);
+  // The open profile is highlighted like the open Session row, not just hovered (build 17 feedback 4).
+  await expect(rows.nth(1)).toHaveClass(/\bbg-surface-selected\b/);
+  await expect(rows.nth(0)).not.toHaveClass(/\bbg-surface-selected\b/);
+  // A back arrow in the top bar returns to All profiles; the sidebar list stays (build 17 feedback 4).
+  const back = page.getByTestId('profiles-back');
+  await expect(back).toHaveAccessibleName('All profiles');
+  const backBox = await back.boundingBox();
+  const titleBox = await page.getByTestId('profiles-title').boundingBox();
+  expect(backBox!.x).toBeLessThan(titleBox!.x);
+  await back.click();
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
+  await expect(rows).toHaveCount(3);
+  await expect(section.locator('[aria-current="page"]')).toHaveCount(0);
+  await rows.nth(1).click();
+  await expect(page.getByTestId('profiles-title')).toHaveText('Orchestrator');
   // The tree is a right sidebar beside the file.
   const tree = await page.getByTestId('profiles-tree').boundingBox();
   const file = await page.getByTestId('profiles-editor-pane').boundingBox();

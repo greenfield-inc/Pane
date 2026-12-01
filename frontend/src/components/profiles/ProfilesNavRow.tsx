@@ -61,7 +61,8 @@ function SidebarProfileRow({ plugin, name, refName, title, pinned, selected }: {
       aria-current={selected ? 'page' : undefined}
       title={`${label} · ${refName}`}
       onClick={() => useProfilesStore.getState().open(plugin, name)}
-      className={cn(ROW, 'pl-[30px]', selected ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
+      // Selected reads like the open Session row, not a hover (build 17 feedback 4).
+      className={cn(ROW, 'pl-[30px]', selected ? 'bg-surface-selected font-medium text-text-primary hover:bg-surface-selected' : 'text-text-secondary')}
     >
       <ProfileAvatar profileRef={refName} size={16} />
       <span className="min-w-0 flex-1 truncate">{label}</span>
