@@ -15512,7 +15512,7 @@
             },
             "remainingPath": {
               "type": "string",
-              "description": "Present with worktreeCleanup `failed`: the folder that is still on disk. Retry cleanup from the Pane's row under Archive Tasks; when something held a file open, Pane also retries once when it next starts."
+              "description": "With worktreeCleanup `failed`, when a worktree folder is still on disk: that folder. Absent when the failure came after the worktree was removed. Retry cleanup from the Pane's row under Archive Tasks; when something held a file open, Pane also retries once when it next starts."
             },
             "worktreePath": {
               "type": "string"

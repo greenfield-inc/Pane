@@ -108,6 +108,20 @@ if (!process.versions.electron) {
     assert.equal(fs.existsSync(moved), false, 'a worktree Pane has scanned must still move and delete');
 
     assert.ok(patchedFs.readdirSync(ownArchive).length > 0, 'the app must still read inside its own archive');
+    // A packaged Pane loads its code this way. On Windows the module loader asks about the
+    // extended-length form of the path (\\?\C:\...), which the guard must still call its own.
+    // Resolved, not run: this file would open Electron's default window. Resolving is the step that failed.
+    const ownModule = path.join(ownArchive, 'default_app.js');
+    assert.equal(Object.keys(require.cache).includes(ownModule), false, 'the module must not be loaded yet, or this proves nothing');
+    assert.equal(require.resolve(ownModule), ownModule, 'the app must still find a module inside its own archive');
+    // The same archive through a link: process.resourcesPath keeps the link, __dirname inside the archive does not.
+    const guardExports = loadTs(guardSource);
+    const linked = path.join(root, 'linked-resources');
+    fs.symlinkSync(process.resourcesPath, linked, process.platform === 'win32' ? 'junction' : 'dir');
+    const viaLink = { splitPath: candidate => ({ isAsar: true, asarPath: candidate, filePath: '' }) };
+    guardExports.narrowAsarSplitPath(viaLink, guardExports.ownResourceRoots(linked));
+    assert.equal(viaLink.splitPath(ownModule).isAsar, true, 'the real path of a linked resources folder must count as the app\'s own');
+    assert.equal(viaLink.splitPath(path.join(linked, 'default_app.asar', 'package.json')).isAsar, true, 'the link path must count too');
 
     // Each thread has its own patched fs: the size walker's worker loads the guard itself.
     const inWorker = plantWorktree('worker');

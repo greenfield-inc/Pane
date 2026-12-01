@@ -5315,7 +5315,8 @@ function printPaneArchiveResult(result: PaneArchiveResult): void {
 
   const trash = result.trashDeletion === 'pending' ? ' (files are still being deleted in the background)' : '';
   if (result.worktreeCleanup === 'failed') {
-    console.error(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}, but its worktree folder was not removed${result.remainingPath ? `: ${result.remainingPath} is still on disk` : ''}.`);
+    const left = result.remainingPath ? `its worktree folder was not removed: ${result.remainingPath} is still on disk` : 'its cleanup did not finish';
+    console.error(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}, but ${left}.`);
     if (result.cleanupError) console.error(result.cleanupError);
     console.error("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.");
   } else {

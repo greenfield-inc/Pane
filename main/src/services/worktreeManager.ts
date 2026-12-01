@@ -20,6 +20,18 @@ import { PaneError, reasonOf } from '../../../shared/paneError';
 
 type WorktreeAuditSource = 'session-delete' | 'project-delete' | 'create-cleanup';
 
+const folderStillOnDisk = (folder: string): Promise<boolean> => lstat(folder).then(() => true, () => false);
+
+/**
+ * This route serves projects inside WSL and project deletion, where nothing
+ * later removes a leftover: Machine health only shows such a folder. So the
+ * next step is the person's.
+ */
+function worktreeNotRemoved(worktreePath: string): PaneError {
+  return new PaneError('ERR_WORKTREE_NOT_REMOVED', `Git no longer has a worktree at ${worktreePath}, but the folder is still on disk.`,
+    'Close any program using the folder, then delete the folder yourself. Pane will not remove it later.');
+}
+
 interface WorktreeEntry {
   path: string;
   branch?: string;
@@ -577,10 +589,7 @@ export class WorktreeManager {
         });
         // Removal is reported only once the folder has really left its path: git can drop its record
         // of a worktree and still leave files behind (a long path, a file something holds open).
-        if (await lstat(pathResolver.toFileSystem(worktreePath)).then(() => true, () => false)) {
-          throw new PaneError('ERR_WORKTREE_NOT_REMOVED', `The worktree was removed from git, but its folder ${worktreePath} is still on disk.`,
-            'Close any program using the folder, then remove it again; Machine health lists it once it has sat untouched for a day.');
-        }
+        if (await folderStillOnDisk(pathResolver.toFileSystem(worktreePath))) throw worktreeNotRemoved(worktreePath);
         logWorktreeAudit('remove_succeeded', { ...auditDetails, reason: outcome });
 
         // Track worktree cleanup
@@ -599,6 +608,12 @@ export class WorktreeManager {
         if (errorMessage.includes('is not a working tree') ||
             errorMessage.includes('does not exist') ||
             errorMessage.includes('No such file or directory')) {
+          // Git having no record of it says nothing about the folder: an earlier failed removal
+          // leaves exactly this, a folder git has forgotten. Only a folder that is gone is done.
+          if (await folderStillOnDisk(pathResolver.toFileSystem(worktreePath))) {
+            logWorktreeAudit('remove_failed', { ...auditDetails, reason: `${errorMessage}; the folder is still on disk` });
+            throw worktreeNotRemoved(worktreePath);
+          }
           logWorktreeAudit('remove_skipped', {
             ...auditDetails,
             reason: errorMessage,

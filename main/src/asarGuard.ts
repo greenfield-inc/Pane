@@ -1,3 +1,4 @@
+import { realpathSync } from 'fs';
 import path from 'path';
 
 /**
@@ -43,16 +44,43 @@ interface ElectronInternals {
 /** Wraps `binding.splitPath` so only paths inside `ownRoots` are treated as archives. */
 export function narrowAsarSplitPath(binding: AsarBinding, ownRoots: readonly string[], platform: NodeJS.Platform = process.platform): void {
   const splitPath = binding.splitPath.bind(binding);
-  const key = (value: string) => {
-    const resolved = path.resolve(value);
-    return platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
+  const key = (value: string) => (platform === 'win32' ? path.win32.resolve(withoutExtendedPrefix(value)).toLowerCase() : path.resolve(value));
+  const separator = platform === 'win32' ? path.win32.sep : path.sep;
   const roots = ownRoots.map(key);
   binding.splitPath = candidate => {
     const candidateKey = key(candidate);
-    const own = roots.some(root => candidateKey === root || candidateKey.startsWith(root + path.sep));
+    const own = roots.some(root => candidateKey === root || candidateKey.startsWith(root + separator));
     return own ? splitPath(candidate) : { isAsar: false };
   };
+}
+
+const EXTENDED_UNC = '\\\\?\\UNC\\';
+const EXTENDED = '\\\\?\\';
+
+/**
+ * The same Windows file in its everyday spelling. Node's module loader asks
+ * about `\\?\C:\app\resources\app.asar\main.js` (and `\\?\UNC\server\share\...`
+ * on a network drive) where `fs` and `process.resourcesPath` say
+ * `C:\app\resources\...`; a guard that missed that would stop a packaged Pane
+ * loading its own code.
+ */
+function withoutExtendedPrefix(value: string): string {
+  if (value.startsWith(EXTENDED_UNC)) return `\\\\${value.slice(EXTENDED_UNC.length)}`;
+  return value.startsWith(EXTENDED) ? value.slice(EXTENDED.length) : value;
+}
+
+/**
+ * Every spelling of Pane's own resources folder: as Electron reports it, and
+ * with links resolved, because code inside the archive names its files by
+ * `__dirname`, which is the real path when the install folder is reached
+ * through a junction or symlink.
+ */
+export function ownResourceRoots(resourcesPath: string): string[] {
+  try {
+    return [...new Set([resourcesPath, realpathSync(resourcesPath)])];
+  } catch {
+    return [resourcesPath];
+  }
 }
 
 let installed: AsarGuardState | undefined;
@@ -71,7 +99,7 @@ function narrowThisThread(): AsarGuardState {
     const binding = internals._linkedBinding?.('electron_common_asar');
     // A later Electron may drop or rename the hook: say so instead of throwing at startup.
     if (!binding?.splitPath || !process.resourcesPath) return 'unsupported';
-    narrowAsarSplitPath(binding, [process.resourcesPath]);
+    narrowAsarSplitPath(binding, ownResourceRoots(process.resourcesPath));
     return 'installed';
   } catch {
     return 'unsupported';

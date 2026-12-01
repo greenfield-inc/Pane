@@ -43,6 +43,49 @@ describe('narrowAsarSplitPath', () => {
     expect(linux.binding.splitPath(path.join(own.toUpperCase(), 'app.asar'))).toEqual({ isAsar: false });
   });
 
+  describe('every way Windows names Pane\'s own archive', () => {
+    const resources = String.raw`C:\Program Files\Pane\resources`;
+    const realResources = String.raw`D:\apps\Pane-2.4.266\resources`;
+    const owned = (candidate: string, roots = [resources]) => {
+      const { binding } = electronBinding();
+      narrowAsarSplitPath(binding, roots, 'win32');
+      return binding.splitPath(candidate).isAsar;
+    };
+
+    it.each([
+      ['as fs and process.resourcesPath spell it', String.raw`C:\Program Files\Pane\resources\app.asar\main\dist\index.js`],
+      // What Node's module loader asks about: without this a packaged Pane cannot load its own code.
+      ['in the extended-length form', String.raw`\\?\C:\Program Files\Pane\resources\app.asar\main\dist\index.js`],
+      ['with another drive-letter and folder case', String.raw`c:\PROGRAM FILES\pane\Resources\app.asar\package.json`],
+      ['in the extended-length form with another case', String.raw`\\?\c:\program files\pane\resources\app.asar\package.json`],
+      ['with forward slashes', 'C:/Program Files/Pane/resources/app.asar/package.json'],
+      ['as the archive itself', String.raw`\\?\C:\Program Files\Pane\resources\app.asar`],
+    ])('%s', (_form, candidate) => {
+      expect(owned(candidate)).toBe(true);
+    });
+
+    it('on a network share, plain and extended (UNC)', () => {
+      const share = String.raw`\\fileserver\apps\Pane\resources`;
+      expect(owned(String.raw`\\fileserver\apps\Pane\resources\app.asar\main.js`, [share])).toBe(true);
+      expect(owned(String.raw`\\?\UNC\fileserver\apps\Pane\resources\app.asar\main.js`, [share])).toBe(true);
+      expect(owned(String.raw`\\?\UNC\fileserver\apps\Other\resources\app.asar\main.js`, [share])).toBe(false);
+    });
+
+    it('by its real path when the install folder is reached through a link', () => {
+      const viaRealPath = String.raw`\\?\D:\apps\Pane-2.4.266\resources\app.asar\main\dist\index.js`;
+      expect(owned(viaRealPath)).toBe(false);
+      expect(owned(viaRealPath, [resources, realResources])).toBe(true);
+    });
+
+    it.each([
+      ['a worktree\'s dependency', String.raw`C:\repos\app\worktrees\feature\node_modules\electron\dist\resources\default_app.asar`],
+      ['the same in the extended-length form', String.raw`\\?\C:\repos\app\worktrees\feature\node_modules\electron\dist\resources\default_app.asar`],
+      ['a sibling folder that starts with the same name', String.raw`\\?\C:\Program Files\Pane\resources-old\app.asar\main.js`],
+    ])('still leaves %s alone', (_what, candidate) => {
+      expect(owned(candidate)).toBe(false);
+    });
+  });
+
   it('does nothing outside Electron', () => {
     expect(installAsarGuard()).toBe('not-electron');
   });

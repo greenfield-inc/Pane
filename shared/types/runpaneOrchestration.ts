@@ -1033,7 +1033,7 @@ export interface RunpanePaneArchiveSuccessResult {
   trashDeletion?: RunpaneWorktreeTrashDeletion;
   /** With worktreeCleanup `failed`: why the folder could not be removed. */
   cleanupError?: string;
-  /** With worktreeCleanup `failed`: the folder that is still on disk. */
+  /** With worktreeCleanup `failed`: the worktree folder still on disk, when there is one. */
   remainingPath?: string;
   worktreePath?: string;
   safetyCheck: RunpanePaneArchiveSafetyCheck;

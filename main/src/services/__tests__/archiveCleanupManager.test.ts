@@ -602,4 +602,37 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     expect(f.db.getArchiveCleanupJobs()[0]).toMatchObject({ status: 'completed', attempts: 0 });
     expect(f.db.getArchiveCleanupJobs()[0].errorCode).toBeUndefined();
   }, 20000);
+
+  it('fails when the move reports success and the worktree folder is still at its path', async () => {
+    const f = fixture();
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    // A move that claims success and moves nothing.
+    vi.spyOn(archiveFs, 'rename').mockResolvedValue(undefined);
+    f.manager.enqueue(job, () => Promise.resolve());
+    await settled(f, 'failed');
+    expect(f.db.getArchiveCleanupJobs()[0].error).toBe(`The worktree folder is still at ${f.source} after it was moved`);
+    expect(f.progress.getActiveTasks()[0]).toMatchObject({ status: 'failed', remainingPath: f.source });
+    expect(existsSync(path.join(f.source, 'keep.txt'))).toBe(true);
+  });
+
+  it('does not blame the worktree folder for a file held open after the worktree was removed', async () => {
+    const f = fixture();
+    const images = path.join(f.root, 'data', 'images');
+    mkdirSync(images, { recursive: true });
+    writeFileSync(path.join(images, `${f.session.id}_pasted.png`), 'x');
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    const unlink = archiveFs.unlink.bind(archiveFs);
+    vi.spyOn(archiveFs, 'unlink').mockImplementation(async target => {
+      if (String(target).endsWith('_pasted.png')) throw Object.assign(new Error('EPERM: operation not permitted, unlink'), { code: 'EPERM' });
+      return unlink(target);
+    });
+    f.manager.enqueue(job, () => Promise.resolve());
+    await settled(f, 'failed');
+    expect(existsSync(f.source)).toBe(false);
+    const failed = f.db.getArchiveCleanupJobs()[0];
+    expect(failed).toMatchObject({ phase: 'artifacts', errorCode: 'EPERM', error: 'EPERM: operation not permitted, unlink' });
+    expect(f.progress.getActiveTasks()[0].remainingPath).toBeUndefined();
+  }, 20000);
 });

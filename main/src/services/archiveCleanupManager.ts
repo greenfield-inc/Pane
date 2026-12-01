@@ -23,6 +23,16 @@ const RETRYABLE_CLEANUP_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'
 type CleanupStore = Pick<DatabaseService, 'getArchiveCleanupJobs' | 'saveArchiveCleanupJob' | 'getSession'>;
 type CleanupSessions = Pick<SessionManager, 'getProjectContextByProjectId' | 'runArchiveScript'>;
 
+/**
+ * The worktree folder a job has not finished removing: at its own path until it is moved, then in
+ * quarantine. None once only the Pane's artifacts are left (the worktree is gone by then), or when
+ * the job never removes a worktree.
+ */
+function remainingFolder(job: ArchiveCleanupJob): string | undefined {
+  if (!job.removeWorktree || job.phase === 'artifacts') return undefined;
+  return (job.phase === 'purge' ? job.quarantine : job.source) || undefined;
+}
+
 /** Explicit intents only. There is deliberately no scan of archived sessions. */
 export class ArchiveCleanupManager {
   private jobs = new Map<string, ArchiveCleanupJob>();
@@ -222,7 +232,7 @@ export class ArchiveCleanupManager {
       startTime: job.startTime, endTime: job.endTime, error: job.error,
       trashDeletion: job.phase === 'purge' ? 'pending' : job.status === 'completed' ? 'done' : undefined,
       cleanupId: job.id, attempts: job.attempts, nextAttempt: job.nextAttempt || undefined,
-      remainingPath: job.phase === 'purge' ? job.quarantine : job.source,
+      remainingPath: remainingFolder(job),
       interruptedScript: job.scriptStarted && !job.scriptFinished,
     }));
   }
@@ -259,7 +269,7 @@ export class ArchiveCleanupManager {
     job.status = 'failed';
     job.errorCode = archiveErrorCode(cause);
     const reason = cause instanceof Error ? cause.message : String(cause);
-    const remaining = job.phase === 'purge' ? job.quarantine : job.source;
+    const remaining = remainingFolder(job);
     job.error = (RETRYABLE_CLEANUP_CODES.has(job.errorCode ?? '') && remaining
       ? `Something still has a file open in ${remaining}, so the folder is still on disk (${reason}). Close what is using it, then choose Retry cleanup; Pane also retries when it next starts.`
       : reason).slice(0, 2000);

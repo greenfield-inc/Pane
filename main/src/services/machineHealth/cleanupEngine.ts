@@ -181,7 +181,7 @@ export class CleanupEngine {
       const move = async () => {
         // Checked again right before the move (inside the repository lock for a worktree): a Pane restored
         // during the log copy or the lock wait now owns this folder.
-        late = item.kind === 'archived-pane-folder' ? await this.deps.recheck(item) : null;
+        late = item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder' ? await this.deps.recheck(item) : null;
         if (late) return;
         await archiveFs.mkdir(path.dirname(trashPath), { recursive: true });
         await renameWhileBusy(item.path, trashPath, BUSY_RETRY_MS);

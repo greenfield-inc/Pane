@@ -6,7 +6,8 @@ import { measureSizes, type SizeRequest, type SizeResult } from './sizeWalker';
 import { PANE_SCRATCH_FOLDER } from '../../../../shared/constants/paneFolders';
 import { appBackupPath } from '../../../../packages/runpane/src/updateArtifacts';
 import { RESERVE_WORKTREE_PREFIX } from '../worktreePoolManager';
-import { archiveErrorCode } from '../archiveCleanupFilesystem';
+// archivePathKey folds case on Windows: git's spelling of a path must never read as "git does not know it".
+import { archiveErrorCode, archivePathKey } from '../archiveCleanupFilesystem';
 
 const DAY = 86_400_000;
 /** Unmatched agent temp is offered once nothing in it changed for this long. */
@@ -75,8 +76,6 @@ async function listDir(dir: string): Promise<string[]> {
 const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 /** Resolves symlinks (macOS reports process cwds under /private/tmp, not /tmp). */
 const real = (folder: string) => realpath(folder).catch(() => path.resolve(folder));
-/** Windows paths differ in case between git's listing and Pane's records; a miss here must never read as "git does not know it". */
-const pathKey = (folder: string) => (process.platform === 'win32' ? path.resolve(folder).toLowerCase() : path.resolve(folder));
 /** No `.git` file or folder at its top, so it is no checkout and holds no commits. Any doubt counts as a checkout. */
 const hasNoGitEntry = (folder: string) => lstat(path.join(folder, '.git')).then(() => false, error => archiveErrorCode(error) === 'ENOENT');
 
@@ -188,7 +187,7 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
   /** True only when every project's git answered and none lists the folder; any doubt keeps git's own command as the hint. */
   const unknownToGit = (folder: string) => {
     const answers = [...gitWorktrees.values()];
-    return answers.length > 0 && answers.every(worktrees => !!worktrees && worktrees.length > 0 && !worktrees.some(entry => pathKey(entry.path) === pathKey(folder)));
+    return answers.length > 0 && answers.every(worktrees => !!worktrees && worktrees.length > 0 && !worktrees.some(entry => archivePathKey(entry.path) === archivePathKey(folder)));
   };
   // Pane Chat and Session folders live in Pane's data folder; only project worktree folders are scanned here.
   const paneDir = path.resolve(deps.paneDir);
@@ -215,7 +214,7 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
         // What a failed removal leaves: the archived Pane's own folder (it predates the archive), which git
         // answered for and no longer lists, and which is no checkout. Offered once it has sat untouched.
         const worktrees = gitWorktrees.get(archived.projectPath);
-        const unregistered = !!worktrees && worktrees.length > 0 && !worktrees.some(entry => pathKey(entry.path) === pathKey(full));
+        const unregistered = !!worktrees && worktrees.length > 0 && !worktrees.some(entry => archivePathKey(entry.path) === archivePathKey(full));
         if (unregistered && born <= archived.updatedAt && await hasNoGitEntry(full) && !await busy(full)) {
           size({ path: full }, result => {
             if (!result.exists || result.totalBytes === 0) return;
@@ -338,8 +337,8 @@ export async function recheckItem(item: ReclaimItem, deps: RecheckDeps): Promise
     }
     case 'orphaned-worktree-folder': {
       if (!owner?.archived) return 'Its Pane is no longer archived.';
-      const key = pathKey(item.path);
-      if (openPanes.some(worktreePath => pathKey(worktreePath) === key)) return 'A Pane that is open now uses it.';
+      const key = archivePathKey(item.path);
+      if (openPanes.some(worktreePath => archivePathKey(worktreePath) === key)) return 'A Pane that is open now uses it.';
       if (!await hasNoGitEntry(item.path)) return 'It holds a git checkout now.';
       let worktrees;
       try {
@@ -348,7 +347,7 @@ export async function recheckItem(item: ReclaimItem, deps: RecheckDeps): Promise
         return 'Pane could not check it with git.';
       }
       if (worktrees.length === 0) return 'Pane could not check it with git.';
-      if (worktrees.some(entry => pathKey(entry.path) === key)) return 'Git shows it as a worktree now.';
+      if (worktrees.some(entry => archivePathKey(entry.path) === key)) return 'Git shows it as a worktree now.';
       const [result] = await (deps.measure ?? measureSizes)([{ path: item.path }]);
       if (!result?.exists) return 'It is already gone.';
       return deps.now() - result.newestMs < ORPHAN_IDLE_MS ? 'Something in it changed in the last day.' : null;

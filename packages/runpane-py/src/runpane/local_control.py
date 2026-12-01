@@ -2853,8 +2853,8 @@ def print_pane_archive_result(result: Dict[str, Any]) -> None:
     forced = " (forced)" if result.get("forced") else ""
     trash = " (files are still being deleted in the background)" if result.get("trashDeletion") == "pending" else ""
     if result.get("worktreeCleanup") == "failed":
-        remaining = f": {result.get('remainingPath')} is still on disk" if result.get("remainingPath") else ""
-        print(f"Archived pane {result.get('paneId')}{forced}, but its worktree folder was not removed{remaining}.", file=sys.stderr)
+        left = f"its worktree folder was not removed: {result.get('remainingPath')} is still on disk" if result.get("remainingPath") else "its cleanup did not finish"
+        print(f"Archived pane {result.get('paneId')}{forced}, but {left}.", file=sys.stderr)
         if result.get("cleanupError"):
             print(result.get("cleanupError"), file=sys.stderr)
         print("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.", file=sys.stderr)

@@ -9104,6 +9104,37 @@ describe('runpane IPC handlers', () => {
       });
     }, 15000);
 
+    it('says which folder is still on disk when the saved cleanup job fails', async () => {
+      const repoPath = createTempGitRepo('cleanup-held-repo');
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
+      const cleanSession: Session = { ...session, worktreePath: repoPath };
+      const archiveProgressManager = new ArchiveProgressManager();
+      // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+      const services = createServices({
+        // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+        sessionManager: {
+          ...createServices().sessionManager,
+          getSession: vi.fn(() => cleanSession),
+        } as never,
+        archiveProgressManager,
+      } as never);
+      const registry = createRegistry(services);
+      const error = `Something still has a file open in ${repoPath}, so the folder is still on disk (EPERM).`;
+      // What ArchiveCleanupManager publishes for a job that failed with the folder still at its path.
+      registry.register('sessions:delete', async () => {
+        archiveProgressManager.setDurableTasks(() => [{
+          sessionId: session.id, sessionName: 'issue-252', worktreeName: 'issue-252-worktree', projectName: 'Pane',
+          status: 'failed', startTime: new Date().toISOString(), error, cleanupId: 'job-1', remainingPath: repoPath,
+        }]);
+        setImmediate(() => archiveProgressManager.publishDurableTasks());
+        return { success: true };
+      });
+
+      const result = await registry.invoke('runpane:panes:archive', [{ paneId: session.id }]);
+
+      expect(result).toMatchObject({ ok: false, archived: true, worktreeCleanup: 'failed', cleanupError: error, remainingPath: repoPath });
+    }, 15000);
+
     it('polls for worktree removal when no archiveProgressManager is configured', async () => {
       const repoPath = createTempGitRepo('polling-repo');
       execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });

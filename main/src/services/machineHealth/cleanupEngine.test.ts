@@ -202,4 +202,18 @@ describe('CleanupEngine', () => {
     expect(run.skipped.map(entry => entry.reason)).toEqual(['Git shows it as a worktree now.']);
     expect(existsSync(path.join(top, 'data.bin'))).toBe(true);
   });
+
+  it('checks an orphaned folder again right before the move, so a Pane restored while its logs were copied keeps it', async () => {
+    const top = folder('repo/worktrees/orphan');
+    let checks = 0;
+    // Clear when the run starts; restored by the time the folder would move.
+    const { cleanup } = engine([item('orphaned-worktree-folder', 2, top, 'p1')], {
+      recheck: async () => (++checks === 1 ? null : 'A Pane that is open now uses it.'),
+    });
+    const run = await cleanup.run({ source: 'cli', tiers: [1, 2], kinds: ['orphaned-worktree-folder'] });
+    expect(checks).toBe(2);
+    expect(run.skipped.map(entry => entry.reason)).toEqual(['A Pane that is open now uses it.']);
+    expect(run.removed).toEqual([]);
+    expect(existsSync(path.join(top, 'data.bin'))).toBe(true);
+  });
 });
