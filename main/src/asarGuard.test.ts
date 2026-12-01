@@ -1,6 +1,8 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'fs';
+import { tmpdir } from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { installAsarGuard, narrowAsarSplitPath, type AsarBinding } from './asarGuard';
+import { installAsarGuard, narrowAsarSplitPath, ownResourceRoots, type AsarBinding } from './asarGuard';
 
 describe('narrowAsarSplitPath', () => {
   const own = path.resolve('/opt/Pane/resources');
@@ -84,6 +86,23 @@ describe('narrowAsarSplitPath', () => {
     ])('still leaves %s alone', (_what, candidate) => {
       expect(owned(candidate)).toBe(false);
     });
+  });
+
+  it('counts the resources folder under its link path and its real path', () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'pane-asar-roots-')));
+    try {
+      const real = path.join(root, 'Pane-2.4.266', 'resources');
+      mkdirSync(real, { recursive: true });
+      const linked = path.join(root, 'current');
+      symlinkSync(path.dirname(real), linked, process.platform === 'win32' ? 'junction' : 'dir');
+      expect(ownResourceRoots(path.join(linked, 'resources'))).toEqual([path.join(linked, 'resources'), real]);
+      // No link: one spelling, listed once.
+      expect(ownResourceRoots(real)).toEqual([real]);
+      // A folder that cannot be resolved still guards by the path Electron gave.
+      expect(ownResourceRoots(path.join(root, 'missing'))).toEqual([path.join(root, 'missing')]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('does nothing outside Electron', () => {
