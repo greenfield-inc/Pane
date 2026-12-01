@@ -18,6 +18,8 @@ import type {
 import { pickDictationMode, type DictationPhase } from '../../../shared/voice/dictationMic';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
 import { loadDictationHost, loadDictationPreferences, useDictationStore, type DictationProblem } from '../stores/dictationStore';
+import { useConfigStore } from '../stores/configStore';
+import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { requestOpenSettings } from '../utils/openSettings';
 import { controllerTargetFor, focusedControllerTarget, type ControllerTarget } from './controllerTargets';
 import { isTerminalInput } from './controllerFocus';
@@ -128,15 +130,23 @@ export function useControllerDictation(): ControllerDictation {
 
   useEffect(() => {
     void loadDictationPreferences();
-    // The mic shows "Set up dictation" from the start, and a key added in Settings is found on the way back.
+    // The mic shows "Set up dictation" from the start. A key saved in Settings changes Pane's config,
+    // and one saved from another window or a phone is found when this window is next used.
     const read = () => { void loadDictationHost(); };
     read();
     window.addEventListener('focus', read);
-    return () => window.removeEventListener('focus', read);
+    const stopWatchingConfig = useConfigStore.subscribe((state, before) => { if (state.config !== before.config) read(); });
+    return () => {
+      window.removeEventListener('focus', read);
+      stopWatchingConfig();
+    };
   }, []);
 
   useEffect(() => {
-    if (voice.error) setProblem({ text: microphoneProblem(voice.error), settings: false, panelId: targetPanelId(target.current) });
+    if (!voice.error) return;
+    // The computer's own sentence, without the wrapper its reply travels in. A refused key is fixed in Settings.
+    const text = microphoneProblem(ipcErrorMessage(voice.error, 'Dictation failed, and Pane did not say why. Try again.'));
+    setProblem({ text, settings: /\bkeys?\b|unauthori[sz]ed|\b40[13]\b/i.test(text), panelId: targetPanelId(target.current) });
   }, [voice.error]);
 
   // The bar at the bottom of the window belongs to no tab, and a pad has no pointer for Dismiss:

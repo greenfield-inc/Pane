@@ -182,6 +182,22 @@ test.describe('the terminal\'s mic', () => {
     expect(await page.evaluate(() => window.__voice.opened())).toBe(0);
     await line.getByRole('button', { name: 'Dismiss' }).click();
     await expect(line).toHaveCount(0);
+
+    // A key saved in Settings changes Pane's config; the mic notices without the window losing focus.
+    await page.evaluate(async () => {
+      // SAFETY: installElectronApiMock defined window.electronAPI, with an invoke function and a config API.
+      const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
+      const invoke = api.invoke.bind(api);
+      api.invoke = (channel, ...args) => channel === 'remote:pwa-affordances'
+        ? Promise.resolve({ voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } })
+        : invoke(channel, ...args);
+      window.dispatchEvent(new CustomEvent('pane:open-settings', { detail: { category: 'integrations' } }));
+    });
+    await page.getByRole('radio', { name: /Batch recorded/ }).click();
+    await page.getByRole('button', { name: 'Apply Voice Settings' }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await screen.hover();
+    await expect(mic).toHaveAccessibleName('Dictate');
   });
 
   test('says how to allow the microphone when the system blocks it', async ({ page }, testInfo) => {
@@ -204,6 +220,30 @@ test.describe('the terminal\'s mic', () => {
     await expect(line).toContainText('The voice connection dropped. Kept what was heard.');
     await expect.poll(() => terminalInputs(page)).toEqual(['Run the tests again and show me only the failures.']);
     await page.screenshot({ path: testInfo.outputPath('terminal-7-error.png') });
+  });
+
+  test('a refused key is said in the service\'s own words, with the way to Settings, and Dismiss leaves typing in the terminal', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'] });
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defined window.electronAPI, with an invoke function.
+      const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
+      const invoke = api.invoke.bind(api);
+      // What Electron hands back when the computer's voice service refuses the key.
+      api.invoke = (channel, ...args) => channel === 'voice:deepgram-token'
+        ? Promise.reject(new Error("Error invoking remote method 'voice:deepgram-token': Error: Deepgram refused the key (401)."))
+        : invoke(channel, ...args);
+    });
+    const { screen, mic, line } = agentTab(page);
+    await screen.click();
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('Deepgram refused the key (401).');
+    await expect(line).not.toContainText('Error invoking remote method');
+    await expect(line.getByRole('button', { name: 'Open Settings' })).toBeVisible();
+    await line.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(line).toHaveCount(0);
+    await page.keyboard.type('ls');
+    await expect.poll(async () => (await terminalInputs(page)).join('')).toBe('ls');
   });
 
   test('the Dictate key starts and stops it from inside the terminal', async ({ page }) => {

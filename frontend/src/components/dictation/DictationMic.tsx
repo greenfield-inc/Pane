@@ -140,7 +140,7 @@ export function ChatDictationMic({ dictation }: { dictation: PanelDictation }) {
   const { mic, shortcut } = dictation;
   if (mic.look === 'setup') {
     return <DictationOptions className="chat-anchor chat-anchor-dictation" position="top-left">
-      <button type="button" className="chat-chip chat-dictation-setup" data-testid="chat-mic" disabled={mic.dimmed} title="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations."
+      <button type="button" className="chat-chip chat-dictation-setup" data-testid="chat-mic" aria-label={mic.label} disabled={mic.dimmed} title="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations."
         onMouseDown={keepFocus} onClick={() => requestOpenSettings({ category: 'integrations' })}>
         <span className="chat-dictation-glyph"><Mic className="chat-chip-icon" aria-hidden /><i className="chat-dictation-dot" aria-hidden /></span>
         <span className="chat-chip-label">{mic.label}</span>
@@ -192,8 +192,8 @@ export function ChatDictationNote({ dictation }: { dictation: PanelDictation }) 
   if (!problem) return null;
   return <div role="status" className="chat-dictation-note" data-testid="chat-dictation-note">
     <span className="chat-dictation-note-text">{problem.text}</span>
-    {problem.settings && <button type="button" onClick={() => { dictation.dismiss(); requestOpenSettings({ category: 'integrations' }); }}>Open Settings</button>}
-    <button type="button" onClick={dictation.dismiss}>Dismiss</button>
+    {problem.settings && <button type="button" onMouseDown={keepFocus} onClick={() => { dictation.dismiss(); requestOpenSettings({ category: 'integrations' }); }}>Open Settings</button>}
+    <button type="button" onMouseDown={keepFocus} onClick={dictation.dismiss}>Dismiss</button>
   </div>;
 }
 
@@ -246,8 +246,8 @@ export function TerminalDictationLine({ dictation }: { dictation: PanelDictation
   if (problem && phase === 'idle') {
     return <div role="status" data-testid="terminal-dictation-line" className="flex items-center gap-3 bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
       <span className="min-w-0 flex-1">{problem.text}</span>
-      {problem.settings && <button type="button" className="shrink-0 font-semibold text-text-primary" onClick={() => { dictation.dismiss(); requestOpenSettings({ category: 'integrations' }); }}>Open Settings</button>}
-      <button type="button" className="shrink-0 font-semibold text-text-primary" onClick={dictation.dismiss}>Dismiss</button>
+      {problem.settings && <button type="button" className="shrink-0 font-semibold text-text-primary" onMouseDown={keepFocus} onClick={() => { dictation.dismiss(); requestOpenSettings({ category: 'integrations' }); }}>Open Settings</button>}
+      <button type="button" className="shrink-0 font-semibold text-text-primary" onMouseDown={keepFocus} onClick={dictation.dismiss}>Dismiss</button>
     </div>;
   }
   if (phase === 'idle') return null;
