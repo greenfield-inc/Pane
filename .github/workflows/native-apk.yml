@@ -143,7 +143,7 @@ jobs:
         gradle_cache="$(find ~/.gradle/caches -maxdepth 1 -type d -name 'build-cache-*' | head -n 1)"
         gradle_cache="${gradle_cache:-$HOME/.gradle/caches/build-cache-2}"
         mkdir -p "$gradle_cache" ~/.gradle/apk-build-cache
-        cp -rn ~/.gradle/apk-build-cache/. "$gradle_cache"/
+        cp -r ~/.gradle/apk-build-cache/. "$gradle_cache"/
         touch "$RUNNER_TEMP/build-start"
         # shellcheck disable=SC2086 # SKIP_PANE_DIRECT is two words or none.
         ./gradlew assembleRelease --no-daemon --build-cache           -PreactNativeArchitectures=arm64-v8a           "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g"           $SKIP_PANE_DIRECT
