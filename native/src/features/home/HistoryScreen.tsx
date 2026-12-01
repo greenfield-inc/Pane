@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { noteScroll, takeScroll } from '@/features/app/keptScroll';
 import { buildAllMachinesList, feedsAnswered, sinceLabel } from '@/features/allMachines/allMachinesList';
 import { openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachinesRows';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
@@ -17,6 +18,7 @@ import { todayBuckets } from './statusBoard';
 import { useHomeFeeds } from './useHomeData';
 
 type HistoryTab = 'done' | 'stale';
+const SCROLL_KEY = 'history';
 
 /**
  * Home's History, from the "1 stale · 78 done today" line: today's answered and closed approvals by
@@ -36,11 +38,15 @@ export function HistoryScreen() {
   const groups = tab === 'done'
     ? todayBuckets(answered, row => row.item.resolvedAt ?? row.item.createdAt, now)
     : staleQuestions.length > 0 ? [{ label: '', rows: staleQuestions }] : [];
+  const [initialScroll] = useState(() => takeScroll(SCROLL_KEY));
   const machineOf = (key: string) => (all ? chipMachines.find(machine => machine.key === key) : undefined);
 
   return (
     <LegendList
       testID="history-list"
+      // Back at its row when a fold's restart reopened this screen; the top otherwise.
+      initialScrollOffset={initialScroll}
+      onScroll={event => noteScroll(SCROLL_KEY, event.nativeEvent.contentOffset.y)}
       data={groups}
       keyExtractor={group => group.label || 'stale'}
       estimatedItemSize={240}
