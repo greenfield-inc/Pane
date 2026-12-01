@@ -175,7 +175,10 @@ function MarkSlot({ machine, offline, label, onMenu }: { machine: MachineRef; of
   if (machine.readOnly) return (
     <>
       <ReadOnlyPill className="relative z-10" />
-      <span className="relative z-10 flex h-[18px] w-[18px] flex-none items-center"><MachineRowMark machine={machine} offline={offline} /></span>
+      {/* No actions button here, so the mark's own box carries the tooltip. */}
+      <Tooltip content={machineMarkTitle(machine, offline)} side="bottom">
+        <span className="relative z-10 flex h-[18px] w-[18px] flex-none items-center"><MachineRowMark machine={machine} offline={offline} /></span>
+      </Tooltip>
     </>
   );
   return (

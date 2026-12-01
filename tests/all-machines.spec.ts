@@ -261,6 +261,15 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed th
   await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
 });
 
+test('a row on a read-only machine, which has no actions button, still names its machine and that it is offline on hover', async ({ page }) => {
+  const watched = machines.map(machine => machine.kind === 'remote' ? { ...machine, access: 'read' as const } : machine);
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines: watched, reads } } });
+  const row = page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' });
+  await expect(row).toContainText('Read only');
+  await row.getByRole('img', { name: 'on travel-laptop, offline', exact: true }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
+});
+
 test('switching to All machines opens no project, and what you open is remembered across a relaunch', async ({ page, browser }) => {
   // Two app starts (the relaunch included): 12.5 s on a CI runner (run 44466821062).
   test.setTimeout(60_000);
