@@ -250,7 +250,7 @@ describe('placeHref', () => {
   it('routes Home and Recent links, carrying the count to select', () => {
     expect(placeHref({ type: 'home' })).toBe('/');
     expect(placeHref({ type: 'home', tile: 'working' })).toBe('/?tile=working');
-    expect(placeHref({ type: 'recent' })).toBe('/recent');
+    expect(placeHref({ type: 'recent' })).toBe('/?sheet=recent');
   });
 
   it('marks a computer link so Home shows that computer alone', () => {

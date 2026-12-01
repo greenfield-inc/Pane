@@ -228,9 +228,13 @@ export function openHref(target: OpenTarget): string {
   return `/open?${params.join('&')}`;
 }
 
-/** The route a link to Home or Recent opens. Home takes the count to select as `tile`. */
+/**
+ * The route a link to Home or Recent opens. Home takes the count to select as `tile`. Recent is a
+ * sheet over Home, so its link goes to Home too, which opens the sheet (`sheet=recent`): opened as
+ * the first route it would have nothing under it.
+ */
 export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' }>): string {
-  if (link.type === 'recent') return '/recent';
+  if (link.type === 'recent') return '/?sheet=recent';
   return link.tile ? `/?tile=${link.tile}` : '/';
 }
 
