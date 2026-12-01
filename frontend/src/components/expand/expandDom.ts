@@ -81,28 +81,19 @@ export function inertBackground(element: Element, from: Element = element): () =
   const owned = new Map<Element, boolean>();
   const stage = expandStage(from);
   if (!stage) return () => undefined;
-  const kept = keptBeside(stage);
-  const live = (node: Element) => node === element || node.matches(TITLE_BAR) || kept.includes(node);
+  // Read each time: a sidebar shown while expanded stays live too.
+  const kept = () => keptBeside(stage);
+  const live = (node: Element) => node === element || node.matches(TITLE_BAR) || kept().includes(node);
   // What holds something live is entered, and everything else in it covered.
-  const holdsLive = (node: Element) => node.contains(element) || node.querySelector(TITLE_BAR) !== null || kept.some((keep) => node.contains(keep));
-  const cover = (node: Element) => {
-    if (live(node)) return;
-    if (!holdsLive(node)) {
-      owned.set(node, !node.hasAttribute('inert'));
-      return;
-    }
-    for (const child of node.children) cover(child);
-  };
-  for (const child of stage.children) cover(child);
-  // A browser tab's page is drawn from the app-level layer over its slot: one whose slot is covered
-  // is covered too.
-  for (const slot of stage.querySelectorAll<HTMLElement>('[data-browser-slot]')) {
-    if (kept.some((keep) => keep.contains(slot))) continue;
-    const page = document.querySelector(`[data-browser-page="${CSS.escape(slot.dataset.browserSlot ?? '')}"]`);
-    if (page) cover(page);
-  }
+  const holdsLive = (node: Element) => node.contains(element) || node.querySelector(TITLE_BAR) !== null || kept().some((keep) => node.contains(keep));
   const observer = new MutationObserver((records) => {
-    for (const { target } of records) {
+    for (const record of records) {
+      if (record.type === 'childList') {
+        // Mounted while expanded (an approval split opened from a live sidebar): covered too (K-2).
+        for (const added of record.addedNodes) if (added instanceof Element) cover(added);
+        continue;
+      }
+      const { target } = record;
       if (!(target instanceof Element) || !owned.has(target)) continue;
       if (target.hasAttribute('inert')) {
         // React made it inert: it is React's to clear.
@@ -115,15 +106,37 @@ export function inertBackground(element: Element, from: Element = element): () =
     }
     observer.takeRecords();
   });
-  for (const [sibling, ours] of owned) {
-    if (ours) sibling.setAttribute('inert', '');
-    observer.observe(sibling, { attributes: true, attributeFilter: ['inert'] });
+  const own = (node: Element) => {
+    if (owned.has(node)) return;
+    const ours = !node.hasAttribute('inert');
+    owned.set(node, ours);
+    if (ours) node.setAttribute('inert', '');
+    observer.observe(node, { attributes: true, attributeFilter: ['inert'] });
+  };
+  const cover = (node: Element) => {
+    if (live(node)) return;
+    if (!holdsLive(node)) {
+      own(node);
+      return;
+    }
+    // Entered: what mounts in it later is covered as it arrives.
+    observer.observe(node, { childList: true });
+    for (const child of node.children) cover(child);
+  };
+  observer.observe(stage, { childList: true });
+  for (const child of stage.children) cover(child);
+  // A browser tab's page is drawn from the app-level layer over its slot: one whose slot is covered
+  // is covered too.
+  for (const slot of stage.querySelectorAll<HTMLElement>('[data-browser-slot]')) {
+    if (kept().some((keep) => keep.contains(slot))) continue;
+    const page = document.querySelector(`[data-browser-page="${CSS.escape(slot.dataset.browserSlot ?? '')}"]`);
+    if (page) cover(page);
   }
   return () => {
     // A change React made in the same commit as the collapse is read before giving anything back.
     const pending = observer.takeRecords();
-    for (const { target } of pending) {
-      if (target instanceof Element && owned.has(target) && target.hasAttribute('inert')) owned.set(target, false);
+    for (const { type, target } of pending) {
+      if (type === 'attributes' && target instanceof Element && owned.has(target) && target.hasAttribute('inert')) owned.set(target, false);
     }
     observer.disconnect();
     for (const [sibling, ours] of owned) if (ours) sibling.removeAttribute('inert');

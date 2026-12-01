@@ -19,6 +19,7 @@ import { useExpandHotkeys } from '../src/components/expand/useExpandHotkeys';
 import { useConfigStore } from '../src/stores/configStore';
 import { useNotifyStore } from '../src/stores/notifyStore';
 import { useApprovalColumnStore } from '../src/stores/approvalColumnStore';
+import { useNavigationStore } from '../src/stores/navigationStore';
 import { useExpandedTabStore } from '../src/stores/expandedTabStore';
 import type { AppConfig } from '../src/types/config';
 import '../src/index.css';
@@ -96,6 +97,14 @@ Object.assign(window, { expandTabTest: {
   collapse: () => useExpandedTabStore.getState().collapse(),
   // The tab menu's Expand, on the browser tab: `select` shows the tab first, as the strip's menu does.
   menuExpand: (select: boolean) => expandMenuItem(browserExpandId(browserPanel.id), select ? () => setSlot('active') : undefined).onClick?.(),
+  maximize: (region: 'sidebar' | 'right-panel' | null) => useNavigationStore.getState().setMaximizedRegion(region),
+  // A split mounted in the main content (the Session's approval split opening), or taken away.
+  mountStageChild: () => {
+    const child = document.createElement('div');
+    child.dataset.testid = 'late-split';
+    child.innerHTML = '<button type="button">Late split</button>';
+    document.querySelector('[data-testid="main-content"] > [data-testid="right-sidebar"]')!.before(child);
+  },
   // Drags a sidebar's edge (a width in pixels), or hides the right one (0).
   sidebarWidth: (side: 'left' | 'right', width: number) => {
     const element = document.querySelector<HTMLElement>(`[data-testid="${side === 'left' ? 'sidebar' : 'right-sidebar'}"]`)!;
@@ -118,6 +127,18 @@ const fixtureTodo: FixtureTodo = { todo: { number: 7, ref: 'T-7', title: 'Review
 const todoDetail = fixtureTodo as TodoDetail;
 const todoItem: TodoSplitItem = { kind: 'attachment', attachment };
 
+
+/** The details sidebar, kept beside an expanded tab; maximized (⌘K ⌘M), it spreads over the stage as Pane's does. */
+function RightSidebar() {
+  const maximized = useNavigationStore((state) => state.maximizedRegion === 'right-panel');
+  return (
+    // Inline width: Tailwind builds only classes it finds under src/.
+    <aside className={maximized ? 'absolute inset-0 z-20 bg-bg-primary p-3 text-text-primary' : 'relative shrink-0 border-l border-border-primary p-3 text-text-primary'}
+      style={maximized ? undefined : { width: 260 }} data-expand-keep data-testid="right-sidebar">
+      Details <button type="button">Refresh</button>
+    </aside>
+  );
+}
 
 function Hotkeys() {
   useExpandHotkeys();
@@ -159,10 +180,7 @@ createRoot(document.getElementById('root')!).render(
                 ? <TodoSplit detail={todoDetail} split={{ all: [todoItem], extras: [], closed: [], items: [todoItem], active: 0, hidden: false, reveal: null, todoShown: false }} dispatch={() => undefined} approval={null} onOpenApproval={() => undefined} onCloseApproval={() => undefined} onAttached={() => undefined} idBase="fixture" />
                 : <Slot />}
         </div>
-        {/* Inline width: Tailwind builds only classes it finds under src/. */}
-        <aside className="relative shrink-0 border-l border-border-primary p-3 text-text-primary" style={{ width: 260 }} data-expand-keep data-testid="right-sidebar">
-          Details <button type="button">Refresh</button>
-        </aside>
+        <RightSidebar />
         </div>
       </div>
     </div>

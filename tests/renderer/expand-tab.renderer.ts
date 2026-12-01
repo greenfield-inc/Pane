@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 declare global {
   interface Window {
-    expandTabTest: { expanded: () => string | null; showTab: (tab: string) => void; setSlot: (state: 'active' | 'inactive' | 'closed') => void; collapse: () => void; menuExpand: (select: boolean) => void; sidebarWidth: (side: 'left' | 'right', width: number) => void };
+    expandTabTest: { expanded: () => string | null; showTab: (tab: string) => void; setSlot: (state: 'active' | 'inactive' | 'closed') => void; collapse: () => void; menuExpand: (select: boolean) => void; sidebarWidth: (side: 'left' | 'right', width: number) => void; maximize: (region: 'sidebar' | 'right-panel' | null) => void; mountStageChild: () => void };
     expandTabMarks: { removed: number; page: Element | null; webview: Element | null };
   }
 }
@@ -367,7 +367,48 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
       await expect(page.locator('[data-expand-kept]')).toHaveCount(0);
       await expectSamePage(page, target);
     });
+
+    test(`K-1: maximizing the right panel or the left sidebar while expanded (${surface}) collapses the tab, so the maximized region is on top`, async ({ page }) => {
+      await page.goto(`/renderer-tests/expand-tab.html?surface=${surface}`);
+      const target = surface === 'split' ? '[data-browser-page="b1"]' : '[data-testid="expandable-region"]';
+      await expect(page.locator(`${target} webview`)).toHaveCount(1);
+      await markPage(page, target);
+      const expand = () => (surface === 'split' ? page.locator(target).getByTestId('expand-tab') : page.getByTestId('approval-tabs').getByTestId('expand-tab')).click();
+      await expand();
+      await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).not.toBeNull();
+      // Focus in the live right sidebar, then maximize it (⌘K ⌘M acts on the focused region).
+      await page.getByTestId('right-sidebar').getByRole('button', { name: 'Refresh' }).focus();
+      await page.evaluate(() => window.expandTabTest.maximize('right-panel'));
+      await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).toBeNull();
+      await expect(page.locator(target)).not.toHaveAttribute('data-expanded', 'true');
+      // The maximized panel covers the main content, and nothing is drawn over it.
+      expect(await page.evaluate(() => document.elementFromPoint(700, 500)?.closest('[data-testid="right-sidebar"]') !== null)).toBe(true);
+      await page.evaluate(() => window.expandTabTest.maximize(null));
+      // The left sidebar, too.
+      await expand();
+      await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).not.toBeNull();
+      await page.evaluate(() => window.expandTabTest.maximize('sidebar'));
+      await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).toBeNull();
+      await expectSamePage(page, target);
+    });
   }
+
+  test('K-2: a split mounted in the main content while a tab is expanded is inert under it, and live again after', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=split');
+    const pageSelector = '[data-browser-page="b1"]';
+    await expect(page.locator(`${pageSelector} webview`)).toHaveCount(1);
+    await page.locator(pageSelector).getByTestId('expand-tab').click();
+    await expect(page.locator(pageSelector)).toHaveAttribute('data-expanded', 'true');
+    await page.evaluate(() => window.expandTabTest.mountStageChild());
+    await expect.poll(() => inert(page, '[data-testid="late-split"]')).toBe(true);
+    // A sidebar shown while expanded stays live.
+    await page.evaluate(() => window.expandTabTest.sidebarWidth('right', 0));
+    await page.evaluate(() => window.expandTabTest.sidebarWidth('right', 260));
+    expect(await inert(page, '[data-testid="right-sidebar"]')).toBe(false);
+    await page.locator(pageSelector).getByTestId('expand-tab').click();
+    await expect(page.locator(pageSelector)).not.toHaveAttribute('data-expanded', 'true');
+    expect(await inert(page, '[data-testid="late-split"]')).toBe(false);
+  });
 
   test('G-4: Esc typed in a field of an expanded Summary stays with the field', async ({ page }) => {
     await page.goto('/renderer-tests/expand-tab.html?surface=approval');

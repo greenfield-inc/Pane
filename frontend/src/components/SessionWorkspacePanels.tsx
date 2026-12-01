@@ -1,3 +1,4 @@
+import { collapseExpandedTab } from '../stores/expandedTabStore';
 import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 import { createPortal } from 'react-dom';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
@@ -569,6 +570,8 @@ export function SessionWorkspacePanels({
   const stageRef = useRef<HTMLDivElement>(null);
   useRegionActions(stageRef, { toggleMaximize: canMaximize ? () => toggleMaximize() : undefined });
   const [asideMaximized, setAsideMaximized] = useState(false);
+  // Maximized, the Session's sidebar spreads over the splits: an expanded tab collapses (K-1).
+  useEffect(() => { if (asideMaximized) collapseExpandedTab(); }, [asideMaximized]);
   const asideRef = useRef<HTMLElement>(null);
   useRegionActions(asideRef, {
     toggleMaximize: () => setAsideMaximized(value => !value),

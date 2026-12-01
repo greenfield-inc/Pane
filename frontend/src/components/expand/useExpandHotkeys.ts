@@ -4,6 +4,7 @@ import { usePanelStore } from '../../stores/panelStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { browserExpandId, collapseExpandedTab, toggleExpandedTab, useExpandedTabStore } from '../../stores/expandedTabStore';
 import { isTypingTarget } from '../../utils/typingTarget';
+import { useNavigationStore } from '../../stores/navigationStore';
 import { isFindRootShown, innermostFirst } from '../find/findRouter';
 import { expandTargets, resolveExpandTarget } from './expandTargets';
 
@@ -60,6 +61,11 @@ function popupLayerOpen(root: ParentNode = document): boolean {
  * open or a text field has focus; Esc inside its page is handled by useGuestEscape.
  */
 export function useExpandHotkeys(): void {
+  // A sidebar or right panel maximized (⌘K ⌘M or its button) spreads over the main content: the
+  // expanded tab collapses, as when it leaves view, so the maximized region is on top (K-1).
+  useEffect(() => useNavigationStore.subscribe((state, previous) => {
+    if (state.maximizedRegion !== null && state.maximizedRegion !== previous.maximizedRegion) collapseExpandedTab();
+  }), []);
   useEffect(() => {
     const remember = (event: Event) => {
       const id = targetIdContaining(event.target);
