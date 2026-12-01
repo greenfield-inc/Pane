@@ -5317,7 +5317,7 @@ function printPaneArchiveResult(result: PaneArchiveResult): void {
   if (result.worktreeCleanup === 'failed') {
     console.error(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}, but its worktree folder was not removed${result.remainingPath ? `: ${result.remainingPath} is still on disk` : ''}.`);
     if (result.cleanupError) console.error(result.cleanupError);
-    console.error("Next: choose Retry cleanup on the Pane's archive row in Pane; Pane also retries when it next starts.");
+    console.error("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.");
   } else {
     console.log(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}. Worktree cleanup: ${result.worktreeCleanup}${trash}.`);
   }

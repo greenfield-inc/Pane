@@ -265,6 +265,10 @@ describe('scanStorage', () => {
         ['orphaned-worktree-folder', 2, 'orphan'],
       ]);
       expect(inventory.items.find(item => item.kind === 'orphaned-worktree-folder')).toMatchObject({ sessionId: 'id-orphan', sizeBytes: 900 });
+      // The hint names a step that can work: git's own command only for a folder git still lists.
+      const hint = (name: string) => inventory.items.find(item => path.basename(item.path) === name)?.howToFree;
+      expect(hint('registered')).toBe(`git worktree remove "${registered.worktreePath}"`);
+      expect(hint('checkout')).toBe(`Git does not list it as a worktree. Delete ${checkout.worktreePath} once you no longer need it.`);
     });
 
     it('is never offered when git could not be asked, or while a process works in it', async () => {

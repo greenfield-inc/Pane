@@ -185,6 +185,11 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
   for (const pane of panes) {
     if (!gitWorktrees.has(pane.projectPath)) gitWorktrees.set(pane.projectPath, await deps.listGitWorktrees(pane).catch(() => null));
   }
+  /** True only when every project's git answered and none lists the folder; any doubt keeps git's own command as the hint. */
+  const unknownToGit = (folder: string) => {
+    const answers = [...gitWorktrees.values()];
+    return answers.length > 0 && answers.every(worktrees => !!worktrees && worktrees.length > 0 && !worktrees.some(entry => pathKey(entry.path) === pathKey(folder)));
+  };
   // Pane Chat and Session folders live in Pane's data folder; only project worktree folders are scanned here.
   const paneDir = path.resolve(deps.paneDir);
   for (const root of new Set(deps.worktreeRoots().map(root => path.resolve(root)).filter(root => !inside(root, paneDir)))) {
@@ -227,7 +232,8 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
       addItem({
         kind: 'foreign-worktree', tier: 3, path: full, sessionId: null,
         reason: archived ? `At the path of archived ${archived.name}, but git does not show it as that Pane's worktree.` : 'A worktree or folder Pane did not create.',
-        howToFree: `git worktree remove "${full}"`,
+        // `git worktree remove` only works on a folder git lists; one it has forgotten is deleted like any folder.
+        howToFree: unknownToGit(full) ? `Git does not list it as a worktree. Delete ${full} once you no longer need it.` : `git worktree remove "${full}"`,
       });
     }
   }
