@@ -19,6 +19,6 @@ This is Expo SDK 57. Check APIs against https://docs.expo.dev/versions/v57.0.0/ 
 - Live updates come from `useDaemonEvent(channel, handler)`. The stream does not replay missed events; `DaemonProvider` refetches every query on reconnect.
 - The bearer token only travels in headers. Never put it in a URL, a log or a push payload.
 - Give interactive elements a `testID` so Maestro flows can find them.
-- Stacks use `fullScreenGestureEnabled` (swipe back from anywhere). Don't put a horizontal gesture on a pushed screen's left edge without checking it still swipes back.
+- Stacks use `fullScreenGestureEnabled` (swipe back from anywhere), which is iPhone-only. On Android `EdgeBack` (`src/features/layout/`) makes a rightward swipe from the window's left 20 dp press Back, for phones on 3-button navigation. Don't put a horizontal gesture on a pushed screen's left edge without checking it still swipes back on both.
 - Native config goes in `app.json` or config plugins. `ios/` and `android/` are generated and ignored.
 - A native change (a package with native code, a config plugin, native config in `app.json`, `targets/`) bumps `runtimeVersion` in `app.json`, because JavaScript ships over the air only to builds with the same runtime. The `Native Runtime` PR check enforces it.
