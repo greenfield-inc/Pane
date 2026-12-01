@@ -60,7 +60,7 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
       ? <SheetButton testID="notify-undo" title="Undo" loading={undoing} onPress={() => command.mutate([{ type: 'undo', id: notifyId }])} />
       : <SheetButton title="Close" onPress={close} />;
     return (
-      <DialogSheet testID="notify-sheet" title={state.title} onClose={close} footer={footer}>
+      <DialogSheet testID="notify-sheet" connectionBar={!other} title={state.title} onClose={close} footer={footer}>
         <DialogSection divided={false}>
           <SentLine summary={state.summary} />
           {error ? <Notice testID="notify-error" danger message={error} /> : null}
@@ -72,7 +72,7 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
   if (!state || state.kind === 'closed') {
     const message = shared.isError ? shared.error.message : state?.message ?? '';
     return (
-      <DialogSheet testID="notify-sheet" title="Question" onClose={close} footer={
+      <DialogSheet testID="notify-sheet" connectionBar={!other} title="Question" onClose={close} footer={
         <SkeletonSwap loading={shared.isPending} style={styles.footer} skeleton={<SheetButtonsSkeleton />}>
           <SheetButton title="Close" onPress={close} />
         </SkeletonSwap>}>
@@ -86,13 +86,15 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
   }
 
   const answer = (value: NotifyAnswer) => command.mutate([{ type: 'answer', id: notifyId, answer: value }]);
-  return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} answer={answer} busy={command.isPending} error={error} onClose={close} />;
+  return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} otherMachine={Boolean(other)} answer={answer} busy={command.isPending} error={error} onClose={close} />;
 }
 
-function QuestionSheet({ item, machine, answer, busy, error, onClose }: {
+function QuestionSheet({ item, machine, otherMachine, answer, busy, error, onClose }: {
   item: NotifyItem;
   /** The saved name of the machine that asked. */
   machine: string;
+  /** It is not the machine the phone is on. */
+  otherMachine: boolean;
   answer: (value: NotifyAnswer) => void;
   busy: boolean;
   error: string | null;
@@ -103,6 +105,7 @@ function QuestionSheet({ item, machine, answer, busy, error, onClose }: {
       {({ fields, actions }) => (
         <DialogSheet
           testID="notify-sheet"
+          connectionBar={!otherMachine}
           title={NOTIFY_KIND_LABEL[item.ui]}
           onClose={onClose}
           closeDisabled={busy}
