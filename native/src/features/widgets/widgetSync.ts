@@ -86,7 +86,8 @@ async function refresh(): Promise<void> {
       } catch (error) {
         // The module's own messages name the cause and the fix (a missing app group, say) and carry no names.
         const message = error instanceof Error ? error.message.slice(0, 300) : errorKind(error);
-        console.warn(`[widgets] The snapshot was not saved, so the widgets keep their last data: ${message}`);
+        // An error, not a warning: release builds keep only errors in the system log, and this one is a build fault.
+        console.error(`[widgets] The snapshot was not saved, so the widgets keep their last data: ${message}`);
       }
     },
     onReadFailed: error => console.warn(`[widgets] A computer did not answer (${errorKind(error)}). The widgets show its last answer.`),
