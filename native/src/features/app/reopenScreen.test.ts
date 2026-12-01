@@ -62,6 +62,9 @@ describe('reopening the screens a restart closed', () => {
     rememberScreen('host-a', root(home, { name: 'pair', params: { code: 'one-time' } }));
     expect(takeScreensToReopen('host-a', paneExists)).toEqual([]);
 
+    rememberScreen('host-a', root({ name: 'connect' }));
+    expect(takeScreensToReopen('host-a', paneExists)).toEqual([]);
+
     rememberScreen('host-a', root(home, { name: 'open', params: { paneId: 'p1' } }));
     expect(takeScreensToReopen('host-a', paneExists)).toEqual([]);
   });

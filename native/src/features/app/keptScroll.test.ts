@@ -35,6 +35,34 @@ describe('putting a list back where it was after a restart', () => {
     expect(takeScroll('host-a:sessions', 60_000)).toBe(0);
   });
 
+  it('forgets the place of a list that was closed and opened again by hand', () => {
+    noteScroll('section:repositories', 2_000);
+    // Closed, then opened by hand: it starts at the top and fires no scroll.
+    expect(takeScroll('section:repositories', 500)).toBe(0);
+    noteRestart(1_000);
+
+    expect(takeScroll('section:repositories', 1_100)).toBe(0);
+  });
+
+  it('still gives back where a reopened list was scrolled to afterwards', () => {
+    noteScroll('section:repositories', 2_000);
+    expect(takeScroll('section:repositories', 500)).toBe(0);
+    noteScroll('section:repositories', 300);
+    noteRestart(1_000);
+
+    expect(takeScroll('section:repositories', 1_100)).toBe(300);
+  });
+
+  it('gives a place back only inside the window after the restart', () => {
+    noteScroll('history:done', 420);
+    noteRestart(1_000);
+    expect(takeScroll('history:done', 6_000)).toBe(420);
+
+    noteScroll('history:done', 420);
+    noteRestart(1_000);
+    expect(takeScroll('history:done', 6_001)).toBe(0);
+  });
+
   it('never scrolls above the top', () => {
     noteScroll('host-a:sessions', -30);
     noteRestart(1_000);

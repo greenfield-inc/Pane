@@ -18,7 +18,8 @@ import { todayBuckets } from './statusBoard';
 import { useHomeFeeds } from './useHomeData';
 
 type HistoryTab = 'done' | 'stale';
-const SCROLL_KEY = 'history';
+/** Each tab keeps its own place: a restart reopens History on the tab it starts on, not the one that was picked. */
+const scrollKey = (tab: HistoryTab) => `history:${tab}`;
 
 /**
  * Home's History, from the "1 stale · 78 done today" line: today's answered and closed approvals by
@@ -38,7 +39,7 @@ export function HistoryScreen() {
   const groups = tab === 'done'
     ? todayBuckets(answered, row => row.item.resolvedAt ?? row.item.createdAt, now)
     : staleQuestions.length > 0 ? [{ label: '', rows: staleQuestions }] : [];
-  const [initialScroll] = useState(() => takeScroll(SCROLL_KEY));
+  const [initialScroll] = useState(() => takeScroll(scrollKey(tab)));
   const machineOf = (key: string) => (all ? chipMachines.find(machine => machine.key === key) : undefined);
 
   return (
@@ -46,7 +47,7 @@ export function HistoryScreen() {
       testID="history-list"
       // Back at its row when a fold's restart reopened this screen; the top otherwise.
       initialScrollOffset={initialScroll}
-      onScroll={event => noteScroll(SCROLL_KEY, event.nativeEvent.contentOffset.y)}
+      onScroll={event => noteScroll(scrollKey(tab), event.nativeEvent.contentOffset.y)}
       data={groups}
       keyExtractor={group => group.label || 'stale'}
       estimatedItemSize={240}

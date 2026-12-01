@@ -11,7 +11,7 @@ const offsets = new Map<string, number>();
 let restorable = new Set<string>();
 let restartedAt = Number.NEGATIVE_INFINITY;
 
-/** A list scrolled. `list` names the computer and the list. */
+/** A list scrolled. `list` names the list; a restart replays one computer's screens, so it names no computer. */
 export function noteScroll(list: string, offset: number): void {
   offsets.set(list, Math.max(0, offset));
 }
@@ -24,8 +24,10 @@ export function noteRestart(now: number = Date.now()): void {
 
 /** Where a mounting list starts: its place before the restart, once, or the top. */
 export function takeScroll(list: string, now: number = Date.now()): number {
-  if (!restorable.delete(list) || now - restartedAt > REOPEN_WINDOW_MS) return 0;
-  return offsets.get(list) ?? 0;
+  if (restorable.delete(list) && now - restartedAt <= REOPEN_WINDOW_MS) return offsets.get(list) ?? 0;
+  // Opened by hand: it starts at the top and fires no scroll, so its place from the last visit goes now.
+  offsets.delete(list);
+  return 0;
 }
 
 /** Forgets every list's place. */
