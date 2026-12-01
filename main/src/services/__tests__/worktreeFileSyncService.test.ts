@@ -36,7 +36,7 @@ function makeMockCommandRunner(
   cpCommands: string[],
 ): MockCommandRunner {
   const execAsync = vi.fn().mockImplementation((cmd: string, _cwd: string) => {
-    if (cmd.startsWith('find ') || cmd.startsWith('dir /') || cmd.startsWith('sh -c ')) {
+    if (cmd.startsWith('find ') || cmd.startsWith('dir /')) {
       return Promise.resolve({ stdout: findOutput, stderr: '' });
     }
     if (cmd.startsWith('test -e ')) {
@@ -76,7 +76,7 @@ function makeMockCommandRunner(
 }
 
 function isMatchCommand(cmd: string): boolean {
-  return cmd.startsWith('find ') || cmd.startsWith('dir /') || cmd.startsWith('sh -c ');
+  return cmd.startsWith('find ') || cmd.startsWith('dir /');
 }
 
 // ---------------------------------------------------------------------------
@@ -410,7 +410,7 @@ describe('worktreeFileSyncService', () => {
         if (cmd.startsWith('test -f ')) {
           return Promise.reject(new Error('not a file'));
         }
-        if (cmd.includes('for item in')) {
+        if (cmd.includes(' -mindepth 1 ')) {
           copyCommands.push(cmd);
           return Promise.resolve({ stdout: '', stderr: '' });
         }
@@ -463,7 +463,7 @@ describe('worktreeFileSyncService', () => {
 
       expect(copyCommands).toHaveLength(1);
       expect(copyCommands[0]).toContain('/home/user/repo/.codex');
-      expect(copyCommands[0]).toContain('case "$base" in worktrees) continue ;; esac');
+      expect(copyCommands[0]).toContain("! -name 'worktrees'");
     });
 
     it('applies the generated worktrees exclusion to custom config roots', async () => {
@@ -485,7 +485,7 @@ describe('worktreeFileSyncService', () => {
 
       expect(copyCommands).toHaveLength(1);
       expect(copyCommands[0]).toContain('/home/user/repo/.agent');
-      expect(copyCommands[0]).toContain('case "$base" in worktrees) continue ;; esac');
+      expect(copyCommands[0]).toContain("! -name 'worktrees'");
     });
 
     it('honors an explicit nested worktrees entry', async () => {
@@ -504,7 +504,7 @@ describe('worktreeFileSyncService', () => {
         if (cmd.startsWith('mkdir ')) {
           return Promise.resolve({ stdout: '', stderr: '' });
         }
-        if (cmd.includes('for item in') || cmd.startsWith('cp ')) {
+        if (cmd.includes(' -mindepth 1 ') || cmd.startsWith('cp ')) {
           cpCommands.push(cmd);
           return Promise.resolve({ stdout: '', stderr: '' });
         }
@@ -652,7 +652,7 @@ describe('worktreeFileSyncService', () => {
             ? Promise.reject(new Error('not a file'))
             : Promise.resolve({ stdout: '', stderr: '' });
         }
-        if (cmd.includes('for item in') || cmd.startsWith('cp ')) {
+        if (cmd.includes(' -mindepth 1 ') || cmd.startsWith('cp ')) {
           cpCommands.push(cmd);
           return Promise.resolve({ stdout: '', stderr: '' });
         }
@@ -702,7 +702,7 @@ describe('worktreeFileSyncService', () => {
             ? Promise.reject(new Error('not a file'))
             : Promise.resolve({ stdout: '', stderr: '' });
         }
-        if (cmd.includes('for item in') || cmd.startsWith('cp ')) {
+        if (cmd.includes(' -mindepth 1 ') || cmd.startsWith('cp ')) {
           cpCommands.push(cmd);
           return Promise.resolve({ stdout: '', stderr: '' });
         }
@@ -984,7 +984,7 @@ describe('worktreeFileSyncService', () => {
         if (cmd.includes('--reflink=auto') && fixture.cpAcceptsReflink === false) throw new Error("cp: unrecognized option '--reflink=auto'");
         return ok;
       }
-      if (cmd.startsWith('cp ') || cmd.startsWith('copy ') || cmd.startsWith('robocopy ') || cmd.includes('for item in')) {
+      if (cmd.startsWith('cp ') || cmd.startsWith('copy ') || cmd.startsWith('robocopy ') || cmd.includes(' -mindepth 1 ')) {
         copyCommands.push(cmd);
         if (fixture.failCopies) throw new Error('copy failed');
       }
@@ -1058,7 +1058,16 @@ describe('worktreeFileSyncService', () => {
 
       expect(run.result.installCommand).toBe('pnpm install');
       expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.result.installProgramNotRun).toBe('pnpm');
       expect(run.copied).toEqual(['.env', 'node_modules']);
+    });
+
+    it('reports no package manager as not run when pnpm answers or is not the installer', async () => {
+      const pnpm = await syncProject(environment, { files: ['pnpm-lock.yaml'], dirs: ['node_modules'] });
+      const npm = await syncProject(environment, { files: ['package-lock.json'], dirs: ['node_modules'], pnpmRuns: false });
+
+      expect(pnpm.result.installProgramNotRun).toBeNull();
+      expect(npm.result.installProgramNotRun).toBeNull();
     });
 
     it('skips the node_modules of workspace packages under a pnpm root', async () => {
@@ -1185,7 +1194,7 @@ describe('worktreeFileSyncService', () => {
 
       expect(run.copyCommands).toHaveLength(3);
       expect(run.copyCommands[0]).toBe('cp "/home/user/repo/.env" "/home/user/worktree/.env"');
-      expect(run.copyCommands[1]).toContain('  cp -rp --reflink=auto "$item" \'/home/user/worktree/.claude\'/');
+      expect(run.copyCommands[1]).toContain("-exec cp -rp --reflink=auto {} '/home/user/worktree/.claude'/ ");
       expect(run.copyCommands[2]).toBe('cp -rp --reflink=auto "/home/user/repo/node_modules" "/home/user/worktree/node_modules"');
       expect(run.commands.filter((cmd) => cmd.includes('mktemp'))).toHaveLength(1);
       expect(run.commands).toContain('rm -rf "/tmp/tmp.cpCheck"');
@@ -1202,11 +1211,24 @@ describe('worktreeFileSyncService', () => {
       ]);
     });
 
-    it.each<ProjectEnvironment>(['linux', 'wsl'])('keeps cp -rp on %s when cp rejects the flag', async (environment) => {
+    it.each<[string, ProjectFixture]>([
+      ['an npm project', npmProject],
+      ['a pnpm project', { files: ['pnpm-lock.yaml', '.env'], dirs: ['node_modules', '.claude', 'packages/app/node_modules'], importers: ['packages/app'] }],
+    ])('sends WSL no command the first shell would rewrite, for %s', async (_name, fixture) => {
+      // WSL's default shell reads the whole command inside double quotes before bash does:
+      // it expands $name, $(...) and backticks to nothing, so a script that uses them copies nothing.
+      const run = await syncProject('wsl', fixture, entries);
+
+      expect(run.commands.filter(isMatchCommand)).not.toHaveLength(0);
+      expect(run.copyCommands.some((cmd) => cmd.includes(' -mindepth 1 '))).toBe(true);
+      expect(run.commands.filter((cmd) => /[$`]/.test(cmd))).toEqual([]);
+    });
+
+    it.each<ProjectEnvironment>(['linux', 'wsl'])('keeps cp -rp on %s when cp rejects the flag',async (environment) => {
       const run = await syncProject(environment, { ...npmProject, cpAcceptsReflink: false }, entries);
 
       expect(run.copyCommands).toHaveLength(3);
-      expect(run.copyCommands[1]).toContain('  cp -rp "$item" \'/home/user/worktree/.claude\'/');
+      expect(run.copyCommands[1]).toContain("-exec cp -rp {} '/home/user/worktree/.claude'/ ");
       expect(run.copyCommands[2]).toBe('cp -rp "/home/user/repo/node_modules" "/home/user/worktree/node_modules"');
       expect(run.commands).toContain('rm -rf "/tmp/tmp.cpCheck"');
     });
@@ -1221,7 +1243,7 @@ describe('worktreeFileSyncService', () => {
     it('leaves the macOS copy as it was and never tests cp', async () => {
       const run = await syncProject('macos', npmProject, entries);
 
-      expect(run.copyCommands[1]).toContain('  cp -c -R "$item" \'/Users/user/worktree/.claude\'/');
+      expect(run.copyCommands[1]).toContain("-exec cp -c -R {} '/Users/user/worktree/.claude'/ ");
       expect(run.copyCommands[2]).toBe('cp -c -R "/Users/user/repo/node_modules" "/Users/user/worktree/node_modules"');
       expect(run.commands.some((cmd) => cmd.includes('mktemp') || cmd.includes('reflink'))).toBe(false);
     });

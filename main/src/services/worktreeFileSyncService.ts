@@ -17,6 +17,8 @@ export interface WorktreeFileSyncResult {
   failures: WorktreeFileSyncFailure[];
   /** A node_modules folder in the main checkout was left out because the install links it from the store. */
   nodeModulesCopySkipped: boolean;
+  /** The package manager that would have linked node_modules but could not be run, so the folder was copied. */
+  installProgramNotRun: string | null;
 }
 
 // Recursive node_modules copies on large repos can take far longer than the
@@ -51,6 +53,7 @@ interface SyncRun {
   environment: ProjectEnvironment;
   installCommand: string | null;
   nodeModulesCopySkipped: boolean;
+  installProgramNotRun: string | null;
   installLinksNodeModules?: Promise<boolean>;
   workspaceFolders?: Promise<ReadonlySet<string>>;
   cpClones?: Promise<boolean>;
@@ -395,6 +398,7 @@ async function installLinksNodeModules(run: SyncRun): Promise<boolean> {
     await run.commandRunner.execAsync(`${program} --version`, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
     return true;
   } catch {
+    run.installProgramNotRun = program;
     return false;
   }
 }
@@ -537,13 +541,9 @@ async function findRecursiveMatchesUnix(
   patterns: string[],
   commandRunner: CommandRunner,
 ): Promise<string[]> {
-  const script = [
-    'repo=$1',
-    'find "$repo" -maxdepth 5 \\( -path "$repo/.git" -o \\( -type d -name worktrees ! -path "$repo" \\) \\) -prune -o -print | while IFS= read -r abs; do',
-    '  printf "%s\\n" "$abs"',
-    'done',
-  ].join('\n');
-  const cmd = `sh -c ${escapeForBash(script)} sh ${escapeForBash(repoPath)}`;
+  // No shell variables: see the note on copyRootDirectoryExcludingGeneratedChildren.
+  const repo = escapeForBash(repoPath);
+  const cmd = `find ${repo} -maxdepth 5 \\( -path ${escapeForBash(`${repoPath}/.git`)} -o \\( -type d -name worktrees ! -path ${repo} \\) \\) -prune -o -print`;
   const { stdout } = await commandRunner.execAsync(cmd, repoPath);
   return stdout
     .trim()
@@ -616,6 +616,14 @@ function failureReason(err: Error): string {
   return stderr || err.message;
 }
 
+/**
+ * Copies a root folder's children, leaving out generated ones (nested worktrees).
+ *
+ * This command and the one in findRecursiveMatchesUnix use no shell variables, command
+ * substitutions or backticks. For a WSL project the command reaches `bash -c` through the
+ * distribution's default shell, inside double quotes, and that first shell expands them to
+ * nothing: a `for item in ...; cp "$item"` loop copies nothing there, without an error.
+ */
 async function copyRootDirectoryExcludingGeneratedChildren(
   srcPath: string,
   destPath: string,
@@ -637,18 +645,9 @@ async function copyRootDirectoryExcludingGeneratedChildren(
   }
 
   const copyCommand = await posixDirectoryCopy(run);
-  const excludedCasePatterns = Array.from(GENERATED_WORKSPACE_DIR_NAMES).join('|');
-  const escapedSrc = escapeForBash(srcPath);
+  const excluded = Array.from(GENERATED_WORKSPACE_DIR_NAMES).map((name) => `! -name ${escapeForBash(name)}`).join(' ');
   const escapedDest = escapeForBash(destPath);
-  const command = [
-    `mkdir -p ${escapedDest}`,
-    `for item in ${escapedSrc}/* ${escapedSrc}/.[!.]* ${escapedSrc}/..?*; do`,
-    '  [ -e "$item" ] || continue',
-    '  base="$(basename "$item")"',
-    `  case "$base" in ${excludedCasePatterns}) continue ;; esac`,
-    `  ${copyCommand} "$item" ${escapedDest}/`,
-    'done',
-  ].join('\n');
+  const command = `mkdir -p ${escapedDest} && find ${escapeForBash(srcPath)} -mindepth 1 -maxdepth 1 ${excluded} -exec ${copyCommand} {} ${escapedDest}/ \\;`;
 
   await commandRunner.execAsync(command, srcPath, { timeout: COPY_TIMEOUT_MS });
 }
@@ -791,7 +790,7 @@ export const worktreeFileSyncService = {
     entries: WorktreeFileSyncEntry[],
   ): Promise<WorktreeFileSyncResult> {
     const failures: WorktreeFileSyncFailure[] = [];
-    const run: SyncRun = { mainRepoPath, commandRunner, environment, installCommand: null, nodeModulesCopySkipped: false };
+    const run: SyncRun = { mainRepoPath, commandRunner, environment, installCommand: null, nodeModulesCopySkipped: false, installProgramNotRun: null };
     try {
       // The install is picked first because it decides whether node_modules is copied.
       run.installCommand = await detectInstallCommand(mainRepoPath, commandRunner, environment);
@@ -819,11 +818,11 @@ export const worktreeFileSyncService = {
         }
       }
 
-      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped };
+      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
     } catch (err) {
       console.error('[WorktreeFileSync] syncWorktree failed:', err);
       failures.push({ path: 'worktree files', reason: err instanceof Error ? failureReason(err) : String(err) });
-      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped };
+      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
     }
   },
 };
