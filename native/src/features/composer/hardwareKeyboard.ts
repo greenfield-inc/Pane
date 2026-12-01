@@ -9,7 +9,7 @@ const ON_SCREEN_MIN_HEIGHT = 120;
 
 /**
  * Whether Return sends a chat message instead of adding a line. Only when the person turned on
- * Settings > General > "Return sends on a hardware keyboard" (off until they do), the box has
+ * Settings > General > "Return sends" (off until they do), the box has
  * focus, and no on-screen keyboard came up for it.
  *
  * React Native reports neither the keyboard's kind nor a key's modifiers to JavaScript, so a

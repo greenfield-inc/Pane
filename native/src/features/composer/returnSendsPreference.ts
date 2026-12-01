@@ -10,7 +10,7 @@ interface ReturnSendsState {
 }
 
 /**
- * Settings > General > "Return sends on a hardware keyboard", remembered on this device
+ * Settings > General > "Return sends", remembered on this device
  * (expo-secure-store, read synchronously so the first frame already has it). Off by default:
  * the app can't tell a hardware keyboard from a floating on-screen one (`hardwareKeyboard.ts`).
  */

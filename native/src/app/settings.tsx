@@ -211,13 +211,13 @@ function ReturnSendsRow() {
   const setEnabled = useReturnSends(state => state.setEnabled);
   return (
     <ListRow
-      title="Return sends on a hardware keyboard"
-      subtitle="In a chat, when no on-screen keyboard is showing. Leave it off with a floating or split keyboard."
+      title="Return sends"
+      subtitle="In a chat, on a hardware keyboard"
       leading={<RowIcon ios="keyboard" android="keyboard" />}
       trailing={(
         <Switch
           testID="settings-return-sends"
-          accessibilityLabel="Return sends on a hardware keyboard"
+          accessibilityLabel="Return sends, in a chat on a hardware keyboard"
           trackColor={{ true: theme.colors.accent, false: undefined }}
           value={enabled}
           onValueChange={setEnabled}
