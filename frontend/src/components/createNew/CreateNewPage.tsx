@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronLeft, Cpu, FileImage, Folder, Monitor, Paperclip, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Cpu, FileImage, Folder, Monitor, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { CONFIGURED_AGENT_IDS, agentConfig, agentLabel, isConfiguredAgent } from '../../../../shared/agents';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
@@ -159,6 +159,15 @@ function initialSettings(config: AppConfig | null): SessionSettings {
 
 const SCREEN_TITLES = { session: { main: 'New Session', options: 'Session options' }, pane: { main: 'New Pane', options: 'Pane options' } } as const;
 const CREATE_LABELS = { session: 'Create session', pane: 'Create pane' } satisfies Record<CreateNewMode, string>;
+/** The main screen's heading: a greeting rather than a form title (round 6 polish). */
+const MAIN_GREETINGS = { session: 'What should we work on?', pane: 'Start a new Pane' } satisfies Record<CreateNewMode, string>;
+
+/** Create: a neutral pill in the text colour, softer than the blue primary button. */
+const CREATE_PILL = 'h-9 bg-text-primary text-[13.5px] text-bg-primary shadow-none enabled:hover:bg-text-secondary enabled:hover:shadow-none focus-visible:ring-text-primary';
+/** A quiet text chip: no outline, a soft fill on hover and focus. */
+const QUIET_CHIP = 'relative inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-within:bg-surface-hover focus-within:ring-1 focus-within:ring-border-hover';
+/** The soft surface the composer and its cards sit on: a large radius and a shadow instead of a border. */
+const SOFT_SURFACE = 'rounded-[20px] bg-surface-primary shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.07)] ring-1 ring-border-secondary';
 
 /** How many recent Sessions the page shows under the composer. */
 const RECENT_SESSIONS = 3;
@@ -482,26 +491,28 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   };
 
   const title = SCREEN_TITLES[mode][screen];
-  // Back on the options screen; no Session/Pane toggle up here. Esc or the sidebar leaves the page.
-  const header = (
+  // The main screen greets; the options screen has Back and its title. Esc, Close or the sidebar leaves the page.
+  const header = screen === 'main' ? (
+    <h1 className="mb-8 truncate text-center text-[30px] font-medium leading-tight tracking-[-0.015em] text-text-primary">{MAIN_GREETINGS[mode]}</h1>
+  ) : (
     <div className="mb-6 flex items-center gap-2">
-      {screen === 'options' && (
-        <button type="button" onClick={() => setScreen('main')} aria-label="Back" disabled={busy}
-          className="-ml-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-      )}
-      <h1 className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-tight tracking-[-0.01em] text-text-primary">{title}</h1>
-      <button type="button" aria-label="Close" title="Close (Esc)" onClick={onClose} disabled={busy}
-        className="rounded p-1 text-text-tertiary transition-colors hover:text-text-secondary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-        <X className="h-5 w-5" aria-hidden="true" />
+      <button type="button" onClick={() => setScreen('main')} aria-label="Back" disabled={busy}
+        className="-ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
+        <ChevronLeft className="h-5 w-5" />
       </button>
+      <h1 className="min-w-0 flex-1 truncate text-[24px] font-medium leading-tight tracking-[-0.01em] text-text-primary">{title}</h1>
     </div>
+  );
+  const closeButton = (
+    <button type="button" aria-label="Close" title="Close (Esc)" onClick={onClose} disabled={busy}
+      className="absolute right-4 top-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-secondary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
+      <X className="h-[18px] w-[18px]" aria-hidden="true" />
+    </button>
   );
 
   // Run on, as a compact chip; Enter on it creates the Session.
   const runOn = (
-    <label className="relative inline-flex h-9 min-w-0 items-center gap-1.5 rounded-md pl-2 text-sm text-text-secondary hover:bg-surface-hover focus-within:ring-2 focus-within:ring-interactive">
+    <label className={cn(QUIET_CHIP, 'pr-0')}>
       <Monitor className="h-4 w-4 flex-none" aria-hidden="true" />
       <span className="flex-none whitespace-nowrap">Run on</span>
       <select
@@ -510,25 +521,25 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         disabled={busy}
         onChange={event => { setPickedId(event.target.value); setError(null); }}
         onKeyDown={event => { if (event.key === 'Enter' && mode === 'session' && screen === 'main') { event.preventDefault(); void createSession(); } }}
-        className="h-full min-w-0 max-w-[16rem] cursor-pointer appearance-none truncate bg-transparent pr-7 text-sm font-medium text-text-primary focus:outline-none"
+        className="h-full min-w-0 max-w-[16rem] cursor-pointer appearance-none truncate bg-transparent pr-7 text-[13px] font-medium text-text-primary focus:outline-none"
       >
         {orderedMachines.map(candidate => {
           const note = candidate.current ? ' (this computer)' : candidate.status === 'offline' ? ' (offline)' : candidate.status === 'connecting' ? ' (connecting)' : '';
           return <option key={candidate.id} value={candidate.id} disabled={!candidate.current && candidate.status !== 'online'}>{candidate.name}{note}</option>;
         })}
       </select>
-      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
+      <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
     </label>
   );
 
   // Create, and its menu that switches between a Session and a Pane.
   const createButton = (submit: { type: 'button'; onClick: () => void } | { type: 'submit'; form: string }, disabled: boolean, loading: boolean, blocked?: string) => (
     <div className="inline-flex">
-      <Button {...submit} disabled={disabled} loading={loading} loadingText="Creating…" title={blocked} data-testid="create-new-submit" className="h-9 flex-none whitespace-nowrap rounded-r-none">
+      <Button {...submit} disabled={disabled} loading={loading} loadingText="Creating…" title={blocked} data-testid="create-new-submit" className={cn(CREATE_PILL, 'flex-none whitespace-nowrap rounded-l-full rounded-r-none pl-4 pr-3')}>
         {CREATE_LABELS[mode]}
       </Button>
       <Dropdown
-        trigger={<Button type="button" disabled={busy} aria-label="Create a Session or a Pane" className="h-9 rounded-l-none border-l border-l-[color-mix(in_srgb,currentColor_25%,transparent)] px-2">
+        trigger={<Button type="button" disabled={busy} aria-label="Create a Session or a Pane" className={cn(CREATE_PILL, 'rounded-l-none rounded-r-full border-l border-l-[color-mix(in_srgb,currentColor_22%,transparent)] pl-2 pr-2.5')}>
           <ChevronDown className="h-4 w-4" aria-hidden="true" />
         </Button>}
         items={(['session', 'pane'] as const).map(id => ({ id, label: CREATE_LABELS[id], onClick: () => switchMode(id) }))}
@@ -543,9 +554,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
 
   // More options, beside the chips under the composer (main screen only).
   const moreOptions = screen === 'main' && (
-    <Button type="button" variant="ghost" size="sm" className="gap-1.5" disabled={busy} onClick={() => { setScreen('options'); setError(null); }}>
+    <button type="button" className={cn(QUIET_CHIP, 'disabled:opacity-50')} disabled={busy} onClick={() => { setScreen('options'); setError(null); }}>
       <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />More options
-    </Button>
+    </button>
   );
 
   const handleMessageKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -577,53 +588,53 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const plainChoices = choices.filter(choice => choice.group === 'agents' && choice.key !== to?.key);
   // The model the Session runs: a profile's variants to pick from, else the model it names.
   const modelChip = to && (variants.length > 1 && to.profileRef ? (
-    <label className="relative inline-flex h-8 items-center gap-1.5 rounded-md pl-2 text-sm text-text-secondary hover:bg-surface-hover focus-within:ring-2 focus-within:ring-interactive">
+    <label className={cn(QUIET_CHIP, 'pr-0')}>
       <Cpu className="h-4 w-4 flex-none" aria-hidden="true" />
       <select aria-label="Model" value={variant} disabled={busy}
         onChange={event => { if (to.profileRef) setVariantPick({ ref: to.profileRef, name: event.target.value }); }}
-        className="h-full cursor-pointer appearance-none bg-transparent pr-7 text-sm text-text-secondary focus:outline-none">
+        className="h-full cursor-pointer appearance-none bg-transparent pr-7 text-[13px] text-text-secondary focus:outline-none">
         {variants.map(candidate => <option key={candidate.name} value={candidate.name}>{candidate.name} · {modelDisplayName(candidate.model)}</option>)}
       </select>
-      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
+      <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
     </label>
   ) : shownModel && (
-    <span data-testid="create-new-model" className="inline-flex h-8 items-center gap-1.5 px-2 text-sm text-text-secondary">
+    <span data-testid="create-new-model" className="inline-flex h-8 items-center gap-1.5 px-2.5 text-[13px] text-text-secondary">
       <Cpu className="h-4 w-4 flex-none" aria-hidden="true" />{agentLabel(to.agent)} · {modelDisplayName(shownModel)}
     </span>
   ));
 
   const sessionMain = (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2" data-testid="create-new-picker-row">
+      <div className="flex flex-wrap items-center gap-1.5 px-1" data-testid="create-new-picker-row">
         <ToField ref={toRef} variant="chip" minListWidth={640} choices={choices} value={to} disabled={busy} profilesStatus={profilesStatus}
           onPick={pickTo} onPicked={() => nameRef.current?.focus()} />
-        {plainChoices.length > 0 && <span className="px-1 text-sm text-text-tertiary">or</span>}
+        {plainChoices.length > 0 && <span className="text-[13px] text-text-tertiary">or</span>}
         {plainChoices.map(choice => (
           // Off the Tab order: by keyboard, Claude and Codex are the first rows of To's list.
           <button key={choice.key} type="button" tabIndex={-1} disabled={busy} data-testid={`create-new-plain-${choice.agent}`}
             onClick={() => { pickTo(choice); nameRef.current?.focus(); }}
-            className="inline-flex h-9 items-center gap-2 rounded-full border border-border-primary bg-bg-primary pl-1.5 pr-3 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50">
+            className="inline-flex h-9 items-center gap-2 rounded-full pl-1 pr-3 text-[14px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50">
             <ProfileAvatar agent={choice.agent} size={22} />{choice.label}
           </button>
         ))}
       </div>
       {/* The composer: an optional name, the message with its images, then Run on and Create. */}
-      <div className={cn('rounded-2xl border border-border-primary bg-bg-primary shadow-sm transition-colors focus-within:border-interactive focus-within:ring-2 focus-within:ring-interactive', dragging && 'border-interactive')}>
+      <div data-testid="create-new-composer" className={cn(SOFT_SURFACE, 'transition-shadow focus-within:ring-border-hover', dragging && 'ring-2 ring-interactive focus-within:ring-interactive')}>
         <label htmlFor={nameId} className="sr-only">Session name</label>
         <input id={nameId} ref={nameRef} type="text" value={name} disabled={busy} autoComplete="off"
           onChange={event => setName(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); messageRef.current?.focus(); } }}
           placeholder="Session name (optional)"
-          className="block w-full bg-transparent px-5 pb-1 pt-4 text-[15px] font-medium text-text-primary placeholder:text-text-tertiary focus:outline-none" />
+          className="block w-full bg-transparent px-5 pb-0.5 pt-4 text-[13px] font-medium text-text-primary placeholder:text-text-muted focus:outline-none" />
         <label htmlFor={messageId} className="sr-only">Message</label>
-        <textarea id={messageId} ref={messageRef} value={message} disabled={busy} rows={4}
+        <textarea id={messageId} ref={messageRef} value={message} disabled={busy} rows={3}
           onChange={event => setMessage(event.target.value)} onKeyDown={handleMessageKeyDown} onPaste={onPaste}
           placeholder="What should this Session do?"
           className="block w-full resize-none bg-transparent px-5 pt-2 text-[15px] leading-relaxed text-text-primary placeholder:text-text-muted focus:outline-none" />
         {images.length > 0 && (
           <ul aria-label="Attachments" className="flex flex-wrap gap-1.5 px-5 pt-1">
             {images.map(image => (
-              <li key={image.id} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border-primary bg-surface-secondary py-1 pl-2 pr-1 text-xs text-text-secondary">
+              <li key={image.id} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-surface-secondary py-1 pl-2 pr-1 text-xs text-text-secondary">
                 <FileImage className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
                 <span className="truncate text-text-primary">{image.name}</span>
                 <span>{formatSize(image.size)}</span>
@@ -635,20 +646,20 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
             ))}
           </ul>
         )}
-        <div className="flex items-center gap-2 px-3 pb-3 pt-2">
+        <div className="flex items-center gap-1.5 px-3 pb-3 pt-2">
           {/* After Create in the Tab order (message → Run on → Create), drawn first on the left. */}
           <span className="flex-1" />
           {runOn}
           {createButton({ type: 'button', onClick: () => void createSession() }, busy || !machine || !!createBlocked, busy, createBlocked)}
           <button type="button" onClick={() => fileRef.current?.click()} disabled={busy || !!attachBlocked} title={attachBlocked ?? 'Attach images'} aria-label="Attach"
-            className="order-first inline-flex h-8 w-8 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-            <Paperclip className="h-4 w-4" aria-hidden="true" />
+            className="order-first inline-flex h-8 w-8 items-center justify-center rounded-full text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
+            <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
           <input ref={fileRef} type="file" multiple hidden accept={ATTACHABLE_IMAGE_TYPES.join(',')}
             onChange={event => { void addImages([...(event.target.files ?? [])]); event.target.value = ''; messageRef.current?.focus(); }} />
         </div>
       </div>
-      <div className="flex items-center gap-2 px-1">
+      <div className="flex items-center gap-1 px-1">
         {modelChip}
         <span className="flex-1" />
         {moreOptions}
@@ -657,22 +668,22 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       {error ? <p role="alert" className="px-1 text-sm text-status-error">{error}</p>
         : createBlocked && <p role="status" data-testid="create-new-blocked" className="px-1 text-sm text-text-secondary">{createBlocked}</p>}
       {recentSessions.length > 0 && (
-        <section aria-labelledby={`${formId}-recent`} className="pt-8">
-          <h2 id={`${formId}-recent`} className="mb-3 px-1 text-sm font-medium text-text-secondary">Recent Sessions</h2>
-          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <section aria-labelledby={`${formId}-recent`} className="pt-10">
+          <h2 id={`${formId}-recent`} className="mb-1.5 px-3 text-[13px] font-medium text-text-tertiary">Recent Sessions</h2>
+          <ul className="space-y-0.5">
             {recentSessions.map(session => (
               <li key={session.id} className="min-w-0">
                 <button type="button" disabled={busy} data-testid={`create-new-recent-${session.id}`}
                   onClick={() => { onClose(); void openCreatedSession(session.id); }}
-                  className="flex h-full w-full min-w-0 flex-col gap-1 rounded-xl border border-border-primary bg-bg-primary p-4 text-left hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={22} />
-                    <span className="truncate text-[14px] font-semibold text-text-primary">{session.name}</span>
+                  className="flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:bg-surface-hover focus-visible:ring-1 focus-visible:ring-border-hover">
+                  <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={28} />
+                  <span className="flex min-w-0 flex-1 flex-col leading-[1.35]">
+                    <span className="truncate text-[14px] font-medium text-text-primary">{session.name}</span>
+                    {(session.report?.summary || session.goal) && <span className="truncate text-[12.5px] text-text-secondary">{session.report?.summary || session.goal}</span>}
                   </span>
-                  <span className="truncate text-xs text-text-tertiary">
+                  <span className="flex-none whitespace-nowrap text-[12px] text-text-tertiary">
                     {session.agentProfile?.ref && !plainProfileAgent(session.agentProfile.ref) ? profileDisplayName(session.agentProfile.ref) : agentLabel(session.agent)} · {formatTimeAgo(session.updatedAt)}
                   </span>
-                  {(session.report?.summary || session.goal) && <span className="line-clamp-2 text-xs text-text-secondary">{session.report?.summary || session.goal}</span>}
                 </button>
               </li>
             ))}
@@ -690,7 +701,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   };
 
   const sessionOptions = (
-    <div className="space-y-5 rounded-2xl border border-border-primary bg-bg-primary p-6">
+    <div className={cn(SOFT_SURFACE, 'space-y-5 p-6')}>
       <Textarea label="What is this Session for?" value={settings.goal} rows={2} fullWidth
         onChange={event => setSettings(current => ({ ...current, goal: event.target.value }))} />
       <div className="flex items-center gap-3">
@@ -732,22 +743,22 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // A Pane's project, as a chip above its fields.
   const projectPicker = repositories && repository && (
     <div className="flex items-center gap-2 px-6 pt-5">
-      <label className="relative inline-flex h-8 items-center gap-1.5 rounded-md border border-border-primary pl-2 text-sm text-text-secondary hover:bg-surface-hover focus-within:ring-2 focus-within:ring-interactive">
+      <label className={cn(QUIET_CHIP, '-ml-2.5 pr-0')}>
         <Folder className="h-4 w-4 flex-none" aria-hidden="true" />
         <select aria-label="Project" value={repository.id} disabled={busy} onChange={event => {
           const next = repositories.find(item => item.id === Number(event.target.value));
           setBranchDropdownOpen(false);
           if (next && machineId) setChosenRepository({ machineId, id: next.id, name: next.name });
-        }} className="h-full cursor-pointer appearance-none bg-transparent pr-7 text-sm font-medium text-text-primary focus:outline-none">
+        }} className="h-full cursor-pointer appearance-none bg-transparent pr-7 text-[13px] font-medium text-text-primary focus:outline-none">
           {repositories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
-        <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
+        <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
       </label>
     </div>
   );
   // A Pane's footer: Run on, then Create; More options sits beside them on the main screen.
   const paneFooter = (create: React.ReactNode) => (
-    <div className="flex items-center gap-2 border-t border-border-primary px-4 py-3">
+    <div className="flex items-center gap-1.5 px-3 pb-3 pt-2">
       {moreOptions}
       <span className="flex-1" />
       {runOn}
@@ -755,7 +766,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     </div>
   );
   const paneCard = (children: React.ReactNode) => (
-    <div className="overflow-hidden rounded-2xl border border-border-primary bg-bg-primary shadow-sm">{children}</div>
+    <div className={cn(SOFT_SURFACE, 'overflow-hidden')}>{children}</div>
   );
   const paneNotice = (notice: string) => paneCard(<>
     <p className="px-6 py-5 text-sm text-text-secondary">{notice}</p>
@@ -775,8 +786,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Esc anywhere on the page leaves it; the fields own every other key.
     <div className="absolute inset-0 z-20 flex bg-bg-primary" data-testid="create-new-page" data-mode={mode} role="region" aria-label={title} onKeyDown={onPageKeyDown} {...dropProps}>
       <PortalContainerProvider value={layer}>
+        {closeButton}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[760px] px-8 pb-16 pt-[min(14vh,8rem)]">
+          <div className="mx-auto w-full max-w-[720px] px-8 pb-16 pt-[min(16vh,9rem)]">
             {header}
             {mode === 'session' ? (screen === 'main' ? sessionMain : sessionOptions)
               : !machine ? null

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, layoutBox, paneFixture, sessionFixture, type SessionFixtureOptions, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
@@ -66,7 +66,7 @@ test('Create New by keyboard: To filters profiles by title or ref, Return picks 
   await openApp(page);
   await page.getByTestId('new-orchestration-session').click();
   await expect(dialog(page)).toHaveAttribute('data-mode', 'session');
-  await expect(dialog(page).getByRole('heading', { name: 'New Session', exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole('heading', { name: 'What should we work on?', exact: true })).toBeVisible();
   await expect(to(page)).toBeFocused();
   // To starts on the default agent; there is no Session/Pane toggle and no hotkey hint.
   await expect(to(page)).toHaveValue('Claude');
@@ -208,7 +208,7 @@ test('More options holds the old Create Session settings, Back returns, and they
   await expect(dialog(page).getByRole('button', { name: 'Edit behavior…', exact: true })).toBeVisible();
   await dialog(page).getByLabel('Run agent in').selectOption('Ubuntu-24.04');
   await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(dialog(page).getByRole('heading', { name: 'New Session', exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole('heading', { name: 'What should we work on?', exact: true })).toBeVisible();
   // Start pinned applies to this Session only, and the main screen says so (QA).
   await expect(dialog(page)).toContainText('Starts pinned. Change it in More options.');
   // In WSL, profiles can't start and images can't be attached.
@@ -242,14 +242,14 @@ test('Create\'s menu switches to a Pane and is remembered; a Pane\'s More option
   await expect(dialog(page)).toHaveAttribute('data-mode', 'session');
   await dialog(page).getByRole('button', { name: 'Create a Session or a Pane', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Create pane' }).click();
-  await expect(dialog(page).getByRole('heading', { name: 'New Pane', exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole('heading', { name: 'Start a new Pane', exact: true })).toBeVisible();
   await expect(dialog(page).getByTestId('create-new-submit')).toHaveText('Create pane');
   await expect(dialog(page).getByLabel('Project', { exact: true })).toHaveValue('1');
   await expect(dialog(page).getByRole('combobox', { name: 'To', exact: true })).toHaveCount(0);
   await dialog(page).getByRole('button', { name: 'Close', exact: true }).click();
   // Remembered: New opens as a Pane next time.
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
-  await expect(dialog(page).getByRole('heading', { name: 'New Pane', exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole('heading', { name: 'Start a new Pane', exact: true })).toBeVisible();
   await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
   await expect(dialog(page).getByRole('heading', { name: 'Pane options', exact: true })).toBeVisible();
   await dialog(page).getByRole('switch', { name: 'Use worktree', exact: true }).click();
@@ -261,7 +261,7 @@ test('Create\'s menu switches to a Pane and is remembered; a Pane\'s More option
   expect(request).toMatchObject({ projectId: 1, worktreeTemplate: 'refund-fixes', isMainRepo: true, baseBranch: 'origin/main' });
   // The + beside Sessions still opens a Session.
   await page.getByTestId('new-orchestration-session').click();
-  await expect(dialog(page).getByRole('heading', { name: 'New Session', exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole('heading', { name: 'What should we work on?', exact: true })).toBeVisible();
 });
 
 test('an image attached to the first message is sent through the new Session\'s chat; other files are refused', async ({ page }) => {
@@ -543,7 +543,7 @@ test('a project\'s + opens Create New as a Pane in that project, on this compute
   ] });
   await page.getByRole('button', { name: 'New pane in Refunds', exact: true }).click();
   await expect(dialog(page)).toHaveAttribute('data-mode', 'pane');
-  await expect(dialog(page).getByRole('heading', { name: 'New Pane', exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole('heading', { name: 'Start a new Pane', exact: true })).toBeVisible();
   await expect(dialog(page).getByLabel('Project', { exact: true })).toHaveValue('2');
   await expect(page.getByRole('dialog', { name: 'Create Pane' })).toHaveCount(0);
 });
@@ -640,7 +640,7 @@ test('New opens the New Session page in the main area: the sidebar stays, no dia
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
   await expect(dialog(page)).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(dialog(page).getByRole('heading', { name: 'New Session', exact: true, level: 1 })).toBeVisible();
+  await expect(dialog(page).getByRole('heading', { name: 'What should we work on?', exact: true, level: 1 })).toBeVisible();
   // It lies in the main area, beside the sidebar, which stays usable.
   const main = await layoutBox(page.locator('[data-pane-part="main"]'));
   const shown = await layoutBox(dialog(page));
@@ -653,6 +653,38 @@ test('New opens the New Session page in the main area: the sidebar stays, no dia
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true })).not.toHaveAttribute('aria-current', 'page');
+});
+
+// Round 6 polish ("I don't like the boxy design"): soft surfaces and quiet chips, no outlines.
+test('the New Session page is soft: the composer, chips, Create and recent Sessions carry no outline', async ({ page }) => {
+  await openApp(page, { sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });
+  await page.getByTestId('new-orchestration-session').click();
+  const borderless = async (locator: Locator) => {
+    await expect(locator).toBeVisible();
+    expect(await locator.evaluate(node => getComputedStyle(node).borderTopWidth)).toBe('0px');
+  };
+  const composer = dialog(page).getByTestId('create-new-composer');
+  await borderless(composer);
+  expect(Number.parseFloat(await composer.evaluate(node => getComputedStyle(node).borderTopLeftRadius))).toBeGreaterThanOrEqual(16);
+  expect(await composer.evaluate(node => getComputedStyle(node).boxShadow)).toMatch(/rgba?\(/);
+  // The name lives inside the composer.
+  expect(await composer.getByRole('textbox', { name: 'Session name' }).count()).toBe(1);
+  await borderless(dialog(page).getByTestId('to-chip'));
+  await borderless(dialog(page).getByTestId('create-new-plain-codex'));
+  await borderless(dialog(page).getByRole('button', { name: 'More options', exact: true }));
+  await borderless(dialog(page).getByTestId('create-new-recent-s1'));
+  // Create is a pill, not the blue primary button.
+  const create = dialog(page).getByTestId('create-new-submit');
+  const [createBg, blue] = await create.evaluate(node => [getComputedStyle(node).backgroundColor, getComputedStyle(document.documentElement).getPropertyValue('--color-interactive-primary')]);
+  expect(createBg).not.toBe(blue.trim());
+  expect(Number.parseFloat(await create.evaluate(node => getComputedStyle(node).borderTopLeftRadius))).toBeGreaterThanOrEqual(16);
+  // To's list floats as a rounded panel with a soft shadow and roomy rows.
+  await to(page).press('ArrowDown');
+  await expect(toList(page)).toBeVisible();
+  await borderless(toList(page));
+  expect(Number.parseFloat(await toList(page).evaluate(node => getComputedStyle(node).borderTopLeftRadius))).toBeGreaterThanOrEqual(16);
+  const row = await layoutBox(toList(page).getByRole('option').first());
+  expect(row.height).toBeGreaterThanOrEqual(48);
 });
 
 test('a quick second Esc after closing the To list leaves the page (QA #1809, finding 2)', async ({ page }) => {
