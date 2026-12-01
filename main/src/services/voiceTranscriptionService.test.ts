@@ -161,6 +161,31 @@ describe('VoiceTranscriptionService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('says the key may not create tokens, and both ways out, when Deepgram forbids the grant', async () => {
+    // What Deepgram answers a key below the Member role, word for word.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"err_code":"FORBIDDEN","err_msg":"Insufficient permissions."}', { status: 403 })));
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({ deepgramApiKey: 'deepgram-test-key' }),
+      isVerbose: () => false,
+    }));
+
+    await expect(service.getDeepgramStreamingToken()).rejects.toMatchObject({
+      code: 'ERR_VOICE_TOKEN_FORBIDDEN',
+      message: 'Deepgram would not start live dictation with the key saved on this computer (HTTP 403: Insufficient permissions.). It needs a key with the Member role or higher. Nothing was recorded.',
+      next: 'Save such a key in Settings › Integrations, or switch dictation to Recorded.',
+    });
+  });
+
+  it('quotes Deepgram\'s own words for any other refusal, not its raw JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"err_code":"INVALID_AUTH","err_msg":"Invalid credentials."}', { status: 401 })));
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({ deepgramApiKey: 'deepgram-test-key' }),
+      isVerbose: () => false,
+    }));
+
+    await expect(service.getDeepgramStreamingToken()).rejects.toThrow('Deepgram token grant failed: Invalid credentials.');
+  });
+
   it('requires a Deepgram API key before granting streaming tokens', async () => {
     const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
       getConfig: () => ({}),

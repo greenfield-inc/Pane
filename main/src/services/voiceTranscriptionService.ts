@@ -10,6 +10,7 @@ import type {
   VoiceStreamingFinalizeRequest,
 } from '../../../shared/types/voiceTranscription';
 import { voiceKeyProblem, type VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
+import { PaneError } from '../../../shared/paneError';
 import {
   boundary,
   decodeBoundary,
@@ -234,6 +235,15 @@ export class VoiceTranscriptionService {
         Authorization: `Token ${deepgramApiKey}`,
       },
     });
+    // The key is real but may not create tokens: Deepgram allows that from the Member role up.
+    if (response.status === 403) {
+      const reason = providerRefusal(await response.text());
+      throw new PaneError(
+        'ERR_VOICE_TOKEN_FORBIDDEN',
+        `Deepgram would not start live dictation with the key saved on this computer (HTTP 403${reason ? `: ${reason}` : ''}). It needs a key with the Member role or higher. Nothing was recorded.`,
+        'Save such a key in Settings › Integrations, or switch dictation to Recorded.',
+      );
+    }
     const payload = await readProviderJson(response, 'Deepgram token grant failed', deepgramGrantResponseSchema);
     const expiresIn = payload.expires_in !== undefined && Number.isFinite(payload.expires_in)
       ? payload.expires_in
@@ -586,6 +596,15 @@ function normalizeDeepgramMetadata(metadata: VoiceStreamingFinalizeRequest['meta
   };
 }
 
+/** A provider's own reason from a refusal's body, or null when the body gives none. */
+function providerRefusal(body: string): string | null {
+  try {
+    return extractProviderMessage(decodeBoundary(JSON.parse(body), boundary.json));
+  } catch {
+    return null;
+  }
+}
+
 async function readProviderJson<Value>(
   response: Response,
   fallbackMessage: string,
@@ -629,6 +648,8 @@ function extractProviderMessage(payload: JsonValue): string | null {
     record.message,
     record.error,
     record.detail,
+    // Deepgram's field.
+    record.err_msg,
   ];
 
   for (const candidate of candidates) {
