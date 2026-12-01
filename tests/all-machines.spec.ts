@@ -188,11 +188,93 @@ test('All machines shows each machine\'s own Session activity, and an offline ma
   await expect(icon('Backup rotation')).toHaveAttribute('data-state', 'working');
   await expect(icon('Spring sale launch')).toHaveAttribute('data-state', 'idle');
   await page.screenshot({ path: testInfo.outputPath('j13-all-machines-working.png') });
-  // build-box goes offline: past the grace its marks dim and its Session reads idle.
+  // build-box goes offline: past the grace its marks pulse and its Session reads idle.
   const offline = machines.map(machine => machine.id === 'build' ? { ...machine, status: 'offline' as const, offlineSince: new Date(Date.now() - 60_000).toISOString() } : machine);
   await (await mock(page)).evaluate((api, list) => api.emitMachineEvent({ type: 'machines', machines: list }), offline);
   await expect(icon('Backup rotation')).toHaveAttribute('data-state', 'idle');
+  await expect(sessionRows(page).filter({ hasText: 'Backup rotation' }).getByTestId('machine-mark')).toHaveAttribute('data-presence', 'pulsing');
   await page.screenshot({ path: testInfo.outputPath('j13-all-machines-offline.png') });
+});
+
+for (const scheme of ['light', 'dark'] as const) test(`a machine offline briefly keeps its rows, one offline for 15 minutes folds its Sessions into one line, and they return in place when it answers (${scheme})`, async ({ page }, testInfo) => {
+  // Every machine answers at first. build-box has three Sessions; a permission request waits on a Pane of one of them.
+  const fleet = machines.map(machine => (machine.id === 'travel' ? { ...machine, status: 'online' as const, offlineSince: null } : machine));
+  await openAllMachines(page, scheme, { extra: { machineConnections: { machines: fleet, reads: {
+    ...reads,
+    build: {
+      ...lists(
+        [project(1, 'acme-web', [pane('a1', 'load-test-checkout', 1, '2026-10-30T08:30:00Z')]), project(2, 'infra', [pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z'), pane('b3', 'rotate-keys', 2, '2026-10-30T08:35:00Z')])],
+        [session('s1', 'Backup rotation', ['b2']), session('s2', 'Key rotation', ['b3']), session('s3', 'Nightly builds', [])],
+      ),
+      'permission:getPending': { success: true, data: [{ id: 'r1', sessionId: 'b3', toolName: 'Bash', input: { command: 'vault rotate' }, timestamp: 1 }] },
+    },
+  } } } });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`offline-${name}-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
+  const names = () => sessionRows(page).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')));
+  const everySession = ['Session Spring sale launch on studio-mac', 'Session Backup rotation on build-box', 'Session Key rotation on build-box', 'Session Nightly builds on build-box'];
+  await expect.poll(names).toEqual(everySession);
+  const buildOffline = async (minutes: number) => {
+    // The last heartbeat came `minutes` ago; the stream was called dead 12 s after it.
+    const heard = Date.now() - minutes * 60_000;
+    const list = fleet.map(machine => (machine.id === 'build'
+      ? { ...machine, status: 'offline' as const, offlineSince: new Date(heard + 12_000).toISOString(), lastHeardAt: new Date(heard).toISOString() }
+      : machine));
+    await (await mock(page)).evaluate((api, next) => api.emitMachineEvent({ type: 'machines', machines: next }), list);
+  };
+  const row = (name: string) => sessionRows(page).filter({ hasText: name });
+  const banner = page.getByRole('status').filter({ hasText: 'build-box went offline' });
+  const line = page.getByTestId('all-machines-away');
+
+  // A brief outage: every row where it was, the machine's mark pulsing, and no banner.
+  await buildOffline(1);
+  await expect(row('Backup rotation').getByRole('img', { name: 'on build-box, reconnecting', exact: true })).toBeVisible();
+  await expect(row('Backup rotation').getByTestId('machine-mark')).toHaveAttribute('data-presence', 'pulsing');
+  expect(await names()).toEqual(everySession);
+  await expect(banner).toHaveCount(0);
+  await expect(line).toHaveCount(0);
+  await row('Backup rotation').getByRole('button', { name: 'Actions for Backup rotation' }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('build-box · Linux · reconnecting');
+  await page.mouse.move(600, 400);
+  await shot('1-brief-outage');
+
+  // Past five minutes it reads offline, with the banner that says since when.
+  await buildOffline(6);
+  await expect(row('Backup rotation').getByRole('img', { name: 'on build-box, offline', exact: true })).toBeVisible();
+  await expect(banner).toBeVisible();
+  expect(await names()).toEqual(everySession);
+
+  // Past fifteen its Sessions fold into one line at the foot of the list, but for the one with a request waiting.
+  await buildOffline(16);
+  await expect(line).toHaveCount(1);
+  await expect(line.getByRole('button', { name: /^Expand build-box, offline since .+, 2 Sessions$/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(line).toContainText(/^build-box · offline since .+ · 2 Sessions/);
+  expect(await names()).toEqual(['Session Spring sale launch on studio-mac', 'Session Key rotation on build-box']);
+  await expect(banner).toHaveCount(0);
+  // The line sits under everything else in the list.
+  const lineBox = await line.boundingBox();
+  const lastProject = await page.getByTestId('all-machines-project').last().boundingBox();
+  expect(lineBox?.y ?? 0).toBeGreaterThan(lastProject?.y ?? Infinity);
+  await shot('2-collapsed');
+
+  // Opened by hand, its Sessions show under the line.
+  await line.getByRole('button', { name: /^Expand build-box/ }).click();
+  await expect(line.getByTestId('all-machines-session-row')).toHaveCount(2);
+  await expect(line.getByRole('button', { name: /^Collapse build-box/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(line.getByRole('button', { name: 'Session Backup rotation on build-box' })).toBeVisible();
+  await page.mouse.move(600, 400);
+  await shot('3-expanded-by-hand');
+
+  // It answers again: the line goes and every row is back in its own place, with no click.
+  await (await mock(page)).evaluate((api, next) => api.emitMachineEvent({ type: 'machines', machines: next }), fleet);
+  await expect(line).toHaveCount(0);
+  await expect.poll(names).toEqual(everySession);
+  await expect(row('Backup rotation').getByTestId('machine-mark')).toHaveAttribute('data-presence', 'solid');
+  await shot('4-reconnected');
+
+  // Away a second time, it starts folded again.
+  await buildOffline(20);
+  await expect(line.getByRole('button', { name: /^Expand build-box/ })).toHaveAttribute('aria-expanded', 'false');
 });
 
 /** How a row's name is drawn: its colour, its weight, and the opacity its ancestors leave it. */
@@ -205,8 +287,10 @@ const ink = (name: Locator) => name.evaluate((element) => {
 
 for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed the same on every machine, and an offline machine dims its mark, not its rows (${scheme})`, async ({ page }, testInfo) => {
   const paused = { at: '2026-10-30T08:50:00Z', by: 'manual' };
-  // A running and a paused Session and Pane on this computer, on build-box (online) and on travel-laptop (offline).
-  await openAllMachines(page, scheme, { extra: { machineConnections: { machines, reads: {
+  // A running and a paused Session and Pane on this computer, on build-box (online) and on travel-laptop
+  // (offline for ten minutes: past reconnecting, and not yet long enough for its Sessions to fold).
+  const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+  await openAllMachines(page, scheme, { extra: { machineConnections: { machines: machines.map(machine => (machine.id === 'travel' ? { ...machine, offlineSince: tenMinutesAgo } : machine)), reads: {
     ...reads,
     local: lists(
       [project(1, 'acme-web', [pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), { ...pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z'), paused }])],
@@ -521,6 +605,8 @@ test('Move to machine… is offered on a Pane\'s menu never, and on an offline m
   await expect(page.getByRole('menuitem', { name: 'Move to machine…' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
+  // travel-laptop has been offline for days, so its Session is under its line.
+  await page.getByRole('button', { name: /^Expand travel-laptop, offline since / }).click();
   await sessionRows(page).filter({ hasText: 'Trip planning' }).click({ button: 'right' });
   const item = page.getByRole('menuitem', { name: 'Move to machine…' });
   await expect(item).toHaveAttribute('aria-disabled', 'true');

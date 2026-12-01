@@ -35,12 +35,38 @@ export interface MachineSnapshot {
   permissions: PanePermissionRequest[];
 }
 
+/**
+ * How long a machine has been unreachable, counted from when it was last heard from. `reconnecting`
+ * for the first 5 minutes: its rows look as they did and its mark pulses. Then `offline`: its mark
+ * dims and a banner says since when. `away` from 15 minutes: its Sessions fold into one line.
+ */
+export type OutagePhase = 'reconnecting' | 'offline' | 'away';
+const OUTAGE_OFFLINE_AFTER_MS = 5 * 60_000;
+const OUTAGE_AWAY_AFTER_MS = 15 * 60_000;
+/** How long after `since` each later phase starts, for the clock that redraws the rows then. */
+export const OUTAGE_PHASE_STARTS_MS = [OUTAGE_OFFLINE_AFTER_MS, OUTAGE_AWAY_AFTER_MS];
+
+export interface MachineOutage {
+  phase: OutagePhase;
+  /** When the machine was last heard from (ISO 8601); null when that is not known. */
+  since: string | null;
+}
+
+/** The phase of an outage that began at `since`. One whose start is unknown is `offline`: it never folds. */
+export function outagePhase(since: string | null, now: number): OutagePhase {
+  const lasted = now - Date.parse(since ?? '');
+  if (!Number.isFinite(lasted)) return 'offline';
+  return lasted >= OUTAGE_AWAY_AFTER_MS ? 'away' : lasted >= OUTAGE_OFFLINE_AFTER_MS ? 'offline' : 'reconnecting';
+}
+
 export interface MachineView {
   machine: MachineRef;
   /** Null until the machine's first read answers. */
   snapshot: MachineSnapshot | null;
   /** Its rows are from when it stopped answering. */
   offline: boolean;
+  /** How long it has been unreachable, while `offline`. */
+  outage?: MachineOutage;
 }
 
 export interface AllMachinesPane {
@@ -48,6 +74,8 @@ export interface AllMachinesPane {
   key: string;
   machine: MachineRef;
   offline: boolean;
+  /** How long its machine has been unreachable; null while it answers. */
+  outage: OutagePhase | null;
   pane: Session;
   status: AgentDisplayStatus;
   /** A Notify question or a permission request from this Pane is waiting on you. */
@@ -60,7 +88,10 @@ export interface AllMachinesSession {
   key: string;
   machine: MachineRef;
   offline: boolean;
+  outage: OutagePhase | null;
   session: OrchestrationSessionSummary;
+  /** A question from the Session or one of its Panes is waiting on you. */
+  waiting: boolean;
   /** The Session's activity as its own machine decides it; idle while the machine is offline. */
   activity: SessionActivity['state'];
   /** Panes with a tab working, by the same machine's rule. */
@@ -74,7 +105,7 @@ interface AllMachinesProject {
   key: string;
   name: string;
   /** The project row on each machine that has it, so its actions reach the right one. */
-  entries: Array<{ machine: MachineRef; project: Project; offline: boolean }>;
+  entries: Array<{ machine: MachineRef; project: Project; offline: boolean; outage: OutagePhase | null }>;
   panes: AllMachinesPane[];
 }
 
@@ -160,13 +191,17 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
   const panes: AllMachinesPane[] = [];
   const repositoryKey = projectKeys(views);
 
-  for (const { machine, snapshot, offline } of views) {
+  for (const { machine, snapshot, offline, outage: lasting } of views) {
     if (!snapshot) continue;
+    const outage = offline ? lasting?.phase ?? 'offline' : null;
     const states = statusesBySession(snapshot.statuses);
     const statusOf = (id: string) => toAgentDisplayStatus(rollupAgentState(states.get(id) ?? []), false);
     const waitingPanes = new Set<string>();
+    const waitingSessions = new Set<string>();
     for (const item of snapshot.notify?.items ?? []) {
-      if (item.state === 'waiting' && item.source.paneId) waitingPanes.add(item.source.paneId);
+      if (item.state !== 'waiting') continue;
+      if (item.source.paneId) waitingPanes.add(item.source.paneId);
+      if (item.source.session) waitingSessions.add(item.source.session.id);
     }
     const permissions = [...snapshot.permissions].sort((a, b) => a.timestamp - b.timestamp);
     const paneById = new Map<string, AllMachinesPane>();
@@ -182,7 +217,7 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
         projects.set(key, merged);
       }
       const { sessions: projectPanes, ...projectRow } = project;
-      merged.entries.push({ machine, project: projectRow, offline });
+      merged.entries.push({ machine, project: projectRow, offline, outage });
       // In the host's saved Pane order (newest first until arranged).
       for (const pane of projectPanes) {
         if (pane.archived || pane.isHidden) continue;
@@ -191,6 +226,7 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
           key: `${machine.id}:${pane.id}`,
           machine,
           offline,
+          outage,
           pane,
           status: statusOf(pane.id),
           waiting: waitingPanes.has(pane.id) || permission !== null,
@@ -208,14 +244,17 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
       // A to-do's own Session (its record says so, or its machine's to-dos list it) lives under To-dos (D-409, T-7).
       if (session.archived || session.todoNumber != null || hiddenSessions.has(`${machine.id}:${session.id}`)) continue;
       const live = offline ? undefined : activity.get(session.id);
+      const members = session.associations.flatMap(association => paneById.get(association.paneId) ?? []);
       sessions.push({
         key: `${machine.id}:${session.id}`,
         machine,
         offline,
+        outage,
         session,
+        waiting: waitingSessions.has(session.id) || members.some(row => row.waiting),
         activity: live?.state ?? 'idle',
         workingPanes: live?.workingPanes ?? 0,
-        panes: session.associations.flatMap(association => paneById.get(association.paneId) ?? []),
+        panes: members,
       });
     }
   }
@@ -228,6 +267,39 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
     projects: [...projects.values()],
     panes,
   };
+}
+
+/** A machine away for 15 minutes or more, and its Sessions folded out of the list. */
+interface AwayMachine {
+  machine: MachineRef;
+  /** When it was last heard from. */
+  since: string | null;
+  sessions: AllMachinesSession[];
+}
+
+/** The Session rows as the sidebar draws them: those in the list, and those under each away machine's line. */
+export interface FoldedSessions {
+  listed: AllMachinesSession[];
+  away: AwayMachine[];
+}
+
+/**
+ * Splits the Session rows into those listed and those folded under their machine's line: every
+ * Session of a machine that is `away`, except one with a question waiting on you and the one
+ * `isOpen` names (the Session on screen). Machines come in the machine menu's order, each with its
+ * Sessions in the order the list had them, so a machine that answers again gets its rows back in place.
+ */
+export function foldAwaySessions(
+  sessions: readonly AllMachinesSession[],
+  views: readonly MachineView[],
+  isOpen: (row: AllMachinesSession) => boolean,
+): FoldedSessions {
+  const folds = (row: AllMachinesSession) => row.outage === 'away' && !row.waiting && !isOpen(row);
+  const away = views.flatMap(({ machine, outage }) => {
+    const folded = sessions.filter(row => row.machine.id === machine.id && folds(row));
+    return folded.length > 0 ? [{ machine, since: outage?.since ?? null, sessions: folded }] : [];
+  });
+  return { listed: sessions.filter(row => !folds(row)), away };
 }
 
 /**
