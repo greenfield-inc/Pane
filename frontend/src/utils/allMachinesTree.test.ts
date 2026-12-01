@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAllMachinesTree, foldAwaySessions, outagePhase, savedOrderAfterMove, seedArrangement, type MachineRef, type MachineSnapshot, type MachineView, type OutagePhase } from './allMachinesTree';
+import { buildAllMachinesTree, foldAwayRows, outagePhase, savedOrderAfterMove, seedArrangement, type MachineRef, type MachineSnapshot, type MachineView, type OutagePhase } from './allMachinesTree';
 import type { NotifyItem } from '../../../shared/types/notify';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
@@ -330,7 +330,7 @@ describe('outagePhase', () => {
   });
 });
 
-describe('foldAwaySessions', () => {
+describe('foldAwayRows', () => {
   const mac: MachineRef = { id: 'macbook', name: 'MacBook', os: 'macOS', slot: 2, letters: 'M' };
   const since = '2026-10-30T15:10:00Z';
   const during = (machine: MachineRef, data: MachineSnapshot, phase: OutagePhase): MachineView => ({ machine, snapshot: data, offline: true, outage: { phase, since } });
@@ -339,8 +339,8 @@ describe('foldAwaySessions', () => {
   });
   const here = view(studio, snapshot([], { sessions: [record('s1', 'Spring sale launch')] }));
   const fold = (views: MachineView[], open: string | null = null) => {
-    const { listed, away } = foldAwaySessions(buildAllMachinesTree(views).sessions, views, row => row.key === open);
-    return { listed: listed.map(row => row.session.name), away: away.map(group => [group.machine.name, group.since, group.sessions.map(row => row.session.name)]) };
+    const { listed, away } = foldAwayRows(buildAllMachinesTree(views).sessions, views, row => row.key === open);
+    return { listed: listed.map(row => row.session.name), away: away.map(group => [group.machine.name, group.since, group.rows.map(row => row.session.name)]) };
   };
 
   it('lists every Session of a machine that is reconnecting or offline for under fifteen minutes', () => {
@@ -381,5 +381,43 @@ describe('foldAwaySessions', () => {
   it('folds each away machine on its own line, in the machine menu\'s order', () => {
     const views = [during(build, snapshot([], { sessions: [record('b1', 'Backup rotation')] }), 'away'), here, during(mac, macSessions(), 'away')];
     expect(fold(views).away.map(([name]) => name)).toEqual(['build-box', 'MacBook']);
+  });
+
+  describe('a project\'s Panes', () => {
+    // blog is on this computer and on the MacBook: one project row with both machines' Panes.
+    const blogHere = view(studio, snapshot([project(1, 'blog', [pane('h1', 'new-theme')])]));
+    const macPanes = (extra: Partial<MachineSnapshot> = {}) => snapshot([project(7, 'blog', [pane('p1', 'trip-notes'), pane('p2', 'draft-post'), pane('p3', 'fix-rss')])], extra);
+    const foldPanes = (views: MachineView[], open: string | null = null) => {
+      const { listed, away } = foldAwayRows(buildAllMachinesTree(views).projects[0].panes, views, row => row.key === open);
+      return { listed: listed.map(row => row.pane.name), away: away.map(group => [group.machine.name, group.since, group.rows.map(row => row.pane.name)]) };
+    };
+
+    it('lists every Pane of a machine that is reconnecting or offline for under fifteen minutes', () => {
+      for (const phase of ['reconnecting', 'offline'] as const) {
+        expect(foldPanes([blogHere, during(mac, macPanes(), phase)])).toEqual({ listed: ['new-theme', 'trip-notes', 'draft-post', 'fix-rss'], away: [] });
+      }
+    });
+
+    it('folds an away machine\'s Panes under its line, and puts them back when the machine answers', () => {
+      expect(foldPanes([blogHere, during(mac, macPanes(), 'away')])).toEqual({
+        listed: ['new-theme'],
+        away: [['MacBook', since, ['trip-notes', 'draft-post', 'fix-rss']]],
+      });
+      expect(foldPanes([blogHere, view(mac, macPanes())])).toEqual({ listed: ['new-theme', 'trip-notes', 'draft-post', 'fix-rss'], away: [] });
+    });
+
+    it('keeps the Pane that is open, one with a question waiting and one with a permission request waiting', () => {
+      const asked: NotifyItem = { id: 'q1', ui: 'approve', title: 'Publish?', state: 'waiting', createdAt: 1, source: { name: 'draft-post', agent: 'Claude', paneId: 'p2' } };
+      const data = macPanes({ notify: { items: [asked] } });
+      expect(foldPanes([blogHere, during(mac, data, 'away')], 'macbook:p1')).toEqual({
+        listed: ['new-theme', 'trip-notes', 'draft-post'],
+        away: [['MacBook', since, ['fix-rss']]],
+      });
+      const request = macPanes({ permissions: [{ id: 'r1', sessionId: 'p3', toolName: 'Bash', input: {}, timestamp: 1 }] });
+      expect(foldPanes([blogHere, during(mac, request, 'away')])).toEqual({
+        listed: ['new-theme', 'fix-rss'],
+        away: [['MacBook', since, ['trip-notes', 'draft-post']]],
+      });
+    });
   });
 });
