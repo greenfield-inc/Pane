@@ -102,7 +102,7 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
       <View style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           {showsBack ? (
-          <Pressable testID="autopilot-back" accessibilityRole="button" accessibilityLabel="Back" hitSlop={4}
+          <Pressable testID="autopilot-back" accessibilityRole="button" accessibilityLabel="Back" hitSlop={6}
             onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
             style={({ pressed }) => [styles.square, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}>
             <Icon ios="chevron.left" android="arrow_back" size={20} color={colors.text} />

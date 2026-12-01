@@ -14,7 +14,8 @@ const dark = {
   border: 'rgba(240, 246, 252, 0.10)',
   text: '#e6edf3',
   textSecondary: '#c8d0d9',
-  textMuted: '#7d8590',
+  // 4.5:1 or better on every surface, a pressed row included (tokens.test.ts).
+  textMuted: '#8b949e',
   accent: '#1f6feb',
   accentText: '#58a6ff',
   onAccent: '#ffffff',
@@ -51,7 +52,7 @@ const light: ColorTokens = {
   border: 'rgba(31, 35, 40, 0.12)', // --color-border-primary
   text: '#1f2328', // --color-text-primary
   textSecondary: '#5d656e', // --color-text-secondary
-  textMuted: '#6b7280', // --color-text-muted
+  textMuted: '#636c76', // --color-text-muted, darkened to 4.5:1 on grouped pages and pressed rows
   accent: '#2563eb', // --color-interactive
   accentText: '#1d4ed8', // --color-interactive-text
   onAccent: '#ffffff', // --color-text-on-interactive

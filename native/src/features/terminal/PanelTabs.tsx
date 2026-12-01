@@ -206,6 +206,8 @@ function StripTab({ id, title, icon, accessibilityLabel, accessibilityHint, sele
         onLayout(id, { x, width });
       }}
       accessibilityRole="tab"
+      // A 36 pt tab with 6 above and below: Android's 48 dp target.
+      hitSlop={{ top: 6, bottom: 6 }}
       accessibilityState={{ selected }}
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}

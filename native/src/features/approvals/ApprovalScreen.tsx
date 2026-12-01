@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { originLine } from '@shared/approvalReceipts';
@@ -115,7 +115,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
   if (item && shared.data) {
     content = (
       <FlickCard cardId={item.id} enterFrom={seen.from} neighbours={neighbours} onFlip={flip}>
-        <ApprovalCard key={item.id} item={item} shared={shared.data} onOpenTab={openTab} />
+        <ApprovalCard key={item.id} item={item} shared={shared.data} onOpenTab={openTab} onRefresh={() => shared.refetch()} />
       </FlickCard>
     );
   } else if (selection?.kind === 'gone') {
@@ -279,7 +279,7 @@ function ApprovalTopBar() {
             testID="approval-back"
             accessibilityRole="button"
             accessibilityLabel="Back"
-            hitSlop={4}
+            hitSlop={6}
             onPress={leaveApprovals}
             style={({ pressed }) => [styles.square, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
           >
@@ -329,8 +329,14 @@ function CardSkeleton() {
  * related links, its answer controls (the Notify sheet's, or Yes and No for an agent's prompt),
  * its receipts, and Close, Override or Reopen. An older machine's mirror is read-only.
  */
-function ApprovalCard({ item, shared, onOpenTab }: { item: NotifyItem; shared: NotifySharedState; onOpenTab: (id: string) => void }) {
+function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem; shared: NotifySharedState; onOpenTab: (id: string) => void; onRefresh: () => Promise<unknown> }) {
   const theme = useTheme();
+  // Pull down to read Approvals again: an answer given elsewhere, a card the agent updated.
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => {
+    setRefreshing(true);
+    void onRefresh().catch(() => undefined).then(() => setRefreshing(false));
+  };
   const { profile } = useDaemon();
   const [answeredHere, setAnsweredHere] = useState<AnsweredHere | null>(null);
   // The A that opened this item (+ or a row) can't also answer it.
@@ -400,7 +406,8 @@ function ApprovalCard({ item, shared, onOpenTab }: { item: NotifyItem; shared: N
   }
 
   return (
-    <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, { backgroundColor: theme.colors.background }]} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled">
+    <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, { backgroundColor: theme.colors.background }]} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled"
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.textMuted} colors={[theme.colors.accent]} progressBackgroundColor={theme.colors.surfaceRaised} />}>
       <View style={styles.metaRow}>
         <Icon ios="checkmark.circle" android="check_circle" size={15} color={finished ? theme.colors.textMuted : theme.colors.warning} />
         <Text variant="footnote" tone="secondary" numberOfLines={1} style={[styles.fill, styles.bold]}>{approvalKindLabel(item)}</Text>

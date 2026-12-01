@@ -48,8 +48,8 @@ export function WideFrame({ children }: { children: ReactNode }) {
   return (
     <ArchiveHoldProvider>
       {/* What is really laid out, not the reported window: React Native can report a stale size on a fold. */}
-      {/* Side by side, the column and the open screen keep clear of a cutout on either side. */}
-      <View style={[styles.row, wide && { paddingLeft: insets.left, paddingRight: insets.right, backgroundColor: theme.colors.background }]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+      {/* The column and the open screen keep clear of a cutout on either side: side by side, and on a phone held sideways. */}
+      <View style={[styles.row, { paddingLeft: insets.left, paddingRight: insets.right, backgroundColor: theme.colors.background }]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
         {wide ? (
           <View key="home" testID="home-column" style={[styles.column, { width: rail ? RAIL_WIDTH : column, backgroundColor: theme.colors.background, borderRightColor: theme.colors.border }]}>
             <InColumn value>
