@@ -12,7 +12,7 @@ const TAKE_WITHIN_MS = 20_000;
  * Receives what another app shares into Pane (Android's Send): holds it and
  * opens **Send to**, where the person picks the Pane or Session it goes to.
  * Signed out there is nowhere to send it, so it says so. A share no composer
- * took (the tab it landed on has no text box) is dropped with a message, so it
+ * took (the tab it landed on has no text box, or never connected) is dropped with a message, so it
  * never turns up in a box opened later.
  */
 export function ShareIntake({ signedIn }: { signedIn: boolean }) {
@@ -43,7 +43,7 @@ export function ShareIntake({ signedIn }: { signedIn: boolean }) {
     if (!awaiting) return;
     const timer = setTimeout(() => {
       clearPendingShare();
-      Alert.alert('Nothing was added', 'The tab that opened has no message box. Open a terminal or chat tab, then share again.');
+      Alert.alert('Nothing was added', 'No message box took what you shared. Open a terminal or chat tab that is connected, then share again.');
     }, TAKE_WITHIN_MS);
     return () => clearTimeout(timer);
   }, [awaiting]);

@@ -1,6 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
-import { File, Paths } from 'expo-file-system';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Alert, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -45,7 +44,8 @@ import { PlaceholderTab } from '../tabs/PlaceholderTab';
 import { ChatTabBody } from '../chatTab/ChatTabBody';
 import { LinkPane } from '../links/LinkMenu';
 import { ContentReceiver } from '../receive/ContentReceiver';
-import { ANY_FILE } from '../receive/received';
+import { discardReceived, newReceivedFile } from '../receive/discard';
+import { ANY_FILE, plainSharedText } from '../receive/received';
 import { ShareDestination, useTakeShare } from '../receive/useTakeShare';
 import { AttachSheet } from '../upload/AttachSheet';
 import { toPickedFile } from '../upload/pickFiles';
@@ -675,11 +675,16 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const receiveFiles = (content: ReceivedContent) => {
     if (content.error) uploads.setPickError(content.error);
     if (!content.files.length) return;
-    if (isDemoProfile(profile)) return explainDemoLimit('Sending files');
+    if (isDemoProfile(profile)) {
+      for (const file of content.files) discardReceived(file.uri);
+      return explainDemoLimit('Sending files');
+    }
     uploads.attachFiles(content.files.map(file => toPickedFile(file.uri, file.name, file.mimeType)));
   };
   useTakeShare(use(ColumnActive) && !readOnly && !disabled, shared => {
-    if (shared.text) insertText(shared.text);
+    // Another app chose this text: nothing in it may act on the terminal.
+    const text = plainSharedText(shared.text);
+    if (text) insertText(text);
     receiveFiles(shared);
   });
   const paste = async () => {
@@ -690,7 +695,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       const image = disabled ? null : await Clipboard.getImageAsync({ format: 'png' });
       const data = image?.data.split(',')[1];
       if (!data) return toastFailure('Nothing to paste: the clipboard is empty or unavailable');
-      const file = new File(Paths.cache, `pasted-${Date.now()}.png`);
+      const file = newReceivedFile(`pasted-${Date.now()}.png`);
       file.write(data, { encoding: 'base64' });
       receiveFiles({ files: [{ uri: file.uri, name: file.name, mimeType: 'image/png', size: file.size }] });
     } catch {

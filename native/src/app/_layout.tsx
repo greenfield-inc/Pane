@@ -8,6 +8,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
 import { DaemonProvider, queryClient } from '@/daemon';
+import { AndroidChrome } from '@/features/app/AndroidChrome';
 import { ReopenLastScreen } from '@/features/app/ReopenLastScreen';
 import { CheatSheet } from '@/features/controller/CheatSheet';
 import { ControllerInput } from '@/features/controller/ControllerInput';
@@ -96,6 +97,7 @@ export default function RootLayout() {
           <ToastHost />
           <ActionMenuHost />
           <ShareIntake signedIn={!!activeHost} />
+          <AndroidChrome />
         </ThemeProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>
