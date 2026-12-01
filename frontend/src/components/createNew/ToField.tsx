@@ -249,9 +249,10 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
         else setOpen(true);
       }} className={cn(
         'flex items-center gap-2 transition-colors',
-        // Pane's field look (as on main) until the theme design pass (T-160); the chip sizes to its choice.
-        'h-9 rounded-md border border-border-primary bg-bg-primary focus-within:border-interactive focus-within:ring-2 focus-within:ring-interactive',
-        chip ? 'max-w-[28rem] cursor-text pl-1.5 pr-2 hover:bg-surface-hover' : 'px-2.5',
+        // The field keeps Pane's field look (as on main) until the theme pass (T-160); the chip is a quiet,
+        // borderless chip above the composer that sizes to its choice (build 17).
+        'h-9 focus-within:ring-2 focus-within:ring-interactive',
+        chip ? 'max-w-[28rem] cursor-text rounded-lg pl-1.5 pr-2 hover:bg-surface-hover' : 'rounded-md border border-border-primary bg-bg-primary px-2.5 focus-within:border-interactive',
         disabled && 'opacity-60',
       )}>
         {!query && value && <ProfileAvatar profileRef={value.profileRef} agent={value.agent} size={chip ? 22 : 20} />}

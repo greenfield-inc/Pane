@@ -77,14 +77,18 @@ going anywhere from the sidebar, Home included, leaves it; opened from a
 maximized sidebar, it gives the main area back. While it is open, the covered
 view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
 sidebar's and the app's keep working. A create keeps the page until it is done,
-and one you leave meanwhile finishes without moving you. The page has a large composer (an optional Session name, then the
-message and its images) with its controls around it: one agent or profile
-picker above, showing the current choice (plain Claude by default), whose list
-always starts with plain Claude and Codex, in view; Run on and Create in the
-composer; the model and More options below; and the three most recent Sessions
-under it, each of which opens on a click. The model chip
-shows a plain agent's model; for a profile with variants it picks one, which
-the Session takes as `plugin/profile:variant`. The page asks, in order:
+and one you leave meanwhile finishes without moving you. Opened from Approvals,
+it leaves Approvals for the view and Session it was opened from, as going
+anywhere else does, and covers the whole main area. The page has a large composer (an optional Session name, then the
+message and its images, the message growing with its text from about three lines
+to 60% of the window before it scrolls) with the attach **+** at its bottom left
+and a round send arrow at its bottom right; one quiet agent or profile chip
+above it, showing the current choice (plain Claude by default), whose list
+always starts with plain Claude and Codex, in view; Run on as a quiet chip
+below it, with the model and More options at the right; and the three most
+recent Sessions under it, each of which opens on a click. The model shows only
+for plain Claude or Codex: a profile decides its own model (its default
+variant). The page asks, in order:
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
    machine's Agent Farm profiles (`profiles list --json`, by their titles), then
@@ -98,8 +102,8 @@ the Session takes as `plugin/profile:variant`. The page asks, in order:
    can be attached (the button, paste or drop) when the Session will open in a
    chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
    not WSL. They go to its chat with the message; if that send fails, the message
-   and images wait unsent in the chat's composer. **Return** creates;
-   **Shift+Return** adds a line.
+   and images wait unsent in the chat's composer. **Return** or the send
+   arrow creates; **Shift+Return** adds a line.
 4. **Run on**: the machine you last created on, else this one; **Return** on it
    creates. Another machine
    lists its own profiles and WSL distributions, creates there, and Pane
@@ -118,13 +122,13 @@ message; a launch command you set in More options whose Settings resume template
 resumes holds Create. Launch settings left alone
 are the chosen agent's defaults; a profile sends none.
 
-**Create session** has a menu that switches it to **Create pane** (the project,
-base branch and Pane name, with the project as a chip), and Create New opens in
-that mode next time.
-**More options** holds the old dialogs' settings: for a Session, what it's for,
+**More options** starts with **Create**: a Session or a Pane (the project, base
+branch and Pane name, with the project as a chip, and a **Create pane**
+button), and Create New opens in that mode next time. Below it are the old
+dialogs' settings: for a Session, what it's for,
 Start pinned, Run agent in (the Run on machine's WSL distributions), and the
 launch command and behavior; for a Pane, Start pinned, Use worktree and the
-number of Panes. Create is only on the main screen: **Back** returns there.
+number of Panes. Sending is only on the main screen: **Back** returns there.
 The page shows no hotkey hints.
 Create New has no resume options: Pane reconnects a chat Session itself, and
 Agent Farm resumes a profile or plain Claude or Codex. A custom launch command

@@ -3,10 +3,12 @@ import { gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, layoutBox, paneFixture, sessionFixture, type SessionFixtureOptions, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { DEFAULT_NOTIFY_SETTINGS } from '../shared/types/notify';
+import { notifyFixture } from './fixtures/notifySnapshot';
 
 /**
  * T-63 behind the Profiles switch (sessionProfilesEnabled): Create New, the New Session page since
- * round 6 (To → Session name → message → Run on, Create's Session/Pane menu, More options), and the
+ * round 6 (To → Session name → message, sent with Enter or the round arrow; Run on under the composer;
+ * More options, which holds the Session/Pane switch since build 17), and the
  * Session rows' avatars.
  * Off, New and the rows are as before; orchestration-sessions.spec.ts covers those.
  */
@@ -90,7 +92,7 @@ test('Create New by keyboard: To filters profiles by title or ref, Return picks 
   await page.keyboard.type('Draft replies for the open refund tickets.');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('Keep them short.');
-  await expect(dialog(page).getByTestId('create-new-submit')).toHaveText('Create session');
+  await expect(dialog(page).getByTestId('create-new-submit')).toHaveAccessibleName('Create session');
   await page.keyboard.press('Enter');
   await expect(dialog(page)).toHaveCount(0);
   const [input] = await createInputs(page);
@@ -175,8 +177,8 @@ test('Run on has a default, lists the other machines, and Create names no machin
   await expect(runOn.locator('option', { hasText: 'travel-laptop' })).toHaveJSProperty('disabled', true);
   await expect(runOn).toHaveValue('local');
   await runOn.selectOption({ label: 'build-box' });
-  // Create says what it makes, never where; no "Runs on" line.
-  await expect(dialog(page).getByTestId('create-new-submit')).toHaveText('Create session');
+  // Send says what it makes, never where; no "Runs on" line.
+  await expect(dialog(page).getByTestId('create-new-submit')).toHaveAccessibleName('Create session');
   await expect(dialog(page)).not.toContainText('Runs on');
   // build-box's own profiles.
   await to(page).focus();
@@ -227,7 +229,7 @@ test('More options holds the old Create Session settings, Back returns, and they
   expect(configUpdates.some(update => 'defaultSessionPinned' in update)).toBe(false);
 });
 
-test('Create\'s menu switches to a Pane and is remembered; a Pane\'s More options holds its advanced options', async ({ page }) => {
+test('More options switches to a Pane, which is remembered; a Pane\'s More options holds its advanced options (build 17)', async ({ page }) => {
   await openApp(page);
   await page.addInitScript(() => {
     window.electronAPI.projects.listBranches = async () => ({ success: true, data: [{ name: 'origin/main', isCurrent: true, hasWorktree: false, isRemote: true }] });
@@ -240,8 +242,15 @@ test('Create\'s menu switches to a Pane and is remembered; a Pane\'s More option
   await dismissStartupDialogs(page);
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
   await expect(dialog(page)).toHaveAttribute('data-mode', 'session');
-  await dialog(page).getByRole('button', { name: 'Create a Session or a Pane', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Create pane' }).click();
+  // No Create menu on the composer: what to create is chosen in More options.
+  await expect(dialog(page).getByRole('button', { name: 'Create a Session or a Pane' })).toHaveCount(0);
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  const create = dialog(page).getByRole('radiogroup', { name: 'Create', exact: true });
+  await expect(create.getByRole('radio', { name: 'Session', exact: true })).toBeChecked();
+  await create.getByText('Pane', { exact: true }).click();
+  await expect(create.getByRole('radio', { name: 'Pane', exact: true })).toBeChecked();
+  await expect(dialog(page).getByRole('heading', { name: 'Pane options', exact: true })).toBeVisible();
+  await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
   await expect(dialog(page).getByRole('heading', { name: 'Start a new Pane', exact: true })).toBeVisible();
   await expect(dialog(page).getByTestId('create-new-submit')).toHaveText('Create pane');
   await expect(dialog(page).getByLabel('Project', { exact: true })).toHaveValue('1');
@@ -657,7 +666,7 @@ test('New opens the New Session page in the main area: the sidebar stays, no dia
 
 // Round 6 polish, then the person's feedback (M-482): the soft composer, borderless recents and roomy To panel
 // stay; Create, the To picker and the controls keep Pane's current style (as on main) until the theme pass (T-160).
-test('the New Session page: a soft composer and borderless recents, with Pane\'s current button and field style', async ({ page }) => {
+test('the New Session page: a soft composer with a round send arrow and the attach + inside it, a quiet To chip above and Run on below (build 17)', async ({ page }) => {
   await openApp(page, { sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });
   await page.getByTestId('new-orchestration-session').click();
   const border = (locator: Locator) => locator.evaluate(node => getComputedStyle(node).borderTopWidth);
@@ -670,9 +679,12 @@ test('the New Session page: a soft composer and borderless recents, with Pane\'s
   // The name lives inside the composer.
   expect(await composer.getByRole('textbox', { name: 'Session name' }).count()).toBe(1);
   expect(await border(dialog(page).getByTestId('create-new-recent-s1'))).toBe('0px');
-  // Create is Pane's primary button, not a pill; the picker and Run on are bordered fields.
-  const create = dialog(page).getByTestId('create-new-submit');
-  const [createBg, primaryBg] = await create.evaluate(node => {
+  // No Create session button: a small round arrow in Pane's primary colour sends, inside the composer at the right.
+  const send = composer.getByTestId('create-new-submit');
+  await expect(send).toHaveAccessibleName('Create session');
+  await expect(send).toHaveText('');
+  await expect(dialog(page).getByText('Create session')).toHaveCount(0);
+  const [sendBg, primaryBg] = await send.evaluate(node => {
     const probe = document.createElement('div');
     probe.style.background = 'var(--color-interactive-primary)';
     document.body.append(probe);
@@ -680,11 +692,25 @@ test('the New Session page: a soft composer and borderless recents, with Pane\'s
     probe.remove();
     return [getComputedStyle(node).backgroundColor, colour];
   });
-  expect(createBg).toBe(primaryBg);
-  expect(await radius(create)).toBeLessThan(16);
-  expect(await border(page.getByTestId('to-chip'))).toBe('1px');
-  expect(await radius(page.getByTestId('to-chip'))).toBeLessThan(16);
-  expect(await border(dialog(page).getByRole('combobox', { name: 'Run on', exact: true }))).toBe('1px');
+  expect(sendBg).toBe(primaryBg);
+  const sendBox = await layoutBox(send);
+  expect(sendBox.width).toBeLessThanOrEqual(36);
+  expect(await radius(send)).toBeGreaterThanOrEqual(sendBox.width / 2 - 0.5);
+  // The attach + sits inside the composer at the bottom left, on the send arrow's row.
+  const composerBox = await layoutBox(composer);
+  const attachBox = await layoutBox(composer.getByRole('button', { name: 'Attach', exact: true }));
+  expect(attachBox.x - composerBox.x).toBeLessThan(24);
+  expect(Math.abs(attachBox.y - sendBox.y)).toBeLessThan(2);
+  expect(composerBox.x + composerBox.width - (sendBox.x + sendBox.width)).toBeLessThan(24);
+  // The To picker is a quiet, borderless chip above; Run on is a quiet text chip below, at the left.
+  expect(await border(page.getByTestId('to-chip'))).toBe('0px');
+  expect((await layoutBox(page.getByTestId('to-chip'))).y).toBeLessThan(composerBox.y);
+  const runOn = dialog(page).getByRole('combobox', { name: 'Run on', exact: true });
+  await expect(composer.getByRole('combobox', { name: 'Run on' })).toHaveCount(0);
+  expect(await border(runOn)).toBe('0px');
+  const runOnBox = await layoutBox(runOn);
+  expect(runOnBox.y).toBeGreaterThanOrEqual(composerBox.y + composerBox.height);
+  expect(runOnBox.x - composerBox.x).toBeLessThan(24);
   await expect(dialog(page).getByRole('button', { name: 'More options', exact: true })).toHaveAttribute('data-pane-part', 'button');
   // To's list floats as a rounded panel with a soft shadow and roomy rows.
   await to(page).press('ArrowDown');
@@ -693,6 +719,64 @@ test('the New Session page: a soft composer and borderless recents, with Pane\'s
   expect(await radius(toList(page))).toBeGreaterThanOrEqual(16);
   const row = await layoutBox(toList(page).getByRole('option').first());
   expect(row.height).toBeGreaterThanOrEqual(48);
+});
+
+// Build 17, item 5: the message grows like Claude's input, and the name above it never covers it.
+test('the message grows with its text from about three lines to 60% of the window, then scrolls, with send pinned below it (build 17)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page);
+  await page.getByTestId('new-orchestration-session').click();
+  const composer = dialog(page).getByTestId('create-new-composer');
+  const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
+  const name = dialog(page).getByRole('textbox', { name: 'Session name', exact: true });
+  const lineHeight = await message.evaluate(node => Number.parseFloat(getComputedStyle(node).lineHeight));
+  const start = await layoutBox(message);
+  expect(start.height).toBeGreaterThanOrEqual(lineHeight * 3);
+  expect(start.height).toBeLessThan(lineHeight * 4.5);
+  const lines = (count: number) => Array.from({ length: count }, (_, index) => `Line ${index + 1} of the brief`).join('\n');
+  const pinned = async () => {
+    const box = await layoutBox(message);
+    const nameBox = await layoutBox(name);
+    const sendBox = await layoutBox(dialog(page).getByTestId('create-new-submit'));
+    const composerBox = await layoutBox(composer);
+    // The name sits above the text and never over it; send stays inside the composer, below the text.
+    expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(box.y + 0.5);
+    expect(sendBox.y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
+    expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(composerBox.y + composerBox.height);
+    return box;
+  };
+  await message.fill(lines(7));
+  const seven = await pinned();
+  expect(seven.height).toBeGreaterThan(start.height + lineHeight * 2);
+  expect(await message.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+  await message.fill(lines(80));
+  const tall = await pinned();
+  expect(tall.height).toBeLessThanOrEqual(800 * 0.6 + 1);
+  expect(tall.height).toBeGreaterThan(800 * 0.6 - 2);
+  expect(await message.evaluate((node, line) => node.scrollHeight > node.clientHeight + line, lineHeight)).toBe(true);
+  // Emptied, it goes back to about three lines.
+  await message.fill('');
+  expect((await layoutBox(message)).height).toBeCloseTo(start.height, 0);
+});
+
+// Build 17, item 1: New with Approvals open left the approval panel over the window.
+test('New leaves Approvals, as going anywhere else does, and shows the page over the whole main area (build 17)', async ({ page }) => {
+  await openApp(page, { notifySnapshot: notifyFixture(), sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });
+  await page.getByTestId('orchestration-session-s1').click();
+  await page.getByTestId('approvals-nav').click();
+  await expect(page.getByTestId('notify-inbox')).toBeVisible();
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(page.getByTestId('notify-inbox')).toHaveCount(0);
+  expect(await layoutBox(dialog(page))).toEqual(await layoutBox(page.locator('[data-pane-part="main"]')));
+  await expect(to(page)).toBeFocused();
+  // The view and Session Approvals was opened from come back underneath, and the page stays.
+  await expect(page.getByTestId('orchestration-session-s1')).toHaveAttribute('aria-current', 'page');
+  await page.waitForTimeout(300);
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByTestId('notify-inbox')).toHaveCount(0);
 });
 
 // QA #1809 polish findings: Name and Message each show focus, and the placeholders meet AA in light and dark.
@@ -719,9 +803,9 @@ for (const theme of ['light', 'dark'] as const) {
     // Message keeps the ring, and the name row's fill goes, so the two read differently.
     await expect.poll(async () => spreads(await ring())).toEqual([2]);
     await expect.poll(fill).toBe(restFill);
-    // Run on and Create show their own focus; the composer goes back to rest.
+    // The send arrow shows its own focus; the composer goes back to rest.
     await page.keyboard.press('Tab');
-    await expect(dialog(page).getByRole('combobox', { name: 'Run on' })).toBeFocused();
+    await expect(dialog(page).getByTestId('create-new-submit')).toBeFocused();
     await expect.poll(ring).toBe(restRing);
     // Placeholders against what is behind them: the composer, and Name's fill while it has focus.
     const contrast = () => composer.evaluate(node => {
@@ -766,7 +850,7 @@ test('a quick second Esc after closing the To list leaves the page (QA #1809, fi
   }
 });
 
-test('the New Session page by keyboard alone: To → Session name → message → Run on, and Enter on Run on creates', async ({ page }) => {
+test('the New Session page by keyboard alone: To → Session name → message → send → attach → Run on, and Enter on Run on creates', async ({ page }) => {
   await openApp(page);
   await page.getByTestId('new-orchestration-session').click();
   await expect(to(page)).toBeFocused();
@@ -791,10 +875,11 @@ test('the New Session page by keyboard alone: To → Session name → message �
   await expect(message).toBeFocused();
   await page.keyboard.type('Pull this week\'s numbers.');
   await page.keyboard.press('Tab');
-  await expect(runOn).toBeFocused();
-  await page.keyboard.press('Tab');
   await expect(dialog(page).getByTestId('create-new-submit')).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(dialog(page).getByRole('button', { name: 'Attach', exact: true })).toBeFocused();
+  // Run on comes next, under the composer.
+  await page.keyboard.press('Tab');
   await expect(runOn).toBeFocused();
   // No hotkey hints anywhere on the page.
   await expect(dialog(page).locator('kbd')).toHaveCount(0);
@@ -857,21 +942,30 @@ test('clicking the To picker\'s chevron opens and closes its list and keeps focu
   await expect(to(page)).toHaveValue('Claude');
 });
 
-test('the Model chip picks a profile\'s variant, which rides on its ref; a plain agent shows its model', async ({ page }) => {
+test('a profile hides the model, which it decides; plain Claude and Codex show theirs (build 17)', async ({ page }) => {
   await openApp(page, { agentFarmProfiles: { profiles: [
     ...PROFILES.profiles,
     profile('greenfield/researcher', 'claude', { title: 'Researcher', model: 'claude-opus-5-5', defaultVariant: 'deep', variants: [{ name: 'deep', model: 'claude-opus-5-5' }, { name: 'quick', model: 'claude-haiku-5-5' }] }),
   ] } });
   await page.getByTestId('new-orchestration-session').click();
-  await expect(dialog(page).getByTestId('create-new-model')).toBeVisible();
+  const model = dialog(page).getByTestId('create-new-model');
+  await expect(model).toBeVisible();
   await page.keyboard.type('researcher');
   await page.keyboard.press('Enter');
-  const model = dialog(page).getByRole('combobox', { name: 'Model', exact: true });
-  await expect(model).toHaveValue('deep');
-  await model.selectOption('quick');
+  await expect(to(page)).toHaveValue('Researcher');
+  await expect(model).toHaveCount(0);
+  await expect(dialog(page).getByRole('combobox', { name: 'Model' })).toHaveCount(0);
+  await to(page).fill('codex');
+  await to(page).press('Enter');
+  await expect(to(page)).toHaveValue('Codex');
+  await expect(model).toBeVisible();
+  await to(page).fill('researcher');
+  await to(page).press('Enter');
+  await expect(model).toHaveCount(0);
   await dialog(page).getByTestId('create-new-submit').click();
   await expect(dialog(page)).toHaveCount(0);
-  expect((await createInputs(page))[0]).toMatchObject({ agentProfile: 'greenfield/researcher:quick' });
+  // The profile's own default runs: no variant rides on its ref.
+  expect((await createInputs(page))[0]).toMatchObject({ agentProfile: 'greenfield/researcher' });
 });
 
 test('going elsewhere from the sidebar leaves the page, and a recent Session opens from it', async ({ page }) => {
@@ -933,22 +1027,6 @@ test('a create under way keeps the page, and one you left never closes New opene
   await expect(dialog(page)).toBeVisible();
   await expect(message).toHaveValue('Another draft');
   await expect(page.getByTestId('orchestration-session-s1')).toHaveAttribute('aria-current', 'page');
-});
-
-test('a profile variant that runs another agent leaves the agent to main (#1809 F-2)', async ({ page }) => {
-  await openApp(page, { agentFarmProfiles: { profiles: [
-    ...PROFILES.profiles,
-    profile('greenfield/researcher', 'claude', { title: 'Researcher', model: 'claude-opus-5-5', defaultVariant: 'deep', variants: [{ name: 'deep', model: 'claude-opus-5-5' }, { name: 'codex', model: 'gpt-5.5' }] }),
-  ] } });
-  await page.getByTestId('new-orchestration-session').click();
-  await page.keyboard.type('researcher');
-  await page.keyboard.press('Enter');
-  await dialog(page).getByRole('combobox', { name: 'Model', exact: true }).selectOption('codex');
-  await dialog(page).getByTestId('create-new-submit').click();
-  await expect(dialog(page)).toHaveCount(0);
-  const [input] = await createInputs(page);
-  expect(input).toMatchObject({ agentProfile: 'greenfield/researcher:codex' });
-  expect(input).not.toHaveProperty('agent');
 });
 
 test('Home, and the compact rail\'s Home, leave the page even when Home is already shown (#1809 F-4)', async ({ page }) => {
@@ -1101,15 +1179,14 @@ test('New Session round 6 screenshots: picker closed and open, and profiles fail
       await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
       await page.waitForTimeout(200);
       await page.screenshot({ path: `${folder}/more-options-${theme}.png` });
+      await dialog(page).getByRole('radiogroup', { name: 'Create', exact: true }).getByText('Pane', { exact: true }).click();
       await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
-      await dialog(page).getByRole('button', { name: 'Create a Session or a Pane' }).click();
-      await page.getByRole('menuitemradio', { name: 'Create pane' }).click();
       await expect(dialog(page)).toHaveAttribute('data-mode', 'pane');
       await page.waitForTimeout(300);
       await page.screenshot({ path: `${folder}/pane-${theme}.png` });
       // Back to a Session, so the next opening starts there.
-      await dialog(page).getByRole('button', { name: 'Create a Session or a Pane' }).click();
-      await page.getByRole('menuitemradio', { name: 'Create session' }).click();
+      await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+      await dialog(page).getByRole('radiogroup', { name: 'Create', exact: true }).getByText('Session', { exact: true }).click();
     }
   }
 });

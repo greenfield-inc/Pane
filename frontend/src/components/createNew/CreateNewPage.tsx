@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronLeft, Cpu, FileImage, Folder, Paperclip, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronLeft, FileImage, Folder, Loader2, Monitor, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { CONFIGURED_AGENT_IDS, agentConfig, agentLabel, isConfiguredAgent } from '../../../../shared/agents';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
@@ -16,6 +16,7 @@ import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionS
 import { useSessionStore } from '../../stores/sessionStore';
 import { useErrorStore } from '../../stores/errorStore';
 import { coverWorkspace } from '../../stores/hotkeyStore';
+import { leaveApprovalsFor } from '../approvals/approvalsNavigation';
 import type { AppConfig } from '../../types/config';
 import type { CreateSessionRequest } from '../../types/session';
 import { visibleAgentPresets } from '../../utils/agentPresets';
@@ -50,7 +51,6 @@ import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
 import { openPaneTarget } from '../terminal/openPaneLink';
 import { Button } from '../ui/Button';
-import { Dropdown } from '../ui/Dropdown';
 import { Textarea } from '../ui/Input';
 import { Toggle } from '../ui/Toggle';
 import {
@@ -160,6 +160,7 @@ function initialSettings(config: AppConfig | null): SessionSettings {
 
 const SCREEN_TITLES = { session: { main: 'New Session', options: 'Session options' }, pane: { main: 'New Pane', options: 'Pane options' } } as const;
 const CREATE_LABELS = { session: 'Create session', pane: 'Create pane' } satisfies Record<CreateNewMode, string>;
+const MODE_LABELS = { session: 'Session', pane: 'Pane' } satisfies Record<CreateNewMode, string>;
 /** The main screen's heading: a greeting rather than a form title (round 6 polish). */
 const MAIN_GREETINGS = { session: 'What should we work on?', pane: 'Start a new Pane' } satisfies Record<CreateNewMode, string>;
 
@@ -178,18 +179,34 @@ const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|pro
 
 /**
  * The New Session page (T-63 round 6, behind the Profiles switch): a page in the main area, not a
- * dialog. To → Session name → message → Run on, and Create. Create's menu switches between a
- * Session and a Pane and is remembered; More options holds every setting the old dialogs had. No
- * hotkey hints and no Session/Pane toggle on screen; Esc leaves the page.
+ * dialog. To → Session name → message, sent with Enter or the composer's round arrow; Run on sits
+ * under it (build 17). More options holds whether to create a Session or a Pane (remembered) and every
+ * setting the old dialogs had. No hotkey hints and no Session/Pane toggle on the main screen; Esc
+ * leaves the page.
  */
 export function CreateNewPage(props: NewDialogProps) {
   const host = useMainAreaHost(state => state.host);
   // What the page covers can't take focus or clicks meanwhile: a chat that loads underneath would
-  // otherwise take focus from To, as the dialog's focus trap used to prevent.
+  // otherwise take focus from To, as the dialog's focus trap used to prevent. A view that mounts
+  // underneath later (leaving Approvals swaps the main view, build 17) is covered too.
   useEffect(() => {
-    const covered = [...(host?.parentElement?.children ?? [])].filter(element => element !== host && !element.hasAttribute('inert'));
-    covered.forEach(element => element.setAttribute('inert', ''));
-    return () => covered.forEach(element => element.removeAttribute('inert'));
+    const parent = host?.parentElement;
+    if (!host || !parent) return;
+    const covered = new Set<Element>();
+    const cover = () => {
+      for (const element of parent.children) {
+        if (element === host || element.hasAttribute('inert')) continue;
+        element.setAttribute('inert', '');
+        covered.add(element);
+      }
+    };
+    cover();
+    const observer = new MutationObserver(cover);
+    observer.observe(parent, { childList: true });
+    return () => {
+      observer.disconnect();
+      covered.forEach(element => element.removeAttribute('inert'));
+    };
   }, [host]);
   // Inert stops clicks, not shortcuts: the covered Pane's tab and terminal commands wait too (#1809 F-7).
   useEffect(() => coverWorkspace(), []);
@@ -250,13 +267,29 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       return [navigation.activeView, navigation.activeProjectId, useSessionStore.getState().activeSessionId, useOrchestrationSessionStore.getState().selectedSessionId].join('|');
     };
     let opened = where();
+    // New leaves Approvals, as going anywhere else does, rather than opening beside its queue (T-63
+    // build 17, item 1). The page stays while the view and Pane Approvals was opened from come back.
+    let leavingApprovals = useNavigationStore.getState().activeView === 'notify';
+    let live = true;
+    if (leavingApprovals) {
+      void leaveApprovalsFor({ restorePlace: false }).catch(() => undefined).finally(() => {
+        leavingApprovals = false;
+        if (!live) return;
+        opened = where();
+        // The view that came back may have taken focus as it mounted, before it was covered.
+        if (!document.activeElement?.closest('[data-testid="create-new-page"]')) (toRef.current ?? pageRef.current)?.focus({ preventScroll: true });
+      });
+    }
     // A create selects the Session it made; the page stays until that create has finished with it.
     const leaveOnMove = () => {
-      if (creating.current) { opened = where(); return; }
+      if (creating.current || leavingApprovals) { opened = where(); return; }
       if (where() !== opened) closeRef.current();
     };
     const unsubscribe = [useNavigationStore.subscribe(leaveOnMove), useSessionStore.subscribe(leaveOnMove), useOrchestrationSessionStore.subscribe(leaveOnMove)];
-    return () => unsubscribe.forEach(stop => stop());
+    return () => {
+      live = false;
+      unsubscribe.forEach(stop => stop());
+    };
   }, []);
   // A sidebar row for what's already shown changes nothing above, so its click leaves the page too
   // (QA #1809: the selected Session's own row). Rows that only expand, and New and Search, don't.
@@ -344,13 +377,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     : profilesRead.error ? `Profiles unavailable: ${profilesRead.error}`
       : profilesRead.list?.error && !choices.some(choice => choice.group === 'profiles') ? profilesRead.list.error
         : null;
-  // Model: a profile with variants picks one (`plugin/profile:variant`); a plain agent shows its own.
-  const [variantPick, setVariantPick] = useState<{ ref: string; name: string } | null>(null);
-  const toEntry = to?.profileRef ? profilesRead?.list?.profiles.find(entry => entry.ref === to.profileRef) : undefined;
-  const variants = toEntry?.variants ?? [];
-  const defaultVariant = toEntry?.defaultVariant ?? variants[0]?.name;
-  const variant = variantPick && variantPick.ref === to?.profileRef && variants.some(candidate => candidate.name === variantPick.name) ? variantPick.name : defaultVariant;
-  const shownModel = to?.profileRef ? toEntry?.model : to ? agentConfig(to.agent)?.chat?.profileModel : undefined;
+  // Model: a profile decides its own, so only plain Claude or Codex shows one (T-63 build 17, item 2).
+  const shownModel = to && !to.profileRef ? agentConfig(to.agent)?.chat?.profileModel : undefined;
   // The last few Sessions, under the composer; one that belongs to a to-do is shown with it, not here.
   const sessionList = useOrchestrationSessionStore(state => state.sessions);
   const recentSessions = useMemo(() => sessionList
@@ -423,13 +451,6 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     ?? repositories[0]);
   const repositoriesError = otherRepositories?.machineId === machineId ? otherRepositories?.error : undefined;
 
-  const switchMode = (next: CreateNewMode) => {
-    setMode(next);
-    rememberMode(next);
-    setScreen('main');
-    setError(null);
-  };
-
   const addImages = async (files: readonly File[]) => {
     if (attachBlocked) { setError(attachBlocked); return; }
     const refused = files.filter(file => !isAttachableImage(file));
@@ -464,12 +485,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     setError(null);
     const typedName = name.trim();
     const sendImages = images.length > 0;
-    // A variant other than the profile's default rides on its ref, and main reads its agent from
-    // it: the variant may run another agent than the default does (#1809 F-2).
-    const pickedVariant = to.profileRef && variant && variant !== defaultVariant ? variant : undefined;
-    const choice = sessionChoiceInput(to);
     const input: Omit<OrchestrationSessionCreateInput, 'name'> = {
-      ...(pickedVariant ? { agentProfile: `${to.profileRef}:${pickedVariant}` } : choice),
+      ...sessionChoiceInput(to),
       isPinned: settings.startPinned,
       goal: settings.goal.trim() || undefined,
       ...launch,
@@ -562,43 +579,59 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     </button>
   );
 
-  // Run on, as a compact chip; Enter on it creates the Session.
+  // Run on, as a quiet text chip under the composer (like Claude's "Project or folder"); Enter on it creates the Session.
   const runOn = (
-    <label className="flex min-w-0 items-center gap-2 text-sm">
-      <span className="flex-none whitespace-nowrap text-text-secondary">Run on</span>
+    <label className="relative inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-interactive">
+      <Monitor className="pointer-events-none absolute left-2 h-3.5 w-3.5" aria-hidden="true" />
       <select
         aria-label="Run on"
+        title="Run on"
+        data-testid="create-new-run-on"
         value={machine?.id ?? ''}
         disabled={busy}
         onChange={event => { setPickedId(event.target.value); setError(null); }}
         onKeyDown={event => { if (event.key === 'Enter' && mode === 'session' && screen === 'main') { event.preventDefault(); void createSession(); } }}
-        className={CONTROL_SELECT}
+        className="h-full min-w-0 max-w-[18rem] cursor-pointer appearance-none truncate rounded-lg border-0 bg-transparent pl-7 pr-7 text-[13px] text-inherit focus:outline-none"
       >
         {orderedMachines.map(candidate => {
           const note = candidate.current ? ' (this computer)' : candidate.status === 'offline' ? ' (offline)' : candidate.status === 'connecting' ? ' (connecting)' : '';
           return <option key={candidate.id} value={candidate.id} disabled={!candidate.current && candidate.status !== 'online'}>{candidate.name}{note}</option>;
         })}
       </select>
+      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5" aria-hidden="true" />
     </label>
   );
 
-  // Create, and its menu that switches between a Session and a Pane.
-  const createButton = (submit: { type: 'button'; onClick: () => void } | { type: 'submit'; form: string }, disabled: boolean, loading: boolean, blocked?: string) => (
-    <div className="inline-flex">
-      <Button {...submit} disabled={disabled} loading={loading} loadingText="Creating…" title={blocked} data-testid="create-new-submit" className="h-9 flex-none whitespace-nowrap rounded-r-none">
-        {CREATE_LABELS[mode]}
-      </Button>
-      <Dropdown
-        trigger={<Button type="button" disabled={busy} aria-label="Create a Session or a Pane" className="h-9 rounded-l-none border-l border-l-[color-mix(in_srgb,currentColor_25%,transparent)] px-2">
-          <ChevronDown className="h-4 w-4" aria-hidden="true" />
-        </Button>}
-        items={(['session', 'pane'] as const).map(id => ({ id, label: CREATE_LABELS[id], onClick: () => switchMode(id) }))}
-        selectedId={mode}
-        selectedMark="check"
-        position="bottom-right"
-        width="sm"
-        menuLabel="Create"
-      />
+  // Create a Pane: Pane's primary button. A Session sends from the composer's round arrow instead.
+  const createPaneButton = (submit: { type: 'button'; onClick: () => void } | { type: 'submit'; form: string }, disabled: boolean, loading: boolean, blocked?: string) => (
+    <Button {...submit} disabled={disabled} loading={loading} loadingText="Creating…" title={blocked} data-testid="create-new-submit" className="h-9 flex-none whitespace-nowrap">
+      {CREATE_LABELS.pane}
+    </Button>
+  );
+  // The composer's send: a small round arrow inside it, as in Claude's input; Enter in the message does the same.
+  const sendDisabled = busy || !machine || !!createBlocked;
+  const sendButton = (
+    <button type="button" data-testid="create-new-submit" aria-label={CREATE_LABELS.session} title={createBlocked ?? CREATE_LABELS.session}
+      disabled={sendDisabled} aria-busy={busy || undefined} onClick={() => void createSession()}
+      className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-full bg-interactive text-text-on-interactive transition-[background-color,opacity] enabled:hover:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary">
+      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden="true" />}
+    </button>
+  );
+
+  // More options: what to create (a Session or a Pane, remembered) above that kind's settings.
+  const modeSwitch = screen === 'options' && (
+    <div className="mb-4 flex items-center gap-3 px-1">
+      <span id={`${formId}-mode`} className="text-sm font-medium text-text-primary">Create</span>
+      <div role="radiogroup" aria-labelledby={`${formId}-mode`} className="inline-flex rounded-lg bg-surface-secondary p-0.5 text-sm">
+        {(['session', 'pane'] as const).map(id => (
+          <label key={id} className={cn('cursor-pointer rounded-md px-3 py-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-interactive',
+            mode === id ? 'bg-surface-primary text-text-primary shadow-sm' : 'text-text-secondary hover:text-text-primary')}>
+            <input type="radio" name={`${formId}-mode`} className="sr-only" checked={mode === id} disabled={busy}
+              onChange={() => { setMode(id); rememberMode(id); setError(null); }} />
+            {MODE_LABELS[id]}
+          </label>
+        ))}
+      </div>
     </div>
   );
 
@@ -634,21 +667,12 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   } : {};
 
   const pickTo = (choice: SessionChoice) => { setToKey(choice.key); setError(null); };
-  // The model the Session runs: a profile's variants to pick from, else the model it names.
-  const modelChip = to && (variants.length > 1 && to.profileRef ? (
-    <label className="flex min-w-0 items-center gap-2 text-sm">
-      <Cpu className="h-4 w-4 flex-none text-text-secondary" aria-hidden="true" />
-      <select aria-label="Model" value={variant} disabled={busy}
-        onChange={event => { if (to.profileRef) setVariantPick({ ref: to.profileRef, name: event.target.value }); }}
-        className={CONTROL_SELECT}>
-        {variants.map(candidate => <option key={candidate.name} value={candidate.name}>{candidate.name} · {modelDisplayName(candidate.model)}</option>)}
-      </select>
-    </label>
-  ) : shownModel && (
-    <span data-testid="create-new-model" className="inline-flex h-8 items-center gap-1.5 px-2 text-sm text-text-secondary">
-      <Cpu className="h-4 w-4 flex-none" aria-hidden="true" />{agentLabel(to.agent)} · {modelDisplayName(shownModel)}
+  // The model plain Claude or Codex runs, as quiet text; a profile decides its own, so none shows.
+  const modelChip = to && shownModel && (
+    <span data-testid="create-new-model" title={`${agentLabel(to.agent)} runs ${modelDisplayName(shownModel)}`} className="inline-flex h-8 items-center px-2 text-[13px] text-text-tertiary">
+      {modelDisplayName(shownModel)}
     </span>
-  ));
+  );
 
   const sessionMain = (
     <div className="space-y-3">
@@ -668,10 +692,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           placeholder="Session name (optional)"
           className="mx-2 mt-2 block w-[calc(100%-1rem)] rounded-lg bg-transparent px-3 py-1.5 text-[13px] font-medium text-text-primary transition-colors placeholder:text-text-tertiary focus:bg-surface-hover focus:outline-none focus:placeholder:text-text-secondary" />
         <label htmlFor={messageId} className="sr-only">Message</label>
-        <textarea id={messageId} ref={messageRef} value={message} disabled={busy} rows={3}
+        {/* Grows with its text from about three lines to 60% of the window, then scrolls, under the name (build 17). */}
+        <textarea id={messageId} ref={messageRef} value={message} disabled={busy} rows={3} data-testid="create-new-message"
           onChange={event => setMessage(event.target.value)} onKeyDown={handleMessageKeyDown} onPaste={onPaste}
           placeholder="What should this Session do?"
-          className="block w-full resize-none bg-transparent px-5 pt-1.5 text-[15px] leading-relaxed text-text-primary placeholder:text-text-tertiary focus:outline-none" />
+          className="mt-0.5 block max-h-[60vh] min-h-[calc(3lh+0.375rem)] w-full resize-none overflow-y-auto bg-transparent px-5 pt-1.5 text-[15px] leading-relaxed text-text-primary [field-sizing:content] placeholder:text-text-tertiary focus:outline-none" />
         {images.length > 0 && (
           <ul aria-label="Attachments" className="flex flex-wrap gap-1.5 px-5 pt-1">
             {images.map(image => (
@@ -688,21 +713,22 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           </ul>
         )}
         <div className="flex items-center gap-1.5 px-3 pb-3 pt-2">
-          {/* After Create in the Tab order (message → Run on → Create), drawn first on the left. */}
+          {/* After send in the Tab order (message → send → attach), drawn at the bottom left as in Claude's input. */}
           <span className="flex-1" />
-          {runOn}
-          {createButton({ type: 'button', onClick: () => void createSession() }, busy || !machine || !!createBlocked, busy, createBlocked)}
+          {sendButton}
           <button type="button" onClick={() => fileRef.current?.click()} disabled={busy || !!attachBlocked} title={attachBlocked ?? 'Attach images'} aria-label="Attach"
-            className="order-first inline-flex h-8 w-8 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-            <Paperclip className="h-4 w-4" aria-hidden="true" />
+            className="order-first inline-flex h-8 w-8 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
+            <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
           <input ref={fileRef} type="file" multiple hidden accept={ATTACHABLE_IMAGE_TYPES.join(',')}
             onChange={event => { void addImages([...(event.target.files ?? [])]); event.target.value = ''; messageRef.current?.focus(); }} />
         </div>
       </div>
-      <div className="flex items-center gap-2 px-1">
-        {modelChip}
+      {/* Under the composer, quiet: Run on at the left; the model (plain agents only) and More options at the right. */}
+      <div className="flex items-center gap-1 px-1" data-testid="create-new-under-row">
+        {runOn}
         <span className="flex-1" />
+        {modelChip}
         {moreOptions}
       </div>
       {settings.startPinned && <p className="px-1 text-xs text-text-tertiary">Starts pinned. Change it in More options.</p>}
@@ -810,7 +836,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   );
   const paneNotice = (notice: string) => paneCard(<>
     <p className="px-6 py-5 text-sm text-text-secondary">{notice}</p>
-    {paneFooter(screen === 'main' && createButton({ type: 'button', onClick: () => undefined }, true, false, notice))}
+    {paneFooter(screen === 'main' && createPaneButton({ type: 'button', onClick: () => undefined }, true, false, notice))}
   </>);
 
   // Esc leaves the page, unless an open list or menu takes it first, or a create is under way.
@@ -830,6 +856,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[720px] px-8 pb-16 pt-[min(16vh,9rem)]">
             {header}
+            {modeSwitch}
             {mode === 'session' ? (screen === 'main' ? sessionMain : sessionOptions)
               : !machine ? null
                 : repositoriesError ? paneNotice(repositoriesError)
@@ -839,7 +866,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
                         header={<></>} repositoryPicker={projectPicker} optionsScreen={screen === 'options'}
                         otherMachine={otherMachine} onSessionCreated={() => rememberNewMachine(machine.id)}
                         onBranchDropdownOpenChange={setBranchDropdownOpen} onSubmittingChange={setBusy}
-                        renderFooter={({ formId: paneFormId, submitting, blocked }: CreatePaneFooterState) => paneFooter(screen === 'main' && createButton({ type: 'submit', form: paneFormId }, submitting || !!(machineUnavailable ?? blocked), submitting, machineUnavailable ?? blocked))} />)}
+                        renderFooter={({ formId: paneFormId, submitting, blocked }: CreatePaneFooterState) => paneFooter(screen === 'main' && createPaneButton({ type: 'submit', form: paneFormId }, submitting || !!(machineUnavailable ?? blocked), submitting, machineUnavailable ?? blocked))} />)}
           </div>
         </div>
         {/* To's list floats in this layer, so the page neither clips it nor scrolls for it. */}
