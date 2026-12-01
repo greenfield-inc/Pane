@@ -23,6 +23,15 @@ export async function openAppLink(value: string): Promise<void> {
   await shell.openExternal(url);
 }
 
+/**
+ * Opens one of the OS's own settings pages (`ms-settings:`, `x-apple.systempreferences:`). The
+ * address is one Pane wrote itself: never pass one from a page, the renderer or a remote caller.
+ */
+export async function openSystemSettings(url: string): Promise<void> {
+  if (process.platform === 'darwin') return openOnMac(url);
+  await shell.openExternal(url);
+}
+
 /** Opens a local `.html` or `.htm` page, given as a `file:` URL, in the app the OS opens web pages with: the default browser. */
 export async function openLocalPage(fileUrl: string): Promise<void> {
   const real = await toLocalPageFile(fileUrl);

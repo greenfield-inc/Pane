@@ -358,7 +358,9 @@ composer marks it in amber like a mode that never asks.
   the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on Windows and Linux) or Esc ends it; the cleaned-up
   text then joins the draft, unsent. With no voice key the mic reads **Set up dictation** and opens
   Settings › Integrations. A message about the microphone or the voice service shows on a line above
-  the box. Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching
+  the box, with the button that fixes it before **Dismiss**: **Open Settings** for a voice key, or the
+  system's own settings for a microphone that did not open
+  ([Microphone permission](CONTROLLERS.md#microphone-permission)). Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching
   to another tab stops the recording; its words wait in this chat's box, unsent. The web client's chat
   tab has no mic. The code is `frontend/src/components/dictation/DictationMic.tsx`, on the recording
   `frontend/src/controller/ControllerDictation.tsx` owns.

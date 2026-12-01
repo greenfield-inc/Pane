@@ -18,6 +18,7 @@ import {
   readResultsMetadata,
 } from '../../../shared/voice/deepgramLive';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+import { microphoneFailure as microphoneFailureOf, type MicrophoneFailure } from '../../../shared/voice/microphoneAccess';
 
 const MAX_RECORDING_MS = 15 * 60_000;
 /** Keeps a 15-minute recorded clip near 7 MB, under MAX_AUDIO_BYTES; browsers default to about 128 kbps. */
@@ -53,6 +54,8 @@ interface UseVoiceDictationResult {
   interimTranscript: string;
   streamingTranscript: string;
   error: string | null;
+  /** Set with `error` when it was the microphone that did not open, and how; null for every other error. */
+  microphoneFailure: MicrophoneFailure | null;
   clearError: () => void;
   start: () => Promise<void>;
   stop: () => Promise<void>;
@@ -73,6 +76,7 @@ export function useVoiceDictation({
   const [interimTranscript, setInterimTranscript] = useState('');
   const [streamingTranscript, setStreamingTranscript] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [microphoneFailure, setMicrophoneFailure] = useState<MicrophoneFailure | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -91,7 +95,10 @@ export function useVoiceDictation({
   const firstTranscriptMsRef = useRef<number | undefined>(undefined);
   const deepgramMetadataRef = useRef<VoiceDeepgramStreamingMetadata | undefined>(undefined);
 
-  const clearError = useCallback(() => setError(null), []);
+  const clearError = useCallback(() => {
+    setError(null);
+    setMicrophoneFailure(null);
+  }, []);
 
   const clearRecordingTimer = useCallback(() => {
     if (recordingTimerRef.current !== null) {
@@ -179,11 +186,11 @@ export function useVoiceDictation({
       return;
     }
 
-    setError(null);
+    clearError();
     resetStreamingState();
     try {
       const selectedMimeType = selectRecordingMimeType();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await openMicrophone();
       const options: MediaRecorderOptions = { audioBitsPerSecond: RECORDED_BITS_PER_SECOND };
       if (selectedMimeType) options.mimeType = selectedMimeType;
       const recorder = new MediaRecorder(stream, options);
@@ -218,9 +225,10 @@ export function useVoiceDictation({
       stopMediaStream();
       setIsRecording(false);
       setActiveMode(null);
+      setMicrophoneFailure(err instanceof MicrophoneError ? err.failure : null);
       setError(getVoiceErrorMessage(err));
     }
-  }, [finishRecorded, onTranscribeAudio, resetStreamingState, stopMediaStream]);
+  }, [clearError, finishRecorded, onTranscribeAudio, resetStreamingState, stopMediaStream]);
 
   const handleDeepgramMessage = useCallback((data: string) => {
     const resultMetadata = readResultsMetadata(data);
@@ -267,13 +275,13 @@ export function useVoiceDictation({
       return;
     }
 
-    setError(null);
+    clearError();
     resetStreamingState();
     serverErrorRef.current = null;
     setIsTranscribing(true);
     try {
       const selectedMimeType = selectRecordingMimeType();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await openMicrophone();
       let socket: WebSocket;
       if (onCreateStreamingSocket) {
         socket = await openStreamingSocket(onCreateStreamingSocket(), handleDeepgramMessage);
@@ -326,9 +334,10 @@ export function useVoiceDictation({
       setIsRecording(false);
       setIsTranscribing(false);
       setActiveMode(null);
+      setMicrophoneFailure(err instanceof MicrophoneError ? err.failure : null);
       setError(getVoiceErrorMessage(err));
     }
-  }, [handleDeepgramMessage, onCreateStreamingSocket, onFinalizeStreamingAudio, onGetDeepgramToken, resetStreamingState, stopMediaStream]);
+  }, [clearError, handleDeepgramMessage, onCreateStreamingSocket, onFinalizeStreamingAudio, onGetDeepgramToken, resetStreamingState, stopMediaStream]);
 
   /** Stops and inserts the words so far; `notice` then shows in the error line. */
   const stopStreaming = useCallback(async (notice?: string) => {
@@ -461,11 +470,28 @@ export function useVoiceDictation({
     interimTranscript,
     streamingTranscript,
     error,
+    microphoneFailure,
     clearError,
     start,
     stop,
     toggle,
   };
+}
+
+/** getUserMedia's refusal, kept apart from every other failure: only it says something about the microphone. */
+class MicrophoneError extends Error {
+  constructor(message: string, readonly failure: MicrophoneFailure | null) {
+    super(message);
+    this.name = 'MicrophoneError';
+  }
+}
+
+async function openMicrophone(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    throw new MicrophoneError(getVoiceErrorMessage(err), microphoneFailureOf(err instanceof Error ? err.name : ''));
+  }
 }
 
 function selectRecordingMimeType(): string | undefined {

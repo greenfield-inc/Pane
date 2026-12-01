@@ -35,6 +35,7 @@ import { registerClipboardHandlers } from './clipboard';
 import { registerResourceMonitorHandlers } from './resourceMonitor';
 import { registerOnboardingHandlers } from './onboarding';
 import { registerVoiceHandlers } from './voice';
+import { registerMicrophoneHandlers } from './microphone';
 import { registerPaneChatHandlers } from './paneChat';
 import { registerSshHostHandlers } from './sshHosts';
 import { registerSshRouteHandlers } from './sshRoutes';
@@ -210,6 +211,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerResourceMonitorHandlers(ipcMain, services, commandRegistry);
   registerAgentUsageHandlers(ipcMain, services, commandRegistry);
   registerVoiceHandlers(ipcMain, services, commandRegistry);
+  registerMicrophoneHandlers(ipcMain);
   registerPaneChatHandlers(ipcMain, services, commandRegistry);
   registerChatTabHandlers(ipcMain, services, commandRegistry);
   registerSshHostHandlers(ipcMain, services, commandRegistry);
