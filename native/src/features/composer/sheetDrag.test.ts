@@ -22,6 +22,14 @@ describe('dragging a composer sheet down', () => {
     expect(shouldDismiss({ translationY: 200, velocityY: -500, height: 300 })).toBe(false);
   });
 
+  it('holds its thresholds at the edge: a third exactly stays, 800 dp/s closes, -200 dp/s still counts as down', () => {
+    expect(shouldDismiss({ translationY: 100, velocityY: 0, height: 300 })).toBe(false);
+    expect(shouldDismiss({ translationY: 20, velocityY: 800, height: 300 })).toBe(true);
+    expect(shouldDismiss({ translationY: 20, velocityY: 799, height: 300 })).toBe(false);
+    expect(shouldDismiss({ translationY: 200, velocityY: -200, height: 300 })).toBe(true);
+    expect(shouldDismiss({ translationY: 200, velocityY: -201, height: 300 })).toBe(false);
+  });
+
   it('stays open before the sheet has been measured', () => {
     expect(shouldDismiss({ translationY: 50, velocityY: 0, height: 0 })).toBe(false);
   });

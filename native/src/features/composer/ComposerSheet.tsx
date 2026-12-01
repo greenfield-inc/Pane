@@ -109,9 +109,11 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
                 style={styles.handle}
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel="Close"
+                accessibilityLabel="Close sheet"
                 accessibilityHint="Drag down to close"
-                onAccessibilityTap={onClose}
+                // VoiceOver's and TalkBack's double tap: neither can drag.
+                accessibilityActions={[{ name: 'activate' }]}
+                onAccessibilityAction={onClose}
               >
                 <View style={[styles.grabber, { backgroundColor: theme.colors.border }]} />
               </View>
