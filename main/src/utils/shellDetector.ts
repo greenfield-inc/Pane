@@ -188,7 +188,7 @@ export class ShellDetector {
 
     for (const dir of pathDirs) {
       // A relative entry (".", "") would be read inside whatever folder Pane runs in.
-      if (!path.isAbsolute(dir)) continue;
+      if (process.platform === 'win32' && !path.isAbsolute(dir)) continue;
       const fullPath = path.join(dir, name);
       if (fs.existsSync(fullPath)) {
         try {
