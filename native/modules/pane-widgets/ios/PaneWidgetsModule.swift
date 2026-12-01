@@ -1,0 +1,82 @@
+import ExpoModulesCore
+import Foundation
+import WidgetKit
+
+/// Hands the home-screen widgets their data. JavaScript builds one status
+/// snapshot (native/src/features/widgets/widgetSnapshot.ts) and passes it here
+/// as JSON; this saves it where the widget extension (native/targets/widgets)
+/// reads it, then asks iOS to redraw the widgets. The snapshot holds names and
+/// counts only: no token ever goes into the shared folder.
+public class PaneWidgetsModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("PaneWidgets")
+
+    AsyncFunction("setSnapshot") { (json: String) in
+      try PaneWidgetSnapshotFile.write(json)
+      WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // Whether any Pane widget is on the home screen or the lock screen: the
+    // app only reads its computers for the widgets when one is.
+    AsyncFunction("hasWidgets") { (promise: Promise) in
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        switch result {
+        case .success(let widgets): promise.resolve(!widgets.isEmpty)
+        case .failure(let error): promise.reject(WidgetListException(error.localizedDescription))
+        }
+      }
+    }
+  }
+}
+
+/// The snapshot file in the app group the app shares with its widget
+/// extension. The group, folder and file name must match `SnapshotStore` in
+/// native/targets/widgets/Snapshot.swift.
+enum PaneWidgetSnapshotFile {
+  static let appGroup = "group.com.dcouple.pane.mobile"
+  static let folder = "widgets"
+  static let fileName = "snapshot.json"
+
+  /// Replaces the file in one step, so a widget drawing at the same moment
+  /// reads either the old snapshot or the new one, never half of one.
+  static func write(_ json: String) throws {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
+      throw WidgetAppGroupMissingException(appGroup)
+    }
+    let directory = container.appendingPathComponent(folder, isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      // Readable after the first unlock, so lock-screen widgets can draw
+      // while the phone is locked.
+      try Data(json.utf8).write(
+        to: directory.appendingPathComponent(fileName),
+        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+      )
+    } catch {
+      throw WidgetSnapshotWriteException(error.localizedDescription)
+    }
+  }
+}
+
+/// The build has no access to the app group: the app's entitlements lack it,
+/// or the provisioning profile was made without it.
+final class WidgetAppGroupMissingException: GenericException<String>, @unchecked Sendable {
+  override var reason: String {
+    "The widgets' snapshot was not saved because this build has no access to the app group \(param). "
+      + "Add it to ios.entitlements[\"com.apple.security.application-groups\"] in app.json and rebuild the app."
+  }
+}
+
+/// iOS could not say which widgets are placed.
+final class WidgetListException: GenericException<String>, @unchecked Sendable {
+  override var reason: String {
+    "iOS could not list the placed Pane widgets, so they were not refreshed this time: \(param)"
+  }
+}
+
+/// The shared folder exists but the file could not be written.
+final class WidgetSnapshotWriteException: GenericException<String>, @unchecked Sendable {
+  override var reason: String {
+    "The widgets' snapshot could not be written to the app group folder: \(param)"
+  }
+}

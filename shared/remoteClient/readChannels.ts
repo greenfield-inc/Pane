@@ -82,6 +82,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'projects:detect-branch',
   'remote:pwa-affordances',
   'mobile:push-status',
+  // A computer's last two hours as letters, for the phone's Status board widget; nothing on the host changes.
+  'mobile:status-history',
   'runpane:workspace:state',
   'runpane:workspaces:machines',
   'runpane:loops:list',

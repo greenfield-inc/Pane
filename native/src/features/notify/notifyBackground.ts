@@ -10,6 +10,7 @@ import { invokeChannel } from '@/daemon/invoke';
 import { parseGrantPush, parseNotifyPush, type NotifyPush } from '@/features/links/links';
 import { clearPaneNotifications, devicePush, dismissNotifyAlerts, getInstallationId, LOUD_NOTICE } from '@/features/notifications/device';
 import { requestPushRegistration } from '@/features/notifications/usePushSetup';
+import { refreshWidgetsNow } from '@/features/widgets/widgetSync';
 
 import { commandForAction, IOS_BUTTONS_OPEN_APP, NOTIFY_CATEGORY, notifyCategories, optionsCategory, sendNotifyCommand, type NotifySendResult } from './notifyActions';
 
@@ -98,6 +99,8 @@ async function receive(payload: unknown): Promise<void> {
   if (await handBackGrant(payload)) return;
   const push = parseNotifyPush(payload);
   if (!push) return;
+  // A question started or stopped waiting: the home-screen widgets show it without waiting for their next refresh.
+  void refreshWidgetsNow();
   if (push.clear) {
     await dismissNotifyAlerts(alert => alert.host === push.host && alert.notifyId === push.notifyId);
     if (Platform.OS === 'android') await Notifications.deleteNotificationCategoryAsync(`${NOTIFY_CATEGORY.options}.${push.notifyId}`).catch(() => false);

@@ -20,6 +20,7 @@ import { SharedCredentialSync } from '@/features/hosts/SharedCredentialSync';
 import { NotificationTapRouter, NotifyAlertCleanup } from '@/features/notifications/NotificationRouting';
 import { PushRegistrationSync } from '@/features/notifications/usePushSetup';
 import { TerminalPrewarm } from '@/features/terminal/TerminalPrewarm';
+import { WidgetSnapshotSync } from '@/features/widgets/widgetSync';
 import { useTheme } from '@/theme';
 import { ActionMenuHost, ToastHost } from '@/ui';
 import { ColumnActive } from '@/features/controller/focusContext';
@@ -89,6 +90,7 @@ export default function RootLayout() {
           <ControllerInput />
           <CheatSheet />
           <NotificationTapRouter />
+          <WidgetSnapshotSync />
           {/* Over every screen: the app's one toast, and Android's long-press menu. */}
           <ToastHost />
           <ActionMenuHost />

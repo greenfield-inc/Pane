@@ -1,0 +1,175 @@
+import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
+
+import { buildAllMachinesList, recentlyOpened, type MachineFeed, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
+import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
+
+import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
+
+/** One saved computer as the widgets need it: its feed (features/allMachines), colour and history. */
+export interface WidgetComputer {
+  feed: MachineFeed;
+  color: WidgetColor;
+  /** Its last two hours (`mobile:status-history`); null from a computer whose Pane is too old to report it. */
+  history: StatusHistory | null;
+}
+
+export interface BuildWidgetSnapshotInput {
+  /** Saved computers, in saved order. None: the widgets say "Pair a computer". */
+  computers: readonly WidgetComputer[];
+  /** When this phone last opened each Pane, by computer, then Pane id (features/home/openedOnPhone.ts). */
+  onPhone?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** Epoch ms of the newest fresh read. */
+  updatedAt: number;
+  now: number;
+  /** A clock time in the phone's own format: "9:40". */
+  clock(at: number): string;
+}
+
+/** How many rows each list keeps: more than the largest widget draws, so a scrolling one has some to scroll. */
+const ROWS = 12;
+const QUESTIONS = 6;
+
+const NO_COUNTS = { all: null, needs: null, working: null, ready: null };
+
+/**
+ * The snapshot the three widgets draw, from the same rows Home lists: Home's counts, Pinned and
+ * Recent, what waits on the person, and each computer's line. Pure, so the app and its background
+ * refresh write the same thing.
+ */
+export function buildWidgetSnapshot({ computers, onPhone = {}, updatedAt, now, clock }: BuildWidgetSnapshotInput): WidgetSnapshot {
+  const empty: Omit<WidgetSnapshot, 'state'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [] };
+  if (computers.length === 0) return { ...empty, state: 'unpaired' };
+  const feeds = computers.map(computer => computer.feed);
+  if (feeds.every(feed => feed.snapshot === undefined)) return { ...empty, state: 'loading' };
+
+  const list = buildAllMachinesList(feeds, '', now);
+  const byKey = new Map(computers.map(computer => [computer.feed.key, computer]));
+  const panes = list.recent.filter((row): row is PaneRecentRow => row.type === 'pane');
+  const waitingInTerminal = terminalWaiting(list);
+  const asking = list.waiting.filter(row => row.waiting);
+
+  const paneRow = (row: PaneRecentRow): WidgetPaneRow => {
+    const computer = byKey.get(row.machineKey);
+    const since = computer?.feed.offlineSince;
+    return {
+      id: row.key,
+      name: row.pane.name,
+      status: statusOf(row),
+      paused: row.pane.paused !== undefined,
+      faded: row.stale,
+      at: row.pane.activeAt,
+      detail: row.stale && since !== undefined ? `Offline since ${clock(since)}` : null,
+      machineName: computer?.feed.name ?? '',
+      machineColor: computer?.color ?? NEUTRAL,
+      link: paneLink(row.machineKey, row.pane.id),
+    };
+  };
+
+  // "Can't reach a computer": no fresh data from the computer most rows are on.
+  const busiest = [...computers].sort((a, b) => rowsOn(panes, b.feed.key) - rowsOn(panes, a.feed.key))[0];
+  const lost = busiest?.feed.offlineSince !== undefined ? busiest.feed : undefined;
+  const lostSince = lost?.offlineSince !== undefined ? clock(lost.offlineSince) : '';
+
+  const pinned = panes.filter(row => row.pane.pinned);
+  const pinnedKeys = new Set(pinned.map(row => row.key));
+  const opened = recentlyOpened(list.recent, onPhone).filter((row): row is PaneRecentRow => row.type === 'pane' && !pinnedKeys.has(row.key));
+
+  const waiting: WidgetQuestion[] = [
+    ...asking.map(row => question(row)),
+    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], link: paneLink(row.machineKey, row.pane.id) })),
+  ];
+
+  return {
+    version: WIDGET_SNAPSHOT_VERSION,
+    updatedAt,
+    state: 'ready',
+    unreachable: lost ? { name: lost.name, since: lostSince, note: `Can't reach ${lost.name}. Showing ${lostSince}.` } : null,
+    counts: lost ? NO_COUNTS : boardCounts(list),
+    machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: needsOn(asking, waitingInTerminal, computer.feed.key), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
+    pinned: pinned.slice(0, ROWS).map(paneRow),
+    recent: opened.slice(0, ROWS).map(paneRow),
+    waiting: waiting.slice(0, QUESTIONS),
+    working: tilePanes(panes, 'working').slice(0, ROWS).map(paneRow),
+    ready: tilePanes(panes, 'ready').slice(0, ROWS).map(paneRow),
+  };
+}
+
+const NEUTRAL: WidgetColor = { light: '#6b7280', dark: '#6e7681' };
+
+/** The row's glyph: `blocked` reads Needs you and `done` (an unseen finish) reads Ready, as in the app. */
+function statusOf(row: PaneRecentRow): WidgetStatus {
+  if (row.pane.status === 'blocked') return 'needs';
+  if (row.pane.status === 'working') return 'working';
+  return row.pane.status === 'done' ? 'ready' : 'idle';
+}
+
+function question(row: WaitingRow): WidgetQuestion {
+  if (row.type === 'permission') {
+    // A permission request is answered on the Pane's own sheet, so it opens the Pane.
+    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], link: paneLink(row.machineKey, row.request.sessionId) };
+  }
+  const { item } = row;
+  return {
+    id: row.key,
+    kind: 'approval',
+    from: item.source.session?.name ?? item.source.name,
+    question: item.title,
+    at: row.at,
+    choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
+    link: `pane://approval/${encodeURIComponent(item.id)}?host=${encodeURIComponent(row.machineKey)}`,
+  };
+}
+
+function machineLine(computer: WidgetComputer, { lost, needs, working, now, clock }: { lost: boolean; needs: number; working: number; now: number; clock(at: number): string }): WidgetMachine {
+  const { feed } = computer;
+  const since = feed.offlineSince;
+  // A computer that never answered has nothing to show and no time to say.
+  const reachable = since === undefined && feed.snapshot !== undefined;
+  let label = 'Idle';
+  if (lost) label = 'Can\'t reach';
+  else if (since !== undefined) label = `Offline since ${clock(since)}`;
+  else if (!reachable) label = 'Offline';
+  else if (needs > 0) label = needs === 1 ? '1 needs you' : `${needs} need you`;
+  else if (working > 0) label = `${working} working`;
+  return {
+    key: feed.key,
+    name: feed.name,
+    color: computer.color,
+    reachable,
+    label,
+    labelNeeds: reachable && needs > 0,
+    strip: computer.history ? stripAt(computer.history, now, since) : null,
+    link: `pane://machine/${encodeURIComponent(feed.key)}`,
+  };
+}
+
+/**
+ * A computer's history as the 24 slots ending now. The slots the computer reported keep their
+ * letter; slots it has not reported yet (it went quiet, or the read is old) are `o`, as is every
+ * slot after `offlineSince`.
+ */
+export function stripAt(history: StatusHistory, now: number, offlineSince?: number): string {
+  const { slotMs, endsAt, slots } = history;
+  if (slotMs <= 0 || slots.length === 0) return 'o'.repeat(STATUS_HISTORY_SLOTS);
+  const lastIndex = Math.floor(now / slotMs);
+  const reportedLast = Math.round(endsAt / slotMs) - 1;
+  const cutoff = offlineSince === undefined ? Infinity : Math.floor(offlineSince / slotMs);
+  let strip = '';
+  for (let index = lastIndex - STATUS_HISTORY_SLOTS + 1; index <= lastIndex; index += 1) {
+    const letter = slots[slots.length - 1 - (reportedLast - index)];
+    strip += letter !== undefined && index <= cutoff && 'bwdio'.includes(letter) ? letter : 'o';
+  }
+  return strip;
+}
+
+function rowsOn(panes: readonly RecentRow[], key: string): number {
+  return panes.filter(row => row.machineKey === key).length;
+}
+
+function needsOn(asking: readonly WaitingRow[], inTerminal: readonly PaneRecentRow[], key: string): number {
+  return asking.filter(row => row.machineKey === key).length + inTerminal.filter(row => row.machineKey === key).length;
+}
+
+function paneLink(machineKey: string, paneId: string): string {
+  return `pane://pane/${encodeURIComponent(paneId)}?host=${encodeURIComponent(machineKey)}`;
+}

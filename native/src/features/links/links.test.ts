@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
-import { isPushForPane, openHref, openRoute, parseIncomingLink, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
+import { isPushForPane, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
 
 const work: RemotePaneConnectionProfile = { id: 'Work Mac:http://127.0.0.1:42157:abcd1234', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157', token: 't', transport: 'http+sse' };
 const home: RemotePaneConnectionProfile = { id: 'Home:https://home.tail.ts.net:efgh5678', label: 'Home', baseUrl: 'https://home.tail.ts.net', token: 't', transport: 'http+sse' };
@@ -161,6 +161,27 @@ describe('parseIncomingLink', () => {
     expect(parseIncomingLink('https://runpane.net/glassesfoo')).toEqual({ type: 'route' });
   });
 
+  it('opens an approval on its own screen, on the computer it names', () => {
+    expect(parseIncomingLink('pane://approval/q-1?host=devbox')).toEqual({ type: 'open', target: { host: 'devbox', notifyId: 'q-1' } });
+    expect(parseIncomingLink('pane://approval/q-1')).toEqual({ type: 'route' });
+  });
+
+  it('opens Home on one computer', () => {
+    expect(parseIncomingLink('pane://machine/Work%20Mac%3Ahttp%3A%2F%2F127.0.0.1')).toEqual({ type: 'open', target: { host: 'Work Mac:http://127.0.0.1', only: true } });
+    expect(parseIncomingLink('pane://machine/')).toEqual({ type: 'route' });
+  });
+
+  it('opens Home, on one of its four counts when the link names it', () => {
+    expect(parseIncomingLink('pane://home')).toEqual({ type: 'home' });
+    expect(parseIncomingLink('pane://home?tile=needs')).toEqual({ type: 'home', tile: 'needs' });
+    expect(parseIncomingLink('pane://home?tile=everything')).toEqual({ type: 'home' });
+    expect(parseIncomingLink('pane://home/elsewhere')).toEqual({ type: 'route' });
+  });
+
+  it('opens the Recent list', () => {
+    expect(parseIncomingLink('pane://recent')).toEqual({ type: 'recent' });
+  });
+
   it('leaves other links alone', () => {
     expect(parseIncomingLink('pane-remote://eyJhIjoxfQ')).toEqual({ type: 'route' });
     expect(parseIncomingLink('pane://settings')).toEqual({ type: 'route' });
@@ -222,5 +243,17 @@ describe('a push tap', () => {
   it('ignores a Session Pane on an alert that names no question (a Pane\'s attention alert)', () => {
     const tap = { trigger: { type: 'push', payload: { hostProfileId: work.id, paneId: 'worker', sessionPaneId: 'session-ws', aps: {} } } };
     expect(parsePushTarget(tap)).toEqual({ host: work.id, paneId: 'worker' });
+  });
+});
+
+describe('placeHref', () => {
+  it('routes Home and Recent links, carrying the count to select', () => {
+    expect(placeHref({ type: 'home' })).toBe('/');
+    expect(placeHref({ type: 'home', tile: 'working' })).toBe('/?tile=working');
+    expect(placeHref({ type: 'recent' })).toBe('/?sheet=recent');
+  });
+
+  it('marks a computer link so Home shows that computer alone', () => {
+    expect(openHref({ host: 'devbox', only: true })).toBe('/open?host=devbox&only=1');
   });
 });

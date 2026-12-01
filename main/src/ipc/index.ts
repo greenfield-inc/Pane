@@ -53,6 +53,11 @@ import { registerPermissionHandlers } from './permissions';
 import { registerAgentUsageHandlers } from './agentUsage';
 import { registerFeedbackHandlers } from './feedback';
 import { registerMobilePushHandlers } from './mobilePush';
+import { registerStatusHistoryHandlers } from './statusHistory';
+import { getAppDirectory } from '../utils/appDirectory';
+import { panelManager } from '../services/panelManager';
+import { terminalPanelManager } from '../services/terminalPanelManager';
+import path from 'path';
 import { registerSharedCredentialHandlers } from './sharedCredentials';
 import { registerPaneSecretHandlers } from './paneSecrets';
 import { registerCustomThemeHandlers } from './customTheme';
@@ -152,6 +157,15 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerDesktopAlertHandlers(ipcMain, services);
   const notify = registerNotifyHandlers(ipcMain, services, commandRegistry);
   services.notifyService = notify;
+  // The phone's Status board widget: this computer's last two hours, kept beside its other data.
+  const statusHistory = registerStatusHistoryHandlers(ipcMain, commandRegistry, {
+    file: path.join(getAppDirectory(), 'status-history.json'),
+    agents: terminalPanelManager,
+    notify,
+    // A terminal the manager still watches, or a chat tab that still exists.
+    stillOpen: (panelId) => terminalPanelManager.getAgentStatus(panelId) !== undefined || panelManager.getPanel(panelId)?.type === 'chat',
+  });
+  app.on('will-quit', () => statusHistory.stop());
   const raiseMainWindow = (): BrowserWindow | undefined => {
     const window = services.getMainWindow();
     if (!window || window.isDestroyed()) return undefined;

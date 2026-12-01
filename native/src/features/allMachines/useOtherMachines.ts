@@ -39,7 +39,7 @@ export function useOtherMachines(profiles: readonly RemotePaneConnectionProfile[
   const results = useQueries({
     queries: profiles.map(profile => ({
       queryKey: [profile.id, SNAPSHOT, profile.baseUrl],
-      queryFn: () => readMachine(profile),
+      queryFn: () => readMachineSnapshot(profile, queryClient.getQueryData<MachineSnapshot>([profile.id, SNAPSHOT, profile.baseUrl])),
       enabled,
       refetchInterval: ALL_MACHINES_REFRESH_MS,
       staleTime: ALL_MACHINES_REFRESH_MS,
@@ -59,8 +59,11 @@ export function useOtherMachines(profiles: readonly RemotePaneConnectionProfile[
   });
 }
 
-async function readMachine(profile: RemotePaneConnectionProfile): Promise<MachineSnapshot> {
-  const previous = queryClient.getQueryData<MachineSnapshot>([profile.id, SNAPSHOT, profile.baseUrl]);
+/**
+ * One machine's lists, read without connecting to it. `previous` is its last answer: a Pane that
+ * was working then and is idle now reads as Ready, and a read that failed keeps its last list.
+ */
+export async function readMachineSnapshot(profile: RemotePaneConnectionProfile, previous: MachineSnapshot | undefined): Promise<MachineSnapshot> {
   return withMachineClient(profile, async client => {
     // Hosts without Sessions or Notify answer those reads as unknown channels; the list goes on
     // without them. Any other failure, such as a read that timed out, keeps the last answer.

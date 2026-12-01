@@ -2625,6 +2625,11 @@ Version: 57.0.5
 Author: 650 Industries, Inc.
 Homepage: https://docs.expo.dev/versions/latest/sdk/audio/
 
+Package: expo-background-task
+Version: 57.0.24
+Author: 650 Industries, Inc.
+Homepage: https://docs.expo.dev/versions/latest/sdk/background-task/
+
 Package: expo-build-properties
 Version: 57.0.20
 Author: 650 Industries, Inc.

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Status board widget. It is placed at 4x2 cells and can be resized from 2x2 up to the whole screen;
+  the widget picks its layout from the size it is given. Pane redraws it itself (on every new
+  snapshot and every 15 minutes), so the system's own update timer is off.
+  On Android 16 and newer the copy in res/xml-v36 is used instead; keep the two the same apart from
+  its widgetCategory (src/features/widgets/androidWidgetInfo.test.ts checks it).
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+  android:description="@string/pw_status_description"
+  android:initialLayout="@layout/glance_default_loading_layout"
+  android:minWidth="250dp"
+  android:minHeight="110dp"
+  android:minResizeWidth="110dp"
+  android:minResizeHeight="110dp"
+  android:maxResizeWidth="1200dp"
+  android:maxResizeHeight="900dp"
+  android:targetCellWidth="4"
+  android:targetCellHeight="2"
+  android:resizeMode="horizontal|vertical"
+  android:widgetCategory="home_screen"
+  android:previewImage="@drawable/pw_preview_status"
+  android:updatePeriodMillis="0" />
