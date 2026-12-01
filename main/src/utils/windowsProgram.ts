@@ -360,12 +360,13 @@ const BATCH_KEYWORDS = new Set(['call', 'do', 'else', 'eof', 'equ', 'exist', 'fo
  * split where `cmd` splits (quotes of every kind included, so `for /f %%i in ('node -v')` gives
  * `node`), and `g++` or `node.exe` comes out whole. A word that holds a folder
  * (`%~dp0\node_modules\npm\bin\npm-cli.js`) is dropped: `cmd` goes straight to that file, so a
- * project's `bin.js` or `npm.js` has nothing to answer for.
+ * project's `bin.js` or `npm.js` has nothing to answer for. A `/` is not a folder to `cmd`: it
+ * reads `tool/x` as the program `tool` with a switch, so the part before it is kept.
  */
 function wordsOf(text: string): string[] {
   return text.toLowerCase()
     .split(/[\s"'`&|()<>^=,;@]+/)
-    .filter(word => !/[\\/]/.test(word))
+    .map(word => word.replace(/\/.*$/, '')).filter(word => !word.includes('\\'))
     .flatMap(word => word.split(/[%!:*?]+/))
     .filter(Boolean);
 }

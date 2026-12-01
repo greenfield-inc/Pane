@@ -556,6 +556,17 @@ describe.runIf(onWindows)('what a repository must not be able to do', () => {
     expect(batchFileCouldStartFrom(path.join(root, 'tools', 'forshim.cmd'), path.join(root, 'project'))).toBe(true);
   });
 
+  it.each(['tool/x', 'call tool/x /y', 'tool.cmd/x', '@TOOL/Q'])('sees a program a batch file names with a switch written against it: %s', (text) => {
+    const root = tempFolder();
+    plant(path.join(root, 'tools'));
+    fs.writeFileSync(path.join(root, 'tools', 'switchshim.cmd'), `${text}\r\n`);
+    plant(path.join(root, 'project'), 'tool.cmd');
+    const options = { cwd: path.join(root, 'project'), path: path.join(root, 'tools'), env: { KEEP: '1' } };
+
+    expect(batchFileCouldStartFrom(path.join(root, 'tools', 'switchshim.cmd'), options.cwd)).toBe(true);
+    expect(windowsShellCommand('switchshim', options).env).toMatchObject({ NoDefaultCurrentDirectoryInExePath: '1' });
+  });
+
   it('takes no words from a path, so ordinary project files do not turn the variable on for a shim', () => {
     // The files a JavaScript project keeps at its root, named like folders and scripts in the shim's paths.
     const { shim, ...options } = shimProject('bin.js', 'pnpm.js', 'pnpm.cjs', 'node_modules.cmd', 'index.js', 'cli.js', 'setup.cmd');
