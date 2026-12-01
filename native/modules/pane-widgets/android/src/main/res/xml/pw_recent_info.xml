@@ -3,6 +3,8 @@
   The Recent Panes widget. It is placed at 4x2 cells and can be resized from 2x2 up to the whole screen;
   the widget picks its layout from the size it is given. Pane redraws it itself (on every new
   snapshot and every 15 minutes), so the system's own update timer is off.
+  On Android 16 and newer the copy in res/xml-v36 is used instead; keep the two the same apart from
+  its widgetCategory (src/features/widgets/androidWidgetInfo.test.ts checks it).
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
   android:description="@string/pw_recent_description"
