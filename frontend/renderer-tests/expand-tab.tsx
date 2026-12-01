@@ -159,7 +159,8 @@ createRoot(document.getElementById('root')!).render(
                 ? <TodoSplit detail={todoDetail} split={{ all: [todoItem], extras: [], closed: [], items: [todoItem], active: 0, hidden: false, reveal: null, todoShown: false }} dispatch={() => undefined} approval={null} onOpenApproval={() => undefined} onCloseApproval={() => undefined} onAttached={() => undefined} idBase="fixture" />
                 : <Slot />}
         </div>
-        <aside className="relative w-[260px] shrink-0 border-l border-border-primary p-3 text-text-primary" data-expand-keep data-testid="right-sidebar">
+        {/* Inline width: Tailwind builds only classes it finds under src/. */}
+        <aside className="relative shrink-0 border-l border-border-primary p-3 text-text-primary" style={{ width: 260 }} data-expand-keep data-testid="right-sidebar">
           Details <button type="button">Refresh</button>
         </aside>
         </div>

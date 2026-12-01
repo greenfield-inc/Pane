@@ -58,12 +58,12 @@ export interface ExpandedArea {
  * and its approval column, Approvals, a to-do page, Autopilot). The left sidebar is outside it, and
  * so is the title bar.
  */
-export const EXPAND_STAGE = '[data-expand-stage]';
+const EXPAND_STAGE = '[data-expand-stage]';
 /**
  * A right-hand sidebar inside a stage (a Pane's details, a Session's details, a to-do's details): it
  * stays visible and usable beside an expanded tab, which stops at its edge.
  */
-export const EXPAND_KEEP = '[data-expand-keep]';
+const EXPAND_KEEP = '[data-expand-keep]';
 const MAIN = '[data-pane-part="main"]';
 
 /**
