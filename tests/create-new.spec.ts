@@ -699,31 +699,47 @@ for (const theme of ['light', 'dark'] as const) {
     const ring = () => composer.evaluate(node => getComputedStyle(node).boxShadow);
     const fill = () => name.evaluate(node => getComputedStyle(node).backgroundColor);
     const [restRing, restFill] = [await ring(), await fill()];
+    // The ring is a 2px spread (a dropped ring-2 left only the resting 1px hairline, QA re-check).
+    const spreads = (shadow: string) => [...shadow.matchAll(/0px 0px 0px (\d+)px/g)].map(match => Number(match[1])).filter(spread => spread > 0);
+    expect(spreads(restRing)).toEqual([1]);
     await page.keyboard.press('Tab');
     await expect(name).toBeFocused();
-    await expect.poll(ring).not.toBe(restRing);
+    await expect.poll(async () => spreads(await ring())).toEqual([2]);
     await expect.poll(fill).not.toBe(restFill);
-    const nameRing = await ring();
     await page.keyboard.press('Tab');
     await expect(message).toBeFocused();
-    // Message keeps the composer's ring, and the name row's fill goes, so the two read differently.
-    await expect.poll(ring).toBe(nameRing);
+    // Message keeps the ring, and the name row's fill goes, so the two read differently.
+    await expect.poll(async () => spreads(await ring())).toEqual([2]);
     await expect.poll(fill).toBe(restFill);
-    // Placeholder against the composer's own surface.
-    const ratios = await composer.evaluate(node => {
-      const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
-      const luminance = ([r, g, b]: number[]) => {
-        const channel = (c: number) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    // Run on and Create show their own focus; the composer goes back to rest.
+    await page.keyboard.press('Tab');
+    await expect(dialog(page).getByRole('combobox', { name: 'Run on' })).toBeFocused();
+    await expect.poll(ring).toBe(restRing);
+    // Placeholders against what is behind them: the composer, and Name's fill while it has focus.
+    const contrast = () => composer.evaluate(node => {
+      const parse = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number);
+      const over = (top: string, under: number[]) => {
+        const [r, g, b, a = 1] = parse(top);
+        return [r, g, b].map((channel, index) => channel * a + under[index] * (1 - a));
       };
-      const background = luminance(rgb(getComputedStyle(node).backgroundColor));
+      const luminance = (rgb: number[]) => {
+        const linear = (c: number) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+      };
+      const surface = parse(getComputedStyle(node).backgroundColor).slice(0, 3);
       return [...node.querySelectorAll('input[type="text"], textarea')].map(field => {
-        const text = luminance(rgb(getComputedStyle(field, '::placeholder').color));
-        return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+        const behind = over(getComputedStyle(field).backgroundColor, surface);
+        const text = luminance(over(getComputedStyle(field, '::placeholder').color, behind));
+        const back = luminance(behind);
+        return (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05);
       });
     });
-    expect(ratios).toHaveLength(2);
-    for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+    const atRest = await contrast();
+    expect(atRest).toHaveLength(2);
+    for (const ratio of atRest) expect(ratio).toBeGreaterThanOrEqual(4.5);
+    await name.focus();
+    const [focusedName] = await contrast();
+    expect(focusedName).toBeGreaterThanOrEqual(4.5);
   });
 }
 

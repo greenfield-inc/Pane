@@ -162,6 +162,8 @@ const CREATE_LABELS = { session: 'Create session', pane: 'Create pane' } satisfi
 /** The main screen's heading: a greeting rather than a form title (round 6 polish). */
 const MAIN_GREETINGS = { session: 'What should we work on?', pane: 'Start a new Pane' } satisfies Record<CreateNewMode, string>;
 
+/** The composer's ring while you type in Name or Message. */
+const COMPOSER_TYPING_RING = 'has-[:is(input[type=text],textarea):focus]:ring-2 has-[:is(input[type=text],textarea):focus]:ring-[color:color-mix(in_srgb,var(--color-interactive-primary)_45%,transparent)]';
 /** Create: a neutral pill in the text colour, softer than the blue primary button. */
 const CREATE_PILL = 'h-9 bg-text-primary text-[13.5px] text-bg-primary shadow-none enabled:hover:bg-text-secondary enabled:hover:shadow-none focus-visible:ring-text-primary';
 /** A quiet text chip: no outline, a soft fill on hover and focus. */
@@ -619,14 +621,16 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         ))}
       </div>
       {/* The composer: an optional name, the message with its images, then Run on and Create. */}
-      {/* Focus inside shows as a tinted ring (QA #1809 polish, finding 1); a dragged image as the full accent. */}
-      <div data-testid="create-new-composer" className={cn(SOFT_SURFACE, 'transition-shadow focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--color-interactive-primary)_45%,transparent)]', dragging && 'ring-2 ring-interactive focus-within:ring-interactive')}>
+      {/* Typing in Name or Message shows a tinted ring (QA #1809 polish, finding 1); Run on and Create show their own
+          focus. `color:` keeps tailwind-merge from reading the colour as a ring width and dropping ring-2. A dragged image
+          shows the full accent. */}
+      <div data-testid="create-new-composer" className={cn(SOFT_SURFACE, 'transition-shadow', COMPOSER_TYPING_RING, dragging && 'ring-2 ring-interactive')}>
         <label htmlFor={nameId} className="sr-only">Session name</label>
         <input id={nameId} ref={nameRef} type="text" value={name} disabled={busy} autoComplete="off"
           onChange={event => setName(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); messageRef.current?.focus(); } }}
           placeholder="Session name (optional)"
-          className="mx-2 mt-2 block w-[calc(100%-1rem)] rounded-lg bg-transparent px-3 py-1.5 text-[13px] font-medium text-text-primary transition-colors placeholder:text-text-tertiary focus:bg-surface-hover focus:outline-none" />
+          className="mx-2 mt-2 block w-[calc(100%-1rem)] rounded-lg bg-transparent px-3 py-1.5 text-[13px] font-medium text-text-primary transition-colors placeholder:text-text-tertiary focus:bg-surface-hover focus:outline-none focus:placeholder:text-text-secondary" />
         <label htmlFor={messageId} className="sr-only">Message</label>
         <textarea id={messageId} ref={messageRef} value={message} disabled={busy} rows={3}
           onChange={event => setMessage(event.target.value)} onKeyDown={handleMessageKeyDown} onPaste={onPaste}
