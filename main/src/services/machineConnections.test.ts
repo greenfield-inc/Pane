@@ -200,6 +200,21 @@ describe('MachineConnections', () => {
     ]);
   });
 
+  it('says when an offline machine was last heard from, and forgets it once the machine is back', () => {
+    const { machines, client, connect } = setup(['build-box']);
+    connect('build-box');
+    const build = () => machines.list().find(machine => machine.id === 'build-box');
+
+    // The last heartbeat came at 9:13:50; the stream was called dead 12 s later.
+    client('build-box').lastHeardAt.mockReturnValue(Date.parse('2026-10-30T09:13:50.000Z'));
+    vi.setSystemTime(new Date('2026-10-30T09:14:02.000Z'));
+    client('build-box').options.onConnectionStateChange?.('reconnecting');
+    expect(build()).toMatchObject({ status: 'offline', offlineSince: '2026-10-30T09:14:02.000Z', lastHeardAt: '2026-10-30T09:13:50.000Z' });
+
+    connect('build-box');
+    expect(build()).not.toHaveProperty('lastHeardAt');
+  });
+
   it('learns each machine\'s install id from its ready event, and when it came online', () => {
     vi.setSystemTime(new Date('2026-11-12T20:00:00.000Z'));
     const { machines, client, connect } = setup(['build-box']);
@@ -392,7 +407,7 @@ describe('MachineConnections: which saved computers are yours (D-500)', () => {
           if (channel !== 'computers:routes-report' || !key) return undefined;
           return { machineId: `${saved.id}-install`, name: saved.id, relay: { id: key.computerId, address: 'https://relay.example', fingerprint: key.fingerprint, local: [] } };
         });
-        return { invoke, connect: vi.fn(async () => undefined), disconnect: vi.fn(async () => undefined), retryNow: vi.fn(async () => undefined), suspend: vi.fn(), resume: vi.fn(), openPortStream: vi.fn(), measureLatency: vi.fn(async () => 4) };
+        return { invoke, connect: vi.fn(async () => undefined), disconnect: vi.fn(async () => undefined), retryNow: vi.fn(async () => undefined), suspend: vi.fn(), resume: vi.fn(), openPortStream: vi.fn(), measureLatency: vi.fn(async () => 4), lastHeardAt: vi.fn(() => null) };
       },
       ownership: {
         check: async ({ name }) => { checks.push(name); return logins[name]; },

@@ -23,6 +23,12 @@ export interface MachineState {
   status: 'online' | 'connecting' | 'offline';
   /** When it went offline (ISO 8601); null unless `status` is `offline`. */
   offlineSince: string | null;
+  /**
+   * When a saved machine last sent an event or heartbeat, by this computer's clock (ISO 8601): how
+   * long it has been offline is measured from here. Set when it goes offline; absent while it is
+   * online, and for one that has not answered since Pane opened (nothing is kept across a restart).
+   */
+  lastHeardAt?: string;
   /** When a saved machine last came online (ISO 8601); absent unless `status` is `online`. */
   onlineSince?: string;
   /** The machine's install id ("Show cards on" names it by this): this computer's own, or a saved machine's from its last connection. Absent until it answers, and from releases before it. */

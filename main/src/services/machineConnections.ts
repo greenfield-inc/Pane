@@ -499,20 +499,26 @@ export class MachineConnections {
 
   private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, hostMachineId?: string, workspaceEntries?: boolean): void {
     const { state } = machine;
-    const before = `${state.status}|${state.offlineSince}|${state.installId}|${state.workspaceEntries}`;
+    const before = `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}`;
     if (hostMachineId) state.installId = hostMachineId;
     if (workspaceEntries !== undefined) state.workspaceEntries = workspaceEntries;
     if (status === 'connected') {
       if (state.status !== 'online') state.onlineSince = new Date().toISOString();
       state.status = 'online';
       state.offlineSince = null;
+      delete state.lastHeardAt;
     } else if (status === 'reconnecting' || status === 'error') {
       // The time it first stopped answering, kept through every retry.
-      if (state.status !== 'offline') state.offlineSince = new Date().toISOString();
+      if (state.status !== 'offline') {
+        state.offlineSince = new Date().toISOString();
+        // The stream is called dead up to 12 s after its last heartbeat: the outage began then.
+        const heard = machine.client.lastHeardAt();
+        if (heard !== null) state.lastHeardAt = new Date(heard).toISOString();
+      }
       state.status = 'offline';
       delete state.onlineSince;
     }
-    if (`${state.status}|${state.offlineSince}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
+    if (`${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
   }
 
   private emitMachines(): void {
