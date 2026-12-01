@@ -234,6 +234,28 @@ the APK with the upload key and uploads `pane-android.apk` and its SHA-256 to
 the `android-latest` pre-release, replacing the files there. The tag stays on
 the commit of the first publish; the release notes name the commit of the files.
 
+A test build takes about 6 minutes with its caches and 12 to 17 without. It
+restores the Gradle cache that `native-android.yml` saves, and saves three of
+its own:
+
+- `pane-direct-arm64-v8a-…`: the compiled `libpane_direct.so`. Its key covers
+  `direct/`, its build script and `build.gradle`, the React Native, Expo and
+  expo-modules-core versions and generated Gradle settings (which set the NDK
+  and minimum Android version), and `RUST_VERSION` and `CARGO_NDK_VERSION` at
+  the top of the job. To move to a newer Rust or `cargo-ndk`, change those two.
+- `apk-build-…`: Gradle's release build cache entries and ccache. A lockfile
+  change starts from the previous entry.
+- `apk-metro-…`: Metro's transform cache, used only with the exact lockfile
+  and app config it was saved under.
+
+A build with `publish` restores none of the three, so the published APK is
+compiled from the commit, and takes as long as a build without caches. A branch run reads the
+caches saved on `main` and saves only for its own branch. GitHub drops a cache
+nothing has read for 7 days, so the first test build after a quiet week is a
+slow one. To force a build from nothing, delete them: `gh cache list --key
+pane-direct-`, `--key apk-build-` and `--key apk-metro-`, then
+`gh cache delete <key>`.
+
 Once, a maintainer on the Mac that holds the upload key does steps 1 and 2
 before the first publish, and step 3 before or after it.
 

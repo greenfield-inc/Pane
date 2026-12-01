@@ -21,6 +21,16 @@ jobs:
     name: Build APK (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # What compiles libpane_direct.so. Both are part of its cache key, so a
+      # new version here rebuilds it.
+      RUST_VERSION: '1.100.1'
+      CARGO_NDK_VERSION: '4.1.2'
+    # A newer test build of a branch replaces the one still running. A running
+    # publish build is never cancelled.
+    concurrency:
+      group: native-apk-build-${{ github.ref }}-${{ inputs.publish }}
+      cancel-in-progress: ${{ !inputs.publish }}
 
     steps:
     # Fail before the long build, not after it.
@@ -81,21 +91,117 @@ jobs:
       working-directory: native
       run: pnpm exec expo prebuild --platform android --no-install
 
-    - name: Set up Rust for the pane-direct library
+    # A build with `publish` restores none of the three caches below and
+    # compiles everything they would have supplied.
+
+    # libpane_direct.so takes about six minutes to compile and everything after
+    # it waits for it, so it is kept under a key of all that decides how it is
+    # built: its source and build script, the module's build.gradle, the
+    # compilers pinned above, and the NDK and minimum Android version, which
+    # come from the React Native, Expo and expo-modules-core versions and the
+    # generated Gradle settings. On a hit the build skips Rust and the Gradle
+    # task that compiles it; the APK check below still requires the file.
+    - name: Read the versions the pane-direct library is built against
+      id: pane-direct-inputs
+      if: ${{ !inputs.publish }}
+      working-directory: native
       run: |
-        rustup toolchain install stable --profile minimal && rustup default stable
+        set -euo pipefail
+        versions="$(node -e "
+          const version = (name, base) => require(require.resolve(name + '/package.json', base ? { paths: [base] } : undefined)).version;
+          const expo = require.resolve('expo/package.json');
+          console.log(['rn' + version('react-native'), 'expo' + version('expo'), 'core' + version('expo-modules-core', expo)].join('-'));
+        ")"
+        echo "$versions"
+        echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the pane-direct library
+      id: pane-direct
+      if: ${{ !inputs.publish }}
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: native/modules/pane-direct/build/android/jniLibs/arm64-v8a/libpane_direct.so
+        key: pane-direct-arm64-v8a-rust${{ env.RUST_VERSION }}-ndk${{ env.CARGO_NDK_VERSION }}-${{ steps.pane-direct-inputs.outputs.versions }}-${{ hashFiles('direct/**', 'native/modules/pane-direct/scripts/build-android.sh', 'native/modules/pane-direct/android/build.gradle', 'native/android/build.gradle', 'native/android/gradle.properties') }}
+
+    - name: Set up Rust for the pane-direct library
+      if: steps.pane-direct.outputs.cache-hit != 'true'
+      run: |
+        rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
         rustup target add aarch64-linux-android
-        cargo install cargo-ndk --locked
+        cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+    # Two things the Gradle cache above cannot give a release build, kept in
+    # one small entry that this workflow saves itself. Both name each entry by
+    # everything it was made from, so an older entry is safe to start from.
+    # - The release entries of Gradle's build cache. The cache above comes from
+    #   debug builds; the build step lays these on top of it and afterwards
+    #   copies out the entries this build wrote.
+    # - ccache, for the C++ that React Native and its libraries compile, which
+    #   Gradle's build cache does not hold.
+    - name: Restore the release build caches
+      if: ${{ !inputs.publish }}
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.gradle/apk-build-cache
+          ~/.cache/ccache
+        key: apk-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'native/package.json', 'native/app.json', 'native/app.config.js') }}
+        restore-keys: apk-build-${{ runner.os }}-
+
+    # Metro's transform cache, for the JavaScript bundle. Metro does not name
+    # a transform by the Babel preset and plugin versions that made it, so this
+    # entry is used only with the exact lockfile and config it was saved under.
+    - name: Restore Metro's transform cache
+      if: ${{ !inputs.publish }}
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: /tmp/metro-cache
+        key: apk-metro-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'native/package.json', 'native/app.json', 'native/app.config.js', 'native/metro.config.js', 'native/babel.config.*') }}
+
+    # ccache only saves time, so a build goes on without it.
+    - name: Install ccache
+      if: ${{ !inputs.publish }}
+      run: |
+        command -v ccache > /dev/null && exit 0
+        if ! { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ccache; }; then
+          echo "::warning::ccache could not be installed, so this build compiles its C++ without it."
+        fi
 
     # The default Gradle heap and metaspace run out while compiling expo-updates.
+    # CMake reads the two launcher variables and runs each compile through ccache.
+    # A publish build does not use it.
     - name: Build release APK
       working-directory: native/android
       env:
         NODE_ENV: production
-      run: >-
-        ./gradlew assembleRelease --no-daemon --build-cache
-        -PreactNativeArchitectures=arm64-v8a
-        "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g"
+        PUBLISH: ${{ inputs.publish }}
+        CCACHE_MAXSIZE: 500M
+        # The NDK's files get new timestamps with each runner image.
+        CCACHE_COMPILERCHECK: content
+        SKIP_PANE_DIRECT: ${{ steps.pane-direct.outputs.cache-hit == 'true' && '-x :pane-direct:buildPaneDirect' || '' }}
+      run: |
+        if [ "$PUBLISH" != true ] && command -v ccache > /dev/null; then
+          export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ccache --zero-stats > /dev/null
+        fi
+        # Gradle's build cache is a flat directory of entries named by their key.
+        gradle_cache="$(find ~/.gradle/caches -maxdepth 1 -type d -name 'build-cache-*' | head -n 1)"
+        if [ -z "$gradle_cache" ]; then
+          gradle_cache="$HOME/.gradle/caches/build-cache-2"
+          echo "::notice::No Gradle build cache directory was restored; assuming $gradle_cache. If Gradle uses another name, release cache entries are neither read nor saved."
+        fi
+        mkdir -p "$gradle_cache" ~/.gradle/apk-build-cache
+        cp -r ~/.gradle/apk-build-cache/. "$gradle_cache"/
+        touch "$RUNNER_TEMP/build-start"
+        # shellcheck disable=SC2086 # SKIP_PANE_DIRECT is two words or none.
+        ./gradlew assembleRelease --no-daemon --build-cache \
+          -PreactNativeArchitectures=arm64-v8a \
+          "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g" \
+          $SKIP_PANE_DIRECT
+        find "$gradle_cache" -maxdepth 1 -type f -newer "$RUNNER_TEMP/build-start" \
+          ! -name '*.lock' ! -name '*.properties' -exec cp -t ~/.gradle/apk-build-cache {} +
+        ccache --show-stats || true
+        du -sh ~/.gradle/apk-build-cache ~/.cache/ccache /tmp/metro-cache || true
 
     - name: Check the APK carries the app and pane-direct
       working-directory: native/android/app/build/outputs/apk/release
