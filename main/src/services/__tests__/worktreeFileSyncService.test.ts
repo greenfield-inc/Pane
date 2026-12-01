@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { windowsProgramLookupEnv, worktreeFileSyncService } from '../worktreeFileSyncService';
+import { PROGRAM_CHECK_TIMEOUT_MS, windowsProgramLookupEnv, worktreeFileSyncService } from '../worktreeFileSyncService';
 import { DEFAULT_WORKTREE_FILE_SYNC_ENTRIES, type WorktreeFileSyncEntry } from '../../../../shared/types/worktreeFileSync';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -141,7 +141,8 @@ describe('worktreeFileSyncService', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    for (const root of tempRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+    // Windows refuses to remove a folder a program that has just exited still holds (EBUSY), so try again for a moment.
+    for (const root of tempRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it('keeps the .cursor entry in the default sync list so Cursor rules reach worktrees', () => {
@@ -1393,6 +1394,8 @@ describe('worktreeFileSyncService', () => {
       // Windows reads this name in any letter case, so it is put back under the spelling it had.
       const lookupKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath');
       const lookupSetting = lookupKey === undefined ? undefined : process.env[lookupKey];
+      // The real pnpm can take longer than Vitest's 5 seconds to start on a CI runner. Allow what Pane allows it, and a little more so Pane's own limit ends first.
+      const realProgramTimeoutMs = PROGRAM_CHECK_TIMEOUT_MS + 5_000;
 
       afterEach(() => {
         delete process.env.NoDefaultCurrentDirectoryInExePath;
@@ -1447,17 +1450,17 @@ describe('worktreeFileSyncService', () => {
         if (!result.nodeModulesCopySkipped) {
           expect(fs.existsSync(path.join(worktree, 'node_modules', 'pkg', 'index.js'))).toBe(true);
         }
-      });
+      }, realProgramTimeoutMs);
 
       it.each(['pnpm install --help', 'npm install --help'])('does not run a planted package manager for the install line, as Pane sends it (%s)', async (line) => {
         const { repo, runner } = plantedProject('pnpm-lock.yaml');
 
         // The same call the setup flow makes for the install: a line through cmd, with the lookup setting.
-        const outcome = await runner.execAsync(line, repo, { silent: true, env: windowsProgramLookupEnv('windows') }).catch((error: Error) => ({ stdout: '', stderr: error.message }));
+        const outcome = await runner.execAsync(line, repo, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS, env: windowsProgramLookupEnv('windows') }).catch((error: Error) => ({ stdout: '', stderr: error.message }));
 
         expect(outcome.stdout).not.toContain('PLANTED-RAN');
         expect(fs.existsSync(path.join(repo, 'PLANTED_RAN.txt'))).toBe(false);
-      });
+      }, realProgramTimeoutMs);
     });
   });
 
