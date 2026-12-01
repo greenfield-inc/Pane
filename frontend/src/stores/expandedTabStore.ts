@@ -19,11 +19,42 @@ interface ExpandedTabState {
   toggle(id: string): void;
 }
 
+/** Where focus was when a tab expanded: it goes back there on collapse, when nothing else took it. */
+let returnFocus: HTMLElement | null = null;
+
+function noteFocus(): void {
+  if (!globalThis.document) return;
+  const active = document.activeElement;
+  returnFocus = active instanceof HTMLElement && active !== document.body ? active : null;
+}
+
+/**
+ * A collapse can take the focused control with it (the expanded bar's Collapse unmounts): focus
+ * goes back to where it was before expanding, unless something else already has it.
+ */
+function restoreFocus(): void {
+  const target = returnFocus;
+  returnFocus = null;
+  if (!target || !globalThis.document) return;
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    if (target.isConnected) target.focus({ preventScroll: true });
+  });
+}
+
 export const useExpandedTabStore = create<ExpandedTabState>((set, get) => ({
   expandedId: null,
-  expand: (id) => set({ expandedId: id }),
-  collapse: () => { if (get().expandedId !== null) set({ expandedId: null }); },
-  toggle: (id) => set({ expandedId: get().expandedId === id ? null : id }),
+  expand: (id) => {
+    if (get().expandedId === null) noteFocus();
+    set({ expandedId: id });
+  },
+  collapse: () => {
+    if (get().expandedId === null) return;
+    set({ expandedId: null });
+    restoreFocus();
+  },
+  toggle: (id) => { if (get().expandedId === id) get().collapse(); else get().expand(id); },
 }));
 
 export function browserExpandId(panelId: string): string {
@@ -45,14 +76,19 @@ export function autopilotExpandId(entryId: string, tab: number): string {
 }
 
 /** What a tab does just before it expands, such as its page noting where it is scrolled. */
-const preparers = new Map<string, () => Promise<void>>();
+const preparers = new Map<string, Set<() => Promise<void>>>();
 /** The longest an expand waits for its tab to prepare. */
 const PREPARE_LIMIT_MS = 200;
 
 /** Registers what `id` does before it expands; returns the unregister. */
 export function registerExpandPreparer(id: string, prepare: () => Promise<void>): () => void {
-  preparers.set(id, prepare);
-  return () => { if (preparers.get(id) === prepare) preparers.delete(id); };
+  const forId = preparers.get(id) ?? new Set();
+  forId.add(prepare);
+  preparers.set(id, forId);
+  return () => {
+    forId.delete(prepare);
+    if (forId.size === 0 && preparers.get(id) === forId) preparers.delete(id);
+  };
 }
 
 /** Expands `id` once it has prepared (or a moment has passed), or collapses it when it is the one expanded. */
@@ -62,10 +98,11 @@ export async function toggleExpandedTab(id: string): Promise<void> {
     state.collapse();
     return;
   }
-  const prepare = preparers.get(id);
-  if (prepare) {
+  const forId = [...(preparers.get(id) ?? [])];
+  if (forId.length > 0) {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([prepare().catch(() => undefined), new Promise<void>((resolve) => { timer = setTimeout(resolve, PREPARE_LIMIT_MS); })]);
+    const prepared = Promise.all(forId.map((prepare) => prepare().catch(() => undefined)));
+    await Promise.race([prepared, new Promise<void>((resolve) => { timer = setTimeout(resolve, PREPARE_LIMIT_MS); })]);
     clearTimeout(timer);
   }
   useExpandedTabStore.getState().expand(id);

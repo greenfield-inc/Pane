@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { collapseExpandedTab, isExpandedTab, useIsExpanded } from '../../stores/expandedTabStore';
+import { collapseExpandedTab, isExpandedTab, registerExpandPreparer, useIsExpanded } from '../../stores/expandedTabStore';
+import { inertBackground, noteGrown, relayFrameKeys, restoreScroll, saveScroll, type SavedScroll } from './expandDom';
 import { cn } from '../../utils/cn';
 import { ExpandButton } from './ExpandButton';
 import { EXPANDED_Z_INDEX, expandedArea, registerExpandTarget } from './expandTargets';
@@ -21,6 +22,14 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => registerExpandTarget(id, { root: () => ref.current }), [id]);
+  // Scroll in Pane's own DOM (a text file, the Summary's frame, an image at actual size): noted
+  // while still in place, put back after collapsing when the bigger size moved it (F-3).
+  const saved = useRef<SavedScroll[]>([]);
+  useEffect(() => registerExpandPreparer(id, async () => {
+    saved.current = ref.current ? saveScroll(ref.current) : [];
+  }), [id]);
+  // The Summary's frame keeps Pane's Expand key and Esc (F-4).
+  useEffect(() => (ref.current ? relayFrameKeys(ref.current) : undefined), []);
   // Gone (another tab picked, the approval closed): nothing is left expanded over the window.
   useEffect(() => () => { if (isExpandedTab(id)) collapseExpandedTab(); }, [id]);
 
@@ -49,13 +58,20 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
     };
     place();
     window.addEventListener('resize', place);
+    const grown = requestAnimationFrame(() => noteGrown(saved.current));
+    const giveBack = inertBackground(element);
     return () => {
+      cancelAnimationFrame(grown);
+      giveBack();
       window.removeEventListener('resize', place);
       for (const parent of marked) parent.removeAttribute(ANCESTOR_ATTRIBUTE);
       element.style.left = '';
       element.style.top = '';
       element.style.width = '';
       element.style.height = '';
+      // Laid out at its own size again before the browser paints: put back what expanding moved.
+      restoreScroll(saved.current);
+      saved.current = [];
     };
   }, [expanded]);
 
@@ -67,6 +83,8 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
       data-expand-id={id}
       data-expanded={expanded}
       data-testid="expandable-region"
+      role={expanded ? 'region' : undefined}
+      aria-label={expanded ? `${label}, expanded` : undefined}
     >
       {/* Always rendered, so the content below never moves in the DOM; shown only while expanded. */}
       <div className={cn('h-9 shrink-0 items-center gap-2 border-b border-border-primary bg-surface-secondary px-3 text-[12.5px]', expanded ? 'flex' : 'hidden')} data-testid="expanded-bar">

@@ -8,6 +8,7 @@ import { StreamedBrowserPanel } from './stream/StreamedBrowserPanel';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
 import { browserExpandId, collapseExpandedTab, useExpandedTabStore } from '../../../stores/expandedTabStore';
 import { EXPANDED_Z_INDEX, expandedArea } from '../../expand/expandTargets';
+import { inertBackground } from '../../expand/expandDom';
 
 const BrowserPanel = lazy(() => import('./BrowserPanel'));
 
@@ -36,6 +37,17 @@ let held: ReadonlyArray<{ panelId: string; sessionId?: string; painting?: boolea
 const busy = new Map<string, number>();
 /** The expanded tab's id once its page was drawn over the window (T-161). */
 let drawnExpanded: string | null = null;
+/** The layout made inert under the expanded page, and how to give it back. */
+let inertUnder: { id: string; undo: () => void } | null = null;
+
+function setInertUnder(id: string | null): void {
+  if (inertUnder?.id === id) return;
+  inertUnder?.undo();
+  inertUnder = null;
+  if (!id) return;
+  const page = document.querySelector(`[data-browser-page="${CSS.escape(id.slice('browser:'.length))}"]`);
+  if (page) inertUnder = { id, undo: inertBackground(page) };
+}
 /** The tab this render draws expanded over the window, if any. */
 interface DrawnExpanded { expanded: string | null }
 /** How long an expanded tab may take to come into view (its tab is selected first) before it collapses. */
@@ -142,6 +154,8 @@ export const BrowserLayer = memo(function BrowserLayer() {
   // An expanded tab that leaves view (another Pane or tab shown, the tab closed) collapses, so it
   // comes back in place next time. One expanded before it came into view gets a moment to show.
   useEffect(() => {
+    // While a page is drawn over the window, the layout under it is out of reach (Tab, screen readers).
+    setInertUnder(drawnNow.expanded);
     if (!expandedId?.startsWith('browser:')) {
       drawnExpanded = null;
       return;
@@ -197,7 +211,8 @@ export const BrowserLayer = memo(function BrowserLayer() {
           pointerEvents: visible ? 'auto' : 'none',
         };
         return (
-          <div key={id} style={style} aria-hidden={!visible} inert={!visible ? true : undefined} data-browser-page={id} data-browser-page-visible={visible} data-expanded={expanded || undefined}>
+          <div key={id} style={style} aria-hidden={!visible} inert={!visible ? true : undefined} data-browser-page={id} data-browser-page-visible={visible} data-expanded={expanded || undefined}
+            role={expanded ? 'region' : undefined} aria-label={expanded ? `${panel.title}, expanded` : undefined}>
             <PanelErrorBoundary panelId={panel.id}>
               <Suspense fallback={null}>
                 {fromHost
