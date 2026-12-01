@@ -238,7 +238,14 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
 
   return (
     <div className={cn('relative min-w-0', chip ? 'flex-none' : 'flex-1')}>
-      <div ref={fieldRef} data-testid={chip ? 'to-chip' : undefined} className={cn(
+      {/* A press on the picker outside its text (the photo, plugin or chevron) keeps focus in To and toggles the list (QA #1809). */}
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The combobox input owns the keys; this only routes pointer presses to it. */}
+      <div ref={fieldRef} data-testid={chip ? 'to-chip' : undefined} onMouseDown={event => {
+        if (!chip || disabled || event.target === inputRef.current) return;
+        event.preventDefault();
+        inputRef.current?.focus();
+        setOpen(!openRef.current);
+      }} className={cn(
         'flex items-center gap-2 transition-colors',
         // Pane's field look (as on main) until the theme design pass (T-160); the chip sizes to its choice.
         'h-9 rounded-md border border-border-primary bg-bg-primary focus-within:border-interactive focus-within:ring-2 focus-within:ring-interactive',

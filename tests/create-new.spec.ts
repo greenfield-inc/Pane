@@ -836,6 +836,18 @@ test('one To picker: plain Claude and Codex are inside it, first and in view, wi
   await expect(dialog(page).getByRole('textbox', { name: 'Session name', exact: true })).toBeFocused();
 });
 
+test('clicking the To picker\'s chevron opens and closes its list and keeps focus on To (QA #1809 feedback)', async ({ page }) => {
+  await openApp(page);
+  await page.getByTestId('new-orchestration-session').click();
+  const chevron = page.getByTestId('to-chip').locator('svg').last();
+  await chevron.click();
+  await expect(toList(page)).toBeVisible();
+  await expect(to(page)).toBeFocused();
+  await chevron.click();
+  await expect(toList(page)).toBeHidden();
+  await expect(to(page)).toBeFocused();
+});
+
 test('the Model chip picks a profile\'s variant, which rides on its ref; a plain agent shows its model', async ({ page }) => {
   await openApp(page, { agentFarmProfiles: { profiles: [
     ...PROFILES.profiles,
