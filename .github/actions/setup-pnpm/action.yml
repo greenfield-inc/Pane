@@ -20,3 +20,15 @@ runs:
       run: |
         corepack enable pnpm
         pnpm --version
+
+    # Some windows-2022 runners have a ReFS D: drive (10 of 38 sampled in December
+    # 2026). There, Windows names a hard-linked file by its first name, which
+    # for an installed package is its pnpm store entry: a hash with no
+    # extension. TypeScript then fails with TS6231, and vitest runs no tests and
+    # reports "Unknown Error: [object Object]" once per test file. A copied
+    # file has one name, so it resolves inside node_modules on either file
+    # system.
+    - name: Install packages as copies on Windows
+      if: runner.os == 'Windows'
+      shell: bash
+      run: echo "npm_config_package_import_method=copy" >> "$GITHUB_ENV"
