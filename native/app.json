@@ -42,7 +42,8 @@
       "package": "com.dcouple.pane.mobile",
       "adaptiveIcon": {
         "backgroundColor": "#010409",
-        "foregroundImage": "./assets/images/adaptive-icon.png"
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "monochromeImage": "./assets/images/adaptive-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "versionCode": 8,
@@ -59,6 +60,31 @@
           ],
           "category": [
             "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "SEND",
+          "data": [
+            {
+              "mimeType": "image/*"
+            },
+            {
+              "mimeType": "text/plain"
+            }
+          ],
+          "category": [
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "SEND_MULTIPLE",
+          "data": [
+            {
+              "mimeType": "image/*"
+            }
+          ],
+          "category": [
             "DEFAULT"
           ]
         }
@@ -104,7 +130,9 @@
       [
         "expo-notifications",
         {
-          "enableBackgroundRemoteNotifications": true
+          "enableBackgroundRemoteNotifications": true,
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#2563eb"
         }
       ],
       "@bacons/apple-targets",
@@ -113,7 +141,7 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#ffffff",
-          "image": "./assets/images/splash-icon.png",
+          "image": "./assets/images/splash-icon-light.png",
           "imageWidth": 96,
           "dark": {
             "backgroundColor": "#010409",
@@ -123,7 +151,8 @@
       ],
       "./plugins/withQuietDevMenu",
       "./plugins/withLoopbackHttp",
-      "./plugins/withControllerInput"
+      "./plugins/withControllerInput",
+      "./plugins/withNavigationBarStyle"
     ],
     "experiments": {
       "typedRoutes": true,
