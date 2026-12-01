@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from './configManager';
 import type { AnalyticsManager } from './analyticsManager';
-import { VoiceTranscriptionService } from './voiceTranscriptionService';
+import { checkDeepgramKey, VoiceTranscriptionService } from './voiceTranscriptionService';
 import { boundary, decodeBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
 function requestBody<Value>(init: RequestInit | undefined, schema: BoundarySchema<Value>): Value {
@@ -184,6 +184,25 @@ describe('VoiceTranscriptionService', () => {
     }));
 
     await expect(service.getDeepgramStreamingToken()).rejects.toThrow('Deepgram token grant failed: Invalid credentials.');
+  });
+
+  it('says at save time when a real key may not create tokens', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => (String(url).endsWith('/v1/auth/grant')
+      ? new Response('{"err_code":"FORBIDDEN","err_msg":"Insufficient permissions."}', { status: 403 })
+      : new Response('{"projects":[]}', { status: 200 }))));
+
+    await expect(checkDeepgramKey('dg-key-0123456789abcdef')).resolves.toEqual({
+      result: 'unchecked',
+      message: 'Saved. Deepgram accepts this key but will not let it create tokens (HTTP 403), which live dictation on this computer needs. Use a key with the Member role or higher, or dictate in Recorded mode.',
+    });
+  });
+
+  it('accepts a key that Deepgram lists projects for and issues a token to', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(checkDeepgramKey('dg-key-0123456789abcdef')).resolves.toEqual({ result: 'accepted', message: 'Deepgram accepted this key.' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('requires a Deepgram API key before granting streaming tokens', async () => {
