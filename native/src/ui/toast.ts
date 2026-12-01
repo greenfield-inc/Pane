@@ -40,7 +40,7 @@ export const useToastStore = create<ToastState>(() => ({ shown: null }));
 let lastToast = 0;
 
 /** Shows a toast, in place of the one on screen. */
-export function showToast(toast: Toast): void {
+function showToast(toast: Toast): void {
   lastToast += 1;
   useToastStore.setState({ shown: { ...toast, id: lastToast } });
 }
