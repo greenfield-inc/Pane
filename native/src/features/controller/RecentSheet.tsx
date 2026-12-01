@@ -1,14 +1,15 @@
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
-import { buildAllMachinesList, recentlyOpened } from '@/features/allMachines/allMachinesList';
+import { buildAllMachinesList, feedsAnswered, recentlyOpened } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, RecentRowView } from '@/features/allMachines/AllMachinesRows';
 import { sessionKey } from '@/features/approvals/approvals';
+import { CardSkeleton } from '@/features/home/BoardRows';
 import { sessionWaiting } from '@/features/home/statusBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { useTheme } from '@/theme';
-import { Sheet, Text } from '@/ui';
+import { Sheet, SkeletonSwap, Text } from '@/ui';
 
 import { FocusScope } from './FocusScope';
 
@@ -28,7 +29,12 @@ export function RecentSheet() {
   return (
     <FocusScope bare onBack={close}>
       <Sheet title="Recent" testID="recent-sheet">
-        {rows.length === 0 ? <Text variant="body" tone="secondary">Panes and Sessions you open show here.</Text> : (
+        {rows.length === 0 ? (
+          // Until every machine's lists have answered, nothing listed is still loading, not empty.
+          <SkeletonSwap loading={!feedsAnswered(feeds).lists} skeleton={<CardSkeleton testID="recent-sheet-skeleton" label="Loading recent Panes and Sessions" />}>
+            <Text testID="recent-sheet-empty" variant="body" tone="secondary">Panes and Sessions you open show here.</Text>
+          </SkeletonSwap>
+        ) : (
           <View style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: theme.colors.surfaceRaised }]}>
             {rows.map((row, index) => (
               <RecentRowView

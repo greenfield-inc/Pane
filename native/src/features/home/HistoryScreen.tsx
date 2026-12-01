@@ -4,14 +4,14 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { buildAllMachinesList, sinceLabel } from '@/features/allMachines/allMachinesList';
+import { buildAllMachinesList, feedsAnswered, sinceLabel } from '@/features/allMachines/allMachinesList';
 import { openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachinesRows';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { scaleBox, useTheme } from '@/theme';
-import { Icon, Text } from '@/ui';
+import { Icon, SkeletonSwap, Text } from '@/ui';
 
-import { Card, EmptyCard, RowDivider, STALE_OPACITY } from './BoardRows';
+import { Card, CardSkeleton, EmptyCard, RowDivider, STALE_OPACITY } from './BoardRows';
 import { todayBuckets } from './statusBoard';
 import { useHomeFeeds } from './useHomeData';
 
@@ -27,6 +27,8 @@ export function HistoryScreen() {
   const focused = useIsFocused();
   const { feeds, all, chipMachines, here, notice, retry } = useHomeFeeds({ active: focused });
   const { answered, staleQuestions } = buildAllMachinesList(feeds, '');
+  // Until every machine's approvals have answered, an empty list is still loading, not empty.
+  const loaded = feedsAnswered(feeds).approvals;
   const [picked, setPicked] = useState<HistoryTab | undefined>(undefined);
   const tab: HistoryTab = picked ?? (answered.length === 0 && staleQuestions.length > 0 ? 'stale' : 'done');
   const now = Date.now();
@@ -49,7 +51,9 @@ export function HistoryScreen() {
           {/* A machine that isn't connected leaves both lists: say why. */}
           <ConnectionBar notice={notice} onRetry={retry} />
           <View style={[styles.segments, { backgroundColor: theme.colors.surfaceRaised }]} accessibilityRole="tablist">
-            {([['done', `Done today · ${answered.length}`], ['stale', `Stale · ${staleQuestions.length}`]] as const).map(([id, label]) => {
+            {([['done', 'Done today', answered.length], ['stale', 'Stale', staleQuestions.length]] as const).map(([id, name, count]) => {
+              // A count still on its way is left out, never shown as 0.
+              const label = loaded || count > 0 ? `${name} · ${count}` : name;
               const on = id === tab;
               return (
                 <Pressable
@@ -68,11 +72,13 @@ export function HistoryScreen() {
         </View>
       )}
       ListEmptyComponent={(
-        <EmptyCard
-          testID="history-empty"
-          title={tab === 'done' ? 'Nothing done today yet' : 'Nothing stale'}
-          detail={tab === 'done' ? 'Approvals you or Autopilot answer today show here.' : 'Approvals that wait three days unanswered show here.'}
-        />
+        <SkeletonSwap loading={!loaded} skeleton={<View style={styles.groupTop}><CardSkeleton testID="history-skeleton" label="Loading history" /></View>}>
+          <EmptyCard
+            testID="history-empty"
+            title={tab === 'done' ? 'Nothing done today yet' : 'Nothing stale'}
+            detail={tab === 'done' ? 'Approvals you or Autopilot answer today show here.' : 'Approvals that wait three days unanswered show here.'}
+          />
+        </SkeletonSwap>
       )}
       renderItem={({ item: group }) => (
         <View>
@@ -123,6 +129,8 @@ const styles = StyleSheet.create({
   segment: { flex: 1, height: 32, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
   groupLabel: { fontWeight: '600', letterSpacing: 0.2, paddingHorizontal: 8, paddingTop: 18, paddingBottom: 6 },
   groupGap: { height: 12 },
+  // The gap a group's card keeps under the segments.
+  groupTop: { marginTop: 12 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingHorizontal: 14, paddingVertical: 11 },
   icon: { width: 15, height: 20, justifyContent: 'center' },
   titleLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
