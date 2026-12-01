@@ -33,7 +33,7 @@ import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionS
 import { commandOnMachine, openOnMachine, runOnMachine } from '../../utils/machineRowActions';
 import { confirmMachineArchive } from '../archiveConfirm';
 import { ReadOnlyPill } from './ReadOnlyPill';
-import { foldAwaySessions, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
+import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../../hooks/useRowReorder';
 import { cn } from '../../utils/cn';
 import { moveMarkLabel } from '../../utils/sessionMoveView';
@@ -43,37 +43,46 @@ import { formatClock, formatOfflineSince } from '../../utils/offlineSince';
 const markOutage = (outage: OutagePhase | null): MarkOutage | null => (outage === 'away' ? 'offline' : outage);
 
 /**
- * A machine offline for 15 minutes or more: one quiet line at the foot of the list in place of its
- * Sessions, which open under it on a click and return to their own places by themselves when the
- * machine answers again.
+ * A machine offline for 15 minutes or more: one quiet line in place of its rows, which open under
+ * it on a click and return to their own places by themselves when the machine answers again. Its
+ * Sessions fold into a line at the foot of the list; its Panes into a line at the foot of each
+ * project they are in (`project`).
  */
-export function AwayMachineLine({ machine, since, sessionCount, expanded, onToggle, children }: {
+export function AwayMachineLine({ machine, since, count, noun, project, expanded, onToggle, children }: {
   machine: MachineRef;
   /** When it was last heard from. */
   since: string | null;
-  sessionCount: number;
+  /** How many rows it folds, and what they are. */
+  count: number;
+  noun: 'Session' | 'Pane';
+  /** The project whose Panes these are; absent for the Sessions line. */
+  project?: { key: string; name: string };
   expanded: boolean;
   onToggle: () => void;
-  /** Its Session rows, shown while expanded. */
+  /** Its rows, shown while expanded. */
   children?: React.ReactNode;
 }) {
   const offlineSince = `offline since ${formatOfflineSince(since)}`;
-  const count = `${sessionCount} ${sessionCount === 1 ? 'Session' : 'Sessions'}`;
+  const folds = `${count} ${count === 1 ? noun : `${noun}s`}`;
   return (
-    <div data-testid="all-machines-away" data-machine={machine.id}>
+    <div data-testid={project ? 'all-machines-away-panes' : 'all-machines-away'} data-machine={machine.id}>
       <button
         type="button"
         data-sidebar-item
-        data-sidebar-key={`machine-away-${machine.id}`}
+        data-sidebar-key={`machine-away-${machine.id}${project ? `-${project.key}` : ''}`}
         onClick={onToggle}
         aria-expanded={expanded}
-        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${machine.name}, ${offlineSince}, ${count}`}
-        className="mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-1 pr-2 text-left text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive"
+        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${machine.name}${project ? ` in ${project.name}` : ''}, ${offlineSince}, ${folds}`}
+        className={cn(
+          'mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 text-left text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive',
+          // Under a project the line starts where its Pane rows do.
+          project ? 'pl-5' : 'pl-1',
+        )}
       >
         <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center">
           {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[12px]">{machine.name} · {offlineSince} · {count}</span>
+        <span className="min-w-0 flex-1 truncate text-[12px]">{machine.name} · {offlineSince} · {folds}</span>
         <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence="dimmed" />
       </button>
       {expanded && children}
@@ -423,9 +432,15 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   const [renaming, setRenaming] = useState<RowMenu | null>(null);
   const [reviewing, setReviewing] = useState<RowMenu | null>(null);
   const [moving, setMoving] = useState<MoveSessionTarget | null>(null);
-  // The away machines opened by hand, each as `<machine id> <start of the outage it was opened in>`:
-  // a machine that answers and later goes away again starts folded.
+  // The away machines' lines opened by hand, each as `<list> <machine id> <start of the outage it was
+  // opened in>`, where the list is `sessions` or a project's key: a machine that answers and later
+  // goes away again starts folded.
   const [awayOpened, setAwayOpened] = useState<ReadonlySet<string>>(new Set());
+  const awayLine = (list: string, group: { machine: MachineRef; since: string | null }) => {
+    const opened = `${list} ${group.machine.id} ${group.since}`;
+    const expanded = awayOpened.has(opened);
+    return { expanded, onToggle: () => setAwayOpened((keys) => new Set(expanded ? [...keys].filter((key) => key !== opened) : [...keys, opened])) };
+  };
 
   const isActivePane = (row: AllMachinesPane) => row.machine.id === activeMachineId && activeView === 'sessions' && row.pane.id === activeSessionId;
   const renderPane = (nested: boolean) => (row: AllMachinesPane) => (
@@ -434,7 +449,8 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
 
   const isActiveSession = (row: AllMachinesSession) => row.machine.id === activeMachineId && activeView === 'pane-chat' && row.session.id === selectedSessionId;
   // A machine away for 15 minutes folds its Sessions into one line, but for the one on screen and any with a question waiting.
-  const { listed, away } = foldAwaySessions(tree.sessions, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
+  // Its Panes fold the same way under each project (D-22).
+  const { listed, away } = foldAwayRows(tree.sessions, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
   const folded = new Set(away.map((group) => group.machine.id));
   const renderSession = (row: AllMachinesSession, reorder?: RowReorder) => (
     <SessionRow
@@ -513,6 +529,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
           <SectionHeader label="Projects" expanded={isOpen('section:projects')} onToggle={() => toggleOpen('section:projects')} />
           {isOpen('section:projects') && tree.projects.map((project) => {
             const expanded = isOpen(`project:${project.key}`);
+            const panes = foldAwayRows(project.panes, views, isActivePane);
             return (
               <div key={project.key} data-testid="all-machines-project">
                 <button
@@ -530,15 +547,21 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
                   <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-text-primary">{project.name}</span>
                   <ProjectMachineMarks entries={project.entries} />
                 </button>
-                {expanded && project.panes.map((row) => (
+                {expanded && panes.listed.map((row) => (
                   <PaneRow
                     key={row.key}
                     row={row}
                     active={isActivePane(row)}
                     nested
                     onMenu={setMenu}
-                    reorder={reorderRow(paneList(project.key, project.panes, Boolean(row.pane.isFavorite)), row.key, row.pane.gitStatus?.prTitle || row.pane.name || 'Untitled')}
+                    reorder={reorderRow(paneList(project.key, panes.listed, Boolean(row.pane.isFavorite)), row.key, row.pane.gitStatus?.prTitle || row.pane.name || 'Untitled')}
                   />
+                ))}
+                {/* An away machine's Panes, under its line at the foot of the project. They keep the places they had. */}
+                {expanded && panes.away.map((group) => (
+                  <AwayMachineLine key={group.machine.id} machine={group.machine} since={group.since} count={group.rows.length} noun="Pane" project={project} {...awayLine(project.key, group)}>
+                    {group.rows.map(renderPane(true))}
+                  </AwayMachineLine>
                 ))}
               </div>
             );
@@ -546,22 +569,11 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
 
           {away.length > 0 && (
             <div className="mt-2" data-testid="all-machines-away-list">
-              {away.map((group) => {
-                const opened = `${group.machine.id} ${group.since}`;
-                const expanded = awayOpened.has(opened);
-                return (
-                  <AwayMachineLine
-                    key={group.machine.id}
-                    machine={group.machine}
-                    since={group.since}
-                    sessionCount={group.sessions.length}
-                    expanded={expanded}
-                    onToggle={() => setAwayOpened((keys) => new Set(expanded ? [...keys].filter((key) => key !== opened) : [...keys, opened]))}
-                  >
-                    {group.sessions.map((row) => renderSession(row))}
-                  </AwayMachineLine>
-                );
-              })}
+              {away.map((group) => (
+                <AwayMachineLine key={group.machine.id} machine={group.machine} since={group.since} count={group.rows.length} noun="Session" {...awayLine('sessions', group)}>
+                  {group.rows.map((row) => renderSession(row))}
+                </AwayMachineLine>
+              ))}
             </div>
           )}
         </>

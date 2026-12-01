@@ -42,13 +42,30 @@ describe('AwayMachineLine', () => {
     expect(nextDay).not.toContain('3:10');
     expect(formatOfflineSince(null, today)).toBe('an unknown time');
 
-    const closed = renderToStaticMarkup(<AwayMachineLine machine={machine} since={since} sessionCount={12} expanded={false} onToggle={() => undefined}><p>its rows</p></AwayMachineLine>);
+    const closed = renderToStaticMarkup(<AwayMachineLine machine={machine} since={since} count={12} noun="Session" expanded={false} onToggle={() => undefined}><p>its rows</p></AwayMachineLine>);
     expect(text(closed)).toBe(`MacBook · offline since ${formatOfflineSince(since)} · 12 SessionsM`);
     expect(closed).toContain('aria-expanded="false"');
     expect(closed).toContain('data-presence="dimmed"');
 
-    const open = renderToStaticMarkup(<AwayMachineLine machine={machine} since={since} sessionCount={1} expanded onToggle={() => undefined}><p>its rows</p></AwayMachineLine>);
+    const open = renderToStaticMarkup(<AwayMachineLine machine={machine} since={since} count={1} noun="Session" expanded onToggle={() => undefined}><p>its rows</p></AwayMachineLine>);
     expect(text(open)).toBe(`MacBook · offline since ${formatOfflineSince(since)} · 1 SessionMits rows`);
     expect(open).toMatch(/aria-expanded="true" aria-label="Collapse MacBook, offline since [^"]+, 1 Session"/);
+  }, 15_000);
+
+  it('under a project it counts that project\'s Panes, names the project to a screen reader, and has its own place in the sidebar', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
+    const { AwayMachineLine } = await import('./AllMachinesSidebar');
+    const { formatOfflineSince } = await import('../../utils/offlineSince');
+    const since = '2026-10-30T15:10:00';
+    const line = (count: number) => renderToStaticMarkup(
+      <AwayMachineLine machine={machine} since={since} count={count} noun="Pane" project={{ key: 'repo:github.com/acme/blog', name: 'blog' }} expanded={false} onToggle={() => undefined} />,
+    );
+
+    expect(text(line(3))).toBe(`MacBook · offline since ${formatOfflineSince(since)} · 3 PanesM`);
+    expect(text(line(1))).toBe(`MacBook · offline since ${formatOfflineSince(since)} · 1 PaneM`);
+    expect(line(3)).toMatch(/aria-label="Expand MacBook in blog, offline since [^"]+, 3 Panes"/);
+    // Two projects can each fold the same machine, and the Sessions list a third time.
+    expect(line(3)).toContain('data-sidebar-key="machine-away-macbook-repo:github.com/acme/blog"');
+    expect(line(3)).toContain('data-testid="all-machines-away-panes"');
   }, 15_000);
 });

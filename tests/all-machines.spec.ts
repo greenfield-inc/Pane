@@ -82,8 +82,8 @@ const tailnetMachines: TailnetMachineList = {
 const PROJECTS = ['acme-web', 'infra', 'pane', 'blog'];
 
 /**
- * Turns All machines on. Projects start closed; `open` opens them all, as most tests need their
- * Pane rows. `preferences` are this computer's saved ones, to stand in for a relaunch.
+ * Turns All machines on. Projects start closed; `open` opens them all, and the line an away machine's
+ * Panes fold into, as most tests need their Pane rows. `preferences` are this computer's saved ones, to stand in for a relaunch.
  */
 async function openAllMachines(page: Page, colorScheme: 'light' | 'dark' = 'light', { open = true, preferences = {}, extra = {} }: { open?: boolean; preferences?: Record<string, string>; extra?: Partial<Parameters<typeof installElectronApiMock>[1]> } = {}) {
   await page.emulateMedia({ colorScheme });
@@ -121,6 +121,8 @@ async function openAllMachines(page: Page, colorScheme: 'light' | 'dark' = 'ligh
       const expand = page.getByRole('button', { name: `Expand project ${name}` });
       if (await expand.count()) await expand.click();
     }
+    // A machine offline for 15 minutes has its Panes under a line in each project: open those too.
+    for (const line of await page.getByTestId('all-machines-away-panes').getByRole('button', { name: /^Expand / }).all()) await line.click();
   }
 }
 
@@ -308,6 +310,89 @@ test('a machine offline for 15 minutes keeps a Session whose Pane is open and on
   await expect(sessionRows(page).filter({ hasText: 'Load testing' })).toBeVisible();
   await expect(sessionRows(page).filter({ hasText: 'Key rotation' })).toBeVisible();
   await expect(page.getByTestId('all-machines-away')).toHaveCount(0);
+  // Under Projects the same two Panes stay too: the one that is open and the one with the request.
+  await expect(projectRows(page, 'acme-web').filter({ hasText: 'load-test-checkout' })).toBeVisible();
+  await expect(projectRows(page, 'infra')).toHaveText([/rotate-keys/]);
+  await expect(page.getByTestId('all-machines-away-panes')).toHaveCount(0);
+});
+
+for (const scheme of ['light', 'dark'] as const) test(`a machine offline for 15 minutes folds its Panes into one line under each project, and they return in place when it answers (${scheme})`, async ({ page }, testInfo) => {
+  // Every machine answers at first. build-box has Panes in two projects; a permission request waits on one of them.
+  const fleet = machines.map(machine => (machine.id === 'travel' ? { ...machine, status: 'online' as const, offlineSince: null } : machine));
+  await openAllMachines(page, scheme, { extra: { machineConnections: { machines: fleet, reads: {
+    ...reads,
+    build: {
+      ...lists(
+        [
+          project(1, 'acme-web', [pane('a1', 'load-test-checkout', 1, '2026-10-30T08:30:00Z'), pane('a3', 'perf-baseline', 1, '2026-10-30T08:25:00Z')]),
+          project(2, 'infra', [pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z'), pane('b3', 'rotate-keys', 2, '2026-10-30T08:35:00Z')]),
+        ],
+        [session('s1', 'Backup rotation', ['b2'])],
+      ),
+      'permission:getPending': { success: true, data: [{ id: 'r1', sessionId: 'b3', toolName: 'Bash', input: { command: 'vault rotate' }, timestamp: 1 }] },
+    },
+  } } } });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`offline-panes-${name}-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
+  const names = (projectName: string) => projectRows(page, projectName).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')));
+  const everyPane = {
+    'acme-web': ['fix-checkout-race on studio-mac', 'add-dark-mode on studio-mac', 'load-test-checkout on build-box', 'perf-baseline on build-box'],
+    infra: ['terraform-upgrade on build-box', 'rotate-keys on build-box'],
+  };
+  const inPlace = async () => {
+    await expect.poll(() => names('acme-web')).toEqual(everyPane['acme-web']);
+    await expect.poll(() => names('infra')).toEqual(everyPane.infra);
+  };
+  await inPlace();
+  const buildOffline = async (minutes: number) => {
+    const heard = Date.now() - minutes * 60_000;
+    const list = fleet.map(machine => (machine.id === 'build'
+      ? { ...machine, status: 'offline' as const, offlineSince: new Date(heard + 12_000).toISOString(), lastHeardAt: new Date(heard).toISOString() }
+      : machine));
+    await (await mock(page)).evaluate((api, next) => api.emitMachineEvent({ type: 'machines', machines: next }), list);
+  };
+  const projectNamed = (name: string) => page.getByTestId('all-machines-project').filter({ has: page.getByRole('button', { name: `Collapse project ${name}` }) });
+  const line = (name: string) => projectNamed(name).getByTestId('all-machines-away-panes');
+  const lines = page.getByTestId('all-machines-away-panes');
+
+  // Offline for under fifteen minutes: every Pane where it was, and no line.
+  await buildOffline(6);
+  await expect(projectRows(page, 'acme-web').filter({ hasText: 'load-test-checkout' }).getByRole('img', { name: 'on build-box, offline', exact: true })).toBeVisible();
+  await inPlace();
+  await expect(lines).toHaveCount(0);
+
+  // Past fifteen its Panes fold into one line at the foot of each project, but for the one with a request waiting.
+  await buildOffline(16);
+  await expect(lines).toHaveCount(2);
+  await expect(line('acme-web').getByRole('button', { name: /^Expand build-box in acme-web, offline since .+, 2 Panes$/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(line('acme-web')).toContainText(/^build-box · offline since .+ · 2 Panes/);
+  await expect(line('infra')).toContainText(/^build-box · offline since .+ · 1 Pane(?!s)/);
+  expect(await names('acme-web')).toEqual(['fix-checkout-race on studio-mac', 'add-dark-mode on studio-mac']);
+  expect(await names('infra')).toEqual(['rotate-keys on build-box']);
+  // The line sits under the project's own rows.
+  const lineBox = await line('acme-web').boundingBox();
+  const lastRow = await projectRows(page, 'acme-web').last().boundingBox();
+  expect(lineBox?.y ?? 0).toBeGreaterThan(lastRow?.y ?? Infinity);
+  await page.mouse.move(600, 400);
+  await shot('1-folded');
+
+  // Opened by hand, the project's Panes show under its line; the other project's line stays closed.
+  await line('acme-web').getByRole('button', { name: /^Expand build-box/ }).click();
+  await expect(line('acme-web').getByTestId('all-machines-pane-row')).toHaveCount(2);
+  await expect(line('acme-web').getByRole('button', { name: 'load-test-checkout on build-box' })).toBeVisible();
+  await expect(line('infra').getByRole('button', { name: /^Expand build-box/ })).toHaveAttribute('aria-expanded', 'false');
+  await page.mouse.move(600, 400);
+  await shot('2-expanded-by-hand');
+
+  // It answers again: the lines go and every Pane is back in its own place, with no click.
+  await (await mock(page)).evaluate((api, next) => api.emitMachineEvent({ type: 'machines', machines: next }), fleet);
+  await expect(lines).toHaveCount(0);
+  await inPlace();
+  await shot('3-reconnected');
+
+  // Away a second time, it starts folded again.
+  await buildOffline(20);
+  await expect(line('acme-web').getByRole('button', { name: /^Expand build-box/ })).toHaveAttribute('aria-expanded', 'false');
 });
 
 /** How a row's name is drawn: its colour, its weight, and the opacity its ancestors leave it. */

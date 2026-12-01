@@ -38,7 +38,8 @@ export interface MachineSnapshot {
 /**
  * How long a machine has been unreachable, counted from when it was last heard from. `reconnecting`
  * for the first 5 minutes: its rows look as they did and its mark pulses. Then `offline`: its mark
- * dims and a banner says since when. `away` from 15 minutes: its Sessions fold into one line.
+ * dims and a banner says since when. `away` from 15 minutes: its Sessions fold into one line, and
+ * so do its Panes under each project.
  */
 export type OutagePhase = 'reconnecting' | 'offline' | 'away';
 const OUTAGE_OFFLINE_AFTER_MS = 5 * 60_000;
@@ -269,37 +270,38 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
   };
 }
 
-/** A machine away for 15 minutes or more, and its Sessions folded out of the list. */
-interface AwayMachine {
+/** A machine away for 15 minutes or more, and its rows folded out of a list. */
+interface AwayMachine<Row> {
   machine: MachineRef;
   /** When it was last heard from. */
   since: string | null;
-  sessions: AllMachinesSession[];
+  rows: Row[];
 }
 
-/** The Session rows as the sidebar draws them: those in the list, and those under each away machine's line. */
-export interface FoldedSessions {
-  listed: AllMachinesSession[];
-  away: AwayMachine[];
+/** One list's rows as the sidebar draws them: those in the list, and those under each away machine's line. */
+export interface FoldedRows<Row> {
+  listed: Row[];
+  away: Array<AwayMachine<Row>>;
 }
 
 /**
- * Splits the Session rows into those listed and those folded under their machine's line: every
- * Session of a machine that is `away`, except one with a question waiting on you and the one
- * `isOpen` names (the Session on screen). Machines come in the machine menu's order, each with its
- * Sessions in the order the list had them, so a machine that answers again gets its rows back in place.
+ * Splits one list's rows (the Sessions, or a project's Panes) into those listed and those folded
+ * under their machine's line: every row of a machine that is `away`, except one with a question
+ * waiting on you and the one `isOpen` names (the row on screen). Machines come in the machine menu's
+ * order, each with its rows in the order the list had them, so a machine that answers again gets
+ * its rows back in place.
  */
-export function foldAwaySessions(
-  sessions: readonly AllMachinesSession[],
+export function foldAwayRows<Row extends Pick<AllMachinesPane, 'machine' | 'outage' | 'waiting'>>(
+  rows: readonly Row[],
   views: readonly MachineView[],
-  isOpen: (row: AllMachinesSession) => boolean,
-): FoldedSessions {
-  const folds = (row: AllMachinesSession) => row.outage === 'away' && !row.waiting && !isOpen(row);
+  isOpen: (row: Row) => boolean,
+): FoldedRows<Row> {
+  const folds = (row: Row) => row.outage === 'away' && !row.waiting && !isOpen(row);
   const away = views.flatMap(({ machine, outage }) => {
-    const folded = sessions.filter(row => row.machine.id === machine.id && folds(row));
-    return folded.length > 0 ? [{ machine, since: outage?.since ?? null, sessions: folded }] : [];
+    const folded = rows.filter(row => row.machine.id === machine.id && folds(row));
+    return folded.length > 0 ? [{ machine, since: outage?.since ?? null, rows: folded }] : [];
   });
-  return { listed: sessions.filter(row => !folds(row)), away };
+  return { listed: rows.filter(row => !folds(row)), away };
 }
 
 /**
