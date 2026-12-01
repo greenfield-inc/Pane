@@ -1288,8 +1288,10 @@ export class TerminalPanelManager extends EventEmitter {
     }
     const combined = (terminal.agentSessionAnsiTail ?? '') + scraped;
     // Hold back an unclosed ESC sequence at chunk end so OSC/CSI split across chunks strips cleanly.
+    // Both are length-capped: output that opens a sequence and never closes it is released as text
+    // instead of growing the held tail, and its rescan, with every chunk.
     // oxlint-disable-next-line eslint/no-control-regex
-    const incomplete = combined.match(/\x1b(?:\][^\x07\x1b]{0,4096}\x1b?|\[[0-?]*[ -/]*|)$/u);
+    const incomplete = combined.match(/\x1b(?:\][^\x07\x1b]{0,4096}\x1b?|\[[0-?]{0,256}[ -/]{0,16}|)$/u);
     const complete = incomplete ? combined.slice(0, incomplete.index) : combined;
     terminal.agentSessionAnsiTail = incomplete?.[0];
     terminal.agentSessionScrapeBuffer = trimAnsiSafe(

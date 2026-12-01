@@ -70,6 +70,7 @@ type TerminalUnderTest = {
   agentSessionScrapeBuffer: string;
   capturedAgentSessionId?: string;
   sessionIdLogFile?: string;
+  agentSessionAnsiTail?: string;
   loggedSessionIdReadInFlight?: boolean;
   launchId?: string;
   agentProbe?: unknown;
@@ -2512,6 +2513,33 @@ describe('TerminalPanelManager agent session capture', () => {
       manager.terminals.delete(panelId);
       disposeFlowControlRecord(terminal.flowControl);
       rmSync(path.dirname(logFile), { recursive: true, force: true });
+    }
+  });
+
+  it('releases a CSI sequence that never closes instead of holding its tail across chunks', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => undefined));
+    const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    const terminal = createTerminal({ agentType: 'agy' });
+    manager.terminals.set('panel-1', terminal);
+    mockPanel('agy', 'agy --dangerously-skip-permissions');
+
+    try {
+      // A CSI split across chunks is still held until it closes.
+      manager.captureAgentSessionId(terminal, 'text\x1b[38;2;120');
+      expect(terminal.agentSessionAnsiTail).toBe('\x1b[38;2;120');
+      manager.captureAgentSessionId(terminal, ';180;240m');
+      expect(terminal.agentSessionAnsiTail).toBeUndefined();
+
+      // Parameter bytes with no final byte (a binary dump, say) are not held without limit.
+      manager.captureAgentSessionId(terminal, `\x1b[${'1;'.repeat(4096)}`);
+      manager.captureAgentSessionId(terminal, '1;'.repeat(4096));
+      expect(terminal.agentSessionAnsiTail).toBeUndefined();
+
+      manager.captureAgentSessionId(terminal, `\r\nResume with -c (or command below):\r\nagy --conversation=${conversationId}\r\n`);
+      expect(terminal.capturedAgentSessionId).toBe(conversationId);
+    } finally {
+      manager.terminals.delete('panel-1');
+      disposeFlowControlRecord(terminal.flowControl);
     }
   });
 });
