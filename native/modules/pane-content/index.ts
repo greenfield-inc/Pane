@@ -38,7 +38,7 @@ declare class PaneContentNativeModule extends NativeModule<{ onShare: () => void
 
 const native = requireOptionalNativeModule<PaneContentNativeModule>('PaneContent');
 
-/** False in builds without the module (runtime 1.6 and older, Expo Go). */
+/** False in builds without the module (runtime 1.7 and older, Expo Go). */
 export const contentAvailable = native?.available ?? false;
 
 export interface NativeReceiverProps extends ViewProps {

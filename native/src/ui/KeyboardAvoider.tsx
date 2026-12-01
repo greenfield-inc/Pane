@@ -24,7 +24,7 @@ interface KeyboardAvoiderProps {
  * in one jump afterwards. Here the screen follows the keyboard's own animation frame by frame, on
  * the UI thread. The app draws edge to edge, which Reanimated detects, so it leaves the window's
  * own padding alone. `useAnimatedKeyboard` is deprecated in favour of react-native-keyboard-controller.
- * That native library is in the build from runtime 1.7 on and nothing uses it yet, so the move can
+ * That native library is in the build from runtime 1.8 on and nothing uses it yet, so the move can
  * ship over the air: only `useKeyboardHeight` below calls the deprecated hook (Home's search bar
  * reads the height through that hook too).
  */
