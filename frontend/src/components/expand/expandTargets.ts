@@ -7,6 +7,11 @@
 export interface ExpandTarget {
   /** The element drawn over the main content while expanded; null when not mounted. */
   root(): Element | null;
+  /**
+   * Where it sits in the layout, when that isn't its root: a browser tab's slot (its page is drawn
+   * from the app-level layer). Null when the tab isn't in view.
+   */
+  slot?(): Element | null;
 }
 
 const targets = new Map<string, ExpandTarget>();
@@ -19,6 +24,15 @@ export function registerExpandTarget(id: string, target: ExpandTarget): () => vo
 
 export function expandTargets(): ReadonlyMap<string, ExpandTarget> {
   return targets;
+}
+
+/**
+ * A tab whose place in the layout is inert can't expand: a maximized sidebar, right panel or Session
+ * sidebar covers it (K-3), and an expanded tab would be drawn over the maximized region.
+ */
+export function coveredByMaximize(target: ExpandTarget): boolean {
+  const place = target.slot ? target.slot() : target.root();
+  return place?.closest('[inert]') != null;
 }
 
 export interface ExpandRouteInput<N> {

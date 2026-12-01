@@ -126,13 +126,27 @@ export function inertBackground(element: Element, from: Element = element): () =
   observer.observe(stage, { childList: true });
   for (const child of stage.children) cover(child);
   // A browser tab's page is drawn from the app-level layer over its slot: one whose slot is covered
-  // is covered too.
-  for (const slot of stage.querySelectorAll<HTMLElement>('[data-browser-slot]')) {
-    if (kept().some((keep) => keep.contains(slot))) continue;
-    const page = document.querySelector(`[data-browser-page="${CSS.escape(slot.dataset.browserSlot ?? '')}"]`);
-    if (page) cover(page);
-  }
+  // is covered too, a slot that mounts while expanded (a split opened with a browser tab) included.
+  const coverSlotPages = () => {
+    for (const slot of stage.querySelectorAll<HTMLElement>('[data-browser-slot]')) {
+      if (kept().some((keep) => keep.contains(slot))) continue;
+      const page = document.querySelector(`[data-browser-page="${CSS.escape(slot.dataset.browserSlot ?? '')}"]`);
+      if (page && !owned.has(page)) cover(page);
+    }
+  };
+  coverSlotPages();
+  // Looked for once a frame at most: a terminal's output changes the stage's DOM all the time.
+  let pendingSlots = 0;
+  const slotWatcher = new MutationObserver(() => {
+    if (pendingSlots === 0) pendingSlots = requestAnimationFrame(() => { pendingSlots = 0; coverSlotPages(); });
+  });
+  slotWatcher.observe(stage, { childList: true, subtree: true });
+  // The page of a new slot may be added to the layer after the slot.
+  const layer = document.querySelector('[data-browser-page]')?.parentElement;
+  if (layer) slotWatcher.observe(layer, { childList: true });
   return () => {
+    slotWatcher.disconnect();
+    cancelAnimationFrame(pendingSlots);
     // A change React made in the same commit as the collapse is read before giving anything back.
     const pending = observer.takeRecords();
     for (const { type, target } of pending) {

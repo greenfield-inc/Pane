@@ -49,7 +49,10 @@ function HostStreamPanel({ panel, isActive, ownCopy, onBack, onInput }: { panel:
   const rootRef = useRef<HTMLDivElement>(null);
   // Expand fills the main content with the stream (T-161): BrowserLayer draws this tab's page over it.
   const expandId = browserExpandId(panel.id);
-  useEffect(() => registerExpandTarget(expandId, { root: () => document.querySelector(`[data-browser-page="${CSS.escape(panel.id)}"]`) }), [expandId, panel.id]);
+  useEffect(() => registerExpandTarget(expandId, {
+    root: () => document.querySelector(`[data-browser-page="${CSS.escape(panel.id)}"]`),
+    slot: () => document.querySelector(`[data-browser-slot="${CSS.escape(panel.id)}"]`),
+  }), [expandId, panel.id]);
   useStreamWatch(invokeHost, panel.id, 'desktop', rootRef, isActive && stream.stop !== 'older');
   const view = stream.view;
   const [typed, setTyped] = useState<string | null>(null);

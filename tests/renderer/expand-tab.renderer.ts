@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 declare global {
   interface Window {
-    expandTabTest: { expanded: () => string | null; showTab: (tab: string) => void; setSlot: (state: 'active' | 'inactive' | 'closed') => void; collapse: () => void; menuExpand: (select: boolean) => void; sidebarWidth: (side: 'left' | 'right', width: number) => void; maximize: (region: 'sidebar' | 'right-panel' | null) => void; mountStageChild: () => void };
+    expandTabTest: { expanded: () => string | null; showTab: (tab: string) => void; setSlot: (state: 'active' | 'inactive' | 'closed') => void; collapse: () => void; menuExpand: (select: boolean) => void; sidebarWidth: (side: 'left' | 'right', width: number) => void; maximize: (region: 'sidebar' | 'right-panel' | null) => void; maximizeAside: (on: boolean) => void; showRightSidebar: (on: boolean) => void; mountBrowserSplit: () => void; menuExpandDisabled: () => boolean; mountStageChild: () => void };
     expandTabMarks: { removed: number; page: Element | null; webview: Element | null };
   }
 }
@@ -389,7 +389,43 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
       await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).not.toBeNull();
       await page.evaluate(() => window.expandTabTest.maximize('sidebar'));
       await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).toBeNull();
+      await page.evaluate(() => window.expandTabTest.maximize(null));
+      // And the Session sidebar, maximized with its own state.
+      await expand();
+      await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).not.toBeNull();
+      await page.evaluate(() => window.expandTabTest.maximizeAside(true));
+      await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).toBeNull();
       await expectSamePage(page, target);
+    });
+
+    test(`K-3: with a sidebar or panel maximized, the Expand key (and the tab menu) leave the covered tab alone (${surface})`, async ({ page }) => {
+      await page.goto(`/renderer-tests/expand-tab.html?surface=${surface}`);
+      const target = surface === 'split' ? '[data-browser-page="b1"]' : '[data-testid="expandable-region"]';
+      await expect(page.locator(`${target} webview`)).toHaveCount(1);
+      // The tab is the one last used, so the key would pick it.
+      await (surface === 'split' ? page.locator(target).getByTestId('expand-tab') : page.getByTestId('approval-tabs').getByTestId('expand-tab')).focus();
+      const maximizes: Array<[string, () => void, () => void]> = [
+        ['right-panel', () => window.expandTabTest.maximize('right-panel'), () => window.expandTabTest.maximize(null)],
+        ['sidebar', () => window.expandTabTest.maximize('sidebar'), () => window.expandTabTest.maximize(null)],
+        ['Session sidebar', () => window.expandTabTest.maximizeAside(true), () => window.expandTabTest.maximizeAside(false)],
+      ];
+      for (const [, maximize, restore] of maximizes) {
+        await page.evaluate(maximize);
+        await expect.poll(() => inert(page, '[data-testid="split-right"]')).toBe(true);
+        await page.getByTestId('right-sidebar').getByRole('button', { name: 'Refresh' }).focus();
+        await page.keyboard.press(EXPAND_KEY);
+        if (surface === 'split') expect(await page.evaluate(() => window.expandTabTest.menuExpandDisabled())).toBe(true);
+        // Given time to expand, it didn't.
+        await page.waitForTimeout(300);
+        expect(await page.evaluate(() => window.expandTabTest.expanded())).toBeNull();
+        await expect(page.locator(target)).not.toHaveAttribute('data-expanded', 'true');
+        await page.evaluate(restore);
+        await expect.poll(() => inert(page, '[data-testid="split-right"]')).toBe(false);
+      }
+      // Restored, the same key expands it.
+      if (surface === 'split') expect(await page.evaluate(() => window.expandTabTest.menuExpandDisabled())).toBe(false);
+      await page.keyboard.press(EXPAND_KEY);
+      await expect(page.locator(target)).toHaveAttribute('data-expanded', 'true');
     });
   }
 
@@ -401,13 +437,22 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
     await expect(page.locator(pageSelector)).toHaveAttribute('data-expanded', 'true');
     await page.evaluate(() => window.expandTabTest.mountStageChild());
     await expect.poll(() => inert(page, '[data-testid="late-split"]')).toBe(true);
-    // A sidebar shown while expanded stays live.
-    await page.evaluate(() => window.expandTabTest.sidebarWidth('right', 0));
-    await page.evaluate(() => window.expandTabTest.sidebarWidth('right', 260));
+    // A sidebar mounted again while expanded stays live, and the tab stops at its edge.
+    await page.evaluate(() => window.expandTabTest.showRightSidebar(false));
+    await expect(page.getByTestId('right-sidebar')).toHaveCount(0);
+    await expect.poll(() => rectOf(page, pageSelector)).toEqual({ ...MAIN, width: 1400 - LEFT_SIDEBAR });
+    await page.evaluate(() => window.expandTabTest.showRightSidebar(true));
+    await expect.poll(() => rectOf(page, pageSelector)).toEqual(MAIN);
     expect(await inert(page, '[data-testid="right-sidebar"]')).toBe(false);
+    await page.getByTestId('right-sidebar').getByRole('button', { name: 'Refresh' }).click();
+    // A split with a browser tab mounted while expanded: its page, drawn from the app-level layer, is covered too.
+    await page.evaluate(() => window.expandTabTest.mountBrowserSplit());
+    await expect(page.locator('[data-browser-page="b2"] webview')).toHaveCount(1);
+    await expect.poll(() => inert(page, '[data-browser-page="b2"]')).toBe(true);
     await page.locator(pageSelector).getByTestId('expand-tab').click();
     await expect(page.locator(pageSelector)).not.toHaveAttribute('data-expanded', 'true');
     expect(await inert(page, '[data-testid="late-split"]')).toBe(false);
+    await expect.poll(() => inert(page, '[data-browser-page="b2"]')).toBe(false);
   });
 
   test('G-4: Esc typed in a field of an expanded Summary stays with the field', async ({ page }) => {

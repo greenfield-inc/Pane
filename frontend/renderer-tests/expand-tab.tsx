@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../../shared/types/notify';
 import { DEFAULT_APPEARANCE } from '../../shared/types/appearance';
@@ -15,7 +15,7 @@ import type { TodoSplitItem } from '../src/components/todos/page/splitTabs';
 import { expandMenuItem } from '../src/components/expand/expandMenu';
 import { browserExpandId } from '../src/stores/expandedTabStore';
 import { BrowserLayer, BrowserSlot } from '../src/components/panels/browser/BrowserLayer';
-import { useExpandHotkeys } from '../src/components/expand/useExpandHotkeys';
+import { useCollapseWhenMaximized, useExpandHotkeys } from '../src/components/expand/useExpandHotkeys';
 import { useConfigStore } from '../src/stores/configStore';
 import { useNotifyStore } from '../src/stores/notifyStore';
 import { useApprovalColumnStore } from '../src/stores/approvalColumnStore';
@@ -89,6 +89,16 @@ const slotListeners = new Set<() => void>();
 const setSlot = (next: SlotState) => { slotState = next; for (const listener of slotListeners) listener(); };
 const subscribeSlot = (listener: () => void) => { slotListeners.add(listener); return () => slotListeners.delete(listener); };
 
+// The Session sidebar's own maximize (local state in Pane), whether the right sidebar is mounted, and
+// a split with a second browser tab mounted later.
+interface LayoutState { asideMaximized: boolean; rightShown: boolean; browserSplit: boolean }
+let layoutState: LayoutState = { asideMaximized: false, rightShown: true, browserSplit: false };
+const layoutListeners = new Set<() => void>();
+const setLayout = (next: Partial<LayoutState>) => { layoutState = { ...layoutState, ...next }; for (const listener of layoutListeners) listener(); };
+const useLayout = () => useSyncExternalStore((listener) => { layoutListeners.add(listener); return () => layoutListeners.delete(listener); }, () => layoutState);
+
+const lateBrowserPanel: ToolPanel = { ...browserPanel, id: 'b2', title: 'late.html' };
+
 // SAFETY: tests/renderer/expand-tab.renderer.ts declares this hook's shape.
 Object.assign(window, { expandTabTest: {
   expanded: () => useExpandedTabStore.getState().expandedId,
@@ -98,6 +108,10 @@ Object.assign(window, { expandTabTest: {
   // The tab menu's Expand, on the browser tab: `select` shows the tab first, as the strip's menu does.
   menuExpand: (select: boolean) => expandMenuItem(browserExpandId(browserPanel.id), select ? () => setSlot('active') : undefined).onClick?.(),
   maximize: (region: 'sidebar' | 'right-panel' | null) => useNavigationStore.getState().setMaximizedRegion(region),
+  maximizeAside: (on: boolean) => setLayout({ asideMaximized: on }),
+  menuExpandDisabled: () => expandMenuItem(browserExpandId(browserPanel.id)).disabled === true,
+  showRightSidebar: (on: boolean) => setLayout({ rightShown: on }),
+  mountBrowserSplit: () => setLayout({ browserSplit: true }),
   // A split mounted in the main content (the Session's approval split opening), or taken away.
   mountStageChild: () => {
     const child = document.createElement('div');
@@ -130,7 +144,10 @@ const todoItem: TodoSplitItem = { kind: 'attachment', attachment };
 
 /** The details sidebar, kept beside an expanded tab; maximized (⌘K ⌘M), it spreads over the stage as Pane's does. */
 function RightSidebar() {
-  const maximized = useNavigationStore((state) => state.maximizedRegion === 'right-panel');
+  const { asideMaximized, rightShown } = useLayout();
+  const maximized = useNavigationStore((state) => state.maximizedRegion === 'right-panel') || asideMaximized;
+  useCollapseWhenMaximized(asideMaximized);
+  if (!rightShown) return null;
   return (
     // Inline width: Tailwind builds only classes it finds under src/.
     <aside className={maximized ? 'absolute inset-0 z-20 bg-bg-primary p-3 text-text-primary' : 'relative shrink-0 border-l border-border-primary p-3 text-text-primary'}
@@ -145,6 +162,24 @@ function Hotkeys() {
   return null;
 }
 
+/** A maximized region makes the splits it covers inert, as Pane's center column is (SessionView, SessionWorkspacePanels). */
+function InertWhenMaximized() {
+  const navigation = useNavigationStore((state) => state.maximizedRegion !== null);
+  const { asideMaximized } = useLayout();
+  const covered = navigation || asideMaximized;
+  useEffect(() => {
+    const splits = document.querySelectorAll('[data-testid="split-left"], [data-testid="split-right"]');
+    for (const split of splits) split.toggleAttribute('inert', covered);
+  }, [covered]);
+  return null;
+}
+
+/** A split with a second browser tab, mounted on demand. */
+function LateBrowserSplit() {
+  const { browserSplit } = useLayout();
+  return browserSplit ? <div className="relative w-[200px] shrink-0" data-testid="late-browser-split"><BrowserSlot panel={lateBrowserPanel} isActive /></div> : null;
+}
+
 function Chat() {
   return (
     <div className="h-full overflow-y-auto p-4 text-[13px] text-text-secondary" data-testid="chat-scroll">
@@ -156,6 +191,7 @@ function Chat() {
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <Hotkeys />
+    <InertWhenMaximized />
     <div className="flex h-screen flex-col bg-bg-primary">
       <div className="h-[38px] shrink-0 bg-bg-chrome" data-testid="window-title-bar" />
       <div className="flex min-h-0 flex-1">
@@ -180,6 +216,7 @@ createRoot(document.getElementById('root')!).render(
                 ? <TodoSplit detail={todoDetail} split={{ all: [todoItem], extras: [], closed: [], items: [todoItem], active: 0, hidden: false, reveal: null, todoShown: false }} dispatch={() => undefined} approval={null} onOpenApproval={() => undefined} onCloseApproval={() => undefined} onAttached={() => undefined} idBase="fixture" />
                 : <Slot />}
         </div>
+        <LateBrowserSplit />
         <RightSidebar />
         </div>
       </div>

@@ -6,13 +6,14 @@ import { browserExpandId, collapseExpandedTab, toggleExpandedTab, useExpandedTab
 import { isTypingTarget } from '../../utils/typingTarget';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { isFindRootShown, innermostFirst } from '../find/findRouter';
-import { expandTargets, resolveExpandTarget } from './expandTargets';
+import { coveredByMaximize, expandTargets, resolveExpandTarget } from './expandTargets';
 
 let lastInteractedId: string | null = null;
 
 function shownTargets() {
   const hit = (x: number, y: number) => document.elementFromPoint(x, y);
-  return innermostFirst(Array.from(expandTargets(), ([id, target]) => ({ id, root: target.root() })))
+  // One a maximized region covers isn't offered (K-3).
+  return innermostFirst(Array.from(expandTargets()).filter(([, target]) => !coveredByMaximize(target)).map(([id, target]) => ({ id, root: target.root() })))
     .filter((entry): entry is { id: string; root: Element } => entry.root !== null && isFindRootShown(entry.root, hit));
 }
 
@@ -53,6 +54,14 @@ function popupLayerOpen(root: ParentNode = document): boolean {
   if (focused && [...root.querySelectorAll('[role="dialog"]')].some((dialog) => shown(dialog) && dialog.contains(focused))) return true;
   const opened = [...root.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(shown);
   return opened && [...root.querySelectorAll('[role="listbox"]')].some(shown);
+}
+
+/**
+ * A region maximized with its own state (the Session sidebar) spreads over the main content: an
+ * expanded tab collapses, as useExpandHotkeys does for the navigation store's maximize (K-1).
+ */
+export function useCollapseWhenMaximized(maximized: boolean): void {
+  useEffect(() => { if (maximized) collapseExpandedTab(); }, [maximized]);
 }
 
 /**
