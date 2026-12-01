@@ -330,7 +330,8 @@ export function safeWindowsCommandLine(
     const token = /^"([^"]*)"(?=\s|$)|^[^\s"<>=,;@%!]+(?=\s|$|[<>])/.exec(body);
     if (!token) return asWritten;
     const name = token[1] ?? token[0];
-    if (name.length === 0) return asWritten;
+    // `cmd` expands %NAME% (and !NAME!) even inside quotes, so the program is not known here.
+    if (name.length === 0 || /[%!]/.test(name)) return asWritten;
     if (CMD_BUILTINS.has(name.toLowerCase()) && token[1] === undefined) continue;
     // Unquoted, `cmd` reads `tool/x` as the program `tool` with a switch.
     if (token[1] === undefined && name.includes('/')) return asWritten;
@@ -354,9 +355,19 @@ export function safeWindowsCommandLine(
 /** Words of batch syntax that `cmd` never looks up as a program. */
 const BATCH_KEYWORDS = new Set(['call', 'do', 'else', 'eof', 'equ', 'exist', 'for', 'geq', 'goto', 'gtr', 'if', 'in', 'leq', 'lss', 'neq', 'not', 'off', 'on', 'start']);
 
-/** The words of a `cmd` line, split where `cmd` splits and at path separators, so `g++` and `node.exe` come out whole. */
+/**
+ * The words of a `cmd` line that could be looked up as a program by bare name. The line is
+ * split where `cmd` splits (quotes of every kind included, so `for /f %%i in ('node -v')` gives
+ * `node`), and `g++` or `node.exe` comes out whole. A word that holds a folder
+ * (`%~dp0\node_modules\npm\bin\npm-cli.js`) is dropped: `cmd` goes straight to that file, so a
+ * project's `bin.js` or `npm.js` has nothing to answer for.
+ */
 function wordsOf(text: string): string[] {
-  return text.toLowerCase().split(/[\s"&|()<>^=,;@%!:*?\\/]+/).filter(Boolean);
+  return text.toLowerCase()
+    .split(/[\s"'`&|()<>^=,;@]+/)
+    .filter(word => !/[\\/]/.test(word))
+    .flatMap(word => word.split(/[%!:*?]+/))
+    .filter(Boolean);
 }
 
 /**

@@ -254,8 +254,11 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
       writeFileSync(join(tools, 'g++.cmd'), '@echo REAL-GPP\r\n');
       writeFileSync(join(tools, 'tool.cmd'), '@echo REAL-TOOL\r\n');
       writeFileSync(join(tools, 'pane-shim-tool.cmd'), '@node -e "console.log(\'REAL-NODE\')"\r\n');
+      // A batch file that reads a program's output, the only place it names the program.
+      writeFileSync(join(tools, 'pane-for-shim.cmd'), '@for /f "delims=" %%i in (\'node --version\') do @echo GOT-%%i\r\n');
       writeFileSync(join(project, 'package.json'), '{}');
       writeFileSync(join(project, 'sub', 'npm.cmd'), plantedCmd);
+      writeFileSync(join(project, 'sub', 'tool.cmd'), plantedCmd);
       writeFileSync(join(project, 'g++.cmd'), plantedCmd);
       writeFileSync(join(project, 'tool.vbs'), marker);
       writeFileSync(join(project, 'node.vbs'), marker);
@@ -264,7 +267,7 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
       writeFileSync(join(project, 'build.cmd'), '@echo BUILD-RAN\r\n');
       writeFileSync(join(project, 'sub', 'subbuild.cmd'), '@echo SUBBUILD-RAN\r\n');
       writeFileSync(join(project, 'pane-not-installed.cmd'), '@echo TRACKED-RAN\r\n');
-      const env = { ...process.env, PATH: `${tools};${process.env.PATH}`, PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS' };
+      const env = { ...process.env, PATH: `${tools};${process.env.PATH}`, PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS', PANE_TEST_TOOL: 'tool', PANE_TEST_MIDDLE: 'oo' };
       const run = (line: string, localPrograms: boolean) => {
         const safe = windowsShellCommand(line, { cwd: project, env, localPrograms });
         return promisify(exec)(safe.command, { cwd: project, shell: safe.shell, env: safe.env });
@@ -284,6 +287,10 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
       ['if exist package.json tool --version', /REAL-TOOL/],
       ['(tool --version)', /REAL-TOOL/],
       ['(npm --version)', /\d+\.\d+\.\d+/],
+      // The program named through a quoted variable: cmd expands it and would look in the project first.
+      ['"%PANE_TEST_TOOL%" --version', /REAL-TOOL/],
+      ['cd sub && "%PANE_TEST_TOOL%" --version', /REAL-TOOL/],
+      ['"t%PANE_TEST_MIDDLE%l" --version', /REAL-TOOL/],
     ])('a line the person wrote, %j, runs the program on the PATH', async (line, expected) => {
       const { run, ranPlanted } = hardToSpotProject();
 
@@ -321,6 +328,15 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
       const result = await run('pane-shim-tool', false);
 
       expect(result.stdout).toContain('REAL-NODE');
+      expect(ranPlanted()).toBe(false);
+    }, 60_000);
+
+    it('a line Pane wrote whose batch file runs node only inside for /f quotes runs the real node', async () => {
+      const { run, ranPlanted } = hardToSpotProject();
+
+      const result = await run('pane-for-shim', false);
+
+      expect(result.stdout).toMatch(/GOT-v\d+/);
       expect(ranPlanted()).toBe(false);
     }, 60_000);
 

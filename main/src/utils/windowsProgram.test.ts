@@ -234,6 +234,10 @@ describe('safeWindowsCommandLine', () => {
     ['a bracketed group', '(git status)'],
     ['an escape character', 'git log --format=^%H'],
     ['a variable as the program', '%TOOL% status'],
+    ['a quoted variable as the program', '"%TOOL%" status'],
+    ['a quoted name with a variable inside', '"g%MID%t" status'],
+    ['a quoted delayed variable as the program', '"!TOOL!" status'],
+    ['a quoted variable after a program that is on the PATH', 'git status && "%TOOL%" build'],
     ['call with a program that is not on the PATH', 'call build'],
     ['a shell named on the line, which reads the rest its own way', 'cmd /c git status'],
     ['PowerShell named on the line', 'powershell -Command git status'],
@@ -523,6 +527,48 @@ describe.runIf(onWindows)('what a repository must not be able to do', () => {
     expect(windowsShellCommand('pnpm install', { ...options, env: { KEEP: '1', PATHEXT: pathExt } }).env).toMatchObject({ NoDefaultCurrentDirectoryInExePath: '1' });
     // A file cmd would not run does not count.
     expect(batchFileCouldStartFrom(shim, options.cwd, '.COM;.EXE;.BAT;.CMD')).toBe(false);
+  });
+
+  it('counts a quoted variable as the program as unread for a line the person wrote, so the line is guarded', () => {
+    const root = tempFolder();
+    plant(path.join(root, 'tools'), 'npm.cmd');
+    plant(path.join(root, 'project', 'sub'), 'npm.cmd');
+    const options = { cwd: path.join(root, 'project'), path: path.join(root, 'tools'), env: { KEEP: '1' }, localPrograms: true };
+
+    for (const command of ['"%TOOLNAME%" --version', '"n%MID%m" --version', 'cd sub && "%TOOLNAME%" --version']) {
+      expect(windowsShellCommand(command, options)).toEqual({
+        command,
+        shell: windowsCommandShell(),
+        env: { KEEP: '1', NoDefaultCurrentDirectoryInExePath: '1', PATH: `${path.join(root, 'tools')};.` },
+      });
+    }
+  });
+
+  it.each([
+    ['single quotes', String.raw`@for /f "delims=" %%i in ('node --version') do @echo %%i`],
+    ['backticks', 'for /f "usebackq delims=" %%i in (`node --version`) do @echo %%i'],
+  ])('sees a program a batch file runs inside for /f with %s', (_quotes, text) => {
+    const root = tempFolder();
+    plant(path.join(root, 'tools'));
+    fs.writeFileSync(path.join(root, 'tools', 'forshim.cmd'), `${text}\r\n`);
+    plant(path.join(root, 'project'), 'node.exe');
+
+    expect(batchFileCouldStartFrom(path.join(root, 'tools', 'forshim.cmd'), path.join(root, 'project'))).toBe(true);
+  });
+
+  it('takes no words from a path, so ordinary project files do not turn the variable on for a shim', () => {
+    // The files a JavaScript project keeps at its root, named like folders and scripts in the shim's paths.
+    const { shim, ...options } = shimProject('bin.js', 'pnpm.js', 'pnpm.cjs', 'node_modules.cmd', 'index.js', 'cli.js', 'setup.cmd');
+    const pathExt = '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.CJS';
+
+    expect(batchFileCouldStartFrom(shim, options.cwd, pathExt)).toBe(false);
+    expect(windowsShellCommand('pnpm install', { ...options, env: { KEEP: '1', PATHEXT: pathExt } }).env).toEqual({ KEEP: '1', PATHEXT: pathExt });
+  });
+
+  it('still guards the one name the shim does look up, whatever the extension', () => {
+    const { shim, ...options } = shimProject('bin.js', 'node.js');
+
+    expect(batchFileCouldStartFrom(shim, options.cwd, '.COM;.EXE;.BAT;.CMD;.JS')).toBe(true);
   });
 
   it('reads a shim word such as g++ whole', () => {
