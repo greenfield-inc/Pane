@@ -234,6 +234,17 @@ the APK with the upload key and uploads `pane-android.apk` and its SHA-256 to
 the `android-latest` pre-release, replacing the files there. The tag stays on
 the commit of the first publish; the release notes name the commit of the files.
 
+The build job takes about 6 minutes with its caches and about 13 without. It
+restores the Gradle cache that `native-android.yml` saves, and saves two of its
+own: `pane-direct-arm64-v8a-…`, the compiled `libpane_direct.so`, rebuilt when
+`direct/` or its build script changes, and `apk-build-…` (about 200 MB), with
+Gradle's release build cache entries, ccache and Metro's transform cache. A
+branch run reads the caches saved on `main` and saves only for its own branch.
+GitHub drops a cache nothing has read for 7 days, so the first build after a
+quiet week is a slow one. To force a build from nothing, delete them:
+`gh cache list --key pane-direct-` and `--key apk-build-`, then
+`gh cache delete <key>`.
+
 Once, a maintainer on the Mac that holds the upload key does steps 1 and 2
 before the first publish, and step 3 before or after it.
 
