@@ -8,7 +8,7 @@ import { useDaemon } from '@/daemon';
 import { saveErrorMessage, useAffordances, useSaveHostSettings } from '@/features/hosts/hostSettings';
 import { freeLetter, shortcutProblems } from '@/features/shortcuts/shortcuts';
 import { useTheme } from '@/theme';
-import { Button, Screen, Text, TextField } from '@/ui';
+import { Button, ErrorState, Screen, Text, TextField } from '@/ui';
 import { FocusScope } from '@/features/controller/FocusScope';
 
 /** Edit shortcut (or a new one, with no `id`): name, text, desktop hotkey letter, on or off. */
@@ -17,7 +17,15 @@ function EditShortcutScreen() {
   const affordances = useAffordances();
   const list = affordances.data?.terminalShortcuts;
   // Wait for the list, so a new shortcut gets a free letter and an edit its saved values.
-  if (!list) return <Screen><View /></Screen>;
+  if (!list) {
+    return (
+      <Screen>
+        {affordances.isError
+          ? <ErrorState testID="shortcut-read-error" title="Couldn’t read your shortcuts" error={affordances.error} onRetry={() => void affordances.refetch()} />
+          : <View />}
+      </Screen>
+    );
+  }
   const existing = id ? list.find(shortcut => shortcut.id === id) : undefined;
   return <Editor key={existing?.id ?? 'new'} list={list} existing={existing} />;
 }

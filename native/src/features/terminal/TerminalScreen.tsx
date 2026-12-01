@@ -14,7 +14,7 @@ import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, Icon, SkeletonSwap, Text } from '@/ui';
+import { alertFailure, EmptyState, ErrorState, failureHaptic, Icon, LatestButton, SkeletonSwap, Text } from '@/ui';
 import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -59,6 +59,7 @@ import { KEYS } from './keys';
 import { followsHost, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
+import { tabSwitchRefused } from './tabSwitchFailure';
 import { closeBeside, focusedTab, followOpen, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
@@ -115,7 +116,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const [contentWidth, setContentWidth] = useState(0);
   const resumePanel = useInvokeMutation<[{ panelId: string }]>('runpane:panels:resume', { invalidates: ['panels:list'] });
   const resume = (tab: ToolPanel) => resumePanel.mutate([{ panelId: tab.id }], {
-    onError: error => Alert.alert('Couldn’t resume the tab', error.message),
+    onError: error => alertFailure('Couldn’t resume the tab', error),
   });
 
   // Tabs opened, closed or switched on the desktop show up here too. When the
@@ -256,7 +257,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   const selectPanel = (next: ToolPanel) => {
     applySplit(selectTab(split, next.id));
-    setActive.mutate([paneId, next.id]);
+    // The phone shows the tab either way; only the computer's own refusal is worth an alert.
+    setActive.mutate([paneId, next.id], {
+      onError: error => { if (tabSwitchRefused(error, client.getState().status)) alertFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
+    });
     if (resumeOnOpen && next.id !== focusedPanel?.id && pausedMarkOf(next)) resume(next);
   };
   // Where two columns could fit, a tab's menu opens it beside the left one, or shows it alone again.
@@ -270,7 +274,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   // A long press on a tab offers Close (and View live on a page tab an agent used); a tab whose agent is still at work asks once more.
   const closePanel = (tab: ToolPanel) => {
-    const close = () => deletePanel.mutate([tab.id], { onError: error => Alert.alert('Couldn’t close the tab', error.message) });
+    const close = () => deletePanel.mutate([tab.id], { onError: error => alertFailure('Couldn’t close the tab', error) });
     const state = statuses.data?.agentStatus[tab.id];
     const confirm = state === 'working' || state === 'blocked'
       ? () => Alert.alert(`Close “${tab.title}”?`, 'Its agent is still working. Closing the tab stops it.', [
@@ -601,6 +605,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       rumbleOnConfirm();
     }).catch((error: unknown) => {
       const mayHaveLanded = textLanded || error instanceof RemoteUnconfirmedResultError || (error instanceof PaneError && error.code === 'ERR_REMOTE_DELIVERY_UNKNOWN');
+      failureHaptic();
       setSendError(mayHaveLanded
         ? 'Not confirmed: this may have reached the terminal. Check it before sending again.'
         : 'Not sent. Your text is still in the box; send it again when connected.');
@@ -669,16 +674,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           ) : null}
           {keyPad ? <KeyPad onKey={sendKey} onClose={() => setKeyPad(false)} /> : null}
           {shown && !terminal.atBottom ? (
-            <Pressable
-              testID="terminal-scroll-bottom"
-              accessibilityRole="button"
-              accessibilityLabel="Scroll to bottom"
-              onPress={terminal.scrollToBottom}
-              style={[styles.toBottom, { borderRadius: theme.radius.md, backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
-            >
-              <Icon ios="arrow.down" android="arrow_downward" size={14} color={theme.colors.textSecondary} />
-              <Text variant="callout" tone="secondary">Latest</Text>
-            </Pressable>
+            <LatestButton testID="terminal-scroll-bottom" accessibilityLabel="Scroll to bottom" onPress={terminal.scrollToBottom} />
           ) : null}
         </Dimmed>
         {/*
@@ -807,17 +803,6 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   // The web app insets xterm 8 pt from the sides and top.
   screen: { flex: 1, paddingHorizontal: 8, paddingTop: 8 },
-  toBottom: {
-    position: 'absolute',
-    bottom: 12,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    height: 36,
-    borderWidth: 1,
-  },
   notice: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1 },
   inputArea: { borderTopWidth: 1, paddingHorizontal: 12, paddingTop: 6, gap: 6 },
 });

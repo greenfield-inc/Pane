@@ -5,7 +5,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text as RNText, View } from '
 import type { ComposerMark } from '@shared/composerMentions';
 
 import { scaleType, useTheme } from '@/theme';
-import { Icon, Text } from '@/ui';
+import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { useAutocorrectInputProps } from '../composer/autocorrectPreference';
 import { attachmentPreview } from './chatThread';
@@ -78,6 +78,10 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, working
   // Settings › Autocorrect (D-155). A message is prose, so it keeps sentence capitals and
   // smart punctuation, unlike the terminal's box.
   const autocorrect = useAutocorrectInputProps();
+  // A pressed button: Android ripples around the touch, iPhone dims.
+  const ripple = { color: theme.chat.border, borderless: true, radius: 22 };
+  // Send and Stop fill their target with a circle, which would hide a ripple drawn behind it.
+  const rippleOnTop = { ...ripple, foreground: true };
   return <ComposerPrimitive.Root style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
     {attached && <ScrollView horizontal testID="chat-images" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thumbs}>
       <ComposerPrimitive.Attachments>{() => <ChatAttachment locked={pending} />}</ComposerPrimitive.Attachments>
@@ -88,8 +92,8 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, working
       editable={!pending} multiline style={[scaleType(styles.input, theme.uiScale), { color: theme.chat.foreground }]}
       {...(marks.length ? { value: undefined, children: markedText(text, marks, theme.chat.border) } : undefined)} />
     <View style={styles.actions}>
-      {canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled || pending} onPress={onAttach}
-        style={[styles.target, { opacity: disabled || pending ? 0.5 : 1 }]}>
+      {canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled || pending} onPress={onAttach} android_ripple={ripple}
+        style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
         <Icon ios="plus" android="add" size={22} color={theme.chat.foreground} />
       </ComposerPrimitive.AddAttachment>}
       {riskyMode && <View testID="chat-risky-mode" accessible accessibilityRole="image" accessibilityLabel={`Permissions: ${riskyMode}`} style={styles.marker}>
@@ -104,11 +108,12 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, working
           : <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.foreground }]}>Agent settings</Text>}
       </Pressable>}
       {/* Stop cancels the host's turn; the runtime never runs, since the host queues a message sent meanwhile. */}
-      {working && <Pressable testID="chat-stop" accessibilityRole="button" accessibilityLabel="Stop" disabled={!canStop} onPress={onStop} style={styles.target}>
+      {working && <Pressable testID="chat-stop" accessibilityRole="button" accessibilityLabel="Stop" disabled={!canStop} onPress={onStop} android_ripple={rippleOnTop}
+        style={({ pressed }) => [styles.target, { opacity: canStop ? pressedOpacity(pressed) : 0.5 }]}>
         <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><Icon ios="stop.fill" android="stop" size={14} color={theme.chat.onPrimary} /></View>
       </Pressable>}
-      <ComposerPrimitive.Send testID="chat-send" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled}
-        style={[styles.target, { opacity: sendDisabled ? 0.5 : 1 }]}>
+      <ComposerPrimitive.Send testID="chat-send" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} android_ripple={rippleOnTop}
+        style={({ pressed }) => [styles.target, { opacity: sendDisabled ? 0.5 : pressedOpacity(pressed) }]}>
         <View style={[styles.send, { backgroundColor: working ? theme.chat.muted : theme.chat.primary }]}><Icon ios="arrow.up" android="arrow_upward" size={16} color={working ? theme.chat.foreground : theme.chat.onPrimary} /></View>
       </ComposerPrimitive.Send>
     </View>

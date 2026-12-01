@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import * as Clipboard from 'expo-clipboard';
-import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextStyle, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import { referenceSegments } from '@shared/composerMentions';
@@ -11,7 +11,7 @@ import { imageOf, planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
 
 import { monoFontFamily, useTheme } from '@/theme';
-import { Icon, Skeleton, Text } from '@/ui';
+import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 
@@ -34,7 +34,7 @@ export interface ChatRowActions {
 
 function Markdown({ text }: { text: string }) {
   const theme = useTheme();
-  const renderer = useLinkRenderer();
+  const renderer = useLinkRenderer(renderCodeBlock);
   const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: {
     text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: 24 * theme.uiScale },
     link: { color: theme.chat.foreground, textDecorationLine: 'underline' },
@@ -46,7 +46,23 @@ function Markdown({ text }: { text: string }) {
   return <View>{content}</View>;
 }
 
-/** Copies a message as Markdown; the icon turns into a check for a moment (D-140). */
+const renderCodeBlock = (code: string, key: string, containerStyle?: ViewStyle, textStyle?: TextStyle) => <CodeBlock key={key} code={code} containerStyle={containerStyle} textStyle={textStyle} />;
+
+/** A fenced code block with Copy in its top right corner; long lines scroll sideways under it. */
+function CodeBlock({ code, containerStyle, textStyle }: { code: string; containerStyle?: ViewStyle; textStyle?: TextStyle }) {
+  const theme = useTheme();
+  return <View testID="chat-code-block" style={[styles.codeBlock, { borderRadius: containerStyle?.borderRadius }]}>
+    <ScrollView horizontal contentContainerStyle={[containerStyle, styles.codeContent]}>
+      {/* The library's own wrapper: a Text straight inside a horizontal ScrollView can't be measured. */}
+      <View><RNText selectable style={textStyle}>{code}</RNText></View>
+    </ScrollView>
+    <View style={[styles.codeCopy, { backgroundColor: theme.chat.muted }]}>
+      <CopyAction testID="chat-copy-code" label="Copy code" text={code} />
+    </View>
+  </View>;
+}
+
+/** Copies a message, or a code block, as Markdown; the icon turns into a check for a moment (D-140). */
 function CopyAction({ label, text, testID }: { label: string; text: string; testID: string }) {
   const theme = useTheme();
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -57,7 +73,8 @@ function CopyAction({ label, text, testID }: { label: string; text: string; test
   }, [state]);
   const done = state === 'copied';
   return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={done ? 'Copied' : undefined}
-    onPress={() => { Clipboard.setStringAsync(text).then(() => setState('copied'), () => setState('failed')); }} hitSlop={6} style={styles.copy}>
+    onPress={() => { Clipboard.setStringAsync(text).then(() => setState('copied'), () => setState('failed')); }} hitSlop={6}
+    android_ripple={{ color: theme.chat.border, borderless: true, radius: 22 }} style={({ pressed }) => [styles.copy, { opacity: pressedOpacity(pressed) }]}>
     <Icon ios={done ? 'checkmark' : state === 'failed' ? 'xmark' : 'doc.on.doc'} android={done ? 'check' : state === 'failed' ? 'close' : 'content_copy'} size={15}
       color={done ? theme.colors.success : state === 'failed' ? theme.colors.danger : theme.chat.mutedForeground} />
   </Pressable>;
@@ -235,6 +252,11 @@ const styles = StyleSheet.create({
   userRow: { alignSelf: 'flex-end', alignItems: 'flex-end', maxWidth: '88%', gap: 2 },
   user: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, gap: 6 },
   copy: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' },
+  // The block clips its corners, so the code scrolling under Copy never shows past them.
+  codeBlock: { overflow: 'hidden' },
+  // Room for Copy at the end of the longest line, and for its whole touch target on a one-line block.
+  codeContent: { paddingRight: 44, minHeight: 44 },
+  codeCopy: { position: 'absolute', top: 0, right: 0, borderBottomLeftRadius: 8 },
   image: { width: 220, height: 160, borderRadius: 10, resizeMode: 'cover' },
   stepLine: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
   stepIcon: { width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },

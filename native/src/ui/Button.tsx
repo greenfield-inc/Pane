@@ -1,8 +1,9 @@
 import * as Haptics from 'expo-haptics';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
-import { useTheme } from '@/theme';
+import { useTheme, withAlpha } from '@/theme';
 
+import { pressedOpacity } from './feedback';
 import { Text } from './Text';
 import { Focusable } from '@/features/controller/Focusable';
 
@@ -33,6 +34,8 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
 
   return (
     <Focusable enabled={!inactive} onActivate={onPress}>
+    {/* The wrapper clips Android's ripple to the rounded corners; a Pressable's own radius doesn't. */}
+    <View style={[styles.frame, { borderRadius: theme.radius.md }]}>
     <Pressable
       testID={testID}
       accessibilityRole="button"
@@ -44,13 +47,15 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         onPress();
       }}
+      // Android ripples from the touch; iPhone dims.
+      android_ripple={{ color: variant === 'primary' ? withAlpha(theme.colors.onAccent, 0.28) : theme.colors.surfacePressed }}
       style={({ pressed }) => [
         styles.base,
         {
           backgroundColor: background,
           borderRadius: theme.radius.md,
           borderColor: variant === 'secondary' || variant === 'destructive' ? theme.colors.border : 'transparent',
-          opacity: inactive ? 0.5 : pressed ? 0.75 : 1,
+          opacity: inactive ? 0.5 : pressedOpacity(pressed, 0.75),
         },
       ]}
     >
@@ -59,12 +64,14 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
         <Text variant="callout" tone={tone} style={styles.label}>{title}</Text>
       </View>
     </Pressable>
+    </View>
     </Focusable>
   );
 }
 
 const styles = StyleSheet.create({
   // PWA: rounded-md px-4 py-2.5 text-sm font-semibold, 1px border on outlined buttons.
+  frame: { overflow: 'hidden' },
   base: { minHeight: 44, paddingHorizontal: 16, justifyContent: 'center', borderWidth: 1 },
   label: { fontWeight: '600' },
   content: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },

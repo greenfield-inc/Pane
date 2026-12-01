@@ -11,6 +11,7 @@ import { ReopenLastScreen } from '@/features/app/ReopenLastScreen';
 import { CheatSheet } from '@/features/controller/CheatSheet';
 import { ControllerInput } from '@/features/controller/ControllerInput';
 import { FocusRing, hideRingOnTouch } from '@/features/controller/FocusRing';
+import { EdgeBack } from '@/features/layout/EdgeBack';
 import { WideFrame } from '@/features/layout/WideFrame';
 import { useShowsBack } from '@/features/layout/wideLayout';
 import { RelayComputerSync } from '@/features/hosts/RelayComputerSync';
@@ -55,6 +56,8 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <ThemeProvider value={navigationTheme}>
           <StatusBar style="auto" />
+          {/* Android: a swipe from the window's left edge is Back, also with 3-button navigation. */}
+          <EdgeBack>
           {activeHost ? (
             <>
               <DaemonProvider key={activeHost.id} profile={activeHost}>
@@ -72,6 +75,7 @@ export default function RootLayout() {
           ) : (
             <RootStack signedIn={false} />
           )}
+          </EdgeBack>
           <FocusRing scope="" />
           <ControllerInput />
           <CheatSheet />

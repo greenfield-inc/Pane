@@ -1,7 +1,9 @@
 export { Button } from './Button';
 export { EmptyState } from './EmptyState';
 export { ErrorState } from './ErrorState';
+export { alertFailure, failureHaptic, pressedOpacity } from './feedback';
 export { Icon } from './Icon';
+export { LatestButton } from './LatestButton';
 export { ListRow } from './ListRow';
 export { ListSection } from './ListSection';
 export { Screen } from './Screen';
