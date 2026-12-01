@@ -15,10 +15,20 @@ export interface OpenTarget {
   sessionPaneId?: string;
   /** Which of Approvals' lists the approval screen steps through; absent: Waiting. */
   list?: string;
+  /** `pane://machine/<computer>`: Home shows this computer alone, not All. */
+  only?: boolean;
 }
+
+/** Home's four counts, as a link names them. */
+export type HomeTile = 'all' | 'needs' | 'working' | 'ready';
+const HOME_TILES: readonly HomeTile[] = ['all', 'needs', 'working', 'ready'];
 
 export type IncomingLink =
   | { type: 'open'; target: OpenTarget }
+  /** `pane://home`, or `pane://home?tile=needs` for Home on one of its four counts (a widget's header and counts). */
+  | { type: 'home'; tile?: HomeTile }
+  /** `pane://recent`: the Recent list (the Recent Panes widget's header). */
+  | { type: 'recent' }
   /** `https://<domain>/glasses` (the desktop's Wearables QR code) or `pane://glasses`: Settings › Glasses. */
   | { type: 'glasses' }
   /** Anything else: let Expo Router match it as a path. */
@@ -139,24 +149,41 @@ function parseJson(value: unknown): unknown {
 const GLASSES_LINK = /^(?:https:\/\/[^/?#\s]+|pane:\/)\/glasses\/?(?:[?#].*)?$/u;
 
 /**
- * Recognises `pane://glasses` and `https://<domain>/glasses`, and `pane://pane/<paneId>?host=<profile id or base URL>&panel=<panelId>`,
- * a pane on a given host. `pane-remote://` pairing links are handled in features/pairing.
+ * Recognises `pane://glasses` and `https://<domain>/glasses`, and the links to a place in the app:
+ *
+ * - `pane://pane/<paneId>?host=<profile id or base URL>&panel=<panelId>`: a pane on a given host
+ * - `pane://approval/<notifyId>?host=<computer>`: an approval on its own screen
+ * - `pane://machine/<computer>`: Home on that computer
+ * - `pane://home` and `pane://home?tile=all|needs|working|ready`: Home, on one of its counts
+ * - `pane://recent`: the Recent list
+ *
+ * `pane-remote://` pairing links are handled in features/pairing.
  */
 export function parseIncomingLink(url: string): IncomingLink {
   const trimmed = url.trim();
   if (GLASSES_LINK.test(trimmed)) return { type: 'glasses' };
-  const match = /^pane:\/\/pane\/([^/?#]+)\/?(?:\?([^#]*))?/.exec(trimmed);
+  const match = /^pane:\/\/(pane|approval|machine|home|recent)(?:\/([^/?#]*))?\/?(?:\?([^#]*))?(?:#.*)?$/.exec(trimmed);
   if (!match) return { type: 'route' };
-  const params = new URLSearchParams(match[2] ?? '');
-  const host = params.get('host');
-  if (!host) return { type: 'route' };
-  let paneId: string;
+  const [, kind, rawId = '', query = ''] = match;
+  const params = new URLSearchParams(query);
+  if (kind === 'recent') return rawId ? { type: 'route' } : { type: 'recent' };
+  if (kind === 'home') {
+    if (rawId) return { type: 'route' };
+    const tile = HOME_TILES.find(candidate => candidate === params.get('tile'));
+    return tile ? { type: 'home', tile } : { type: 'home' };
+  }
+  let id: string;
   try {
-    paneId = decodeURIComponent(match[1]);
+    id = decodeURIComponent(rawId);
   } catch {
     return { type: 'route' };
   }
-  return { type: 'open', target: withPane({ host }, paneId, params.get('panel') ?? undefined) };
+  if (!id) return { type: 'route' };
+  if (kind === 'machine') return { type: 'open', target: { host: id, only: true } };
+  const host = params.get('host');
+  if (!host) return { type: 'route' };
+  if (kind === 'approval') return { type: 'open', target: { host, notifyId: id } };
+  return { type: 'open', target: withPane({ host }, id, params.get('panel') ?? undefined) };
 }
 
 /** Finds the saved host a target names. It never resolves to a host this phone has not paired with. */
@@ -197,7 +224,14 @@ export function openHref(target: OpenTarget): string {
     host: target.host, paneId: target.paneId, panelId: target.panelId, notifyId: target.notifyId, sessionId: target.sessionId, sessionPaneId: target.sessionPaneId,
   })
     .flatMap(([key, value]) => value ? [`${key}=${encodeURIComponent(value)}`] : []);
+  if (target.only) params.push('only=1');
   return `/open?${params.join('&')}`;
+}
+
+/** The route a link to Home or Recent opens. Home takes the count to select as `tile`. */
+export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' }>): string {
+  if (link.type === 'recent') return '/recent';
+  return link.tile ? `/?tile=${link.tile}` : '/';
 }
 
 /** Where `/open` goes once it is on the target's host. */

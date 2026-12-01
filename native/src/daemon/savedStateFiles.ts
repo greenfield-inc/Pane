@@ -51,3 +51,6 @@ export const openSessionFiles = filesIn(new Directory(Paths.cache, 'open-session
 
 /** When the phone last opened each Pane on each machine. */
 export const openedOnPhoneFiles = filesIn(new Directory(Paths.cache, 'opened-on-phone'));
+
+/** Each machine's last answer to the home-screen widgets' refresh (features/widgets/widgetRefresh.ts). */
+export const widgetFeedFiles = filesIn(new Directory(Paths.cache, 'widget-feed'));

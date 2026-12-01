@@ -9,6 +9,7 @@ const native = vi.hoisted(() => ({
   profiles: [] as { id: string; token: string }[],
   appState: { currentState: 'background' },
   refresh: vi.fn(),
+  widgets: vi.fn(() => Promise.resolve()),
   invoke: vi.fn((_client: { profile: string }, _channel: string, _args: unknown[]) => Promise.resolve({ ok: true })),
 }));
 
@@ -37,6 +38,7 @@ vi.mock('@/daemon/createClient', () => ({
 }));
 vi.mock('@/daemon/invoke', () => ({ invokeChannel: native.invoke }));
 vi.mock('@/features/notifications/usePushSetup', () => ({ requestPushRegistration: native.refresh }));
+vi.mock('@/features/widgets/widgetSync', () => ({ refreshWidgetsNow: native.widgets }));
 vi.mock('@/features/notifications/device', () => ({
   clearPaneNotifications: () => Promise.resolve(), dismissNotifyAlerts: () => Promise.resolve(),
   devicePush: { platform: 'android' }, getInstallationId: () => Promise.resolve('install-1'), LOUD_NOTICE: 'paneNotice',
@@ -54,6 +56,12 @@ async function alertFor(notifyUi: string) {
 }
 
 describe('Android question alerts', () => {
+  it('refresh the home-screen widgets, which show the question too', async () => {
+    native.widgets.mockClear();
+    await alertFor('approve');
+    expect(native.widgets).toHaveBeenCalledTimes(1);
+  });
+
   it('give an approval its Approve and Deny buttons, and a question its Reply field', async () => {
     expect((await alertFor('approve')).categoryIdentifier).toBe('pane.notify.approve');
     expect((await alertFor('ask')).categoryIdentifier).toBe('pane.notify.ask');
