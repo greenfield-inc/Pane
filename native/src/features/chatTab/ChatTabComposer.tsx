@@ -8,6 +8,7 @@ import { scaleType, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { useAutocorrectInputProps } from '../composer/autocorrectPreference';
+import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
 import { attachmentPreview } from './chatThread';
 
 /** One attached image in the composer, in assistant-ui's attachment scope. */
@@ -63,13 +64,15 @@ export interface ChatTabComposerProps {
   onAttach: () => void;
   onSettings: () => void;
   onStop: () => void;
+  /** Sends the draft: Return on a hardware keyboard. */
+  onSubmit: () => void;
 }
 
 /**
  * The phone's composer on assistant-ui's primitives: the runtime holds the text and
  * the attached images and hands a send to the screen's onNew. Pane draws it.
  */
-export function ChatTabComposer({ agent, placeholder, disabled, pending, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop }: ChatTabComposerProps) {
+export function ChatTabComposer({ agent, placeholder, disabled, pending, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit }: ChatTabComposerProps) {
   const theme = useTheme();
   const empty = useAuiState(state => state.composer.isEmpty);
   const attached = useAuiState(state => state.composer.attachments.length > 0);
@@ -82,11 +85,15 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, working
   const ripple = { color: theme.chat.border, borderless: true, radius: 22 };
   // Send and Stop fill their target with a circle, which would hide a ripple drawn behind it.
   const rippleOnTop = { ...ripple, foreground: true };
+  // On a hardware keyboard Return sends and Shift+Return adds a line (P-17); the on-screen
+  // keyboard's Return keeps adding a line, since a message is prose.
+  const keyboard = useHardwareKeyboard();
   return <ComposerPrimitive.Root style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
     {attached && <ScrollView horizontal testID="chat-images" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thumbs}>
       <ComposerPrimitive.Attachments>{() => <ChatAttachment locked={pending} />}</ComposerPrimitive.Attachments>
     </ScrollView>}
-    <ComposerPrimitive.Input {...autocorrect} autoCapitalize="sentences" testID="chat-input" accessibilityLabel={`Message ${agent}`} placeholder={placeholder} placeholderTextColor={theme.chat.mutedForeground}
+    <ComposerPrimitive.Input {...autocorrect} {...keyboard.inputProps} autoCapitalize="sentences" testID="chat-input"
+      submitBehavior={keyboard.hardware ? 'submit' : 'newline'} onSubmitEditing={() => { if (keyboard.hardware && !sendDisabled) onSubmit(); }} accessibilityLabel={`Message ${agent}`} placeholder={placeholder} placeholderTextColor={theme.chat.mutedForeground}
       onChange={event => onDraft(event.nativeEvent.text)} onSelectionChange={event => onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end)}
       selection={caret === undefined ? undefined : { start: caret, end: caret }}
       editable={!pending} multiline style={[scaleType(styles.input, theme.uiScale), { color: theme.chat.foreground }]}
