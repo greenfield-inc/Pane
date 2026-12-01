@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useTheme } from '@/theme';
+import { ToastHost } from '@/ui/FeedbackHost';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 
 import { dragOffset, dragScrimOpacity, shouldDismiss } from './sheetDrag';
@@ -121,6 +122,8 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
             {children}
           </Animated.View>
         </KeyboardAvoidingView>
+        {/* A failure under this sheet (Share, a paste) shows over it, not behind it. */}
+        <ToastHost />
       </GestureHandlerRootView>
     </Modal>
   );

@@ -17,7 +17,7 @@ import { MachineBadge } from '@/features/machines/MachineBadge';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
-import { alertFailure, Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 
 import { composerPlaceholder, startBlocked, walkBar, autopilotItems } from './autopilot';
@@ -170,7 +170,7 @@ function WalkBar({ snapshot }: { snapshot: AutopilotSnapshot }) {
       <SentinelToggle snapshot={snapshot} />
       <Pressable testID={paused ? 'autopilot-go-on' : 'autopilot-pause'} accessibilityRole="button" accessibilityLabel={paused ? 'Go on' : 'Pause'}
         disabled={control.isPending} hitSlop={6}
-        onPress={() => control.mutate([], { onError: error => alertFailure(paused ? 'Autopilot didn’t go on' : 'Autopilot didn’t pause', error) })}
+        onPress={() => control.mutate([], { onError: error => toastFailure(paused ? 'Autopilot didn’t go on' : 'Autopilot didn’t pause', error) })}
         style={({ pressed }) => [styles.control, { opacity: control.isPending ? 0.5 : pressed ? 0.7 : 1 }]}>
         <Icon ios={paused ? 'play' : 'stop'} android={paused ? 'play_arrow' : 'stop'} size={14} color={paused ? colors.accentText : colors.textSecondary} />
         <Text variant="subhead" tone={paused ? 'accent' : 'secondary'}>{paused ? 'Go on' : 'Pause'}</Text>
@@ -191,7 +191,7 @@ function SentinelToggle({ snapshot }: { snapshot: AutopilotSnapshot }) {
   return (
     <Pressable testID="autopilot-sentinel" accessibilityRole="switch" accessibilityState={{ checked: on, disabled }} accessibilityLabel="Sentinel"
       disabled={disabled} hitSlop={6}
-      onPress={() => sentinel.mutate([!on], { onError: error => alertFailure(on ? 'Sentinel didn’t turn off' : 'Sentinel didn’t turn on', error) })}
+      onPress={() => sentinel.mutate([!on], { onError: error => toastFailure(on ? 'Sentinel didn’t turn off' : 'Sentinel didn’t turn on', error) })}
       style={({ pressed }) => [styles.control, { opacity: disabled ? 0.5 : pressed ? 0.7 : 1 }]}>
       <Icon ios={on ? 'shield.fill' : 'shield'} android="shield" size={14} color={on ? colors.autopilot : colors.textSecondary} />
       <Text variant="subhead" tone={on ? 'accent' : 'secondary'} style={on ? { color: colors.autopilotText } : undefined}>Sentinel</Text>

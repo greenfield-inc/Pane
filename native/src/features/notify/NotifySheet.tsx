@@ -13,6 +13,7 @@ import { DialogSection, DialogSheet, Notice, SheetButton } from '@/features/pane
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
 
+import { keepReplyDraft, replyDraft } from './replyDrafts';
 import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useNotifyShared } from './hooks';
 import { type AnsweredHere, initialPicks, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, optionsAnswer, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
 import { Focusable } from '@/features/controller/Focusable';
@@ -173,8 +174,9 @@ export function QuestionForm({ item, answer, busy, children }: {
   children: (parts: { fields: ReactNode; actions: QuestionAction[] }) => ReactNode;
 }) {
   const theme = useTheme();
-  const [note, setNote] = useState('');
-  const [text, setText] = useState('');
+  // Kept past this card, so a flip to another approval and back doesn't drop a reply. Never a secret.
+  const [note, setNote] = useKeptDraft(`${item.id}:${questionFormKey(item)}:note`);
+  const [text, setText] = useKeptDraft(item.ui === 'secret' ? null : `${item.id}:${questionFormKey(item)}:text`);
   const [showDetail, setShowDetail] = useState(false);
   // Several questions: one pick each, sent together with Send. Each starts on its recommended choice (J1).
   const [picks, setPicks] = useState<string[]>(() => initialPicks(item));
@@ -387,6 +389,15 @@ function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: No
     </Pressable>
     </Focusable>
   );
+}
+
+/** A text field's state that outlives its card (`replyDrafts`); a null key keeps nothing. */
+function useKeptDraft(key: string | null): [string, (next: string | ((current: string) => string)) => void] {
+  const [value, setValue] = useState(() => (key ? replyDraft(key) : ''));
+  useEffect(() => {
+    if (key) keepReplyDraft(key, value);
+  }, [key, value]);
+  return [value, setValue];
 }
 
 /**

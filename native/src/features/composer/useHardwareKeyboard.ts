@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Keyboard, Platform } from 'react-native';
 
-import { HARDWARE_KEYBOARD_WAIT_MS, hardwareKeyboardLikely } from './hardwareKeyboard';
+import { HARDWARE_KEYBOARD_WAIT_MS, returnSends } from './hardwareKeyboard';
+import { useReturnSends } from './returnSendsPreference';
 
 /**
- * For a multi-line message box: whether Return should send, because the person types on a
- * hardware keyboard (Shift+Return still adds a line on Android). With the on-screen keyboard,
- * Return keeps adding a line. Spread `inputProps` on the box.
+ * For a multi-line message box: whether Return should send. Only with the person's setting on
+ * (`returnSendsPreference`) and no on-screen keyboard up, which is how a hardware keyboard looks
+ * (Shift+Return still adds a line on Android). Otherwise Return adds a line. Spread `inputProps`
+ * on the box.
  */
 export function useHardwareKeyboard(): { hardware: boolean; inputProps: { onFocus: () => void; onBlur: () => void } } {
+  const enabled = useReturnSends(state => state.enabled);
   const [focused, setFocused] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   // Set once the box has stayed focused with no on-screen keyboard for the wait.
@@ -28,7 +31,7 @@ export function useHardwareKeyboard(): { hardware: boolean; inputProps: { onFocu
     return () => clearTimeout(timer);
   }, [focused, keyboardHeight]);
   return {
-    hardware: hardwareKeyboardLikely({ focused, keyboardHeight, sinceChangeMs: settled ? HARDWARE_KEYBOARD_WAIT_MS : 0 }),
+    hardware: returnSends({ enabled, focused, keyboardHeight, sinceChangeMs: settled ? HARDWARE_KEYBOARD_WAIT_MS : 0 }),
     inputProps: { onFocus: () => setFocused(true), onBlur: () => setFocused(false) },
   };
 }

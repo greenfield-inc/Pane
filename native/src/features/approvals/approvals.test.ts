@@ -20,6 +20,7 @@ import {
   isStale,
   isWithAgent,
   itemEntry,
+  flickAllowed,
   flickOutcome,
   linkIcon,
   machineOfflineLine,
@@ -193,7 +194,7 @@ describe('the approval screen', () => {
   });
 
   it('counts the card in the bottom bar and names the list it steps through', () => {
-    expect(approvalPager(order, 'later', 'waiting')).toEqual({ count: '3 of 6', list: 'waiting', spoken: 'Approvals, 3 of 6 waiting. Back to the list' });
+    expect(approvalPager(order, 'later', 'waiting')).toEqual({ count: '3 of 6', list: 'waiting', spoken: 'Approvals, 3 of 6 waiting. Back' });
     expect(approvalPager(['a', 'b'], 'b', 'agent')).toMatchObject({ count: '2 of 2', list: 'with the agent' });
     expect(approvalPager(['a'], 'a', 'stale')).toMatchObject({ list: 'stale' });
     expect(approvalPager(['a'], 'a', 'answered')).toMatchObject({ list: 'answered' });
@@ -212,6 +213,23 @@ describe('the approval screen', () => {
     expect(flickOutcome({ dx: -40, vx: -100, width: 400 }, both)).toBe('stay');
     // A fast flick back against the drag doesn't flip.
     expect(flickOutcome({ dx: -40, vx: 900, width: 400 }, both)).toBe('stay');
+  });
+
+  it('needs a quarter of a narrow card, and at least 24 points however fast', () => {
+    const both = { previous: 'a', next: 'c' };
+    // A 200-wide card flips at 50; a 400-wide one needs 96, not 100.
+    expect(flickOutcome({ dx: -50, vx: 0, width: 200 }, both)).toBe('next');
+    expect(flickOutcome({ dx: -49, vx: 0, width: 200 }, both)).toBe('stay');
+    expect(flickOutcome({ dx: -96, vx: 0, width: 400 }, both)).toBe('next');
+    expect(flickOutcome({ dx: -95, vx: 0, width: 400 }, both)).toBe('stay');
+    // A brush: fast, but under the minimum.
+    expect(flickOutcome({ dx: -10, vx: -900, width: 400 }, both)).toBe('stay');
+    expect(flickOutcome({ dx: -24, vx: -900, width: 400 }, both)).toBe('next');
+  });
+
+  it('does not flip while the keyboard is up, when a drag is the reply box’s caret', () => {
+    expect(flickAllowed({ keyboardVisible: true })).toBe(false);
+    expect(flickAllowed({ keyboardVisible: false })).toBe(true);
   });
 
   it('refuses a flick past the first or last card', () => {

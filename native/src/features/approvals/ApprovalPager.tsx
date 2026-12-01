@@ -10,7 +10,7 @@ import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
 import { Button, Icon, Text } from '@/ui';
 
-import { flickOutcome, type ApprovalNeighbours } from './approvals';
+import { flickAllowed, flickOutcome, type ApprovalNeighbours } from './approvals';
 
 /** The screen's left edge belongs to Back (Android's edge strip, the iPhone's edge swipe): a flick starts inside it. */
 const BACK_EDGE = 20;
@@ -24,14 +24,14 @@ export interface ApprovalPagerBarProps {
   onNext?: () => void;
   /** An answer is held for Undo: Next turns primary, since it is where the thumb goes next. */
   held: boolean;
-  /** Tapping the count leaves for the Approvals list. */
+  /** Tapping the count leaves Approvals, for the list it was opened from. */
   onOpenList: () => void;
 }
 
 /**
  * Previous, the count and Next under the approval (D-36): within a thumb's reach, and nothing at
- * the top flips cards. Both stop at the ends. The count is a button back to the Approvals list
- * (D-38). Hidden while the keyboard is up; in a wide window the three gather at the right.
+ * the top flips cards. Both stop at the ends. The count is a button that leaves Approvals, like
+ * Back (D-38). Hidden while the keyboard is up; in a wide window the three gather at the right.
  */
 export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList }: ApprovalPagerBarProps) {
   const theme = useTheme();
@@ -73,10 +73,14 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList }
         onOpenList();
       }}
       android_ripple={{ color: colors.surfacePressed, borderless: false }}
-      style={({ pressed }) => [styles.count, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
+      // Drawn as a button (D-38's option 3): outlined, with a list glyph, so it reads as tappable.
+      style={({ pressed }) => [styles.count, { borderRadius: theme.radius.md, borderColor: colors.border, backgroundColor: pressed ? colors.surfacePressed : colors.surface }]}
     >
-      <Text variant="callout" numberOfLines={1} style={styles.countText}>{pager.count}</Text>
-      <Text variant="footnote" tone="muted" numberOfLines={1}>{pager.list}</Text>
+      <Icon ios="list.bullet" android="list" size={15} color={colors.textSecondary} />
+      <View style={styles.countLines}>
+        <Text variant="callout" numberOfLines={1} style={styles.countText}>{pager.count}</Text>
+        <Text variant="footnote" tone="muted" numberOfLines={1}>{pager.list}</Text>
+      </View>
     </Pressable>
   );
 
@@ -106,7 +110,9 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList }
  * The approval card, flipped by a sideways flick: left for the next card, right for the one
  * before. The card follows the finger; past the first or last card it drags stiffly and springs
  * back with a firmer bump. Up-and-down drags still scroll the card. A card the screen steps to
- * (a flick, the bar, or an answered card leaving) slides in from the side it came from.
+ * (a flick, the bar, or an answered card leaving) slides in from the side it came from. While the
+ * keyboard is up the card stays put, as the bar hides: a sideways drag there is the reply box's
+ * caret, not a flip.
  */
 export function FlickCard({ cardId, enterFrom, neighbours, onFlip, children }: {
   cardId: string;
@@ -118,6 +124,7 @@ export function FlickCard({ cardId, enterFrom, neighbours, onFlip, children }: {
 }) {
   const width = useSharedValue(0);
   const x = useSharedValue(0);
+  const keyboardVisible = useKeyboardVisible();
   const shown = useRef(cardId);
   useEffect(() => {
     if (shown.current === cardId) return;
@@ -130,6 +137,7 @@ export function FlickCard({ cardId, enterFrom, neighbours, onFlip, children }: {
   const refused = () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
   const { previous, next } = neighbours;
   const flick = Gesture.Pan()
+    .enabled(flickAllowed({ keyboardVisible }))
     // Mostly sideways: a drag that goes up or down first is the card's scroll.
     .activeOffsetX([-16, 16])
     .failOffsetY([-12, 12])
@@ -175,6 +183,7 @@ const styles = StyleSheet.create({
   // Equal halves whatever their labels measure, also on the first layout after a turn.
   button: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
   wideButton: { width: 132 },
-  count: { minWidth: 72, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  count: { minWidth: 100, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8, borderWidth: 1, overflow: 'hidden' },
+  countLines: { alignItems: 'center', flexShrink: 1 },
   countText: { fontWeight: '600', fontVariant: ['tabular-nums'] },
 });

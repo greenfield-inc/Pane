@@ -13,6 +13,7 @@ import { buildAllMachinesList, feedsAnswered, RECENT_PREVIEW, recentlyOpened, ty
 import { AllMachinesNotes, allOffline, offlineAlert, openRecentRow, openWaitingRow, RecentRowView, waitingRowText } from '@/features/allMachines/AllMachinesRows';
 import { ApprovalGroups } from '@/features/approvals/ApprovalGroups';
 import { sessionKey } from '@/features/approvals/approvals';
+import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { approvalRowSpoken, ApprovalRowLines } from '@/features/approvals/ApprovalRowLines';
 import { AutopilotRow } from '@/features/autopilot/AutopilotRow';
@@ -350,7 +351,7 @@ export function HomeScreen() {
                     <AgentPromptActions item={row.item} inset={33} machine={row.machineKey === profile.id ? null : machine?.profile ?? null} />
                   ) : null}
                   {archiving.failed.has(row.key) ? (
-                    <Notice testID={`approvals-archive-error-${row.key}`} danger message={`Not archived: ${archiving.failed.get(row.key)}`} action={{ title: 'Dismiss', onPress: () => archiving.dismiss(row.key) }} />
+                    <Notice testID={`approvals-archive-error-${row.key}`} danger message={notArchivedLine(archiving.failed.get(row.key) ?? '')} action={{ title: 'Dismiss', onPress: () => archiving.dismiss(row.key) }} />
                   ) : null}
                 </>
               );

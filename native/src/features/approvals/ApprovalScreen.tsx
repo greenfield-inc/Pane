@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { originLine } from '@shared/approvalReceipts';
@@ -26,7 +26,7 @@ import { StateScreen } from '@/features/tabs/StateScreen';
 import { perfMark } from '@/features/perf/perfMarks';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { BottomGap, Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { BottomGap, Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 
 import { ApprovalActions, ConnectedRow, QuestionActions } from './ApprovalActions';
@@ -47,7 +47,7 @@ function openApproval(notifyId: string, list: ApprovalList = 'waiting') {
   router.push({ pathname: '/approval/[notifyId]', params: list === 'waiting' ? { notifyId } : { notifyId, list } });
 }
 
-/** Leaves the approval for where it was opened from: the Approvals list on Home. */
+/** Leaves the approval for where it was opened from: most often the Approvals list on Home. */
 function leaveApprovals() {
   if (router.canGoBack()) router.back();
   else router.replace('/');
@@ -445,7 +445,7 @@ function LinkChips({ item, shared, onOpenTab }: { item: NotifyItem; shared: Noti
     if (link && 'approval' in link) {
       const target = approvalLinkTarget(shared, link.approval, Date.now());
       if (target) openApproval(target.id, target.list);
-      else Alert.alert(`Couldn’t open ${link.label}`, `${profile.label} doesn’t list it on Approvals: it may be older than a day or named by its Q-n. Open it in Pane on ${profile.label}.`);
+      else toastFailure(`Couldn’t open ${link.label}`, `${profile.label} doesn’t list it on Approvals: it may be older than a day or named by its Q-n. Open it in Pane on ${profile.label}.`);
       return;
     }
     onOpenTab(linkTab(index));

@@ -9,9 +9,11 @@ import { canClose } from '@shared/approvalReceipts';
 import { noteScroll, takeScroll } from '@/features/app/keptScroll';
 import { buildAllMachinesList, feedsAnswered, sinceLabel } from '@/features/allMachines/allMachinesList';
 import { openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachinesRows';
+import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { MachineMark } from '@/features/machines/MachineMark';
+import { Notice } from '@/features/panes/PaneKit';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { scaleBox, useTheme } from '@/theme';
 import { Icon, SkeletonSwap, Text } from '@/ui';
@@ -29,7 +31,7 @@ const scrollKey = (tab: HistoryTab) => `history:${tab}`;
  * Home's History, from the "1 stale · 78 done today" line: today's answered and closed approvals by
  * time of day, or the stale ones (waiting three days unanswered). On All it covers every machine.
  * Pull to read both again. A stale approval of the machine the phone is on swipes left to archive,
- * held for Undo like Home's.
+ * held for Undo like Home's; a close the machine refuses brings the row back with the reason under it.
  */
 export function HistoryScreen() {
   const theme = useTheme();
@@ -67,7 +69,7 @@ export function HistoryScreen() {
       onScroll={event => noteScroll(scrollKey(tab), event.nativeEvent.contentOffset.y)}
       refreshing={refreshing}
       onRefresh={() => void refresh()}
-      extraData={archiving.hidden}
+      extraData={archiving}
       data={groups}
       keyExtractor={group => group.label || 'stale'}
       estimatedItemSize={240}
@@ -119,9 +121,10 @@ export function HistoryScreen() {
               const archive = tab === 'stale' && row.machineKey === here.profile.id && !row.stale && canClose(row.item)
                 ? () => archiving.archive({ key: row.key, id: row.item.id, title: row.item.title })
                 : undefined;
+              const refused = tab === 'stale' ? archiving.failed.get(row.key) : undefined;
               return (
+                <View key={row.key}>
                 <HistoryRow
-                  key={row.key}
                   id={row.item.id}
                   title={title}
                   detail={detail}
@@ -134,6 +137,10 @@ export function HistoryScreen() {
                   onPress={() => openWaitingRow(row, tab === 'done' ? 'answered' : 'stale', here.profile.id)}
                   onArchive={archive}
                 />
+                {refused === undefined ? null : (
+                  <Notice testID={`history-archive-error-${row.item.id}`} danger message={notArchivedLine(refused)} action={{ title: 'Dismiss', onPress: () => archiving.dismiss(row.key) }} />
+                )}
+                </View>
               );
             })}
           </Card>

@@ -64,7 +64,7 @@ export interface ChatTabComposerProps {
   onAttach: () => void;
   onSettings: () => void;
   onStop: () => void;
-  /** Sends the draft: Return on a hardware keyboard. */
+  /** Sends the draft: Return on a hardware keyboard, when the person's setting allows it. */
   onSubmit: () => void;
 }
 
@@ -85,8 +85,8 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, working
   const ripple = { color: theme.chat.border, borderless: true, radius: 22 };
   // Send and Stop fill their target with a circle, which would hide a ripple drawn behind it.
   const rippleOnTop = { ...ripple, foreground: true };
-  // On a hardware keyboard Return sends and Shift+Return adds a line (P-17); the on-screen
-  // keyboard's Return keeps adding a line, since a message is prose.
+  // Return adds a line, since a message is prose. With the person's setting on and no on-screen
+  // keyboard up (a hardware keyboard), Return sends and Shift+Return adds a line (P-17).
   const keyboard = useHardwareKeyboard();
   return <ComposerPrimitive.Root style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
     {attached && <ScrollView horizontal testID="chat-images" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thumbs}>

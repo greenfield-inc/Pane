@@ -206,8 +206,6 @@ function StripTab({ id, title, icon, accessibilityLabel, accessibilityHint, sele
         onLayout(id, { x, width });
       }}
       accessibilityRole="tab"
-      // A 36 pt tab with 6 above and below: Android's 48 dp target.
-      hitSlop={{ top: 6, bottom: 6 }}
       accessibilityState={{ selected }}
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
@@ -222,42 +220,52 @@ function StripTab({ id, title, icon, accessibilityLabel, accessibilityHint, sele
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         onClose();
       } : undefined}
-      style={({ pressed }) => [
-        styles.tab,
-        {
-          borderTopLeftRadius: theme.radius.md,
-          borderTopRightRadius: theme.radius.md,
-          borderColor: colors.border,
-          backgroundColor: selected ? colors.background : pressed ? colors.surfacePressed : colors.surface,
-        },
-      ]}
+      // The touch target is the strip's full 48; the tab drawn in it is 36. Android gives a view
+      // no touches outside its parent, so slop around a 36 pt tab in a 36 pt strip added nothing.
+      style={styles.target}
     >
-      {paused ? <PausedBadge /> : null}
-      <Icon ios={icon.ios} android={icon.android} size={16} color={tint} />
-      <Text variant="callout" style={[styles.label, { color: tint }, dimmed && !selected && styles.dimmed]} numberOfLines={1}>
-        {title}
-      </Text>
+      {({ pressed }) => (
+        <View
+          style={[
+            styles.tab,
+            {
+              borderTopLeftRadius: theme.radius.md,
+              borderTopRightRadius: theme.radius.md,
+              borderColor: colors.border,
+              backgroundColor: selected ? colors.background : pressed ? colors.surfacePressed : colors.surface,
+            },
+          ]}
+        >
+          {paused ? <PausedBadge /> : null}
+          <Icon ios={icon.ios} android={icon.android} size={16} color={tint} />
+          <Text variant="callout" style={[styles.label, { color: tint }, dimmed && !selected && styles.dimmed]} numberOfLines={1}>
+            {title}
+          </Text>
+        </View>
+      )}
     </Pressable>
     </Focusable>
   );
 }
 
+/** A tab's touch target, and so the strip's height: Android's 48 dp. */
+const TAB_TARGET = 48;
+
 const styles = StyleSheet.create({
   bar: {
-    minHeight: 40,
+    minHeight: TAB_TARGET,
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 8,
     paddingHorizontal: 8,
-    paddingTop: 4,
     borderBottomWidth: 1,
   },
   scroll: { flex: 1 },
   tabs: { alignItems: 'flex-end', gap: 4 },
+  target: { height: TAB_TARGET, maxWidth: 192, justifyContent: 'flex-end' },
   // Open at the bottom, so the tab reads as attached to the terminal below it.
   tab: {
     height: 36,
-    maxWidth: 192,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

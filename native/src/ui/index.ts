@@ -1,7 +1,7 @@
 export { Button } from './Button';
 export { EmptyState } from './EmptyState';
 export { ErrorState } from './ErrorState';
-export { alertFailure, failureHaptic, pressedOpacity } from './feedback';
+export { failureHaptic, pressedOpacity } from './feedback';
 export { type MenuAction } from './toast';
 export { ActionMenuHost, showActionMenu, toastFailure, ToastCard, ToastHost } from './FeedbackHost';
 export { Icon } from './Icon';

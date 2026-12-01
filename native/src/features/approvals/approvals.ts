@@ -219,12 +219,21 @@ const LIST_NAMES: Record<ApprovalList, string> = { waiting: 'waiting', agent: 'w
 
 /**
  * The pager bar's count: "3 of 36" over the name of the list it steps through. Tapping it goes
- * back to the Approvals list (D-38), which `spoken` says to a screen reader. Null when `id` isn't listed.
+ * back (D-38), most often to the Approvals list but to wherever the approval was opened from, so
+ * `spoken` says "Back" to a screen reader. Null when `id` isn't listed.
  */
 export function approvalPager(order: readonly string[], id: string, list: ApprovalList): { count: string; list: string; spoken: string } | null {
   const count = approvalPosition(order, id);
   if (!count) return null;
-  return { count, list: LIST_NAMES[list], spoken: `Approvals, ${count} ${LIST_NAMES[list]}. Back to the list` };
+  return { count, list: LIST_NAMES[list], spoken: `Approvals, ${count} ${LIST_NAMES[list]}. Back` };
+}
+
+/**
+ * Whether a sideways drag may flip the card. Not while the keyboard is up: the person is typing a
+ * reply, and a drag in the box moves its caret.
+ */
+export function flickAllowed({ keyboardVisible }: { keyboardVisible: boolean }): boolean {
+  return !keyboardVisible;
 }
 
 /** A flick must be at least this far sideways to count, however fast. */

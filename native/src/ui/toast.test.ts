@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { actionSheetOptions, failureMessage, toastDuration } from './toast';
+import { actionSheetOptions, dismissToast, failureMessage, showToast, toastDuration, toastsAfter, useToastStore } from './toast';
 
 describe('the shared toast', () => {
   it('says what failed and why in one line', () => {
@@ -11,11 +11,37 @@ describe('the shared toast', () => {
     expect(failureMessage('Couldn’t pause', 'timed out')).toBe('Couldn’t pause. timed out');
   });
 
-  it('stays longer for an error or an action than for a note', () => {
+  it('keeps a failure until it is dismissed, and an action longer than a note', () => {
     expect(toastDuration({ message: 'Copied' })).toBe(2500);
-    expect(toastDuration({ message: 'Couldn’t copy', tone: 'danger' })).toBe(6000);
+    expect(toastDuration({ message: 'Couldn’t copy', tone: 'danger' })).toBe(0);
     expect(toastDuration({ message: 'Archived', action: { label: 'Undo', onPress: () => undefined } })).toBe(6000);
     expect(toastDuration({ message: 'Stays', duration: 0 })).toBe(0);
+  });
+
+  it('never loses a failure behind another toast', () => {
+    const first = { id: 1, message: 'Couldn’t archive api-fix. Offline.', tone: 'danger' as const };
+    const second = { id: 2, message: 'Couldn’t archive web. Offline.', tone: 'danger' as const };
+    const note = { id: 3, message: 'Copied' };
+    // The first failure stays on screen; the second waits behind it.
+    expect(toastsAfter([first], second)).toEqual([first, second]);
+    // A note waits behind the failures too, and gives way to the next toast.
+    expect(toastsAfter([first, second], note)).toEqual([first, second, note]);
+    expect(toastsAfter([note], first)).toEqual([first]);
+    expect(toastsAfter([first, note], { id: 4, message: 'Saved' })).toEqual([first, { id: 4, message: 'Saved' }]);
+    // The same failure twice is one toast.
+    expect(toastsAfter([first, second], { ...first, id: 5 })).toEqual([first, second]);
+  });
+
+  it('shows the next failure when the one on screen is dismissed', () => {
+    useToastStore.setState({ queue: [] });
+    showToast({ message: 'One failed', tone: 'danger' });
+    showToast({ message: 'Two failed', tone: 'danger' });
+    const queue = useToastStore.getState().queue;
+    expect(queue.map(toast => toast.message)).toEqual(['One failed', 'Two failed']);
+    for (const [index, toast] of queue.entries()) {
+      dismissToast(toast.id);
+      expect(useToastStore.getState().queue.map(left => left.message)).toEqual(index === 0 ? ['Two failed'] : []);
+    }
   });
 });
 

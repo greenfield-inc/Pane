@@ -1,6 +1,7 @@
-import { useEffect, type ReactNode } from 'react';
-import { ActionSheetIOS, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useId, type ReactNode } from 'react';
+import { AccessibilityInfo, ActionSheetIOS, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { create } from 'zustand';
 
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
@@ -24,9 +25,11 @@ const TOAST_MAX_WIDTH = 520;
  * The toast's card: one to three lines and at most one button. Every toast draws with it,
  * the archive Undo bar included, so they all look alike.
  */
-export function ToastCard({ message, tone = 'note', action, onDismiss, testID, actionTestID, actionLabel }: Toast & {
+export function ToastCard({ message, tone = 'note', action, onDismiss, waiting = 0, testID, actionTestID, actionLabel }: Toast & {
   /** A tap on the message dismisses it; left out for a toast that must stay (a held Undo). */
   onDismiss?: () => void;
+  /** How many more toasts wait behind this one. */
+  waiting?: number;
   testID?: string;
   actionTestID?: string;
   /** What a screen reader says for the button, when its label alone doesn't say it. */
@@ -52,7 +55,12 @@ export function ToastCard({ message, tone = 'note', action, onDismiss, testID, a
       style={[styles.card, { borderRadius: theme.radius.lg, backgroundColor: colors.surfacePressed, borderColor: colors.border }]}
     >
       {onDismiss ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={message} accessibilityHint="Dismiss" onPress={onDismiss} style={styles.line}>{line}</Pressable>
+        <Pressable testID={testID ? `${testID}-dismiss` : undefined} accessibilityRole="button" accessibilityLabel={waiting > 0 ? `${message} ${waiting} more` : message} accessibilityHint="Dismiss" onPress={onDismiss} style={styles.line}>
+          {line}
+          {waiting > 0 ? <Text testID={testID ? `${testID}-waiting` : undefined} variant="footnote" tone="muted" style={styles.waiting}>{`+${waiting}`}</Text> : null}
+          {/* A failure stays until it is dismissed: show how. */}
+          {tone === 'danger' ? <View style={styles.icon}><Icon ios="xmark" android="close" size={14} color={colors.textSecondary} /></View> : null}
+        </Pressable>
       ) : <View style={styles.line}>{line}</View>}
       {action ? (
         <Pressable
@@ -70,21 +78,38 @@ export function ToastCard({ message, tone = 'note', action, onDismiss, testID, a
   );
 }
 
-/** Draws the toast on screen above the bottom of the window, over every screen. Render it once, at the root. */
+/** The toast hosts mounted, the root's first: a sheet drawn over the app mounts one inside itself. */
+const useToastHosts = create<{ hosts: readonly string[] }>(() => ({ hosts: [] }));
+
+/**
+ * Draws the toast on screen above the bottom of the window. Render it once at the root, and once
+ * inside each `Modal` a failure can happen under: a Modal covers the root's, so the host mounted
+ * last draws the toast. A failure stays until it is tapped; the next one waiting then shows. Each
+ * toast is read aloud (the live region does it on Android, an announcement on the iPhone).
+ */
 export function ToastHost() {
   const insets = useSafeAreaInsets();
-  const shown = useToastStore(state => state.shown);
+  const host = useId();
+  useEffect(() => {
+    useToastHosts.setState(state => ({ hosts: [...state.hosts, host] }));
+    return () => useToastHosts.setState(state => ({ hosts: state.hosts.filter(mounted => mounted !== host) }));
+  }, [host]);
+  const onTop = useToastHosts(state => state.hosts.at(-1) === host);
+  const shown = useToastStore(state => state.queue[0]);
+  const waiting = useToastStore(state => state.queue.length - 1);
   const keyboardVisible = useKeyboardVisible();
   const duration = shown ? toastDuration(shown) : 0;
   const id = shown?.id;
+  const message = shown?.message;
   useEffect(() => {
-    if (id === undefined) return;
+    if (id === undefined || !onTop) return;
+    if (Platform.OS === 'ios' && message) AccessibilityInfo.announceForAccessibility(message);
     if (duration === 0) return;
     const timer = setTimeout(() => dismissToast(id), duration);
     return () => clearTimeout(timer);
-    // One timer per toast, whatever else about it re-renders.
-  }, [id]);
-  if (!shown) return null;
+    // One timer and one announcement per toast, whatever else about it re-renders.
+  }, [id, onTop]);
+  if (!shown || !onTop) return null;
   const { action } = shown;
   return (
     // Clear of a composer or a pager bar at the bottom of the screen; just above the keyboard while it is up.
@@ -94,6 +119,7 @@ export function ToastHost() {
           {...shown}
           testID="toast"
           actionTestID="toast-action"
+          waiting={Math.max(waiting, 0)}
           onDismiss={() => dismissToast(shown.id)}
           action={action ? { label: action.label, onPress: () => { dismissToast(shown.id); action.onPress(); } } : undefined}
         />
@@ -183,6 +209,7 @@ const styles = StyleSheet.create({
   line: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 14, paddingRight: 8, paddingVertical: 10 },
   icon: { width: 16, height: 20, alignItems: 'center', justifyContent: 'center' },
   message: { flex: 1, minWidth: 0 },
+  waiting: { fontVariant: ['tabular-nums'] },
   action: { minHeight: 48, minWidth: 64, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
   actionLabel: { fontWeight: '600' },
   menu: { borderTopWidth: StyleSheet.hairlineWidth, maxHeight: '80%', width: '100%', maxWidth: SHEET_MAX_WIDTH, alignSelf: 'center', overflow: 'hidden' },

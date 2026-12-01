@@ -12,14 +12,21 @@ export interface Toast {
   tone?: 'note' | 'danger' | 'success';
   /** One button at its end, such as Undo. */
   action?: { label: string; onPress: () => void };
-  /** Milliseconds it stays; 0 keeps it until it is replaced or dismissed. */
+  /** Milliseconds it stays; 0 keeps it until it is dismissed. */
   duration?: number;
 }
 
-/** How long a toast stays: long enough to read an error or reach its button. */
+/** A toast in the line, with a number that differs for each one shown. */
+export type QueuedToast = Toast & { id: number };
+
+/**
+ * How long a toast stays. A failure stays until the person dismisses it, as the alert it replaced
+ * did: one that left by itself could be missed, and the person would think the action worked.
+ */
 export function toastDuration(toast: Toast): number {
   if (toast.duration !== undefined) return toast.duration;
-  return toast.tone === 'danger' || toast.action ? 6000 : 2500;
+  if (toast.tone === 'danger') return 0;
+  return toast.action ? 6000 : 2500;
 }
 
 /** "Couldn’t close the tab. The computer is offline.": what failed, then why when it is known. */
@@ -29,22 +36,34 @@ export function failureMessage(what: string, error: unknown): string {
   return why ? `${title} ${why}` : title;
 }
 
-interface ToastState {
-  /** The toast on screen, with a number that changes for each one shown. */
-  shown: (Toast & { id: number }) | null;
+/**
+ * The line of toasts after one more is shown; the first is on screen. A failure is never lost
+ * behind another toast: failures wait their turn, oldest first, and the same failure twice is one
+ * toast. A note gives way to whatever comes next.
+ */
+export function toastsAfter(queue: readonly QueuedToast[], toast: QueuedToast): readonly QueuedToast[] {
+  const failures = queue.filter(waiting => waiting.tone === 'danger');
+  if (toast.tone === 'danger' && failures.some(waiting => waiting.message === toast.message)) return failures;
+  return [...failures, toast];
 }
 
-export const useToastStore = create<ToastState>(() => ({ shown: null }));
+interface ToastState {
+  /** The toast on screen, then the failures waiting behind it. */
+  queue: readonly QueuedToast[];
+}
+
+export const useToastStore = create<ToastState>(() => ({ queue: [] }));
 let lastToast = 0;
 
-/** Shows a toast, in place of the one on screen. */
+/** Shows a toast: at once, or after the failures already waiting to be read. */
 export function showToast(toast: Toast): void {
   lastToast += 1;
-  useToastStore.setState({ shown: { ...toast, id: lastToast } });
+  useToastStore.setState(state => ({ queue: toastsAfter(state.queue, { ...toast, id: lastToast }) }));
 }
 
-export function dismissToast(id?: number): void {
-  if (id === undefined || useToastStore.getState().shown?.id === id) useToastStore.setState({ shown: null });
+/** Takes one toast out of the line: the next one shows. */
+export function dismissToast(id: number): void {
+  useToastStore.setState(state => ({ queue: state.queue.filter(toast => toast.id !== id) }));
 }
 
 export interface MenuAction {

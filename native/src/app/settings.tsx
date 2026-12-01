@@ -12,6 +12,7 @@ import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import type { Machine } from '@/features/machines/machines';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { useAutocorrect } from '@/features/composer/autocorrectPreference';
+import { useReturnSends } from '@/features/composer/returnSendsPreference';
 import { LETTER_LABELS } from '@/features/controller/CheatSheet';
 import { useControllerState } from '@/features/controller/controllerState';
 import { useMachines, useSelectMachine } from '@/features/machines/useMachines';
@@ -71,6 +72,7 @@ export default function SettingsScreen() {
         <NotificationsRow />
         <ListRow testID="settings-glasses" title="Glasses" value="Even G2" leading={<RowIcon ios="eyeglasses" android="eyeglasses" />} trailing="chevron" onPress={() => router.push('/settings/glasses')} />
         <AutocorrectRow />
+        <ReturnSendsRow />
         <ListRow testID="settings-controller" title="Controller" value={LETTER_LABELS[letters]} leading={<RowIcon ios="gamecontroller" android="sports_esports" />} trailing="chevron" onPress={() => router.push('/settings/controller')} />
       </ListSection>
 
@@ -190,6 +192,32 @@ function AutocorrectRow() {
         <Switch
           testID="settings-autocorrect"
           accessibilityLabel="Autocorrect"
+          trackColor={{ true: theme.colors.accent, false: undefined }}
+          value={enabled}
+          onValueChange={setEnabled}
+        />
+      )}
+    />
+  );
+}
+
+/**
+ * Kept on this phone, off until turned on: Return sends a chat message when no on-screen keyboard
+ * is up. The app can't tell a hardware keyboard from a floating on-screen one, so the person says.
+ */
+function ReturnSendsRow() {
+  const theme = useTheme();
+  const enabled = useReturnSends(state => state.enabled);
+  const setEnabled = useReturnSends(state => state.setEnabled);
+  return (
+    <ListRow
+      title="Return sends on a hardware keyboard"
+      subtitle="In a chat, when no on-screen keyboard is showing. Leave it off with a floating or split keyboard."
+      leading={<RowIcon ios="keyboard" android="keyboard" />}
+      trailing={(
+        <Switch
+          testID="settings-return-sends"
+          accessibilityLabel="Return sends on a hardware keyboard"
           trackColor={{ true: theme.colors.accent, false: undefined }}
           value={enabled}
           onValueChange={setEnabled}

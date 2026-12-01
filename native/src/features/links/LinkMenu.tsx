@@ -59,7 +59,8 @@ export function useLinkRenderer(renderCode?: CodeBlockRenderer): Renderer {
     if (action === 'pane' && paneId) {
       open.mutate([{ paneId, url, placement: 'split', source: 'user' }], { onError: error => toastFailure('Couldn’t open the link in Pane', error) });
     } else if (action === 'browser') {
-      Linking.openURL(url).catch(() => toastFailure('Couldn’t open the link', url));
+      // The link itself stays out of the toast: it can be long, or carry a token.
+      Linking.openURL(url).catch(() => toastFailure('Couldn’t open the link', 'No app on this phone opens it.'));
     } else if (action === 'copy') {
       void Clipboard.setStringAsync(url);
     } else if (action === 'share') {
