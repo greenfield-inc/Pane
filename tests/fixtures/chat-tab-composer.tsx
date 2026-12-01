@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
 import { LinkPopoverHost } from '../../frontend/src/components/links/LinkPopover';
-import { ListeningBar, useControllerDictation } from '../../frontend/src/controller/ControllerDictation';
+import { RealDictation } from './real-dictation';
 import { useDictationStore } from '../../frontend/src/stores/dictationStore';
 import type { AgentChatConfigOption } from '../../shared/types/agentChat';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
@@ -211,9 +211,6 @@ const dictationParam = params.get('dictation');
 // (the test supplies the microphone, the voice service and window.electronAPI).
 const realDictation = dictationParam === 'real';
 if (dictationParam && !realDictation) window.qaDictation(dictationParam);
-function RealDictation() {
-  return <ListeningBar dictation={useControllerDictation()} />;
-}
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.

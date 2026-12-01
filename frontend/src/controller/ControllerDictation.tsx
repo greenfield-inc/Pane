@@ -122,9 +122,10 @@ export function useControllerDictation(): ControllerDictation {
         appendToField(into.field, text.trim());
         return;
       }
-      const { target: box } = into;
+      // The tab as it is registered now: it is the tab that matters, not the registration made at the start.
+      const box = controllerTargetFor(into.target.panelId);
       // The tab closed while the text was on its way: there is no box left to put it in.
-      if (controllerTargetPresence(box) === 'gone') {
+      if (!box) {
         setProblem({ text: TAB_CLOSED_NOTE, settings: false, panelId: null });
         return;
       }
@@ -178,13 +179,13 @@ export function useControllerDictation(): ControllerDictation {
     const send = sendWhenDone.current;
     sendWhenDone.current = null;
     // Only into the tab the words went to, and only while it is the one on screen.
-    if (!send || voice.error || controllerTargetPresence(send) !== 'shown') return;
+    if (!send || voice.error || controllerTargetPresence(send.panelId) !== 'shown') return;
     if (send.kind === 'chat') {
       send.send();
       return;
     }
     const timer = window.setTimeout(() => {
-      if (controllerTargetPresence(send) === 'shown') send.send();
+      if (controllerTargetPresence(send.panelId) === 'shown') send.send();
     }, SEND_AFTER_PASTE_MS);
     return () => window.clearTimeout(timer);
   }, [phase, voice.error]);
@@ -196,7 +197,7 @@ export function useControllerDictation(): ControllerDictation {
     const timer = window.setInterval(() => {
       const into = target.current;
       if (into?.kind !== 'target' || leftTab.current) return;
-      const presence = controllerTargetPresence(into.target);
+      const presence = controllerTargetPresence(into.target.panelId);
       if (presence === 'shown') return;
       leftTab.current = true;
       if (presence === 'hidden') setProblem({ text: LEFT_TAB_NOTE, settings: false, panelId: into.target.panelId });

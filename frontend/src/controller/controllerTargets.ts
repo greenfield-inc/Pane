@@ -69,10 +69,14 @@ export function useControllerTarget(ref: RefObject<Element | null>, target: Cont
 
 /** The target a tab registered, whether or not it has focus: the one its own mic writes into. */
 export function controllerTargetFor(panelId: string): ControllerTarget | null {
-  for (const target of targets.values()) {
-    if (target.panelId === panelId) return target;
+  let found: ControllerTarget | null = null;
+  for (const [element, target] of targets) {
+    if (target.panelId !== panelId) continue;
+    // A tab drawn in two places (or registered again) answers with the one on screen.
+    if (element.isConnected && isShown(element)) return target;
+    found ??= target;
   }
-  return null;
+  return found;
 }
 
 function isShown(element: Element): boolean {
@@ -80,12 +84,15 @@ function isShown(element: Element): boolean {
   return rect.width > 0 && rect.height > 0;
 }
 
-/** Whether `target`'s tab is on screen, behind another tab ('hidden'), or closed ('gone'). */
-export function controllerTargetPresence(target: ControllerTarget): 'shown' | 'hidden' | 'gone' {
-  for (const [element, registered] of targets) {
-    if (registered === target) return element.isConnected && isShown(element) ? 'shown' : 'hidden';
+/** Whether tab `panelId` is on screen, behind another tab ('hidden'), or closed ('gone'). */
+export function controllerTargetPresence(panelId: string): 'shown' | 'hidden' | 'gone' {
+  let presence: 'hidden' | 'gone' = 'gone';
+  for (const [element, target] of targets) {
+    if (target.panelId !== panelId) continue;
+    if (element.isConnected && isShown(element)) return 'shown';
+    presence = 'hidden';
   }
-  return 'gone';
+  return presence;
 }
 
 /** The target focus is in, else the one in the focused split of the main area. */
