@@ -259,7 +259,7 @@ function ChatTurnBody({ turn, waiting, actions, latest, mark }: { turn: ChatTurn
   return <div className="chat-turn" data-anchor-id={turn.id} data-running={turn.running}>
     <UserMessage turn={turn} />
     {/* Beside the reply's first line, left of the column; shown only when the chat is wide enough (chatTab.css). */}
-    {mark && (before.length > 0 || fold || after.length > 0) && <div className="chat-reply-photo" data-testid="chat-reply-photo" aria-hidden="true"><span className="chat-reply-photo-mark">{mark}</span></div>}
+    {mark && (before.length > 0 || fold || after.length > 0) && <div className="chat-reply-photo" data-testid="chat-reply-photo"><span className="chat-reply-photo-mark">{mark}</span></div>}
     <div className="contents" title={ended?.full}>{before.map(item => <Item key={item.id} item={item} waiting={waiting} actions={actions} live={turn.running} />)}</div>
     {fold}
     {!open && actions.device && pinnedMarkers(activity, latest ? actions.device.openedHere : []).map(marker => <PinnedDeviceCard key={marker.panelId} marker={marker} device={actions.device!} />)}

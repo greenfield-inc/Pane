@@ -739,8 +739,10 @@ test('while Profiles is open the sidebar lists every profile, pinned first; one 
   await rows.nth(0).focus();
   await page.keyboard.press('ArrowDown');
   await expect(rows.nth(1)).toBeFocused();
-  // Esc still goes back to the list; the section stays while Profiles is open, and goes when you leave.
-  await backToList(page);
+  // Esc goes back to the list even from a focused row in the sidebar (#1789 review F-5); the section
+  // stays while Profiles is open, and goes when you leave.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
   await expect(section).toBeVisible();
   await page.getByTestId('profiles-nav').click();
   await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);

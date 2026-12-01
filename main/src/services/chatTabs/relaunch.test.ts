@@ -235,6 +235,27 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(shown[1]).toContain(`saved in ${file}`);
   });
 
+  // #1789 review F-1: Profiles turned off while the kept conversation waited on the old agent's stop.
+  it('falls back without naming a profile when Profiles turned off before the load failed', { timeout: 30_000 }, async () => {
+    let on = true;
+    const { manager, store } = harness({ env: { SCRIPTED_AGENT_SLOW_CLOSE_MS: '1500' }, profilesOn: () => on });
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'remember KUMQUAT' });
+    await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+
+    manager.relaunch('p1', { launch: { kind: 'profile', profile: 'lab/elsewhere' }, divider: 'Switched to Lab elsewhere · conversation kept' });
+    await expect.poll(() => store.state('p1')?.loadFallback).toBeDefined();
+    on = false;
+    await expect.poll(() => transcriptSent(store), { timeout: 15_000 }).toBe(true);
+
+    const fallback = 'Couldn\'t continue the conversation · new conversation, given the transcript';
+    expect(rows(manager.view('p1'))[0]).toBe(`--- ${fallback} ---`);
+    expect(dividerContents(manager.view('p1'))).toEqual([{ type: 'pane_divider', text: fallback, at: expect.any(String) }]);
+    const saved = store.state('p1')?.dividers?.find(divider => divider.text === fallback);
+    expect(saved).toBeDefined();
+    expect(saved?.profile).toBeUndefined();
+  });
+
   it('a stopped tab takes the new launch at once', { timeout: 20_000 }, async () => {
     const { manager, store, launched } = harness();
     await manager.ensure('p1');

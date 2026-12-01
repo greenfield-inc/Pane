@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
+import type { ProfilesOverview } from '../shared/types/profileEditor';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import { notifyFixture } from './fixtures/notifySnapshot';
 import { layoutBox } from './orchestrationSessionsFixture';
@@ -524,6 +525,20 @@ test('a Session row shows its avatar at the row\'s padding, and while it works a
   expect(countBox.x + countBox.width).toBeLessThanOrEqual(markBox.x);
   expect(await offsets(row)).toEqual({ avatar: 8, name: 8 + 16 + 6 });
   await page.screenshot({ path: testInfo.outputPath('j18-all-machines-rows.png') });
+});
+
+test('while Profiles is open, All machines lists its profiles under the Profiles row, as one machine does (#1789 review F-2)', async ({ page }) => {
+  const summary = (name: string, title: string) => ({ name, ref: `greenfield/${name}`, entry: `agents/${name}.md`, harness: 'claude', title, tree: [] });
+  const overview: ProfilesOverview = { machine: 'studio-mac', plugins: [{ name: 'greenfield', version: '0.1.0', bundled: true, edited: false, files: [], profiles: [summary('orchestrator', 'Orchestrator'), summary('business', 'Business')] }] };
+  await openAllMachines(page, 'light', { extra: { initialConfig: PROFILES_ON, profileEditor: { overview, files: {} } } });
+  await page.getByTestId('profiles-nav').click();
+  const section = page.getByTestId('all-machines-sidebar').getByTestId('profiles-sidebar');
+  await expect(section.locator('[data-sidebar-key^="profile:"]')).toHaveCount(2);
+  await expect(section.getByTestId('profiles-sidebar-new')).toBeVisible();
+  await section.getByTestId('profiles-sidebar-greenfield/business').click();
+  await expect(page.getByTestId('profiles-title')).toHaveText('Business');
+  await page.getByTestId('profiles-nav').click();
+  await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);
 });
 
 test('a working Session with approvals waiting reads spinner, badge, machine mark (T-63)', async ({ page }) => {

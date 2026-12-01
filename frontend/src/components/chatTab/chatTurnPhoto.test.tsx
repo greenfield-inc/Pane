@@ -4,6 +4,7 @@ import type { AgentChatMessage } from '../../../../shared/types/agentChat';
 import { chatTurns } from '../../../../shared/chatTabPresentation';
 import { ChatTurnView } from './ChatTurns';
 import type { ChatPhoto } from './chatRendering';
+import { ProfileAvatar } from '../profiles/ProfileAvatar';
 
 const user = (id: string, text: string): AgentChatMessage => ({ id, role: 'user', parts: [{ type: 'text', text }] });
 const say = (id: string, text: string): AgentChatMessage => ({ id, role: 'assistant', parts: [{ type: 'text', text }] });
@@ -17,6 +18,16 @@ describe('the agent photo in chat turns (T-63 round 5)', () => {
     const html = renderToStaticMarkup(<ChatTurnView turn={turn} waiting={none} actions={{}} photo={photo} author="greenfield/orchestrator" />);
     expect(html).toContain('class="chat-reply-photo"');
     expect(html).toContain('data-photo="greenfield/orchestrator" data-size="28"');
+  });
+
+  it('names the reply\'s author to a screen reader (#1789 review F-7)', () => {
+    const [turn] = chatTurns([user('u1', 'Hi'), say('a1', 'Hello.')], { running: false });
+    const real: ChatPhoto = { ...photo, avatar: (ref, size) => <ProfileAvatar profileRef={ref} size={size} /> };
+    const html = renderToStaticMarkup(<ChatTurnView turn={turn} waiting={none} actions={{}} photo={real} author="greenfield/orchestrator" />);
+    const wrapper = html.match(/<div class="chat-reply-photo"[^>]*>/)?.[0];
+    expect(wrapper).toBeDefined();
+    expect(wrapper).not.toContain('aria-hidden');
+    expect(html).toMatch(/role="img" aria-label="Profile [^"]+"/);
   });
 
   it('shows the new profile\'s photo on the divider', () => {

@@ -56,6 +56,12 @@ export function planEntryKeys(entries: readonly PlanEntry[]): string[] {
 /** The transcript ID of a message Send now delivered into the running turn: it stays inside that turn. */
 export function steeredMessageId(operationId: string): string { return `steer:${operationId}`; }
 
+/**
+ * The transcript ID of a divider row Pane drew. Only these rows name profiles: an agent's own
+ * message never takes such an ID, so content an adapter shapes like a divider can't name an author (#1789 review F-8).
+ */
+export function dividerMessageId(key: string): string { return `divider:${key}`; }
+
 export type TurnItem =
   | { type: 'text'; id: string; text: string }
   | { type: 'user'; id: string; message: AgentChatMessage }
@@ -243,8 +249,9 @@ export function chatTurns(messages: readonly AgentChatMessage[], options: { runn
         // A turn of its own, already over: whatever follows opens the next turn.
         const line = open(`divider:${id}`, message, index);
         line.divider = { text: divider.text, at: divider.at };
-        if (divider.profile) line.divider.profile = divider.profile;
-        if (divider.previous) line.divider.previous = divider.previous;
+        const fromPane = message.id.startsWith(dividerMessageId(''));
+        if (fromPane && divider.profile) line.divider.profile = divider.profile;
+        if (fromPane && divider.previous) line.divider.previous = divider.previous;
         line.endedAt = divider.at;
         continue;
       }

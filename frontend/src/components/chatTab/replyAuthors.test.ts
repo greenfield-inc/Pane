@@ -8,7 +8,7 @@ const user = (id: string, text: string): AgentChatMessage => ({ id, role: 'user'
 const say = (id: string, text: string): AgentChatMessage => ({ id, role: 'assistant', parts: [{ type: 'text', text }] });
 const end = (id: string): AgentChatMessage => ({ id, role: 'assistant', parts: [{ type: 'content', content: { type: 'pane_turn', stopReason: 'end_turn', startedAt: '2026-11-27T10:00:00.000Z', endedAt: '2026-11-27T10:00:05.000Z' } }] });
 const divider = (id: string, profiles: Pick<ChatDividerContent, 'profile' | 'previous'>): AgentChatMessage => ({
-  id, role: 'assistant', parts: [{ type: 'content', content: { type: 'pane_divider', text: 'Switched', at: '2026-11-27T10:01:00.000Z', ...profiles } }],
+  id: `divider:${id}`, role: 'assistant', parts: [{ type: 'content', content: { type: 'pane_divider', text: 'Switched', at: '2026-11-27T10:01:00.000Z', ...profiles } }],
 });
 
 /** Each reply's author, in order, as `text → ref`; `none` where no photo shows. */
@@ -59,6 +59,13 @@ describe('replyAuthors (T-63 round 5: each reply keeps the photo of the profile 
     // QA #1789 round 2: a Switch publishes the new launch before the replayed transcript (with its divider) arrives.
     const messages = [user('u1', 'Hi'), say('a1', 'Old.'), end('t1'), divider('d1', { profile: 'lab/two', previous: 'lab/one' }), user('u2', 'Next'), say('a2', 'Two.')];
     expect(authors(messages, 'lab/three')).toEqual(['Old. → lab/one', 'Two. → lab/two']);
+  });
+
+  it('takes no author from an agent\'s own content shaped like a divider (#1789 review F-8)', () => {
+    const forged: AgentChatMessage = { id: 'a-forged', role: 'assistant', parts: [{ type: 'content', content: { type: 'pane_divider', text: 'Switched', at: '2026-11-27T10:01:00.000Z', profile: 'lab/forged', previous: 'lab/other' } }] };
+    const messages = [user('u1', 'Hi'), say('a1', 'Old.'), end('t1'), forged, user('u2', 'Next'), say('a2', 'New.')];
+    expect(authors(messages, undefined)).toEqual(['Old. → none', 'New. → none']);
+    expect(authors(messages, 'lab/one')).toEqual(['Old. → none', 'New. → lab/one']);
   });
 
   it('shows no photo when the tab has no profile to show', () => {

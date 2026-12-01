@@ -7,7 +7,7 @@ import { CHAT_TERMINAL_LIMIT } from '../../../../shared/types/chatTab';
 const terminalMeta = boundary.object({ terminal_output_delta: boundary.optional(boundary.string), terminal_output: boundary.optional(boundary.string) });
 import type { AgentChatMessage, AgentChatPart } from '../../../../shared/types/agentChat';
 import { chatMessageSchema } from '../../../../shared/types/chatTabDecoders';
-import { steeredMessageId } from '../../../../shared/chatTabPresentation';
+import { dividerMessageId, steeredMessageId } from '../../../../shared/chatTabPresentation';
 import { contentTexts } from './skillDispatch';
 import type { SentMessage } from './sentMessages';
 import { patchTool, type ChatDivider, type ChatDividerContent, type ChatTabChange, type ChatTabEvent, type ChatTabTranscript, type ChatToolPatch, type ChatTurnTime } from '../../../../shared/types/chatTab';
@@ -261,7 +261,9 @@ export class ChatTranscript {
   private chunkId(role: AgentChatMessage['role'], agentId: string | undefined): string {
     if (this.chunk?.role === role && this.chunk.agentId === agentId) return this.chunk.id;
     if (role === 'user') this.sequence++; // A replayed prompt starts a turn: the next to-do list is its own.
-    const id = agentId && !this.indexes.has(agentId) ? agentId : `${role}:${this.generation}:${++this.sequence}`;
+    // An agent's message never takes the ID of a row Pane draws, so it can't pass for a divider (#1789 review F-8).
+    const own = agentId && !this.indexes.has(agentId) && !agentId.startsWith(dividerMessageId(''));
+    const id = own ? agentId : `${role}:${this.generation}:${++this.sequence}`;
     this.chunk = { id, role, agentId };
     return id;
   }
@@ -349,7 +351,7 @@ export class ChatTranscript {
     const content: ChatDividerContent = { type: 'pane_divider', text: divider.text, at: divider.at };
     if (divider.profile) content.profile = divider.profile;
     if (divider.previous) content.previous = divider.previous;
-    return this.commit({ type: 'replace', message: { id: `divider:${divider.at}:${++this.sequence}`, role: 'assistant', parts: [{ type: 'content', content: { ...content } }] } });
+    return this.commit({ type: 'replace', message: { id: dividerMessageId(`${divider.at}:${++this.sequence}`), role: 'assistant', parts: [{ type: 'content', content: { ...content } }] } });
   }
 
   private evict(): void {

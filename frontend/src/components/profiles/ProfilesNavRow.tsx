@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { ChevronDown, Plus, UserCheck } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { profileDisplayName } from '../../utils/profileAvatar';
@@ -20,28 +19,33 @@ function useProfilesShown(): boolean {
 
 /**
  * Profiles (T-63), under To-dos: opens the Profiles tab, and clicked again returns to the view you
- * left. Desktop only, and only with the Profiles switch on (D-474); off, the sidebar is main's.
+ * left. While it is open, its profiles are listed under it, in both the one-machine and the All
+ * machines sidebar (#1789 review F-2). Desktop only, and only with the Profiles switch on (D-474);
+ * off, the sidebar is main's.
  */
 export function ProfilesNavRow() {
   const open = useNavigationStore(state => state.activeView === 'profiles');
   if (!useProfilesShown()) return null;
   return (
-    <button
-      type="button"
-      data-testid="profiles-nav"
-      data-sidebar-item
-      data-sidebar-key="profiles"
-      // Not aria-expanded: the sidebar keeps focus on a toggle, and Enter here goes into Profiles.
-      aria-pressed={open}
-      aria-label="Profiles"
-      title="Profiles"
-      onClick={toggleProfiles}
-      className={cn(ROW, open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
-    >
-      <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-      <span>Profiles</span>
-      {open && <ChevronDown className="ml-auto h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />}
-    </button>
+    <>
+      <button
+        type="button"
+        data-testid="profiles-nav"
+        data-sidebar-item
+        data-sidebar-key="profiles"
+        // Not aria-expanded: the sidebar keeps focus on a toggle, and Enter here goes into Profiles.
+        aria-pressed={open}
+        aria-label="Profiles"
+        title="Profiles"
+        onClick={toggleProfiles}
+        className={cn(ROW, open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
+      >
+        <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>Profiles</span>
+        {open && <ChevronDown className="ml-auto h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />}
+      </button>
+      {open && <ProfilesSidebarSection />}
+    </>
   );
 }
 
@@ -71,16 +75,11 @@ function SidebarProfileRow({ plugin, name, refName, title, pinned, selected }: {
  * To-dos lists its items: pinned first, then the rest, then New profile. Clicking one shows its
  * cover; the Sessions and Projects below move down while it is open and come back when you leave.
  */
-export function ProfilesSidebarSection() {
-  const open = useNavigationStore(state => state.activeView === 'profiles');
-  const shown = useProfilesShown();
+function ProfilesSidebarSection() {
+  // The Profiles tab, open beside it, loads the list (#1789 review F-6).
   const overview = useProfilesStore(state => state.overview);
   const place = useProfilesStore(state => state.place);
   const pins = usePinnedProfiles();
-  const visible = open && shown;
-  // The tab reads the list as it opens; this covers a section drawn first.
-  useEffect(() => { if (visible && !useProfilesStore.getState().overview) void useProfilesStore.getState().load(); }, [visible]);
-  if (!visible) return null;
   const { pinned, rest } = splitPinned(overview?.plugins ?? [], pins);
   const row = ({ plugin, profile }: (typeof pinned)[number], isPinned: boolean) => (
     <SidebarProfileRow

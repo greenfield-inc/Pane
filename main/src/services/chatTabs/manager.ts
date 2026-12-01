@@ -997,7 +997,8 @@ export class ChatTabManager {
         const at = new Date().toISOString();
         const text = 'Couldn\'t continue the conversation · new conversation, given the transcript';
         const ref = launchProfileRef(state.agent, state.launch);
-        const profiles = dividerProfiles(ref, undefined);
+        // Profiles turned off while the load waited: the divider names no profile, as on main (#1789 review F-1).
+        const profiles = (this.options.profilesOn ?? profilesOn)() ? dividerProfiles(ref, undefined) : {};
         this.update(panelId, current => ({ ...current, acpSessionId: undefined, turnTimes: undefined, dividers: [...current.dividers ?? [], { leading: true as const, text, at, ...profiles }].slice(-DIVIDERS_LIMIT) }));
         transcript.divider({ text, at, ...profiles });
         await create();
