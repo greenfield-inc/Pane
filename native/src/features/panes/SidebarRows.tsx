@@ -8,7 +8,7 @@ import { Icon, Text } from '@/ui';
 import type { SidebarItem } from './paneList';
 import { IconButton } from './PaneKit';
 import { PausedBadge } from './StatusBadge';
-import { SwipeRow, useSwipeRowAccessibility } from './SwipeRow';
+import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from './SwipeRow';
 import { Focusable } from '@/features/controller/Focusable';
 
 /** The drawer's collapsible section header: chevron, sentence-case label and, for Archived, a count. */
@@ -39,7 +39,8 @@ export function SidebarSectionHeader({ item, first, onToggle }: {
 /**
  * A Session row: a chevron showing its panes (or a chat icon when it has none),
  * then the name, pane count and the amber count of what waits on you in it; a paused Session is
- * grayed out behind a pause glyph. Swipe right pins; swipe left pauses or resumes, and archives.
+ * grayed out behind a pause glyph. Swipe right pins; swipe left pauses or resumes, and archives;
+ * a long press offers the same in a menu.
  */
 export function SessionRow({ item, waiting, fresh = 0, onOpen, onToggleNested, onTogglePinned, onArchive, onTogglePaused, background }: {
   item: Extract<SidebarItem, { type: 'session' }>;
@@ -61,6 +62,7 @@ export function SessionRow({ item, waiting, fresh = 0, onOpen, onToggleNested, o
   const paused = Boolean(session.paused);
   const actions = { pinned: Boolean(session.isPinned), onTogglePinned, onArchive, pause: { paused, onToggle: onTogglePaused } };
   const accessibility = useSwipeRowAccessibility(actions);
+  const menu = useRowMenu(label, onOpen, actions);
   return (
     <SwipeRow testIDPrefix="session" id={nestedKey} {...actions}>
       <View style={[styles.row, { backgroundColor: pressed ? theme.colors.selected : background ?? theme.colors.background }]}>
@@ -86,6 +88,7 @@ export function SessionRow({ item, waiting, fresh = 0, onOpen, onToggleNested, o
           accessibilityRole="button"
           accessibilityLabel={`Open Session ${label}${paused ? ', Paused' : ''}${waiting > 0 ? `, ${waiting} waiting` : ''}${fresh > 0 ? `, ${fresh} new` : ''}`}
           {...accessibility}
+          {...menu}
           onPress={onOpen}
           onPressIn={() => setPressed(true)}
           onPressOut={() => setPressed(false)}

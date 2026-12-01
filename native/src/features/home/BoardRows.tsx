@@ -8,7 +8,7 @@ import { NewBadge } from '@/features/approvals/NewBadge';
 import type { Machine } from '@/features/machines/machines';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
-import { SwipeRow, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
+import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { useTheme } from '@/theme';
 import { Icon, Skeleton, Text } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
@@ -50,7 +50,7 @@ export function RowDivider({ inset = 33 }: { inset?: number }) {
   return <View style={[styles.divider, { left: inset, backgroundColor: theme.colors.border }]} />;
 }
 
-/** A question or permission request: its status dot, who asks, what, how long ago, and what's under it. */
+/** A question or permission request: its status dot, who asks, what, how long ago, and what's under it. One that can be archived swipes left for it, and offers it on a long press. */
 export function ApprovalRow({ title, detail, below, spoken = [], at, machine, stale = false, done = false, fresh = false, divided, onPress, onArchive, background, testID }: {
   title: string;
   detail: string;
@@ -78,13 +78,15 @@ export function ApprovalRow({ title, detail, below, spoken = [], at, machine, st
   const theme = useTheme();
   const time = sinceLabel(at, Date.now());
   const accessibility = useSwipeRowAccessibility(onArchive ? { onArchive: onArchive.archive } : undefined);
+  const menu = useRowMenu(title, onPress, onArchive ? { onArchive: onArchive.archive } : undefined);
   const content = (
     <Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={[fresh ? 'New' : undefined, title, detail, ...spoken, time, machine?.name].filter(Boolean).join(', ')}
-      accessibilityHint={stale ? `${machine?.name ?? 'Its machine'} is offline` : undefined}
       {...accessibility}
+      {...menu}
+      accessibilityHint={stale ? `${machine?.name ?? 'Its machine'} is offline` : menu.accessibilityHint}
       onPress={onPress}
       style={({ pressed }) => [styles.approval, { opacity: stale ? STALE_OPACITY : 1 }, onArchive && { backgroundColor: background }, pressed && { backgroundColor: theme.colors.surfacePressed }]}
     >
@@ -131,13 +133,15 @@ export function ActivityRow({ row, machine, divided, onPress, swipe, background,
   const detail = [agent, pane.activeAt ? sinceLabel(pane.activeAt, Date.now()) : undefined, pane.repository].filter(Boolean).join(' · ');
   const actions = swipe ? { pinned: pane.pinned, onTogglePinned: swipe.onTogglePinned, onArchive: swipe.onArchive, pause: { paused: Boolean(pane.paused), onToggle: swipe.onTogglePaused } } : undefined;
   const accessibility = useSwipeRowAccessibility(actions);
+  const menu = useRowMenu(pane.name, onPress, actions);
   const content = (
     <Pressable
       testID={`board-pane-${row.key}`}
       accessibilityRole="button"
       accessibilityLabel={[fresh ? 'New' : undefined, pane.name, statusPresentation[pane.status].label, detail, pane.session, machine?.name].filter(Boolean).join(', ')}
-      accessibilityHint={row.stale ? `${machine?.name ?? 'Its machine'} is offline` : undefined}
       {...accessibility}
+      {...menu}
+      accessibilityHint={row.stale ? `${machine?.name ?? 'Its machine'} is offline` : menu.accessibilityHint}
       onPress={onPress}
       style={({ pressed }) => [styles.activity, { opacity: row.stale ? STALE_OPACITY : 1, backgroundColor: pressed ? theme.colors.surfacePressed : background ?? theme.colors.surfaceRaised }]}
     >
