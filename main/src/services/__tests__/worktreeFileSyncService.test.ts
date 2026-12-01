@@ -1411,13 +1411,13 @@ describe('worktreeFileSyncService', () => {
         fs.mkdirSync(path.join(repo, folder, 'node_modules'), { recursive: true });
         fs.writeFileSync(path.join(repo, folder, 'package-lock.json'), '{}');
       }
-      const real = new CommandRunner({ path: repo });
-      // pnpm may not be installed where the tests run; every other command goes to the real shell.
-      const execAsync = vi.fn().mockImplementation((cmd: string, cwd: string, options?: Parameters<CommandRunner['execAsync']>[2]) => (
-        cmd === 'pnpm --version' ? Promise.resolve({ stdout: '10.19.0\n', stderr: '' }) : real.execAsync(cmd, cwd, options)
+      const runner = new CommandRunner({ path: repo });
+      // pnpm may not be installed where the tests run. Every program with arguments (awk included) really runs.
+      vi.spyOn(runner, 'execAsync').mockImplementation((command) => (
+        command === 'pnpm --version' ? Promise.resolve({ stdout: '10.19.0\n', stderr: '' }) : Promise.reject(new Error(`unexpected shell line: ${command}`))
       ));
 
-      const result = await worktreeFileSyncService.syncWorktree(repo, worktree, commandRunnerWith(execAsync), 'linux', [nodeModulesEntry]);
+      const result = await worktreeFileSyncService.syncWorktree(repo, worktree, runner, 'linux', [nodeModulesEntry]);
 
       expect(result.failures).toEqual([]);
       expect(result.nodeModulesCopySkipped).toBe(true);
