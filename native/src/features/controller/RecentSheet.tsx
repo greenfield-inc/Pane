@@ -1,7 +1,8 @@
 import { router } from 'expo-router';
+import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { buildAllMachinesList, feedsAnswered, recentlyOpened } from '@/features/allMachines/allMachinesList';
+import { buildAllMachinesList, feedsAnswered, recentlyOpened, type RecentRow } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, RecentRowView } from '@/features/allMachines/AllMachinesRows';
 import { sessionKey } from '@/features/approvals/approvals';
 import { CardSkeleton } from '@/features/home/BoardRows';
@@ -18,6 +19,14 @@ import { FocusScope } from './FocusScope';
  * Home's Recent lists them, to pick with the stick and A. B closes it.
  */
 export function RecentSheet() {
+  return <RecentPicker title="Recent" testID="recent-sheet" empty="Panes and Sessions you open show here." />;
+}
+
+/**
+ * Recent as a sheet to pick from. `onPick` gets the chosen row before it
+ * opens; `children` sit between the title and the rows.
+ */
+export function RecentPicker({ title, testID, empty, onPick, children }: { title: string; testID: string; empty: string; onPick?: (row: RecentRow) => void; children?: ReactNode }) {
   const theme = useTheme();
   const { here, all, feeds, chipMachines } = useHomeFeeds({ active: true });
   const actions = usePaneActions();
@@ -28,18 +37,19 @@ export function RecentSheet() {
   const close = () => router.back();
   return (
     <FocusScope bare onBack={close}>
-      <Sheet title="Recent" testID="recent-sheet">
+      <Sheet title={title} testID={testID}>
+        {children}
         {rows.length === 0 ? (
           // Until every machine's lists have answered, nothing listed is still loading, not empty.
-          <SkeletonSwap loading={!feedsAnswered(feeds).lists} skeleton={<CardSkeleton testID="recent-sheet-skeleton" label="Loading recent Panes and Sessions" />}>
-            <Text testID="recent-sheet-empty" variant="body" tone="secondary">Panes and Sessions you open show here.</Text>
+          <SkeletonSwap loading={!feedsAnswered(feeds).lists} skeleton={<CardSkeleton testID={`${testID}-skeleton`} label="Loading recent Panes and Sessions" />}>
+            <Text testID={`${testID}-empty`} variant="body" tone="secondary">{empty}</Text>
           </SkeletonSwap>
         ) : (
           <View style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: theme.colors.surfaceRaised }]}>
             {rows.map((row, index) => (
               <RecentRowView
                 key={row.key}
-                idPrefix="recent-sheet"
+                idPrefix={testID}
                 card={{ divided: index > 0 }}
                 row={row}
                 at={row.openedAt}
@@ -48,6 +58,7 @@ export function RecentSheet() {
                 currentKey={here.profile.id}
                 actions={actions}
                 onOpen={() => {
+                  onPick?.(row);
                   close();
                   openRecentRow(row, here.profile.id, actions, sayOffline);
                 }}

@@ -2,6 +2,7 @@ import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, typ
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { File } from 'expo-file-system';
 import { Keyboard, StyleSheet, View } from 'react-native';
 
 import { chatAgentLabel } from '@shared/chatAgentMenu';
@@ -10,6 +11,8 @@ import { applyPick, commandText, composerPlaceholder, fileReference, messageRefe
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
 import { rejectOption } from '@shared/chatTabPermissions';
 import type { ChatTabSend } from '@shared/types/chatTab';
+
+import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
@@ -36,6 +39,9 @@ import { chatRows } from './chatRows';
 import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments } from './chatThread';
 import { pickChatImages } from './pickChatImages';
+import { ContentReceiver } from '../receive/ContentReceiver';
+import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
+import { useTakeShare } from '../receive/useTakeShare';
 import { onChatImageAdded, takeChatImages } from './chatAddedImages';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
@@ -244,6 +250,27 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     }
   };
 
+  // Images dropped on the composer, pasted into it, sent from the keyboard or shared into Pane.
+  const receiveImages = async (content: ReceivedContent) => {
+    if (!content.files.length) return viewer.setError(content.error);
+    if (!view?.canAttachImages) return viewer.setError('This agent can’t take images. Nothing was attached.');
+    try {
+      const received = await chatImagesFrom(content.files, uri => new File(uri).base64());
+      for (const image of received.images) await runtime.thread.composer.addAttachment(chatImageAttachment(image));
+      viewer.setError(received.problem ?? content.error);
+    } catch (error) {
+      viewer.setError(`${errorText(error)} No image was attached: try again, or attach it with the + button.`);
+    }
+  };
+  useTakeShare(use(ColumnActive) && !disabled && !pending, shared => {
+    if (shared.text) {
+      const next = insertAtSelection(viewer.snapshot().draft, null, shared.text).text;
+      viewer.setDraft(next);
+      runtime.thread.composer.setText(next);
+    }
+    void receiveImages(shared);
+  });
+
   // A controller: Y sends like Send, R2 dictates into the box (the words wait for Y), the right stick scrolls.
   // The mic dictates into the box too; with "Send when I stop" on, a clean recording sends.
   const list = useRef<LegendListRef>(null);
@@ -333,6 +360,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         <ChatCommandList chat={chat} panelId={panelId} trigger={pending ? null : menu.open} view={view} onPick={pick} />
+        <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !pending && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
         <ChatTabComposer agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
           disabled={disabled} pending={pending} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
           model={labels.model} effort={labels.effort}
@@ -341,6 +369,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           onDraft={draftChanged} onCaret={caretMoved} onAttach={() => void attach()} onSettings={() => setSettings(true)} onStop={() => void act(() => chat.cancel(panelId))}
           onSubmit={() => runtime.thread.composer.send()}
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
+        </ContentReceiver>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">

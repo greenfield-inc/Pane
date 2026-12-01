@@ -19,6 +19,7 @@ import { RelayComputerSync } from '@/features/hosts/RelayComputerSync';
 import { SharedCredentialSync } from '@/features/hosts/SharedCredentialSync';
 import { NotificationTapRouter, NotifyAlertCleanup } from '@/features/notifications/NotificationRouting';
 import { PushRegistrationSync } from '@/features/notifications/usePushSetup';
+import { ShareIntake } from '@/features/receive/ShareIntake';
 import { TerminalPrewarm } from '@/features/terminal/TerminalPrewarm';
 import { WidgetSnapshotSync } from '@/features/widgets/widgetSync';
 import { useTheme } from '@/theme';
@@ -94,6 +95,7 @@ export default function RootLayout() {
           {/* Over every screen: the app's one toast, and Android's long-press menu. */}
           <ToastHost />
           <ActionMenuHost />
+          <ShareIntake signedIn={!!activeHost} />
         </ThemeProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>
@@ -163,6 +165,11 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
         {/* A controller's − : the Recent switcher. */}
         <Stack.Screen
           name="recent"
+          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, headerShown: false }}
+        />
+        {/* What another app shared into Pane: pick the Pane or Session it goes to. */}
+        <Stack.Screen
+          name="share"
           options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, headerShown: false }}
         />
         {/* Home's Stale and Done today. */}
