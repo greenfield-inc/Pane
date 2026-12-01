@@ -3,7 +3,7 @@ import fs from 'fs';
 import { glob, hasMagic } from 'glob';
 import { CommandRunner } from '../utils/commandRunner';
 import type { ProjectEnvironment } from '../utils/pathResolver';
-import { escapeForBash, posixJoin } from '../utils/wslUtils';
+import { posixJoin } from '../utils/wslUtils';
 import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
@@ -222,45 +222,71 @@ function globMatchesAny(patterns: string[], relativePath: string): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Returns the platform-appropriate copy command string.
+ * How this file runs programs: a program name and a list of arguments, never a line of shell
+ * text. On Linux, macOS and Windows no shell reads the arguments, so a file or folder name from
+ * the repository cannot run anything, whatever characters it holds. Windows work that `cmd`
+ * builtins used to do (`copy`, `md`) goes through Node's file APIs for the same reason.
  *
- * Files (.env*, .aider.conf.yml, etc.) always use a regular copy — never hard
+ * A WSL project is the exception: `wsl.exe` hands the command to the distribution's shell as
+ * text, so names are checked by `assertSafeForWsl` before they get here.
+ */
+function runFile(
+  run: Pick<SyncRun, 'commandRunner'>,
+  file: string,
+  args: readonly string[],
+  cwd: string,
+  options: { timeout?: number; silent?: boolean; okExitCodes?: number[] } = {},
+): Promise<{ stdout: string; stderr: string }> {
+  return run.commandRunner.execFile(file, args, cwd, options);
+}
+
+/** Robocopy exits 0 to 7 when it worked (1 = copied, 2 to 7 = informational) and 8 or more on errors. */
+const ROBOCOPY_OK_EXIT_CODES = [1, 2, 3, 4, 5, 6, 7];
+
+/**
+ * Copies one file or folder with the platform's fast copy.
+ *
+ * Files (.env*, .aider.conf.yml, etc.) always use a regular copy, never hard
  * links. Hard links share inodes, so editing the copy would silently edit the
- * original file in the main repo.
+ * original file in the main repo. Folders are not hard-linked either: .asar
+ * files crash Electron's fs.watch, and writes in the worktree could change the
+ * main repo.
  *
- * Directories use platform-appropriate copy:
- *   - Linux / WSL  → `cp -rp --reflink=auto` (recursive copy, preserves
- *                    permissions; a copy-on-write clone on btrfs and XFS, a
- *                    full copy elsewhere), or plain `cp -rp` when this
- *                    machine's cp does not accept the flag
- *   - macOS        → `cp -c -R` (APFS clones, near-instant, copy-on-write)
- *   - Windows      → `robocopy /E /MT` (multi-threaded recursive copy)
+ * Folders use:
+ *   - Linux / WSL: `cp -rp --reflink=auto` (recursive copy, preserves
+ *                  permissions; a copy-on-write clone on btrfs and XFS, a
+ *                  full copy elsewhere), or plain `cp -rp` when this
+ *                  machine's cp does not accept the flag
+ *   - macOS:       `cp -c -R` (APFS clones, near-instant, copy-on-write)
+ *   - Windows:     `robocopy /E /MT` (multi-threaded recursive copy)
  *
  * node_modules is not copied at all when the install links it from a store:
  * see `leftToInstall`.
  */
-async function getFastCopyCommand(
+async function fastCopy(
   src: string,
   dest: string,
   run: SyncRun,
   isFile: boolean,
-): Promise<string> {
-  const { environment } = run;
+): Promise<void> {
+  const { environment, mainRepoPath } = run;
   if (isFile) {
-    // Regular copy for files — no hard links
     if (environment === 'windows') {
-      return `copy "${src}" "${dest}"`;
+      await fs.promises.copyFile(src, dest);
+    } else {
+      await runFile(run, 'cp', [src, dest], mainRepoPath, { timeout: COPY_TIMEOUT_MS });
     }
-    return `cp "${src}" "${dest}"`;
+    return;
   }
 
-  // Directory copy — use regular recursive copy for reliability
-  // Hard links (cp -al) cause issues: .asar files crash Electron's fs.watch,
-  // and shared inodes mean writes in the worktree can mutate the main repo.
   if (environment === 'windows') {
-    return `robocopy "${src}" "${dest}" /E /MT /NJH /NJS /NDL /NFL /NC /NS`;
+    await runFile(run, 'robocopy', [src, dest, '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS'], mainRepoPath, {
+      timeout: COPY_TIMEOUT_MS,
+      okExitCodes: ROBOCOPY_OK_EXIT_CODES,
+    });
+    return;
   }
-  return `${await posixDirectoryCopy(run)} "${src}" "${dest}"`;
+  await runFile(run, 'cp', [...await posixDirectoryCopyFlags(run), src, dest], mainRepoPath, { timeout: COPY_TIMEOUT_MS });
 }
 
 /**
@@ -268,12 +294,12 @@ async function getFastCopyCommand(
  * side is edited, so unlike a hard link it never lets a worktree edit the main
  * checkout.
  */
-async function posixDirectoryCopy(run: SyncRun): Promise<string> {
+async function posixDirectoryCopyFlags(run: SyncRun): Promise<string[]> {
   if (run.environment === 'macos') {
-    return 'cp -c -R';  // APFS clones — fast, copy-on-write, no shared inodes
+    return ['-c', '-R'];  // APFS clones: fast, copy-on-write, no shared inodes
   }
   run.cpClones ??= cpAcceptsReflink(run);
-  return (await run.cpClones) ? 'cp -rp --reflink=auto' : 'cp -rp';
+  return (await run.cpClones) ? ['-rp', '--reflink=auto'] : ['-rp'];
 }
 
 /**
@@ -282,26 +308,23 @@ async function posixDirectoryCopy(run: SyncRun): Promise<string> {
  * adding the flag blind would stop their copies. Asked on a throwaway file
  * rather than by retrying a failed copy: a retry would copy into the
  * half-written folder and nest it.
- *
- * Three plain commands with no shell variables: a WSL command passes through
- * the distro's default shell before bash runs it, and that first shell
- * expands `$d` and `$?` to nothing.
  */
 async function cpAcceptsReflink(run: SyncRun): Promise<boolean> {
-  const exec = (command: string) => run.commandRunner.execAsync(command, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
+  const exec = (file: string, args: string[]) => runFile(run, file, args, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
   let tempDir: string | null = null;
   try {
-    const created = (await exec('mktemp -d')).stdout.trim();
-    // Only a path that is safe to quote, and to remove afterwards, is used.
+    const created = (await exec('mktemp', ['-d'])).stdout.trim();
+    // Only a plain absolute path is used, since it is removed afterwards.
     if (!/^\/[\w./-]+$/.test(created)) return false;
     tempDir = created;
-    await exec(`touch "${tempDir}/a" && cp --reflink=auto "${tempDir}/a" "${tempDir}/b"`);
+    await exec('touch', [`${tempDir}/a`]);
+    await exec('cp', ['--reflink=auto', `${tempDir}/a`, `${tempDir}/b`]);
     return true;
   } catch {
     return false;
   } finally {
     if (tempDir !== null) {
-      await exec(`rm -rf "${tempDir}"`).catch(() => {
+      await exec('rm', ['-rf', tempDir]).catch(() => {
         console.warn(`[WorktreeFileSync] Could not remove the cp check folder ${tempDir}`);
       });
     }
@@ -351,10 +374,11 @@ async function pnpmWorkspaceFolders(run: SyncRun): Promise<ReadonlySet<string>> 
     if (run.environment === 'windows') {
       importerLines = importerKeyLines(await fs.promises.readFile(lockPath, 'utf8'));
     } else {
-      // Only the importer keys leave the shell: a lockfile can run to megabytes. No `$` in the
+      // Only the importer keys come back: a lockfile can run to megabytes. No `$` in the
       // program, because a WSL command's first shell would expand it.
-      const program = '/^importers:/{f=1;next} /^[^ ]/{f=0} f&&/^  [^ ]/';
-      const { stdout } = await run.commandRunner.execAsync(`awk '${program}' "${lockPath}"`, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
+      // A CRLF lockfile's blank lines are a lone carriage return, which must not end the section.
+      const program = '/^importers:/{f=1;next} /^[^ \\r]/{f=0} f&&/^  [^ \\r]/';
+      const { stdout } = await runFile(run, 'awk', [program, lockPath], run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
       importerLines = stdout.split('\n');
     }
     return new Set(importerLines.map(importerPath).filter((folder) => folder.length > 0 && folder !== '.'));
@@ -395,6 +419,7 @@ async function installLinksNodeModules(run: SyncRun): Promise<boolean> {
   const program = STORE_LINKING_INSTALLS.get(run.installCommand);
   if (program === undefined) return false;
   try {
+    // A fixed string with no path in it. It goes through the shell so that Windows finds pnpm.cmd.
     await run.commandRunner.execAsync(`${program} --version`, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
     return true;
   } catch {
@@ -414,9 +439,9 @@ async function hasLockFile(run: SyncRun, directory: string): Promise<boolean> {
   }
   try {
     // One command, not five: each one is a round trip into the distro for a WSL project.
-    const anyExists = lockPaths.map((lockPath) => `test -e "${lockPath}"`).join(' || ');
-    await commandRunner.execAsync(anyExists, run.mainRepoPath, { silent: true });
-    return true;
+    // ls prints the ones that exist and exits 1 (BSD) or 2 (GNU) when any is missing.
+    const { stdout } = await runFile(run, 'ls', ['-d', '--', ...lockPaths], run.mainRepoPath, { silent: true, okExitCodes: [1, 2] });
+    return stdout.trim().length > 0;
   } catch {
     return false;
   }
@@ -433,19 +458,13 @@ async function hasLockFile(run: SyncRun, directory: string): Promise<boolean> {
  */
 async function ensureParentDir(
   destPath: string,
-  commandRunner: CommandRunner,
+  run: SyncRun,
   cwd: string,
-  environment: ProjectEnvironment,
 ): Promise<void> {
-  const parentDir = environment === 'windows'
-    ? path.dirname(destPath)
-    : path.posix.dirname(destPath);
-
-  if (environment === 'windows') {
-    // Windows: use md to create directory, suppress "already exists" error
-    await commandRunner.execAsync(`md "${parentDir}" 2>nul || echo.`, cwd);
+  if (run.environment === 'windows') {
+    await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
   } else {
-    await commandRunner.execAsync(`mkdir -p "${parentDir}"`, cwd);
+    await runFile(run, 'mkdir', ['-p', path.posix.dirname(destPath)], cwd);
   }
 }
 
@@ -472,7 +491,7 @@ async function existsAt(
     }
   }
   try {
-    await commandRunner.execAsync(`test -e "${filePath}"`, cwd, { silent: true });
+    await commandRunner.execFile('test', ['-e', filePath], cwd, { silent: true });
     return true;
   } catch {
     return false;
@@ -501,7 +520,7 @@ async function isFilePath(
     }
   }
   try {
-    await commandRunner.execAsync(`test -f "${filePath}"`, cwd, { silent: true });
+    await commandRunner.execFile('test', ['-f', filePath], cwd, { silent: true });
     return true;
   } catch {
     return false;
@@ -524,16 +543,12 @@ async function findRecursiveMatches(
   commandRunner: CommandRunner,
   environment: ProjectEnvironment,
 ): Promise<string[]> {
-  try {
-    const matchPatterns = buildMatchPatterns(pattern, recursive);
-    if (environment === 'windows') {
-      return await findRecursiveMatchesWindows(repoPath, matchPatterns);
-    }
-    return await findRecursiveMatchesUnix(repoPath, matchPatterns, commandRunner);
-  } catch (err) {
-    console.error(`[WorktreeFileSync] findRecursiveMatches failed for pattern "${pattern}":`, err);
-    return [];
+  // A listing that fails is thrown, so the caller reports it: swallowed, it looks like "nothing to copy".
+  const matchPatterns = buildMatchPatterns(pattern, recursive);
+  if (environment === 'windows') {
+    return findRecursiveMatchesWindows(repoPath, matchPatterns);
   }
+  return findRecursiveMatchesUnix(repoPath, matchPatterns, commandRunner);
 }
 
 async function findRecursiveMatchesUnix(
@@ -541,10 +556,11 @@ async function findRecursiveMatchesUnix(
   patterns: string[],
   commandRunner: CommandRunner,
 ): Promise<string[]> {
-  // No shell variables: see the note on copyRootDirectoryExcludingGeneratedChildren.
-  const repo = escapeForBash(repoPath);
-  const cmd = `find ${repo} -maxdepth 5 \\( -path ${escapeForBash(`${repoPath}/.git`)} -o \\( -type d -name worktrees ! -path ${repo} \\) \\) -prune -o -print`;
-  const { stdout } = await commandRunner.execAsync(cmd, repoPath);
+  const { stdout } = await commandRunner.execFile(
+    'find',
+    [repoPath, '-maxdepth', '5', '(', '-path', `${repoPath}/.git`, '-o', '(', '-type', 'd', '-name', 'worktrees', '!', '-path', repoPath, ')', ')', '-prune', '-o', '-print'],
+    repoPath,
+  );
   return stdout
     .trim()
     .split('\n')
@@ -576,35 +592,6 @@ async function findRecursiveMatchesWindows(
   });
 }
 
-/**
- * Executes a copy command, with special handling for robocopy exit codes on Windows.
- * Robocopy exit codes 0–7 all indicate success; 8+ indicate errors.
- */
-async function execCopyCommand(
-  cmd: string,
-  cwd: string,
-  commandRunner: CommandRunner,
-  environment: ProjectEnvironment,
-): Promise<void> {
-  try {
-    await commandRunner.execAsync(cmd, cwd, { timeout: COPY_TIMEOUT_MS });
-  } catch (err: unknown) {
-    if (environment === 'windows') {
-      let code: number | undefined;
-      try {
-        code = decodeBoundary(err, boundary.object({ code: boundary.optional(boundary.number) })).code;
-      } catch {
-        code = undefined;
-      }
-      if (code !== undefined && code >= 0 && code <= 7) {
-        // Robocopy: exit codes 0–7 are all success (0=no copy, 1=copied, 2-7=informational)
-        return;
-      }
-    }
-    throw err;
-  }
-}
-
 /** Why a copy failed: a shell command's stderr when it wrote one, since its message starts with the whole command. */
 function failureReason(err: Error): string {
   let stderr = '';
@@ -617,19 +604,32 @@ function failureReason(err: Error): string {
 }
 
 /**
+ * Refuses, for a WSL project, a file or folder name that the distribution's shell would rewrite
+ * or run. `wsl.exe` passes the command to that shell as text inside double quotes, where
+ * `$(...)`, backticks and `$name` are expanded whatever quoting the command itself uses. A name
+ * from the repository must never run as a command, so such a path is not copied and is reported
+ * instead. The other platforms need no check: see `runFile`.
+ */
+function assertSafeForWsl(environment: ProjectEnvironment, relativePath: string): void {
+  if (environment !== 'wsl') return;
+  if (/[$`"\\\n\r]/.test(relativePath)) {
+    throw new Error('not copied: its name contains a character the WSL shell would rewrite ($, `, ", \\ or a line break)');
+  }
+}
+
+/**
  * Copies a root folder's children, leaving out generated ones (nested worktrees).
  *
- * This command and the one in findRecursiveMatchesUnix use no shell variables, command
- * substitutions or backticks. For a WSL project the command reaches `bash -c` through the
- * distribution's default shell, inside double quotes, and that first shell expands them to
- * nothing: a `for item in ...; cp "$item"` loop copies nothing there, without an error.
+ * `! -exec cp ... ; -exec false {} +` makes find exit 1 when any cp failed, after it has
+ * tried the rest: a plain `-exec cp ... ;` would report nothing. find does the looping because
+ * a shell loop needs variables, which a WSL command's first shell expands to nothing.
  */
 async function copyRootDirectoryExcludingGeneratedChildren(
   srcPath: string,
   destPath: string,
   run: SyncRun,
 ): Promise<void> {
-  const { commandRunner, environment } = run;
+  const { environment } = run;
   if (environment === 'windows') {
     await fs.promises.mkdir(destPath, { recursive: true });
     const children = await fs.promises.readdir(srcPath, { withFileTypes: true });
@@ -644,12 +644,15 @@ async function copyRootDirectoryExcludingGeneratedChildren(
     return;
   }
 
-  const copyCommand = await posixDirectoryCopy(run);
-  const excluded = Array.from(GENERATED_WORKSPACE_DIR_NAMES).map((name) => `! -name ${escapeForBash(name)}`).join(' ');
-  const escapedDest = escapeForBash(destPath);
-  const command = `mkdir -p ${escapedDest} && find ${escapeForBash(srcPath)} -mindepth 1 -maxdepth 1 ${excluded} -exec ${copyCommand} {} ${escapedDest}/ \\;`;
-
-  await commandRunner.execAsync(command, srcPath, { timeout: COPY_TIMEOUT_MS });
+  await runFile(run, 'mkdir', ['-p', destPath], srcPath);
+  const excluded = Array.from(GENERATED_WORKSPACE_DIR_NAMES).flatMap((name) => ['!', '-name', name]);
+  await runFile(
+    run,
+    'find',
+    [srcPath, '-mindepth', '1', '-maxdepth', '1', ...excluded, '!', '-exec', 'cp', ...await posixDirectoryCopyFlags(run), '{}', `${destPath}/`, ';', '-exec', 'false', '{}', '+'],
+    srcPath,
+    { timeout: COPY_TIMEOUT_MS },
+  );
 }
 
 /**
@@ -664,6 +667,7 @@ async function copyRootEntry(
   const { mainRepoPath, commandRunner, environment } = run;
   const entryPath = normalizeSyncPath(entry.path);
   if (entryPath.length === 0) return;
+  assertSafeForWsl(environment, entryPath);
 
   const srcPath = envJoin(environment, mainRepoPath, entryPath);
   const destPath = envJoin(environment, worktreePath, entryPath);
@@ -681,9 +685,8 @@ async function copyRootEntry(
     return;
   }
 
-  await ensureParentDir(destPath, commandRunner, worktreePath, environment);
-  const cmd = await getFastCopyCommand(srcPath, destPath, run, isFile);
-  await execCopyCommand(cmd, mainRepoPath, commandRunner, environment);
+  await ensureParentDir(destPath, run, worktreePath);
+  await fastCopy(srcPath, destPath, run, isFile);
 }
 
 /**
@@ -714,6 +717,7 @@ async function copyRecursiveMatches(
     if (shouldSkipMatch(relativePath)) continue;
 
     try {
+      assertSafeForWsl(environment, relativePath);
       if (await leftToInstall(run, relativePath)) continue;
 
       const destPath = envJoin(environment, worktreePath, relativePath);
@@ -721,10 +725,9 @@ async function copyRecursiveMatches(
       const destExists = await existsAt(destPath, commandRunner, environment, worktreePath);
       if (destExists) continue;
 
-      await ensureParentDir(destPath, commandRunner, worktreePath, environment);
+      await ensureParentDir(destPath, run, worktreePath);
       const isFile = await isFilePath(matchPath, commandRunner, environment, mainRepoPath);
-      const cmd = await getFastCopyCommand(matchPath, destPath, run, isFile);
-      await execCopyCommand(cmd, mainRepoPath, commandRunner, environment);
+      await fastCopy(matchPath, destPath, run, isFile);
     } catch (err) {
       console.error(`[WorktreeFileSync] Failed to copy match "${matchPath}":`, err);
       failures.push({ path: relativePath, reason: err instanceof Error ? failureReason(err) : String(err) });

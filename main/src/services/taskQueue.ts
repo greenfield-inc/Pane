@@ -105,10 +105,12 @@ function describeSkippedNodeModulesCopy(installCommand: string): string {
 }
 
 /** Tells the person why node_modules was copied although the project's package manager could have linked it. */
-export function describeInstallProgramNotRun(program: string, distribution: string | undefined): string {
-  return distribution
-    ? `${program} did not run in ${distribution}, so node_modules was copied. Install ${program} there (corepack enable, or npm i -g ${program})`
-    : `${program} did not run, so node_modules was copied. Check that ${program} is installed and on the PATH`;
+export function describeInstallProgramNotRun(program: string, distribution: string | undefined): string[] {
+  if (!distribution) return [`${program} did not run, so node_modules was copied. Check that ${program} is installed and on the PATH`];
+  return [
+    `${program} did not run in the shell Pane uses for commands in ${distribution}, so node_modules was copied`,
+    `That shell does not read your profile, so ${program} installed with nvm, fnm, Volta or in ~/.local/bin is not found there. Install Node and ${program} for the whole system (for example in /usr/local/bin): sudo corepack enable, or sudo npm i -g ${program}`,
+  ];
 }
 
 /**
@@ -607,9 +609,12 @@ export class TaskQueue {
       await this.writeSetupLines(session.id, worktreePath, ctx, [describeSkippedNodeModulesCopy(syncResult.installCommand)]);
     }
     if (syncResult.installProgramNotRun) {
-      await this.writeSetupLines(session.id, worktreePath, ctx, [
+      await this.writeSetupLines(
+        session.id,
+        worktreePath,
+        ctx,
         describeInstallProgramNotRun(syncResult.installProgramNotRun, ctx.commandRunner.wslContext?.distribution),
-      ]);
+      );
     }
     if (syncResult.installCommand) {
       await this.installDependencies(session.id, syncResult.installCommand, worktreePath, ctx);

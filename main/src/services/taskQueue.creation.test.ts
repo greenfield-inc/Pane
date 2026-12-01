@@ -511,10 +511,11 @@ describe('setup line for a skipped node_modules copy', () => {
     ]);
   });
 
-  it('names the distribution and the fix when pnpm did not run in a WSL project', () => {
-    expect(describeInstallProgramNotRun('pnpm', 'Ubuntu-24.04')).toBe(
-      'pnpm did not run in Ubuntu-24.04, so node_modules was copied. Install pnpm there (corepack enable, or npm i -g pnpm)',
-    );
+  it('says which shell did not find pnpm in a WSL project, why, and how to make it visible there', () => {
+    expect(describeInstallProgramNotRun('pnpm', 'Ubuntu-24.04')).toEqual([
+      'pnpm did not run in the shell Pane uses for commands in Ubuntu-24.04, so node_modules was copied',
+      'That shell does not read your profile, so pnpm installed with nvm, fnm, Volta or in ~/.local/bin is not found there. Install Node and pnpm for the whole system (for example in /usr/local/bin): sudo corepack enable, or sudo npm i -g pnpm',
+    ]);
   });
 });
 

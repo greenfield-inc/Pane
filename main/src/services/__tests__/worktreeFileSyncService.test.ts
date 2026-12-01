@@ -7,14 +7,32 @@ import * as path from 'path';
 import { CommandRunner } from '../../utils/commandRunner';
 import type { ProjectEnvironment } from '../../utils/pathResolver';
 
-type MockCommandRunner = CommandRunner & { execAsync: ReturnType<typeof vi.fn> };
+type MockCommandRunner = CommandRunner & { execAsync: ReturnType<typeof vi.fn>; execFile: ReturnType<typeof vi.fn> };
 
+/**
+ * One line for a program and its arguments, so a fixture can route on it. Paths are wrapped in
+ * double quotes; everything else is printed as it is. Only for reading: the service never builds
+ * such a line, it passes the list itself (see `execFile.mock.calls`).
+ */
+function renderCommand(file: string, args: readonly string[]): string {
+  const isPath = (arg: string) => /^\/[^/]+\/|^[A-Za-z]:[\\/]|^\\\\/.test(arg);
+  return [file, ...args.map((arg) => (isPath(arg) ? `"${arg}"` : arg))].join(' ');
+}
+
+/**
+ * A CommandRunner whose every command reaches `execAsync` as one line: shell lines as they
+ * are, and argument lists rendered by `renderCommand`.
+ */
 function commandRunnerWith(
   execAsync: ReturnType<typeof vi.fn>,
 ): MockCommandRunner {
-  // SAFETY: WorktreeFileSyncService only invokes execAsync in these scenarios;
-  // each fixture supplies that method with the real result shape.
-  return { execAsync } as MockCommandRunner;
+  const execFile = vi.fn().mockImplementation(async (file: string, args: readonly string[], cwd: string, options?: Parameters<CommandRunner['execFile']>[3]) => {
+    const result: { stdout?: string; stderr?: string } | undefined = await execAsync(renderCommand(file, args), cwd, options);
+    return { stdout: result?.stdout ?? '', stderr: result?.stderr ?? '', exitCode: 0 };
+  });
+  // SAFETY: WorktreeFileSyncService only invokes execAsync and execFile in these scenarios;
+  // each fixture supplies them with the real result shape.
+  return { execAsync, execFile } as MockCommandRunner;
 }
 
 // ---------------------------------------------------------------------------
@@ -36,7 +54,7 @@ function makeMockCommandRunner(
   cpCommands: string[],
 ): MockCommandRunner {
   const execAsync = vi.fn().mockImplementation((cmd: string, _cwd: string) => {
-    if (cmd.startsWith('find ') || cmd.startsWith('dir /')) {
+    if (isMatchCommand(cmd)) {
       return Promise.resolve({ stdout: findOutput, stderr: '' });
     }
     if (cmd.startsWith('test -e ')) {
@@ -75,8 +93,9 @@ function makeMockCommandRunner(
   return commandRunnerWith(execAsync);
 }
 
+/** The listing of the main checkout. The folder copy is a find too, with `-mindepth 1`. */
 function isMatchCommand(cmd: string): boolean {
-  return cmd.startsWith('find ') || cmd.startsWith('dir /');
+  return cmd.startsWith('find ') && cmd.includes(' -maxdepth 5 ');
 }
 
 // ---------------------------------------------------------------------------
@@ -463,7 +482,7 @@ describe('worktreeFileSyncService', () => {
 
       expect(copyCommands).toHaveLength(1);
       expect(copyCommands[0]).toContain('/home/user/repo/.codex');
-      expect(copyCommands[0]).toContain("! -name 'worktrees'");
+      expect(copyCommands[0]).toContain('! -name worktrees ');
     });
 
     it('applies the generated worktrees exclusion to custom config roots', async () => {
@@ -485,7 +504,7 @@ describe('worktreeFileSyncService', () => {
 
       expect(copyCommands).toHaveLength(1);
       expect(copyCommands[0]).toContain('/home/user/repo/.agent');
-      expect(copyCommands[0]).toContain("! -name 'worktrees'");
+      expect(copyCommands[0]).toContain('! -name worktrees ');
     });
 
     it('honors an explicit nested worktrees entry', async () => {
@@ -918,6 +937,10 @@ describe('worktreeFileSyncService', () => {
     /** Repo-relative, `/`-separated source of each copy command. */
     copied: string[];
     commands: string[];
+    /** Every program run with an argument list: the program, then its arguments, exactly as passed. */
+    fileCalls: string[][];
+    /** Every line of shell text the service sent. */
+    shellLines: string[];
     repo: string;
     worktree: string;
   }
@@ -971,6 +994,7 @@ describe('worktreeFileSyncService', () => {
         if (quotedPaths(cmd).some((tested) => files.has(tested))) return ok;
         throw new Error('not a file');
       }
+      if (cmd.startsWith('ls -d -- ')) return { stdout: quotedPaths(cmd).filter((tested) => present.has(tested)).join('\n'), stderr: '' };
       if (cmd.startsWith('awk ')) {
         if (!cmd.endsWith(` "${join(repo, 'pnpm-lock.yaml')}"`) || cmd.includes('$')) throw new Error('unexpected awk command');
         return { stdout: ['  .:', ...importerKeys].join('\n') + '\n', stderr: '' };
@@ -991,14 +1015,20 @@ describe('worktreeFileSyncService', () => {
       return ok;
     });
 
-    const result = await worktreeFileSyncService.syncWorktree(repo, worktree, commandRunnerWith(execAsync), environment, entries);
+    const runner = commandRunnerWith(execAsync);
+    const result = await worktreeFileSyncService.syncWorktree(repo, worktree, runner, environment, entries);
 
-    const copied = copyCommands.map((cmd) => {
+    const copiedByCommand = copyCommands.map((cmd) => {
       const source = quotedPaths(cmd)[0] ?? '';
       const relative = environment === 'windows' ? path.relative(repo, source) : path.posix.relative(repo, source);
       return relative.replace(/\\/g, '/');
     });
-    return { result, copyCommands, copied, commands, repo, worktree };
+    // Windows copies single files with Node's fs, not a command: read them off the worktree.
+    const copiedByNode = environment === 'windows' ? fixture.files.filter((file) => fs.existsSync(path.join(worktree, file))) : [];
+    const copied = [...copiedByNode, ...copiedByCommand];
+    const fileCalls: string[][] = runner.execFile.mock.calls.map(([file, args]) => [file, ...args]);
+    const rendered = new Set(fileCalls.map(([file, ...args]) => renderCommand(file, args)));
+    return { result, copyCommands, copied, commands, repo, worktree, fileCalls, shellLines: commands.filter((cmd) => !rendered.has(cmd)) };
   }
 
   describe.each<ProjectEnvironment>(['windows', 'linux', 'wsl'])('node_modules copy and install on %s', (environment) => {
@@ -1194,7 +1224,7 @@ describe('worktreeFileSyncService', () => {
 
       expect(run.copyCommands).toHaveLength(3);
       expect(run.copyCommands[0]).toBe('cp "/home/user/repo/.env" "/home/user/worktree/.env"');
-      expect(run.copyCommands[1]).toContain("-exec cp -rp --reflink=auto {} '/home/user/worktree/.claude'/ ");
+      expect(run.copyCommands[1]).toContain('-exec cp -rp --reflink=auto {} "/home/user/worktree/.claude/" ;');
       expect(run.copyCommands[2]).toBe('cp -rp --reflink=auto "/home/user/repo/node_modules" "/home/user/worktree/node_modules"');
       expect(run.commands.filter((cmd) => cmd.includes('mktemp'))).toHaveLength(1);
       expect(run.commands).toContain('rm -rf "/tmp/tmp.cpCheck"');
@@ -1206,29 +1236,206 @@ describe('worktreeFileSyncService', () => {
       const checkCommands = run.commands.filter((cmd) => cmd.includes('mktemp') || cmd.includes('/tmp/tmp.cpCheck'));
       expect(checkCommands).toEqual([
         'mktemp -d',
-        'touch "/tmp/tmp.cpCheck/a" && cp --reflink=auto "/tmp/tmp.cpCheck/a" "/tmp/tmp.cpCheck/b"',
+        'touch "/tmp/tmp.cpCheck/a"',
+        'cp --reflink=auto "/tmp/tmp.cpCheck/a" "/tmp/tmp.cpCheck/b"',
         'rm -rf "/tmp/tmp.cpCheck"',
       ]);
     });
 
     it.each<[string, ProjectFixture]>([
       ['an npm project', npmProject],
-      ['a pnpm project', { files: ['pnpm-lock.yaml', '.env'], dirs: ['node_modules', '.claude', 'packages/app/node_modules'], importers: ['packages/app'] }],
-    ])('sends WSL no command the first shell would rewrite, for %s', async (_name, fixture) => {
+      // The stray lockfile in packages/app makes the sync probe for lockfiles there and read the importers with awk.
+      ['a pnpm project', { files: ['pnpm-lock.yaml', '.env', 'packages/app/package-lock.json'], dirs: ['node_modules', '.claude', 'packages/app/node_modules'], importers: ['packages/app'] }],
+    ])('sends WSL no command the first shell would rewrite, for %s', async (name, fixture) => {
       // WSL's default shell reads the whole command inside double quotes before bash does:
       // it expands $name, $(...) and backticks to nothing, so a script that uses them copies nothing.
       const run = await syncProject('wsl', fixture, entries);
 
       expect(run.commands.filter(isMatchCommand)).not.toHaveLength(0);
       expect(run.copyCommands.some((cmd) => cmd.includes(' -mindepth 1 '))).toBe(true);
+      if (name === 'a pnpm project') {
+        expect(run.commands.filter((cmd) => cmd.startsWith('awk '))).toHaveLength(1);
+        expect(run.commands.some((cmd) => cmd.startsWith('ls -d -- "/home/user/repo/packages/app/pnpm-lock.yaml" '))).toBe(true);
+      }
       expect(run.commands.filter((cmd) => /[$`]/.test(cmd))).toEqual([]);
     });
+
+    it.each<ProjectEnvironment>(['linux', 'macos', 'wsl'])('fails the folder copy on %s when a cp inside it fails', async (environment) => {
+      const run = await syncProject(environment, npmProject, [claudeEntry]);
+
+      // `! -exec cp ... ; -exec false {} +`: find runs false, and so exits 1, for any child whose cp failed.
+      expect(run.copyCommands).toHaveLength(1);
+      expect(run.copyCommands[0]).toMatch(/ ! -exec cp [^;]* \{\} "[^"]+\/" ; -exec false \{\} \+$/);
+    });
+
+    // Names a repository can hold that a shell would run, split or expand if it ever read them.
+    const hostileEverywhere = ['.env$(touch INJECTED)', '.env`touch INJECTED`', '.env;touch INJECTED', '.env&touch INJECTED&', ".env'q", '.env %PATH%', '.env two words'];
+    // A double quote is left to the real-shell test below: this fixture reads paths back out of double quotes.
+    const hostilePosixOnly = ['.env|touch INJECTED'];
+
+    it.each<ProjectEnvironment>(['linux', 'macos'])('passes hostile file names on %s as single arguments, never as shell text', async (environment) => {
+      const names = [...hostileEverywhere, ...hostilePosixOnly];
+      const run = await syncProject(environment, { files: ['package-lock.json', ...names], dirs: [] }, [envEntry]);
+
+      expect(run.result.failures).toEqual([]);
+      for (const name of names) {
+        expect(run.fileCalls).toContainEqual(['cp', `${run.repo}/${name}`, `${run.worktree}/${name}`]);
+      }
+      // Nothing with a name in it reaches a shell: the only shell line is the fixed pnpm check, and npm projects do not run it.
+      expect(run.shellLines).toEqual([]);
+    });
+
+    it('copies hostile folder names on Linux as single arguments too', async () => {
+      const folder = 'pkg $(touch INJECTED) & `id`';
+      const run = await syncProject('linux', { files: ['package-lock.json'], dirs: [`${folder}/node_modules`] }, [nodeModulesEntry]);
+
+      expect(run.result.failures).toEqual([]);
+      expect(run.fileCalls).toContainEqual(['mkdir', '-p', `${run.worktree}/${folder}`]);
+      expect(run.fileCalls).toContainEqual(['cp', '-rp', '--reflink=auto', `${run.repo}/${folder}/node_modules`, `${run.worktree}/${folder}/node_modules`]);
+      expect(run.shellLines).toEqual([]);
+    });
+
+    it('in a WSL project, refuses and reports the names its first shell would run, and copies the rest', async () => {
+      // wsl.exe hands the command to the distribution's shell as text inside double quotes,
+      // where $(...), backticks, $name, " and \ still act. The reviewer's case is the first name.
+      const refused = ['.env$(touch INJECTED)', '.env`touch INJECTED`', '.env"q'];
+      const copied = ['.env', '.env;touch INJECTED', '.env&touch INJECTED&', '.env|touch INJECTED', ".env'q", '.env %PATH%', '.env two words'];
+      const run = await syncProject('wsl', { files: ['package-lock.json', ...refused, ...copied], dirs: [] }, [envEntry]);
+
+      expect(run.result.failures.map((failure) => failure.path).sort()).toEqual([...refused].sort());
+      for (const failure of run.result.failures) {
+        expect(failure.reason).toBe('not copied: its name contains a character the WSL shell would rewrite ($, `, ", \\ or a line break)');
+      }
+      expect(run.copied.sort()).toEqual([...copied].sort());
+      for (const call of run.fileCalls) {
+        for (const argument of call) expect(argument).not.toMatch(/[$`"\\]/);
+      }
+      expect(run.shellLines).toEqual([]);
+    });
+
+    it('on Windows, copies hostile file names with Node and hostile folder names with robocopy, without a shell', async () => {
+      const folder = 'pkg & calc %PATH% ^ $(x)';
+      const run = await syncProject(
+        'windows',
+        { files: ['package-lock.json', ...hostileEverywhere], dirs: [`${folder}/node_modules`] },
+        [envEntry, nodeModulesEntry],
+      );
+
+      expect(run.result.failures).toEqual([]);
+      for (const name of hostileEverywhere) {
+        expect(fs.existsSync(path.join(run.worktree, name))).toBe(true);
+      }
+      expect(fs.existsSync(path.join(run.worktree, folder))).toBe(true);
+      // The only program run is robocopy, and the folder name is inside one argument each for source and destination.
+      expect(run.fileCalls).toEqual([
+        ['robocopy', path.join(run.repo, folder, 'node_modules'), path.join(run.worktree, folder, 'node_modules'), '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS'],
+      ]);
+      expect(run.shellLines).toEqual([]);
+      expect(fs.readdirSync(run.repo).concat(fs.readdirSync(run.worktree))).not.toContain('INJECTED');
+    });
+
+    it.each<ProjectEnvironment>(['linux', 'wsl'])('reports a listing that fails on %s instead of copying nothing in silence', async (environment) => {
+      const execAsync = vi.fn().mockImplementation(async (cmd: string) => {
+        if (isMatchCommand(cmd)) throw Object.assign(new Error(`Command failed: ${cmd}`), { stderr: 'find: Permission denied' });
+        if (cmd.startsWith('test ')) throw new Error('not exists');
+        return { stdout: '', stderr: '' };
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const result = await worktreeFileSyncService.syncWorktree('/home/user/repo', '/home/user/worktree', commandRunnerWith(execAsync), environment, [envEntry]);
+
+      expect(result.failures).toEqual([{ path: '.env*', reason: 'find: Permission denied' }]);
+    });
+  });
+
+  // The commands themselves, run by a real shell: skipped on Windows, where Pane uses Node's fs instead.
+  describe.skipIf(process.platform === 'win32')('with a real shell', () => {
+    const shellEnvironment: ProjectEnvironment = process.platform === 'darwin' ? 'macos' : 'linux';
+
+    function tempProject() {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-file-sync-'));
+      tempRoots.push(root);
+      const repo = path.join(root, 'repo');
+      const worktree = path.join(root, 'worktree');
+      fs.mkdirSync(repo);
+      fs.mkdirSync(worktree);
+      return { repo, worktree };
+    }
+
+    // Root can read anything, so the unreadable file below would not fail its cp.
+    it.skipIf(process.getuid?.() === 0)('reports a folder copy in which one cp failed, and still copies the rest', async () => {
+      const { repo, worktree } = tempProject();
+      fs.mkdirSync(path.join(repo, '.claude'));
+      fs.writeFileSync(path.join(repo, '.claude', 'readable.json'), '{}');
+      fs.writeFileSync(path.join(repo, '.claude', 'unreadable.json'), '{}');
+      fs.chmodSync(path.join(repo, '.claude', 'unreadable.json'), 0o000);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const result = await worktreeFileSyncService.syncWorktree(repo, worktree, new CommandRunner({ path: repo }), shellEnvironment, [claudeEntry]);
+
+      expect(result.failures).toHaveLength(1);
+      expect(result.failures[0].path).toBe('.claude');
+      expect(result.failures[0].reason).toContain('unreadable.json');
+      expect(fs.existsSync(path.join(worktree, '.claude', 'readable.json'))).toBe(true);
+    });
+
+    it('copies files whose names are shell commands without running them', async () => {
+      const { repo, worktree } = tempProject();
+      const names = ['.env$(touch INJECTED)', '.env`touch INJECTED`', '.env;touch INJECTED', '.env&touch INJECTED&', '.env|touch INJECTED', ".env'q", '.env"q', '.env two words'];
+      for (const name of names) fs.writeFileSync(path.join(repo, name), name);
+      // find prints this name on two lines, so it cannot be copied; it must not run either.
+      fs.writeFileSync(path.join(repo, '.env\n$(touch INJECTED)'), 'x');
+      const cwd = process.cwd();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const result = await worktreeFileSyncService.syncWorktree(repo, worktree, new CommandRunner({ path: repo }), shellEnvironment, [envEntry]);
+
+      for (const name of names) expect(fs.readFileSync(path.join(worktree, name), 'utf8')).toBe(name);
+      expect(result.failures.map((failure) => failure.path)).toEqual(['.env']);
+      for (const folder of [repo, worktree, cwd]) expect(fs.existsSync(path.join(folder, 'INJECTED'))).toBe(false);
+    });
+
+    it.skipIf(process.platform !== 'linux').each([
+      ['LF', '\n'],
+      ['CRLF', '\r\n'],
+    ])('reads the importers of a %s pnpm-lock.yaml with the real awk program', async (_name, lineEnding) => {
+      const { repo, worktree } = tempProject();
+      const lock = [
+        "lockfileVersion: '9.0'", '', 'importers:', '', '  .:', '    dependencies:', '      react:', '        version: 19.0.0',
+        '', '  packages/app:', '    dependencies: {}', '', "  'packages/my lib':", '    dependencies: {}',
+        '', 'packages:', '', '  react@19.0.0:', '    resolution: {integrity: sha512-x}', '', '  packages/tool:', '    resolution: {integrity: sha512-y}', '',
+      ].join(lineEnding);
+      fs.writeFileSync(path.join(repo, 'pnpm-lock.yaml'), lock);
+      // Each folder has a lockfile of its own: only the two the root lockfile lists as importers are left to the install.
+      for (const folder of ['packages/app', 'packages/my lib', 'packages/tool']) {
+        fs.mkdirSync(path.join(repo, folder, 'node_modules'), { recursive: true });
+        fs.writeFileSync(path.join(repo, folder, 'package-lock.json'), '{}');
+      }
+      const real = new CommandRunner({ path: repo });
+      // pnpm may not be installed where the tests run; every other command goes to the real shell.
+      const execAsync = vi.fn().mockImplementation((cmd: string, cwd: string, options?: Parameters<CommandRunner['execAsync']>[2]) => (
+        cmd === 'pnpm --version' ? Promise.resolve({ stdout: '10.19.0\n', stderr: '' }) : real.execAsync(cmd, cwd, options)
+      ));
+
+      const result = await worktreeFileSyncService.syncWorktree(repo, worktree, commandRunnerWith(execAsync), 'linux', [nodeModulesEntry]);
+
+      expect(result.failures).toEqual([]);
+      expect(result.nodeModulesCopySkipped).toBe(true);
+      expect(fs.existsSync(path.join(worktree, 'packages/app/node_modules'))).toBe(false);
+      expect(fs.existsSync(path.join(worktree, 'packages/my lib/node_modules'))).toBe(false);
+      expect(fs.existsSync(path.join(worktree, 'packages/tool/node_modules'))).toBe(true);
+    });
+  });
+
+  describe('directory copy command, continued', () => {
+    const npmProject: ProjectFixture = { files: ['package-lock.json', '.env'], dirs: ['node_modules', '.claude'] };
+    const entries = [envEntry, claudeEntry, nodeModulesEntry];
 
     it.each<ProjectEnvironment>(['linux', 'wsl'])('keeps cp -rp on %s when cp rejects the flag',async (environment) => {
       const run = await syncProject(environment, { ...npmProject, cpAcceptsReflink: false }, entries);
 
       expect(run.copyCommands).toHaveLength(3);
-      expect(run.copyCommands[1]).toContain("-exec cp -rp {} '/home/user/worktree/.claude'/ ");
+      expect(run.copyCommands[1]).toContain('-exec cp -rp {} "/home/user/worktree/.claude/" ;');
       expect(run.copyCommands[2]).toBe('cp -rp "/home/user/repo/node_modules" "/home/user/worktree/node_modules"');
       expect(run.commands).toContain('rm -rf "/tmp/tmp.cpCheck"');
     });
@@ -1243,20 +1450,19 @@ describe('worktreeFileSyncService', () => {
     it('leaves the macOS copy as it was and never tests cp', async () => {
       const run = await syncProject('macos', npmProject, entries);
 
-      expect(run.copyCommands[1]).toContain("-exec cp -c -R {} '/Users/user/worktree/.claude'/ ");
+      expect(run.copyCommands[1]).toContain('-exec cp -c -R {} "/Users/user/worktree/.claude/" ;');
       expect(run.copyCommands[2]).toBe('cp -c -R "/Users/user/repo/node_modules" "/Users/user/worktree/node_modules"');
       expect(run.commands.some((cmd) => cmd.includes('mktemp') || cmd.includes('reflink'))).toBe(false);
     });
 
-    it('leaves the Windows copy as it was and never tests cp', async () => {
+    it('copies with Node and robocopy on Windows, without a shell, and never tests cp', async () => {
       const run = await syncProject('windows', { files: ['package-lock.json', '.env'], dirs: ['node_modules'] });
 
       const source = path.join(run.repo, 'node_modules');
       const dest = path.join(run.worktree, 'node_modules');
-      expect(run.copyCommands).toEqual([
-        `copy "${path.join(run.repo, '.env')}" "${path.join(run.worktree, '.env')}"`,
-        `robocopy "${source}" "${dest}" /E /MT /NJH /NJS /NDL /NFL /NC /NS`,
-      ]);
+      // The file is copied by Node, the folder by robocopy run without a shell.
+      expect(fs.existsSync(path.join(run.worktree, '.env'))).toBe(true);
+      expect(run.fileCalls).toEqual([['robocopy', source, dest, '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS']]);
       expect(run.commands.some((cmd) => cmd.includes('mktemp') || cmd.includes('reflink'))).toBe(false);
     });
   });
