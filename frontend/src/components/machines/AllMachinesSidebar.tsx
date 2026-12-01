@@ -359,7 +359,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
             <SessionActivityIcon
               state={row.activity}
               working={row.workingPanes}
-              names={<WorkingPaneNames names={row.panes.filter(pane => pane.status === 'working').map(paneLabel)} />}
+              names={<WorkingPaneNames names={row.panes.flatMap(pane => pane.status === 'working' ? [paneLabel(pane)] : [])} />}
               // Above the row's open button, so hovering it shows the tooltip; a click still opens the row.
               className={row.activity === 'working' ? 'relative z-10' : 'pointer-events-none'}
               onClick={open}
