@@ -61,7 +61,7 @@ export function DictationMic({ voice, blocked, onSetup, onOptions, variant, time
           accessibilityActions={canOpenOptions ? [{ name: 'longpress', label: 'Dictation options' }] : undefined}
           onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'longpress') onOptions(); }}
           disabled={state.press === null && !canOpenOptions}
-          hitSlop={chat ? undefined : 4}
+          hitSlop={chat ? undefined : TERMINAL_SLOP}
           onPress={() => {
             if (state.press === null) return;
             void Haptics.impactAsync(state.press === 'stop' ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium);
@@ -125,6 +125,8 @@ export function RecordingTime({ startedAt }: { startedAt: number }) {
 }
 
 const TERMINAL_ACTION = 32;
+/** The terminal row's slop around a 32 pt icon button (TerminalInputBar's TARGET_SLOP): 48 tall, 42 wide. */
+const TERMINAL_SLOP = { top: 8, bottom: 8, left: 5, right: 5 };
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
