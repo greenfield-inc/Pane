@@ -27,7 +27,7 @@ export interface WorktreeFileSyncResult {
 const COPY_TIMEOUT_MS = 600_000;
 const GENERATED_WORKSPACE_DIR_NAMES = new Set(['worktrees']);
 // Long enough for a package manager shim (corepack, a version manager) to start; short enough not to hold up setup.
-const PROGRAM_CHECK_TIMEOUT_MS = 30_000;
+export const PROGRAM_CHECK_TIMEOUT_MS = 30_000;
 
 /** Root lockfiles in priority order: the first one found picks the install. */
 const LOCK_FILES: ReadonlyArray<{ file: string; command: string }> = [
