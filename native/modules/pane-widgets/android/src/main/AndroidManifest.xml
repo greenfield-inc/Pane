@@ -1,0 +1,40 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- The three home-screen widgets. Each is exported because the launcher, another app, sends its updates. -->
+    <receiver
+      android:name="expo.modules.panewidgets.RecentPanesWidgetReceiver"
+      android:exported="true"
+      android:label="@string/pw_recent_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/pw_recent_info" />
+    </receiver>
+
+    <receiver
+      android:name="expo.modules.panewidgets.NeedsYouWidgetReceiver"
+      android:exported="true"
+      android:label="@string/pw_needs_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/pw_needs_info" />
+    </receiver>
+
+    <receiver
+      android:name="expo.modules.panewidgets.StatusBoardWidgetReceiver"
+      android:exported="true"
+      android:label="@string/pw_status_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/pw_status_info" />
+    </receiver>
+  </application>
+</manifest>
