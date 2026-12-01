@@ -81,7 +81,7 @@ export function ToastHost() {
   const { action } = shown;
   return (
     // Clear of a composer or a pager bar at the bottom of the screen; just above the keyboard while it is up.
-    <View pointerEvents="box-none" style={[styles.host, { bottom: keyboardVisible ? 12 : insets.bottom + 76, paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right }]}>
+    <View pointerEvents="box-none" style={[styles.host, { bottom: keyboardVisible ? 12 : insets.bottom + 96, paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right }]}>
       <View style={styles.width}>
         <ToastCard
           {...shown}
@@ -117,7 +117,7 @@ export function ActionMenuHost() {
   const close = () => useActionMenuStore.setState({ menu: null });
   if (Platform.OS === 'ios') return null;
   return (
-    <Modal visible={menu !== null} transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
+    <Modal visible={menu !== null} transparent animationType="fade" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
       <Pressable testID="action-menu-scrim" accessibilityRole="button" accessibilityLabel="Cancel" style={[styles.fill, { backgroundColor: colors.scrim }]} onPress={close} />
       {menu ? (
         <View

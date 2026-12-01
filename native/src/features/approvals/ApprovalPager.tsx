@@ -172,7 +172,8 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth },
   barWide: { justifyContent: 'flex-end' },
-  button: { flex: 1 },
+  // Equal halves whatever their labels measure, also on the first layout after a turn.
+  button: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
   wideButton: { width: 132 },
   count: { minWidth: 72, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   countText: { fontWeight: '600', fontVariant: ['tabular-nums'] },
