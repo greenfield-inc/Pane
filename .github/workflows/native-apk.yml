@@ -106,8 +106,9 @@ jobs:
 
     # Three things the Gradle cache above cannot give a release build, kept in
     # one small entry that this workflow saves itself:
-    # - Gradle's build cache for release tasks. The cache above comes from debug
-    #   builds, so this build keeps its own in a separate directory.
+    # - The release entries of Gradle's build cache. The cache above comes from
+    #   debug builds; the build step lays these on top of it and afterwards
+    #   copies out the entries this build wrote.
     # - ccache, for the C++ that React Native and its libraries compile, which
     #   Gradle's build cache does not hold.
     # - Metro's transform cache, for the JavaScript bundle.
@@ -120,15 +121,6 @@ jobs:
           /tmp/metro-cache
         key: apk-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'native/package.json', 'native/app.json', 'native/app.config.js') }}
         restore-keys: apk-build-${{ runner.os }}-
-
-    - name: Point Gradle's build cache at its directory
-      run: |
-        mkdir -p ~/.gradle/init.d
-        cat > ~/.gradle/init.d/apk-build-cache.gradle <<'GRADLE'
-        settingsEvaluated { settings ->
-          settings.buildCache.local.directory = new File(System.getProperty('user.home'), '.gradle/apk-build-cache')
-        }
-        GRADLE
 
     - name: Install ccache
       run: command -v ccache > /dev/null || sudo apt-get install -y --no-install-recommends ccache
@@ -147,8 +139,15 @@ jobs:
         SKIP_PANE_DIRECT: ${{ steps.pane-direct.outputs.cache-hit == 'true' && '-x :pane-direct:buildPaneDirect' || '' }}
       run: |
         ccache --zero-stats > /dev/null
+        # Gradle's build cache is a flat directory of entries named by their key.
+        gradle_cache="$(find ~/.gradle/caches -maxdepth 1 -type d -name 'build-cache-*' | head -n 1)"
+        gradle_cache="${gradle_cache:-$HOME/.gradle/caches/build-cache-2}"
+        mkdir -p "$gradle_cache" ~/.gradle/apk-build-cache
+        cp -rn ~/.gradle/apk-build-cache/. "$gradle_cache"/
+        touch "$RUNNER_TEMP/build-start"
         # shellcheck disable=SC2086 # SKIP_PANE_DIRECT is two words or none.
         ./gradlew assembleRelease --no-daemon --build-cache           -PreactNativeArchitectures=arm64-v8a           "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g"           $SKIP_PANE_DIRECT
+        find "$gradle_cache" -maxdepth 1 -type f -newer "$RUNNER_TEMP/build-start"           ! -name '*.lock' ! -name '*.properties' -exec cp -t ~/.gradle/apk-build-cache {} +
         ccache --show-stats
         du -sh ~/.gradle/apk-build-cache ~/.cache/ccache /tmp/metro-cache
 
