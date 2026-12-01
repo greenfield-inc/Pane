@@ -21,6 +21,11 @@ jobs:
     name: Build APK (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # A newer test build of a branch replaces the one still running. A publish
+    # build is never cancelled.
+    concurrency:
+      group: native-apk-build-${{ github.ref }}-${{ inputs.publish }}
+      cancel-in-progress: ${{ !inputs.publish }}
 
     steps:
     # Fail before the long build, not after it.
@@ -81,21 +86,53 @@ jobs:
       working-directory: native
       run: pnpm exec expo prebuild --platform android --no-install
 
+    # libpane_direct.so takes about six minutes to compile and everything after
+    # it waits for it. It changes only with direct/ or its build script, so it
+    # is kept under a key of those. On a hit the build skips Rust and the
+    # Gradle task that compiles it; the APK check below still requires the file.
+    - name: Restore the pane-direct library
+      id: pane-direct
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: native/modules/pane-direct/build/android/jniLibs/arm64-v8a/libpane_direct.so
+        key: pane-direct-arm64-v8a-${{ hashFiles('direct/**', 'native/modules/pane-direct/scripts/build-android.sh') }}
+
     - name: Set up Rust for the pane-direct library
+      if: steps.pane-direct.outputs.cache-hit != 'true'
       run: |
         rustup toolchain install stable --profile minimal && rustup default stable
         rustup target add aarch64-linux-android
         cargo install cargo-ndk --locked
+
+    # Gradle's build cache does not hold the C++ that React Native and its
+    # libraries compile, so ccache does. CMake reads the two launcher variables
+    # on the build step.
+    - name: Restore the C++ compile cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.cache/ccache
+        key: apk-ccache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: apk-ccache-${{ runner.os }}-
+
+    - name: Install ccache
+      run: command -v ccache > /dev/null || sudo apt-get install -y --no-install-recommends ccache
 
     # The default Gradle heap and metaspace run out while compiling expo-updates.
     - name: Build release APK
       working-directory: native/android
       env:
         NODE_ENV: production
-      run: >-
-        ./gradlew assembleRelease --no-daemon --build-cache
-        -PreactNativeArchitectures=arm64-v8a
-        "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g"
+        CMAKE_C_COMPILER_LAUNCHER: ccache
+        CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        CCACHE_MAXSIZE: 500M
+        # The NDK's files get new timestamps with each runner image.
+        CCACHE_COMPILERCHECK: content
+        SKIP_PANE_DIRECT: ${{ steps.pane-direct.outputs.cache-hit == 'true' && '-x :pane-direct:buildPaneDirect' || '' }}
+      run: |
+        ccache --zero-stats > /dev/null
+        # shellcheck disable=SC2086 # SKIP_PANE_DIRECT is two words or none.
+        ./gradlew assembleRelease --no-daemon --build-cache           -PreactNativeArchitectures=arm64-v8a           "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g"           $SKIP_PANE_DIRECT
+        ccache --show-stats
 
     - name: Check the APK carries the app and pane-direct
       working-directory: native/android/app/build/outputs/apk/release
