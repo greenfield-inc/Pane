@@ -273,9 +273,12 @@ jobs:
         "$apksigner" verify --print-certs pane-android.apk | tee certificates.txt
         sha256sum pane-android.apk > pane-android.apk.sha256
         # Digital Asset Links (assetlinks.json) wants the certificate digest as
-        # uppercase hex pairs joined by colons, as keytool prints it.
-        sed -n 's/^Signer #1 certificate SHA-256 digest: //p' certificates.txt \
-          | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//' > app-links-fingerprint.txt
+        # uppercase hex pairs joined by colons, as keytool prints it. apksigner
+        # names the line "Signer #1" up to build-tools 36 and by signature
+        # scheme from 37 ("V3.0 Signer:"), one line per scheme with the same
+        # certificate, so the first is enough.
+        sed -n -E 's/^(Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' certificates.txt \
+          | head -n 1 | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//' > app-links-fingerprint.txt
         grep -Eq '^([0-9A-F]{2}:){31}[0-9A-F]{2}$' app-links-fingerprint.txt \
           || { echo "::error::Could not read the signing certificate's SHA-256 from apksigner."; exit 1; }
 
