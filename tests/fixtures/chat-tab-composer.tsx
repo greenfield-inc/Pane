@@ -180,25 +180,31 @@ if (params.has('links')) {
 // moves it to another. A press on the mic, or Esc while listening, is kept in qaCalls as "dictate:<panel>".
 type DictationState = Partial<ReturnType<typeof useDictationStore.getState>>;
 const HEARD = { heard: 'run the tests again and show me', hearing: 'only the failures' };
-const DICTATION = new Map<string, () => DictationState>([
-  ['key', () => ({})],
-  ['no-key', () => ({ host: { availableModes: [], defaultMode: 'streaming' } })],
-  ['loading', () => ({ host: null })],
-  ['starting', () => ({ phase: 'starting', panelId: 'composer' })],
-  ['listening', () => ({ phase: 'listening', panelId: 'composer', startedAt: Date.now() - 7000, ...HEARD })],
-  ['finishing', () => ({ phase: 'transcribing', panelId: 'composer', ...HEARD })],
-  ['elsewhere', () => ({ phase: 'listening', panelId: 'another-tab', startedAt: Date.now() - 7000 })],
-  ['error', () => ({ problem: { text: 'The voice connection dropped. Kept what was heard.', settings: false, panelId: 'composer' } })],
-  ['no-permission', () => ({ problem: { text: "The microphone is blocked. Allow desktop apps to use it in your system's privacy settings, then try again.", settings: false, panelId: 'composer' } })],
+const IDLE: DictationState = {};
+const DICTATION = new Map<string, DictationState>([
+  ['key', {}],
+  ['no-key', { host: { availableModes: [], defaultMode: 'streaming' } }],
+  ['loading', { host: null }],
+  ['starting', { phase: 'starting', panelId: 'composer' }],
+  ['listening', { phase: 'listening', panelId: 'composer', ...HEARD }],
+  ['finishing', { phase: 'transcribing', panelId: 'composer', ...HEARD }],
+  ['elsewhere', { phase: 'listening', panelId: 'another-tab' }],
+  ['error', { problem: { text: 'The voice connection dropped. Kept what was heard.', settings: false, panelId: 'composer' } }],
+  ['no-permission', { problem: { text: "The microphone is blocked. Allow desktop apps to use it in your system's privacy settings, then try again.", settings: false, panelId: 'composer' } }],
 ]);
 declare global { interface Window { qaDictation: (state: string) => void } }
-window.qaDictation = state => useDictationStore.setState({
-  ready: true, phase: 'idle', panelId: null, heard: '', hearing: '', startedAt: 0, problem: null,
+window.qaDictation = state => {
+  // An unknown name leaves the mic idle with a key. A recording in progress began seven seconds ago.
+  const named = DICTATION.get(state) ?? IDLE;
+  useDictationStore.setState({
+  ready: true, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null,
   host: { availableModes: ['streaming'], defaultMode: 'streaming' },
   toggle: panelId => { window.qaCalls.push(`dictate:${panelId ?? ''}`); },
   dismiss: () => useDictationStore.setState({ problem: null }),
-  ...DICTATION.get(state)?.(),
-});
+    ...named,
+    startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,
+  });
+};
 const dictationParam = params.get('dictation');
 if (dictationParam) window.qaDictation(dictationParam);
 const root = createRoot(document.getElementById('root')!);

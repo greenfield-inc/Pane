@@ -350,6 +350,18 @@ test.describe('the chat composer\'s mic', () => {
     await expect(page.getByTestId('chat-mic')).toBeDisabled();
   });
 
+  test('in a narrow column the model menu gives way to the stop key and the time, and comes back after', async ({ page }) => {
+    await openComposer(page, 'width=340&dictation=listening');
+    const model = page.getByRole('button', { name: /Model and options/ });
+    await expect(page.getByTestId('dictation-timer')).toBeVisible();
+    await expect(model).toBeHidden();
+    await page.evaluate(() => window.qaDictation('key'));
+    await expect(model).toBeVisible();
+    // A wide column keeps it throughout.
+    await openComposer(page, 'width=640&dictation=listening');
+    await expect(model).toBeVisible();
+  });
+
   test('draws no mic where no dictation layer runs', async ({ page }) => {
     await openComposer(page, 'width=640');
     await expect(page.getByTestId('chat-mic')).toHaveCount(0);

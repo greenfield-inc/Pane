@@ -205,6 +205,8 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-dictation-spinner { width:14px; height:14px; border-radius:999px; border:2px solid color-mix(in oklab,currentColor 25%,transparent); border-top-color:currentColor; animation:chat-spin 1s linear infinite; }
 @media (prefers-reduced-motion:reduce) { .chat-dictation-spinner { animation:none; } }
 .chat-dictation-timer { flex-shrink:0; margin:0 4px 0 2px; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--color-status-error); }
+/* A recording adds the stop key and the time to the row: in a narrow column the model menu gives way to them until it ends. */
+@container chat-composer (max-width:380px) { .chat-composer-actions[data-dictating] .chat-composer-end .chat-anchor { display:none; } }
 /* No voice key: "Set up dictation" in words, a dashed chip; narrow rows keep the mic and its amber dot. */
 .chat-anchor-dictation { display:flex; flex:0 0 auto; }
 .chat-dictation-setup { color:var(--chat-foreground); border:1px dashed color-mix(in oklab,var(--chat-foreground) 30%,transparent); }
