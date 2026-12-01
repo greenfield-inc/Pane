@@ -204,6 +204,8 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
                   <label
                     key={option.id}
                     data-testid={`create-session-agent-${option.id}`}
+                    data-surface="choice"
+                    data-selected={selected || undefined}
                     htmlFor={`create-session-agent-input-${option.id}`}
                     className={cn(
                       'flex cursor-default items-center justify-between rounded border px-3 py-2 text-left text-sm transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-interactive',
@@ -233,7 +235,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
           {distributions.length > 0 && (
             <div className="space-y-2">
               <label htmlFor="session-runtime" className="text-label font-medium text-text-primary">Run agent in</label>
-              <select id="session-runtime" value={wslDistribution} onChange={event => {
+              <select id="session-runtime" data-surface="field" value={wslDistribution} onChange={event => {
                 setWslDistribution(event.target.value);
                 if (!event.target.value) dispatch({ type: 'update', values: { agent: supportedSessionAgent(agent, environment) } });
               }} disabled={isSubmitting}

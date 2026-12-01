@@ -75,6 +75,7 @@ export interface SetupAppearance {
   systemLightTheme?: Theme;
   systemDarkTheme?: Theme;
   highContrast?: boolean;
+  softSurfaces?: boolean;
   uiScale?: number;
   terminalFontFamily?: string;
   terminalFontSize?: number;

@@ -8,6 +8,7 @@ import { cn } from '../../utils/cn';
 import { NotifyStrip } from './NotifyStrip';
 import { CARD_FOCUS_TARGET } from './NotifyCard';
 import { NotifyRound } from './NotifyRound';
+import { SOFT_SURFACES_CLASS, SOFT_SURFACES_KEY } from '../../utils/softSurfaces';
 
 /**
  * The floating Notify windows: `notify.html?view=strip` (always on top, never
@@ -34,6 +35,7 @@ function applyTheme(prefersDark: boolean): void {
     element.classList.remove(...ALL_THEME_CLASSES);
     element.classList.add(...themeChoiceClasses(choice, custom.base, slotDefault));
     element.classList.toggle('high-contrast', localStorage.getItem('high-contrast') === 'true');
+    element.classList.toggle(SOFT_SURFACES_CLASS, localStorage.getItem(SOFT_SURFACES_KEY) === 'true');
     // The window is transparent; the card draws its own background and shadow.
     element.style.setProperty('background', 'transparent', 'important');
   }

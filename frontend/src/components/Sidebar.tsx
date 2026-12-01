@@ -1021,6 +1021,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           type="button"
           data-sidebar-item
           data-sidebar-key="search"
+          data-surface="field"
           onClick={openSearch}
           className="mx-2 mt-1 flex h-[30px] flex-shrink-0 items-center gap-2 rounded-input border border-border-primary bg-surface-primary px-2 text-[13px] text-text-muted hover:border-border-hover hover:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive"
         >

@@ -12,6 +12,12 @@ At startup the persisted config selects Electron's `nativeTheme` source. Main pa
 
 On Linux, System depends on the desktop environment and Chromium exposing `prefers-color-scheme`. Desktops that do not publish an appearance preference may remain on their reported default slot.
 
+## Soft surfaces
+
+Settings > Appearance > Soft surfaces (off by default, `softSurfaces` in config) is a shape and elevation layer over whichever palette is showing, Custom included. It keeps the palette's colours and changes how surfaces are drawn: a larger radius scale (Tailwind's `rounded-*` classes read the `--radius-*` tokens, which hold Tailwind's own values while it is off), pill buttons, outlines faded to a faint hairline, soft shadows on raised surfaces (cards, menus, dialogs, approval cards, the chat composer), filled inputs, and a neutral ink primary button drawn in the palette's text colour. Blue stays for focus, links, selection and Recommended. On a dark palette a raised surface also steps lighter and carries a 1px top highlight, because shadows barely show there.
+
+The tokens live in `frontend/src/styles/tokens/softSurfaces.css`, which loads after the palettes. Elements built from raw utilities opt in with `data-surface` (`card`, `dialog`, `menu`, `field`, `well`, `choice`, `primary`, `quiet`, `tint`); shared components carry it already. High contrast and Custom colours still win for the tokens they set. The HTML bootstrap and the notify window read a `soft-surfaces` localStorage mirror so the first frame matches.
+
 ## Custom theme
 
 An agent can restyle Pane when the person asks ("Tone down Pane's borders"). It writes one Custom theme, `custom-theme.json` in Pane's data folder beside `config.json`, through `runpane theme set` or the `theme_set` MCP tool. Pane restyles the main window and notify cards within a second, terminal colours included, with no restart.

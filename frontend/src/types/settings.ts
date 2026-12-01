@@ -55,6 +55,7 @@ export type SettingsSettingId =
   | 'system-light-theme'
   | 'system-dark-theme'
   | 'high-contrast'
+  | 'soft-surfaces'
   | 'custom-theme'
   | 'ui-scale'
   | 'sidebar-pane-rows'

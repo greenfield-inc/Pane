@@ -14,6 +14,7 @@ import { useConfigStore } from '../stores/configStore';
 import { readAppearanceCache, readLegacyThemeAsFixed, writeAppearanceCache } from '../utils/appearanceCache';
 import { isWindowControlsOverlayEnabled, readThemeTokenHex, readTitleBarOverlayColors } from '../utils/titleBarOverlay';
 import { THEME_CLASSES, ThemeContext, type ThemeContextType } from './themeContextValue';
+import { SOFT_SURFACES_CLASS, SOFT_SURFACES_KEY } from '../utils/softSurfaces';
 
 const ALL_THEME_CLASSES = [...new Set([...Object.values(THEME_CLASSES).flat(), CUSTOM_THEME_CLASS])];
 const mediaQuery = (): MediaQueryList => window.matchMedia('(prefers-color-scheme: dark)');
@@ -40,6 +41,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const deferConfigAppearanceSyncRef = useRef(false);
   const [prefersDark, setPrefersDark] = useState(() => mediaQuery().matches);
   const [highContrast, setHighContrast] = useState(() => localStorage.getItem('high-contrast') === 'true');
+  const [softSurfaces, setSoftSurfaces] = useState(() => localStorage.getItem(SOFT_SURFACES_KEY) === 'true');
   const customTheme = useCustomThemeState();
   const themeChoice = resolveAppearanceTheme(appearance, prefersDark);
   const slotDefault = appearance.appearanceMode === 'system' && prefersDark ? DEFAULT_APPEARANCE.systemDarkTheme : DEFAULT_APPEARANCE.systemLightTheme;
@@ -92,6 +94,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [config?.highContrast]);
 
+  useEffect(() => {
+    if (config?.softSurfaces !== undefined) {
+      setSoftSurfaces(config.softSurfaces);
+      localStorage.setItem(SOFT_SURFACES_KEY, String(config.softSurfaces));
+    }
+  }, [config?.softSurfaces]);
+
   // Layout effect (not passive): descendants read the stamped classes and color-scheme via
   // getComputedStyle in their own effects (terminal palette, log ANSI colours), while the
   // passive background-colour and overlay-colour readers need current tokens; a passive
@@ -106,8 +115,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.style.colorScheme = themeBase(resolvedTheme);
     root.classList.toggle('high-contrast', highContrast);
     body.classList.toggle('high-contrast', highContrast);
+    root.classList.toggle(SOFT_SURFACES_CLASS, softSurfaces);
+    body.classList.toggle(SOFT_SURFACES_CLASS, softSurfaces);
     applyCustomThemeStyles(shownCustomTheme);
-  }, [themeClasses, resolvedTheme, shownCustomTheme, highContrast]);
+  }, [themeClasses, resolvedTheme, shownCustomTheme, highContrast, softSurfaces]);
 
   useEffect(() => {
     const color = readThemeTokenHex('--color-bg-primary');
@@ -121,7 +132,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .catch((error) => {
         console.error('Failed to apply window background colour:', error);
       });
-  }, [themeChoice, themeRevision, highContrast]);
+  }, [themeChoice, themeRevision, highContrast, softSurfaces]);
 
   useEffect(() => {
     if (!isWindowControlsOverlayEnabled()) return;

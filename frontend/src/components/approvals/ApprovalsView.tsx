@@ -652,7 +652,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
                 {groups.map((group) => {
                   const toArchive = tab === 'waiting' ? group.items.filter(archivable) : [];
                   return (
-                  <div key={group.key} className="group/box overflow-hidden rounded-xl border border-border-secondary bg-surface-primary" data-testid="approvals-group-box">
+                  <div key={group.key} className="group/box overflow-hidden rounded-xl border border-border-secondary bg-surface-primary" data-testid="approvals-group-box" data-surface="card">
                     <GroupHeader group={group} mark={machineMark(group.machineId)} count={groupCountText(group, tab)}
                       archiveLabel={toArchive.length === group.items.length ? 'Archive all' : `Archive ${toArchive.length}`}
                       onArchiveAll={toArchive.length > 1 ? () => archive(toArchive) : undefined} />

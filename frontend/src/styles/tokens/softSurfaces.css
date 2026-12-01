@@ -1,0 +1,221 @@
+/*
+ * Soft surfaces (T-160, Settings > Appearance > Soft surfaces; off by default).
+ *
+ * A shape and elevation layer over whichever theme is on: `soft-surfaces` sits on <html> and
+ * <body> beside the theme classes (utils/softSurfaces.ts). It keeps the theme's colours and
+ * changes how surfaces are drawn:
+ *
+ *   radius   a larger scale (Tailwind's rounded-* read --radius-*), pill buttons, 12px inputs,
+ *            16px cards, 24px dialogs and composer
+ *   edges    outlines fade to a faint hairline; raised surfaces (cards, menus, dialogs, approval
+ *            cards, the composer) drop the outline for a soft shadow
+ *   inputs   filled with a tint of the theme's text colour instead of outlined
+ *   buttons  primary is a neutral ink pill (the theme's text colour); blue stays for focus,
+ *            links, selection and Recommended. Secondary is a raised surface with no outline
+ *   dark     shadows barely show on a dark canvas, so a raised surface also steps lighter and
+ *            carries a 1px top highlight
+ *
+ * Everything derives from the active theme's tokens, so it works on every palette, including
+ * Custom. High contrast keeps its own stronger borders (its selectors are more specific).
+ * This file loads last among the tokens so it wins over the theme blocks of equal specificity.
+ */
+
+:root.soft-surfaces {
+  /* Radius scale (today: 2 · 4 · 6 · 8 · 12 · 16 · 24) */
+  --radius-sm: 0.1875rem;   /* 3px */
+  --radius-default: 0.375rem; /* 6px */
+  --radius-md: 0.625rem;    /* 10px */
+  --radius-lg: 0.75rem;     /* 12px */
+  --radius-xl: 1rem;        /* 16px */
+  --radius-2xl: 1.25rem;    /* 20px */
+  --radius-3xl: 1.5rem;     /* 24px */
+
+  --button-radius: var(--radius-full);
+  --input-radius: var(--radius-lg);
+  --card-radius: var(--radius-xl);
+  --modal-radius: var(--radius-3xl);
+  --soft-composer-radius: var(--radius-3xl);
+
+  /* Edges: a faint hairline from the theme's own text colour */
+  --color-border-primary: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+  --color-border-secondary: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+  --color-border-tertiary: color-mix(in srgb, var(--color-text-primary) 4%, transparent);
+  --color-border-hover: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
+  --color-card-border: transparent;
+
+  /* Fills */
+  --soft-fill: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-bg-primary));
+  --soft-fill-hover: color-mix(in srgb, var(--color-text-primary) 8%, var(--color-bg-primary));
+  --soft-raised: var(--color-surface-primary);
+  --soft-highlight: 0 0 #0000;
+
+  /* Shadows */
+  --soft-shadow-sm: 0 1px 2px rgb(16 24 40 / 0.06), 0 2px 8px rgb(16 24 40 / 0.05);
+  --soft-shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 6px 18px rgb(16 24 40 / 0.07);
+  --soft-shadow-lg: 0 1px 3px rgb(16 24 40 / 0.06), 0 12px 32px rgb(16 24 40 / 0.14);
+  --card-shadow: var(--soft-shadow);
+  --dropdown-shadow: var(--soft-shadow-lg);
+  --shadow-dropdown-elevated: var(--soft-shadow-lg);
+  --shadow-dropdown-enhanced: var(--soft-shadow-lg);
+  --modal-shadow: 0 2px 6px rgb(16 24 40 / 0.06), 0 24px 64px rgb(16 24 40 / 0.18);
+  --button-shadow: none;
+  --button-shadow-hover: none;
+
+  /* The primary button: ink on the canvas colour */
+  --soft-ink: var(--color-text-primary);
+  --soft-on-ink: var(--color-bg-primary);
+  --soft-ink-hover: color-mix(in srgb, var(--color-text-primary) 84%, var(--color-bg-primary));
+}
+
+:root.soft-surfaces.dark {
+  --soft-raised: color-mix(in srgb, var(--color-text-primary) 6%, var(--color-surface-primary));
+  --soft-highlight: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --soft-fill: color-mix(in srgb, var(--color-text-primary) 7%, var(--color-bg-primary));
+  --soft-fill-hover: color-mix(in srgb, var(--color-text-primary) 10%, var(--color-bg-primary));
+  --soft-shadow-sm: var(--soft-highlight), 0 2px 8px rgb(0 0 0 / 0.3);
+  --soft-shadow: var(--soft-highlight), 0 8px 24px rgb(0 0 0 / 0.35);
+  --soft-shadow-lg: var(--soft-highlight), 0 0 0 1px rgb(255 255 255 / 0.04), 0 14px 36px rgb(0 0 0 / 0.5);
+  --modal-shadow: var(--soft-highlight), 0 0 0 1px rgb(255 255 255 / 0.05), 0 24px 64px rgb(0 0 0 / 0.55);
+}
+
+/* ---- Buttons ------------------------------------------------------------------------------ */
+
+.soft-surfaces [data-pane-part='button'][data-variant='primary'] {
+  background-color: var(--soft-ink);
+  color: var(--soft-on-ink);
+  box-shadow: none;
+}
+.soft-surfaces [data-pane-part='button'][data-variant='primary']:hover:enabled {
+  background-color: var(--soft-ink-hover);
+}
+.soft-surfaces [data-pane-part='button'][data-variant='secondary'] {
+  background-color: var(--soft-raised);
+  color: var(--color-text-primary);
+  border-color: transparent;
+  box-shadow: var(--soft-shadow-sm);
+}
+.soft-surfaces [data-pane-part='button'][data-variant='secondary']:hover:enabled {
+  background-color: var(--soft-fill-hover);
+}
+
+/* ---- Inputs: filled, no outline; focus keeps its ring ---------------------------------------- */
+
+.soft-surfaces [data-pane-part='input'] {
+  background-color: var(--soft-fill);
+  border-color: transparent;
+}
+.soft-surfaces [data-pane-part='input']:focus {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px var(--color-focus-ring-subtle, var(--color-focus-ring));
+}
+
+/* ---- Raised surfaces: shadow instead of outline ------------------------------------------- */
+
+.soft-surfaces [data-surface='card'],
+.soft-surfaces [data-surface='menu'],
+.soft-surfaces [data-pane-part='notify-card'] {
+  border-color: transparent;
+}
+.soft-surfaces [data-surface='menu'] {
+  background-color: var(--soft-raised);
+  box-shadow: var(--soft-shadow-lg);
+}
+
+/* ---- Hooks: elements built from raw utilities mark what they are with data-surface ---------- */
+
+/* card: a raised block (approval groups) */
+.soft-surfaces [data-surface='card'] {
+  background-color: var(--soft-raised);
+  border-color: transparent;
+  box-shadow: var(--card-shadow);
+}
+
+/* dialog: a modal panel */
+.soft-surfaces [data-surface='dialog'] {
+  border-color: transparent;
+  box-shadow: var(--modal-shadow);
+}
+
+/* menu: menus and popovers that float over the page */
+.soft-surfaces [data-surface='menu'] {
+  border-color: transparent;
+}
+
+/* field: a text box, select or search box: filled, no outline */
+.soft-surfaces [data-surface='field'] {
+  background-color: var(--soft-fill);
+  border-color: transparent;
+  box-shadow: none;
+}
+.soft-surfaces [data-surface='field']:hover {
+  background-color: var(--soft-fill-hover);
+}
+.soft-surfaces [data-surface='field']:is(:focus, :focus-within) {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px var(--color-focus-ring-subtle, var(--color-focus-ring));
+}
+
+/* well: a quiet grouping inside a surface (an approval's question) */
+.soft-surfaces [data-surface='well'] {
+  border-color: transparent;
+  background-color: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
+}
+
+/* choice: a pickable row; the picked one is raised and keeps a blue edge (selection stays blue) */
+.soft-surfaces [data-surface='choice'] {
+  border-top-color: transparent;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+}
+.soft-surfaces [data-surface='choice']:not([data-mark]) {
+  border-left-color: transparent;
+}
+.soft-surfaces [data-surface='choice'][data-selected] {
+  background-color: var(--soft-raised);
+  box-shadow: var(--soft-shadow-sm), 0 0 0 1.5px var(--color-interactive-primary);
+}
+
+/* primary: the one main action on a surface (Send, Open): the neutral ink pill */
+.soft-surfaces [data-surface='primary'] {
+  border-radius: var(--button-radius);
+  background-color: var(--soft-ink);
+  color: var(--soft-on-ink);
+}
+.soft-surfaces [data-surface='primary']:hover:enabled {
+  background-color: var(--soft-ink-hover);
+}
+
+/* quiet: small icon steppers: a fill instead of an outline */
+.soft-surfaces [data-surface='quiet'] {
+  border-color: transparent;
+  background-color: var(--soft-fill);
+  border-radius: var(--radius-full);
+}
+
+/* tint: a status pill already drawn by its tint (Approvals in the title bar) */
+.soft-surfaces [data-surface='tint'] {
+  border-color: transparent;
+}
+
+/* ---- The chat composer: one soft raised surface ------------------------------------------- */
+
+.soft-surfaces .chat-tab .chat-composer,
+.soft-surfaces .chat-composer {
+  border-color: transparent;
+  border-radius: var(--soft-composer-radius);
+  background: var(--soft-raised);
+  box-shadow: var(--soft-shadow);
+}
+.soft-surfaces .chat-composer:focus-within {
+  border-color: transparent;
+  box-shadow: var(--soft-shadow), 0 0 0 1px var(--color-border-hover);
+}
+
+/* ---- Sidebar: sentence-case section labels instead of small caps ------------------------- */
+
+.soft-surfaces .pane-sidebar-shell .uppercase {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 12px;
+  font-weight: 500;
+}

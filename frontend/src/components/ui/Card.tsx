@@ -42,6 +42,7 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(
     return (
       <div
         ref={ref}
+        data-surface="card"
         className={cn(
           baseStyles,
           nestingLevels[nesting],
