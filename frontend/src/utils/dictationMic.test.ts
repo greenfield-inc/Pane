@@ -75,7 +75,8 @@ describe('dictated text for a terminal', () => {
   });
 
   it('drops tabs, escape sequences and Unicode line separators', () => {
-    expect(dictationForTerminal('  one\ttwo\u001b[31m three four\u0085five  ')).toBe('one two [31m three four five');
+    const lineSeparator = String.fromCharCode(0x2028);
+    expect(dictationForTerminal('  one\ttwo\u001b[31m three' + lineSeparator + 'four\u0085five  ')).toBe('one two [31m three four five');
   });
 
   it('leaves ordinary sentences as they are', () => {
