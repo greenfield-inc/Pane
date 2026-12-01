@@ -59,6 +59,7 @@ import { createAtTerminalHandler } from '../../services/terminalInterceptor/hand
 import { InterceptorDropdown } from '../terminal/InterceptorDropdown';
 import { InterceptorToast } from '../terminal/InterceptorToast';
 import { HostUploadList } from '../terminal/HostUploadList';
+import { TerminalDictationLine, TerminalDictationMic, usePanelDictation } from '../dictation/DictationMic';
 import { attachTerminalPaste, uploadToTerminal, useHostUploads } from '../../hooks/useHostUploads';
 import { usePanelStore } from '../../stores/panelStore';
 import { areKeyboardShortcutsEnabled, useConfigStore } from '../../stores/configStore';
@@ -344,7 +345,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   /** A watched tab that isn't running shows one line saying so. */
   const notRunningRef = useRef(false);
   const isCliPanelRef = useRef(isCliPanel);
-  // A game controller's dictation, Send (Y), key pad and jump to bottom (frontend/src/controller).
+  // The toolbar's mic; its words show on the bottom line, then are pasted at the prompt (the controller target below).
+  const dictation = usePanelDictation(panel.id, false);
+  // Dictation, Send (Y), a game controller's key pad and jump to bottom (frontend/src/controller).
   useControllerTarget(terminalRef, {
     panelId: panel.id,
     kind: 'terminal',
@@ -2211,17 +2214,22 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           never replays, and replaying scrollback rewrites the scrollbar
           slider's style thousands of times, which the recorder would serialize. */}
       <div ref={terminalRef} className={`ph-no-capture h-full w-full${readOnly ? ' overflow-auto' : ''}`} data-terminal-font={terminalFontObservation} data-window-focused={windowFocused ? "true" : "false"} />
-      {refreshError && <div role="status" className="absolute bottom-0 inset-x-0 z-30 bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
-        Terminal restoration needs attention: {refreshError}
-        <button type="button" className="ml-3 text-text-primary" onClick={() => void handleManualRefresh()}>Retry snapshot</button>
-      </div>}
+      {/* The bottom lines lie over the terminal's last rows and never resize it (no refit). */}
+      <div className="absolute bottom-0 inset-x-0 z-30">
+        {!readOnly && <TerminalDictationLine dictation={dictation} />}
+        {refreshError && <div role="status" className="bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
+          Terminal restoration needs attention: {refreshError}
+          <button type="button" className="ml-3 text-text-primary" onClick={() => void handleManualRefresh()}>Retry snapshot</button>
+        </div>}
+      </div>
 
       {/* Pane find bar: overlays the terminal, never resizes it (no refit); sits below the toolbar (top-1, h-6) */}
       <FindBar panelId={panel.id} className="top-8 right-3" />
 
-      {/* Terminal scroll buttons — compact, revealed on hover or keyboard focus */}
+      {/* Terminal toolbar: compact, revealed on hover or keyboard focus, and kept in view while this terminal dictates */}
       {isInitialized && (
-        <div className="absolute top-1 right-4 z-30 flex items-center opacity-0 pointer-events-none group-hover/terminal:opacity-100 group-hover/terminal:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity">
+        <div className={`absolute top-1 right-4 z-30 flex items-center group-hover/terminal:opacity-100 group-hover/terminal:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity ${dictation.phase === 'idle' ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'}`}>
+          {!readOnly && <TerminalDictationMic dictation={dictation} onPressed={() => xtermRef.current?.focus()} />}
           <input
             ref={uploadInputRef}
             type="file"

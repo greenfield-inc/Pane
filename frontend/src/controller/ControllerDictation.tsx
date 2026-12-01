@@ -1,9 +1,10 @@
 /**
- * Hold R2 to dictate on desktop: the same host dictation the phone and the
- * web client use (useVoiceDictation over this machine's voice:* commands).
- * The words go into "the box": the focused chat composer, search field or
- * answer box, or a terminal agent's input line as a paste with no Enter.
- * Y sends.
+ * Dictation on desktop: the same host dictation the phone and the web client
+ * use (useVoiceDictation over this machine's voice:* commands). A tab's mic,
+ * the Dictate key or a controller's R2 starts it. The words go into "the
+ * box": the mic's own tab, or for the key and R2 the focused chat composer,
+ * search field or answer box, or a terminal agent's input line as a paste
+ * with no Enter. Y sends.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Mic } from 'lucide-react';
@@ -14,18 +15,19 @@ import type {
   VoiceTranscriptionRequest,
   VoiceTranscriptionResult,
 } from '../../../shared/types/voiceTranscription';
-import type { RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
+import { pickDictationMode, type DictationPhase } from '../../../shared/voice/dictationMic';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
+import { loadDictationHost, loadDictationPreferences, useDictationStore, type DictationProblem } from '../stores/dictationStore';
 import { requestOpenSettings } from '../utils/openSettings';
-import { focusedControllerTarget, type ControllerTarget } from './controllerTargets';
+import { controllerTargetFor, focusedControllerTarget, type ControllerTarget } from './controllerTargets';
 import { isTerminalInput } from './controllerFocus';
 import { isMac } from '../utils/platformUtils';
 
 const PROBLEM_SHOWN_MS = 8000;
+/** A terminal agent reads text and Enter arriving together as a paste, so the Enter follows on its own. */
+const SEND_AFTER_PASTE_MS = 150;
 
-type VoiceAffordance = Pick<RemotePwaAffordances['voiceTranscription'], 'availableModes' | 'defaultMode'>;
-
-/** Where the words go, decided when R2 goes down so a focus change mid-sentence doesn't move them. */
+/** Where the words go, decided when dictation starts so a focus change mid-sentence doesn't move them. */
 type DictationTarget = { kind: 'target'; target: ControllerTarget } | { kind: 'field'; field: HTMLInputElement | HTMLTextAreaElement };
 
 function isTextField(element: Element | null): element is HTMLInputElement | HTMLTextAreaElement {
@@ -33,7 +35,11 @@ function isTextField(element: Element | null): element is HTMLInputElement | HTM
   return element instanceof HTMLInputElement && ['text', 'search', ''].includes(element.type) && !element.readOnly && !element.disabled;
 }
 
-function pickTarget(): DictationTarget | null {
+function pickTarget(panelId?: string): DictationTarget | null {
+  if (panelId) {
+    const own = controllerTargetFor(panelId);
+    return own ? { kind: 'target', target: own } : null;
+  }
   const active = document.activeElement;
   // A text field other than a chat composer (search, an answer box) takes the words itself.
   if (isTextField(active) && !active.hasAttribute('data-chat-composer')) return { kind: 'field', field: active };
@@ -54,11 +60,11 @@ function appendToField(field: HTMLInputElement | HTMLTextAreaElement, text: stri
 function microphoneProblem(message: string): string {
   if (/denied|not allowed|permission/i.test(message)) {
     return isMac()
-      ? 'Pane can\'t use the microphone. Allow Pane in System Settings › Privacy & Security › Microphone, then hold again.'
-      : 'The microphone is blocked. Allow desktop apps to use it in your system\'s privacy settings, then hold again.';
+      ? 'Pane can\'t use the microphone. Allow Pane in System Settings › Privacy & Security › Microphone, then try again.'
+      : 'The microphone is blocked. Allow desktop apps to use it in your system\'s privacy settings, then try again.';
   }
   if (/not found|no device|could not start|notreadable|requested device/i.test(message)) {
-    return 'No microphone is available. Connect one, or check that no other app holds it, then hold again.';
+    return 'No microphone is available. Connect one, or check that no other app holds it, then try again.';
   }
   return message;
 }
@@ -68,34 +74,48 @@ function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 export interface ControllerDictation {
-  start(): void;
+  /** Into `panelId`'s box when a tab's mic starts it; into whatever has focus otherwise. */
+  start(panelId?: string): void;
   stop(): void;
-  toggle(): void;
+  toggle(panelId?: string): void;
   listening: boolean;
   finishing: boolean;
   preview: string;
-  problem: { text: string; settings: boolean } | null;
+  /** The tab the words go to; null for a plain text field. */
+  panelId: string | null;
+  problem: DictationProblem | null;
   dismiss(): void;
 }
 
 export function useControllerDictation(): ControllerDictation {
-  const [affordance, setAffordance] = useState<VoiceAffordance | null>(null);
-  const [problem, setProblem] = useState<ControllerDictation['problem']>(null);
+  const affordance = useDictationStore(state => state.host);
+  const chosenMode = useDictationStore(state => state.mode);
+  const [problem, setProblem] = useState<DictationProblem | null>(null);
   const target = useRef<DictationTarget | null>(null);
-  const wantStart = useRef(false);
+  const [panelId, setPanelId] = useState<string | null>(null);
+  /** A start waiting for the voice keys to be read: the tab whose mic asked, or none for the key or R2. */
+  const wantStart = useRef<{ panelId?: string } | null>(null);
   /** Recording is opening (microphone, key, socket); a release now is kept until it has opened. */
   const starting = useRef(false);
+  const [opening, setOpening] = useState(false);
+  const [startedAt, setStartedAt] = useState(0);
   const releasedWhileStarting = useRef(false);
   const [stopOnceOpen, setStopOnceOpen] = useState(false);
-  const mode: VoiceTranscriptionMode = affordance?.defaultMode ?? 'streaming';
+  /** "Send when I stop": the tab whose text is sent once this recording has ended cleanly. */
+  const sendWhenDone = useRef<ControllerTarget | null>(null);
+  const mode: VoiceTranscriptionMode = (affordance && pickDictationMode(chosenMode, affordance)) ?? 'streaming';
 
   const voice = useVoiceDictation({
     mode,
     onTranscript: text => {
       const into = target.current;
       if (!text.trim() || !into) return;
-      if (into.kind === 'field') appendToField(into.field, text.trim());
-      else into.target.insertText(text.trim());
+      if (into.kind === 'field') {
+        appendToField(into.field, text.trim());
+        return;
+      }
+      into.target.insertText(text.trim());
+      if (useDictationStore.getState().sendOnStop) sendWhenDone.current = into.target;
     },
     onTranscribeAudio: (request: VoiceTranscriptionRequest) => invoke<VoiceTranscriptionResult>('voice:transcribe', request),
     onGetDeepgramToken: () => invoke<VoiceDeepgramTokenResult>('voice:deepgram-token'),
@@ -104,28 +124,59 @@ export function useControllerDictation(): ControllerDictation {
   const voiceRef = useRef(voice);
   useEffect(() => { voiceRef.current = voice; });
 
+  const phase: DictationPhase = voice.isRecording ? 'listening' : opening ? 'starting' : voice.isTranscribing ? 'transcribing' : 'idle';
+
   useEffect(() => {
-    if (voice.error) setProblem({ text: microphoneProblem(voice.error), settings: false });
+    void loadDictationPreferences();
+    // The mic shows "Set up dictation" from the start, and a key added in Settings is found on the way back.
+    const read = () => { void loadDictationHost(); };
+    read();
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, []);
+
+  useEffect(() => {
+    if (voice.error) setProblem({ text: microphoneProblem(voice.error), settings: false, panelId: targetPanelId(target.current) });
   }, [voice.error]);
 
-  // A pad has no pointer for Dismiss: the note clears itself after a while.
+  // The bar at the bottom of the window belongs to no tab, and a pad has no pointer for Dismiss:
+  // its note clears itself after a while. A note above a tab's box stays until dismissed or the next attempt.
   useEffect(() => {
-    if (!problem) return;
+    if (!problem || problem.panelId) return;
     const timer = window.setTimeout(() => setProblem(null), PROBLEM_SHOWN_MS);
     return () => window.clearTimeout(timer);
   }, [problem]);
 
-  const begin = () => {
-    target.current = pickTarget();
+  // The recording has ended: with "Send when I stop" on, its text goes now, unless something went wrong.
+  useEffect(() => {
+    if (phase !== 'idle') return;
+    const send = sendWhenDone.current;
+    sendWhenDone.current = null;
+    if (!send || voice.error) return;
+    if (send.kind === 'chat') {
+      send.send();
+      return;
+    }
+    const timer = window.setTimeout(() => send.send(), SEND_AFTER_PASTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase, voice.error]);
+
+  const begin = (forPanel?: string) => {
+    target.current = pickTarget(forPanel);
     if (!target.current) {
-      setProblem({ text: 'Focus a chat, a terminal agent or a text box first, then hold again.', settings: false });
+      setProblem({ text: 'Focus a chat, a terminal agent or a text box first, then try again.', settings: false, panelId: null });
       return;
     }
     setProblem(null);
+    setPanelId(targetPanelId(target.current));
+    sendWhenDone.current = null;
     starting.current = true;
+    setOpening(true);
     releasedWhileStarting.current = false;
     void voiceRef.current.start().finally(() => {
       starting.current = false;
+      setOpening(false);
+      setStartedAt(Date.now());
       if (releasedWhileStarting.current) setStopOnceOpen(true);
     });
   };
@@ -138,51 +189,90 @@ export function useControllerDictation(): ControllerDictation {
     if (voice.isRecording) void voice.stop();
   }, [stopOnceOpen, voice]);
 
-  // Once the voice keys are known (read on the first hold), a hold that was waiting starts.
+  // Once the voice keys are known, a start that was waiting for them goes ahead.
   useEffect(() => {
-    if (!affordance || !wantStart.current) return;
-    wantStart.current = false;
+    const waiting = wantStart.current;
+    if (!affordance || !waiting) return;
+    wantStart.current = null;
     if (affordance.availableModes.length === 0) {
-      setProblem({ text: 'Dictation needs a Deepgram or fal key. Add one in Settings › Integrations.', settings: true });
+      setProblem({
+        text: 'Dictation needs a Deepgram or fal key. Add one in Settings › Integrations.',
+        settings: true,
+        panelId: waiting.panelId ?? targetPanelId(pickTarget()),
+      });
       return;
     }
-    begin();
+    begin(waiting.panelId);
   }, [affordance]);
 
-  const start = () => {
+  const start = (forPanel?: string) => {
     if (voiceRef.current.isRecording || starting.current) return;
-    // A missing key is read again, so a key added since the last hold is found.
+    // A missing key is read again, so a key added since the last attempt is found.
     if (!affordance || affordance.availableModes.length === 0) {
-      wantStart.current = true;
-      void invoke<RemotePwaAffordances>('remote:pwa-affordances')
-        .then(result => setAffordance({ availableModes: result.voiceTranscription.availableModes, defaultMode: result.voiceTranscription.defaultMode }))
-        .catch(() => setAffordance({ availableModes: [], defaultMode: 'streaming' }));
+      wantStart.current = { panelId: forPanel };
+      void loadDictationHost();
       return;
     }
-    begin();
+    begin(forPanel);
   };
 
   const stop = () => {
-    wantStart.current = false;
+    wantStart.current = null;
     if (starting.current) releasedWhileStarting.current = true;
     else if (voiceRef.current.isRecording) void voiceRef.current.stop();
   };
 
+  const toggle = (forPanel?: string) => (voiceRef.current.isRecording || starting.current ? stop() : start(forPanel));
+  const dismiss = () => { setProblem(null); voice.clearError(); };
+  const actions = useRef({ toggle, dismiss });
+  useEffect(() => { actions.current = { toggle, dismiss }; });
+
+  // The mics read the recording from the store.
+  useEffect(() => {
+    useDictationStore.setState({
+      ready: true,
+      toggle: forPanel => actions.current.toggle(forPanel),
+      dismiss: () => actions.current.dismiss(),
+    });
+    return () => useDictationStore.setState({ ready: false, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null });
+  }, []);
+  useEffect(() => {
+    useDictationStore.setState({
+      phase,
+      panelId: phase === 'idle' ? null : panelId,
+      heard: voice.streamingTranscript,
+      hearing: voice.interimTranscript,
+      startedAt,
+      problem,
+    });
+  }, [phase, panelId, voice.streamingTranscript, voice.interimTranscript, startedAt, problem]);
+
   return {
     start,
     stop,
-    toggle: () => (voiceRef.current.isRecording || starting.current ? stop() : start()),
+    toggle,
     listening: voice.isRecording,
     finishing: voice.isTranscribing,
     preview: [voice.streamingTranscript, voice.interimTranscript].filter(Boolean).join(' ').trim(),
+    panelId: phase === 'idle' ? null : panelId,
     problem,
-    dismiss: () => { setProblem(null); voice.clearError(); },
+    dismiss,
   };
 }
 
-/** The bar at the bottom of the window while R2 is held, and a short note when dictation can't run. */
+function targetPanelId(target: DictationTarget | null): string | null {
+  return target?.kind === 'target' ? target.target.panelId : null;
+}
+
+/**
+ * The bar at the bottom of the window while dictating into a plain text field, and a short note
+ * when dictation has no box to write into. A chat or terminal tab shows both in its own place.
+ */
 export function ListeningBar({ dictation }: { dictation: ControllerDictation }) {
-  const { listening, finishing, preview, problem } = dictation;
+  const { preview } = dictation;
+  const problem = dictation.problem?.panelId ? null : dictation.problem;
+  const listening = dictation.listening && !dictation.panelId;
+  const finishing = dictation.finishing && !dictation.panelId;
   if (!listening && !finishing && !problem) return null;
   return (
     <div role="status" data-testid="controller-listening-bar"
@@ -200,7 +290,7 @@ export function ListeningBar({ dictation }: { dictation: ControllerDictation }) 
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-selected">
             <Mic className={`h-4 w-4 ${listening ? 'animate-pulse text-status-error' : 'text-text-secondary'}`} aria-hidden />
           </span>
-          <span className="min-w-0 truncate">{preview || (listening ? 'Listening… let go to put the words in the box' : 'Finishing…')}</span>
+          <span className="min-w-0 truncate">{preview || (listening ? 'Listening… stop to put the words in the box' : 'Finishing…')}</span>
         </>
       )}
     </div>

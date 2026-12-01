@@ -192,8 +192,10 @@ test('holding R2 with no voice key says where to add one', async ({ page }, test
   await openFixture(page);
   await page.locator('.xterm').first().click();
   await page.evaluate(() => window.__pad.set(7, 1));
-  const bar = page.getByTestId('controller-listening-bar');
-  await expect(bar).toContainText('Settings › Integrations');
+  // The focused terminal says it on its own bottom line, where its mic's messages go.
+  const line = page.getByTestId('terminal-dictation-line');
+  await expect(line).toContainText('Settings › Integrations');
+  await expect(page.getByTestId('controller-listening-bar')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('dictation-needs-key.png') });
   await page.evaluate(() => window.__pad.set(7, 0));
 });
@@ -227,9 +229,12 @@ async function installSlowMicrophone(page: Page, delayMs: number): Promise<void>
     // SAFETY: installElectronApiMock defined window.electronAPI just before, with an invoke function.
     const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
     const invoke = api.invoke.bind(api);
-    api.invoke = (channel, ...args) => channel === 'remote:pwa-affordances'
-      ? Promise.resolve({ voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } })
-      : invoke(channel, ...args);
+    api.invoke = (channel, ...args) => {
+      if (channel === 'remote:pwa-affordances') return Promise.resolve({ voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } });
+      // The clip held no speech.
+      if (channel === 'voice:transcribe') return Promise.resolve({ mode: 'recorded', provider: 'fal-ai/wizper', text: '', rawText: '' });
+      return invoke(channel, ...args);
+    };
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       configurable: true,
       value: () => new Promise<MediaStream>(resolve => setTimeout(() => {
@@ -256,5 +261,5 @@ test('letting go of R2 while the microphone is still opening stops the recording
     const mic = window.__mic;
     return mic ? mic.getTracks().map(track => track.readyState) : ['not opened'];
   }), { timeout: 4000 }).toEqual(['ended']);
-  await expect(page.getByTestId('controller-listening-bar')).not.toContainText('Listening');
+  await expect(page.getByTestId('terminal-dictation-line')).toHaveCount(0);
 });

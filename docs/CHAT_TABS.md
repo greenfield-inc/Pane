@@ -352,6 +352,15 @@ composer marks it in amber like a mode that never asks.
   **Permissions**, below Model, Effort and the other settings; each choice shows
   a check and On/Off settings are switches. A mode that never asks (Bypass), or
   Pane's Full access when on, leaves a small shield on the row. **Stop** (or Esc in the composer) cancels the turn.
+  On desktop a **mic** follows the mode chip: it dictates into the message box with this computer's
+  voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
+  so far show dimmed after the draft, the mic is a red stop key with the elapsed time, and the mic,
+  the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on Windows and Linux) or Esc ends it; the cleaned-up
+  text then joins the draft, unsent. With no voice key the mic reads **Set up dictation** and opens
+  Settings › Integrations. A message about the microphone or the voice service shows on a line above
+  the box. Right-click the mic for Live or Recorded and **Send when I stop**. The web client's chat
+  tab has no mic. The code is `frontend/src/components/dictation/DictationMic.tsx`, on the recording
+  `frontend/src/controller/ControllerDictation.tsx` owns.
   What `@`, `$` and `/` open is under [Files and skills in a message](#files-and-skills-in-a-message).
 - **Status bar** (D-222, D-253, D-267, D-276): one muted line just above the composer,
   items split by dots, each opening what it names:
@@ -623,3 +632,5 @@ prints a `--print-acp` launch for it. An unpackaged Pane started with
 `PANE_CHAT_TEST_AGENT=<path to scriptedAgent.mjs>` runs it in every chat tab;
 `tests/chat-tabs.spec.ts` uses that for journeys J1 and J5: run it with
 `pnpm build:main && pnpm test:chat-tabs` (CI runs it in Functional Smoke (Electron)).
+`tests/dictation.spec.ts` covers the composer's mic and the terminal's, with a stubbed microphone
+and voice service.

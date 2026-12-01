@@ -64,6 +64,14 @@ export function useControllerTarget(ref: RefObject<Element | null>, target: Cont
   }, [ref, panelId, kind]);
 }
 
+/** The target a tab registered, whether or not it has focus: the one its own mic writes into. */
+export function controllerTargetFor(panelId: string): ControllerTarget | null {
+  for (const target of targets.values()) {
+    if (target.panelId === panelId) return target;
+  }
+  return null;
+}
+
 function isShown(element: Element): boolean {
   const rect = element.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;

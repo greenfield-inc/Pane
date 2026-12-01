@@ -139,9 +139,9 @@ export function IntegrationsSettings({ persistence, onDirtyChange }: Integration
               onRemove={() => editKey('deepgramApiKey', '')}
             />
             <div className="space-y-2">
-              <p className="text-xs font-medium text-text-secondary">Default PWA voice mode</p>
+              <p className="text-xs font-medium text-text-secondary">Default voice mode</p>
               <SegmentedControl<VoiceTranscriptionMode>
-                label="Default PWA voice mode"
+                label="Default voice mode"
                 value={draft.voiceTranscriptionMode}
                 options={[
                   { id: 'streaming', label: 'Live streaming', description: 'Deepgram Nova-3 with realtime text.' },

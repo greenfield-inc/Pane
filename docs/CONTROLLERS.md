@@ -46,8 +46,9 @@ click, so a stray press can't approve. A press within a quarter second of an
 approval opening is ignored, so the press that opened it can't answer it.
 
 Every action is also a command in **Settings › Shortcuts** under
-**Controller**, with no key by default, so you can give any of them a
-keyboard key.
+**Controller**, so you can give any of them a keyboard key. Only **Dictate
+(start or stop)** has one by default: ⌥⌘V on macOS, Ctrl+K Ctrl+V on Windows
+and Linux.
 
 ## Talking with R2
 
@@ -59,6 +60,14 @@ so and offers the button.
 The words go into the box you are in: the chat tab's message box, the search
 field, an answer box, or a terminal agent's input line, typed as a paste with
 no Enter. Press Y to send.
+
+While you talk, a chat tab shows the words dimmed in its message box and a
+terminal shows them on its bottom line; a search field or an answer box shows
+them in a bar at the bottom of the window. The same dictation runs without a
+pad, from the mic in a chat tab's composer row and in a terminal's hover
+toolbar, from the Dictate key, and from Search ("Dictate"). Right-click the
+mic for its options: Live or Recorded, **Send when I stop**, and the voice
+keys in Settings.
 
 ### Microphone permission
 
@@ -128,7 +137,8 @@ What differs from desktop:
   column and the right stick scrolls only the focused one.
 - **Settings › General › Controller** holds Button letters (Auto, Xbox,
   PlayStation, Nintendo), Show cheat sheet, and a link here.
-- On Android, the Shortcuts, Attach, Voice setup and Copy sheets are separate
+- On Android, the Shortcuts, Attach, Voice setup, Dictation options and Copy
+  sheets are separate
   windows Pane can't read the pad in: there B closes the sheet and the D-pad
   moves Android's own focus.
 - On iPhone, **Home** opens Apple's Games app unless you add Pane under the
