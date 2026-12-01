@@ -60,33 +60,70 @@ export function restoreScroll(saved: readonly SavedScroll[]): void {
   }
 }
 
-/** Marks what an expanded tab made inert, so only that is given back. */
-const INERT_MARK = 'data-expand-inert';
+/** The window's title bar: never covered, so the window still drags and its controls work. */
+const TITLE_BAR = '[data-testid="window-title-bar"]';
 
 /**
  * While `element` is expanded, everything it covers is inert: Tab can't reach the sidebar, chat
  * or splits underneath, and screen readers skip them. The title bar stays live, and so does what
  * sits outside the app (menus and dialogs open in portals). Returns the undo.
+ *
+ * React sets `inert` on some of these elements itself (a hidden browser page, a tab not shown), so
+ * the attribute is shared (G-1). Pane gives back only what it set: a sibling inert already, or made
+ * inert by React while expanded, is React's and stays; one React makes live while expanded is set
+ * again (the layout is still covered) and becomes Pane's to give back.
  */
 export function inertBackground(element: Element): () => void {
-  const marked: Element[] = [];
+  /** Each covered sibling, and whether Pane (not React) set its `inert`. */
+  const owned = new Map<Element, boolean>();
+  // The title bar stays live: a sibling holding it is entered, and everything else in it covered.
+  const cover = (sibling: Element) => {
+    if (sibling.matches(TITLE_BAR)) return;
+    if (!sibling.querySelector(TITLE_BAR)) {
+      owned.set(sibling, !sibling.hasAttribute('inert'));
+      return;
+    }
+    for (const child of sibling.children) cover(child);
+  };
   const app = element.closest('[data-pane-part="app"]') ?? document.getElementById('root');
   for (let node: Element | null = element; node && node !== app && node.parentElement; node = node.parentElement) {
-    for (const sibling of node.parentElement.children) {
-      if (sibling === node || sibling.hasAttribute('inert') || sibling.querySelector('[data-testid="window-title-bar"]') || sibling.matches('[data-testid="window-title-bar"]')) continue;
-      sibling.setAttribute('inert', '');
-      sibling.setAttribute(INERT_MARK, '');
-      marked.push(sibling);
-    }
+    for (const sibling of node.parentElement.children) if (sibling !== node) cover(sibling);
     if (node.parentElement === app) break;
   }
-  return () => {
-    for (const sibling of marked) {
-      if (!sibling.hasAttribute(INERT_MARK)) continue;
-      sibling.removeAttribute(INERT_MARK);
-      sibling.removeAttribute('inert');
+  const observer = new MutationObserver((records) => {
+    for (const { target } of records) {
+      if (!(target instanceof Element) || !owned.has(target)) continue;
+      if (target.hasAttribute('inert')) {
+        // React made it inert: it is React's to clear.
+        owned.set(target, false);
+      } else {
+        // React made it live, but it is still covered: Pane holds it until collapse.
+        target.setAttribute('inert', '');
+        owned.set(target, true);
+      }
     }
+    observer.takeRecords();
+  });
+  for (const [sibling, ours] of owned) {
+    if (ours) sibling.setAttribute('inert', '');
+    observer.observe(sibling, { attributes: true, attributeFilter: ['inert'] });
+  }
+  return () => {
+    // A change React made in the same commit as the collapse is read before giving anything back.
+    const pending = observer.takeRecords();
+    for (const { target } of pending) {
+      if (target instanceof Element && owned.has(target) && target.hasAttribute('inert')) owned.set(target, false);
+    }
+    observer.disconnect();
+    for (const [sibling, ours] of owned) if (ours) sibling.removeAttribute('inert');
   };
+}
+
+/** A text field or editable element in a frame's page (checked against that frame's own HTMLElement). */
+function inField(target: EventTarget | null, page: Document): boolean {
+  const view = page.defaultView;
+  if (!view || !(target instanceof view.HTMLElement)) return false;
+  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
 }
 
 /**
@@ -102,6 +139,8 @@ export function relayFrameKeys(root: Element): () => void {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        // A field in the frame keeps its Esc (G-4). Its elements are the frame's, so no instanceof.
+        if (inField(event.target, page)) return;
         if (useExpandedTabStore.getState().expandedId === null) return;
         event.preventDefault();
         collapseExpandedTab();
