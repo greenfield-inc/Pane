@@ -146,8 +146,12 @@ jobs:
         cp -r ~/.gradle/apk-build-cache/. "$gradle_cache"/
         touch "$RUNNER_TEMP/build-start"
         # shellcheck disable=SC2086 # SKIP_PANE_DIRECT is two words or none.
-        ./gradlew assembleRelease --no-daemon --build-cache           -PreactNativeArchitectures=arm64-v8a           "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g"           $SKIP_PANE_DIRECT
-        find "$gradle_cache" -maxdepth 1 -type f -newer "$RUNNER_TEMP/build-start"           ! -name '*.lock' ! -name '*.properties' -exec cp -t ~/.gradle/apk-build-cache {} +
+        ./gradlew assembleRelease --no-daemon --build-cache \
+          -PreactNativeArchitectures=arm64-v8a \
+          "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g" \
+          $SKIP_PANE_DIRECT
+        find "$gradle_cache" -maxdepth 1 -type f -newer "$RUNNER_TEMP/build-start" \
+          ! -name '*.lock' ! -name '*.properties' -exec cp -t ~/.gradle/apk-build-cache {} +
         ccache --show-stats
         du -sh ~/.gradle/apk-build-cache ~/.cache/ccache /tmp/metro-cache
 
