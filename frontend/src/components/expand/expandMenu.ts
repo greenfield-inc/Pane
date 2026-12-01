@@ -16,6 +16,6 @@ export function expandMenuItem(id: string, before?: () => void): DropdownItem {
     label: expanded ? 'Collapse' : 'Expand',
     icon: expanded ? Minimize2 : Maximize2,
     shortcut: keys ? formatKeyDisplay(keys) : undefined,
-    onClick: () => { before?.(); toggleExpandedTab(id); },
+    onClick: () => { before?.(); void toggleExpandedTab(id); },
   };
 }

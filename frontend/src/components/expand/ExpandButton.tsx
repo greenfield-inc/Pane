@@ -21,7 +21,7 @@ export function ExpandButton({ id, className }: { id: string; className?: string
   return (
     <button
       type="button"
-      onClick={() => toggleExpandedTab(id)}
+      onClick={() => { void toggleExpandedTab(id); }}
       aria-pressed={expanded}
       aria-label={title}
       title={title}

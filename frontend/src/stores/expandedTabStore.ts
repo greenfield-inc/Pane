@@ -33,8 +33,31 @@ export function approvalExpandId(surface: string, itemId: string, tab: string): 
   return `approval:${surface}:${itemId}:${tab}`;
 }
 
-export function toggleExpandedTab(id: string): void {
-  useExpandedTabStore.getState().toggle(id);
+/** What a tab does just before it expands, such as its page noting where it is scrolled. */
+const preparers = new Map<string, () => Promise<void>>();
+/** The longest an expand waits for its tab to prepare. */
+const PREPARE_LIMIT_MS = 200;
+
+/** Registers what `id` does before it expands; returns the unregister. */
+export function registerExpandPreparer(id: string, prepare: () => Promise<void>): () => void {
+  preparers.set(id, prepare);
+  return () => { if (preparers.get(id) === prepare) preparers.delete(id); };
+}
+
+/** Expands `id` once it has prepared (or a moment has passed), or collapses it when it is the one expanded. */
+export async function toggleExpandedTab(id: string): Promise<void> {
+  const state = useExpandedTabStore.getState();
+  if (state.expandedId === id) {
+    state.collapse();
+    return;
+  }
+  const prepare = preparers.get(id);
+  if (prepare) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([prepare().catch(() => undefined), new Promise<void>((resolve) => { timer = setTimeout(resolve, PREPARE_LIMIT_MS); })]);
+    clearTimeout(timer);
+  }
+  useExpandedTabStore.getState().expand(id);
 }
 
 export function collapseExpandedTab(): void {

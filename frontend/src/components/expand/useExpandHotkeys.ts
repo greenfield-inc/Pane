@@ -84,7 +84,7 @@ export function useExpandHotkeys(): void {
         return;
       }
       const id = resolveFocusedExpandTarget();
-      if (id) toggleExpandedTab(id);
+      if (id) void toggleExpandedTab(id);
     },
   });
 }
