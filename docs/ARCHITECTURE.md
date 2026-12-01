@@ -280,6 +280,22 @@ Notes tab.
   `CommandExecutor` (`main/src/utils/`). Await results through IPC and the
   lifecycle callers, drop results from stopped or replaced watchers, and
   serialize Spotlight checkouts with restoration.
+- On Windows, a file in a repository must never run because of its name.
+  Windows looks for a program named without a folder (`git`, `pnpm`,
+  `cmd.exe`) in the working folder before the PATH, and Pane's working
+  folders are repositories. `CommandExecutor` therefore finds every program on
+  the PATH (never in the working folder or its repository) and starts it by
+  full path, and runs command lines under `%SystemRoot%\System32\cmd.exe`.
+  Code that starts a program itself, with `spawn`, `execFile` or a PTY, names
+  it with `main/src/utils/windowsProgram.ts`: `windowsProgramToStart` for a
+  program and its arguments (it returns the name unchanged on macOS and
+  Linux), and `windowsCommandShell` or `windowsShellCommand` for a `cmd`
+  line. Those two always answer for Windows, so call them only inside a
+  `process.platform === 'win32'` branch. A line the person wrote (a run
+  script) is passed with `localPrograms`, so a script of the project's own
+  still runs. `NoDefaultCurrentDirectoryInExePath` is only the fallback:
+  everything a command starts inherits it, and an install's own scripts must
+  see an ordinary environment.
 - For git status in WSL, watch from inside the distro: prefer `inotifywait`.
   Without it, Pane polls `git status` in the distro every five seconds while
   focused. Don't add Windows-side recursive watchers over `\\wsl.localhost` or

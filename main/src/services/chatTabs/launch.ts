@@ -22,6 +22,7 @@ import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../../s
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
 import type { ResolvedProjectEnv } from '../projectEnvVars';
 import { sessionGitCeiling } from '../sessionWorkspace';
+import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
 
 /** API keys a person may set for chat tabs on this machine, kept in the OS secure store. */
 export interface ChatTabSecrets { apiKey(agent: ChatAgent): string | undefined }
@@ -146,7 +147,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     const installed = await this.options.registry?.resolve(state.agent, env);
     if (!installed) throw new PaneError('CHAT_AGENT_NOT_INSTALLED', `${agentLabel(state.agent)} is not installed on this machine.`, 'Install it in Settings > Agents, then press Retry.');
     const command = hostCommand(installed.executable, installed.args);
-    const launch: ResolvedLaunch = { command: { executable: command.executable, args: command.args, cwd: state.cwd, env: { ...env, ...installed.env }, windowsVerbatimArguments: command.windowsVerbatimArguments }, ownCli: true, agentVersion: installed.version };
+    const launch: ResolvedLaunch = { command: { executable: command.executable, args: command.args, cwd: state.cwd, env: { ...env, ...installed.env, ...windowsLookupGuardEnv(installed.executable, state.cwd) }, windowsVerbatimArguments: command.windowsVerbatimArguments }, ownCli: true, agentVersion: installed.version };
     Object.assign(launch, fullAccessLaunch(undefined, state.launch));
     return launch;
   }
@@ -161,7 +162,8 @@ function chatCommand(agent: AgentConfig, chat: AgentChatConfig, executable: stri
   }
   const fullAccessArgs = state.launch.kind === 'agent' && state.launch.fullAccess && chat.fullAccess?.args ? agent.terminal.fullAccessArgs : [];
   const command = hostCommand(executable, [...fullAccessArgs, ...(chat.args ?? [])]);
-  return { executable: command.executable, args: command.args, cwd: state.cwd, env, windowsVerbatimArguments: command.windowsVerbatimArguments };
+  // A .cmd shim runs `node` by name, and `cmd` must not find one in the project.
+  return { executable: command.executable, args: command.args, cwd: state.cwd, env: { ...env, ...windowsLookupGuardEnv(executable, state.cwd) }, windowsVerbatimArguments: command.windowsVerbatimArguments };
 }
 
 /**
