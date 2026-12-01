@@ -21,13 +21,17 @@ import { microphoneAdvice, type MicrophoneAccess, type MicrophoneFailure } from 
 import { DictationProblemButtons } from '../components/dictation/DictationMic';
 import { loadDictationHost, loadDictationPreferences, useDictationStore, type DictationProblem, type DictationProblemAction } from '../stores/dictationStore';
 import { useConfigStore } from '../stores/configStore';
-import { ipcErrorMessage } from '../utils/ipcErrorMessage';
+import { ipcErrorCode, ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { requestOpenSettings } from '../utils/openSettings';
 import { controllerTargetFor, controllerTargetPresence, focusedControllerTarget, type ControllerTarget } from './controllerTargets';
 import { isTerminalInput } from './controllerFocus';
 import { isMac, rendererPlatform } from '../utils/platformUtils';
 
 const PROBLEM_SHOWN_MS = 8000;
+/** A note in the bar that sends the person to the system's settings and back stays long enough for the trip. */
+const SETTINGS_PROBLEM_SHOWN_MS = 60_000;
+/** The voice service refused the saved key (main's voiceTranscriptionService and the host's voice stream): fixed in Settings › Integrations. */
+const VOICE_KEY_CODES: ReadonlySet<string> = new Set(['ERR_VOICE_TOKEN_FORBIDDEN', 'ERR_VOICE_KEY_INVALID', 'ERR_VOICE_KEY_REJECTED']);
 /** A terminal agent reads text and Enter arriving together as a paste, so the Enter follows on its own. */
 const SEND_AFTER_PASTE_MS = 150;
 /** How often a recording checks that its tab is still on screen. */
@@ -184,17 +188,22 @@ export function useControllerDictation(): ControllerDictation {
       void microphoneProblem(voice.microphoneFailure, panel).then(found => { if (current) setProblem(found); });
       return () => { current = false; };
     }
-    // The computer's own sentence, without the wrapper its reply travels in. A refused key is fixed in Settings.
+    // The computer's own sentence, without the wrapper its reply travels in. A refused key is fixed in
+    // Settings: an error with a code says so by its code. Only one without a code (a provider's own
+    // words, passed on as they came) is read for a mention of the key.
+    const code = ipcErrorCode(new Error(voice.error));
     const text = ipcErrorMessage(voice.error, 'Dictation failed, and Pane did not say why. Try again.');
-    setProblem({ text, action: /\bkeys?\b|unauthori[sz]ed|\b40[13]\b/i.test(text) ? VOICE_SETTINGS : null, panelId: panel });
+    const aboutTheKey = code ? VOICE_KEY_CODES.has(code) : /\bkeys?\b|unauthori[sz]ed|\b40[13]\b/i.test(text);
+    setProblem({ text, action: aboutTheKey ? VOICE_SETTINGS : null, panelId: panel });
   }, [voice.error, voice.microphoneFailure]);
 
   // The bar at the bottom of the window belongs to no tab, and a pad has no pointer for Dismiss:
-  // its note clears itself after a while. A note above a tab's box stays until dismissed or the next
-  // attempt, and so does one that sends the person to the system's settings and back.
+  // its note clears itself after a while, a longer one when it sends the person to the system's
+  // settings and back. A note above a tab's box stays until dismissed or the next attempt.
   useEffect(() => {
-    if (!problem || problem.panelId || problem.action?.kind === 'system-settings' || problem.action?.kind === 'retry') return;
-    const timer = window.setTimeout(() => setProblem(null), PROBLEM_SHOWN_MS);
+    if (!problem || problem.panelId) return;
+    const toSettings = problem.action?.kind === 'system-settings' || problem.action?.kind === 'retry';
+    const timer = window.setTimeout(() => setProblem(null), toSettings ? SETTINGS_PROBLEM_SHOWN_MS : PROBLEM_SHOWN_MS);
     return () => window.clearTimeout(timer);
   }, [problem]);
 

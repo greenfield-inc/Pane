@@ -171,8 +171,8 @@ describe('VoiceTranscriptionService', () => {
 
     await expect(service.getDeepgramStreamingToken()).rejects.toMatchObject({
       code: 'ERR_VOICE_TOKEN_FORBIDDEN',
-      message: 'Deepgram would not start live dictation with the key saved on this computer (HTTP 403: Insufficient permissions.). It needs a key with the Member role or higher. Nothing was recorded.',
-      next: 'Save such a key in Settings › Integrations, or switch dictation to Recorded.',
+      message: 'Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403: Insufficient permissions.). It needs a key with the Member role or higher. Nothing was recorded.',
+      next: 'Save such a key there, or switch dictation to Recorded.',
     });
   });
 

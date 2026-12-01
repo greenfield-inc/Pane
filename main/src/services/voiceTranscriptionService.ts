@@ -240,8 +240,8 @@ export class VoiceTranscriptionService {
       const reason = providerRefusal(await response.text());
       throw new PaneError(
         'ERR_VOICE_TOKEN_FORBIDDEN',
-        `Deepgram would not start live dictation with the key saved on this computer (HTTP 403${reason ? `: ${reason}` : ''}). It needs a key with the Member role or higher. Nothing was recorded.`,
-        'Save such a key in Settings › Integrations, or switch dictation to Recorded.',
+        `Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403${reason ? `: ${reason}` : ''}). It needs a key with the Member role or higher. Nothing was recorded.`,
+        'Save such a key there, or switch dictation to Recorded.',
       );
     }
     const payload = await readProviderJson(response, 'Deepgram token grant failed', deepgramGrantResponseSchema);
@@ -840,7 +840,9 @@ function firstNonEmpty(...values: Array<string | undefined>): string | undefined
 /**
  * Asks Deepgram whether it takes `key`, by listing the key's projects. A refusal is 401; a 403
  * can be a working key scoped without project access, so it and any other non-success mean Pane
- * couldn't tell. Never logs or returns the key.
+ * couldn't tell. A key Deepgram takes is then asked for a token, as live dictation on a computer
+ * does first: a 403 there is a known limit (the key is below the Member role) and is said so; any
+ * other answer, or none, leaves the key accepted. Never logs or returns the key.
  */
 export async function checkDeepgramKey(key: string): Promise<VoiceKeyCheck> {
   const problem = voiceKeyProblem('deepgramApiKey', key);

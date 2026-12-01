@@ -258,8 +258,9 @@ export function TerminalDictationMic({ dictation, onPressed }: { dictation: Pane
 export function TerminalDictationLine({ dictation }: { dictation: PanelDictation }) {
   const { phase, problem, heard, hearing, shortcut } = dictation;
   if (problem && phase === 'idle') {
-    return <div role="status" data-testid="terminal-dictation-line" className="flex items-center gap-3 bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
-      <span className="min-w-0 flex-1">{problem.text}</span>
+    // In a narrow terminal the buttons drop under the text instead of squeezing it into a strip.
+    return <div role="status" data-testid="terminal-dictation-line" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
+      <span className="min-w-0 flex-1 basis-64">{problem.text}</span>
       <DictationProblemButtons problem={problem} onAct={dictation.act} onDismiss={dictation.dismiss} actionClassName="shrink-0 font-semibold text-text-primary" dismissClassName="shrink-0 font-semibold text-text-primary" />
     </div>;
   }
