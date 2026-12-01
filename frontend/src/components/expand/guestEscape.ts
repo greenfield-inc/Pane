@@ -7,13 +7,24 @@ import { collapseExpandedTab, isExpandedTab, registerExpandPreparer, useIsExpand
  * - remembers where each scrolled area is, and, once the page has grown, where the bigger size left
  *   it. On collapse, an area the bigger size clamped and nobody scrolled since goes back to where it
  *   was; one the person scrolled while expanded stays where they left it.
- * - reports an Esc the page left alone: not default-prevented, not typed in a field, not leaving full
- *   screen. Esc the page uses for itself (closing its dialog with preventDefault) stays the page's.
+ * - reports an Esc the page left alone: no dialog, modal or popover of its own was open as Esc went
+ *   down (the page's handler may close it without preventDefault), not default-prevented, not typed
+ *   in a field, not leaving full screen. The report carries this expand's token, and collapsing
+ *   removes the listeners and drops the remembered elements.
  */
-export const GUEST_ESCAPE_MESSAGE = '[pane] expanded tab: Escape';
+/** The start of the page's report; each expand adds its own token, so a page can't fake one. */
+const GUEST_ESCAPE_PREFIX = '[pane] expanded tab: Escape ';
 
-export const GUEST_EXPAND_SCRIPT = `(() => {
-  const state = window.__paneExpand ??= { saved: [], escape: false };
+/**
+ * What the page counts as using Esc itself, checked as Esc goes down (before the page's own handler
+ * closes it): an open dialog, a modal, a popover, full screen.
+ */
+const PAGE_LAYERS = 'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]';
+
+/** The script a page runs just before its tab expands: `token` names this expand. */
+export function guestExpandScript(token: string): string {
+  return `(() => {
+  const state = window.__paneExpand ??= { saved: [] };
   const root = document.scrollingElement;
   state.saved = [];
   for (const element of [root, ...document.querySelectorAll('*')]) {
@@ -23,23 +34,45 @@ export const GUEST_EXPAND_SCRIPT = `(() => {
     for (const entry of state.saved) { entry.grownTop = entry.element.scrollTop; entry.grownLeft = entry.element.scrollLeft; }
   });
   window.addEventListener('resize', settled, { once: true });
-  if (state.escape) return;
-  state.escape = true;
-  window.addEventListener('keydown', (event) => {
+  state.token = ${JSON.stringify(token)};
+  if (state.keydown) return;
+  const shown = (element) => !element.checkVisibility || element.checkVisibility();
+  const layerOpen = () => {
+    if (document.fullscreenElement) return true;
+    let popover = false;
+    try { popover = document.querySelector(':popover-open') !== null; } catch {}
+    return popover || [...document.querySelectorAll(${JSON.stringify(PAGE_LAYERS)})].some(shown);
+  };
+  let pageHadLayer = false;
+  state.capture = (event) => { if (event.key === 'Escape') pageHadLayer = layerOpen(); };
+  state.keydown = (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (document.fullscreenElement) return;
+    if (pageHadLayer) return;
     const target = event.target;
     if (target instanceof HTMLElement && (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
-    console.debug(${JSON.stringify(GUEST_ESCAPE_MESSAGE)});
-  });
+    console.debug(${JSON.stringify(GUEST_ESCAPE_PREFIX)} + state.token);
+  };
+  window.addEventListener('keydown', state.capture, true);
+  window.addEventListener('keydown', state.keydown);
 })();`;
+}
 
+/** The message the page logs for an Esc it left alone, during the expand named `token`. */
+export function guestEscapeMessage(token: string): string {
+  return GUEST_ESCAPE_PREFIX + token;
+}
+
+/** Run on collapse: its Esc listeners go, and clamped scroll goes back once the page shrinks. */
 export const GUEST_COLLAPSE_SCRIPT = `(() => {
   const state = window.__paneExpand;
   if (!state) return;
+  if (state.keydown) {
+    window.removeEventListener('keydown', state.capture, true);
+    window.removeEventListener('keydown', state.keydown);
+  }
   const clamped = state.saved.filter(({ element, top, left, grownTop, grownLeft }) => element.isConnected && grownTop !== undefined
     && ((grownTop !== top && element.scrollTop === grownTop) || (grownLeft !== left && element.scrollLeft === grownLeft)));
-  state.saved = [];
+  delete window.__paneExpand;
   if (clamped.length === 0) return;
   let done = false;
   const put = () => {
@@ -63,10 +96,15 @@ async function run(webview: Electron.WebviewTag, script: string): Promise<void> 
 export function useGuestEscape(webview: Electron.WebviewTag | null, id: string): void {
   const expanded = useIsExpanded(id);
   const wasExpanded = useRef(false);
+  // A new token each expand: only this expand's page script can collapse it.
+  const token = useRef('');
 
   useEffect(() => {
     if (!webview || !id) return;
-    return registerExpandPreparer(id, () => run(webview, GUEST_EXPAND_SCRIPT));
+    return registerExpandPreparer(id, () => {
+      token.current = crypto.randomUUID();
+      return run(webview, guestExpandScript(token.current));
+    });
   }, [webview, id]);
 
   useEffect(() => {
@@ -77,17 +115,21 @@ export function useGuestEscape(webview: Electron.WebviewTag | null, id: string):
       return;
     }
     wasExpanded.current = true;
+    // Expanded without preparing (an expand that timed out): give it a token now.
+    if (!token.current) token.current = crypto.randomUUID();
+    const message = guestEscapeMessage(token.current);
     // A page that loads while expanded (it navigated) gets the script too.
-    const install = () => { void run(webview, GUEST_EXPAND_SCRIPT); };
+    const install = () => { void run(webview, guestExpandScript(token.current)); };
     const onMessage = (event: Event) => {
       // Electron's console-message event carries the page's text as `message`.
-      if ('message' in event && event.message === GUEST_ESCAPE_MESSAGE && isExpandedTab(id)) collapseExpandedTab();
+      if ('message' in event && event.message === message && isExpandedTab(id)) collapseExpandedTab();
     };
     webview.addEventListener('dom-ready', install);
     webview.addEventListener('console-message', onMessage);
     return () => {
       webview.removeEventListener('dom-ready', install);
       webview.removeEventListener('console-message', onMessage);
+      token.current = '';
     };
   }, [expanded, webview, id]);
 }
