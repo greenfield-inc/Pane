@@ -97,7 +97,7 @@ function makeMockCommandRunner(
 
 /** The listing of the main checkout. The folder copy is a find too, with `-mindepth 1`. */
 /** Where the service expects robocopy: under the Windows folder, never found by name. */
-const systemRobocopy = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'robocopy.exe');
+const systemRobocopy = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'robocopy.exe');
 
 function isMatchCommand(cmd: string): boolean {
   return cmd.startsWith('find ') && cmd.includes(' -maxdepth 5 ');
@@ -1372,7 +1372,7 @@ describe('worktreeFileSyncService', () => {
 
       const run = await syncProject('windows', { files: ['package-lock.json'], dirs: ['node_modules'] });
 
-      expect(run.fileCalls.map((call) => call[0])).toEqual([path.join('D:\\WinDir', 'System32', 'robocopy.exe')]);
+      expect(run.fileCalls.map((call) => call[0])).toEqual([path.win32.join('D:\\WinDir', 'System32', 'robocopy.exe')]);
     });
 
     it('asks for pnpm by name and leaves its environment alone: the executor finds it on the PATH', async () => {
