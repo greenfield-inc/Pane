@@ -1031,6 +1031,10 @@ export interface RunpanePaneArchiveSuccessResult {
   forced: boolean;
   worktreeCleanup: RunpaneWorktreeCleanupState;
   trashDeletion?: RunpaneWorktreeTrashDeletion;
+  /** With worktreeCleanup `failed`: why the folder could not be removed. */
+  cleanupError?: string;
+  /** With worktreeCleanup `failed`: the worktree folder still on disk, when there is one. */
+  remainingPath?: string;
   worktreePath?: string;
   safetyCheck: RunpanePaneArchiveSafetyCheck;
 }
@@ -1084,6 +1088,8 @@ export interface RunpanePaneArchiveBulkItem {
   safetyCheck?: RunpanePaneArchiveSafetyCheck;
   worktreeCleanup?: RunpaneWorktreeCleanupState;
   trashDeletion?: RunpaneWorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
   worktreePath?: string;
   scratch?: RunpanePaneScratch;
 }

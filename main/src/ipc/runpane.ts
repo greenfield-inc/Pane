@@ -6330,6 +6330,8 @@ async function archivePaneAndRemoveWorktree(
 interface WorktreeCleanupOutcome {
   worktreeCleanup: RunpaneWorktreeCleanupState;
   trashDeletion?: RunpaneWorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
 }
 
 /**
@@ -6408,7 +6410,7 @@ async function archiveSessionPanes(
       items.push({
         ...base,
         outcome: cleanupOk ? 'archived' : 'failed',
-        error: cleanupOk ? undefined : 'Pane was archived but its worktree could not be removed.',
+        error: cleanupOk ? undefined : `Pane was archived but its worktree could not be removed${cleanup.cleanupError ? `: ${cleanup.cleanupError}` : '.'}`,
         pr,
         safetyCheck,
         ...cleanup,
@@ -6633,7 +6635,8 @@ function waitForArchiveProgressCompletion(
       if (task?.status === 'completed' || (task?.cleanupId && task.trashDeletion === 'pending' && task.status !== 'failed')) {
         finish({ worktreeCleanup: 'completed', trashDeletion: task.trashDeletion });
       } else if (task?.status === 'failed') {
-        finish({ worktreeCleanup: 'failed' });
+        // The folder is still on disk: say why and where, so the caller never reads this as done.
+        finish({ worktreeCleanup: 'failed', cleanupError: task.error, remainingPath: task.remainingPath });
       }
     };
 

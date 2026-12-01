@@ -4473,6 +4473,67 @@ with contextlib.redirect_stdout(stdout):
 print(stdout.getvalue())
 `);
   assertIncludes(pythonExternal, skipLine);
+
+  // A cleanup that left the folder behind never reads as success: stdout stays empty, stderr says what is left and why.
+  const leftBehind = {
+    ok: false,
+    paneId: 'session-3',
+    archived: true,
+    forced: false,
+    worktreeCleanup: 'failed',
+    cleanupError: 'Something still has a file open in /repo/worktrees/held, so the folder is still on disk (EPERM).',
+    remainingPath: '/repo/worktrees/held',
+    worktreePath: '/repo/worktrees/held',
+    safetyCheck: { performed: true },
+  };
+  const failedLines = [
+    'Archived pane session-3, but its worktree folder was not removed: /repo/worktrees/held is still on disk.',
+    leftBehind.cleanupError,
+    "Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.",
+  ];
+  // The worktree is gone and a later step failed: no folder is named.
+  const afterRemoval = { ...leftBehind, paneId: 'session-4', cleanupError: 'EPERM: operation not permitted, unlink', remainingPath: undefined };
+  const afterRemovalLine = 'Archived pane session-4, but its cleanup did not finish.';
+  for (const [failed, expected] of [[leftBehind, failedLines], [afterRemoval, [afterRemovalLine, afterRemoval.cleanupError, failedLines[2]]]]) {
+    const wire = JSON.parse(JSON.stringify(failed));
+    const out = [];
+    const err = [];
+    const originalConsoleError = console.error;
+    const originalExitCode = process.exitCode;
+    daemonClient.invokeDaemon = async () => wire;
+    console.log = line => out.push(String(line));
+    console.error = line => err.push(String(line));
+    try {
+      await runPanesArchive(parseRunpaneArgs(['panes', 'archive', '--pane', failed.paneId, '--yes'])).catch(() => undefined);
+    } finally {
+      daemonClient.invokeDaemon = originalInvokeDaemon;
+      console.log = originalConsoleLog;
+      console.error = originalConsoleError;
+      process.exitCode = originalExitCode;
+    }
+    assert.deepStrictEqual(out, []);
+    assert.deepStrictEqual(err.slice(0, 3), expected);
+    const pythonFailed = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import runpane.local_control as local_control
+from runpane.cli import parse_args
+
+result = json.loads(${JSON.stringify(JSON.stringify(wire))})
+local_control.invoke_daemon = lambda channel, args, **kwargs: result
+stdout = io.StringIO()
+stderr = io.StringIO()
+with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+    try:
+        local_control.run_panes_archive(parse_args(["panes", "archive", "--pane", ${JSON.stringify(failed.paneId)}, "--yes"]))
+    except SystemExit:
+        pass
+print(json.dumps({"stdout": stdout.getvalue(), "stderr": stderr.getvalue().splitlines()}))
+`));
+    assert.strictEqual(pythonFailed.stdout, '');
+    assert.deepStrictEqual(pythonFailed.stderr.slice(0, 3), expected);
+  }
 }
 
 async function checkPaneRenameParity() {
