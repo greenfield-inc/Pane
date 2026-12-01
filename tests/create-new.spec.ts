@@ -994,7 +994,7 @@ test('New from a maximized sidebar gives the main area back to show the page (#1
   await sidebar.getByRole('button', { name: 'New', exact: true }).click();
   await expect(sidebar.getByTestId('restore-region')).toHaveCount(0);
   await expect(dialog(page)).toBeVisible();
-  await to(page).click();
+  // To takes focus once the main area is back, as it does from a sidebar that wasn't maximized (QA).
   await expect(to(page)).toBeFocused();
 });
 

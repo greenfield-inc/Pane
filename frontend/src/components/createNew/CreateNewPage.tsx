@@ -222,11 +222,13 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // Open with To first (a Pane's own fields take focus themselves). With no field to take it, the
   // page itself does, so Esc still reaches it (#1809 F-5).
   const pageRef = useRef<HTMLDivElement>(null);
+  // Opened from a maximized sidebar, the page can take focus only once the main area is back (QA #1809 F-6).
+  const sidebarMaximized = useNavigationStore(state => state.maximizedRegion === 'sidebar');
   useEffect(() => {
-    if (document.activeElement?.closest('[data-testid="create-new-page"]')) return;
+    if (sidebarMaximized || document.activeElement?.closest('[data-testid="create-new-page"]')) return;
     if (mode === 'session' && screen === 'main') toRef.current?.focus();
     else pageRef.current?.focus({ preventScroll: true });
-  }, [mode, screen]);
+  }, [mode, screen, sidebarMaximized]);
   // The Sidebar hands a new onClose each render; the subscription below keeps the latest.
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
