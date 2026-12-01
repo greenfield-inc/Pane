@@ -693,6 +693,8 @@ interface PaneArchiveSuccessResult {
   forced: boolean;
   worktreeCleanup: WorktreeCleanupState;
   trashDeletion?: WorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
   worktreePath?: string;
   safetyCheck: PaneArchiveSafetyCheck;
 }
@@ -707,6 +709,8 @@ interface PaneArchiveBulkItem {
   safetyCheck?: PaneArchiveSafetyCheck;
   worktreeCleanup?: WorktreeCleanupState;
   trashDeletion?: WorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
   worktreePath?: string;
   scratch?: PaneScratch;
 }
@@ -1890,6 +1894,8 @@ const paneArchiveResultSchema: BoundarySchema<PaneArchiveResult> = boundary.unio
     forced: boundary.boolean,
     worktreeCleanup: worktreeCleanupSchema,
     trashDeletion: boundary.optional(trashDeletionSchema),
+    cleanupError: boundary.optional(boundary.string),
+    remainingPath: boundary.optional(boundary.string),
     worktreePath: boundary.optional(boundary.string),
     safetyCheck: archiveSafetySchema,
   }),
@@ -1934,6 +1940,8 @@ const paneArchiveBulkResultSchema: BoundarySchema<PaneArchiveBulkResult> = bound
     safetyCheck: boundary.optional(archiveSafetySchema),
     worktreeCleanup: boundary.optional(worktreeCleanupSchema),
     trashDeletion: boundary.optional(trashDeletionSchema),
+    cleanupError: boundary.optional(boundary.string),
+    remainingPath: boundary.optional(boundary.string),
     worktreePath: boundary.optional(boundary.string),
     scratch: boundary.optional(paneScratchSchema),
   })),
@@ -5306,7 +5314,13 @@ function printPaneArchiveResult(result: PaneArchiveResult): void {
   }
 
   const trash = result.trashDeletion === 'pending' ? ' (files are still being deleted in the background)' : '';
-  console.log(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}. Worktree cleanup: ${result.worktreeCleanup}${trash}.`);
+  if (result.worktreeCleanup === 'failed') {
+    console.error(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}, but its worktree folder was not removed${result.remainingPath ? `: ${result.remainingPath} is still on disk` : ''}.`);
+    if (result.cleanupError) console.error(result.cleanupError);
+    console.error("Next: choose Retry cleanup on the Pane's archive row in Pane; Pane also retries when it next starts.");
+  } else {
+    console.log(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}. Worktree cleanup: ${result.worktreeCleanup}${trash}.`);
+  }
   printArchiveSkipReason(result.safetyCheck);
   if (result.safetyCheck.mergedViaPr) {
     console.log(`Merged via PR #${result.safetyCheck.mergedViaPr.number} (head ${result.safetyCheck.mergedViaPr.headOid}).`);

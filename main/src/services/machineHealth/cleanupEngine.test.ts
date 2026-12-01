@@ -179,4 +179,27 @@ describe('CleanupEngine', () => {
     await engine([], { trashParents: () => [parent] }).cleanup.finishPendingDeletes();
     expect(readdirSync(documents)).toEqual(['data.bin']);
   });
+
+  it('removes a folder a failed archive left behind without asking git about it, and only when named', async () => {
+    const orphan = folder('repo/worktrees/orphan/node_modules/electron');
+    const top = path.join(root, 'repo', 'worktrees', 'orphan');
+    const protectionOf = vi.fn(async () => 'It has uncommitted changes.');
+    const { cleanup } = engine([item('orphaned-worktree-folder', 2, top, 'p1')], { protectionOf });
+    // No switch makes this automatic: a scheduled pass leaves it.
+    expect((await cleanup.run({ source: 'schedule', tiers: [1, 2] })).removed).toEqual([]);
+    expect(existsSync(orphan)).toBe(true);
+    const run = await cleanup.run({ source: 'cli', tiers: [1, 2], kinds: ['orphaned-worktree-folder'] });
+    expect(run.removed.map(entry => entry.path)).toEqual([top]);
+    expect(existsSync(top)).toBe(false);
+    // The folder is no checkout, so the Pane's git status says nothing about it.
+    expect(protectionOf).not.toHaveBeenCalled();
+  });
+
+  it('keeps an orphaned folder its recheck no longer clears', async () => {
+    const top = folder('repo/worktrees/orphan');
+    const { cleanup } = engine([item('orphaned-worktree-folder', 2, top, 'p1')], { recheck: async () => 'Git shows it as a worktree now.' });
+    const run = await cleanup.run({ source: 'cli', tiers: [1, 2], kinds: ['orphaned-worktree-folder'] });
+    expect(run.skipped.map(entry => entry.reason)).toEqual(['Git shows it as a worktree now.']);
+    expect(existsSync(path.join(top, 'data.bin'))).toBe(true);
+  });
 });

@@ -9099,6 +9099,8 @@ describe('runpane IPC handlers', () => {
         ok: false,
         archived: true,
         worktreeCleanup: 'failed',
+        // The reason travels with the result, so a caller never has to guess why the folder is still there.
+        cleanupError: 'worktree removal failed',
       });
     }, 15000);
 

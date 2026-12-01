@@ -483,6 +483,13 @@ replayed; its retry button explicitly skips that script. Native worktrees are
 moved to a private quarantine before files are removed in small batches. Busy
 operations retry up to three times; cross-volume renames, locked worktrees,
 and identity mismatches preserve the remaining files and show a failure.
+A folder that something still held open is tried again when Pane next starts,
+and `runpane panes archive` reports it as `worktreeCleanup: failed` with
+`cleanupError` and `remainingPath` instead of success. On Windows, Pane turns
+on `core.longpaths` in each project's local git config (unless you set it
+yourself), so paths over 260 characters check out and remove. A folder an
+earlier failed removal left behind shows in Machine health and goes with
+`runpane machine cleanup --kind orphaned-worktree-folder`.
 Cleanup also waits for known terminal and run-command processes to exit.
 If termination fails, the job retains their identities across restart and
 **Retry cleanup** retries termination before removing files.

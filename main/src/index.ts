@@ -2,6 +2,8 @@
 import './versionQuery';
 // Run a script given as the first argument as Node, before the app can open a window.
 import './scriptLaunch';
+// Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
+import './asarGuard';
 // Load ReadableStream polyfill before any other imports
 import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';

@@ -121,6 +121,7 @@ const CONTRACT_SECTION_8 = {
     "update-snapshot",
     "migration-backup",
     "archived-pane-folder",
+    "orphaned-worktree-folder",
     "agent-temp",
     "paused-scratch",
     "foreign-worktree",
@@ -7024,7 +7025,7 @@ const CONTRACT_SECTION_13 = {
       "Options:",
       "  --kind <kind>                Kind of item to delete, from machine health:",
       "                               update-snapshot, migration-backup, archived-pane-folder,",
-      "                               agent-temp, paused-scratch.",
+      "                               orphaned-worktree-folder, agent-temp, paused-scratch.",
       "  --yes                        Delete them. Without --yes, list them and delete nothing.",
       "  --json                       Print JSON output.",
       "  --pane-dir <path>            Connect to a specific Pane data directory."
@@ -9645,7 +9646,7 @@ const CONTRACT_SECTION_13 = {
       "Options:",
       "  --kind <kind>                Kind of item to delete, from machine health:",
       "                               update-snapshot, migration-backup, archived-pane-folder,",
-      "                               agent-temp, paused-scratch.",
+      "                               orphaned-worktree-folder, agent-temp, paused-scratch.",
       "  --yes                        Delete them. Without --yes, list them and delete nothing.",
       "  --json                       Print JSON output.",
       "  --pane-dir <path>            Connect to a specific Pane data directory."
@@ -10159,7 +10160,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane panes cost` reports estimated token costs per Pane for the last 30 days, including per-model breakdowns and cache efficiency; unscoped output includes an Unattributed bucket that reconciles against workspace totals.",
     "`runpane panes create` connects to the running local Pane daemon, resolves the requested saved base repository, creates user-visible Pane sessions backed by Pane-managed worktrees/branches, opens terminal-backed tool tabs, and optionally sends initial input to the started tool. Built-in agent panes and `--source agent` default to background/no-focus unless `--focus` is passed. New Panes are pinned into the UI's favorite/pin set by default, except when the CLI runs inside a Session orchestrator (`PANE_ORCHESTRATION_SESSION_ID`), where child worktrees default to unpinned. Explicit `--pinned` / `--no-pinned` override creation defaults. First Session association clears an existing pin, including an explicit creation pin; use `panes pin` after association to pin a child. This avoids duplicating Session children in the global pinned list. Manual pins applied afterward are preserved. Panes created interactively in the Pane UI are unaffected. New Panes join the caller's Session automatically: the orchestrator's Session (`PANE_ORCHESTRATION_SESSION_ID`), or the open Session the calling tab's Pane belongs to; `--no-associate` opts out. A failed association is reported on the item and never undoes the Pane.",
     "For `panes create --wait-ready` (and `panels create`, `panes adopt --launch`), ready means an identified agent at its own input box: declared with `--agent`, or detected from the command, its foreground process or its screen. A `--tool-command` that never shows a supported agent is not ready: `readiness.ok` is false with `readiness.reason.code` `no-agent-detected` after the timeout, or `command-exited` as soon as the command exits back to the shell, and nothing is typed into it. `agent-not-ready` means the agent was detected but its input box was not ready in time. CLI readiness is confirmed on consecutive polls. Codex also requires a recognized configured model or context footer below its live composer; its provisional startup composer is not ready. Hidden or unrecognized Codex status lines conservatively time out rather than prove readiness. Startup prompts return blocked with the prompt's own text in blocked.message and a suggestedCommand, and Pane never answers them, apart from Claude's folder trust for a Session's own folder: first-run trust and daemon dialogs and Agent Farm's `Trust this repository workspace? [y/N]` as blocked.kind=first-run-dialog; Codex's security setup banner and any other prompt, including a wrapper's or shell's `[y/N]` before the agent appears, as agent-prompt. A starting message blocked this way is held and sent once the prompt is answered and the agent's input box is ready. Every create with a starting message returns `initialInput`. Pane stages the text in the composer, presses the agent's submit key separately (Ctrl+Enter for Codex, declared or detected), and checks where it went: `initialInput.delivery` is `taken` or `queued` (from the agent's transcript or its screen), `in-composer`, or `unknown` (`argv` means a prompt was routed at launch; Pane gives the transcript up to 10 seconds before settling on unknown). `initialInput.verifiedSubmitted` is true exactly when it is `taken` or `queued`, and the create's `ok` is false unless a Claude or Codex starting message is verified. Cursor, OpenCode and Pi have no acceptance probe: their delivery stays `unknown` with a delivery.message saying so, `verification: unverifiable`, and `ok` follows readiness. Without `--wait-ready` the create returns at once with `initialInput.verifiedSubmitted: false`, a delivery.message saying the call did not wait, and a `panels wait` nextCommand; Pane still sends the message once the agent is identified and at its input box, and gives up without typing it if no supported agent appears within 30 seconds.",
-    "`runpane panes archive` refreshes the configured upstream, reports exact unpushed commit evidence, and refuses unsafe archive operations unless `--force` is used. A branch whose upstream is gone counts as pushed when a merged GitHub pull request has HEAD as its head (`safetyCheck.mergedViaPr`). Add `--dry-run` to inspect the same evidence without archiving. `--remove-worktree` applies the same check and removal to an adopted worktree; local branches are always kept. Successful archives report `worktreeCleanup: completed` once the worktree is gone from its path and from git; `trashDeletion: pending` means its files are still being deleted in the background. `runpane panes archive --session <id|name> --merged` archives every Session Pane that is clean and pushed or merged, and reports a reason for each skipped Pane. Archive refuses a Pane with an agent mid-turn or waiting for an answer (`agent-busy`, listed in `safetyCheck.busyAgents`), or with a tab holding unsent composer text or unsaved editor edits (`unsent-input`, listed in `safetyCheck.unsentInput`), unless `--force` is used, and the Session sweep skips it. Add `--closed` to the sweep to also archive Panes whose PR closed without merging.",
+    "`runpane panes archive` refreshes the configured upstream, reports exact unpushed commit evidence, and refuses unsafe archive operations unless `--force` is used. A branch whose upstream is gone counts as pushed when a merged GitHub pull request has HEAD as its head (`safetyCheck.mergedViaPr`). Add `--dry-run` to inspect the same evidence without archiving. `--remove-worktree` applies the same check and removal to an adopted worktree; local branches are always kept. Successful archives report `worktreeCleanup: completed` once the worktree is gone from its path and from git; `trashDeletion: pending` means its files are still being deleted in the background. When the folder could not be removed, the result says so: `ok: false`, `worktreeCleanup: failed`, with `cleanupError` (why) and `remainingPath` (what is still on disk); Pane keeps the cleanup and retries it when it next starts, or at once from Retry cleanup on the Pane's archive row. `runpane panes archive --session <id|name> --merged` archives every Session Pane that is clean and pushed or merged, and reports a reason for each skipped Pane. Archive refuses a Pane with an agent mid-turn or waiting for an answer (`agent-busy`, listed in `safetyCheck.busyAgents`), or with a tab holding unsent composer text or unsaved editor edits (`unsent-input`, listed in `safetyCheck.unsentInput`), unless `--force` is used, and the Session sweep skips it. Add `--closed` to the sweep to also archive Panes whose PR closed without merging.",
     "`runpane panes rename` trims and updates a Pane's display name without changing its worktree, branch, panels, or focus, and returns the updated pane summary.",
     "`runpane panes focus` raises the Pane window and selects a Pane (and optionally one of its panels) exactly like clicking it in the UI. Because it steals the user's window focus, run it only on an explicit user request to open, focus, show, or switch to a Pane; never focus a Pane proactively, the same doctrine that keeps `panes create` background/no-focus for `--source agent`.",
     "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.",
@@ -15530,7 +15531,7 @@ const CONTRACT_SECTION_16 = {
               "timeout",
               "not-applicable"
             ],
-            "description": "`completed`: the worktree is gone from its path and from git (see trashDeletion). `failed`: removal failed and the worktree may remain; ok is false. `timeout`: the archive script or git removal is still running in the background; ok stays true. `not-applicable`: nothing was removed (main-repo Pane, or an adopted worktree without --remove-worktree). Released CLIs decode exactly these values."
+            "description": "`completed`: the worktree is gone from its path and from git (see trashDeletion). `failed`: removal failed and the worktree folder is still on disk (see cleanupError and remainingPath); ok is false. `timeout`: the archive script or git removal is still running in the background; ok stays true. `not-applicable`: nothing was removed (main-repo Pane, or an adopted worktree without --remove-worktree). Released CLIs decode exactly these values."
           },
           "trashDeletion": {
             "enum": [
@@ -15538,6 +15539,14 @@ const CONTRACT_SECTION_16 = {
               "done"
             ],
             "description": "Present with worktreeCleanup `completed`. `pending`: the removed worktree was moved into the repository's .git/pane-trash and its files are still being deleted in the background. `done`: the files are gone."
+          },
+          "cleanupError": {
+            "type": "string",
+            "description": "Present with worktreeCleanup `failed`: why the worktree folder could not be removed."
+          },
+          "remainingPath": {
+            "type": "string",
+            "description": "Present with worktreeCleanup `failed`: the folder that is still on disk. Retry cleanup from the Pane's archive row; Pane also retries when it next starts."
           },
           "worktreePath": {
             "type": "string"
@@ -18894,6 +18903,12 @@ const CONTRACT_SECTION_16 = {
             },
             "trashDeletion": {
               "$ref": "#/jsonSchemas/paneArchiveResult/oneOf/0/properties/trashDeletion"
+            },
+            "cleanupError": {
+              "$ref": "#/jsonSchemas/paneArchiveResult/oneOf/0/properties/cleanupError"
+            },
+            "remainingPath": {
+              "$ref": "#/jsonSchemas/paneArchiveResult/oneOf/0/properties/remainingPath"
             },
             "worktreePath": {
               "type": "string"
@@ -22499,6 +22514,7 @@ const CONTRACT_SECTION_16 = {
           "update-snapshot",
           "migration-backup",
           "archived-pane-folder",
+          "orphaned-worktree-folder",
           "agent-temp",
           "paused-scratch",
           "foreign-worktree",
@@ -22841,6 +22857,7 @@ const CONTRACT_SECTION_16 = {
               "update-snapshot",
               "migration-backup",
               "archived-pane-folder",
+              "orphaned-worktree-folder",
               "agent-temp",
               "paused-scratch",
               "foreign-worktree",
@@ -22884,6 +22901,7 @@ const CONTRACT_SECTION_16 = {
               "update-snapshot",
               "migration-backup",
               "archived-pane-folder",
+              "orphaned-worktree-folder",
               "agent-temp",
               "paused-scratch",
               "foreign-worktree",
@@ -22926,6 +22944,7 @@ const CONTRACT_SECTION_16 = {
                         "update-snapshot",
                         "migration-backup",
                         "archived-pane-folder",
+                        "orphaned-worktree-folder",
                         "agent-temp",
                         "paused-scratch",
                         "foreign-worktree",
@@ -22964,6 +22983,7 @@ const CONTRACT_SECTION_16 = {
                         "update-snapshot",
                         "migration-backup",
                         "archived-pane-folder",
+                        "orphaned-worktree-folder",
                         "agent-temp",
                         "paused-scratch",
                         "foreign-worktree",
@@ -31536,12 +31556,13 @@ const CONTRACT_SECTION_17 = {
           "name": "--kind",
           "value": "<kind>",
           "required": true,
-          "description": "Kind of item to delete: update-snapshot, migration-backup, archived-pane-folder, agent-temp, paused-scratch. Tier 3 kinds (foreign-worktree, foreign-pane-data, other-tool-data) are refused.",
+          "description": "Kind of item to delete: update-snapshot, migration-backup, archived-pane-folder, orphaned-worktree-folder, agent-temp, paused-scratch. Tier 3 kinds (foreign-worktree, foreign-pane-data, other-tool-data) are refused.",
           "schema": {
             "enum": [
               "update-snapshot",
               "migration-backup",
               "archived-pane-folder",
+              "orphaned-worktree-folder",
               "agent-temp",
               "paused-scratch",
               "foreign-worktree",

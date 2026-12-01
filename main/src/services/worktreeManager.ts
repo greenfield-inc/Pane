@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, realpath, stat } from 'fs/promises';
+import { appendFile, lstat, mkdir, readFile, realpath, stat } from 'fs/promises';
 import path from 'path';
 import { withLock } from '../utils/mutex';
 import type { ConfigManager } from './configManager';
@@ -575,6 +575,12 @@ export class WorktreeManager {
         const outcome = await removeWorktreeViaTrash(worktreePath, projectPath, pathResolver, commandRunner, {
           label: auditContext?.sessionId,
         });
+        // Removal is reported only once the folder has really left its path: git can drop its record
+        // of a worktree and still leave files behind (a long path, a file something holds open).
+        if (await lstat(pathResolver.toFileSystem(worktreePath)).then(() => true, () => false)) {
+          throw new PaneError('ERR_WORKTREE_NOT_REMOVED', `The worktree was removed from git, but its folder ${worktreePath} is still on disk.`,
+            'Close any program using the folder, then remove it again; Machine health lists it once it has sat untouched for a day.');
+        }
         logWorktreeAudit('remove_succeeded', { ...auditDetails, reason: outcome });
 
         // Track worktree cleanup

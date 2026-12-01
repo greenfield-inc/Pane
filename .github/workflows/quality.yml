@@ -675,6 +675,12 @@ jobs:
     - name: Run main process unit tests
       run: pnpm --filter main exec vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
+    # Only Windows refuses to delete a file a process has open, so only here can
+    # Electron's cached .asar handles leave a worktree folder behind.
+    - name: Verify scanned worktrees stay removable under Electron
+      if: ${{ !cancelled() && matrix.shard == 1 }}
+      run: node scripts/test-worktree-trash-electron.cjs
+
   # The relay and direct-path helper (Rust): format, lints and cargo tests,
   # including the relay's ACME test against Pebble. It also builds both
   # binaries, so the cargo cache it saves serves Relay Tests below.

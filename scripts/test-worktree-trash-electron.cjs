@@ -12,7 +12,7 @@ if (!process.versions.electron) {
   delete env.ELECTRON_RUN_AS_NODE;
   try {
     const child = spawnSync(require('electron'), [__filename, root], {
-      env, windowsHide: true, encoding: 'utf8', timeout: 30_000,
+      env, windowsHide: true, encoding: 'utf8', timeout: 60_000,
     });
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr || child.stdout);
@@ -55,7 +55,79 @@ if (!process.versions.electron) {
     return loaded.exports;
   }
 
+  const patchedFs = require('node:fs');
+  const { Worker } = require('node:worker_threads');
+  const ownArchive = path.join(process.resourcesPath, 'default_app.asar');
+  const transpile = filename => ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  }).outputText;
+
+  /** A dependency's archive inside a worktree, as `pnpm install` of an Electron app leaves it. */
+  function plantWorktree(name) {
+    const worktree = path.join(root, name);
+    const resources = path.join(worktree, 'node_modules', 'electron', 'dist', 'resources');
+    fs.mkdirSync(resources, { recursive: true });
+    const archive = path.join(resources, 'default_app.asar');
+    fs.copyFileSync(ownArchive, archive);
+    return { worktree, archive };
+  }
+
+  /** What Pane's scans do to every file in a worktree, through Electron's patched fs. */
+  async function touchLikePane(worktree, archive) {
+    patchedFs.lstatSync(archive);
+    patchedFs.statSync(archive);
+    patchedFs.existsSync(archive);
+    patchedFs.realpathSync(archive);
+    await patchedFs.promises.stat(archive);
+    await patchedFs.promises.readdir(worktree, { recursive: true });
+  }
+
+  /**
+   * The lock that left worktree folders behind on Windows: Electron opens any
+   * .asar its fs is asked about and keeps it open, so the file cannot be
+   * deleted and no folder above it can be moved. main/src/asarGuard.ts stops it.
+   */
+  async function checkAsarGuard() {
+    if (process.platform === 'win32') {
+      // Control: without the guard this Electron still locks, so the checks below can fail.
+      const control = plantWorktree('control');
+      await touchLikePane(control.worktree, control.archive);
+      assert.throws(() => fs.renameSync(control.worktree, `${control.worktree}-moved`), /EPERM|EBUSY|EACCES/,
+        'expected an unguarded Electron to lock the archive; if it no longer does, asarGuard may be obsolete');
+    }
+
+    const guardSource = path.resolve(__dirname, '../main/src/asarGuard.ts');
+    assert.equal(loadTs(guardSource).installAsarGuard(), 'installed', 'this Electron no longer has the asar path hook asarGuard narrows');
+
+    const guarded = plantWorktree('guarded');
+    await touchLikePane(guarded.worktree, guarded.archive);
+    assert.equal(patchedFs.statSync(guarded.archive).isFile(), true, 'a foreign .asar must read as an ordinary file');
+    const moved = `${guarded.worktree}-moved`;
+    fs.renameSync(guarded.worktree, moved);
+    fs.rmSync(moved, { recursive: true });
+    assert.equal(fs.existsSync(moved), false, 'a worktree Pane has scanned must still move and delete');
+
+    assert.ok(patchedFs.readdirSync(ownArchive).length > 0, 'the app must still read inside its own archive');
+
+    // Each thread has its own patched fs: the size walker's worker loads the guard itself.
+    const inWorker = plantWorktree('worker');
+    const guardScript = path.join(root, 'asarGuard.js');
+    fs.writeFileSync(guardScript, transpile(guardSource));
+    await new Promise((resolve, reject) => {
+      const worker = new Worker(
+        'const { workerData, parentPort } = require("node:worker_threads"); require(workerData.guard); require("node:fs").lstatSync(workerData.archive); parentPort.postMessage("done");',
+        { eval: true, workerData: { guard: guardScript, archive: inWorker.archive } },
+      );
+      worker.once('message', () => worker.terminate().then(resolve, reject));
+      worker.once('error', reject);
+    });
+    fs.rmSync(inWorker.worktree, { recursive: true });
+    assert.equal(fs.existsSync(inWorker.worktree), false, 'a worktree a worker thread has scanned must still delete');
+    console.log(`PASS asar guard keeps scanned worktrees removable (Electron ${process.versions.electron}, ${process.platform})`);
+  }
+
   (async () => {
+    await checkAsarGuard();
     const { sweepWorktreeTrash } = loadTs(path.resolve(__dirname, '../main/src/services/worktreeTrash.ts'));
     const common = path.join(root, 'common');
     const trash = path.join(common, 'pane-trash', 'dependency');
