@@ -17,13 +17,22 @@ class FakeScroller {
   scrollTo({ top, left }: { top: number; left: number }) { this.scrollTop = top; this.scrollLeft = left; }
 }
 
-/** The page's own dialog, shown or not. */
+/** The element with focus in the page. */
+class FakeFocus {}
+
+/** The page's own dialog: shown or not (by display, visibility or opacity), and what it holds. */
 class FakeDialog {
-  constructor(public open: boolean) {}
-  checkVisibility() { return this.open; }
+  /** Hidden with visibility or opacity: only `checkVisibility` with those options sees it. */
+  faded = false;
+  constructor(public open: boolean, private readonly holds: FakeFocus | null = null) {}
+  checkVisibility(options?: { visibilityProperty?: boolean; opacityProperty?: boolean }) {
+    if (!this.open) return false;
+    return !(this.faded && options?.visibilityProperty && options.opacityProperty);
+  }
+  contains(other: FakeFocus) { return other === this.holds; }
 }
 
-interface FakeDocument { fullscreenElement: object | null; scrollingElement: null; querySelector: () => null; querySelectorAll: (selector: string) => Array<FakeScroller | FakeDialog> }
+interface FakeDocument { fullscreenElement: object | null; scrollingElement: null; activeElement: FakeFocus | null; querySelector: () => null; querySelectorAll: (selector: string) => Array<FakeScroller | FakeDialog> }
 
 interface FakeKey { key: string; defaultPrevented?: boolean; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean; target?: FakeElement | null }
 type KeyListener = (event: FakeKey) => void;
@@ -38,7 +47,10 @@ describe('an expanded tab\'s page (T-161)', () => {
   let bubble: KeyListener[];
   let resizes: Array<() => void>;
   let scrollers: FakeScroller[];
+  /** Modals: dialog[open], aria-modal, alertdialog. */
   let dialogs: FakeDialog[];
+  /** Plain role="dialog" elements. */
+  let roleDialogs: FakeDialog[];
   let page: FakeDocument;
   let debug: ReturnType<typeof vi.fn>;
   const run = (script: string) => new Function(script)();
@@ -49,7 +61,11 @@ describe('an expanded tab\'s page (T-161)', () => {
     resizes = [];
     scrollers = [];
     dialogs = [];
-    page = { fullscreenElement: null, scrollingElement: null, querySelector: () => null, querySelectorAll: (selector) => (selector === '*' ? scrollers : dialogs) };
+    roleDialogs = [];
+    page = {
+      fullscreenElement: null, scrollingElement: null, activeElement: null, querySelector: () => null,
+      querySelectorAll: (selector) => (selector === '*' ? scrollers : selector === '[role="dialog"]' ? roleDialogs : dialogs),
+    };
     debug = vi.fn();
     const fakeWindow: FakeWindow = {
       addEventListener: (type, listener, phase) => {
@@ -108,6 +124,22 @@ describe('an expanded tab\'s page (T-161)', () => {
     press({ key: 'Escape' }, () => { dialog.open = false; });
     expect(debug).not.toHaveBeenCalled();
     // A hidden dialog element in the page doesn't count: the next Esc collapses.
+    press({ key: 'Escape' });
+    expect(debug).toHaveBeenCalledTimes(1);
+  });
+
+  it('G-3: a modal hidden with visibility or opacity is closed; a plain role="dialog" keeps Esc only while it holds focus', () => {
+    run(guestExpandScript('t1'));
+    const faded = new FakeDialog(true);
+    faded.faded = true;
+    dialogs.push(faded);
+    // A cookie banner marked as a dialog, always on screen, without focus.
+    const field = new FakeFocus();
+    roleDialogs.push(new FakeDialog(true, field));
+    press({ key: 'Escape' });
+    expect(debug).toHaveBeenCalledTimes(1);
+    // Focus inside it: Esc is the page's.
+    page.activeElement = field;
     press({ key: 'Escape' });
     expect(debug).toHaveBeenCalledTimes(1);
   });

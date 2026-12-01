@@ -17,9 +17,10 @@ const GUEST_ESCAPE_PREFIX = '[pane] expanded tab: Escape ';
 
 /**
  * What the page counts as using Esc itself, checked as Esc goes down (before the page's own handler
- * closes it): an open dialog, a modal, a popover, full screen.
+ * closes it): an open dialog, a modal, a popover, full screen. A plain `role="dialog"` counts only
+ * when it holds focus: a cookie banner or chat launcher marked as a dialog is often always there.
  */
-const PAGE_LAYERS = 'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]';
+const PAGE_MODALS = 'dialog[open], [aria-modal="true"], [role="alertdialog"]';
 
 /** The script a page runs just before its tab expands: `token` names this expand. */
 export function guestExpandScript(token: string): string {
@@ -36,12 +37,15 @@ export function guestExpandScript(token: string): string {
   window.addEventListener('resize', settled, { once: true });
   state.token = ${JSON.stringify(token)};
   if (state.keydown) return;
-  const shown = (element) => !element.checkVisibility || element.checkVisibility();
+  // Hidden by visibility or opacity counts as closed, as many modal libraries close theirs.
+  const shown = (element) => !element.checkVisibility || element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
   const layerOpen = () => {
     if (document.fullscreenElement) return true;
     let popover = false;
     try { popover = document.querySelector(':popover-open') !== null; } catch {}
-    return popover || [...document.querySelectorAll(${JSON.stringify(PAGE_LAYERS)})].some(shown);
+    if (popover || [...document.querySelectorAll(${JSON.stringify(PAGE_MODALS)})].some(shown)) return true;
+    const focused = document.activeElement;
+    return [...document.querySelectorAll('[role="dialog"]')].some((dialog) => shown(dialog) && focused !== null && dialog.contains(focused));
   };
   let pageHadLayer = false;
   state.capture = (event) => { if (event.key === 'Escape') pageHadLayer = layerOpen(); };
