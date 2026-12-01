@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 declare global {
   interface Window {
-    expandTabTest: { expanded: () => string | null; showTab: (tab: string) => void; setSlot: (state: 'active' | 'inactive' | 'closed') => void; menuExpand: (select: boolean) => void };
+    expandTabTest: { expanded: () => string | null; showTab: (tab: string) => void; setSlot: (state: 'active' | 'inactive' | 'closed') => void; collapse: () => void; menuExpand: (select: boolean) => void };
     expandTabMarks: { removed: number; page: Element | null; webview: Element | null };
   }
 }
@@ -285,5 +285,81 @@ test.describe('expand a tab to fill the window (T-161)', () => {
     await expect(region).toHaveAttribute('data-expanded', 'false');
     await expect(expand).toBeFocused();
     expect(await inert()).toEqual([false, false, false]);
+  });
+
+  const inert = (page: Page, selector: string) => page.evaluate((target) => document.querySelector(target)!.closest('[inert]') !== null, selector);
+
+  test('G-1: an inert React set while a page was expanded survives the collapse', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=approval&slot');
+    const browserPage = '[data-browser-page="b1"]';
+    await expect(page.locator(`${browserPage} webview`)).toHaveCount(1);
+    await expect(page.locator(browserPage)).not.toHaveAttribute('inert', '');
+    await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
+    await expect(page.getByTestId('expandable-region')).toHaveAttribute('data-expanded', 'true');
+    // Covered by the expanded page: Pane made it inert.
+    await expect(page.locator(browserPage)).toHaveAttribute('inert', '');
+    // In one tick, its tab goes out of view (React makes it inert) and the page collapses.
+    await page.evaluate(() => { window.expandTabTest.setSlot('inactive'); window.expandTabTest.collapse(); });
+    await expect.poll(() => expanded(page)).toBeNull();
+    await expect(page.getByTestId('expandable-region')).toHaveAttribute('data-expanded', 'false');
+    // Hidden, so still inert: the collapse gave back only what Pane set.
+    await expect(page.locator(browserPage)).toHaveAttribute('inert', '');
+    // Shown again, React makes it live.
+    await page.evaluate(() => window.expandTabTest.setSlot('active'));
+    await expect(page.locator(browserPage)).not.toHaveAttribute('inert', '');
+  });
+
+  test('G-2: while a browser tab is drawn over the window, the layout under it is inert; live again after', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=split');
+    const pageSelector = '[data-browser-page="b1"]';
+    await expect(page.locator(`${pageSelector} webview`)).toHaveCount(1);
+    await page.locator(pageSelector).getByTestId('expand-tab').click();
+    await expect(page.locator(pageSelector)).toHaveAttribute('data-expanded', 'true');
+    await expect(page.locator(pageSelector)).toHaveAttribute('role', 'region');
+    expect([await inert(page, '[data-testid="sidebar"]'), await inert(page, '[data-testid="split-left"]'), await inert(page, pageSelector)]).toEqual([true, true, false]);
+    expect(await inert(page, '[data-testid="window-title-bar"]')).toBe(false);
+    await page.locator(pageSelector).getByTestId('expand-tab').click();
+    await expect(page.locator(pageSelector)).not.toHaveAttribute('data-expanded', 'true');
+    expect([await inert(page, '[data-testid="sidebar"]'), await inert(page, '[data-testid="split-left"]')]).toEqual([false, false]);
+  });
+
+  test('G-4: Esc typed in a field of an expanded Summary stays with the field', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=approval');
+    await page.evaluate(() => window.expandTabTest.showTab('summary'));
+    const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
+    await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
+    const region = page.getByTestId('expandable-region');
+    await expect(region).toHaveAttribute('data-expanded', 'true');
+    await frame.getByLabel('Summary note').click();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    await expect(region).toHaveAttribute('data-expanded', 'true');
+    // Outside the field, Esc collapses.
+    await frame.getByText('Summary line 3:').click();
+    await page.keyboard.press('Escape');
+    await expect(region).toHaveAttribute('data-expanded', 'false');
+  });
+
+  test('G-5: a non-modal Pane dialog holding focus keeps Esc; closed, Esc collapses', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=approval');
+    await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
+    const region = page.getByTestId('expandable-region');
+    await expect(region).toHaveAttribute('data-expanded', 'true');
+    // A popover editor, as Pane draws one in a portal: a dialog without aria-modal.
+    await page.evaluate(() => {
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.id = 'g5-dialog';
+      dialog.innerHTML = '<button type="button">Rename</button>';
+      document.body.append(dialog);
+      dialog.querySelector('button')!.focus();
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    await expect(region).toHaveAttribute('data-expanded', 'true');
+    await page.evaluate(() => document.getElementById('g5-dialog')!.remove());
+    await page.getByTestId('expanded-bar').getByTestId('expand-tab').focus();
+    await page.keyboard.press('Escape');
+    await expect(region).toHaveAttribute('data-expanded', 'false');
   });
 });

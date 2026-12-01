@@ -38,7 +38,7 @@ const api = {
   // The toolbar's Ports count: nothing listening.
   invoke: (channel: string) => (channel === 'ports:list' ? Promise.resolve({ host: 'this machine', ports: [] }) : empty()),
   // An approval's Summary: a long page Pane writes, in its sandboxed frame.
-  machines: { read: () => Promise.resolve({ data: { kind: 'template', html: `<!doctype html><html><body style="margin:0;padding:16px;font:14px system-ui">${Array.from({ length: 120 }, (_, line) => `<p>Summary line ${line + 1}: what is being decided and why.</p>`).join('')}</body></html>` } }) },
+  machines: { read: () => Promise.resolve({ data: { kind: 'template', html: `<!doctype html><html><body style="margin:0;padding:16px;font:14px system-ui"><label>Note <input aria-label="Summary note"></label>${Array.from({ length: 120 }, (_, line) => `<p>Summary line ${line + 1}: what is being decided and why.</p>`).join('')}</body></html>` } }) },
   // A document on the Autopilot stack (&doc=text): its text, which plain Chromium shows (it has no <webview>).
   autopilot: { readDoc: (file: string) => Promise.resolve({ kind: 'text', path: file, text: Array.from({ length: 60 }, (_, line) => `Round 13 notes, line ${line + 1}: the to-dos and Forms direction.`).join('\n') }) },
 };
@@ -93,6 +93,7 @@ Object.assign(window, { expandTabTest: {
   expanded: () => useExpandedTabStore.getState().expandedId,
   showTab: (tab: string) => useApprovalColumnStore.getState().setTab('approvals', item.id, tab),
   setSlot,
+  collapse: () => useExpandedTabStore.getState().collapse(),
   // The tab menu's Expand, on the browser tab: `select` shows the tab first, as the strip's menu does.
   menuExpand: (select: boolean) => expandMenuItem(browserExpandId(browserPanel.id), select ? () => setSlot('active') : undefined).onClick?.(),
 } });
@@ -137,6 +138,8 @@ createRoot(document.getElementById('root')!).render(
           <div role="listbox" aria-label="Changed files" className="shrink-0 border-b border-border-primary p-2 text-[12px] text-text-secondary" data-testid="persistent-listbox">
             <div role="option" aria-selected="true">README.md</div>
           </div>
+          {/* &slot: a browser tab shown in this split too, beside the approval (G-1). */}
+          {surface === 'approval' && new URLSearchParams(location.search).has('slot') && <div className="relative h-48 shrink-0"><Slot /></div>}
           <div className="min-h-0 flex-1"><Chat /></div>
         </div>
         <div className="relative flex min-w-0 flex-1" data-testid="split-right">
