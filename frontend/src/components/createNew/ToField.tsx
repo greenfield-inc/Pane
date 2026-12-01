@@ -227,7 +227,8 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
       onClick={() => setOpen(true)}
       onKeyDown={handleKeyDown}
       className={cn(
-        'h-full min-w-0 bg-transparent text-text-primary placeholder:text-text-muted focus:outline-none',
+        'h-full min-w-0 bg-transparent text-text-primary focus:outline-none',
+        chip ? 'placeholder:text-text-tertiary' : 'placeholder:text-text-muted',
         chip ? 'col-start-1 row-start-1 w-full text-[15px] font-medium' : 'flex-1 text-[13.5px]',
       )}
     />

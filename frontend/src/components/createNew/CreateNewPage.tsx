@@ -619,18 +619,19 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         ))}
       </div>
       {/* The composer: an optional name, the message with its images, then Run on and Create. */}
-      <div data-testid="create-new-composer" className={cn(SOFT_SURFACE, 'transition-shadow focus-within:ring-border-hover', dragging && 'ring-2 ring-interactive focus-within:ring-interactive')}>
+      {/* Focus inside shows as a tinted ring (QA #1809 polish, finding 1); a dragged image as the full accent. */}
+      <div data-testid="create-new-composer" className={cn(SOFT_SURFACE, 'transition-shadow focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--color-interactive-primary)_45%,transparent)]', dragging && 'ring-2 ring-interactive focus-within:ring-interactive')}>
         <label htmlFor={nameId} className="sr-only">Session name</label>
         <input id={nameId} ref={nameRef} type="text" value={name} disabled={busy} autoComplete="off"
           onChange={event => setName(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); messageRef.current?.focus(); } }}
           placeholder="Session name (optional)"
-          className="block w-full bg-transparent px-5 pb-0.5 pt-4 text-[13px] font-medium text-text-primary placeholder:text-text-muted focus:outline-none" />
+          className="mx-2 mt-2 block w-[calc(100%-1rem)] rounded-lg bg-transparent px-3 py-1.5 text-[13px] font-medium text-text-primary transition-colors placeholder:text-text-tertiary focus:bg-surface-hover focus:outline-none" />
         <label htmlFor={messageId} className="sr-only">Message</label>
         <textarea id={messageId} ref={messageRef} value={message} disabled={busy} rows={3}
           onChange={event => setMessage(event.target.value)} onKeyDown={handleMessageKeyDown} onPaste={onPaste}
           placeholder="What should this Session do?"
-          className="block w-full resize-none bg-transparent px-5 pt-2 text-[15px] leading-relaxed text-text-primary placeholder:text-text-muted focus:outline-none" />
+          className="block w-full resize-none bg-transparent px-5 pt-1.5 text-[15px] leading-relaxed text-text-primary placeholder:text-text-tertiary focus:outline-none" />
         {images.length > 0 && (
           <ul aria-label="Attachments" className="flex flex-wrap gap-1.5 px-5 pt-1">
             {images.map(image => (

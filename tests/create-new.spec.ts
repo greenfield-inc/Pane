@@ -687,6 +687,46 @@ test('the New Session page is soft: the composer, chips, Create and recent Sessi
   expect(row.height).toBeGreaterThanOrEqual(48);
 });
 
+// QA #1809 polish findings: Name and Message each show focus, and the placeholders meet AA in light and dark.
+for (const theme of ['light', 'dark'] as const) {
+  test(`the composer shows focus on Name and Message, with AA placeholders (${theme})`, async ({ page }) => {
+    await openApp(page, { initialConfig: { theme } });
+    await page.getByTestId('new-orchestration-session').click();
+    const composer = dialog(page).getByTestId('create-new-composer');
+    const name = dialog(page).getByRole('textbox', { name: 'Session name' });
+    const message = dialog(page).getByRole('textbox', { name: 'Message' });
+    await expect(to(page)).toBeFocused();
+    const ring = () => composer.evaluate(node => getComputedStyle(node).boxShadow);
+    const fill = () => name.evaluate(node => getComputedStyle(node).backgroundColor);
+    const [restRing, restFill] = [await ring(), await fill()];
+    await page.keyboard.press('Tab');
+    await expect(name).toBeFocused();
+    await expect.poll(ring).not.toBe(restRing);
+    await expect.poll(fill).not.toBe(restFill);
+    const nameRing = await ring();
+    await page.keyboard.press('Tab');
+    await expect(message).toBeFocused();
+    // Message keeps the composer's ring, and the name row's fill goes, so the two read differently.
+    await expect.poll(ring).toBe(nameRing);
+    await expect.poll(fill).toBe(restFill);
+    // Placeholder against the composer's own surface.
+    const ratios = await composer.evaluate(node => {
+      const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+      const luminance = ([r, g, b]: number[]) => {
+        const channel = (c: number) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+      };
+      const background = luminance(rgb(getComputedStyle(node).backgroundColor));
+      return [...node.querySelectorAll('input[type="text"], textarea')].map(field => {
+        const text = luminance(rgb(getComputedStyle(field, '::placeholder').color));
+        return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+      });
+    });
+    expect(ratios).toHaveLength(2);
+    for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+}
+
 test('a quick second Esc after closing the To list leaves the page (QA #1809, finding 2)', async ({ page }) => {
   await openApp(page);
   for (let attempt = 0; attempt < 3; attempt += 1) {
