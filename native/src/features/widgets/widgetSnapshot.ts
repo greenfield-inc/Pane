@@ -7,6 +7,10 @@
  * lays out what it is given and works out ages ("3 min ago") when it draws.
  *
  * Changing a field's meaning needs a new `version`: the widgets ignore a file with another one.
+ *
+ * Two things the native side holds itself: the fixed links its headers and counts open
+ * (`pane://home`, `pane://home?tile=all|needs|working|ready`, `pane://recent`, which
+ * features/links/links.ts reads), and that data is out of date an hour after `updatedAt`.
  */
 export const WIDGET_SNAPSHOT_VERSION = 1;
 
@@ -101,16 +105,3 @@ export interface WidgetSnapshot {
   working: WidgetPaneRow[];
   ready: WidgetPaneRow[];
 }
-
-/** The fixed links the widgets' headers and counts open (features/links/links.ts reads them). */
-export const WIDGET_LINKS = {
-  home: 'pane://home',
-  recent: 'pane://recent',
-  all: 'pane://home?tile=all',
-  needs: 'pane://home?tile=needs',
-  working: 'pane://home?tile=working',
-  ready: 'pane://home?tile=ready',
-} as const;
-
-/** After this long without a fresh read the widgets call the data out of date. */
-export const WIDGET_STALE_AFTER_MS = 60 * 60_000;

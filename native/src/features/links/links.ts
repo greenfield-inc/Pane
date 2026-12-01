@@ -20,7 +20,7 @@ export interface OpenTarget {
 }
 
 /** Home's four counts, as a link names them. */
-export type HomeTile = 'all' | 'needs' | 'working' | 'ready';
+type HomeTile = 'all' | 'needs' | 'working' | 'ready';
 const HOME_TILES: readonly HomeTile[] = ['all', 'needs', 'working', 'ready'];
 
 export type IncomingLink =
