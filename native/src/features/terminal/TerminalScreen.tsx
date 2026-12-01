@@ -59,6 +59,7 @@ import { KEYS } from './keys';
 import { followsHost, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
+import { tabSwitchRefused } from './tabSwitchFailure';
 import { closeBeside, focusedTab, followOpen, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
@@ -256,10 +257,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   const selectPanel = (next: ToolPanel) => {
     applySplit(selectTab(split, next.id));
-    // The phone shows the tab either way; the computer keeps the one it had. While it can't be
-    // reached the connection bar already says so.
+    // The phone shows the tab either way; only the computer's own refusal is worth an alert.
     setActive.mutate([paneId, next.id], {
-      onError: error => { if (presence !== 'unreachable') alertFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
+      onError: error => { if (tabSwitchRefused(error, client.getState().status)) alertFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
     });
     if (resumeOnOpen && next.id !== focusedPanel?.id && pausedMarkOf(next)) resume(next);
   };

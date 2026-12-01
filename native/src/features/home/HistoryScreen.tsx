@@ -12,6 +12,7 @@ import { scaleBox, useTheme } from '@/theme';
 import { Icon, SkeletonSwap, Text } from '@/ui';
 
 import { Card, CardSkeleton, EmptyCard, RowDivider, STALE_OPACITY } from './BoardRows';
+import { historyTabLabel } from './historyLabel';
 import { todayBuckets } from './statusBoard';
 import { useHomeFeeds } from './useHomeData';
 
@@ -52,8 +53,7 @@ export function HistoryScreen() {
           <ConnectionBar notice={notice} onRetry={retry} />
           <View style={[styles.segments, { backgroundColor: theme.colors.surfaceRaised }]} accessibilityRole="tablist">
             {([['done', 'Done today', answered.length], ['stale', 'Stale', staleQuestions.length]] as const).map(([id, name, count]) => {
-              // A count still on its way is left out, never shown as 0.
-              const label = loaded || count > 0 ? `${name} · ${count}` : name;
+              const label = historyTabLabel(name, count, loaded);
               const on = id === tab;
               return (
                 <Pressable

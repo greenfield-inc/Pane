@@ -254,8 +254,8 @@ const styles = StyleSheet.create({
   copy: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' },
   // The block clips its corners, so the code scrolling under Copy never shows past them.
   codeBlock: { overflow: 'hidden' },
-  // Room for Copy at the end of the longest line.
-  codeContent: { paddingRight: 44 },
+  // Room for Copy at the end of the longest line, and for its whole touch target on a one-line block.
+  codeContent: { paddingRight: 44, minHeight: 44 },
   codeCopy: { position: 'absolute', top: 0, right: 0, borderBottomLeftRadius: 8 },
   image: { width: 220, height: 160, borderRadius: 10, resizeMode: 'cover' },
   stepLine: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },

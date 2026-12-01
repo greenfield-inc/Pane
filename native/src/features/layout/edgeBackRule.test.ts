@@ -21,6 +21,8 @@ describe('the left-edge swipe back', () => {
 
   it('stays put when the finger is heading back to the edge on release', () => {
     expect(completesBack(120, -300)).toBe(false);
+    expect(completesBack(120, -201)).toBe(false);
+    expect(completesBack(120, -200)).toBe(true);
     // A still finger wobbles a little either way.
     expect(completesBack(120, -40)).toBe(true);
   });
