@@ -10,6 +10,7 @@ import type {
   VoiceStreamingFinalizeRequest,
 } from '../../../shared/types/voiceTranscription';
 import { voiceKeyProblem, type VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
+import { PaneError } from '../../../shared/paneError';
 import {
   boundary,
   decodeBoundary,
@@ -234,6 +235,15 @@ export class VoiceTranscriptionService {
         Authorization: `Token ${deepgramApiKey}`,
       },
     });
+    // The key is real but may not create tokens: Deepgram allows that from the Member role up.
+    if (response.status === 403) {
+      const reason = providerRefusal(await response.text());
+      throw new PaneError(
+        'ERR_VOICE_TOKEN_FORBIDDEN',
+        `Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403${reason ? `: ${reason}` : ''}). It needs a key with the Member role or higher. Nothing was recorded.`,
+        'Save such a key there, or switch dictation to Recorded.',
+      );
+    }
     const payload = await readProviderJson(response, 'Deepgram token grant failed', deepgramGrantResponseSchema);
     const expiresIn = payload.expires_in !== undefined && Number.isFinite(payload.expires_in)
       ? payload.expires_in
@@ -586,6 +596,15 @@ function normalizeDeepgramMetadata(metadata: VoiceStreamingFinalizeRequest['meta
   };
 }
 
+/** A provider's own reason from a refusal's body, or null when the body gives none. */
+function providerRefusal(body: string): string | null {
+  try {
+    return extractProviderMessage(decodeBoundary(JSON.parse(body), boundary.json));
+  } catch {
+    return null;
+  }
+}
+
 async function readProviderJson<Value>(
   response: Response,
   fallbackMessage: string,
@@ -629,6 +648,8 @@ function extractProviderMessage(payload: JsonValue): string | null {
     record.message,
     record.error,
     record.detail,
+    // Deepgram's field.
+    record.err_msg,
   ];
 
   for (const candidate of candidates) {
@@ -819,7 +840,9 @@ function firstNonEmpty(...values: Array<string | undefined>): string | undefined
 /**
  * Asks Deepgram whether it takes `key`, by listing the key's projects. A refusal is 401; a 403
  * can be a working key scoped without project access, so it and any other non-success mean Pane
- * couldn't tell. Never logs or returns the key.
+ * couldn't tell. A key Deepgram takes is then asked for a token, as live dictation on a computer
+ * does first: a 403 there is a known limit (the key is below the Member role) and is said so; any
+ * other answer, or none, leaves the key accepted. Never logs or returns the key.
  */
 export async function checkDeepgramKey(key: string): Promise<VoiceKeyCheck> {
   const problem = voiceKeyProblem('deepgramApiKey', key);
@@ -833,7 +856,18 @@ export async function checkDeepgramKey(key: string): Promise<VoiceKeyCheck> {
   } catch (error) {
     return { result: 'unchecked', message: `Saved, but Pane couldn't reach Deepgram to check the key (${error instanceof Error ? error.message : String(error)}). Live dictation will say if Deepgram refuses it.` };
   }
-  if (status >= 200 && status < 300) return { result: 'accepted', message: 'Deepgram accepted this key.' };
+  if (status >= 200 && status < 300) {
+    // A real key may still be refused a token, which live dictation on this computer asks for first.
+    const grant = await fetch(DEEPGRAM_AUTH_GRANT_ENDPOINT, {
+      method: 'POST',
+      headers: { Authorization: `Token ${key}` },
+      signal: AbortSignal.timeout(KEY_CHECK_TIMEOUT_MS),
+    }).then(response => response.status, () => 0);
+    if (grant === 403) {
+      return { result: 'unchecked', message: 'Saved. Deepgram accepts this key but will not let it create tokens (HTTP 403), which live dictation on this computer needs. Use a key with the Member role or higher, or dictate in Recorded mode.' };
+    }
+    return { result: 'accepted', message: 'Deepgram accepted this key.' };
+  }
   if (status === 401) {
     return { result: 'rejected', message: 'Saved, but Deepgram rejected this key (HTTP 401). Copy a current key from console.deepgram.com and paste it again.' };
   }

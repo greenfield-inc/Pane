@@ -217,8 +217,9 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-input-box[data-dictating] > textarea { position:absolute; inset:0; height:100% !important; opacity:0; pointer-events:none; }
 .chat-dictation-preview { overflow-y:auto; white-space:pre-wrap; overflow-wrap:break-word; }
 .chat-dictation-words { color:var(--chat-muted-foreground); }
-.chat-dictation-note { display:flex; align-items:baseline; gap:12px; padding:0 10px; font-size:13px; line-height:18px; color:var(--color-status-error); }
-.chat-dictation-note-text { flex:1; min-width:0; }
+.chat-dictation-note { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; padding:0 10px; font-size:13px; line-height:18px; color:var(--color-status-error); }
+/* In a narrow column the buttons drop under the text instead of squeezing it into a strip. */
+.chat-dictation-note-text { flex:1 1 16rem; min-width:0; }
 .chat-dictation-note button { flex-shrink:0; font-weight:600; color:var(--chat-foreground); }
 .chat-input-box > .chat-queue-input:not(.chat-input-highlight) { background:transparent; }
 .chat-queue-editing .chat-input-box { border-radius:8px; background:var(--chat-background); }

@@ -79,13 +79,32 @@ presses Enter for a terminal agent, and never presses Enter in a plain shell.
 
 ### Microphone permission
 
-- **macOS:** the first hold asks for microphone access. If you said no, allow
-  Pane in **System Settings › Privacy & Security › Microphone**, then hold
-  again.
-- **Windows:** allow desktop apps in **Settings › Privacy & security ›
-  Microphone**.
-- **Linux:** Pane uses the default input device. If none is found, Pane says
-  so.
+When the microphone does not open, the note says which of three things
+happened and offers the settings page that fixes it; once you have opened that
+page, the button becomes **Try again**. A press on the mic also tries again.
+
+- **The system blocks it.**
+  - **macOS:** the first recording asks for microphone access in macOS's own
+    prompt. If you said no, **Open Privacy & Security** opens **System
+    Settings › Privacy & Security › Microphone**: turn Pane on there.
+  - **Windows:** **Open microphone settings** opens **Settings › Privacy &
+    security › Microphone**: turn on **Microphone access** and **Let desktop
+    apps access your microphone**.
+  - **Linux:** the note says to allow Pane in your desktop's privacy or sound
+    settings; there is no page Pane can open.
+- **No microphone was found**, or **it did not start** (another app may be
+  holding it): **Open sound settings** opens the system's sound settings on
+  macOS and Windows.
+
+A voice service that refuses the saved key is not a microphone problem, even
+when its reason says "permissions": the note quotes the service and offers
+**Open Settings**. Live dictation on a computer asks Deepgram for a short-lived
+token, which Deepgram issues only to a key with the Member role or higher; with
+a lesser key, save another one or switch the mic to **Recorded**.
+
+The sentences and the settings addresses are in
+`shared/voice/microphoneAccess.ts`; `main/src/ipc/microphone.ts` reads what
+the OS allows and opens the page.
 
 ## Button letters
 

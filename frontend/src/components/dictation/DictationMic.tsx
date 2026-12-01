@@ -31,6 +31,8 @@ export interface PanelDictation {
   /** The Dictate key as people read it, or '' when it has none. */
   shortcut: string;
   toggle: () => void;
+  /** Runs the problem's action: Settings, the system's settings, or another try. */
+  act: () => void;
   dismiss: () => void;
 }
 
@@ -45,6 +47,7 @@ export function usePanelDictation(panelId: string, blocked: boolean): PanelDicta
   const problem = useDictationStore(state => state.problem);
   const host = useDictationStore(state => state.host);
   const toggle = useDictationStore(state => state.toggle);
+  const act = useDictationStore(state => state.act);
   const dismiss = useDictationStore(state => state.dismiss);
   const keys = useHotkeyStore(state => state.hotkeys.get('dictate-hold')?.keys ?? '');
   const mine = recording !== 'idle' && recordingPanel === panelId;
@@ -65,6 +68,7 @@ export function usePanelDictation(panelId: string, blocked: boolean): PanelDicta
     problem: problem?.panelId === panelId ? problem : null,
     shortcut: keys ? formatKeyDisplay(keys) : '',
     toggle: () => toggle(panelId),
+    act,
     dismiss,
   };
 }
@@ -181,6 +185,17 @@ export function ChatDictationPreview({ draft, dictation }: { draft: string; dict
   </div>;
 }
 
+/**
+ * The buttons after a problem's text, the same wherever it shows: its way out first (Settings, the
+ * system's own settings, then Try again once that page was opened), and Dismiss after it.
+ */
+export function DictationProblemButtons({ problem, onAct, onDismiss, actionClassName, dismissClassName }: { problem: DictationProblem; onAct: () => void; onDismiss: () => void; actionClassName?: string; dismissClassName?: string }) {
+  return <>
+    {problem.action && <button type="button" className={actionClassName} data-testid="dictation-problem-action" onMouseDown={keepFocus} onClick={onAct}>{problem.action.label}</button>}
+    <button type="button" className={dismissClassName} onMouseDown={keepFocus} onClick={onDismiss}>Dismiss</button>
+  </>;
+}
+
 /** Whether `dictation` has words to show in its tab's box. */
 export function hasDictationWords(dictation: PanelDictation): boolean {
   return dictation.phase !== 'idle' && (dictation.heard.length > 0 || dictation.hearing.length > 0);
@@ -192,8 +207,7 @@ export function ChatDictationNote({ dictation }: { dictation: PanelDictation }) 
   if (!problem) return null;
   return <div role="status" className="chat-dictation-note" data-testid="chat-dictation-note">
     <span className="chat-dictation-note-text">{problem.text}</span>
-    {problem.settings && <button type="button" onMouseDown={keepFocus} onClick={() => { dictation.dismiss(); requestOpenSettings({ category: 'integrations' }); }}>Open Settings</button>}
-    <button type="button" onMouseDown={keepFocus} onClick={dictation.dismiss}>Dismiss</button>
+    <DictationProblemButtons problem={problem} onAct={dictation.act} onDismiss={dictation.dismiss} />
   </div>;
 }
 
@@ -244,10 +258,10 @@ export function TerminalDictationMic({ dictation, onPressed }: { dictation: Pane
 export function TerminalDictationLine({ dictation }: { dictation: PanelDictation }) {
   const { phase, problem, heard, hearing, shortcut } = dictation;
   if (problem && phase === 'idle') {
-    return <div role="status" data-testid="terminal-dictation-line" className="flex items-center gap-3 bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
-      <span className="min-w-0 flex-1">{problem.text}</span>
-      {problem.settings && <button type="button" className="shrink-0 font-semibold text-text-primary" onMouseDown={keepFocus} onClick={() => { dictation.dismiss(); requestOpenSettings({ category: 'integrations' }); }}>Open Settings</button>}
-      <button type="button" className="shrink-0 font-semibold text-text-primary" onMouseDown={keepFocus} onClick={dictation.dismiss}>Dismiss</button>
+    // In a narrow terminal the buttons drop under the text instead of squeezing it into a strip.
+    return <div role="status" data-testid="terminal-dictation-line" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
+      <span className="min-w-0 flex-1 basis-64">{problem.text}</span>
+      <DictationProblemButtons problem={problem} onAct={dictation.act} onDismiss={dictation.dismiss} actionClassName="shrink-0 font-semibold text-text-primary" dismissClassName="shrink-0 font-semibold text-text-primary" />
     </div>;
   }
   if (phase === 'idle') return null;

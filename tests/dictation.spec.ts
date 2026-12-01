@@ -16,7 +16,17 @@ interface VoiceStub {
   drop(): void;
   /** How many live connections were opened. */
   opened(): number;
+  /** The microphone from now on: it opens, or getUserMedia refuses it the way a blocked, missing or busy one does. */
+  microphone: Microphone;
+  /** The system settings pages Pane was asked to open, in order. */
+  settingsOpened: string[];
+  /** What opening a system settings page does from now on: it opens, the OS refuses, or the call itself fails. */
+  settings: 'opens' | 'refused' | 'fails';
+  /** What was asked of this computer's microphone, in order: "access:<ask>" for a read of what the OS allows, "open" for getUserMedia. */
+  asked: string[];
 }
+
+type Microphone = 'open' | 'denied' | 'missing' | 'busy';
 
 declare global {
   interface Window { __voice: VoiceStub }
@@ -48,8 +58,10 @@ const CLEANED = 'Run the tests again and show me only the failures.';
  * This machine's voice setup: which modes it has keys for, a microphone that opens (or refuses),
  * and a live voice service the test speaks through.
  */
-async function installVoice(page: Page, { modes, microphone = 'open', text = CLEANED }: { modes: string[]; microphone?: 'open' | 'denied'; text?: string }): Promise<void> {
-  await page.addInitScript(({ availableModes, mic, cleaned }: { availableModes: string[]; mic: string; cleaned: string }) => {
+async function installVoice(page: Page, { modes, microphone = 'open', text = CLEANED, platform = 'win32' }: { modes: string[]; microphone?: Microphone; text?: string; platform?: 'win32' | 'darwin' }): Promise<void> {
+  await page.addInitScript(({ availableModes, mic, cleaned, os }: { availableModes: string[]; mic: Microphone; cleaned: string; os: 'win32' | 'darwin' }) => {
+    // The renderer reads the OS from navigator.platform (frontend/src/utils/platformUtils.ts).
+    Object.defineProperty(navigator, 'platform', { configurable: true, get: () => (os === 'darwin' ? 'MacIntel' : 'Win32') });
     // SAFETY: installElectronApiMock defined window.electronAPI just before, with an invoke function.
     const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
     const invoke = api.invoke.bind(api);
@@ -58,12 +70,27 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
       if (channel === 'voice:deepgram-token') return Promise.resolve({ accessToken: 'test-token', expiresIn: 30, expiresAt: Date.now() + 30_000 });
       // The host's cleanup pass: capitals and a full stop.
       if (channel === 'voice:finalize-streaming') return Promise.resolve({ mode: 'streaming', provider: 'deepgram/nova-3', text: cleaned, rawText: 'run the tests again and show me only the failures' });
+      // This computer's privacy settings refuse the microphone while it is 'denied'.
+      if (channel === 'microphone:access') {
+        window.__voice.asked.push(`access:${String(args[0])}`);
+        return Promise.resolve({ platform: os, status: window.__voice.microphone === 'denied' ? 'denied' : 'granted' });
+      }
+      if (channel === 'microphone:open-settings') {
+        window.__voice.settingsOpened.push(String(args[0]));
+        if (window.__voice.settings === 'fails') return Promise.reject(new Error("Error invoking remote method 'microphone:open-settings': Error: the settings app is missing"));
+        if (window.__voice.settings === 'refused') return Promise.resolve({ success: false, error: 'Pane could not open your system settings (no handler for ms-settings). Open them yourself, then try again.' });
+        return Promise.resolve({ success: true });
+      }
       return invoke(channel, ...args);
     };
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       configurable: true,
       value: async () => {
-        if (mic === 'denied') throw new DOMException('Permission denied', 'NotAllowedError');
+        window.__voice.asked.push('open');
+        // Chromium's own errors for each case.
+        if (window.__voice.microphone === 'denied') throw new DOMException('Permission denied', 'NotAllowedError');
+        if (window.__voice.microphone === 'missing') throw new DOMException('Requested device not found', 'NotFoundError');
+        if (window.__voice.microphone === 'busy') throw new DOMException('Could not start audio source', 'NotReadableError');
         const context = new AudioContext();
         const oscillator = context.createOscillator();
         const destination = context.createMediaStreamDestination();
@@ -102,8 +129,12 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
       say: (transcript, final) => live?.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'Results', is_final: final, channel: { alternatives: [{ transcript }] } }) })),
       drop: () => { if (live instanceof VoiceSocket) live.close(); },
       opened: () => opened,
+      microphone: mic,
+      settingsOpened: [],
+      settings: 'opens',
+      asked: [],
     };
-  }, { availableModes: modes, mic: microphone, cleaned: text });
+  }, { availableModes: modes, mic: microphone, cleaned: text, os: platform });
 }
 
 async function openTerminal(page: Page, voice: Parameters<typeof installVoice>[1], preferences: Record<string, string> = {}): Promise<void> {
@@ -207,14 +238,190 @@ test.describe('the terminal\'s mic', () => {
     await expect(mic).toHaveAccessibleName('Dictate');
   });
 
-  test('says how to allow the microphone when the system blocks it', async ({ page }, testInfo) => {
+  test('a microphone the system blocks: says which toggle, opens the system\'s microphone settings, then offers another try', async ({ page }, testInfo) => {
     await openTerminal(page, { modes: ['streaming'], microphone: 'denied' });
     const { screen, mic, line } = agentTab(page);
     await screen.hover();
     await mic.click();
-    await expect(line).toContainText('The microphone is blocked. Allow desktop apps to use it in your system\'s privacy settings, then try again.');
+    await expect(line).toContainText('Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.');
     await expect(mic).toHaveAccessibleName('Dictate');
+    const action = line.getByTestId('dictation-problem-action');
+    await expect(action).toHaveText('Open microphone settings');
+    // The way out comes first; Dismiss is the second choice.
+    await expect(line.getByRole('button')).toHaveText(['Open microphone settings', 'Dismiss']);
     await page.screenshot({ path: testInfo.outputPath('terminal-6-no-permission.png') });
+
+    await action.click();
+    expect(await page.evaluate(() => window.__voice.settingsOpened)).toEqual(['privacy']);
+    await expect(action).toHaveText('Try again');
+    await expect(line).toContainText('Windows is blocking the microphone.');
+    await page.screenshot({ path: testInfo.outputPath('terminal-6b-try-again.png') });
+
+    // Still blocked: the same note comes back, with the way to the settings again.
+    await action.click();
+    await expect(action).toHaveText('Open microphone settings');
+
+    // The person turned the toggle on: the next try records.
+    await page.evaluate(() => { window.__voice.microphone = 'open'; });
+    await action.click();
+    await expect(action).toHaveText('Try again');
+    await action.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await expect(line).toContainText('Listening…');
+    await mic.click();
+  });
+
+  test('after a blocked microphone is allowed, a press on the mic itself records', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'], microphone: 'denied' });
+    const { screen, mic, line } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(line.getByTestId('dictation-problem-action')).toHaveText('Open microphone settings');
+    await page.evaluate(() => { window.__voice.microphone = 'open'; });
+    await screen.hover();
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await mic.click();
+  });
+
+  for (const [microphone, sentence] of [
+    ['missing', 'No microphone was found. Plug one in, or turn it on in your sound settings, then try again.'],
+    ['busy', 'The microphone did not start. Another app may be holding it: close that app, or choose another input in your sound settings, then try again.'],
+  ] as const) {
+    test(`a ${microphone} microphone is not called blocked: it says so and opens the sound settings`, async ({ page }, testInfo) => {
+      await openTerminal(page, { modes: ['streaming'], microphone });
+      const { screen, mic, line } = agentTab(page);
+      await screen.hover();
+      await mic.click();
+      await expect(line).toContainText(sentence);
+      await expect(line).not.toContainText('blocking');
+      const action = line.getByTestId('dictation-problem-action');
+      await expect(action).toHaveText('Open sound settings');
+      await page.screenshot({ path: testInfo.outputPath(`terminal-6-${microphone}.png`) });
+      await action.click();
+      expect(await page.evaluate(() => window.__voice.settingsOpened)).toEqual(['sound']);
+      await expect(action).toHaveText('Try again');
+      await line.getByRole('button', { name: 'Dismiss' }).click();
+      await expect(line).toHaveCount(0);
+    });
+  }
+
+  test('on macOS, asks the system for the microphone before the recording opens it, and a refusal leads to Privacy & Security', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'], microphone: 'denied', platform: 'darwin' });
+    const { screen, mic, line } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('macOS is blocking the microphone for Pane. Turn Pane on in System Settings › Privacy & Security › Microphone, then try again.');
+    // The ask (true: show the system prompt if the person was never asked) comes first, then the recording, then a plain read for the note.
+    expect(await page.evaluate(() => window.__voice.asked)).toEqual(['access:true', 'open', 'access:false']);
+    const action = line.getByTestId('dictation-problem-action');
+    await expect(action).toHaveText('Open Privacy & Security');
+    await action.click();
+    expect(await page.evaluate(() => window.__voice.settingsOpened)).toEqual(['privacy']);
+    await expect(action).toHaveText('Try again');
+  });
+
+  test('on Windows the recording starts without asking the system first', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'] });
+    const { screen, mic } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    expect(await page.evaluate(() => window.__voice.asked)).toEqual(['open']);
+    await mic.click();
+  });
+
+  for (const [settings, sentence] of [
+    ['refused', 'Pane could not open your system settings (no handler for ms-settings). Open them yourself, then try again.'],
+    ['fails', 'the settings app is missing'],
+  ] as const) {
+    test(`when the system settings page ${settings === 'refused' ? 'is refused by the OS' : 'cannot be asked for'}, the note says why and offers another try`, async ({ page }) => {
+      await openTerminal(page, { modes: ['streaming'], microphone: 'denied' });
+      await page.evaluate(how => { window.__voice.settings = how; }, settings);
+      const { screen, mic, line } = agentTab(page);
+      await screen.hover();
+      await mic.click();
+      await line.getByRole('button', { name: 'Open microphone settings' }).click();
+      await expect(line).toContainText(sentence);
+      await expect(line).not.toContainText('Error invoking remote method');
+      await expect(line.getByRole('button')).toHaveText(['Try again', 'Dismiss']);
+    });
+  }
+
+  test('a blocked microphone gets the same note in Recorded mode', async ({ page }) => {
+    await openTerminal(page, { modes: ['recorded'], microphone: 'denied' });
+    const { screen, mic, line } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('Windows is blocking the microphone.');
+    await expect(line.getByTestId('dictation-problem-action')).toHaveText('Open microphone settings');
+  });
+
+  test('in a narrow terminal the note\'s buttons drop under its text', async ({ page }, testInfo) => {
+    await openTerminal(page, { modes: ['streaming'], microphone: 'denied' });
+    await page.setViewportSize({ width: 760, height: 720 });
+    const { screen, mic, line } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    const action = line.getByTestId('dictation-problem-action');
+    await expect(action).toBeVisible();
+    const text = await line.locator('span').first().boundingBox();
+    const button = await action.boundingBox();
+    const whole = await line.boundingBox();
+    if (!text || !button || !whole) throw new Error('The note is not drawn');
+    await page.screenshot({ path: testInfo.outputPath('terminal-6d-narrow.png') });
+    test.skip(whole.width > 420, `The terminal is ${Math.round(whole.width)}px wide at this window size: too wide for the note to wrap.`);
+    expect(button.y).toBeGreaterThanOrEqual(text.y + text.height - 1);
+    expect(text.width).toBeGreaterThan(whole.width * 0.8);
+  });
+
+  test('a refused key is known by its error code, whatever its sentence says', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'] });
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defined window.electronAPI, with an invoke function.
+      const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
+      const invoke = api.invoke.bind(api);
+      let refusals = 0;
+      api.invoke = (channel, ...args) => {
+        if (channel !== 'voice:deepgram-token') return invoke(channel, ...args);
+        refusals += 1;
+        // First a coded refusal that names neither the key nor a status; then a coded error that is not about the key but mentions one.
+        return Promise.reject(new Error(refusals === 1
+          ? "Error invoking remote method 'voice:deepgram-token': Error [ERR_VOICE_TOKEN_FORBIDDEN]: Deepgram said no."
+          : "Error invoking remote method 'voice:deepgram-token': Error [ERR_REMOTE_OFFLINE]: The host is offline, so its key could not be used."));
+      };
+    });
+    const { screen, mic, line } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('Deepgram said no.');
+    await expect(line.getByRole('button')).toHaveText(['Open Settings', 'Dismiss']);
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('The host is offline');
+    await expect(line.getByRole('button')).toHaveText(['Dismiss']);
+  });
+
+  test('a voice service that refuses the key for "permissions" is not called a blocked microphone', async ({ page }, testInfo) => {
+    await openTerminal(page, { modes: ['streaming'] });
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defined window.electronAPI, with an invoke function.
+      const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
+      const invoke = api.invoke.bind(api);
+      // What Electron hands back when Deepgram forbids the key to create a token (voiceTranscriptionService.ts).
+      api.invoke = (channel, ...args) => channel === 'voice:deepgram-token'
+        ? Promise.reject(new Error("Error invoking remote method 'voice:deepgram-token': Error [ERR_VOICE_TOKEN_FORBIDDEN]: Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403: Insufficient permissions.). It needs a key with the Member role or higher. Nothing was recorded. Next: Save such a key there, or switch dictation to Recorded."))
+        : invoke(channel, ...args);
+    });
+    const { screen, mic, line } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403: Insufficient permissions.).');
+    await expect(line).toContainText('switch dictation to Recorded');
+    await expect(line).not.toContainText('microphone');
+    await expect(line.getByTestId('dictation-problem-action')).toHaveText('Open Settings');
+    expect(await page.evaluate(() => window.__voice.settingsOpened)).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath('terminal-6c-key-may-not-create-tokens.png') });
   });
 
   test('keeps the words heard when the voice connection drops, and says so', async ({ page }, testInfo) => {
@@ -460,11 +667,33 @@ test.describe('the chat composer\'s mic', () => {
     expect(noteBox.y + noteBox.height).toBeLessThanOrEqual(composer.y + 1);
     await page.locator('.chat-composer-footer').screenshot({ path: testInfo.outputPath('chat-4-error.png') });
     await page.evaluate(() => window.qaDictation('no-permission'));
-    await expect(note).toContainText('The microphone is blocked.');
+    await expect(note).toContainText('Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.');
+    await expect(note.getByRole('button')).toHaveText(['Open microphone settings', 'Dismiss']);
     await page.locator('.chat-composer-footer').screenshot({ path: testInfo.outputPath('chat-6-no-permission.png') });
+    await note.getByRole('button', { name: 'Open microphone settings' }).click();
+    expect(await calls(page)).toEqual(['act']);
+    await page.evaluate(() => window.qaDictation('try-again'));
+    await expect(note.getByRole('button')).toHaveText(['Try again', 'Dismiss']);
+    await page.locator('.chat-composer-footer').screenshot({ path: testInfo.outputPath('chat-6b-try-again.png') });
     await note.getByRole('button', { name: 'Dismiss' }).click();
     await expect(note).toHaveCount(0);
   });
+
+  for (const width of [340, 640]) {
+    test(`the blocked-microphone note and its buttons stay inside a ${width}px column`, async ({ page }, testInfo) => {
+      await openComposer(page, `width=${width}&dictation=no-permission`);
+      const note = page.getByTestId('chat-dictation-note');
+      const column = await page.locator('.chat-composer').boundingBox();
+      if (!column) throw new Error('No composer');
+      for (const button of await note.getByRole('button').all()) {
+        const box = await button.boundingBox();
+        if (!box) throw new Error('A button of the note is not drawn');
+        expect(box.x).toBeGreaterThanOrEqual(column.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(column.x + column.width + 0.5);
+      }
+      await page.locator('.chat-composer-footer').screenshot({ path: testInfo.outputPath(`chat-6-no-permission-${width}.png`) });
+    });
+  }
 
   test('is dimmed and takes no press while another tab records or the voice setup is still loading', async ({ page }) => {
     await openComposer(page, 'width=640&dictation=elsewhere');
@@ -512,9 +741,9 @@ test.describe('the chat composer\'s mic', () => {
 });
 
 /** The chat tab's composer with the desktop's own dictation layer over it: the mic records for real. */
-async function openRecordingComposer(page: Page, preferences: Record<string, string> = {}): Promise<void> {
+async function openRecordingComposer(page: Page, preferences: Record<string, string> = {}, microphone: Microphone = 'open'): Promise<void> {
   await installElectronApiMock(page, { initialPreferences: { dictation_mode: '', dictation_send_on_stop: 'false', ...preferences } });
-  await installVoice(page, { modes: ['streaming'] });
+  await installVoice(page, { modes: ['streaming'], microphone });
   await openComposer(page, 'width=640&dictation=real');
 }
 
@@ -548,6 +777,27 @@ test.describe('recording into a chat', () => {
     await mic.click();
     await expect.poll(() => sentTexts(page)).toEqual([CLEANED]);
     await expect(page.getByRole('textbox', { name: /^Message / })).toHaveValue('');
+  });
+
+  test('a blocked microphone leads to the system\'s settings and back: the note offers Try again, and it records', async ({ page }) => {
+    await openRecordingComposer(page, {}, 'denied');
+    const input = page.getByRole('textbox', { name: /^Message / });
+    const mic = page.getByTestId('chat-mic');
+    const note = page.getByTestId('chat-dictation-note');
+    await input.fill('Before you push:');
+    await mic.click();
+    await expect(note).toContainText('Windows is blocking the microphone.');
+    await note.getByRole('button', { name: 'Open microphone settings' }).click();
+    expect(await page.evaluate(() => window.__voice.settingsOpened)).toEqual(['privacy']);
+    await expect(note.getByRole('button')).toHaveText(['Try again', 'Dismiss']);
+
+    await page.evaluate(() => { window.__voice.microphone = 'open'; });
+    await note.getByRole('button', { name: 'Try again' }).click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await expect(note).toHaveCount(0);
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await mic.click();
+    await expect(input).toHaveValue('Before you push: ' + CLEANED);
   });
 
   test('after the options menu closes, typing goes to the message box again', async ({ page }) => {

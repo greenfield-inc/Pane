@@ -190,8 +190,9 @@ const DICTATION = new Map<string, DictationState>([
   ['listening', { phase: 'listening', panelId: 'composer', ...HEARD }],
   ['finishing', { phase: 'transcribing', panelId: 'composer', ...HEARD }],
   ['elsewhere', { phase: 'listening', panelId: 'another-tab' }],
-  ['error', { problem: { text: 'The voice connection dropped. Kept what was heard.', settings: false, panelId: 'composer' } }],
-  ['no-permission', { problem: { text: "The microphone is blocked. Allow desktop apps to use it in your system's privacy settings, then try again.", settings: false, panelId: 'composer' } }],
+  ['error', { problem: { text: 'The voice connection dropped. Kept what was heard.', action: null, panelId: 'composer' } }],
+  ['no-permission', { problem: { text: 'Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.', action: { kind: 'system-settings', label: 'Open microphone settings', page: 'privacy' }, panelId: 'composer' } }],
+  ['try-again', { problem: { text: 'Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.', action: { kind: 'retry', label: 'Try again' }, panelId: 'composer' } }],
 ]);
 declare global { interface Window { qaDictation: (state: string) => void } }
 window.qaDictation = state => {
@@ -201,6 +202,7 @@ window.qaDictation = state => {
   ready: true, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null,
   host: { availableModes: ['streaming'], defaultMode: 'streaming' },
   toggle: panelId => { window.qaCalls.push(`dictate:${panelId ?? ''}`); },
+  act: () => { window.qaCalls.push('act'); },
   dismiss: () => useDictationStore.setState({ problem: null }),
     ...named,
     startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,
