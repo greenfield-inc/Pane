@@ -28,9 +28,9 @@ export function machineColorVar(slot: number): string {
   return `var(--color-machine-${slot + 1})`;
 }
 
-/** "travel-laptop · macOS": what a mark's tooltip says. */
-export function machineMarkTitle(machine: { name: string; os: MachineOs | null }): string {
-  return machine.os ? `${machine.name} · ${machine.os}` : machine.name;
+/** "travel-laptop · macOS": what a mark's tooltip says, ending "· offline" for a machine that stopped answering. */
+export function machineMarkTitle(machine: { name: string; os: MachineOs | null }, offline = false): string {
+  return [machine.name, machine.os, offline && 'offline'].filter(Boolean).join(' · ');
 }
 
 /**
@@ -62,12 +62,13 @@ export function MachineMark({ letters, slot, presence = 'solid', size, className
 
 /**
  * A row's machine: its 18px mark, read as "on travel-laptop". The row puts it in a fixed
- * 18px box, so names of any length line up down the list.
+ * 18px box, so names of any length line up down the list. A machine that stopped answering
+ * dims its mark and reads "on travel-laptop, offline"; the rest of the row keeps its own look.
  */
-export function MachineRowMark({ machine, className }: { machine: { name: string; letters: string; slot: number }; className?: string }) {
+export function MachineRowMark({ machine, offline = false, className }: { machine: { name: string; letters: string; slot: number }; offline?: boolean; className?: string }) {
   return (
-    <span role="img" aria-label={`on ${machine.name}`} data-testid="machine-row-mark" className={cn('inline-flex flex-none', className)}>
-      <MachineMark letters={machine.letters} slot={machine.slot} size="row" />
+    <span role="img" aria-label={`on ${machine.name}${offline ? ', offline' : ''}`} data-testid="machine-row-mark" className={cn('inline-flex flex-none', className)}>
+      <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence={offline ? 'dimmed' : 'solid'} />
     </span>
   );
 }

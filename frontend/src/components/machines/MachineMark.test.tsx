@@ -14,5 +14,14 @@ describe('MachineMark', () => {
     expect(markup).toMatch(/role="img" aria-label="on travel-laptop"/);
     expect(machineMarkTitle({ name: 'travel-laptop', os: 'macOS' })).toBe('travel-laptop · macOS');
     expect(machineMarkTitle({ name: 'cloud-vm', os: null })).toBe('cloud-vm');
+    expect(markup).toContain('data-presence="solid"');
+  });
+
+  it('dims the row mark of a machine that stopped answering, and says offline in its label and title', () => {
+    const markup = renderToStaticMarkup(<MachineRowMark machine={{ name: 'travel-laptop', letters: 'T', slot: 0 }} offline />);
+    expect(markup).toMatch(/role="img" aria-label="on travel-laptop, offline"/);
+    expect(markup).toContain('data-presence="dimmed"');
+    expect(machineMarkTitle({ name: 'travel-laptop', os: 'macOS' }, true)).toBe('travel-laptop · macOS · offline');
+    expect(machineMarkTitle({ name: 'cloud-vm', os: null }, true)).toBe('cloud-vm · offline');
   });
 });
