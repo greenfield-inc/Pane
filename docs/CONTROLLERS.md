@@ -69,6 +69,14 @@ toolbar, from the Dictate key, and from Search ("Dictate"). Right-click the
 mic for its options: Live or Recorded, **Send when I stop**, and the voice
 keys in Settings.
 
+A recording belongs to the tab it started in. Switch to another tab and it
+stops: the words so far go into the first tab's box, unsent, with a line there
+saying so; if that tab was closed, the words are dropped and a bar says so. A
+terminal gets its words as one line, since it reads a line break in a paste as
+Enter. **Send when I stop** is off until you turn it on. It applies to every
+way of dictating (the mic, the Dictate key and R2), sends a chat message or
+presses Enter for a terminal agent, and never presses Enter in a plain shell.
+
 ### Microphone permission
 
 - **macOS:** the first hold asks for microphone access. If you said no, allow

@@ -13,6 +13,8 @@ export interface ControllerTarget {
   insertText(text: string): void;
   /** Y: the chat's Send, or Enter on its own in a terminal. */
   send(): void;
+  /** "Send when I stop" may send here: a chat, or a terminal running an agent. A plain shell never gets Enter by itself. */
+  sendsOnStop(): boolean;
   jumpToBottom(): void;
   /** The D-pad, A and the key pad's keys; terminals only. */
   pressKey?(key: TerminalKey): void;
@@ -58,6 +60,7 @@ export function useControllerTarget(ref: RefObject<Element | null>, target: Cont
       kind,
       insertText: text => latest.current.insertText(text),
       send: () => latest.current.send(),
+      sendsOnStop: () => latest.current.sendsOnStop(),
       jumpToBottom: () => latest.current.jumpToBottom(),
       pressKey: key => latest.current.pressKey?.(key),
     });
@@ -75,6 +78,14 @@ export function controllerTargetFor(panelId: string): ControllerTarget | null {
 function isShown(element: Element): boolean {
   const rect = element.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
+}
+
+/** Whether `target`'s tab is on screen, behind another tab ('hidden'), or closed ('gone'). */
+export function controllerTargetPresence(target: ControllerTarget): 'shown' | 'hidden' | 'gone' {
+  for (const [element, registered] of targets) {
+    if (registered === target) return element.isConnected && isShown(element) ? 'shown' : 'hidden';
+  }
+  return 'gone';
 }
 
 /** The target focus is in, else the one in the focused split of the main area. */

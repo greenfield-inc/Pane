@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
 import { LinkPopoverHost } from '../../frontend/src/components/links/LinkPopover';
+import { ListeningBar, useControllerDictation } from '../../frontend/src/controller/ControllerDictation';
 import { useDictationStore } from '../../frontend/src/stores/dictationStore';
 import type { AgentChatConfigOption } from '../../shared/types/agentChat';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
@@ -206,7 +207,13 @@ window.qaDictation = state => {
   });
 };
 const dictationParam = params.get('dictation');
-if (dictationParam) window.qaDictation(dictationParam);
+// ?dictation=real: the desktop's own dictation layer runs over the panel, so the mic records for real
+// (the test supplies the microphone, the voice service and window.electronAPI).
+const realDictation = dictationParam === 'real';
+if (dictationParam && !realDictation) window.qaDictation(dictationParam);
+function RealDictation() {
+  return <ListeningBar dictation={useControllerDictation()} />;
+}
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
@@ -217,6 +224,7 @@ const render = (mounted: boolean) => root.render(<StrictMode>
     </div>
   </div>
   <LinkPopoverHost />
+  {realDictation && <RealDictation />}
 </StrictMode>);
 declare global { interface Window { qaSwitchAway: () => Promise<void> } }
 window.qaSwitchAway = async () => {

@@ -15,19 +15,23 @@ import type {
   VoiceTranscriptionRequest,
   VoiceTranscriptionResult,
 } from '../../../shared/types/voiceTranscription';
-import { pickDictationMode, type DictationPhase } from '../../../shared/voice/dictationMic';
+import { dictationForTerminal, pickDictationMode, type DictationPhase } from '../../../shared/voice/dictationMic';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
 import { loadDictationHost, loadDictationPreferences, useDictationStore, type DictationProblem } from '../stores/dictationStore';
 import { useConfigStore } from '../stores/configStore';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { requestOpenSettings } from '../utils/openSettings';
-import { controllerTargetFor, focusedControllerTarget, type ControllerTarget } from './controllerTargets';
+import { controllerTargetFor, controllerTargetPresence, focusedControllerTarget, type ControllerTarget } from './controllerTargets';
 import { isTerminalInput } from './controllerFocus';
 import { isMac } from '../utils/platformUtils';
 
 const PROBLEM_SHOWN_MS = 8000;
 /** A terminal agent reads text and Enter arriving together as a paste, so the Enter follows on its own. */
 const SEND_AFTER_PASTE_MS = 150;
+/** How often a recording checks that its tab is still on screen. */
+const TAB_WATCH_MS = 250;
+const LEFT_TAB_NOTE = 'Dictation stopped when you left this tab. The words it heard are here, not sent.';
+const TAB_CLOSED_NOTE = 'Dictation stopped because its tab closed. The words were not kept.';
 
 /** Where the words go, decided when dictation starts so a focus change mid-sentence doesn't move them. */
 type DictationTarget = { kind: 'target'; target: ControllerTarget } | { kind: 'field'; field: HTMLInputElement | HTMLTextAreaElement };
@@ -105,6 +109,8 @@ export function useControllerDictation(): ControllerDictation {
   const [stopOnceOpen, setStopOnceOpen] = useState(false);
   /** "Send when I stop": the tab whose text is sent once this recording has ended cleanly. */
   const sendWhenDone = useRef<ControllerTarget | null>(null);
+  /** The recording was stopped because its tab went out of view: its words wait in the box, unsent. */
+  const leftTab = useRef(false);
   const mode: VoiceTranscriptionMode = (affordance && pickDictationMode(chosenMode, affordance)) ?? 'streaming';
 
   const voice = useVoiceDictation({
@@ -116,8 +122,17 @@ export function useControllerDictation(): ControllerDictation {
         appendToField(into.field, text.trim());
         return;
       }
-      into.target.insertText(text.trim());
-      if (useDictationStore.getState().sendOnStop) sendWhenDone.current = into.target;
+      const { target: box } = into;
+      // The tab closed while the text was on its way: there is no box left to put it in.
+      if (controllerTargetPresence(box) === 'gone') {
+        setProblem({ text: TAB_CLOSED_NOTE, settings: false, panelId: null });
+        return;
+      }
+      // A terminal reads a line break in a paste as Enter, so its words arrive as one line.
+      const words = box.kind === 'terminal' ? dictationForTerminal(text) : text.trim();
+      if (!words) return;
+      box.insertText(words);
+      if (useDictationStore.getState().sendOnStop && !leftTab.current && box.sendsOnStop()) sendWhenDone.current = box;
     },
     onTranscribeAudio: (request: VoiceTranscriptionRequest) => invoke<VoiceTranscriptionResult>('voice:transcribe', request),
     onGetDeepgramToken: () => invoke<VoiceDeepgramTokenResult>('voice:deepgram-token'),
@@ -129,7 +144,7 @@ export function useControllerDictation(): ControllerDictation {
   const phase: DictationPhase = voice.isRecording ? 'listening' : opening ? 'starting' : voice.isTranscribing ? 'transcribing' : 'idle';
 
   useEffect(() => {
-    void loadDictationPreferences();
+    loadDictationPreferences().catch(reason => console.warn('[dictation] could not read the saved options', reason));
     // The mic shows "Set up dictation" from the start. A key saved in Settings changes Pane's config,
     // and one saved from another window or a phone is found when this window is next used.
     const read = () => { void loadDictationHost(); };
@@ -162,14 +177,33 @@ export function useControllerDictation(): ControllerDictation {
     if (phase !== 'idle') return;
     const send = sendWhenDone.current;
     sendWhenDone.current = null;
-    if (!send || voice.error) return;
+    // Only into the tab the words went to, and only while it is the one on screen.
+    if (!send || voice.error || controllerTargetPresence(send) !== 'shown') return;
     if (send.kind === 'chat') {
       send.send();
       return;
     }
-    const timer = window.setTimeout(() => send.send(), SEND_AFTER_PASTE_MS);
+    const timer = window.setTimeout(() => {
+      if (controllerTargetPresence(send) === 'shown') send.send();
+    }, SEND_AFTER_PASTE_MS);
     return () => window.clearTimeout(timer);
   }, [phase, voice.error]);
+
+  // A recording belongs to the tab it started in. Once that tab is behind another one or closed, its stop
+  // key and timer are out of reach, so the recording stops there: the words so far go into its box, unsent.
+  useEffect(() => {
+    if (phase !== 'listening' && phase !== 'starting') return;
+    const timer = window.setInterval(() => {
+      const into = target.current;
+      if (into?.kind !== 'target' || leftTab.current) return;
+      const presence = controllerTargetPresence(into.target);
+      if (presence === 'shown') return;
+      leftTab.current = true;
+      if (presence === 'hidden') setProblem({ text: LEFT_TAB_NOTE, settings: false, panelId: into.target.panelId });
+      actions.current.stop();
+    }, TAB_WATCH_MS);
+    return () => window.clearInterval(timer);
+  }, [phase]);
 
   const begin = (forPanel?: string) => {
     target.current = pickTarget(forPanel);
@@ -180,6 +214,7 @@ export function useControllerDictation(): ControllerDictation {
     setProblem(null);
     setPanelId(targetPanelId(target.current));
     sendWhenDone.current = null;
+    leftTab.current = false;
     starting.current = true;
     setOpening(true);
     releasedWhileStarting.current = false;
@@ -234,8 +269,8 @@ export function useControllerDictation(): ControllerDictation {
 
   const toggle = (forPanel?: string) => (voiceRef.current.isRecording || starting.current ? stop() : start(forPanel));
   const dismiss = () => { setProblem(null); voice.clearError(); };
-  const actions = useRef({ toggle, dismiss });
-  useEffect(() => { actions.current = { toggle, dismiss }; });
+  const actions = useRef({ toggle, dismiss, stop });
+  useEffect(() => { actions.current = { toggle, dismiss, stop }; });
 
   // The mics read the recording from the store.
   useEffect(() => {

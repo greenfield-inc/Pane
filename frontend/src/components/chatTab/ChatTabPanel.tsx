@@ -446,6 +446,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (sendDisabled || !runtime.thread.composer.getState().text.trim()) return;
       void runtime.thread.composer.send();
     },
+    sendsOnStop: () => true,
     jumpToBottom: () => followLiveEnd.current?.(),
   });
   // The launch outline's message box (index.html) hands over as this tab first paints: its text and

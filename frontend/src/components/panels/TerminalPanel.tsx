@@ -356,6 +356,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       sendTerminalInput(panel.id, '\r');
       noteSendConfirmed(panel.id);
     },
+    sendsOnStop: () => isCliPanel,
     jumpToBottom: () => xtermRef.current?.scrollToBottom(),
     pressKey: key => sendTerminalInput(panel.id, terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false)),
   });

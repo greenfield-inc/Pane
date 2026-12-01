@@ -79,3 +79,12 @@ export function dictationModeRows(chosen: VoiceTranscriptionMode | null, host: D
     return { mode, label, detail: available ? detail : needs, selected: mode === current, available };
   });
 }
+
+/**
+ * Dictated text for a terminal: one line, with every line break, tab and
+ * other control character turned into a space. A terminal reads a line break
+ * in pasted text as Enter, so two dictated paragraphs would run as two commands.
+ */
+export function dictationForTerminal(text: string): string {
+  return text.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/ {2,}/g, ' ').trim();
+}

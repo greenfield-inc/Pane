@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dictationModeRows, dictationPreview, micState, pickDictationMode, type MicSituation } from '../../../shared/voice/dictationMic';
+import { dictationForTerminal, dictationModeRows, dictationPreview, micState, pickDictationMode, type MicSituation } from '../../../shared/voice/dictationMic';
 
 const ready: MicSituation = { phase: 'idle', loaded: true, available: true, blocked: false, recordingElsewhere: false };
 
@@ -66,5 +66,19 @@ describe('the dictation mode', () => {
       { mode: 'streaming', label: 'Live', detail: 'Words appear as you speak (Deepgram)', selected: false, available: true },
       { mode: 'recorded', label: 'Recorded', detail: 'Text appears after you stop (fal)', selected: true, available: true },
     ]);
+  });
+});
+
+describe('dictated text for a terminal', () => {
+  it('arrives as one line, so a terminal never reads a line break as Enter', () => {
+    expect(dictationForTerminal('git status\nrm -rf build\r\n\r\nthen push')).toBe('git status rm -rf build then push');
+  });
+
+  it('drops tabs, escape sequences and Unicode line separators', () => {
+    expect(dictationForTerminal('  one\ttwo\u001b[31m three four\u0085five  ')).toBe('one two [31m three four five');
+  });
+
+  it('leaves ordinary sentences as they are', () => {
+    expect(dictationForTerminal('Fix the flaky test, then push.')).toBe('Fix the flaky test, then push.');
   });
 });

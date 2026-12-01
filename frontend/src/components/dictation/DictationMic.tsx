@@ -119,7 +119,7 @@ function DictationOptions({ children, className, position }: { children: ReactEl
     footer={<label className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm text-text-secondary">
       <span className="min-w-0">
         <span className="block text-text-primary">Send when I stop</span>
-        <span className="block text-xs text-text-tertiary">Skips the review step</span>
+        <span className="block text-xs text-text-tertiary">Skips the review. A plain shell never gets Enter.</span>
       </span>
       <Toggle size="sm" aria-label="Send when I stop" checked={sendOnStop} onChange={setDictationSendOnStop} />
     </label>} />;

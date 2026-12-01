@@ -29,20 +29,27 @@ const session = {
   output: [], jsonMessages: [], isRunning: false, permissionMode: 'ignore', projectId: project.id, displayOrder: 0,
   isFavorite: false, toolType: 'none', archived: false,
 };
-const terminal = (id: string, title: string, position: number) => ({
+const terminal = (id: string, title: string, position: number, customState: Record<string, boolean> = {}) => ({
   id, sessionId: session.id, type: 'terminal', title,
-  state: { isActive: position === 1, hasBeenViewed: true, customState: { isInitialized: true } },
+  state: { isActive: position === 1, hasBeenViewed: true, customState: { isInitialized: true, ...customState } },
   metadata: { createdAt: now, lastActiveAt: now, position, permanent: position === 0 },
 });
-// The first terminal is the Pane's bottom dock; the tab comes after it.
-const panels = [terminal('dictation-dock', 'Terminal', 0), terminal('dictation-agent', 'Agent', 1)];
+// The first terminal is the Pane's bottom dock; the tabs come after it: one running an agent, one a plain shell.
+const panels = [
+  terminal('dictation-dock', 'Terminal', 0),
+  terminal('dictation-agent', 'Agent', 1, { isCliPanel: true, isCliReady: true }),
+  terminal('dictation-shell', 'Shell', 2),
+];
+
+/** What the host's cleanup pass makes of the words spoken in these tests. */
+const CLEANED = 'Run the tests again and show me only the failures.';
 
 /**
  * This machine's voice setup: which modes it has keys for, a microphone that opens (or refuses),
  * and a live voice service the test speaks through.
  */
-async function installVoice(page: Page, { modes, microphone = 'open' }: { modes: string[]; microphone?: 'open' | 'denied' }): Promise<void> {
-  await page.addInitScript(({ availableModes, mic }: { availableModes: string[]; mic: string }) => {
+async function installVoice(page: Page, { modes, microphone = 'open', text = CLEANED }: { modes: string[]; microphone?: 'open' | 'denied'; text?: string }): Promise<void> {
+  await page.addInitScript(({ availableModes, mic, cleaned }: { availableModes: string[]; mic: string; cleaned: string }) => {
     // SAFETY: installElectronApiMock defined window.electronAPI just before, with an invoke function.
     const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
     const invoke = api.invoke.bind(api);
@@ -50,7 +57,7 @@ async function installVoice(page: Page, { modes, microphone = 'open' }: { modes:
       if (channel === 'remote:pwa-affordances') return Promise.resolve({ voiceTranscription: { availableModes, defaultMode: availableModes[0] ?? 'streaming' } });
       if (channel === 'voice:deepgram-token') return Promise.resolve({ accessToken: 'test-token', expiresIn: 30, expiresAt: Date.now() + 30_000 });
       // The host's cleanup pass: capitals and a full stop.
-      if (channel === 'voice:finalize-streaming') return Promise.resolve({ mode: 'streaming', provider: 'deepgram/nova-3', text: 'Run the tests again and show me only the failures.', rawText: 'run the tests again and show me only the failures' });
+      if (channel === 'voice:finalize-streaming') return Promise.resolve({ mode: 'streaming', provider: 'deepgram/nova-3', text: cleaned, rawText: 'run the tests again and show me only the failures' });
       return invoke(channel, ...args);
     };
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
@@ -96,7 +103,7 @@ async function installVoice(page: Page, { modes, microphone = 'open' }: { modes:
       drop: () => { if (live instanceof VoiceSocket) live.close(); },
       opened: () => opened,
     };
-  }, { availableModes: modes, mic: microphone });
+  }, { availableModes: modes, mic: microphone, cleaned: text });
 }
 
 async function openTerminal(page: Page, voice: Parameters<typeof installVoice>[1], preferences: Record<string, string> = {}): Promise<void> {
@@ -119,12 +126,12 @@ function agentTab(page: Page) {
   return { screen: tab.locator('.xterm-screen').first(), mic: tab.getByTestId('terminal-mic'), line: tab.getByTestId('terminal-dictation-line'), timer: tab.getByTestId('dictation-timer') };
 }
 
-/** What was written to the agent tab's terminal, in order. */
-const terminalInputs = (page: Page) => page.evaluate(() => {
+/** What was written to a tab's terminal (the agent's unless named), in order. */
+const terminalInputs = (page: Page, panelId = 'dictation-agent') => page.evaluate(id => {
   // SAFETY: installElectronApiMock puts the mock's hooks on window, and getInvokeCalls returns each call's args.
   const mock = (window as typeof window & { __paneTestElectronMock: { getInvokeCalls(channel: string): Array<{ args: unknown[] }> } }).__paneTestElectronMock;
-  return mock.getInvokeCalls('terminal:input').filter(call => call.args[0] === 'dictation-agent').map(call => String(call.args[1]));
-});
+  return mock.getInvokeCalls('terminal:input').filter(call => call.args[0] === id).map(call => String(call.args[1]));
+}, panelId);
 
 /** Ctrl+K Ctrl+V with Ctrl held down across both, as a terminal needs: there, letting go of Ctrl after K clears the screen instead. */
 async function dictateKey(page: Page): Promise<void> {
@@ -292,6 +299,82 @@ test.describe('the terminal\'s mic', () => {
     await mic.click();
     await expect.poll(() => terminalInputs(page)).toEqual(['Run the tests again and show me only the failures.', '\r']);
   });
+
+  test('pastes a transcript with line breaks as one line, so a shell never runs its second line', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'], text: 'git status\nrm -rf build\r\n\r\nthen push' });
+    const { screen, mic } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await page.evaluate(() => window.__voice.say('git status', true));
+    await mic.click();
+    await expect.poll(() => terminalInputs(page)).toEqual(['git status rm -rf build then push']);
+  });
+
+  test('"Send when I stop" never presses Enter in a plain shell', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'] }, { dictation_send_on_stop: 'true' });
+    await page.getByRole('tab', { name: 'Shell' }).click();
+    const { screen, mic, line } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await mic.click();
+    await expect.poll(() => terminalInputs(page, 'dictation-shell')).toEqual([CLEANED]);
+    await expect(line).toHaveCount(0);
+    // Long enough for the Enter that follows a paste into an agent's terminal.
+    await page.waitForTimeout(500);
+    expect(await terminalInputs(page, 'dictation-shell')).toEqual([CLEANED]);
+  });
+
+  test('stops when its tab goes behind another: the words wait at its prompt, unsent, with a line saying why', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'] }, { dictation_send_on_stop: 'true' });
+    const agent = agentTab(page);
+    await agent.screen.hover();
+    await agent.mic.click();
+    await expect(agent.mic).toHaveAccessibleName('Stop dictation');
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+
+    await page.getByRole('tab', { name: 'Shell' }).click();
+    // The words went to the tab that was recording, with no Enter although "Send when I stop" is on.
+    await expect.poll(() => terminalInputs(page)).toEqual([CLEANED]);
+    // The tab now in view can record at once, and nothing reached it.
+    const shell = agentTab(page);
+    await shell.screen.hover();
+    await expect(shell.mic).toHaveAccessibleName('Dictate');
+    await expect(shell.mic).toBeEnabled();
+    await expect(shell.line).toHaveCount(0);
+    await expect(page.getByTestId('controller-listening-bar')).toHaveCount(0);
+    expect(await terminalInputs(page, 'dictation-shell')).toEqual([]);
+
+    await page.getByRole('tab', { name: 'Agent' }).click();
+    await expect(agentTab(page).line).toContainText('Dictation stopped when you left this tab. The words it heard are here, not sent.');
+    await page.waitForTimeout(500);
+    expect(await terminalInputs(page)).toEqual([CLEANED]);
+  });
+
+  test('after the options menu closes, typing goes to the terminal again', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming', 'recorded'] });
+    const { screen, mic } = agentTab(page);
+    await screen.click();
+    await screen.hover();
+    await mic.click({ button: 'right' });
+    const options = page.getByRole('menu', { name: 'Dictation options' });
+    await expect(options).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(options).toHaveCount(0);
+    await page.keyboard.type('ls');
+    await expect.poll(async () => (await terminalInputs(page)).join('')).toBe('ls');
+
+    await screen.hover();
+    await mic.click({ button: 'right' });
+    await options.getByRole('menuitemradio', { name: /Recorded/ }).click();
+    await expect(options).toHaveCount(0);
+    await page.keyboard.type(' -a');
+    await expect.poll(async () => (await terminalInputs(page)).join('')).toBe('ls -a');
+    // Space went to the shell; it did not press the mic.
+    await expect(mic).toHaveAccessibleName('Dictate');
+  });
 });
 
 // The chat tab's composer, in a column of its own (tests/fixtures/chat-tab-composer.tsx) with the
@@ -426,4 +509,57 @@ test.describe('the chat composer\'s mic', () => {
       }
     });
   }
+});
+
+/** The chat tab's composer with the desktop's own dictation layer over it: the mic records for real. */
+async function openRecordingComposer(page: Page, preferences: Record<string, string> = {}): Promise<void> {
+  await installElectronApiMock(page, { initialPreferences: { dictation_mode: '', dictation_send_on_stop: 'false', ...preferences } });
+  await installVoice(page, { modes: ['streaming'] });
+  await openComposer(page, 'width=640&dictation=real');
+}
+
+const sentTexts = (page: Page) => page.evaluate(() => window.qaSent.map(request => request.text));
+
+test.describe('recording into a chat', () => {
+  test('puts the cleaned-up words after the draft and leaves them to review', async ({ page }) => {
+    await openRecordingComposer(page);
+    const input = page.getByRole('textbox', { name: /^Message / });
+    const mic = page.getByTestId('chat-mic');
+    await input.fill('Before you push:');
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await expect(page.getByTestId('chat-dictation-preview')).toHaveText('Before you push: run the tests again');
+    await mic.click();
+    await expect(input).toHaveValue('Before you push: ' + CLEANED);
+    await expect(mic).toHaveAccessibleName('Dictate');
+    expect(await sentTexts(page)).toEqual([]);
+    // Typing carries on in the box: the mic never took focus.
+    await page.keyboard.type(' Thanks.');
+    await expect(input).toHaveValue('Before you push: ' + CLEANED + ' Thanks.');
+  });
+
+  test('"Send when I stop" sends the message as soon as the words are in', async ({ page }) => {
+    await openRecordingComposer(page, { dictation_send_on_stop: 'true' });
+    const mic = page.getByTestId('chat-mic');
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await mic.click();
+    await expect.poll(() => sentTexts(page)).toEqual([CLEANED]);
+    await expect(page.getByRole('textbox', { name: /^Message / })).toHaveValue('');
+  });
+
+  test('after the options menu closes, typing goes to the message box again', async ({ page }) => {
+    await openRecordingComposer(page);
+    const input = page.getByRole('textbox', { name: /^Message / });
+    await input.click();
+    await page.getByTestId('chat-mic').click({ button: 'right' });
+    const options = page.getByRole('menu', { name: 'Dictation options' });
+    await expect(options).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(options).toHaveCount(0);
+    await page.keyboard.type('still typing');
+    await expect(input).toHaveValue('still typing');
+  });
 });

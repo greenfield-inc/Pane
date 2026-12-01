@@ -62,17 +62,24 @@ export const useDictationStore = create<DictationState>(() => ({
   dismiss: () => undefined,
 }));
 
-/** Reads which voice keys this machine has. A failed read counts as none, so the mic offers setup. */
+let hostReads = 0;
+
+/**
+ * Reads which voice keys this machine has. A failed read keeps what was known; with nothing known it
+ * counts as none, so the mic offers setup. Only the newest of several reads in flight is applied.
+ */
 export async function loadDictationHost(): Promise<DictationHost> {
+  const read = ++hostReads;
   let host: DictationHost;
   try {
     const result: RemotePwaAffordances = await window.electronAPI.invoke('remote:pwa-affordances');
     host = { availableModes: result.voiceTranscription.availableModes, defaultMode: result.voiceTranscription.defaultMode };
   } catch {
-    host = { availableModes: [], defaultMode: 'streaming' };
+    // A new object either way: a start waiting on this read learns that it has finished.
+    host = { ...(useDictationStore.getState().host ?? { availableModes: [], defaultMode: 'streaming' }) };
   }
-  useDictationStore.setState({ host });
-  return host;
+  if (read === hostReads) useDictationStore.setState({ host });
+  return useDictationStore.getState().host ?? host;
 }
 
 function parseMode(value: string | null): VoiceTranscriptionMode | null {
@@ -87,12 +94,17 @@ export async function loadDictationPreferences(): Promise<void> {
   useDictationStore.setState({ mode: parseMode(mode), sendOnStop: sendOnStop === 'true' });
 }
 
+/** The choice already applies in this window; a failed save only means it is not remembered. */
+function savePreference(key: string, value: string): void {
+  API.preferences.set(key, value).catch(reason => console.warn('[dictation] could not save a preference', reason));
+}
+
 export function setDictationMode(mode: VoiceTranscriptionMode): void {
   useDictationStore.setState({ mode });
-  void API.preferences.set(PREFERENCE_KEYS.mode, mode);
+  savePreference(PREFERENCE_KEYS.mode, mode);
 }
 
 export function setDictationSendOnStop(sendOnStop: boolean): void {
   useDictationStore.setState({ sendOnStop });
-  void API.preferences.set(PREFERENCE_KEYS.sendOnStop, String(sendOnStop));
+  savePreference(PREFERENCE_KEYS.sendOnStop, String(sendOnStop));
 }
