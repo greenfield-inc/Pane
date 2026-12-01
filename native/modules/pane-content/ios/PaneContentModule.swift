@@ -12,6 +12,10 @@ public class PaneContentModule: Module {
 
     Constant("available") { true }
 
+    OnCreate {
+      DispatchQueue.global(qos: .utility).async { PaneContentReceiverView.sweep() }
+    }
+
     AsyncFunction("takeShared") { () -> [String: Any]? in
       nil
     }

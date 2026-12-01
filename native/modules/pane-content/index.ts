@@ -4,7 +4,11 @@ import type { ViewProps } from 'react-native';
 
 /** A copy, in the app's cache, of something dropped, pasted or shared into Pane. */
 export interface ReceivedFile {
-  /** `file://` path of the copy. Android deletes copies after a day; the system may clear the cache sooner. */
+  /**
+   * `file://` path of the copy, in its own folder under the cache's `pane-received`. Copies over a
+   * day old are deleted when the app starts and after each later copy; delete one sooner with
+   * `discardReceived` once nothing needs it.
+   */
   uri: string;
   name: string;
   mimeType: string;
@@ -26,6 +30,10 @@ export interface SharedContent extends ReceivedContent {
 declare class PaneContentNativeModule extends NativeModule<{ onShare: () => void }> {
   available: boolean;
   takeShared(): Promise<SharedContent | null>;
+  /** Android only. */
+  setNavigationButtonsDark?(dark: boolean): Promise<void>;
+  /** Android only. */
+  setBackLeavesApp?(leaves: boolean): Promise<boolean>;
 }
 
 const native = requireOptionalNativeModule<PaneContentNativeModule>('PaneContent');
@@ -56,4 +64,17 @@ export async function takeShared(): Promise<SharedContent | null> {
 /** Calls `listener` when another app shares into Pane while it runs; take the share with `takeShared`. */
 export function onShare(listener: () => void): { remove(): void } {
   return native?.addListener('onShare', listener) ?? { remove: () => undefined };
+}
+
+/** Android: dark buttons in the 3-button navigation bar (over a light app), or light ones. */
+export function setNavigationButtonsDark(dark: boolean): void {
+  void native?.setNavigationButtonsDark?.(dark).catch(() => undefined);
+}
+
+/**
+ * Android: while `leaves` is true the system answers Back itself and shows the home screen behind
+ * the app during the swipe; the app gets no Back event then. Builds without the module keep Back.
+ */
+export function setBackLeavesApp(leaves: boolean): void {
+  void native?.setBackLeavesApp?.(leaves).catch(() => undefined);
 }

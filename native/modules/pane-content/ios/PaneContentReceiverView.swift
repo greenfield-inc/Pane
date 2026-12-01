@@ -20,6 +20,10 @@ final class PaneContentReceiverView: ExpoView, UIDropInteractionDelegate {
   /// The image types an agent reads, best first; anything else is converted to PNG.
   private static let readable: [UTType] = [.png, .jpeg, .gif, .webP]
   private static let folderName = "pane-received"
+  /// The most one paste or drop may bring, and the largest single item, so a sender can't fill the phone.
+  private static let maxItems = 20
+  private static let maxBytes = 200 * 1024 * 1024
+  private static let keepSeconds: TimeInterval = 24 * 60 * 60
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -78,8 +82,9 @@ final class PaneContentReceiverView: ExpoView, UIDropInteractionDelegate {
 
   // MARK: Copying
 
-  private func load(_ providers: [NSItemProvider]) {
-    guard !providers.isEmpty else { return }
+  private func load(_ offered: [NSItemProvider]) {
+    guard !offered.isEmpty else { return }
+    let providers = Array(offered.prefix(Self.maxItems))
     let group = DispatchGroup()
     let copied = Copied()
     for (index, provider) in providers.enumerated() {
@@ -92,14 +97,35 @@ final class PaneContentReceiverView: ExpoView, UIDropInteractionDelegate {
     group.notify(queue: .main) { [weak self] in
       let files = copied.inOrder()
       let failed = providers.count - files.count
-      var event: [String: Any] = ["files": files]
-      if failed == 1 && providers.count == 1 {
-        event["error"] = "Pane could not read that item. Nothing was added: try again, or attach it with the attach button."
-      } else if failed > 0 {
-        event["error"] = "Pane could not read \(failed) of \(providers.count) items. They were not added: try again, or attach them with the attach button."
+      let limit = Self.maxBytes / (1024 * 1024)
+      var problems: [String] = []
+      if offered.count > providers.count {
+        problems.append("Pane takes \(Self.maxItems) items at a time: the other \(offered.count - providers.count) were not added.")
       }
+      if failed == 1 && providers.count == 1 {
+        problems.append("Pane could not read that item, or it is over \(limit) MB. Nothing was added: try again, or attach it with the attach button.")
+      } else if failed > 0 {
+        problems.append("Pane could not read \(failed) of \(providers.count) items, or they are over \(limit) MB. They were not added: try again, or attach them with the attach button.")
+      }
+      var event: [String: Any] = ["files": files]
+      if !problems.isEmpty { event["error"] = problems.joined(separator: " ") }
       self?.onReceive(event)
+      DispatchQueue.global(qos: .utility).async { Self.sweep() }
     }
+  }
+
+  /// Deletes copies older than a day; newer ones may still be uploading. Runs at start and after every copy.
+  static func sweep() {
+    guard let folder = receivedFolder(), let copies = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+    let cutoff = Date().addingTimeInterval(-keepSeconds)
+    for copy in copies {
+      let modified = (try? copy.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+      if modified < cutoff { try? FileManager.default.removeItem(at: copy) }
+    }
+  }
+
+  private static func receivedFolder() -> URL? {
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent(folderName, isDirectory: true)
   }
 
   /// Copies one item into the cache and reports it, or nil when it can't be read.
@@ -114,7 +140,8 @@ final class PaneContentReceiverView: ExpoView, UIDropInteractionDelegate {
     if let type {
       // The file UIKit hands over is deleted when this block returns, so copy it inside.
       provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
-        guard let url, let destination = Self.destination(suggested ?? url.deletingPathExtension().lastPathComponent, type: type, image: isImage) else {
+        let size = url.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0
+        guard let url, size <= Self.maxBytes, let destination = Self.destination(suggested, type: type, image: isImage) else {
           done(nil)
           return
         }
@@ -122,6 +149,8 @@ final class PaneContentReceiverView: ExpoView, UIDropInteractionDelegate {
           try FileManager.default.copyItem(at: url, to: destination)
           done(Self.describe(destination, type: type))
         } catch {
+          // A copy that failed leaves nothing behind.
+          try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
           done(nil)
         }
       }
@@ -133,7 +162,7 @@ final class PaneContentReceiverView: ExpoView, UIDropInteractionDelegate {
     }
     // HEIC and other formats agents don't read: hand over a PNG.
     provider.loadObject(ofClass: UIImage.self) { object, _ in
-      guard let image = object as? UIImage, let data = image.pngData(), let destination = Self.destination(suggested, type: .png, image: true) else {
+      guard let image = object as? UIImage, let data = image.pngData(), data.count <= Self.maxBytes, let destination = Self.destination(suggested, type: .png, image: true) else {
         done(nil)
         return
       }
@@ -141,14 +170,15 @@ final class PaneContentReceiverView: ExpoView, UIDropInteractionDelegate {
         try data.write(to: destination)
         done(Self.describe(destination, type: .png))
       } catch {
+        try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
         done(nil)
       }
     }
   }
 
   private static func destination(_ suggested: String?, type: UTType, image: Bool) -> URL? {
-    guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-    let folder = caches.appendingPathComponent(folderName, isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+    guard let received = receivedFolder() else { return nil }
+    let folder = received.appendingPathComponent(UUID().uuidString, isDirectory: true)
     do {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     } catch {
@@ -156,7 +186,9 @@ final class PaneContentReceiverView: ExpoView, UIDropInteractionDelegate {
     }
     let cleaned = (suggested ?? "").components(separatedBy: CharacterSet(charactersIn: "/\\:")).last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     var name = cleaned.isEmpty ? "\(image ? "image" : "file")-\(Int(Date().timeIntervalSince1970 * 1000))" : String(cleaned.prefix(120))
-    if let ext = type.preferredFilenameExtension, (name as NSString).pathExtension.lowercased() != ext.lowercased() {
+    // `photo.jpg` already says JPEG, though the type's own extension is `jpeg`: add one only when the name's doesn't fit.
+    let named = UTType(filenameExtension: (name as NSString).pathExtension)
+    if let ext = type.preferredFilenameExtension, named?.conforms(to: type) != true {
       name += ".\(ext)"
     }
     return folder.appendingPathComponent(name)
