@@ -3,6 +3,7 @@ import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
 import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand } from './agents/agentIdentity';
+import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { assertDirectOpenCodeLaunchCommand } from './agents/opencodeLaunch';
 import { prepareSessionWorkspace, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace } from './sessionWorkspace';
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
@@ -1467,6 +1468,9 @@ export class OrchestrationSessionManager extends EventEmitter {
       nextCustomState.agentSessionId = undefined;
       nextCustomState.hasClaudeSessionId = undefined;
       nextCustomState.wasInterrupted = undefined;
+    }
+    if (current?.agentSessionId !== nextCustomState.agentSessionId) {
+      clearPanelSessionIdLog(panel.id);
     }
     if (current?.agentSessionId && current.agentSessionId !== nextCustomState.agentSessionId) {
       console.log(`[OrchestrationSessionManager] Session ${record.id} panel ${panel.id}: saved conversation ${current.agentSessionId} ${nextCustomState.agentSessionId ? `replaced by ${nextCustomState.agentSessionId}` : 'cleared'} by the Session's launch (agent ${current.agentType ?? 'unknown'} -> ${desired.agentType}, resume ${current.customResume?.mode ?? 'none'} -> ${desired.customResume?.mode ?? 'none'}).`);

@@ -112,6 +112,9 @@ const terminalResumeStateSchema = boundary.object({
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   wasInterrupted: boundary.optional(boundary.boolean),
   initialCommand: boundary.optional(boundary.string),
+  launchMode: boundary.optional(boundary.literal('wrapped')),
+  preserveLaunchCommand: boundary.optional(boundary.boolean),
+  sshHost: boundary.optional(boundary.string),
   agentType: boundary.optional(configuredAgentSchema),
   agentSessionId: boundary.optional(boundary.string),
   hasClaudeSessionId: boundary.optional(boundary.boolean),
@@ -121,6 +124,9 @@ function parseTerminalResumeState(value: ToolPanelState['customState']): {
   customResume?: CustomCommandResume | null;
   wasInterrupted?: boolean;
   initialCommand?: string;
+  launchMode?: 'wrapped';
+  preserveLaunchCommand?: boolean;
+  sshHost?: string;
   agentType?: ConfiguredAgentId;
   agentSessionId?: string;
   hasClaudeSessionId?: boolean;

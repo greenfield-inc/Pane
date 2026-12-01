@@ -762,7 +762,7 @@
                   "minLength": 1
                 },
                 "idLog": {
-                  "description": "A log the running CLI writes, one file per process: Pane finds the tab's file by its process id and reads the open conversation's id before the TUI exits.",
+                  "description": "A log the running CLI writes: Pane gives each direct launch its own log file when `flag` is set, else finds the tab's file in `dir` by its process id, and reads the open conversation's id.",
                   "type": "object",
                   "required": [
                     "dir",
@@ -771,6 +771,11 @@
                   ],
                   "additionalProperties": false,
                   "properties": {
+                    "flag": {
+                      "description": "The flag that sets the log file path for one launch, as `<flag> <file>`.",
+                      "type": "string",
+                      "pattern": "^--"
+                    },
                     "dir": {
                       "description": "The log folder, relative to the home folder.",
                       "type": "string",
