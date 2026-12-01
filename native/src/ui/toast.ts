@@ -39,23 +39,24 @@ export function failureMessage(what: string, error: unknown): string {
 /**
  * The line of toasts after one more is shown; the first is on screen. A failure is never lost
  * behind another toast: failures wait their turn, oldest first, and the same failure twice is one
- * toast. A note gives way to whatever comes next.
+ * toast. A note ("Copied") is about what the person just did, so it shows at once, in front of
+ * any failure, which comes back when the note leaves; it gives way to whatever comes next.
  */
 export function toastsAfter(queue: readonly QueuedToast[], toast: QueuedToast): readonly QueuedToast[] {
   const failures = queue.filter(waiting => waiting.tone === 'danger');
-  if (toast.tone === 'danger' && failures.some(waiting => waiting.message === toast.message)) return failures;
-  return [...failures, toast];
+  if (toast.tone !== 'danger') return [toast, ...failures];
+  return failures.some(waiting => waiting.message === toast.message) ? failures : [...failures, toast];
 }
 
 interface ToastState {
-  /** The toast on screen, then the failures waiting behind it. */
+  /** The toast on screen (a note, or the oldest failure), then the failures waiting behind it. */
   queue: readonly QueuedToast[];
 }
 
 export const useToastStore = create<ToastState>(() => ({ queue: [] }));
 let lastToast = 0;
 
-/** Shows a toast: at once, or after the failures already waiting to be read. */
+/** Shows a toast: a note at once, a failure after the failures already waiting to be read. */
 export function showToast(toast: Toast): void {
   lastToast += 1;
   useToastStore.setState(state => ({ queue: toastsAfter(state.queue, { ...toast, id: lastToast }) }));

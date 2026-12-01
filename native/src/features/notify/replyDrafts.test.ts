@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { clearReplyDrafts, keepReplyDraft, replyDraft } from './replyDrafts';
+import { clearReplyDrafts, forgetReplyDrafts, keepReplyDraft, replyDraft } from './replyDrafts';
 
 describe('reply drafts', () => {
   beforeEach(clearReplyDrafts);
@@ -17,6 +17,17 @@ describe('reply drafts', () => {
     keepReplyDraft('q1:1::note', 'Hold on');
     keepReplyDraft('q1:1::note', '');
     expect(replyDraft('q1:1::note')).toBe('');
+  });
+
+  it('forgets an approval’s drafts once its answer is sent, and no other approval’s', () => {
+    keepReplyDraft('q1:1::note', 'Only on staging');
+    keepReplyDraft('q1:1::text', 'Yes');
+    keepReplyDraft('q10:1::note', 'Another card');
+    forgetReplyDrafts('q1');
+    // Override or Deny on the answered card opens with an empty box.
+    expect(replyDraft('q1:1::note')).toBe('');
+    expect(replyDraft('q1:1::text')).toBe('');
+    expect(replyDraft('q10:1::note')).toBe('Another card');
   });
 
   it('keeps the 50 most recent, dropping the oldest', () => {

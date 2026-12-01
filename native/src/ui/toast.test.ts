@@ -24,12 +24,29 @@ describe('the shared toast', () => {
     const note = { id: 3, message: 'Copied' };
     // The first failure stays on screen; the second waits behind it.
     expect(toastsAfter([first], second)).toEqual([first, second]);
-    // A note waits behind the failures too, and gives way to the next toast.
-    expect(toastsAfter([first, second], note)).toEqual([first, second, note]);
+    // A note gives way to the next toast.
     expect(toastsAfter([note], first)).toEqual([first]);
-    expect(toastsAfter([first, note], { id: 4, message: 'Saved' })).toEqual([first, { id: 4, message: 'Saved' }]);
+    expect(toastsAfter([note, first], second)).toEqual([first, second]);
     // The same failure twice is one toast.
     expect(toastsAfter([first, second], { ...first, id: 5 })).toEqual([first, second]);
+  });
+
+  it('shows a note at once, in front of a failure that comes back when the note leaves', () => {
+    const failure = { id: 1, message: 'Couldn’t archive api-fix. Offline.', tone: 'danger' as const };
+    const other = { id: 2, message: 'Couldn’t archive web. Offline.', tone: 'danger' as const };
+    const copied = { id: 3, message: 'Copied' };
+    // Not behind the failures, where it would show only once they were dismissed.
+    expect(toastsAfter([failure, other], copied)).toEqual([copied, failure, other]);
+    // A second note takes the first one's place; the failures still wait.
+    expect(toastsAfter([copied, failure, other], { id: 4, message: 'Saved' })).toEqual([{ id: 4, message: 'Saved' }, failure, other]);
+    // In the store: an id no toast shown by this file can take.
+    const waiting = { ...failure, id: 9001 };
+    useToastStore.setState({ queue: [waiting] });
+    showToast({ message: 'Copied' });
+    const [front] = useToastStore.getState().queue;
+    expect(front?.message).toBe('Copied');
+    if (front) dismissToast(front.id);
+    expect(useToastStore.getState().queue).toEqual([waiting]);
   });
 
   it('shows the next failure when the one on screen is dismissed', () => {
