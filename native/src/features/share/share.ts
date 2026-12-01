@@ -1,6 +1,6 @@
 import { Platform, Share } from 'react-native';
 
-import { toastFailure } from '@/ui/toast';
+import { toastFailure } from '@/ui';
 
 import { shareContent, type Shareable } from './shareContent';
 

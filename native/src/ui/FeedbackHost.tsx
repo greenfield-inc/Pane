@@ -5,10 +5,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
 
-import { actionSheetOptions, dismissToast, toastDuration, useActionMenuStore, useToastStore, type ActionMenu, type Toast } from './toast';
+import { failureHaptic } from './feedback';
+import { actionSheetOptions, dismissToast, failureMessage, showToast, toastDuration, useActionMenuStore, useToastStore, type ActionMenu, type Toast } from './toast';
 import { Icon } from './Icon';
 import { SHEET_MAX_WIDTH } from './Sheet';
 import { Text } from './Text';
+
+/** A failed action, as a toast with the failure buzz: what failed and why. */
+export function toastFailure(what: string, error?: unknown): void {
+  failureHaptic();
+  showToast({ message: failureMessage(what, error), tone: 'danger' });
+}
 
 /** A toast's widest, so it stays a readable line on a tablet or an unfolded phone. */
 const TOAST_MAX_WIDTH = 520;

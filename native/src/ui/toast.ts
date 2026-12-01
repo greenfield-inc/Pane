@@ -1,8 +1,6 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { create } from 'zustand';
 
-import { failureHaptic } from './feedback';
-
 /**
  * The app's one way to say something happened, or failed, without stopping the person: a toast
  * above the bottom of the screen. A failed action says so here; a field's own error stays beside
@@ -40,15 +38,9 @@ export const useToastStore = create<ToastState>(() => ({ shown: null }));
 let lastToast = 0;
 
 /** Shows a toast, in place of the one on screen. */
-function showToast(toast: Toast): void {
+export function showToast(toast: Toast): void {
   lastToast += 1;
   useToastStore.setState({ shown: { ...toast, id: lastToast } });
-}
-
-/** A failed action, as a toast with the failure buzz: what failed and why. */
-export function toastFailure(what: string, error?: unknown): void {
-  failureHaptic();
-  showToast({ message: failureMessage(what, error), tone: 'danger' });
 }
 
 export function dismissToast(id?: number): void {
