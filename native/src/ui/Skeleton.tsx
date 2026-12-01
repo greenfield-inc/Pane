@@ -1,5 +1,5 @@
 import { createContext, use, useEffect, useState, type ReactNode } from 'react';
-import { type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -14,7 +14,7 @@ import Animated, {
 
 import { useTheme } from '@/theme';
 
-import { SKELETON_REVEAL_MS, skeletonStart, skeletonState } from './skeletonTiming';
+import { SKELETON_REVEAL_MS, SKELETON_UNDERLAY_MS, skeletonReveal, skeletonStart, skeletonState } from './skeletonTiming';
 
 /**
  * One breathe for every bone in the app, so all skeletons on screen step together: opacity
@@ -117,9 +117,28 @@ export function SkeletonSwap({ loading, skeleton, children, style, fade = true }
 }) {
   const hold = useSkeletonHold(loading);
   if (hold.skeleton) return <BonesShown value={hold.bones}>{skeleton}</BonesShown>;
+  const reveal = skeletonReveal({ fade, reveal: hold.reveal, fills: style !== undefined });
+  if (reveal === 'over-skeleton') return <RevealOver style={style} skeleton={skeleton}>{children}</RevealOver>;
   return (
-    <Animated.View style={style} entering={fade && hold.reveal ? FadeIn.duration(SKELETON_REVEAL_MS) : undefined}>
+    <Animated.View style={style} entering={reveal === 'fade' ? FadeIn.duration(SKELETON_REVEAL_MS) : undefined}>
       {children}
     </Animated.View>
   );
 }
+
+/** The skeleton stays under the arriving content until its fade has finished, then leaves. */
+function RevealOver({ style, skeleton, children }: { style: StyleProp<ViewStyle>; skeleton: ReactNode; children: ReactNode }) {
+  const [under, setUnder] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => setUnder(false), SKELETON_UNDERLAY_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <View style={style}>
+      {under ? <View style={StyleSheet.absoluteFill} pointerEvents="none">{skeleton}</View> : null}
+      <Animated.View style={revealStyles.fill} entering={FadeIn.duration(SKELETON_REVEAL_MS)}>{children}</Animated.View>
+    </View>
+  );
+}
+
+const revealStyles = StyleSheet.create({ fill: { flex: 1 } });

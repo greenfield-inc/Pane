@@ -18,7 +18,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, SkeletonSwap, Text, toastFailure } from '@/ui';
-import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
+import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
 import { BrowserTab } from '../browser/BrowserTab';
@@ -69,6 +69,7 @@ import { KEYS } from './keys';
 import { followsHost, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
+import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
 import { closeBeside, focusedTab, followOpen, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 import { TerminalInputBar } from './TerminalInputBar';
@@ -181,7 +182,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // otherwise the focused side's tab shows alone, and the split comes back when there is room.
   const right = leadingTab || !beside ? undefined : panels.find(candidate => candidate.id === beside && candidate.id !== panel?.id);
   const split: SplitState = { left: panel?.id ?? null, right: right?.id ?? null, focus: right && focus === 'right' ? 'right' : 'left' };
-  const twoColumns = right !== undefined && splitFits(contentWidth);
+  // Decide the split from the width this screen lands at, not the wider one it is laid out at while Home's column moves.
+  const landing = use(LandingWidth);
+  const twoColumns = right !== undefined && splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
   const focusedPanel = right && focusedTab(split) === right.id ? right : panel;
   // The left tab this screen last put in the route; any other `panelId` came from outside (a link, a new tab, View diff).
   const ownLeft = useRef(panelId);
@@ -463,6 +466,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   onOpenShortcuts: () => void;
 }) {
   const theme = useTheme();
+  const readOnly = useReadOnlyHost();
   const { profile } = useDaemon();
   const composer = useComposerDraft(panel ? draftKey(profile.id, paneId, panel.id) : null);
   // The tab a recording started in: its words go to that tab's box even when another tab is open by the time
@@ -499,7 +503,13 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
       {/* Dictation's audio, here so a recording survives switching tabs; mounted on first use. */}
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <ColumnActive value={controllerActive}>
-      <SkeletonSwap loading={loading && !panel} skeleton={<TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" />} style={styles.fill}>
+      <SkeletonSwap loading={loading && !panel} skeleton={!readOnly ? (
+        // Reserve the composer while the Pane loads, so the terminal doesn't jump up when it arrives.
+        <View style={styles.fill}>
+          <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" style={styles.fill} />
+          <View style={[styles.inputArea, { height: composerHeight, backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border }]} />
+        </View>
+      ) : <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" />} style={styles.fill}>
       {panel && tabView(panel) !== 'terminal' ? (
         <TabBody panel={panel} title={title} panels={panels} />
       ) : panel && paused ? (
@@ -762,12 +772,15 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.terminal.background }]}>
             <EmptyState testID="terminal-not-running" title="Not running" message={`This tab isn’t running on ${profile.label}. Its output shows here once someone starts it there.`} />
           </View>
-        ) : (blank && drawn) || terminal.refitting ? (
+        ) : blank && drawn ? (
           <View testID="terminal-refreshing" style={[StyleSheet.absoluteFill, { backgroundColor: theme.terminal.background }]} />
+        ) : null}
+        {terminal.status !== 'error' && !stopped ? (
+          <RefitVeil active={terminal.refitting} text={terminal.screenText} rows={terminal.rows} height={terminalHeight} />
         ) : null}
       </View>
       {readOnly ? null : <>
-      <View style={[styles.inputArea, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border }]}>
+      <View style={[styles.inputArea, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
@@ -816,6 +829,9 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     </>
   );
 }
+
+/** The composer's last laid-out height, reserved while the next Pane loads so the terminal doesn't jump up when it arrives. */
+let composerHeight = 104;
 
 /** Lines the right stick scrolls per step (about 16 a second at its repeat rate). */
 const SCROLL_LINES = 1;

@@ -141,6 +141,14 @@ export function screenJustClosed(): boolean {
 export const InColumn = createContext(false);
 
 /**
+ * The width the open screen will have once the current column change lands. While the column moves,
+ * the screen is laid out wider than that (so its edge never shows), and a layout rule that reads its
+ * own width, such as whether a Session splits into two columns, would flicker into the wide answer and
+ * back. Null when Home isn't docked.
+ */
+export const LandingWidth = createContext<number | null>(null);
+
+/**
  * How Home opens a Pane, a Session or a question. In the column it replaces what is open beside it,
  * so Back leaves it for "Nothing open"; tapping what is already open does nothing. On a phone it
  * opens over Home, as always.

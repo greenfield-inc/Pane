@@ -45,3 +45,17 @@ export function skeletonState(started: number, ended: number | null, now: number
     ? { skeleton: true, bones: true, reveal: false, changeAt: releaseAt }
     : { skeleton: false, bones: false, reveal: true, changeAt: null };
 }
+
+/** The skeleton stays under content fading in over it this long: the fade, plus a frame or three of margin. */
+export const SKELETON_UNDERLAY_MS = SKELETON_REVEAL_MS + 50;
+
+/**
+ * How content replacing a skeleton appears. Where the swap fills a box, the content fades in over the
+ * skeleton, so the reveal never passes through the blank (white in a light theme) screen behind it;
+ * elsewhere it fades in alone. Content that replaces no shown skeleton, or that the skeleton already
+ * drew part of (`fade` false), appears at once.
+ */
+export function skeletonReveal({ fade, reveal, fills }: { fade: boolean; reveal: boolean; fills: boolean }): 'over-skeleton' | 'fade' | 'none' {
+  if (!fade || !reveal) return 'none';
+  return fills ? 'over-skeleton' : 'fade';
+}

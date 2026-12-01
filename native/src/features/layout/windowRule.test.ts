@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { columnRange, columnWidth, homeColumnWidth, isWide, orientationOf } from './windowRule';
+import { columnRange, columnWidth, homeColumnWidth, isWide, orientationOf, RAIL_WIDTH } from './windowRule';
 
 describe('the window rule', () => {
   it('draws Home beside the open screen from 600 × 480 dp', () => {
@@ -38,6 +38,13 @@ describe('the window rule', () => {
     // Saved on a wider window: the open screen still keeps 320 dp.
     expect(homeColumnWidth(700, 420)).toBe(380);
     expect(homeColumnWidth(852, 100)).toBe(240);
+  });
+
+  it('collapses Home to a 64 dp rail, narrower than any column it can be dragged to', () => {
+    expect(RAIL_WIDTH).toBe(64);
+    // The rail's widest item is a 56 dp recent badge; the open screen keeps the rest.
+    expect(RAIL_WIDTH).toBeGreaterThanOrEqual(56);
+    for (const width of [600, 852, 1280]) expect(RAIL_WIDTH).toBeLessThan(columnRange(width).min);
   });
 
   it('keeps a width for each way the phone is held', () => {

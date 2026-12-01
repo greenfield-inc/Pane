@@ -11,6 +11,7 @@ export { ListRow } from './ListRow';
 export { ListSection } from './ListSection';
 export { Screen } from './Screen';
 export { Sheet } from './Sheet';
+export { SPRING } from './motion';
 export { Skeleton, SkeletonSwap } from './Skeleton';
 export { Text } from './Text';
 export { TextField } from './TextField';

@@ -1,75 +1,81 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect } from 'react';
 import { StyleSheet } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useTheme } from '@/theme';
-
-export interface ColumnHandleProps {
-  /** Where the column's edge is, from the frame's left. */
-  left: number;
-  /** The column's width now, and how far it can go. */
-  width: number;
-  min: number;
-  max: number;
-  onResize(width: number): void;
-  onReset(): void;
-}
+import { SPRING } from '@/ui';
 
 /** The touch target, centered on the column's edge. */
 const HIT_WIDTH = 24;
 /** How far each screen reader adjustment moves the edge. */
 const ADJUST_STEP = 24;
+/** How far past a limit the edge can be pulled before it stops giving. */
+const STRETCH = 90;
+
+function rubber(over: number) {
+  'worklet';
+  // Soft wall: the further past the limit, the less the edge follows (Apple's scroll-view curve).
+  return (1 - 1 / ((Math.abs(over) * 0.55) / STRETCH + 1)) * STRETCH * Math.sign(over);
+}
 
 /**
- * The grab handle on Home's column edge. Dragging moves a line to the new edge and the column takes
- * that width on release, so the open screen (a terminal resizing its computer's PTY) lays out once.
- * A tick at either limit; a double tap goes back to the default width.
+ * The grab handle on Home's column edge. The guide follows the finger one to one; past a limit it stretches
+ * instead of stopping dead, with the tick as it starts to stretch. On release the column lands where
+ * the finger left it, carrying the finger's speed, and the guide springs back from any stretch. A double tap goes back to the default width.
  */
-export function ColumnHandle({ left, width, min, max, onResize, onReset }: ColumnHandleProps) {
+export function ColumnHandle({ inset, edge, width, min, max, onRelease, onReset }: {
+  inset: number;
+  edge: SharedValue<number>;
+  width: number; min: number; max: number;
+  onRelease(width: number, velocity: number): void;
+  onReset(): void;
+}) {
   const theme = useTheme();
-  const edge = useSharedValue(width);
+  const guide = useSharedValue(width);
   const dragging = useSharedValue(false);
+  const settling = useSharedValue(0);
   const atLimit = useSharedValue(false);
-  // Follow the column between drags; after a drag the edge already sits where the column lands.
-  useEffect(() => {
-    edge.value = width;
-  }, [edge, width]);
 
   const pan = Gesture.Pan()
     .activeOffsetX([-4, 4])
     .onStart(() => {
       dragging.value = true;
+      settling.value = 1;
+      guide.value = edge.value;
     })
     .onUpdate(event => {
       const wanted = width + event.translationX;
-      const next = Math.min(max, Math.max(min, wanted));
-      const limited = next !== wanted;
-      if (limited && !atLimit.value) scheduleOnRN(tick);
-      atLimit.value = limited;
-      edge.value = next;
+      const limit = wanted < min ? min : wanted > max ? max : null;
+      const over = limit === null ? 0 : wanted - limit;
+      if (limit !== null && !atLimit.value) scheduleOnRN(tick);
+      atLimit.value = limit !== null;
+      guide.value = limit === null ? wanted : limit + rubber(over);
     })
-    .onEnd((_event, success) => {
-      // A pan the system cancelled (onFinalize puts the edge back) never resizes the column.
-      if (success) scheduleOnRN(onResize, Math.round(edge.value));
+    .onEnd((event, success) => {
+      if (!success) return;
+      const landed = Math.min(max, Math.max(min, guide.value));
+      // The guide gives back its stretch with the finger's speed; the column follows the same curve.
+      guide.value = withSpring(landed, { ...SPRING.thrown, velocity: event.velocityX });
+      scheduleOnRN(onRelease, Math.round(landed), event.velocityX);
     })
-    .onFinalize((_event, success) => {
-      // A drag the system cancelled leaves the column as it was.
-      if (!success) edge.value = width;
+    .onFinalize(() => {
       dragging.value = false;
       atLimit.value = false;
+      settling.value = withTiming(0, { duration: 420 });
     });
-  const doubleTap = Gesture.Tap()
-    .numberOfTaps(2)
-    .onEnd(() => scheduleOnRN(onReset));
+  const doubleTap = Gesture.Tap().numberOfTaps(2).onEnd(() => scheduleOnRN(onReset));
 
-  const handleStyle = useAnimatedStyle(() => ({ transform: [{ translateX: edge.value - width }] }));
-  const guideStyle = useAnimatedStyle(() => ({ opacity: dragging.value ? 1 : 0 }));
+  // At rest the handle rides the column's edge; while held and settling, the guide leads it.
+  const handleStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: inset + (settling.value > 0 ? guide.value : edge.value) - HIT_WIDTH / 2 }],
+  }));
+  const guideStyle = useAnimatedStyle(() => ({ opacity: dragging.value ? 1 : settling.value }));
   const gripStyle = useAnimatedStyle(() => ({
     backgroundColor: dragging.value ? theme.colors.accent : theme.colors.textMuted,
     opacity: dragging.value ? 1 : 0.7,
+    transform: [{ scaleY: dragging.value ? withSpring(1.25, SPRING.snap) : withSpring(1, SPRING.snap) }],
   }));
 
   return (
@@ -84,9 +90,9 @@ export function ColumnHandle({ left, width, min, max, onResize, onReset }: Colum
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={event => {
           const step = event.nativeEvent.actionName === 'increment' ? ADJUST_STEP : -ADJUST_STEP;
-          onResize(Math.min(max, Math.max(min, width + step)));
+          onRelease(Math.min(max, Math.max(min, width + step)), 0);
         }}
-        style={[styles.handle, { left: left - HIT_WIDTH / 2 }, handleStyle]}
+        style={[styles.handle, handleStyle]}
       >
         <Animated.View style={[styles.guide, { backgroundColor: theme.colors.accent }, guideStyle]} />
         <Animated.View style={[styles.grip, gripStyle]} />
@@ -100,7 +106,7 @@ function tick() {
 }
 
 const styles = StyleSheet.create({
-  handle: { position: 'absolute', top: 0, bottom: 0, width: HIT_WIDTH, alignItems: 'center', justifyContent: 'center' },
+  handle: { position: 'absolute', top: 0, bottom: 0, left: 0, width: HIT_WIDTH, alignItems: 'center', justifyContent: 'center' },
   guide: { position: 'absolute', top: 0, bottom: 0, width: 2 },
   grip: { width: 5, height: 44, borderRadius: 2.5 },
 });

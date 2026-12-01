@@ -21,6 +21,8 @@ const dark = {
   onAccent: '#ffffff',
   success: '#3fb950',
   warning: '#d29922',
+  // Text on a warning fill (a waiting count's badge).
+  onWarning: '#010409',
   danger: '#f85149',
   dangerSoft: 'rgba(248, 81, 73, 0.12)',
   info: '#58a6ff',
@@ -37,6 +39,8 @@ const dark = {
   // A phone's bezel and dark screen in a device tab: black hardware in both themes (--color-device-*).
   deviceBezel: '#0c0c0d',
   deviceScreen: '#000000',
+  // What a raised surface's shadow is cast in (the open screen over Home's column), in both themes.
+  shadow: '#000000',
   autopilotText: '#c4b5fd',
   // Home's All panes tile. Purple, clear of machine slot 0's violet in both themes (machineColors).
   allPanes: '#c084fc',
@@ -58,6 +62,7 @@ const light: ColorTokens = {
   onAccent: '#ffffff', // --color-text-on-interactive
   success: '#1a7f37',
   warning: '#9a6700',
+  onWarning: '#ffffff',
   danger: '#cf222e',
   dangerSoft: '#ffebe9',
   info: '#2563eb',
@@ -71,6 +76,7 @@ const light: ColorTokens = {
   autopilot: '#7c3aed',
   deviceBezel: '#0c0c0d',
   deviceScreen: '#000000',
+  shadow: '#000000',
   autopilotText: '#6d28d9',
   allPanes: '#a855f7',
 };
