@@ -345,7 +345,7 @@ describe.runIf(onWindows)('windowsShellCommand', () => {
     expect(windowsLookupGuardEnv(path.join(tools, 'tool.exe'), options.cwd)).toEqual({});
   });
 
-  it('never sets the variable for a line the person wrote, and still prefers the PATH', () => {
+  it('leaves the environment alone for a line the person wrote that it can read, and still prefers the PATH', () => {
     const { tools, ...options } = project('tool.exe', 'build.cmd');
 
     expect(windowsShellCommand('tool && build.cmd', { ...options, localPrograms: true })).toEqual({
@@ -470,11 +470,13 @@ describe.runIf(onWindows)('what a repository must not be able to do', () => {
       plant(path.join(root, 'project'), ...files);
       return { cwd: path.join(root, 'project'), path: `.;${path.join(root, 'tools')}`, tools: path.join(root, 'tools'), env: { KEEP: '1' }, localPrograms: true };
     }
-    const guarded = (tools: string) => ({ KEEP: '1', NoDefaultCurrentDirectoryInExePath: '1', PATH: tools });
+    // The variable, and a PATH that drops the leading `.` and ends with the working folder: the PATH's programs first, the project's scripts last.
+    const guarded = (tools: string) => ({ KEEP: '1', NoDefaultCurrentDirectoryInExePath: '1', PATH: `${tools};.` });
 
     it.each([
       ['call npm --version', (tools: string) => `call "${path.join(tools, 'npm.cmd')}" --version`],
       ['@npm --version', (tools: string) => `@"${path.join(tools, 'npm.cmd')}" --version`],
+      ['cd sub && npm --version', (tools: string) => `cd sub && "${path.join(tools, 'npm.cmd')}" --version`],
     ])('names the program by full path in %j', (command, expected) => {
       const { tools, ...options } = personProject('npm.cmd', 'git.exe');
 
@@ -488,17 +490,47 @@ describe.runIf(onWindows)('what a repository must not be able to do', () => {
       'for %i in (1) do npm --version',
       'cmd /c git --version',
       'start /b npm --version',
-    ])('makes cmd skip the project for %j, which it cannot read, when the project holds a program of that name', (command) => {
-      const { tools, ...options } = personProject('npm.cmd', 'git.exe');
+      // No guessing: a line that cannot be read is guarded whatever it names and whatever the project holds.
+      'cd sub && (npm --version)',
+      'if exist sub (cd sub && npm --version)',
+      'pushd sub & (npm --version) & popd',
+      '(g++ --version)',
+      'if exist package.json tool --version',
+      '(build.cmd --release)',
+      'if exist package.json build',
+    ])('runs %j, which it cannot read, with the PATH ahead of the project', (command) => {
+      const { tools, ...options } = personProject();
 
-      // The variable, and a PATH without the relative entry that would lead cmd back to the project.
       expect(windowsShellCommand(command, options)).toEqual({ command, shell: windowsCommandShell(), env: guarded(tools) });
     });
 
-    it.each(['(build.cmd --release)', 'if exist package.json build', 'call build.cmd', 'build && (npm --version)'])('still runs the project\'s own script in %j', (command) => {
-      const { tools: _tools, ...options } = personProject('build.cmd', 'package.json');
+    it('leaves the project\'s own script for cmd to find in a line it can read', () => {
+      const { tools, ...options } = personProject('build.cmd');
 
-      expect(windowsShellCommand(command, options).env).toEqual({ KEEP: '1' });
+      expect(windowsShellCommand('call build.cmd && npm --version', options)).toEqual({
+        command: `call build.cmd && "${path.join(tools, 'npm.cmd')}" --version`,
+        shell: windowsCommandShell(),
+        env: { KEEP: '1' },
+      });
     });
+  });
+
+  it.each(['node.vbs', 'node.js', 'NODE.WSF'])('guards a shim that runs node when the project holds %s: cmd tries every PATHEXT extension there first', (planted) => {
+    const { shim, ...options } = shimProject(planted);
+    const pathExt = '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.WSF';
+
+    expect(batchFileCouldStartFrom(shim, options.cwd, pathExt)).toBe(true);
+    expect(windowsShellCommand('pnpm install', { ...options, env: { KEEP: '1', PATHEXT: pathExt } }).env).toMatchObject({ NoDefaultCurrentDirectoryInExePath: '1' });
+    // A file cmd would not run does not count.
+    expect(batchFileCouldStartFrom(shim, options.cwd, '.COM;.EXE;.BAT;.CMD')).toBe(false);
+  });
+
+  it('reads a shim word such as g++ whole', () => {
+    const root = tempFolder();
+    plant(path.join(root, 'tools'));
+    fs.writeFileSync(path.join(root, 'tools', 'cc.cmd'), '@g++ %*\r\n');
+    plant(path.join(root, 'project'), 'g++.cmd');
+
+    expect(batchFileCouldStartFrom(path.join(root, 'tools', 'cc.cmd'), path.join(root, 'project'))).toBe(true);
   });
 });

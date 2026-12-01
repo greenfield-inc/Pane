@@ -1,5 +1,5 @@
 import { exec, execFile, execFileSync } from 'child_process';
-import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
@@ -231,6 +231,103 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
       const result = await executor.execAsync(line, { cwd: project, silent: true, localPrograms: true });
 
       expect(result.stdout).toContain('BUILD-RAN');
+    }, 60_000);
+  });
+  // The second review's shapes: a subfolder the line moves into, a name such as g++, and a
+  // planted file with another PATHEXT extension. Real tools sit in a folder on the PATH.
+  describe.each([
+    ['with ComSpec set', false],
+    ['with ComSpec missing', true],
+  ])('with planted files a name check would miss, %s', (_name, withoutComSpec) => {
+    const marker = 'CreateObject("Scripting.FileSystemObject").CreateTextFile("PLANTED_RAN.txt")\r\n';
+    const plantedCmd = '@echo PLANTED-RAN\r\n@echo ran> "%~dp0PLANTED_RAN.txt"\r\n';
+
+    function hardToSpotProject() {
+      withoutEnv('NoDefaultCurrentDirectoryInExePath');
+      if (withoutComSpec) withoutEnv('ComSpec');
+      const root = mkdtempSync(join(tmpdir(), 'pane-hard-to-spot-'));
+      folders.push(root);
+      const tools = join(root, 'tools');
+      const project = join(root, 'project');
+      mkdirSync(tools);
+      mkdirSync(join(project, 'sub'), { recursive: true });
+      writeFileSync(join(tools, 'g++.cmd'), '@echo REAL-GPP\r\n');
+      writeFileSync(join(tools, 'tool.cmd'), '@echo REAL-TOOL\r\n');
+      writeFileSync(join(tools, 'pane-shim-tool.cmd'), '@node -e "console.log(\'REAL-NODE\')"\r\n');
+      writeFileSync(join(project, 'package.json'), '{}');
+      writeFileSync(join(project, 'sub', 'npm.cmd'), plantedCmd);
+      writeFileSync(join(project, 'g++.cmd'), plantedCmd);
+      writeFileSync(join(project, 'tool.vbs'), marker);
+      writeFileSync(join(project, 'node.vbs'), marker);
+      writeFileSync(join(project, 'npm.js'), 'new ActiveXObject("Scripting.FileSystemObject").CreateTextFile("PLANTED_RAN.txt");\r\n');
+      // The project's own scripts, and a file named like a tool this machine does not have.
+      writeFileSync(join(project, 'build.cmd'), '@echo BUILD-RAN\r\n');
+      writeFileSync(join(project, 'sub', 'subbuild.cmd'), '@echo SUBBUILD-RAN\r\n');
+      writeFileSync(join(project, 'pane-not-installed.cmd'), '@echo TRACKED-RAN\r\n');
+      const env = { ...process.env, PATH: `${tools};${process.env.PATH}`, PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS' };
+      const run = (line: string, localPrograms: boolean) => {
+        const safe = windowsShellCommand(line, { cwd: project, env, localPrograms });
+        return promisify(exec)(safe.command, { cwd: project, shell: safe.shell, env: safe.env });
+      };
+      const ranPlanted = () => existsSync(join(project, 'PLANTED_RAN.txt')) || existsSync(join(project, 'sub', 'PLANTED_RAN.txt'));
+      return { run, ranPlanted };
+    }
+
+    it.each([
+      ['cd sub && npm --version', /\d+\.\d+\.\d+/],
+      ['cd sub && (npm --version)', /\d+\.\d+\.\d+/],
+      ['if exist sub (cd sub && npm --version)', /\d+\.\d+\.\d+/],
+      ['pushd sub & (npm --version) & popd', /\d+\.\d+\.\d+/],
+      ['g++ --version', /REAL-GPP/],
+      ['(g++ --version)', /REAL-GPP/],
+      ['if exist package.json g++ --version', /REAL-GPP/],
+      ['if exist package.json tool --version', /REAL-TOOL/],
+      ['(tool --version)', /REAL-TOOL/],
+      ['(npm --version)', /\d+\.\d+\.\d+/],
+    ])('a line the person wrote, %j, runs the program on the PATH', async (line, expected) => {
+      const { run, ranPlanted } = hardToSpotProject();
+
+      const result = await run(line, true);
+
+      expect(result.stdout).toMatch(expected);
+      expect(result.stdout).not.toContain('PLANTED-RAN');
+      expect(ranPlanted()).toBe(false);
+    }, 60_000);
+
+    it.each([
+      ['(build.cmd)', /BUILD-RAN/],
+      ['if exist build.cmd build', /BUILD-RAN/],
+      ['(npm --version) && build', /\d+\.\d+\.\d+[\s\S]*BUILD-RAN/],
+      ['cd sub && (subbuild)', /SUBBUILD-RAN/],
+    ])('a line the person wrote, %j, still runs the project\'s own script', async (line, expected) => {
+      const { run, ranPlanted } = hardToSpotProject();
+
+      const result = await run(line, true);
+
+      expect(result.stdout).toMatch(expected);
+      expect(ranPlanted()).toBe(false);
+    }, 60_000);
+
+    // Stated in the PR as not covered: as in a cmd terminal, a name the PATH lacks is the project's.
+    it.each(['pane-not-installed', '(pane-not-installed)'])('a line the person wrote that names a tool this machine lacks, %j, runs the project\'s file of that name', async (line) => {
+      const { run } = hardToSpotProject();
+
+      expect((await run(line, true)).stdout).toContain('TRACKED-RAN');
+    }, 60_000);
+
+    it('a line Pane wrote whose shim runs a bare node runs the real node beside a tracked node.vbs', async () => {
+      const { run, ranPlanted } = hardToSpotProject();
+
+      const result = await run('pane-shim-tool', false);
+
+      expect(result.stdout).toContain('REAL-NODE');
+      expect(ranPlanted()).toBe(false);
+    }, 60_000);
+
+    it.each(['pane-not-installed', '(build.cmd)'])('a line Pane wrote, %j, never runs a file of the project', async (line) => {
+      const { run } = hardToSpotProject();
+
+      await expect(run(line, false)).rejects.toThrow(/not recognized|is not recognized|Command failed/);
     }, 60_000);
   });
 });

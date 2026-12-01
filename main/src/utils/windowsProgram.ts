@@ -354,8 +354,19 @@ export function safeWindowsCommandLine(
 /** Words of batch syntax that `cmd` never looks up as a program. */
 const BATCH_KEYWORDS = new Set(['call', 'do', 'else', 'eof', 'equ', 'exist', 'for', 'geq', 'goto', 'gtr', 'if', 'in', 'leq', 'lss', 'neq', 'not', 'off', 'on', 'start']);
 
+/** The words of a `cmd` line, split where `cmd` splits and at path separators, so `g++` and `node.exe` come out whole. */
 function wordsOf(text: string): string[] {
-  return text.toLowerCase().split(/[^a-z0-9_.-]+/).filter(Boolean);
+  return text.toLowerCase().split(/[\s"&|()<>^=,;@%!:*?\\/]+/).filter(Boolean);
+}
+
+/**
+ * The extensions `cmd` tries for a bare name: all of PATHEXT, not only the four Pane starts.
+ * In the working folder `cmd` tries every one of them before it goes on to the PATH, so a
+ * tracked `node.vbs` answers for `node` ahead of the PATH's `node.exe`.
+ */
+function lookedUpExtensions(pathExt: string | undefined): Set<string> {
+  const fromPathExt = (pathExt ?? process.env.PATHEXT ?? '').split(';').map(extension => extension.trim().toLowerCase()).filter(Boolean);
+  return new Set([...DEFAULT_EXTENSIONS, ...fromPathExt]);
 }
 
 /**
@@ -382,11 +393,12 @@ function programWordsOfBatchFile(text: string): Set<string> {
   return words;
 }
 
-/** The program files in `cwd` (`node.exe`, `npm.cmd`) that one of `words` names, with or without the extension. */
-function programFilesNamed(words: Set<string>, cwd: string): string[] {
-  return fs.readdirSync(cwd).filter((entry) => {
+/** Whether `cwd` holds a file `cmd` would run for one of `words` (`node.exe`, `npm.cmd`, `node.vbs`), named with or without its extension. */
+function folderAnswersFor(words: Set<string>, cwd: string, pathExt: string | undefined): boolean {
+  const extensions = lookedUpExtensions(pathExt);
+  return fs.readdirSync(cwd).some((entry) => {
     const extension = win.extname(entry).toLowerCase();
-    if (!DEFAULT_EXTENSIONS.includes(extension)) return false;
+    if (!extensions.has(extension)) return false;
     const lower = entry.toLowerCase();
     return words.has(lower) || words.has(lower.slice(0, -extension.length));
   });
@@ -395,30 +407,15 @@ function programFilesNamed(words: Set<string>, cwd: string): string[] {
 /**
  * Whether a batch file found on the PATH (`pnpm.cmd`, `npm.cmd`) could start a program out of
  * `cwd`. A batch file's own commands are looked up by `cmd`, working folder first: an npm shim
- * with no `node.exe` beside it runs `node`, and a `node.exe` in the repository would answer.
- * True when the working folder holds a program the batch file could look up, and when that
- * cannot be worked out.
+ * with no `node.exe` beside it runs `node`, and a `node.exe` (or `node.vbs`: any PATHEXT
+ * extension) in the repository would answer. True when the working folder holds a file the
+ * batch file could look up, and when that cannot be worked out.
  */
-export function batchFileCouldStartFrom(batchFile: string, cwd: string): boolean {
+export function batchFileCouldStartFrom(batchFile: string, cwd: string, pathExt?: string): boolean {
   if (!BATCH_EXTENSIONS.has(win.extname(batchFile).toLowerCase())) return false;
   try {
     if (fs.statSync(batchFile).size > 256 * 1024) return true;
-    return programFilesNamed(programWordsOfBatchFile(fs.readFileSync(batchFile, 'utf8')), cwd).length > 0;
-  } catch {
-    return true;
-  }
-}
-
-/**
- * Whether a line this module could not read names a program that the working folder would
- * answer for in place of the PATH's: the folder holds `npm.cmd`, the line says `npm`, and the
- * PATH has an npm. A script of the project's own (`build.cmd`, which the PATH does not have)
- * is not one. True when that cannot be worked out.
- */
-function lineNamesShadowedProgram(command: string, lookup: WindowsProgramLookup & { cwd: string }): boolean {
-  try {
-    return programFilesNamed(new Set(wordsOf(command)), lookup.cwd)
-      .some(entry => findWindowsProgram(win.parse(entry).name, lookup) !== null);
+    return folderAnswersFor(programWordsOfBatchFile(fs.readFileSync(batchFile, 'utf8')), cwd, pathExt);
   } catch {
     return true;
   }
@@ -462,12 +459,18 @@ function pathKeyOf(env: NodeJS.ProcessEnv): string | undefined {
  * `env` for a line `cmd` has to look up itself: the variable that makes it skip the working
  * folder, and a PATH without the folders `findWindowsProgram` skips. The variable alone leaves
  * an entry such as `.` pointing `cmd` back at the working folder.
+ *
+ * `workingFolderLast` is for a line the person wrote: the PATH then ends with `.`, so `cmd`
+ * still finds a script of the project's own (`build.cmd`), but only after every folder of the
+ * PATH. Whatever the line does (moves into a subfolder, names `g++`, meets a tracked `npm.vbs`),
+ * a program the PATH has is the one that runs.
  */
-function guardedEnv(env: NodeJS.ProcessEnv, searchPath: string, cwd: string): NodeJS.ProcessEnv {
+function guardedEnv(env: NodeJS.ProcessEnv, searchPath: string, cwd: string, workingFolderLast = false): NodeJS.ProcessEnv {
   const guarded: NodeJS.ProcessEnv = { ...env, ...LOOKUP_GUARD };
   // One PATH only: Windows reads the name in any letter case.
   for (const key of Object.keys(guarded)) if (key.toUpperCase() === 'PATH') delete guarded[key];
-  guarded[pathKeyOf(env) ?? 'PATH'] = searchFolders(searchPath, cwd).folders.join(';');
+  const folders = searchFolders(searchPath, cwd).folders;
+  guarded[pathKeyOf(env) ?? 'PATH'] = (workingFolderLast ? [...folders, '.'] : folders).join(';');
   return guarded;
 }
 
@@ -489,9 +492,10 @@ export interface WindowsShellCommand {
  *   a batch file that would itself run a program the working folder holds), the line runs as
  *   written with `NoDefaultCurrentDirectoryInExePath`, which makes `cmd` skip the working folder.
  *   That variable is inherited by everything the line starts, so it is the fallback, not the rule.
- * - A line the person wrote (`localPrograms`) gets the variable only when the working folder
- *   holds a program that would run in place of one the PATH has; otherwise a script of the
- *   project's own (`build.cmd`) runs as in a terminal.
+ * - A line the person wrote (`localPrograms`) may name a script of the project's own
+ *   (`build.cmd`). Read, its other programs are named by full path and the script is left for
+ *   `cmd` to find. Unread, it runs with the variable and a PATH that ends with the working
+ *   folder: the PATH's programs win, and the project's script is still found, last.
  *
  * For Windows only: callers branch on the platform first.
  */
@@ -504,11 +508,12 @@ export function windowsShellCommand(command: string, options: WindowsShellComman
     return { command, shell: windowsProgramToStart(options.shell, lookup, 'win32'), env };
   }
   const line = safeWindowsCommandLine(command, name => findWindowsProgram(name, lookup), { keepUnfound: options.localPrograms });
-  const shimGuard = line.programs.some(program => batchFileCouldStartFrom(program, cwd));
-  // The person's line: a program the PATH lacks may be the project's own script, so the variable
-  // is set only when the folder would answer for a program the PATH has. Pane's line: always.
-  const guard = shimGuard || (options.localPrograms
-    ? !line.read && lineNamesShadowedProgram(command, lookup)
-    : line.lookupGuard);
-  return { command: line.command, shell: windowsCommandShell(), env: guard ? guardedEnv(env, searchPath, cwd) : env };
+  const pathExtKey = Object.keys(env).find(key => key.toUpperCase() === 'PATHEXT');
+  const pathExt = pathExtKey === undefined ? undefined : env[pathExtKey];
+  const shimGuard = line.programs.some(program => batchFileCouldStartFrom(program, cwd, pathExt));
+  // Pane's line: guarded whenever a program could not be named by full path. The person's line:
+  // guarded whenever it could not be read, with the working folder last on the PATH so the
+  // project's own scripts still run. No guessing at what an unread line will look up.
+  const guard = shimGuard || (options.localPrograms ? !line.read : line.lookupGuard);
+  return { command: line.command, shell: windowsCommandShell(), env: guard ? guardedEnv(env, searchPath, cwd, options.localPrograms) : env };
 }
