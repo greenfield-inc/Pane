@@ -5,6 +5,7 @@ import { join } from 'path';
 import { promisify } from 'util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandExecutor } from './commandExecutor';
+import { windowsShellCommand } from './windowsProgram';
 
 describe('CommandExecutor.execFileAsync', () => {
   it('builds one escaped bash command for the WSL branch, with variables in the environment only', async () => {
@@ -176,4 +177,60 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
 
     expect(planted(project)).toBe(false);
   }, 130_000);
+
+  it('keeps a shim that runs node by bare name away from a node in the project', async () => {
+    const project = plantedProject();
+    const tools = mkdtempSync(join(tmpdir(), 'pane-shim-'));
+    folders.push(tools);
+    // What npm writes for a tool installed without a node.exe beside it.
+    writeFileSync(join(tools, 'pane-shim-tool.cmd'), '@node -e "console.log(\'REAL-NODE\')"\r\n');
+    const env = { ...process.env, PATH: `${tools};${process.env.PATH}` };
+
+    const safe = windowsShellCommand('pane-shim-tool', { cwd: project, env });
+    const guarded = await promisify(exec)(safe.command, { cwd: project, shell: safe.shell, env: safe.env });
+    const ranPlantedWhenGuarded = planted(project);
+    // The same line without the guard: cmd answers the shim's `node` out of the project.
+    const unguarded = await promisify(exec)(safe.command, { cwd: project, shell: safe.shell, env }).catch(() => ({ stdout: 'the planted node.exe ran and failed' }));
+
+    expect(guarded.stdout).toContain('REAL-NODE');
+    expect(ranPlantedWhenGuarded).toBe(false);
+    expect(unguarded.stdout).not.toContain('REAL-NODE');
+  }, 60_000);
+
+  // Build scripts, run scripts, the IDE command and device_run lines are the person's own.
+  describe.each([
+    ['with ComSpec set', false],
+    ['with ComSpec missing', true],
+  ])('for a line the person wrote, %s', (_name, withoutComSpec) => {
+    it.each([
+      'npm --version',
+      'call npm --version',
+      '@npm --version',
+      'if exist npm.cmd npm --version',
+      '(npm --version)',
+      'npm --version ^& echo x',
+      'cmd /c npm --version',
+    ])('runs the real npm for %j although the project holds an npm.cmd', async (line) => {
+      const project = plantedProject();
+      if (withoutComSpec) withoutEnv('ComSpec');
+
+      const result = await executor.execAsync(line, { cwd: project, silent: true, localPrograms: true });
+
+      expect(result.stdout).toMatch(/\d+\.\d+\.\d+/);
+      expect(result.stdout).not.toContain('PLANTED-RAN');
+      expect(planted(project)).toBe(false);
+    }, 60_000);
+
+    it.each(['build.cmd', 'call build.cmd', '(build.cmd)', 'if exist build.cmd build'])('still runs the project\'s own script for %j', async (line) => {
+      const project = mkdtempSync(join(tmpdir(), 'pane-own-script-'));
+      folders.push(project);
+      withoutEnv('NoDefaultCurrentDirectoryInExePath');
+      if (withoutComSpec) withoutEnv('ComSpec');
+      writeFileSync(join(project, 'build.cmd'), '@echo BUILD-RAN\r\n');
+
+      const result = await executor.execAsync(line, { cwd: project, silent: true, localPrograms: true });
+
+      expect(result.stdout).toContain('BUILD-RAN');
+    }, 60_000);
+  });
 });

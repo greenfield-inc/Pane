@@ -40,7 +40,7 @@ export class DeviceJobs {
   /** Starts `command` in `cwd` and waits up to `waitMs` for it to exit. */
   async start(owner: string, command: string, cwd: string, waitMs: number, env: NodeJS.ProcessEnv = {}): Promise<DeviceJobResult> {
     const shell = this.options.shell();
-    // On Windows the line's programs come from the PATH, not the worktree it runs in.
+    // On Windows the line's programs come from the PATH it will run with (the one in `env`), not the worktree it runs in.
     const line = process.platform === 'win32'
       ? windowsShellCommand(command, { cwd, env: { ...process.env, ...env }, localPrograms: true })
       : { command, env: { ...process.env, ...env } };

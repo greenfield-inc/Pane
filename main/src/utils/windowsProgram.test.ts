@@ -182,6 +182,7 @@ describe('safeWindowsCommandLine', () => {
       command: '"C:\\Program Files\\Git\\cmd\\git.exe" status --porcelain',
       programs: ['C:\\Program Files\\Git\\cmd\\git.exe'],
       lookupGuard: false,
+      read: true,
     });
   });
 
@@ -215,6 +216,14 @@ describe('safeWindowsCommandLine', () => {
     expect(safeWindowsCommandLine('"C:\\Tools\\x.exe" --v', find)).toMatchObject({ command: '"C:\\Tools\\x.exe" --v', lookupGuard: false });
   });
 
+  it('reads past @ and call to the program', () => {
+    expect(safeWindowsCommandLine('@git status && call pnpm run build & @call git log', find)).toMatchObject({
+      command: '@"C:\\Program Files\\Git\\cmd\\git.exe" status && call "C:\\Users\\me\\AppData\\Local\\pnpm\\pnpm.cmd" run build & @call "C:\\Program Files\\Git\\cmd\\git.exe" log',
+      lookupGuard: false,
+      read: true,
+    });
+  });
+
   it('takes a quoted program name without its quotes', () => {
     expect(safeWindowsCommandLine('"git" status', find).command).toBe('"C:\\Program Files\\Git\\cmd\\git.exe" status');
   });
@@ -225,18 +234,19 @@ describe('safeWindowsCommandLine', () => {
     ['a bracketed group', '(git status)'],
     ['an escape character', 'git log --format=^%H'],
     ['a variable as the program', '%TOOL% status'],
-    ['call, which runs a program of its own', 'call build'],
+    ['call with a program that is not on the PATH', 'call build'],
+    ['a shell named on the line, which reads the rest its own way', 'cmd /c git status'],
+    ['PowerShell named on the line', 'powershell -Command git status'],
     ['start, which runs a program of its own', 'start build'],
     ['for, which runs a program of its own', 'for %i in (*) do build %i'],
     ['if, which runs a program of its own', 'if exist x build'],
     ['an empty command', 'git status &&'],
-    ['a line that hides its commands', '@git status'],
     ['redirection before the program', '>out.txt git status'],
     ['a program path that cmd would rewrite', 'odd run'],
     ['an unclosed quote', 'git commit -m "open'],
     ['a program followed by a slash, which cmd reads as a switch', 'git/x status'],
   ])('keeps the line as written and asks cmd to skip the working folder for %s', (_what, command) => {
-    expect(safeWindowsCommandLine(command, find)).toEqual({ command, programs: [], lookupGuard: true });
+    expect(safeWindowsCommandLine(command, find)).toEqual({ command, programs: [], lookupGuard: true, read: false });
   });
 });
 
@@ -286,6 +296,7 @@ describe('safeWindowsCommandLine for a line the person wrote', () => {
       command: String.raw`"C:\Tools\pnpm.cmd" install && build.cmd --release`,
       programs: [String.raw`C:\Tools\pnpm.cmd`],
       lookupGuard: true,
+      read: true,
     });
   });
 });
@@ -316,7 +327,8 @@ describe.runIf(onWindows)('windowsShellCommand', () => {
     expect(windowsShellCommand('missing --version', options)).toEqual({
       command: 'missing --version',
       shell: windowsCommandShell(),
-      env: { KEEP: '1', NoDefaultCurrentDirectoryInExePath: '1' },
+      // With the variable goes a PATH holding only folders a program may come from.
+      env: { KEEP: '1', NoDefaultCurrentDirectoryInExePath: '1', PATH: options.path },
     });
   });
 
@@ -326,7 +338,8 @@ describe.runIf(onWindows)('windowsShellCommand', () => {
     expect(windowsShellCommand('shim install', options)).toEqual({
       command: `"${path.join(tools, 'shim.cmd')}" install`,
       shell: windowsCommandShell(),
-      env: { KEEP: '1', NoDefaultCurrentDirectoryInExePath: '1' },
+      // With the variable goes a PATH holding only folders a program may come from.
+      env: { KEEP: '1', NoDefaultCurrentDirectoryInExePath: '1', PATH: options.path },
     });
     expect(windowsLookupGuardEnv(path.join(tools, 'shim.cmd'), options.cwd)).toEqual({ NoDefaultCurrentDirectoryInExePath: '1' });
     expect(windowsLookupGuardEnv(path.join(tools, 'tool.exe'), options.cwd)).toEqual({});
@@ -371,5 +384,121 @@ describe('windowsProgramToStart', () => {
     expect(() => windowsProgramToStart('only-here', lookup)).toThrow(expect.objectContaining({ code: 'ENOENT' }));
     // Node cannot start a batch file without a shell, so one is never returned.
     expect(() => windowsProgramToStart('shim', lookup)).toThrow(expect.objectContaining({ code: 'ENOENT' }));
+  });
+});
+
+// Findings from the review of #1815, each as the reviewer reproduced it.
+describe.runIf(onWindows)('what a repository must not be able to do', () => {
+  it('puts the main checkout off limits from a worktree inside it', () => {
+    const main = path.join(tempFolder(), 'main');
+    const worktree = path.join(main, 'worktrees', 'w');
+    plant(path.join(main, '.git', 'worktrees', 'w'), 'HEAD');
+    plant(path.join(main, 'tools'), 'tool.cmd');
+    plant(worktree, 'file.txt');
+    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.join(main, '.git', 'worktrees', 'w').replaceAll('\\', '/')}\n`);
+    const lookup = { path: path.join(main, 'tools') };
+
+    expect(findWindowsProgram('tool', { ...lookup, cwd: main })).toBeNull();
+    expect(findWindowsProgram('tool', { ...lookup, cwd: worktree })).toBeNull();
+    expect(findWindowsProgram('tool', { ...lookup, cwd: path.join(worktree, 'src') })).toBeNull();
+  });
+
+  it('remembers that a program is not installed instead of walking the PATH on every call', () => {
+    const tools = path.join(tempFolder(), 'tools');
+    plant(tools, 'other.exe');
+    const stat = vi.spyOn(fs, 'statSync');
+
+    expect(findWindowsProgram('not-installed', { path: tools })).toBeNull();
+    const lookups = stat.mock.calls.length;
+    expect(findWindowsProgram('not-installed', { path: tools })).toBeNull();
+    expect(stat.mock.calls.length).toBe(lookups);
+    stat.mockRestore();
+  });
+
+  // The words a real pnpm shim holds: labels, built-in commands and keywords, and one program.
+  const pnpmShim = [
+    '@ECHO off',
+    ':: Created by a package manager, do not run start or setup by hand',
+    'GOTO start',
+    ':find_dp0',
+    'SET dp0=%~dp0',
+    'EXIT /b',
+    ':start',
+    'SETLOCAL',
+    'CALL :find_dp0',
+    String.raw`IF EXIST "%dp0%\node.exe" (SET "_prog=%dp0%\node.exe") ELSE (SET "_prog=node")`,
+    String.raw`endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\pnpm\bin\pnpm.cjs" %*`,
+  ].join('\r\n');
+
+  function shimProject(...files: string[]) {
+    const root = tempFolder();
+    const tools = path.join(root, 'tools');
+    plant(tools);
+    fs.writeFileSync(path.join(tools, 'pnpm.cmd'), pnpmShim);
+    plant(path.join(root, 'project'), ...files);
+    return { cwd: path.join(root, 'project'), path: tools, env: { KEEP: '1' }, shim: path.join(tools, 'pnpm.cmd') };
+  }
+
+  it('leaves the environment alone for a project whose files are named like batch keywords, labels and built-in commands', () => {
+    const { shim, ...options } = shimProject('start.bat', 'exit.cmd', 'title.cmd', 'goto.bat', 'find_dp0.cmd', 'setup.cmd', 'created.cmd', 'call.cmd', 'if.bat');
+
+    expect(batchFileCouldStartFrom(shim, options.cwd)).toBe(false);
+    expect(windowsShellCommand('pnpm install', options).env).toEqual({ KEEP: '1' });
+  });
+
+  it('still guards a project that holds the one program the shim starts', () => {
+    const { shim, ...options } = shimProject('start.bat', 'node.exe');
+
+    expect(batchFileCouldStartFrom(shim, options.cwd)).toBe(true);
+    expect(windowsShellCommand('pnpm install', options).env).toMatchObject({ NoDefaultCurrentDirectoryInExePath: '1' });
+  });
+
+  it('looks programs up on the PATH the line will run with, not on Pane\'s own', () => {
+    const root = tempFolder();
+    plant(path.join(root, 'child-path'), 'node.exe');
+    plant(path.join(root, 'project'));
+
+    const line = windowsShellCommand('node --version', { cwd: path.join(root, 'project'), env: { Path: 'C:\\ignored', PATH: path.join(root, 'child-path') } });
+
+    expect(line.command).toBe(`"${path.join(root, 'child-path', 'node.exe')}" --version`);
+  });
+
+  describe('for a line the person wrote', () => {
+    function personProject(...files: string[]) {
+      const root = tempFolder();
+      plant(path.join(root, 'tools'), 'npm.cmd', 'git.exe');
+      plant(path.join(root, 'project'), ...files);
+      return { cwd: path.join(root, 'project'), path: `.;${path.join(root, 'tools')}`, tools: path.join(root, 'tools'), env: { KEEP: '1' }, localPrograms: true };
+    }
+    const guarded = (tools: string) => ({ KEEP: '1', NoDefaultCurrentDirectoryInExePath: '1', PATH: tools });
+
+    it.each([
+      ['call npm --version', (tools: string) => `call "${path.join(tools, 'npm.cmd')}" --version`],
+      ['@npm --version', (tools: string) => `@"${path.join(tools, 'npm.cmd')}" --version`],
+    ])('names the program by full path in %j', (command, expected) => {
+      const { tools, ...options } = personProject('npm.cmd', 'git.exe');
+
+      expect(windowsShellCommand(command, options)).toEqual({ command: expected(tools), shell: windowsCommandShell(), env: { KEEP: '1' } });
+    });
+
+    it.each([
+      'if exist package.json npm --version',
+      '(npm --version)',
+      'npm --version ^& echo x',
+      'for %i in (1) do npm --version',
+      'cmd /c git --version',
+      'start /b npm --version',
+    ])('makes cmd skip the project for %j, which it cannot read, when the project holds a program of that name', (command) => {
+      const { tools, ...options } = personProject('npm.cmd', 'git.exe');
+
+      // The variable, and a PATH without the relative entry that would lead cmd back to the project.
+      expect(windowsShellCommand(command, options)).toEqual({ command, shell: windowsCommandShell(), env: guarded(tools) });
+    });
+
+    it.each(['(build.cmd --release)', 'if exist package.json build', 'call build.cmd', 'build && (npm --version)'])('still runs the project\'s own script in %j', (command) => {
+      const { tools: _tools, ...options } = personProject('build.cmd', 'package.json');
+
+      expect(windowsShellCommand(command, options).env).toEqual({ KEEP: '1' });
+    });
   });
 });

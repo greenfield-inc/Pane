@@ -75,10 +75,10 @@ function isInside(folder: string, parent: string): boolean {
   return folder === parent || folder.startsWith(`${parent}\\`);
 }
 
-const repositoryRoots = new Map<string, { root: string; at: number }>();
-const foundPrograms = new Map<string, { file: string; at: number }>();
+const repositoryRoots = new Map<string, { trees: string[]; at: number }>();
+const foundPrograms = new Map<string, { file: string | null; at: number }>();
 
-/** Forget remembered lookups (tests, and after the PATH setting changes). */
+/** Forget remembered lookups (tests). A changed PATH needs no clearing: it is part of each key. */
 export function clearWindowsProgramCache(): void {
   repositoryRoots.clear();
   foundPrograms.clear();
@@ -92,36 +92,82 @@ function remember<V>(memory: Map<string, V>, key: string, value: V): void {
 interface OffLimits {
   /** The working folder. */
   exact: string;
-  /** A folder that is off limits with everything inside it, when there is one. */
-  tree: string | null;
+  /** Folders that are off limits with everything inside them. */
+  trees: string[];
+}
+
+/**
+ * The checkout a worktree or submodule belongs to. Its `.git` is a file naming a folder inside
+ * that checkout's `.git` (`gitdir: C:/repo/.git/worktrees/name`). Null for an ordinary repository.
+ */
+function owningCheckout(folder: string): string | null {
+  try {
+    const gitDir = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(win.join(folder, '.git'), 'utf8'))?.[1];
+    if (!gitDir) return null;
+    const resolved = folderKey(win.resolve(folder, gitDir));
+    const at = resolved.lastIndexOf('\\.git\\');
+    return at > 0 ? resolved.slice(0, at) : null;
+  } catch {
+    // A directory, or unreadable: not a worktree.
+    return null;
+  }
 }
 
 /**
  * The folders a program must not come from, for a command running in `cwd`: the nearest folder
- * above it that holds `.git` (a repository or a worktree), and everything inside. The home
- * folder and anything above it never count as a repository, so tools installed under a home
- * folder kept in git are still found; then only `cwd` itself is off limits.
+ * above it that holds `.git` (a repository or a worktree) with everything inside, and, for a
+ * worktree, the checkout it belongs to: Pane's worktrees sit inside the main checkout, whose
+ * files the repository controls just the same. The home folder and anything above it never
+ * count as a repository, so tools installed under a home folder kept in git are still found;
+ * then only `cwd` itself is off limits.
  */
 function offLimits(cwd: string): OffLimits {
   const exact = folderKey(cwd);
   const remembered = repositoryRoots.get(exact);
   if (remembered && Date.now() - remembered.at < REMEMBER_MS) {
-    return { exact, tree: remembered.root || null };
+    return { exact, trees: remembered.trees };
   }
   const home = folderKey(os.homedir());
-  let tree = '';
+  const trees: string[] = [];
   for (let folder = exact; ; folder = win.dirname(folder)) {
     if (isInside(home, folder)) break;
     if (fs.existsSync(win.join(folder, '.git'))) {
-      tree = folder;
+      trees.push(folder);
+      const owner = owningCheckout(folder);
+      if (owner && !isInside(home, owner)) trees.push(owner);
       break;
     }
     if (win.dirname(folder) === folder) break;
   }
   // A folder that is no repository is still off limits with everything in it.
-  if (!tree && !isInside(home, exact)) tree = exact;
-  remember(repositoryRoots, exact, { root: tree, at: Date.now() });
-  return { exact, tree: tree || null };
+  if (trees.length === 0 && !isInside(home, exact)) trees.push(exact);
+  remember(repositoryRoots, exact, { trees, at: Date.now() });
+  return { exact, trees };
+}
+
+interface SearchFolders {
+  folders: string[];
+  /** True when a folder was left out because of `cwd`, so the answer holds for that folder only. */
+  restricted: boolean;
+}
+
+/** The PATH's folders a program may come from when the command runs in `cwd`, in order. */
+function searchFolders(searchPath: string, cwd: string | undefined): SearchFolders {
+  const limits = cwd ? offLimits(cwd) : null;
+  const folders: string[] = [];
+  let restricted = false;
+  for (const entry of searchPath.split(';')) {
+    const folder = entry.trim().replace(/^"(.*)"$/, '$1');
+    // A relative entry (".", "bin", "") is read inside the working folder.
+    if (!win.isAbsolute(folder) || win.parse(folder).root.length <= 1) continue;
+    const key = folderKey(folder);
+    if (limits && (key === limits.exact || limits.trees.some(tree => isInside(key, tree)))) {
+      restricted = true;
+      continue;
+    }
+    folders.push(folder);
+  }
+  return { folders, restricted };
 }
 
 function isFile(file: string): boolean {
@@ -147,48 +193,29 @@ function extensionsToTry(name: string, lookup: WindowsProgramLookup): string[] {
 
 /**
  * The full path of the program Windows should start for `name`, or null when the PATH has none.
- * Searches the PATH's folders in order, then the Windows folders (as Windows itself does), and
- * skips every folder that is not a full path or lies in the working folder's repository.
- * A name that already includes a folder is returned as written: the caller chose the file.
+ * Searches the PATH's folders in order, then the Windows folders (so a system program is found
+ * even with a bare PATH), and skips every folder that is not a full path or lies in the working
+ * folder's repository. A name that already includes a folder is returned as written: the caller
+ * chose the file.
  */
 export function findWindowsProgram(name: string, lookup: WindowsProgramLookup = {}): string | null {
   if (!isBareProgramName(name)) return name;
   const searchPath = lookup.path ?? process.env.PATH ?? '';
   const extensions = extensionsToTry(name, lookup);
-  const limits = lookup.cwd ? offLimits(lookup.cwd) : null;
-  const allowed = (folder: string): boolean => {
-    if (!limits) return true;
-    const key = folderKey(folder);
-    return key !== limits.exact && !(limits.tree && isInside(key, limits.tree));
-  };
+  const { folders, restricted } = searchFolders(searchPath, lookup.cwd);
 
-  // Remembered per program and PATH, not per working folder: the answer is checked against this folder's limits.
+  // Remembered per program and PATH, and only when no folder was skipped: that answer, found or
+  // not, is true for every working folder. A miss is remembered too, so a tool that is not
+  // installed does not cost a walk of the whole PATH on every call.
   const memoryKey = `${name.toLowerCase()}\0${extensions.join(';')}\0${searchPath}`;
   const remembered = foundPrograms.get(memoryKey);
-  if (remembered && Date.now() - remembered.at < REMEMBER_MS && allowed(win.dirname(remembered.file))) {
-    return remembered.file;
-  }
+  if (!restricted && remembered && Date.now() - remembered.at < REMEMBER_MS) return remembered.file;
 
-  const folders = searchPath.split(';').map(entry => entry.trim().replace(/^"(.*)"$/, '$1'));
-  folders.push(win.join(windowsFolder(), 'System32'), windowsFolder());
-  let unrestricted = true;
-  for (const folder of folders) {
-    // A relative entry (".", "bin", "") is read inside the working folder.
-    if (!win.isAbsolute(folder) || win.parse(folder).root.length <= 1) continue;
-    if (!allowed(folder)) {
-      unrestricted = false;
-      continue;
-    }
-    for (const extension of extensions) {
-      const file = win.join(folder, `${name}${extension}`);
-      if (isFile(file)) {
-        // Only an answer no limit shaped is true for every working folder.
-        if (unrestricted) remember(foundPrograms, memoryKey, { file, at: Date.now() });
-        return file;
-      }
-    }
-  }
-  return null;
+  const candidates = [...folders, win.join(windowsFolder(), 'System32'), windowsFolder()]
+    .flatMap(folder => extensions.map(extension => win.join(folder, `${name}${extension}`)));
+  const found = candidates.find(isFile) ?? null;
+  if (!restricted) remember(foundPrograms, memoryKey, { file: found, at: Date.now() });
+  return found;
 }
 
 /**
@@ -233,10 +260,15 @@ export interface SafeWindowsCommandLine {
   programs: string[];
   /**
    * True when a program could not be named by full path, so `cmd` must be told not to look in
-   * the working folder (`NoDefaultCurrentDirectoryInExePath`). The line is then left as written.
+   * the working folder (`NoDefaultCurrentDirectoryInExePath`).
    */
   lookupGuard: boolean;
+  /** False when the line uses syntax this does not read; it is then left as written. */
+  read: boolean;
 }
+
+/** Programs whose arguments are themselves a command line, which this does not read. */
+const SHELL_PROGRAMS = new Set(['cmd', 'powershell', 'pwsh', 'start', 'for', 'if', 'forfiles']);
 
 interface Segment {
   start: number;
@@ -271,17 +303,18 @@ function splitCommandLine(command: string): Segment[] | null {
  * Rewrites a `cmd` command line so every program it starts is named by full path, found by
  * `find` (which must not look in the working folder). `cmd` then has nothing to look up.
  *
- * Reads plain lines: programs with arguments, joined by `&&`, `||`, `&` or `|`, with quotes and
- * trailing redirection. For anything else (brackets, `^`, `call`, `for`, a variable as the
- * program) or a program `find` does not have, the line is returned unchanged with
- * `lookupGuard`, and the caller blocks the working folder the blunt way.
+ * Reads plain lines: programs with arguments, joined by `&&`, `||`, `&` or `|`, with quotes,
+ * trailing redirection and the `@` and `call` prefixes. For anything else (brackets, `^`, `for`,
+ * `if`, a shell such as `cmd /c`, a variable as the program) or a program `find` does not
+ * have, the line is returned unchanged with `lookupGuard`, and the caller blocks the working
+ * folder the blunt way.
  */
 export function safeWindowsCommandLine(
   command: string,
   find: (name: string) => string | null,
   options: { /** Leave a program `find` does not have as written, and rewrite the rest. */ keepUnfound?: boolean } = {},
 ): SafeWindowsCommandLine {
-  const asWritten: SafeWindowsCommandLine = { command, programs: [], lookupGuard: true };
+  const asWritten: SafeWindowsCommandLine = { command, programs: [], lookupGuard: true, read: false };
   const segments = splitCommandLine(command);
   if (segments === null) return asWritten;
 
@@ -291,7 +324,8 @@ export function safeWindowsCommandLine(
   const programs: string[] = [];
   for (const segment of segments) {
     const text = command.slice(segment.start, segment.end);
-    const lead = text.length - text.trimStart().length;
+    // `@` hides the command and `call` runs a batch file and comes back; the program follows either.
+    const lead = /^\s*@*\s*(?:call\s+)?/i.exec(text)?.[0].length ?? 0;
     const body = text.slice(lead);
     const token = /^"([^"]*)"(?=\s|$)|^[^\s"<>=,;@%!]+(?=\s|$|[<>])/.exec(body);
     if (!token) return asWritten;
@@ -300,8 +334,8 @@ export function safeWindowsCommandLine(
     if (CMD_BUILTINS.has(name.toLowerCase()) && token[1] === undefined) continue;
     // Unquoted, `cmd` reads `tool/x` as the program `tool` with a switch.
     if (token[1] === undefined && name.includes('/')) return asWritten;
+    if (SHELL_PROGRAMS.has(win.basename(name).toLowerCase().replace(/\.(exe|com)$/, ''))) return asWritten;
     if (!isBareProgramName(name)) continue;
-    if (['call', 'start', 'for', 'if'].includes(name.toLowerCase())) return asWritten;
     const found = find(name);
     if (found === null && options.keepUnfound) {
       unfound = true;
@@ -314,28 +348,77 @@ export function safeWindowsCommandLine(
     copiedTo = tokenStart + token[0].length;
     programs.push(found);
   }
-  return { command: rewritten + command.slice(copiedTo), programs, lookupGuard: unfound };
+  return { command: rewritten + command.slice(copiedTo), programs, lookupGuard: unfound, read: true };
+}
+
+/** Words of batch syntax that `cmd` never looks up as a program. */
+const BATCH_KEYWORDS = new Set(['call', 'do', 'else', 'eof', 'equ', 'exist', 'for', 'geq', 'goto', 'gtr', 'if', 'in', 'leq', 'lss', 'neq', 'not', 'off', 'on', 'start']);
+
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().split(/[^a-z0-9_.-]+/).filter(Boolean);
+}
+
+/**
+ * The words of a batch file that `cmd` could look up as a program: everything except comments,
+ * labels, built-in commands and keywords. A project's `start.bat` or `exit.cmd` is not a program
+ * the pnpm shim starts just because the shim says `start` or `exit`.
+ */
+function programWordsOfBatchFile(text: string): Set<string> {
+  const words = new Set<string>();
+  const labels = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*@?\s*(?:::|rem(?:\s|$))/i.test(line)) continue;
+    const label = /^\s*:([^\s:]+)/.exec(line);
+    if (label) {
+      for (const word of wordsOf(label[1])) labels.add(word);
+      continue;
+    }
+    for (const target of line.matchAll(/\bgoto\s+:?(\S+)/gi)) for (const word of wordsOf(target[1])) labels.add(word);
+    for (const word of wordsOf(line)) words.add(word);
+  }
+  for (const word of [...words]) {
+    if (labels.has(word) || CMD_BUILTINS.has(word) || BATCH_KEYWORDS.has(word)) words.delete(word);
+  }
+  return words;
+}
+
+/** The program files in `cwd` (`node.exe`, `npm.cmd`) that one of `words` names, with or without the extension. */
+function programFilesNamed(words: Set<string>, cwd: string): string[] {
+  return fs.readdirSync(cwd).filter((entry) => {
+    const extension = win.extname(entry).toLowerCase();
+    if (!DEFAULT_EXTENSIONS.includes(extension)) return false;
+    const lower = entry.toLowerCase();
+    return words.has(lower) || words.has(lower.slice(0, -extension.length));
+  });
 }
 
 /**
  * Whether a batch file found on the PATH (`pnpm.cmd`, `npm.cmd`) could start a program out of
  * `cwd`. A batch file's own commands are looked up by `cmd`, working folder first: an npm shim
  * with no `node.exe` beside it runs `node`, and a `node.exe` in the repository would answer.
- * True when the working folder holds a program whose name appears in the batch file, and when
- * that cannot be worked out.
+ * True when the working folder holds a program the batch file could look up, and when that
+ * cannot be worked out.
  */
 export function batchFileCouldStartFrom(batchFile: string, cwd: string): boolean {
   if (!BATCH_EXTENSIONS.has(win.extname(batchFile).toLowerCase())) return false;
   try {
     if (fs.statSync(batchFile).size > 256 * 1024) return true;
-    const text = fs.readFileSync(batchFile, 'utf8').toLowerCase();
-    const words = new Set(text.split(/[^a-z0-9_.-]+/));
-    return fs.readdirSync(cwd).some((entry) => {
-      const extension = win.extname(entry).toLowerCase();
-      if (!DEFAULT_EXTENSIONS.includes(extension)) return false;
-      const lower = entry.toLowerCase();
-      return words.has(lower) || words.has(lower.slice(0, -extension.length));
-    });
+    return programFilesNamed(programWordsOfBatchFile(fs.readFileSync(batchFile, 'utf8')), cwd).length > 0;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Whether a line this module could not read names a program that the working folder would
+ * answer for in place of the PATH's: the folder holds `npm.cmd`, the line says `npm`, and the
+ * PATH has an npm. A script of the project's own (`build.cmd`, which the PATH does not have)
+ * is not one. True when that cannot be worked out.
+ */
+function lineNamesShadowedProgram(command: string, lookup: WindowsProgramLookup & { cwd: string }): boolean {
+  try {
+    return programFilesNamed(new Set(wordsOf(command)), lookup.cwd)
+      .some(entry => findWindowsProgram(win.parse(entry).name, lookup) !== null);
   } catch {
     return true;
   }
@@ -357,7 +440,7 @@ export function windowsLookupGuardEnv(program: string, cwd: string | undefined, 
 export interface WindowsShellCommandOptions {
   /** The folder the line runs in. */
   cwd: string;
-  /** The PATH the line will run with. */
+  /** The PATH to look programs up on. Defaults to the PATH in `env`, the one the line runs with. */
   path?: string;
   env: NodeJS.ProcessEnv;
   /** A shell the caller chose. Anything but `cmd` reads the line its own way, so only the shell is found. */
@@ -368,6 +451,24 @@ export interface WindowsShellCommandOptions {
    * may be a script in the working folder (`build.cmd`), as in a terminal.
    */
   localPrograms?: boolean;
+}
+
+/** The PATH key Windows will use from `env`: of several spellings, Node keeps the first in sorted order. */
+function pathKeyOf(env: NodeJS.ProcessEnv): string | undefined {
+  return Object.keys(env).filter(key => key.toUpperCase() === 'PATH').sort()[0];
+}
+
+/**
+ * `env` for a line `cmd` has to look up itself: the variable that makes it skip the working
+ * folder, and a PATH without the folders `findWindowsProgram` skips. The variable alone leaves
+ * an entry such as `.` pointing `cmd` back at the working folder.
+ */
+function guardedEnv(env: NodeJS.ProcessEnv, searchPath: string, cwd: string): NodeJS.ProcessEnv {
+  const guarded: NodeJS.ProcessEnv = { ...env, ...LOOKUP_GUARD };
+  // One PATH only: Windows reads the name in any letter case.
+  for (const key of Object.keys(guarded)) if (key.toUpperCase() === 'PATH') delete guarded[key];
+  guarded[pathKeyOf(env) ?? 'PATH'] = searchFolders(searchPath, cwd).folders.join(';');
+  return guarded;
 }
 
 /** What to hand to `exec` or `spawn` in place of the line and its options. */
@@ -388,16 +489,26 @@ export interface WindowsShellCommand {
  *   a batch file that would itself run a program the working folder holds), the line runs as
  *   written with `NoDefaultCurrentDirectoryInExePath`, which makes `cmd` skip the working folder.
  *   That variable is inherited by everything the line starts, so it is the fallback, not the rule.
+ * - A line the person wrote (`localPrograms`) gets the variable only when the working folder
+ *   holds a program that would run in place of one the PATH has; otherwise a script of the
+ *   project's own (`build.cmd`) runs as in a terminal.
+ *
+ * For Windows only: callers branch on the platform first.
  */
 export function windowsShellCommand(command: string, options: WindowsShellCommandOptions): WindowsShellCommand {
   const { cwd, env } = options;
-  const lookup = { cwd, path: options.path };
+  const pathKey = pathKeyOf(env);
+  const searchPath = options.path ?? (pathKey === undefined ? undefined : env[pathKey]) ?? process.env.PATH ?? '';
+  const lookup = { cwd, path: searchPath };
   if (options.shell !== undefined && !/^(?:.*[\\/])?cmd(?:\.exe)?$/i.test(options.shell)) {
     return { command, shell: windowsProgramToStart(options.shell, lookup, 'win32'), env };
   }
   const line = safeWindowsCommandLine(command, name => findWindowsProgram(name, lookup), { keepUnfound: options.localPrograms });
-  const guard = options.localPrograms
-    ? false
-    : line.lookupGuard || line.programs.some(program => batchFileCouldStartFrom(program, cwd));
-  return { command: line.command, shell: windowsCommandShell(), env: guard ? { ...env, ...LOOKUP_GUARD } : env };
+  const shimGuard = line.programs.some(program => batchFileCouldStartFrom(program, cwd));
+  // The person's line: a program the PATH lacks may be the project's own script, so the variable
+  // is set only when the folder would answer for a program the PATH has. Pane's line: always.
+  const guard = shimGuard || (options.localPrograms
+    ? !line.read && lineNamesShadowedProgram(command, lookup)
+    : line.lookupGuard);
+  return { command: line.command, shell: windowsCommandShell(), env: guard ? guardedEnv(env, searchPath, cwd) : env };
 }

@@ -55,13 +55,8 @@ function startsWindowsPrograms(): boolean {
 }
 
 /** `wsl.exe` by full path: its child has no working folder of its own, so it would be looked up in Pane's. */
-function wslProgram(file: string, searchPath: string): string {
-  if (!startsWindowsPrograms()) return file;
-  try {
-    return windowsProgramToStart(file, { cwd: process.cwd(), path: searchPath });
-  } catch {
-    return windowsSystemProgram(file);
-  }
+function wslProgram(file: string): string {
+  return startsWindowsPrograms() ? windowsSystemProgram(file) : file;
 }
 
 function decodeStringCwd(cwd: string | URL): string | undefined {
@@ -154,7 +149,7 @@ export class CommandExecutor {
       };
 
       try {
-        const result = await nodeExecFileAsync(wslProgram(file, shellPath), args, wslOptions);
+        const result = await nodeExecFileAsync(wslProgram(file), args, wslOptions);
 
         if (result.stdout && !silentMode) {
           const stdout = String(result.stdout);
@@ -252,7 +247,7 @@ export class CommandExecutor {
       const wslCwd = decodeStringCwd(cwd);
       const command = [file, ...args].map(escapeForBash).join(' ');
       const wrapped = getWSLExecArgs(command, wslContext.distribution, wslCwd);
-      executable = wslProgram(wrapped.file, shellPath);
+      executable = wslProgram(wrapped.file);
       executableArgs = wrapped.args;
       executionOptions = { ...executionOptions, cwd: undefined, env: withWSLENV(executionOptions.env ?? process.env, cleanOptions.env) };
     }
