@@ -101,7 +101,35 @@ type ProjectContext = NonNullable<ReturnType<SessionManager['getProjectContextBy
 /** Tells the person why a new worktree starts without the main checkout's node_modules. */
 function describeSkippedNodeModulesCopy(installCommand: string): string {
   const packageManager = installCommand.split(' ')[0];
-  return `Not copying node_modules: ${installCommand} links it from the ${packageManager} store.`;
+  return `Not copying node_modules: ${packageManager} links it from its store during install`;
+}
+
+/** Tells the person why node_modules was copied although the project's package manager could have linked it. */
+export function describeInstallProgramNotRun(program: string, distribution: string | undefined): string {
+  return distribution
+    ? `${program} did not run in ${distribution}, so node_modules was copied. Install ${program} there (corepack enable, or npm i -g ${program})`
+    : `${program} did not run, so node_modules was copied. Check that ${program} is installed and on the PATH`;
+}
+
+/**
+ * pnpm exits with ERR_PNPM_IGNORED_BUILDS when dependencies have build scripts nobody approved.
+ * Returns the lines that say which packages and how to approve them, or null for another failure.
+ */
+export function ignoredBuildsLines(output: string): string[] | null {
+  if (!output.includes('ERR_PNPM_IGNORED_BUILDS')) return null;
+  // The names end at the sentence that follows them: `Ignored build scripts: esbuild@0.21.5, sharp. Run "pnpm approve-builds" ...`.
+  const listed = /Ignored build scripts:(.*)/.exec(output)?.[1] ?? '';
+  const names = listed
+    .split(/[,\s]+/)
+    .map(entry => entry.replace(/\.$/, '').replace(/(?!^)@[^@/]*$/, ''))
+    .filter(entry => /^(@[\w.-]+\/)?[\w.-]+$/.test(entry));
+  const cut = names.indexOf('Run');
+  const packages = [...new Set(cut === -1 ? names : names.slice(0, cut))];
+  const which = packages.length > 0 ? packages.join(', ') : 'some packages';
+  return [
+    `Dependency install failed: pnpm did not run the build scripts of ${which}, because nobody has approved them (ERR_PNPM_IGNORED_BUILDS)`,
+    `To approve them, run pnpm approve-builds in a terminal, or list them in pnpm-workspace.yaml under allowBuilds (onlyBuiltDependencies in pnpm 10), then run pnpm install`,
+  ];
 }
 
 /** One line summarizing worktree file sync failures, or null when nothing failed. */
@@ -578,6 +606,11 @@ export class TaskQueue {
     if (syncResult.nodeModulesCopySkipped && syncResult.installCommand) {
       await this.writeSetupLines(session.id, worktreePath, ctx, [describeSkippedNodeModulesCopy(syncResult.installCommand)]);
     }
+    if (syncResult.installProgramNotRun) {
+      await this.writeSetupLines(session.id, worktreePath, ctx, [
+        describeInstallProgramNotRun(syncResult.installProgramNotRun, ctx.commandRunner.wslContext?.distribution),
+      ]);
+    }
     if (syncResult.installCommand) {
       await this.installDependencies(session.id, syncResult.installCommand, worktreePath, ctx);
     }
@@ -714,17 +747,20 @@ export class TaskQueue {
       // Best effort, as before: the Pane stays usable and the person can rerun the install.
       console.error(`[TaskQueue] Dependency install failed for session ${sessionId}:`, installError);
       let reason = 'unknown error';
+      let ignoredBuilds: string[] | null = null;
       try {
         const failure = decodeBoundary(installError, boundary.object({
           stderr: boundary.optional(boundary.string),
           stdout: boundary.optional(boundary.string),
           message: boundary.optional(boundary.string),
         }));
+        const output = `${failure.stderr ?? ''}\n${failure.stdout ?? ''}`;
+        ignoredBuilds = ignoredBuildsLines(output);
         reason = installError instanceof Error && 'code' in installError && installError.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
           ? `it printed more than ${COMMAND_OUTPUT_LIMIT / 1024 / 1024} MB of output`
-          : installFailureLine(`${failure.stderr ?? ''}\n${failure.stdout ?? ''}`) ?? firstLine(failure.message ?? reason);
+          : installFailureLine(output) ?? firstLine(failure.message ?? reason);
       } catch { /* "unknown error" still reports the failure. */ }
-      await this.writeSetupLines(sessionId, worktreePath, ctx, [`Dependency install failed: ${reason.slice(0, 200)}. Run ${installCommand} to retry.`]);
+      await this.writeSetupLines(sessionId, worktreePath, ctx, ignoredBuilds ?? [`Dependency install failed: ${reason.slice(0, 200)}. Run ${installCommand} to retry.`]);
     }
   }
 
