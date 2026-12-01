@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaneError } from '@shared/paneError';
@@ -14,7 +14,9 @@ import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { alertFailure, EmptyState, ErrorState, failureHaptic, Icon, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { alertFailure, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { KeyboardBottomGap } from '@/ui/KeyboardAvoider';
+import { KEYBOARD_GAP } from '@/ui/keyboardLift';
 import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -69,7 +71,6 @@ import { TerminalWebView } from './TerminalWebView';
 import { useTerminal } from './useTerminal';
 
 /** Space between the box and the keyboard while it is up. */
-const KEYBOARD_GAP = 8;
 /** How long "Voice keys saved" stays above the box. */
 const NOTICE_MS = 4000;
 const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:activeChanged', 'panel:layoutChanged'];
@@ -319,10 +320,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   return (
     <ColumnActive value={focused}>
-    <KeyboardAvoidingView
+    <KeyboardAvoider
       testID="pane-detail-screen"
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
-      behavior="padding"
       enabled={avoidsKeyboard}
       style={[styles.fill, { backgroundColor: theme.colors.surface }]}
     >
@@ -392,7 +392,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       </View>
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
-    </KeyboardAvoidingView>
+    </KeyboardAvoider>
     </ColumnActive>
   );
 }
@@ -774,6 +774,11 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
 
 /** The space under a screen's last row: the bottom safe area, or a hair above the keyboard while it is up. */
 export function BottomGap() {
+  // Android moves it with the keyboard's own animation; iOS announces the keyboard before it moves.
+  return KeyboardBottomGap ? <KeyboardBottomGap /> : <IosBottomGap />;
+}
+
+function IosBottomGap() {
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
   return <View style={{ height: keyboardVisible ? KEYBOARD_GAP : insets.bottom }} />;

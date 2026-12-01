@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { decisionModel, type DecisionModel } from '@shared/autopilotDecision';
@@ -14,7 +14,7 @@ import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { scaleType, useTheme } from '@/theme';
-import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
 import { useAvoidsKeyboard } from '@/features/layout/wideLayout';
 
 import { answerBar, cardState, contextSource, itemPosition, relatedDocs, stackEntryFor, type CardState, type RelatedDoc, autopilotItems } from './autopilot';
@@ -72,7 +72,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   }
 
   return (
-    <KeyboardAvoidingView testID="autopilot-item-screen" behavior="padding" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
+    <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
       <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
@@ -89,7 +89,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
         <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
       </View>
       {model ? <AnswerBar model={model} state={cardState(item)} answer={answer} bottom={insets.bottom} /> : null}
-    </KeyboardAvoidingView>
+    </KeyboardAvoider>
   );
 }
 
