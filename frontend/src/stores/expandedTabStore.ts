@@ -8,7 +8,8 @@ import { create } from 'zustand';
  * scroll (moving one reloads it).
  *
  * Ids: `browser:<panelId>` for a browser or HTML tab in a Pane, `approval:<surface>:<itemId>:<tab>`
- * for a page or file shown in an approval.
+ * for a page or file shown in an approval, `todo:<n>:<attachment>` for a to-do's attachment and
+ * `autopilot:<entry>:<tab>` for a page or file on the Autopilot stack.
  */
 interface ExpandedTabState {
   expandedId: string | null;
@@ -31,6 +32,16 @@ export function browserExpandId(panelId: string): string {
 
 export function approvalExpandId(surface: string, itemId: string, tab: string): string {
   return `approval:${surface}:${itemId}:${tab}`;
+}
+
+/** A to-do attachment's page or file, in its to-do's split. */
+export function todoAttachmentExpandId(todo: number, attachmentId: string | number): string {
+  return `todo:${todo}:${attachmentId}`;
+}
+
+/** A file or page tab of an Autopilot stack entry. */
+export function autopilotExpandId(entryId: string, tab: number): string {
+  return `autopilot:${entryId}:${tab}`;
 }
 
 /** What a tab does just before it expands, such as its page noting where it is scrolled. */

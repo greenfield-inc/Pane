@@ -123,6 +123,27 @@ test.describe('expand a tab to fill the window (T-161)', () => {
     await expectSamePage(page, region);
   });
 
+  test('a page on the Autopilot stack expands over the window and collapses in place, without remounting it', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=autopilot');
+    const region = '[data-testid="expandable-region"]';
+    await expect(page.locator(`${region} webview`)).toHaveCount(1);
+    const before = await layout(page);
+    const placed = await rectOf(page, region);
+    await markPage(page, region);
+
+    await page.getByTestId('autopilot-entry').getByTestId('expand-tab').click();
+    await expect(page.locator(region)).toHaveAttribute('data-expanded', 'true');
+    expect(await rectOf(page, region)).toEqual({ left: 0, top: TITLE_BAR, width: 1400, height: 900 - TITLE_BAR });
+    const covered = await page.evaluate(() => document.elementFromPoint(700, 500)?.closest('[data-testid="expandable-region"]') !== null);
+    expect(covered).toBe(true);
+
+    await page.keyboard.press(EXPAND_KEY);
+    await expect(page.locator(region)).toHaveAttribute('data-expanded', 'false');
+    expect(await rectOf(page, region)).toEqual(placed);
+    expect(await layout(page)).toEqual(before);
+    await expectSamePage(page, region);
+  });
+
   test('an expanded page whose tab is left (an agent or a key switches it) collapses, so the next page starts in place', async ({ page }) => {
     await page.goto('/renderer-tests/expand-tab.html?surface=approval');
     await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();

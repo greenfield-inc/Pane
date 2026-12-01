@@ -10,7 +10,7 @@ const ANCESTOR_ATTRIBUTE = 'data-expand-ancestor';
 
 /**
  * Something in a tab that can expand to fill Pane's window (T-161): a page or file shown in an
- * approval. Expanded, this same element turns `position: fixed` over the window, with a bar naming
+ * approval, a to-do's attachment, or the Autopilot stack. Expanded, this same element turns `position: fixed` over the window, with a bar naming
  * it and a Collapse button; collapsed, it fills its place again. Its children are never moved or
  * remounted, so a <webview> inside keeps its page, sign-ins and scroll.
  *

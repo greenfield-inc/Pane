@@ -5,6 +5,9 @@ import { createDefaultRemoteDaemonConfig } from '../../shared/types/remoteDaemon
 import type { ToolPanel } from '../../shared/types/panels';
 import { ThemeProvider } from '../src/contexts/ThemeProvider';
 import { ApprovalColumn } from '../src/components/approvals/ApprovalColumn';
+import { AutopilotStack } from '../src/components/autopilot/AutopilotStack';
+import { useAutopilotStore } from '../src/stores/autopilotStore';
+import type { AutopilotSnapshot } from '../../shared/types/autopilot';
 import { BrowserLayer, BrowserSlot } from '../src/components/panels/browser/BrowserLayer';
 import { useExpandHotkeys } from '../src/components/expand/useExpandHotkeys';
 import { useConfigStore } from '../src/stores/configStore';
@@ -28,6 +31,8 @@ const api = {
   appearanceSnapshot: undefined,
   // The toolbar's Ports count: nothing listening.
   invoke: (channel: string) => (channel === 'ports:list' ? Promise.resolve({ host: 'this machine', ports: [] }) : empty()),
+  // A document on the Autopilot stack (&doc=text): its text, which plain Chromium shows (it has no <webview>).
+  autopilot: { readDoc: (file: string) => Promise.resolve({ kind: 'text', path: file, text: Array.from({ length: 60 }, (_, line) => `Round 13 notes, line ${line + 1}: the to-dos and Forms direction.`).join('\n') }) },
 };
 // SAFETY: `key in target` checked it is one of the fixture's own fields.
 Object.defineProperty(window, 'electronAPI', { configurable: true, value: new Proxy(api, { get: (target, key) => (key in target ? target[key as keyof typeof target] : namespace(String(key))) }) });
@@ -58,6 +63,14 @@ const snapshot: NotifySnapshot = {
   shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
 };
 useNotifyStore.setState({ snapshot });
+// The Autopilot stack (?surface=autopilot): one entry whose page is the mock-up.
+// SAFETY: a fixture snapshot with the fields the stack reads (its state and stack).
+useAutopilotStore.setState({ snapshot: {
+  state: 'running',
+  stack: { shownId: 'e1', entries: [{ id: 'e1', ref: { kind: 'url', url: PAGE_URL }, title: 'Web prototype for round 13', addedAt: Date.now() - 60_000, tabs: [
+    new URLSearchParams(location.search).get('doc') === 'text' ? { kind: 'file', label: 'round-13-notes.md', path: '/tmp/round-13-notes.md' } : { kind: 'url', label: 'Web prototype', url: PAGE_URL },
+  ] }] },
+} as AutopilotSnapshot });
 useApprovalColumnStore.setState((state) => ({ open: { ...state.open, approvals: { itemId: item.id, tab: 'link:0:Web prototype' } } }));
 
 // SAFETY: tests/renderer/expand-tab.renderer.ts declares this hook's shape.
@@ -90,7 +103,9 @@ createRoot(document.getElementById('root')!).render(
         <div className="relative flex min-w-0 flex-1" data-testid="split-right">
           {surface === 'approval'
             ? <ApprovalColumn surface="approvals" itemId={item.id} order={[item.id]} onSelect={() => undefined} groupLabel="To-dos approvals" items={[item]} />
-            : <BrowserSlot panel={browserPanel} isActive />}
+            : surface === 'autopilot'
+              ? <div className="flex min-w-0 flex-1 flex-col"><AutopilotStack /></div>
+              : <BrowserSlot panel={browserPanel} isActive />}
         </div>
       </div>
     </div>
