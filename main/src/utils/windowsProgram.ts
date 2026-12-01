@@ -22,7 +22,7 @@ const win = path.win32;
 /** The extensions Pane starts, in the order tried when PATHEXT does not say. */
 const DEFAULT_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd'];
 /** What Node can start without a shell. Batch files need `cmd`. */
-export const DIRECT_START_EXTENSIONS: readonly string[] = ['.exe', '.com'];
+const DIRECT_START_EXTENSIONS: readonly string[] = ['.exe', '.com'];
 const BATCH_EXTENSIONS = new Set(['.bat', '.cmd']);
 
 /** How long a found program or a repository root is remembered. Short, so a new install is noticed. */
@@ -63,7 +63,7 @@ export interface WindowsProgramLookup {
 }
 
 /** Whether `name` leaves the folder to Windows: no drive, no slash. */
-export function isBareProgramName(name: string): boolean {
+function isBareProgramName(name: string): boolean {
   return name.length > 0 && !/[\\/:]/.test(name);
 }
 
@@ -195,7 +195,7 @@ export function findWindowsProgram(name: string, lookup: WindowsProgramLookup = 
  * The error Node gives for a program that does not exist, for a program the PATH does not have.
  * Callers already read `code === 'ENOENT'` as "not installed".
  */
-export function programNotFoundError(name: string, args: readonly string[] = []): NodeJS.ErrnoException {
+function programNotFoundError(name: string, args: readonly string[] = []): NodeJS.ErrnoException {
   const error: NodeJS.ErrnoException & { spawnargs?: readonly string[] } = new Error(
     `spawn ${name} ENOENT: ${name} is not on the PATH (the working folder is not searched)`,
   );
