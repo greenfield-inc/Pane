@@ -371,7 +371,7 @@ function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; att
           menuLabel={`${attachment.label} actions`}
         />
       </div>
-      {/* Expand fills the window with the page or file, without reloading it (T-161). */}
+      {/* Expand fills the main content with the page or file, without reloading it (T-161). */}
       <div className="relative min-h-0 flex-1">
         <ExpandableRegion id={expandId} label={attachment.label}>
           <div className="flex h-full min-h-0 flex-col overflow-hidden">

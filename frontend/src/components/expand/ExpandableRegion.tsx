@@ -3,15 +3,18 @@ import { collapseExpandedTab, isExpandedTab, registerExpandPreparer, useIsExpand
 import { inertBackground, noteGrown, relayFrameKeys, restoreScroll, saveScroll, type SavedScroll } from './expandDom';
 import { cn } from '../../utils/cn';
 import { ExpandButton } from './ExpandButton';
-import { EXPANDED_Z_INDEX, expandedArea, registerExpandTarget } from './expandTargets';
+import { EXPANDED_Z_INDEX, expandStage, expandedArea, keptBeside, registerExpandTarget, watchExpandedArea } from './expandTargets';
 import { ExpandIdContext } from './expandContext';
 
 /** Marks each ancestor of an expanded region, so CSS lifts it above its siblings (index.css). */
 const ANCESTOR_ATTRIBUTE = 'data-expand-ancestor';
+/** Marks a right sidebar kept beside it, lifted above those ancestors so none paints over it. */
+const KEPT_ATTRIBUTE = 'data-expand-kept';
 
 /**
- * Something in a tab that can expand to fill Pane's window (T-161): a page or file shown in an
- * approval, a to-do's attachment, or the Autopilot stack. Expanded, this same element turns `position: fixed` over the window, with a bar naming
+ * Something in a tab that can expand to fill Pane's main content (T-161): a page or file shown in an
+ * approval, a to-do's attachment, or the Autopilot stack. Expanded, this same element turns
+ * `position: fixed` over its view's main content (expandedArea: the sidebars stay), with a bar naming
  * it and a Collapse button; collapsed, it fills its place again. Its children are never moved or
  * remounted, so a <webview> inside keeps its page, sign-ins and scroll.
  *
@@ -30,7 +33,7 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
   }), [id]);
   // The Summary's frame keeps Pane's Expand key and Esc (F-4).
   useEffect(() => (ref.current ? relayFrameKeys(ref.current) : undefined), []);
-  // Gone (another tab picked, the approval closed): nothing is left expanded over the window.
+  // Gone (another tab picked, the approval closed): nothing is left expanded.
   useEffect(() => () => { if (isExpandedTab(id)) collapseExpandedTab(); }, [id]);
 
   useLayoutEffect(() => {
@@ -41,8 +44,14 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
       parent.setAttribute(ANCESTOR_ATTRIBUTE, '');
       marked.push(parent);
     }
+    const lifted = new Set<Element>();
     const place = () => {
-      const area = expandedArea();
+      const stage = expandStage(element);
+      for (const keep of stage ? keptBeside(stage) : []) {
+        keep.setAttribute(KEPT_ATTRIBUTE, '');
+        lifted.add(keep);
+      }
+      const area = expandedArea(element);
       element.style.left = `${area.left}px`;
       element.style.top = `${area.top}px`;
       element.style.width = `${area.width}px`;
@@ -57,14 +66,16 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
       }
     };
     place();
-    window.addEventListener('resize', place);
+    // A sidebar dragged, collapsed or shown while expanded: it keeps filling the main content.
+    const stopWatching = watchExpandedArea(element, place);
     const grown = requestAnimationFrame(() => noteGrown(saved.current));
     const giveBack = inertBackground(element);
     return () => {
       cancelAnimationFrame(grown);
       giveBack();
-      window.removeEventListener('resize', place);
+      stopWatching();
       for (const parent of marked) parent.removeAttribute(ANCESTOR_ATTRIBUTE);
+      for (const keep of lifted) keep.removeAttribute(KEPT_ATTRIBUTE);
       element.style.left = '';
       element.style.top = '';
       element.style.width = '';

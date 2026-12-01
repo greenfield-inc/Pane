@@ -7,7 +7,7 @@ import { reportShownTabs, type WatchedTab } from './browserWatch';
 import { StreamedBrowserPanel } from './stream/StreamedBrowserPanel';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
 import { browserExpandId, collapseExpandedTab, useExpandedTabStore } from '../../../stores/expandedTabStore';
-import { EXPANDED_Z_INDEX, expandedArea } from '../../expand/expandTargets';
+import { EXPANDED_Z_INDEX, expandedArea, watchExpandedArea } from '../../expand/expandTargets';
 import { inertBackground } from '../../expand/expandDom';
 
 const BrowserPanel = lazy(() => import('./BrowserPanel'));
@@ -35,7 +35,7 @@ const lastPanels = new Map<string, ToolPanel>();
 const requested = new Set<string>();
 let held: ReadonlyArray<{ panelId: string; sessionId?: string; painting?: boolean }> = [];
 const busy = new Map<string, number>();
-/** The expanded tab's id once its page was drawn over the window (T-161). */
+/** The expanded tab's id once its page was drawn over its view's main content (T-161). */
 let drawnExpanded: string | null = null;
 /** The layout made inert under the expanded page, and how to give it back. */
 let inertUnder: { id: string; undo: () => void } | null = null;
@@ -45,10 +45,12 @@ function setInertUnder(id: string | null): void {
   inertUnder?.undo();
   inertUnder = null;
   if (!id) return;
-  const page = document.querySelector(`[data-browser-page="${CSS.escape(id.slice('browser:'.length))}"]`);
-  if (page) inertUnder = { id, undo: inertBackground(page) };
+  const panelId = id.slice('browser:'.length);
+  const page = document.querySelector(`[data-browser-page="${CSS.escape(panelId)}"]`);
+  const slot = slots.get(panelId)?.element;
+  if (page && slot) inertUnder = { id, undo: inertBackground(page, slot) };
 }
-/** The tab this render draws expanded over the window, if any. */
+/** The tab this render draws expanded, if any. */
 interface DrawnExpanded { expanded: string | null }
 /** How long an expanded tab may take to come into view (its tab is selected first) before it collapses. */
 const EXPAND_SHOW_GRACE_MS = 1000;
@@ -91,7 +93,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
   const [, relayout] = useState(0);
   // On a desktop showing another computer's Pane, tabs stream from that computer (S3).
   const remote = useRemoteRuntimeState().connectionState.mode === 'remote';
-  // An expanded tab's page is drawn over the window instead of its slot (T-161). Only its rect and
+  // An expanded tab's page is drawn over its view's main content instead of its slot (T-161). Only its rect and
   // stacking change: the page element stays where it is, so its webview never reloads.
   const expandedId = useExpandedTabStore(state => state.expandedId);
   const drawnNow: DrawnExpanded = { expanded: null };
@@ -151,10 +153,13 @@ export const BrowserLayer = memo(function BrowserLayer() {
   const shown = new Map<string, WatchedTab>();
   // Main hears which tabs this window shows, so their pages outlive a switch away.
   useEffect(() => reportShownTabs(shown));
+  // Drawn expanded, a page follows its view's main content as sidebars are dragged, collapsed or shown.
+  const drawnSlot = expandedId?.startsWith('browser:') ? slots.get(expandedId.slice('browser:'.length))?.element : undefined;
+  useEffect(() => (drawnSlot ? watchExpandedArea(drawnSlot, () => relayout(count => count + 1)) : undefined), [drawnSlot]);
   // An expanded tab that leaves view (another Pane or tab shown, the tab closed) collapses, so it
   // comes back in place next time. One expanded before it came into view gets a moment to show.
   useEffect(() => {
-    // While a page is drawn over the window, the layout under it is out of reach (Tab, screen readers).
+    // While a page is drawn expanded, the layout under it is out of reach (Tab, screen readers).
     setInertUnder(drawnNow.expanded);
     if (!expandedId?.startsWith('browser:')) {
       drawnExpanded = null;
@@ -190,7 +195,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
         lastRects.set(id, slotRect);
         const expanded = visible && expandedId === browserExpandId(id);
         if (expanded) drawnNow.expanded = expandedId;
-        const rect = expanded ? expandedArea() : slotRect;
+        const rect = expanded && slot ? expandedArea(slot.element) : slotRect;
         // A desktop showing another computer's Pane reports from the stream itself (StreamedBrowserPanel).
         // A tab this computer's own agents hold is this computer's page, even while it shows another computer.
         // SAFETY: The panel type discriminator determines the corresponding custom-state shape.

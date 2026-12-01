@@ -1,5 +1,6 @@
 import { chordForEvent, effectiveCatalogChord, useHotkeyStore } from '../../stores/hotkeyStore';
 import { collapseExpandedTab, useExpandedTabStore } from '../../stores/expandedTabStore';
+import { expandStage, keptBeside } from './expandTargets';
 
 /**
  * What an expanded tab does to Pane's own DOM (T-161): its scroll is kept, the layout it covers is
@@ -64,31 +65,41 @@ export function restoreScroll(saved: readonly SavedScroll[]): void {
 const TITLE_BAR = '[data-testid="window-title-bar"]';
 
 /**
- * While `element` is expanded, everything it covers is inert: Tab can't reach the sidebar, chat
- * or splits underneath, and screen readers skip them. The title bar stays live, and so does what
- * sits outside the app (menus and dialogs open in portals). Returns the undo.
+ * While `element` is expanded, the rest of the main content it covers is inert: Tab can't reach the
+ * splits underneath, and screen readers skip them. Only its stage is touched (found from `from`, its
+ * place in the layout: a browser page's slot): the left sidebar, the right sidebars kept beside it,
+ * the title bar, and what sits outside the app (menus and dialogs open in portals) all stay live.
+ * Returns the undo.
  *
  * React sets `inert` on some of these elements itself (a hidden browser page, a tab not shown), so
- * the attribute is shared (G-1). Pane gives back only what it set: a sibling inert already, or made
+ * the attribute is shared (G-1). Pane gives back only what it set: an element inert already, or made
  * inert by React while expanded, is React's and stays; one React makes live while expanded is set
  * again (the layout is still covered) and becomes Pane's to give back.
  */
-export function inertBackground(element: Element): () => void {
-  /** Each covered sibling, and whether Pane (not React) set its `inert`. */
+export function inertBackground(element: Element, from: Element = element): () => void {
+  /** Each covered element, and whether Pane (not React) set its `inert`. */
   const owned = new Map<Element, boolean>();
-  // The title bar stays live: a sibling holding it is entered, and everything else in it covered.
-  const cover = (sibling: Element) => {
-    if (sibling.matches(TITLE_BAR)) return;
-    if (!sibling.querySelector(TITLE_BAR)) {
-      owned.set(sibling, !sibling.hasAttribute('inert'));
+  const stage = expandStage(from);
+  if (!stage) return () => undefined;
+  const kept = keptBeside(stage);
+  const live = (node: Element) => node === element || node.matches(TITLE_BAR) || kept.includes(node);
+  // What holds something live is entered, and everything else in it covered.
+  const holdsLive = (node: Element) => node.contains(element) || node.querySelector(TITLE_BAR) !== null || kept.some((keep) => node.contains(keep));
+  const cover = (node: Element) => {
+    if (live(node)) return;
+    if (!holdsLive(node)) {
+      owned.set(node, !node.hasAttribute('inert'));
       return;
     }
-    for (const child of sibling.children) cover(child);
+    for (const child of node.children) cover(child);
   };
-  const app = element.closest('[data-pane-part="app"]') ?? document.getElementById('root');
-  for (let node: Element | null = element; node && node !== app && node.parentElement; node = node.parentElement) {
-    for (const sibling of node.parentElement.children) if (sibling !== node) cover(sibling);
-    if (node.parentElement === app) break;
+  for (const child of stage.children) cover(child);
+  // A browser tab's page is drawn from the app-level layer over its slot: one whose slot is covered
+  // is covered too.
+  for (const slot of stage.querySelectorAll<HTMLElement>('[data-browser-slot]')) {
+    if (kept.some((keep) => keep.contains(slot))) continue;
+    const page = document.querySelector(`[data-browser-page="${CSS.escape(slot.dataset.browserSlot ?? '')}"]`);
+    if (page) cover(page);
   }
   const observer = new MutationObserver((records) => {
     for (const { target } of records) {

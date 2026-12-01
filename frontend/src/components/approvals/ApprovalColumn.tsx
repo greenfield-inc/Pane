@@ -142,7 +142,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
     if (event.target instanceof Element && event.target.closest(DECIDE_ROOT)) return;
     sendRecommendedFromCard.current?.(event);
   };
-  // A page, file or the Summary can expand to fill the window (T-161); the Decide tab and a link to another approval can't.
+  // A page, file or the Summary can expand to fill the main content (T-161); the Decide tab and a link to another approval can't.
   const expandId = tab && canExpand(tab) ? approvalExpandId(surface, item?.id ?? itemId, tab.key) : undefined;
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
@@ -318,7 +318,7 @@ function tabIcon(tab: CardTab) {
   return null;
 }
 
-/** A page, file or the Summary: what can expand to fill the window (T-161). */
+/** A page, file or the Summary: what can expand to fill the main content (T-161). */
 function canExpand(tab: CardTab): boolean {
   return tab.kind === 'summary' || (tab.kind === 'link' && !('approval' in tab.link));
 }

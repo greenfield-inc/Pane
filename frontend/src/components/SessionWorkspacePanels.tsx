@@ -760,7 +760,7 @@ export function SessionWorkspacePanels({
         {!trailingSlot && titleBarActions}
       </div>}
       {error && <p role="alert" className="px-3 py-1 text-xs text-status-error">{error}</p>}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden" data-expand-stage>
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden" inert={asideMaximized ? true : undefined}>
           <div ref={stageRef} data-focus-region="main" className="relative min-h-0 flex-1">
             {stageUnderlay && (isSplit || primary?.activePanelId === agentPanelId) && <div className="absolute inset-0 flex">
@@ -801,7 +801,7 @@ export function SessionWorkspacePanels({
             {approval.render('Close split', approval.onClose, approvalFocused)}
           </div>
         )}
-        {showSidebar && <aside ref={asideRef} data-focus-region="right-panel" aria-label={`Session ${SESSION_INSPECTOR_LABELS[shownSidebarTab].toLowerCase()}`}
+        {showSidebar && <aside ref={asideRef} data-focus-region="right-panel" data-expand-keep aria-label={`Session ${SESSION_INSPECTOR_LABELS[shownSidebarTab].toLowerCase()}`}
           // Maximized, it covers the stage and terminal, which keep their size underneath (P4).
           className={asideMaximized
             ? 'absolute inset-0 z-20 flex min-w-0 flex-col bg-bg-primary'

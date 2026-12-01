@@ -47,7 +47,7 @@ function HostStreamPanel({ panel, isActive, ownCopy, onBack, onInput }: { panel:
   const stream = useBrowserStream(client, panel.id, isActive);
   // This desktop reports the stream's own box (below the address bar), so a Take over sizes the page to it.
   const rootRef = useRef<HTMLDivElement>(null);
-  // Expand fills the window with the stream (T-161): BrowserLayer draws this tab's page over it.
+  // Expand fills the main content with the stream (T-161): BrowserLayer draws this tab's page over it.
   const expandId = browserExpandId(panel.id);
   useEffect(() => registerExpandTarget(expandId, { root: () => document.querySelector(`[data-browser-page="${CSS.escape(panel.id)}"]`) }), [expandId, panel.id]);
   useStreamWatch(invokeHost, panel.id, 'desktop', rootRef, isActive && stream.stop !== 'older');

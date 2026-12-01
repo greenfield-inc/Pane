@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 
 /**
- * The one tab expanded to fill Pane's window (T-161), or none. Expanding never changes the layout
- * underneath: the tab's own element is drawn over the window with CSS and drawn back over its place
+ * The one tab expanded to fill Pane's main content (T-161), or none: its view's splits area,
+ * between the left sidebar and the right sidebars, which stay. Expanding never changes the layout
+ * underneath: the tab's own element is drawn over that area with CSS and drawn back over its place
  * when it collapses. Split sizes, the sidebar, the open approval and every scroll position stay as
  * they were, and the page is never moved in the DOM, so a <webview> keeps its page, sign-ins and
  * scroll (moving one reloads it).

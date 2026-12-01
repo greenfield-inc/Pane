@@ -10,13 +10,13 @@ function useExpandKeys(): string {
 }
 
 /**
- * Expand a tab to fill Pane's window, or Collapse it back (T-161). Collapsed, a quiet icon beside
+ * Expand a tab to fill Pane's main content, or Collapse it back (T-161). Collapsed, a quiet icon beside
  * the tab's other tools; expanded, a labelled Collapse that stays in view over the page's edge.
  */
 export function ExpandButton({ id, className }: { id: string; className?: string }) {
   const expanded = useIsExpanded(id);
   const keys = useExpandKeys();
-  const label = expanded ? 'Collapse' : 'Expand to fill the window';
+  const label = expanded ? 'Collapse' : 'Expand to fill the main content';
   const title = keys ? `${label} (${keys})` : label;
   return (
     <button

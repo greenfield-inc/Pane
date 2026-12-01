@@ -254,7 +254,7 @@ export function AutopilotStack() {
             </div>
           </div>
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="autopilot-entry-body">
-            {/* A page or file expands to fill the window, without reloading it (T-161). */}
+            {/* A page or file expands to fill the main content, without reloading it (T-161). */}
             {tab && expandId ? (
               <ExpandableRegion id={expandId} label={tab.label}>
                 <div className="flex h-full min-h-0 flex-col overflow-hidden"><TabContent tab={tab} /></div>

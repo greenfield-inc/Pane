@@ -23,7 +23,7 @@ import { useExpandedTabStore } from '../src/stores/expandedTabStore';
 import type { AppConfig } from '../src/types/config';
 import '../src/index.css';
 
-// Expand a tab to fill the window (T-161): a browser tab in a split, drawn by the real BrowserLayer
+// Expand a tab to fill the main content (T-161): a browser tab in a split, drawn by the real BrowserLayer
 // and BrowserPanel, and a page in the real approval column, beside a sidebar and a scrolled chat.
 // Only Electron's transport is faked: an `on…` method subscribes and never fires, any other method
 // resolves an empty reply.
@@ -96,6 +96,12 @@ Object.assign(window, { expandTabTest: {
   collapse: () => useExpandedTabStore.getState().collapse(),
   // The tab menu's Expand, on the browser tab: `select` shows the tab first, as the strip's menu does.
   menuExpand: (select: boolean) => expandMenuItem(browserExpandId(browserPanel.id), select ? () => setSlot('active') : undefined).onClick?.(),
+  // Drags a sidebar's edge (a width in pixels), or hides the right one (0).
+  sidebarWidth: (side: 'left' | 'right', width: number) => {
+    const element = document.querySelector<HTMLElement>(`[data-testid="${side === 'left' ? 'sidebar' : 'right-sidebar'}"]`)!;
+    element.style.width = `${width}px`;
+    element.style.display = width === 0 ? 'none' : '';
+  },
 } });
 
 function Slot() {
@@ -133,6 +139,8 @@ createRoot(document.getElementById('root')!).render(
       <div className="h-[38px] shrink-0 bg-bg-chrome" data-testid="window-title-bar" />
       <div className="flex min-h-0 flex-1">
         <aside className="w-[240px] shrink-0 border-r border-border-primary p-3 text-text-primary" data-testid="sidebar">Sidebar</aside>
+        {/* The main content: both splits, and the details sidebar kept on its right. */}
+        <div className="relative flex min-w-0 flex-1" data-expand-stage data-testid="main-content">
         <div className="flex w-[420px] shrink-0 flex-col border-r border-border-primary" data-testid="split-left">
           {/* Always on screen, like the Diff tab's file list: never a popup that keeps Esc (F-1). */}
           <div role="listbox" aria-label="Changed files" className="shrink-0 border-b border-border-primary p-2 text-[12px] text-text-secondary" data-testid="persistent-listbox">
@@ -150,6 +158,10 @@ createRoot(document.getElementById('root')!).render(
               : surface === 'todo'
                 ? <TodoSplit detail={todoDetail} split={{ all: [todoItem], extras: [], closed: [], items: [todoItem], active: 0, hidden: false, reveal: null, todoShown: false }} dispatch={() => undefined} approval={null} onOpenApproval={() => undefined} onCloseApproval={() => undefined} onAttached={() => undefined} idBase="fixture" />
                 : <Slot />}
+        </div>
+        <aside className="relative w-[260px] shrink-0 border-l border-border-primary p-3 text-text-primary" data-expand-keep data-testid="right-sidebar">
+          Details <button type="button">Refresh</button>
+        </aside>
         </div>
       </div>
     </div>
