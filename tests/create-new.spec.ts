@@ -759,6 +759,38 @@ test('the message grows with its text from about three lines to 60% of the windo
   expect((await layoutBox(message)).height).toBeCloseTo(start.height, 0);
 });
 
+// Build 17, item 1 (QA #1809): a Session's own approval column, laid over its right split, painted over the page.
+test('New covers a Session\'s open approval column too, so it never paints over the page (build 17, QA)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const session = { id: 'plans', name: 'Plan demo', paneId: '__orchestration_session_plansterminal__' };
+  const notifySnapshot = { ...notifyFixture(), items: [{
+    id: 'q11', ui: 'options' as const, title: 'Q-11: Ship the docs today?', choices: [{ label: 'Ship them', recommended: true }, { label: 'Wait' }],
+    source: { paneId: session.paneId, panelId: '__orchestration_panel_plans_claude', name: 'Plan demo', agent: 'Claude', session: { ...session, orchestrator: true } },
+    state: 'waiting' as const, createdAt: Date.now() - 60_000, originKind: 'orchestrator' as const,
+  }] };
+  await openApp(page, { notifySnapshot, sessions: [sessionFixture('plans', 'Plan demo', '', '', '2026-11-30T12:00:00.000Z')] });
+  await page.getByTestId('orchestration-session-plans').click();
+  // The Session opens with its Overview in a right split; the approval lays over it (as in QA).
+  await page.getByTestId('session-approvals-button').click();
+  await expect(page.getByTestId('session-approval-overlay')).toBeVisible();
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(page.getByTestId('session-approval-overlay')).toBeAttached();
+  // What paints on top where the column was, and at the send arrow, is the page. Inert views take no
+  // hit tests, so it's read with them lifted for the moment.
+  const onTop = (x: number, y: number) => page.evaluate(([px, py]) => {
+    const inert = [...document.querySelectorAll('[inert]')];
+    inert.forEach(element => element.removeAttribute('inert'));
+    const top = document.elementFromPoint(px, py);
+    inert.forEach(element => element.setAttribute('inert', ''));
+    return !!top?.closest('[data-testid="create-new-page"]');
+  }, [x, y]);
+  const send = await layoutBox(dialog(page).getByTestId('create-new-submit'));
+  expect(await onTop(send.x + send.width / 2, send.y + send.height / 2)).toBe(true);
+  const main = await layoutBox(page.locator('[data-pane-part="main"]'));
+  expect(await onTop(main.x + main.width - 40, main.y + main.height / 2)).toBe(true);
+});
+
 // Build 17, item 1: New with Approvals open left the approval panel over the window.
 test('New leaves Approvals, as going anywhere else does, and shows the page over the whole main area (build 17)', async ({ page }) => {
   await openApp(page, { notifySnapshot: notifyFixture(), sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });

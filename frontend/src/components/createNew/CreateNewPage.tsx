@@ -187,17 +187,20 @@ const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|pro
 export function CreateNewPage(props: NewDialogProps) {
   const host = useMainAreaHost(state => state.host);
   // What the page covers can't take focus or clicks meanwhile: a chat that loads underneath would
-  // otherwise take focus from To, as the dialog's focus trap used to prevent. A view that mounts
-  // underneath later (leaving Approvals swaps the main view, build 17) is covered too.
+  // otherwise take focus from To, as the dialog's focus trap used to prevent. Each covered view is
+  // also its own stacking context, so nothing in it (a Session's approval column is z-30) paints over
+  // the page (QA #1809, build 17). A view that mounts underneath later (leaving Approvals swaps the
+  // main view) is covered too.
   useEffect(() => {
     const parent = host?.parentElement;
     if (!host || !parent) return;
-    const covered = new Set<Element>();
+    const covered = new Map<HTMLElement, string>();
     const cover = () => {
       for (const element of parent.children) {
-        if (element === host || element.hasAttribute('inert')) continue;
+        if (element === host || !(element instanceof HTMLElement) || element.hasAttribute('inert')) continue;
+        covered.set(element, element.style.isolation);
         element.setAttribute('inert', '');
-        covered.add(element);
+        element.style.isolation = 'isolate';
       }
     };
     cover();
@@ -205,7 +208,10 @@ export function CreateNewPage(props: NewDialogProps) {
     observer.observe(parent, { childList: true });
     return () => {
       observer.disconnect();
-      covered.forEach(element => element.removeAttribute('inert'));
+      covered.forEach((isolation, element) => {
+        element.removeAttribute('inert');
+        element.style.isolation = isolation;
+      });
     };
   }, [host]);
   // Inert stops clicks, not shortcuts: the covered Pane's tab and terminal commands wait too (#1809 F-7).
