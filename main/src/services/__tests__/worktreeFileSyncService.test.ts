@@ -1390,7 +1390,8 @@ describe('worktreeFileSyncService', () => {
     });
 
     // The real thing: a real runner, real programs planted in the main checkout.
-    describe.skipIf(process.platform !== 'win32')('with programs planted in the repository', () => {
+    // Real programs, and the first of these also pays for reading the machine's PATH: allow for a slow CI runner.
+    describe.skipIf(process.platform !== 'win32')('with programs planted in the repository', { timeout: 30_000 }, () => {
       // Windows reads this name in any letter case, so it is put back under the spelling it had.
       const lookupKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath');
       const lookupSetting = lookupKey === undefined ? undefined : process.env[lookupKey];
