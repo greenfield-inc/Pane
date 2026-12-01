@@ -18,10 +18,17 @@ describe('MachineMark', () => {
   });
 
   it('dims the row mark of a machine that stopped answering, and says offline in its label and title', () => {
-    const markup = renderToStaticMarkup(<MachineRowMark machine={{ name: 'travel-laptop', letters: 'T', slot: 0 }} offline />);
+    const markup = renderToStaticMarkup(<MachineRowMark machine={{ name: 'travel-laptop', letters: 'T', slot: 0 }} outage="offline" />);
     expect(markup).toMatch(/role="img" aria-label="on travel-laptop, offline"/);
     expect(markup).toContain('data-presence="dimmed"');
-    expect(machineMarkTitle({ name: 'travel-laptop', os: 'macOS' }, true)).toBe('travel-laptop · macOS · offline');
-    expect(machineMarkTitle({ name: 'cloud-vm', os: null }, true)).toBe('cloud-vm · offline');
+    expect(machineMarkTitle({ name: 'travel-laptop', os: 'macOS' }, 'offline')).toBe('travel-laptop · macOS · offline');
+    expect(machineMarkTitle({ name: 'cloud-vm', os: null }, 'offline')).toBe('cloud-vm · offline');
+  });
+
+  it('pulses the row mark of a machine that just stopped answering, and says reconnecting in its label and title', () => {
+    const markup = renderToStaticMarkup(<MachineRowMark machine={{ name: 'travel-laptop', letters: 'T', slot: 0 }} outage="reconnecting" />);
+    expect(markup).toMatch(/role="img" aria-label="on travel-laptop, reconnecting"/);
+    expect(markup).toContain('data-presence="pulsing"');
+    expect(machineMarkTitle({ name: 'travel-laptop', os: 'macOS' }, 'reconnecting')).toBe('travel-laptop · macOS · reconnecting');
   });
 });

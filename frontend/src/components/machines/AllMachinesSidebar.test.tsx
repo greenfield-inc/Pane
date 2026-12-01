@@ -23,3 +23,32 @@ describe('MachineOfflineBanner', () => {
   // The first import of the sidebar loads its whole store graph: 2-3 s when the full suite runs in parallel.
   }, 15_000);
 });
+
+describe('AwayMachineLine', () => {
+  const machine = { id: 'macbook', name: 'MacBook', os: 'macOS' as const, slot: 2, letters: 'M' };
+
+  it('is one line: the machine, since when it has been offline, and how many Sessions it folds', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
+    const { AwayMachineLine } = await import('./AllMachinesSidebar');
+    const { formatOfflineSince } = await import('../../utils/offlineSince');
+    // No zone suffix: local time, so it reads 3:10 in any time zone.
+    const since = '2026-10-30T15:10:00';
+    const today = new Date('2026-10-30T18:00:00');
+    // 3:10 PM or 15:10, as this computer's clock is set.
+    expect(formatOfflineSince(since, today)).toMatch(/^(3|15):10\b/);
+    // A clock time alone would read as today's.
+    const nextDay = formatOfflineSince(since, new Date('2026-10-31T08:00:00'));
+    expect(nextDay).toContain('30');
+    expect(nextDay).not.toContain('3:10');
+    expect(formatOfflineSince(null, today)).toBe('an unknown time');
+
+    const closed = renderToStaticMarkup(<AwayMachineLine machine={machine} since={since} sessionCount={12} expanded={false} onToggle={() => undefined}><p>its rows</p></AwayMachineLine>);
+    expect(text(closed)).toBe(`MacBook · offline since ${formatOfflineSince(since)} · 12 SessionsM`);
+    expect(closed).toContain('aria-expanded="false"');
+    expect(closed).toContain('data-presence="dimmed"');
+
+    const open = renderToStaticMarkup(<AwayMachineLine machine={machine} since={since} sessionCount={1} expanded onToggle={() => undefined}><p>its rows</p></AwayMachineLine>);
+    expect(text(open)).toBe(`MacBook · offline since ${formatOfflineSince(since)} · 1 SessionMits rows`);
+    expect(open).toMatch(/aria-expanded="true" aria-label="Collapse MacBook, offline since [^"]+, 1 Session"/);
+  }, 15_000);
+});

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildAllMachinesTree, savedOrderAfterMove, seedArrangement, type MachineRef, type MachineSnapshot, type MachineView } from './allMachinesTree';
+import { buildAllMachinesTree, foldAwaySessions, outagePhase, savedOrderAfterMove, seedArrangement, type MachineRef, type MachineSnapshot, type MachineView, type OutagePhase } from './allMachinesTree';
+import type { NotifyItem } from '../../../shared/types/notify';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
@@ -307,5 +308,78 @@ describe('seedArrangement', () => {
   it('waits for a machine\'s list to answer before taking its first look', () => {
     const views = [view(studio, snapshot([], { sessions: sessionsOf(studio, ['Studio session']) }))];
     expect(seedArrangement({ sessions: null, panes: {}, seeded: [] }, views, () => false)).toBeNull();
+  });
+});
+
+describe('outagePhase', () => {
+  const since = '2026-10-30T15:10:00Z';
+  const after = (minutes: number, seconds = 0) => Date.parse(since) + minutes * 60_000 + seconds * 1000;
+
+  it('is reconnecting for the first five minutes, offline until fifteen, then away', () => {
+    expect(outagePhase(since, after(0, 4))).toBe('reconnecting');
+    expect(outagePhase(since, after(4, 59))).toBe('reconnecting');
+    expect(outagePhase(since, after(5))).toBe('offline');
+    expect(outagePhase(since, after(14, 59))).toBe('offline');
+    expect(outagePhase(since, after(15))).toBe('away');
+    expect(outagePhase(since, after(60 * 24 * 3))).toBe('away');
+  });
+
+  it('is offline, and so never folds, when the start of the outage is not known', () => {
+    expect(outagePhase(null, after(60))).toBe('offline');
+    expect(outagePhase('not a time', after(60))).toBe('offline');
+  });
+});
+
+describe('foldAwaySessions', () => {
+  const mac: MachineRef = { id: 'macbook', name: 'MacBook', os: 'macOS', slot: 2, letters: 'M' };
+  const since = '2026-10-30T15:10:00Z';
+  const during = (machine: MachineRef, data: MachineSnapshot, phase: OutagePhase): MachineView => ({ machine, snapshot: data, offline: true, outage: { phase, since } });
+  const macSessions = () => snapshot([project(1, 'blog', [pane('p1', 'trip-notes'), pane('p2', 'draft-post')])], {
+    sessions: [record('m1', 'Trip notes', ['p1']), record('m2', 'Newsletter', ['p2']), record('m3', 'Taxes')],
+  });
+  const here = view(studio, snapshot([], { sessions: [record('s1', 'Spring sale launch')] }));
+  const fold = (views: MachineView[], open: string | null = null) => {
+    const { listed, away } = foldAwaySessions(buildAllMachinesTree(views).sessions, views, row => row.key === open);
+    return { listed: listed.map(row => row.session.name), away: away.map(group => [group.machine.name, group.since, group.sessions.map(row => row.session.name)]) };
+  };
+
+  it('lists every Session of a machine that is reconnecting or offline for under fifteen minutes', () => {
+    for (const phase of ['reconnecting', 'offline'] as const) {
+      expect(fold([here, during(mac, macSessions(), phase)])).toEqual({ listed: ['Spring sale launch', 'Trip notes', 'Newsletter', 'Taxes'], away: [] });
+    }
+  });
+
+  it('folds an away machine\'s Sessions under its line, with when it was last heard from', () => {
+    expect(fold([here, during(mac, macSessions(), 'away')])).toEqual({
+      listed: ['Spring sale launch'],
+      away: [['MacBook', since, ['Trip notes', 'Newsletter', 'Taxes']]],
+    });
+  });
+
+  it('keeps the Session that is open in the list', () => {
+    expect(fold([here, during(mac, macSessions(), 'away')], 'macbook:m2')).toEqual({
+      listed: ['Spring sale launch', 'Newsletter'],
+      away: [['MacBook', since, ['Trip notes', 'Taxes']]],
+    });
+  });
+
+  it('keeps a Session with a question waiting in the list: its own, or one of its Panes\'', () => {
+    const asked: NotifyItem = { id: 'q1', ui: 'approve', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'Taxes', agent: 'Claude', session: { id: 'm3', name: 'Taxes', paneId: 'workspace-m3' } } };
+    const answered: NotifyItem = { ...asked, id: 'q2', state: 'answered', source: { ...asked.source, session: { id: 'm2', name: 'Newsletter', paneId: 'workspace-m2' } } };
+    const data = { ...macSessions(), notify: { items: [asked, answered] }, permissions: [{ id: 'r1', sessionId: 'p1', toolName: 'Bash', input: {}, timestamp: 1 }] };
+    expect(fold([here, during(mac, data, 'away')])).toEqual({
+      listed: ['Spring sale launch', 'Trip notes', 'Taxes'],
+      away: [['MacBook', since, ['Newsletter']]],
+    });
+  });
+
+  it('shows no line for an away machine with nothing left to fold, and puts every row back when the machine answers', () => {
+    expect(fold([here, during(mac, snapshot([], { sessions: [record('m1', 'Trip notes')] }), 'away')], 'macbook:m1').away).toEqual([]);
+    expect(fold([here, view(mac, macSessions())])).toEqual({ listed: ['Spring sale launch', 'Trip notes', 'Newsletter', 'Taxes'], away: [] });
+  });
+
+  it('folds each away machine on its own line, in the machine menu\'s order', () => {
+    const views = [during(build, snapshot([], { sessions: [record('b1', 'Backup rotation')] }), 'away'), here, during(mac, macSessions(), 'away')];
+    expect(fold(views).away.map(([name]) => name)).toEqual(['build-box', 'MacBook']);
   });
 });

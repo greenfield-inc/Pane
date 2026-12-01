@@ -279,7 +279,7 @@ function idleState({ machine, state, needsLink, tailscaleOnly, tailnetListed }: 
   if (needsLink) return { presence: 'dimmed', stateText: SIGNED_OUT, action: 'none' };
   if (state?.status === 'online') return { presence: 'solid', stateText: 'Online', action: 'switch' };
   if (state?.status === 'offline') {
-    return { presence: 'dimmed', stateText: state.offlineSince ? `Last seen ${formatDistanceToNow(state.offlineSince)}` : 'Offline', action: 'switch' };
+    return { presence: 'dimmed', stateText: state.offlineSince ? `Last seen ${formatDistanceToNow(state.lastHeardAt ?? state.offlineSince)}` : 'Offline', action: 'switch' };
   }
   if (state?.status === 'connecting') return { presence: 'solid', stateText: 'Connecting…', action: 'switch' };
   // Only the Tailscale listing knows; it speaks for the computer when Tailscale is its only route.
