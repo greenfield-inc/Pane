@@ -119,7 +119,7 @@ export function TerminalInputBar({
           testID="terminal-mic"
           variant="terminal"
           voice={voice}
-          blocked={disabled}
+          blocked={disabled || sending}
           onSetup={onSetupVoice}
           onOptions={onVoiceOptions}
           timer={timerInCorner ? 'none' : 'before'}

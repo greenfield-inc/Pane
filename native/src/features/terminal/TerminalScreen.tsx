@@ -11,6 +11,7 @@ import type { OrchestrationSessionView } from '@shared/types/orchestrationSessio
 import { pausedMarkOf, type BrowserPanelState, type EditorPanelState, type PanelActivationRequest, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '@shared/types/panels';
 import { offersViewLive, streamChoices, viewLive } from '@shared/utils/streamChoice';
 import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
+import { dictationForTerminal } from '@shared/voice/dictationMic';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
@@ -25,7 +26,7 @@ import { ExplorerTab } from '../files/ExplorerTab';
 import { FileViewer } from '../files/FileViewer';
 import { isDemoProfile } from '../demo/demoHost';
 import { explainDemoLimit } from '../demo/explainDemoLimit';
-import { draftKey } from '../composer/composerDrafts';
+import { composerDraftStore, draftKey } from '../composer/composerDrafts';
 import { useComposerDraft } from '../composer/useComposerDraft';
 import { perfMark } from '../perf/perfMarks';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '../perf/usePerfMarks';
@@ -43,6 +44,7 @@ import { LinkPane } from '../links/LinkMenu';
 import { AttachSheet } from '../upload/AttachSheet';
 import { UploadReceipts } from '../upload/UploadReceipts';
 import { useUploads } from '../upload/useUploads';
+import { dictationMaySend, joinDictation } from '../voice/dictationRules';
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/DictationSheets';
@@ -68,6 +70,12 @@ import { TerminalTopBar } from './TerminalTopBar';
 import { TerminalTouchSurface } from './TerminalTouchSurface';
 import { TerminalWebView } from './TerminalWebView';
 import { useTerminal } from './useTerminal';
+
+/** A terminal tab running an agent, not a plain shell. */
+function isAgentTerminal(panel: ToolPanel): boolean {
+  // SAFETY: a terminal tab's custom state is a TerminalPanelState.
+  return (panel.state.customState as TerminalPanelState | undefined)?.isCliPanel === true;
+}
 
 const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:activeChanged', 'panel:layoutChanged'];
 
@@ -448,10 +456,25 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   const theme = useTheme();
   const { profile } = useDaemon();
   const composer = useComposerDraft(panel ? draftKey(profile.id, paneId, panel.id) : null);
+  // The tab a recording started in: its words go to that tab's box even when another tab is open by the time
+  // they arrive. While nothing records it follows the open tab.
+  const dictatingIn = useRef<ToolPanel | null>(null);
+  const openPanel = useRef<ToolPanel | null>(null);
   const voice = useVoiceDictation((text, send) => {
-    composer.insert(text);
-    // "Send when I stop": the open terminal sends the box as Send would.
-    if (send) actions.current?.submit();
+    const into = dictatingIn.current;
+    // A terminal reads a line break as Enter, so dictated words arrive as one line.
+    const words = dictationForTerminal(text);
+    if (!into || !words) return;
+    const stillOpen = openPanel.current?.id === into.id;
+    if (stillOpen) composer.insert(words);
+    else composerDraftStore.update(draftKey(profile.id, paneId, into.id), draft => joinDictation(draft, words));
+    // "Send when I stop": the terminal sends its box as Send would, only while it is the open tab (the
+    // open tab's Send is the one within reach) and only to an agent: a plain shell never gets Enter by itself.
+    if (send && dictationMaySend({ stillOpen, agent: isAgentTerminal(into) })) actions.current?.submit();
+  });
+  useEffect(() => {
+    openPanel.current = panel ?? null;
+    if (voice.phase === 'idle') dictatingIn.current = panel ?? null;
   });
   const uploads = useUploads(paneId, composer.insert);
   const paused = panel ? pausedMarkOf(panel) : undefined;

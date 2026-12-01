@@ -1,3 +1,4 @@
+import type { DictationPhase } from '@shared/voice/dictationMic';
 import type { VoiceTranscriptionMode } from '@shared/types/voiceTranscription';
 
 /** What dictation says when the phone has no microphone access; the message line then offers Settings. */
@@ -44,4 +45,23 @@ export function recordingElsewhere(owner: string | null, id: string): boolean {
 /** The owner after box `id` stops: only the recording box frees the microphone. */
 export function releasedOwner(owner: string | null, id: string): string | null {
   return owner === id ? null : owner;
+}
+
+/** A box's text with dictated `words` added at its end, a space apart. */
+export function joinDictation(draft: string, words: string): string {
+  const kept = draft.trimEnd();
+  return kept ? `${kept} ${words}` : words;
+}
+
+/**
+ * Whether a terminal's "Send when I stop" may press Send: only while the tab that recorded is still the
+ * open one (Send belongs to the open tab), and only for an agent. A plain shell would run the words as a command.
+ */
+export function dictationMaySend({ stillOpen, agent }: { stillOpen: boolean; agent: boolean }): boolean {
+  return stillOpen && agent;
+}
+
+/** A chat whose agent has stopped draws no mic; a recording already running keeps its stop key. */
+export function showsChatMic(stopped: boolean, phase: DictationPhase): boolean {
+  return !stopped || phase !== 'idle';
 }

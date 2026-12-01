@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest';
 import {
   MIC_PERMISSION_MESSAGE,
   canStartDictation,
+  dictationMaySend,
   isNarrowRow,
+  joinDictation,
   parseModePreference,
   parseSendOnStop,
   recordingElsewhere,
   releasedOwner,
   shouldSendOnStop,
+  showsChatMic,
   voiceMessageOpensSettings,
 } from './dictationRules';
 
@@ -99,5 +102,25 @@ describe('one recording at a time', () => {
     expect(releasedOwner('left', 'left')).toBe(null);
     expect(releasedOwner('left', 'right')).toBe('left');
     expect(releasedOwner(null, 'right')).toBe(null);
+  });
+});
+
+describe('where dictated words go and when they are sent', () => {
+  it('adds dictated words to the end of a box, a space apart', () => {
+    expect(joinDictation('', 'hello')).toBe('hello');
+    expect(joinDictation('fix the test  ', 'and push')).toBe('fix the test and push');
+  });
+
+  it('presses Send for a terminal only while its tab is open and it runs an agent', () => {
+    expect(dictationMaySend({ stillOpen: true, agent: true })).toBe(true);
+    expect(dictationMaySend({ stillOpen: false, agent: true })).toBe(false);
+    expect(dictationMaySend({ stillOpen: true, agent: false })).toBe(false);
+  });
+
+  it('draws no chat mic once the agent has stopped, but keeps the stop key of a recording under way', () => {
+    expect(showsChatMic(false, 'idle')).toBe(true);
+    expect(showsChatMic(true, 'idle')).toBe(false);
+    expect(showsChatMic(true, 'listening')).toBe(true);
+    expect(showsChatMic(true, 'transcribing')).toBe(true);
   });
 });

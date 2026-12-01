@@ -11,6 +11,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 import { useAutocorrectInputProps } from '../composer/autocorrectPreference';
 import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
 import { DictationMic } from '../voice/DictationMic';
+import { showsChatMic } from '../voice/dictationRules';
 import { isNarrowRow } from '../voice/dictationRules';
 import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { attachmentPreview } from './chatThread';
@@ -48,6 +49,8 @@ export interface ChatTabComposerProps {
   disabled: boolean;
   /** A send awaits its receipt: the draft is frozen until it is checked or retried. */
   pending: boolean;
+  /** The agent stopped: the mic is not drawn, since nothing dictated here could be sent. */
+  stopped?: boolean;
   working: boolean;
   canStop: boolean;
   canAttach: boolean;
@@ -83,7 +86,7 @@ export interface ChatTabComposerProps {
  * While dictating, the box shows the draft and the words heard so far, dimmed
  * and read-only, without changing the draft; the finished text goes in after.
  */
-export function ChatTabComposer({ agent, placeholder, disabled, pending, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
+export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
   const theme = useTheme();
   const empty = useAuiState(state => state.composer.isEmpty);
   const attached = useAuiState(state => state.composer.attachments.length > 0);
@@ -127,7 +130,8 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, working
       {riskyMode && <View testID="chat-risky-mode" accessible accessibilityRole="image" accessibilityLabel={`Permissions: ${riskyMode}`} style={styles.marker}>
         <Icon ios="shield.slash" android="remove_moderator" size={15} color={theme.colors.warning} />
       </View>}
-      <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="after" />
+      {/* A recording already running keeps its stop key. */}
+      {showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="after" />}
       <View style={styles.spacer} />
       {showSettings && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
         disabled={!canConfigure || disabled} onPress={onSettings} style={({ pressed }) => [styles.model, { backgroundColor: pressed ? theme.chat.muted : 'transparent', opacity: !canConfigure || disabled ? 0.5 : 1 }]}>
