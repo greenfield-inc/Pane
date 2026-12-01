@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
@@ -188,11 +188,77 @@ test('All machines shows each machine\'s own Session activity, and an offline ma
   await expect(icon('Backup rotation')).toHaveAttribute('data-state', 'working');
   await expect(icon('Spring sale launch')).toHaveAttribute('data-state', 'idle');
   await page.screenshot({ path: testInfo.outputPath('j13-all-machines-working.png') });
-  // build-box goes offline: past the grace its rows dim and its Session reads idle.
+  // build-box goes offline: past the grace its marks dim and its Session reads idle.
   const offline = machines.map(machine => machine.id === 'build' ? { ...machine, status: 'offline' as const, offlineSince: new Date(Date.now() - 60_000).toISOString() } : machine);
   await (await mock(page)).evaluate((api, list) => api.emitMachineEvent({ type: 'machines', machines: list }), offline);
   await expect(icon('Backup rotation')).toHaveAttribute('data-state', 'idle');
   await page.screenshot({ path: testInfo.outputPath('j13-all-machines-offline.png') });
+});
+
+/** How a row's name is drawn: its colour, its weight, and the opacity its ancestors leave it. */
+const ink = (name: Locator) => name.evaluate((element) => {
+  let opacity = 1;
+  for (let node: Element | null = element; node; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
+  const style = getComputedStyle(element);
+  return { color: style.color, weight: style.fontWeight, opacity };
+});
+
+for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed the same on every machine, and an offline machine dims its mark, not its rows (${scheme})`, async ({ page }, testInfo) => {
+  const paused = { at: '2026-10-30T08:50:00Z', by: 'manual' };
+  // A running and a paused Session and Pane on this computer, on build-box (online) and on travel-laptop (offline).
+  await openAllMachines(page, scheme, { extra: { machineConnections: { machines, reads: {
+    ...reads,
+    local: lists(
+      [project(1, 'acme-web', [pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), { ...pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z'), paused }])],
+      [session('s1', 'Spring sale launch', ['a1', 'a2']), { ...session('s2', 'Paused here', []), paused }],
+    ),
+    build: lists(
+      [project(2, 'infra', [pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z'), { ...pane('b3', 'rotate-keys', 2, '2026-10-30T08:35:00Z'), paused }])],
+      [session('s1', 'Backup rotation', ['b2']), { ...session('s2', 'Paused on build', []), paused }],
+    ),
+    travel: lists(
+      [project(4, 'blog', [pane('t1', 'trip-notes', 4, '2026-10-30T07:00:00Z'), { ...pane('t2', 'old-drafts', 4, '2026-10-30T06:00:00Z'), paused }])],
+      [session('s1', 'Trip planning', ['t1']), { ...session('s2', 'Paused on travel', []), paused }],
+    ),
+  } } } });
+  const sessionRow = (name: string) => sessionRows(page).filter({ hasText: name });
+  const paneRow = (name: string) => page.getByTestId('all-machines-pane-row').filter({ hasText: name });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(sessionRows(page)).toHaveCount(6);
+  await expect(page.getByTestId('all-machines-pane-row')).toHaveCount(7);
+  await page.screenshot({ path: testInfo.outputPath(`paused-and-offline-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
+
+  for (const rows of [
+    { row: sessionRow, running: ['Spring sale launch', 'Backup rotation', 'Trip planning'], paused: ['Paused here', 'Paused on build', 'Paused on travel'] },
+    { row: paneRow, running: ['fix-checkout-race', 'terraform-upgrade', 'trip-notes'], paused: ['add-dark-mode', 'rotate-keys', 'old-drafts'] },
+  ]) {
+    const drawn = (names: string[]) => Promise.all(names.map(name => ink(rows.row(name).getByText(name, { exact: true }))));
+    const [here, online, offline] = await drawn(rows.paused);
+    const [runningHere, runningOnline, runningOffline] = await drawn(rows.running);
+    // One look for paused and one for running, whichever machine the row is on and whether it answers.
+    expect({ online, offline }).toEqual({ online: here, offline: here });
+    expect({ online: runningOnline, offline: runningOffline }).toEqual({ online: runningHere, offline: runningHere });
+    expect(runningHere.opacity).toBe(1);
+    expect(here.color).not.toBe(runningHere.color);
+    for (const name of rows.paused) await expect(rows.row(name).getByRole('img', { name: 'Paused' })).toBeVisible();
+    for (const name of rows.running) await expect(rows.row(name).getByRole('img', { name: 'Paused' })).toHaveCount(0);
+  }
+
+  // A project whose machines are all offline keeps its name's look too; its marks dim.
+  const projectName = (name: string) => ink(page.getByRole('button', { name: `Collapse project ${name}` }).getByText(name, { exact: true }));
+  expect(await projectName('blog')).toEqual(await projectName('infra'));
+  await expect(page.getByRole('button', { name: 'Collapse project blog' }).getByTestId('machine-mark')).toHaveAttribute('data-presence', 'dimmed');
+
+  // Offline is said by the machine's mark: dimmed, and named so in its label and tooltip.
+  for (const row of [sessionRow('Trip planning'), sessionRow('Paused on travel'), paneRow('trip-notes'), paneRow('old-drafts')]) {
+    await expect(row.getByTestId('machine-mark')).toHaveAttribute('data-presence', 'dimmed');
+    await expect(row.getByRole('img', { name: 'on travel-laptop, offline', exact: true })).toBeVisible();
+  }
+  for (const row of [sessionRow('Backup rotation'), sessionRow('Paused on build'), sessionRow('Paused here'), paneRow('rotate-keys')]) {
+    await expect(row.getByTestId('machine-mark')).toHaveAttribute('data-presence', 'solid');
+  }
+  await sessionRow('Trip planning').getByRole('button', { name: 'Actions for Trip planning' }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
 });
 
 test('switching to All machines opens no project, and what you open is remembered across a relaunch', async ({ page, browser }) => {
@@ -611,7 +677,7 @@ for (const scheme of ['light', 'dark'] as const) test(`All machines shows the Au
 for (const scheme of ['light', 'dark'] as const) test(`each row ends with an 18px letter mark that names its machine and OS (${scheme})`, async ({ page }, testInfo) => {
   await openAllMachines(page, scheme);
   const tripNotes = page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' });
-  await expect(tripNotes.getByRole('img', { name: 'on travel-laptop', exact: true })).toHaveText('T');
+  await expect(tripNotes.getByRole('img', { name: 'on travel-laptop, offline', exact: true })).toHaveText('T');
   await expect(page.getByTestId('all-machines-session-row').getByTestId('machine-row-mark')).toHaveText(['S', 'B']);
   // The mark and the actions button share one 18px box.
   for (const box of [await tripNotes.getByTestId('all-machines-mark-slot').boundingBox(), await tripNotes.getByRole('button', { name: 'Actions for trip-notes' }).boundingBox()]) {
@@ -625,7 +691,7 @@ for (const scheme of ['light', 'dark'] as const) test(`each row ends with an 18p
   await page.getByRole('button', { name: 'trip-notes on travel-laptop' }).focus();
   await page.keyboard.press('Tab');
   await expect(tripNotes.getByRole('button', { name: 'Actions for trip-notes' })).toBeFocused();
-  await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS');
+  await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
   await page.screenshot({ path: testInfo.outputPath(`p6-all-machines-tooltip-${scheme}.png`), clip: { x: 0, y: 0, width: 720, height: 700 } });
 });
 
@@ -650,12 +716,12 @@ test('the switcher\'s pencil changes a machine\'s letter and colour on this comp
   await expect(popover).toHaveCount(0);
   await expect(page.getByRole('menu', { name: 'Agents run on' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('img', { name: 'on travel-laptop', exact: true })).toHaveText('TL');
+  await expect(page.getByRole('img', { name: 'on travel-laptop, offline', exact: true })).toHaveText('TL');
 
   // A relaunch on this computer keeps it; Reset to automatic brings back T.
   const relaunched = await browser.newPage();
   await openAllMachines(relaunched, 'light', { extra: { initialConfig: { appearanceMode: 'system', machineMarks: saved } } });
-  await expect(relaunched.getByRole('img', { name: 'on travel-laptop', exact: true })).toHaveText('TL');
+  await expect(relaunched.getByRole('img', { name: 'on travel-laptop, offline', exact: true })).toHaveText('TL');
   await relaunched.getByRole('button', { name: 'Showing all machines. Switch machine' }).click();
   await relaunched.getByRole('menuitemradio', { name: /travel-laptop/ }).hover();
   await relaunched.getByRole('button', { name: 'Change the mark for travel-laptop' }).click();

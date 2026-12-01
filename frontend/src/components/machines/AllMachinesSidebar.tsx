@@ -44,7 +44,7 @@ function formatClock(iso: string | null): string {
   return Number.isNaN(date.getTime()) ? 'an unknown time' : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-/** A machine that stopped answering: its rows stay, dimmed, and Retry reconnects it now. */
+/** A machine that stopped answering: its rows stay, their machine marks dimmed, and Retry reconnects it now. */
 export function MachineOfflineBanner({ machine, since, onRetry }: { machine: MachineRef; since: string | null; onRetry: () => void }) {
   return (
     <div role="status" className="mx-2 mt-2 flex items-center gap-2.5 rounded-md border border-border-primary bg-surface-primary px-2.5 py-2">
@@ -168,19 +168,21 @@ function PinnedMark() {
 /**
  * The machine's mark, and on hover or keyboard focus the actions button in the same 18px box,
  * so neither shifts the row. Hovering or focusing the box names the machine and its OS.
+ * The mark alone says a machine is offline: fading the row would make a running row there
+ * fainter than a paused one here.
  */
-function MarkSlot({ machine, label, onMenu }: { machine: MachineRef; label: string; onMenu: (x: number, y: number) => void }) {
+function MarkSlot({ machine, offline, label, onMenu }: { machine: MachineRef; offline: boolean; label: string; onMenu: (x: number, y: number) => void }) {
   if (machine.readOnly) return (
     <>
       <ReadOnlyPill className="relative z-10" />
-      <span className="relative z-10 flex h-[18px] w-[18px] flex-none items-center"><MachineRowMark machine={machine} /></span>
+      <span className="relative z-10 flex h-[18px] w-[18px] flex-none items-center"><MachineRowMark machine={machine} offline={offline} /></span>
     </>
   );
   return (
     <span data-testid="all-machines-mark-slot" className="group/slot relative z-10 flex h-[18px] w-[18px] flex-none items-center">
-      <MachineRowMark machine={machine} className="group-hover/row:invisible group-has-[:focus-visible]/slot:invisible" />
+      <MachineRowMark machine={machine} offline={offline} className="group-hover/row:invisible group-has-[:focus-visible]/slot:invisible" />
       {/* The button covers the mark, so it carries the mark's tooltip for hover and keyboard focus. */}
-      <Tooltip content={machineMarkTitle(machine)} side="bottom">
+      <Tooltip content={machineMarkTitle(machine, offline)} side="bottom">
         <button
           type="button"
           aria-label={`Actions for ${label}`}
@@ -209,7 +211,6 @@ function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPan
         'group/row relative mx-2 flex w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-1 pr-2 text-left transition-colors',
         nested ? 'pl-6' : 'pl-2',
         active ? 'bg-surface-selected' : 'hover:bg-surface-hover',
-        row.offline && 'opacity-50',
       )}
       data-sidebar-selected={active || undefined}
     >
@@ -241,7 +242,7 @@ function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPan
         />
       </div>
       {pane.isFavorite && <PinnedMark />}
-      <MarkSlot machine={machine} label={label} onMenu={openMenu} />
+      <MarkSlot machine={machine} offline={row.offline} label={label} onMenu={openMenu} />
     </div>
   );
 }
@@ -262,7 +263,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
   const arriving = session.move?.state === 'arriving';
   const dimmed = Boolean(session.paused || moveLabel);
   return (
-    <div className={cn('relative', row.offline && 'opacity-50')} data-row-key={row.key} {...reorder.drag} onKeyDown={reorder.onKeyDown}>
+    <div className="relative" data-row-key={row.key} {...reorder.drag} onKeyDown={reorder.onKeyDown}>
       <DropLine edge={reorder.indicator} />
       <div
         data-testid="all-machines-session-row"
@@ -312,7 +313,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           />
         )}
         {session.isPinned && <PinnedMark />}
-        <MarkSlot machine={machine} label={session.name} onMenu={openMenu} />
+        <MarkSlot machine={machine} offline={row.offline} label={session.name} onMenu={openMenu} />
       </div>
       {expanded && row.panes.map(renderPane)}
     </div>
@@ -459,7 +460,6 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
           <SectionHeader label="Projects" expanded={isOpen('section:projects')} onToggle={() => toggleOpen('section:projects')} />
           {isOpen('section:projects') && tree.projects.map((project) => {
             const expanded = isOpen(`project:${project.key}`);
-            const allOffline = project.entries.every((entry) => entry.offline);
             return (
               <div key={project.key} data-testid="all-machines-project">
                 <button
@@ -469,10 +469,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
                   onClick={() => toggleOpen(`project:${project.key}`)}
                   aria-expanded={expanded}
                   aria-label={`${expanded ? 'Collapse' : 'Expand'} project ${project.name}`}
-                  className={cn(
-                    'mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive',
-                    allOffline && 'opacity-50',
-                  )}
+                  className="mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive"
                 >
                   <span className="flex h-4 w-3 flex-shrink-0 items-center text-text-tertiary">
                     {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
