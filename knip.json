@@ -135,7 +135,7 @@
     "native": {
       "entry": ["index.ts", "src/app/**/*.tsx", "src/**/*.test.ts", "metro.config.js", "vitest.config.ts", "terminal-web/page.ts", "scripts/*.mjs"],
       "project": ["index.ts", "src/**/*.{ts,tsx}", "metro.config.js", "vitest.config.ts", "terminal-web/*.ts", "scripts/*.mjs"],
-      "ignoreDependencies": ["expo-updates"]
+      "ignoreDependencies": ["expo-updates", "react-native-keyboard-controller"]
     },
     "glasses": {
       "entry": ["src/main.ts", "dev/gallery.ts", "dev/ambient.ts", "test/**/*.test.ts", "scripts/*.mjs", "vite.config.ts"],

@@ -23,9 +23,10 @@ interface KeyboardAvoiderProps {
  * Android: Android announces the keyboard only once it has stopped, so that view moves the screen
  * in one jump afterwards. Here the screen follows the keyboard's own animation frame by frame, on
  * the UI thread. The app draws edge to edge, which Reanimated detects, so it leaves the window's
- * own padding alone. `useAnimatedKeyboard` is deprecated in favour of react-native-keyboard-controller,
- * a native library: moving to it needs a store build, and only `useKeyboardHeight` below calls it
- * (Home's search bar reads the height through that hook too).
+ * own padding alone. `useAnimatedKeyboard` is deprecated in favour of react-native-keyboard-controller.
+ * That native library is in the build from runtime 1.8 on and nothing uses it yet, so the move can
+ * ship over the air: only `useKeyboardHeight` below calls the deprecated hook (Home's search bar
+ * reads the height through that hook too).
  */
 export const KeyboardAvoider = Platform.OS === 'android' ? AndroidKeyboardAvoider : IosKeyboardAvoider;
 

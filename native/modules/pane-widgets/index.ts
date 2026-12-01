@@ -9,7 +9,7 @@ declare class PaneWidgetsNativeModule extends NativeModule {
 
 const native = requireOptionalNativeModule<PaneWidgetsNativeModule>('PaneWidgets');
 
-/** False in builds without the module (runtime 1.6 and older, Expo Go). */
+/** False in builds without the module (runtime 1.7 and older, Expo Go). */
 export const widgetsAvailable = native !== null;
 
 /**

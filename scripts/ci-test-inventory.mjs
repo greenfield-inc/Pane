@@ -80,6 +80,9 @@ export const LANES = [
   ] } },
   { workflow: 'quality.yml', job: 'relay-rust', run: 'cargo test --locked', list: { glob: /^(relay|direct)\/tests\/[^/]+\.rs$/ } },
   { workflow: 'quality.yml', job: 'relay-tests', list: { named: ['scripts/test-runpane-relay.js'] } },
+  // The phone app's local modules' Kotlin unit tests ride the Android dev client build, which runs
+  // when the native fingerprint changes: the only time their code can.
+  { workflow: 'native-android.yml', job: 'android', run: ':pane-content:testDebugUnitTest', list: { glob: /^native\/modules\/pane-content\/android\/src\/test\/.+\.kt$/ } },
   // Tests of the packaged app run in Linux Package Build, on pull requests that touch
   // packaging. That workflow is not part of CI result, so a pull request that touches
   // no packaging path can break them and still merge green.
