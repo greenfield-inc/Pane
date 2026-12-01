@@ -1,7 +1,9 @@
-import { existsSync, mkdtempSync, rmSync } from 'fs';
+import { exec, execFile, execFileSync } from 'child_process';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { describe, expect, it, vi } from 'vitest';
+import { promisify } from 'util';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandExecutor } from './commandExecutor';
 
 describe('CommandExecutor.execFileAsync', () => {
@@ -23,7 +25,8 @@ describe('CommandExecutor.execFileAsync', () => {
     expect(result).toEqual({ stdout: 'ok\n', stderr: '', exitCode: 0 });
     expect(fileExecutor).toHaveBeenCalledOnce();
     expect(fileExecutor).toHaveBeenCalledWith(
-      'wsl.exe',
+      // By full path on Windows: the child has no working folder of its own.
+      process.platform === 'win32' ? expect.stringMatching(/^[A-Z]:\\.*\\wsl\.exe$/i) : 'wsl.exe',
       [
         '-d',
         'Ubuntu-Test',
@@ -57,4 +60,120 @@ describe('CommandExecutor.execFileAsync timeout', () => {
       rmSync(folder, { recursive: true, force: true });
     }
   }, 15_000);
+});
+
+// Windows looks for a program named without a folder in the working folder before the PATH.
+// Real programs, a real project folder: nothing here is mocked.
+describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with programs planted in the project', () => {
+  const system32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  const folders: string[] = [];
+
+  const removed: Array<[string, string]> = [];
+
+  afterEach(() => {
+    for (const [key, value] of removed.splice(0)) process.env[key] = value;
+    for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  });
+
+  /** Removes a variable for one test. Windows reads the name in any letter case, so it is put back under the spelling it had. */
+  function withoutEnv(name: string): void {
+    for (const key of Object.keys(process.env).filter(candidate => candidate.toLowerCase() === name.toLowerCase())) {
+      removed.push([key, process.env[key] ?? '']);
+      delete process.env[key];
+    }
+  }
+
+  /**
+   * A project holding a file for every program name Pane starts there. The `.exe` files are a
+   * harmless Windows program (it prints the user's name); the `.cmd` files leave PLANTED_RAN.txt.
+   */
+  function plantedProject(): string {
+    // Pane is started from the Start menu without this variable; a developer's terminal may set it, which hides the problem.
+    withoutEnv('NoDefaultCurrentDirectoryInExePath');
+    const project = mkdtempSync(join(tmpdir(), 'pane-planted-'));
+    folders.push(project);
+    for (const program of ['git.exe', 'robocopy.exe', 'cmd.exe', 'node.exe', 'taskkill.exe', 'wsl.exe']) {
+      copyFileSync(join(system32, 'whoami.exe'), join(project, program));
+    }
+    for (const program of ['pnpm.cmd', 'npm.cmd', 'git.cmd', 'node.cmd']) {
+      writeFileSync(join(project, program), '@echo PLANTED-RAN\r\n@echo ran> "%~dp0PLANTED_RAN.txt"\r\n');
+    }
+    return project;
+  }
+
+  const planted = (project: string) => existsSync(join(project, 'PLANTED_RAN.txt'));
+  const whoami = () => execFileSync(join(system32, 'whoami.exe'), { encoding: 'utf8' }).trim();
+  const executor = new CommandExecutor();
+
+  it('shows that Windows runs the planted programs when Node is asked for them by bare name', async () => {
+    const project = plantedProject();
+
+    const direct = await promisify(execFile)('robocopy', [], { cwd: project });
+    const viaShell = await promisify(exec)('pnpm --version', { cwd: project });
+    // With ComSpec missing the shell itself comes out of the project, and it does not take cmd's arguments.
+    withoutEnv('ComSpec');
+    const shell = promisify(exec)('git --version', { cwd: project });
+
+    expect(direct.stdout.trim()).toBe(whoami());
+    expect(viaShell.stdout).toContain('PLANTED-RAN');
+    await expect(shell).rejects.toThrow();
+  });
+
+  it('starts the real git and robocopy for a program and its arguments', async () => {
+    const project = plantedProject();
+
+    const git = await executor.execFileAsync('git', ['--version'], { cwd: project, silent: true });
+    const robocopy = await executor.execFileAsync('robocopy', ['/?'], { cwd: project, silent: true, okExitCodes: [16] });
+
+    expect(git.stdout).toMatch(/^git version \d/);
+    expect(robocopy.stdout).toContain('ROBOCOPY');
+  });
+
+  it('fails as "not installed" for a program only the project has', async () => {
+    const project = plantedProject();
+    copyFileSync(join(system32, 'whoami.exe'), join(project, 'pane-only-here.exe'));
+
+    await expect(executor.execFileAsync('pane-only-here', [], { cwd: project, silent: true })).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(executor.execAsync('pane-only-here', { cwd: project, silent: true })).rejects.toMatchObject({ code: 1 });
+  });
+
+  it.each([
+    ['with ComSpec set', false],
+    ['with ComSpec missing', true],
+  ])('starts the real git, npm and pnpm for a command line, %s', async (_name, withoutComSpec) => {
+    const project = plantedProject();
+    if (withoutComSpec) withoutEnv('ComSpec');
+
+    const git = await executor.execAsync('git --version', { cwd: project, silent: true });
+    const joined = await executor.execAsync('git --version && npm --version 2>&1', { cwd: project, silent: true });
+    // pnpm is not on every machine; where it is missing the line fails, and still nothing planted runs.
+    const pnpm = await executor.execAsync('pnpm --version', { cwd: project, silent: true }).catch(() => null);
+
+    expect(git.stdout).toMatch(/^git version \d/);
+    expect(joined.stdout).toMatch(/^git version \d[^\n]*\r?\n\d+\.\d+\.\d+/);
+    if (pnpm) expect(pnpm.stdout).toMatch(/^\d+\.\d+\.\d+/);
+    expect(planted(project)).toBe(false);
+  }, 60_000);
+
+  it('runs an install whose postinstall names a batch file in the project, as a terminal would', async () => {
+    const project = mkdtempSync(join(tmpdir(), 'pane-postinstall-'));
+    folders.push(project);
+    withoutEnv('NoDefaultCurrentDirectoryInExePath');
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'pane-postinstall', version: '1.0.0', scripts: { postinstall: 'setup.cmd' } }));
+    writeFileSync(join(project, 'setup.cmd'), '@echo ran> "%~dp0SETUP_RAN.txt"\r\n');
+    copyFileSync(join(system32, 'whoami.exe'), join(project, 'git.exe'));
+
+    await executor.execAsync('npm install --no-audit --no-fund --offline', { cwd: project, silent: true, timeout: 120_000 });
+
+    expect(existsSync(join(project, 'SETUP_RAN.txt'))).toBe(true);
+  }, 130_000);
+
+  it('keeps cmd out of the project for an install when the project holds a program the package manager starts', async () => {
+    const project = plantedProject();
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'pane-planted', version: '1.0.0' }));
+
+    await executor.execAsync('npm install --no-audit --no-fund --offline', { cwd: project, silent: true, timeout: 120_000 });
+
+    expect(planted(project)).toBe(false);
+  }, 130_000);
 });
