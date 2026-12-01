@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { noteScroll, takeScroll } from '@/features/app/keptScroll';
 import { buildAllMachinesList } from '@/features/allMachines/allMachinesList';
 import { sessionKey } from '@/features/approvals/approvals';
 import { useFreshCounts } from '@/features/home/seenStore';
@@ -76,6 +77,8 @@ export function SidebarSectionScreen() {
     setRefreshing(false);
   };
 
+  const scrollKey = `section:${section}`;
+  const [initialScroll] = useState(() => takeScroll(scrollKey));
   const listRef = useRef<LegendListRef>(null);
   const focusList = useFocusList(listRef);
   return (
@@ -92,6 +95,9 @@ export function SidebarSectionScreen() {
           <LegendList
             ref={listRef}
             testID={`section-list-${section}`}
+            // Back at its row when a fold's restart reopened this screen; the top otherwise.
+            initialScrollOffset={initialScroll}
+            onScroll={event => noteScroll(scrollKey, event.nativeEvent.contentOffset.y)}
             data={items}
             keyExtractor={item => item.key}
             getItemType={item => item.type}

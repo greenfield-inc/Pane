@@ -2,6 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useIsFocused } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
 import { useEffect, type ReactNode } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -35,6 +36,13 @@ export default function RootLayout() {
   useEffect(() => {
     void hydrate().finally(() => SplashScreen.hideAsync());
   }, [hydrate]);
+
+  // The window behind every screen: what shows under Android's navigation bar, behind a sheet's
+  // corners and while a screen resizes. The build sets it dark once; it follows the theme here.
+  const windowColor = theme.colors.background;
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(windowColor).catch(() => undefined);
+  }, [windowColor]);
 
   if (!hydrated) return null;
 

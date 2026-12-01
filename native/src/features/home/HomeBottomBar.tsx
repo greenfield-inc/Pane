@@ -1,14 +1,14 @@
 import { router } from 'expo-router';
 import { use, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
-import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { InColumn, screenJustClosed, useWideLayout } from '@/features/layout/wideLayout';
 import { IconButton } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
-import { Icon } from '@/ui';
+import { Icon, useKeyboardHeight } from '@/ui';
 import { Focusable } from '@/features/controller/Focusable';
 import { ListeningBar } from '@/features/controller/ListeningBar';
 import { useControllerActions } from '@/features/controller/useControllerActions';
@@ -34,7 +34,7 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const keyboard = useAnimatedKeyboard();
+  const keyboardHeight = useKeyboardHeight();
   const returns = useReturnsToForeground();
   const inColumn = use(InColumn);
   const [typing, setTyping] = useState(false);
@@ -77,7 +77,7 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
   // The keyboard closes while the app is in the background, and that last update never reaches
   // the screen; reading it again on each return puts the bar back on the bottom edge. Listing
   // deps replaces Reanimated's own, so the inset is listed too (a rotation changes it).
-  const lift = useAnimatedStyle(() => ({ transform: [{ translateY: follows ? -Math.max(0, keyboard.height.value - insets.bottom) : 0 }] }), [returns, insets.bottom, follows]);
+  const lift = useAnimatedStyle(() => ({ transform: [{ translateY: follows ? -Math.max(0, keyboardHeight.value - insets.bottom) : 0 }] }), [returns, insets.bottom, follows]);
   return (
     <Animated.View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 12) }, lift]}>
       {/* Keyed by its size: an Svg keeps drawing at its first one when a foldable opens or closes. */}

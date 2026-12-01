@@ -1,5 +1,5 @@
 /**
- * The screen to reopen when Android restarts the app's screen in the same process, as a fold
+ * The screens to reopen when Android restarts the app's screen in the same process, as a fold
  * that changes density does. The app's JavaScript keeps running through that restart, but the
  * navigator starts again on Home. Kept in memory only: a new process starts on Home.
  */
@@ -14,14 +14,16 @@ export interface ScreenToReopen {
   params: Record<string, string>;
 }
 
-// Routes presented as sheets or modals in `app/_layout.tsx`. A restart loses them; the screen under them reopens.
+// Routes presented as sheets or modals in `app/_layout.tsx`: they sit over the open screen and are not one themselves.
 const SHEETS = new Set([
-  'connect', 'open', 'scan', 'pair', 'new', 'sort-approvals', 'machine/connect', 'settings/shortcut', 'hosts/add',
+  'connect', 'open', 'scan', 'pair', 'new', 'sort-approvals', 'recent', 'machine/connect', 'settings/shortcut', 'hosts/add',
   'notify/[notifyId]', 'pane/[paneId]/permission', 'pane/[paneId]/notify', 'pane/[paneId]/new-panel',
 ]);
+// Never replayed: the signed-out screen, the camera, a pairing prompt (its code works once) and the link router.
+const NOT_REOPENED = new Set(['connect', 'scan', 'pair', 'open']);
 const PANE_PATH = '/pane/[paneId]';
 
-let remembered: { hostId: string; screen: ScreenToReopen; paneId?: string } | null = null;
+let remembered: { hostId: string; screens: ScreenToReopen[] } | null = null;
 
 /** How many screens the stack holds, its root included and sheets left out. */
 export function screenCount(root: NavigationState | undefined): number {
@@ -38,13 +40,13 @@ export function closedAny(before: NavigationState | undefined, after: Navigation
 export function topScreen(root: NavigationState | undefined): ScreenToReopen | null {
   const top = stackRoutes(root).findLast(route => !SHEETS.has(route.name));
   if (!top || top.name === 'index') return null;
-  return { pathname: `/${top.name.replace(/\/index$/, '')}`, params: stringParams(top.params) };
+  return screenOf(top);
 }
 
-/** Notes the screen on top for the computer the app is on. Call it on every navigation change. */
+/** Notes every screen and sheet over Home for the computer the app is on. Call it on every navigation change. */
 export function rememberScreen(hostId: string, root: NavigationState | undefined): void {
-  const screen = topScreen(root);
-  remembered = screen ? { hostId, screen, ...(screen.pathname === PANE_PATH ? { paneId: screen.params.paneId } : {}) } : null;
+  const screens = stackRoutes(root).filter(route => route.name !== 'index' && !NOT_REOPENED.has(route.name)).map(screenOf);
+  remembered = screens.length > 0 ? { hostId, screens } : null;
 }
 
 /** The person is leaving the app: its next start opens on Home. */
@@ -52,13 +54,20 @@ export function forgetScreen(): void {
   remembered = null;
 }
 
-/** The remembered screen, once, when it is on this computer and its Pane, if any, still exists. */
-export function takeScreenToReopen(hostId: string, paneExists: (paneId: string) => boolean): ScreenToReopen | null {
+/**
+ * The remembered screens and sheets, bottom first, once, when they are on this computer. A Pane
+ * that is gone ends the list: its screen, its sheets and whatever was over them stay closed.
+ */
+export function takeScreensToReopen(hostId: string, paneExists: (paneId: string) => boolean): ScreenToReopen[] {
   const saved = remembered;
   remembered = null;
-  if (!saved || saved.hostId !== hostId) return null;
-  if (saved.paneId !== undefined && !paneExists(saved.paneId)) return null;
-  return saved.screen;
+  if (!saved || saved.hostId !== hostId) return [];
+  const gone = saved.screens.findIndex(screen => screen.pathname.startsWith(PANE_PATH) && !paneExists(screen.params.paneId ?? ''));
+  return gone < 0 ? saved.screens : saved.screens.slice(0, gone);
+}
+
+function screenOf(route: NavigationState['routes'][number]): ScreenToReopen {
+  return { pathname: `/${route.name.replace(/\/index$/, '')}`, params: stringParams(route.params) };
 }
 
 /** The flat stack's routes: Expo Router's root route holds them. */
