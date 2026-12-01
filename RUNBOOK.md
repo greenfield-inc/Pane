@@ -234,7 +234,7 @@ the APK with the upload key and uploads `pane-android.apk` and its SHA-256 to
 the `android-latest` pre-release, replacing the files there. The tag stays on
 the commit of the first publish; the release notes name the commit of the files.
 
-A test build takes about 6 minutes with its caches and about 13 without. It
+A test build takes about 6 minutes with its caches and 12 to 17 without. It
 restores the Gradle cache that `native-android.yml` saves, and saves three of
 its own:
 
@@ -249,7 +249,7 @@ its own:
   and app config it was saved under.
 
 A build with `publish` restores none of the three, so the published APK is
-compiled from the commit, and takes about 13 minutes. A branch run reads the
+compiled from the commit, and takes as long as a build without caches. A branch run reads the
 caches saved on `main` and saves only for its own branch. GitHub drops a cache
 nothing has read for 7 days, so the first test build after a quiet week is a
 slow one. To force a build from nothing, delete them: `gh cache list --key
