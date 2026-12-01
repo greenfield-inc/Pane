@@ -5,7 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { micState } from '@shared/voice/dictationMic';
 
 import { useTheme } from '@/theme';
-import { Icon, Text } from '@/ui';
+import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { Focusable } from '../controller/Focusable';
 import { recordingClock } from './recordingLimits';
@@ -71,11 +71,14 @@ export function DictationMic({ voice, blocked, onSetup, onOptions, variant, time
             void Haptics.selectionAsync();
             onOptions();
           } : undefined}
+          // The chat row's buttons show a press as its others do: a ripple on Android, a dim on iPhone.
+          // The stop key fills its target, so its ripple draws on top.
+          android_ripple={chat ? { color: theme.chat.border, borderless: true, radius: 22, foreground: state.look === 'stop' } : undefined}
           style={({ pressed }) => [
             chat ? styles.chatTarget : [styles.terminalAction, { borderRadius: theme.radius.md }],
             {
-              backgroundColor: !chat && state.look === 'stop' ? colors.danger : pressed ? (chat ? theme.chat.muted : colors.surfacePressed) : 'transparent',
-              opacity: state.dimmed ? 0.5 : 1,
+              backgroundColor: chat ? 'transparent' : state.look === 'stop' ? colors.danger : pressed ? colors.surfacePressed : 'transparent',
+              opacity: state.dimmed ? 0.5 : chat ? pressedOpacity(pressed) : 1,
             },
             chat && { borderRadius: 22 },
           ]}
