@@ -4698,7 +4698,9 @@ async function runAgentDoctor(
     };
   }
 
-  const lookupCommand = environment === 'windows' ? `where ${executable}` : `command -v ${executable}`;
+  // `where` alone lists a match in the repository first; `$PATH:` keeps it to the PATH, so a
+  // file in the repository named like the agent is never reported, or run for its version.
+  const lookupCommand = environment === 'windows' ? `where $PATH:${executable}` : `command -v ${executable}`;
   let executablePath: string | undefined;
   let version: string | undefined;
   let versionCommand = `${executable} --version`;

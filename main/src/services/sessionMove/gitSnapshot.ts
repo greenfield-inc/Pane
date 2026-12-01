@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
 
 /**
  * Git plumbing for moving a Pane's worktree to another machine.
@@ -79,7 +80,7 @@ function gitEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv {
 
 function git(cwd: string, args: string[], options: GitOptions = {}): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', args, {
+    const child = execFile(windowsProgramToStart('git', { cwd }), args, {
       cwd,
       env: gitEnv(options.env),
       maxBuffer: MAX_BUFFER,

@@ -31,6 +31,7 @@ import { MoveReceiver, type WriteRequest, type WriteResult } from './transfer';
 import { isRegeneratedSessionFile, isTextFile } from './sessionFolder';
 import { agentFarmProfileOf, movedLine } from './rules';
 import { MoveLedger, type CommitPlan, type JournalRecord, type LedgerEntry, type LedgerTab, type UndoStep } from './ledger';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
 
 const run = promisify(execFile);
 
@@ -152,7 +153,7 @@ function moveError(error: Error | string): MoveFailure {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
   return stdout.trim();
 }
 
@@ -162,7 +163,7 @@ async function tryGit(cwd: string, args: string[]): Promise<string | null> {
 
 /** Git's output as it printed it (NUL-separated lists keep a name's leading spaces). */
 async function gitRaw(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
   return stdout;
 }
 
@@ -421,7 +422,7 @@ export class MoveImporter {
 
   private async agentFarmTrust(repoPath: string): Promise<'trusted' | 'untrusted' | 'unknown'> {
     try {
-      const { stdout } = await run('agent-farm', ['workspace', 'show'], { cwd: repoPath, env: { ...process.env, PATH: getShellPath() }, timeout: 20_000 });
+      const { stdout } = await run(windowsProgramToStart('agent-farm', { cwd: repoPath, path: getShellPath() }), ['workspace', 'show'], { cwd: repoPath, env: { ...process.env, PATH: getShellPath() }, timeout: 20_000 });
       const trust = /"trust":\s*"([a-z-]+)"/.exec(stdout)?.[1];
       return trust === 'trusted' ? 'trusted' : trust ? 'untrusted' : 'unknown';
     } catch {
@@ -433,7 +434,7 @@ export class MoveImporter {
     this.refuseTeammate();
     if (fix.kind === 'trust') {
       try {
-        await run('agent-farm', ['workspace', 'trust'], { cwd: fix.path, env: { ...process.env, PATH: getShellPath() }, timeout: 60_000 });
+        await run(windowsProgramToStart('agent-farm', { cwd: fix.path, path: getShellPath() }), ['workspace', 'trust'], { cwd: fix.path, env: { ...process.env, PATH: getShellPath() }, timeout: 60_000 });
       } catch (error) {
         throw new PaneError('ERR_MOVE_TRUST_FAILED', `agent-farm workspace trust didn't finish in ${fix.path}: ${reasonOf(error)}`, `Run agent-farm workspace trust in ${fix.path} on ${thisMachineName()}, then check again.`);
       }

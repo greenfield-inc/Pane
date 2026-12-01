@@ -9,6 +9,7 @@ import type { ResolvedLaunch } from './manager';
 import { hostCommand, type HostCommand } from '../agentChat/hostCommand';
 import { agentConfig } from '../../../../shared/agents';
 import type { AgentFarmProcess } from '../agentFarm/bundledAgentFarm';
+import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
 
@@ -84,7 +85,7 @@ export class AgentFarmProfiles implements ChatProfileResolver {
     let stdout: string;
     try {
       const command = cli ? agentFarmCommand(cli, argv) : { executable: bundled?.executable ?? '', args: bundled?.args ?? [] };
-      ({ stdout } = await execFileAsync(command.executable, command.args, { cwd, env: bundled?.env ?? env, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, windowsVerbatimArguments: command.windowsVerbatimArguments }));
+      ({ stdout } = await execFileAsync(command.executable, command.args, { cwd, env: cli ? { ...env, ...windowsLookupGuardEnv(cli, cwd) } : bundled?.env ?? env, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, windowsVerbatimArguments: command.windowsVerbatimArguments }));
     } catch (error) {
       if (error instanceof PaneError) throw error;
       const stderr = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim().split('\n').at(-1);

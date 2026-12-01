@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { PROGRAM_CHECK_TIMEOUT_MS, windowsProgramLookupEnv, worktreeFileSyncService } from '../worktreeFileSyncService';
+import { PROGRAM_CHECK_TIMEOUT_MS, worktreeFileSyncService } from '../worktreeFileSyncService';
 import { DEFAULT_WORKTREE_FILE_SYNC_ENTRIES, type WorktreeFileSyncEntry } from '../../../../shared/types/worktreeFileSync';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -1375,7 +1375,7 @@ describe('worktreeFileSyncService', () => {
       expect(run.fileCalls.map((call) => call[0])).toEqual([path.join('D:\\WinDir', 'System32', 'robocopy.exe')]);
     });
 
-    it('tells cmd not to look in the main checkout for pnpm, on Windows only', async () => {
+    it('asks for pnpm by name and leaves its environment alone: the executor finds it on the PATH', async () => {
       const pnpmProject: ProjectFixture = { files: ['pnpm-lock.yaml'], dirs: ['node_modules'] };
 
       const windows = await syncProject('windows', pnpmProject);
@@ -1383,8 +1383,8 @@ describe('worktreeFileSyncService', () => {
       const wsl = await syncProject('wsl', pnpmProject);
 
       expect(windows.shellLines).toEqual(['pnpm --version']);
-      expect(windows.shellOptions[0]?.env).toEqual({ NoDefaultCurrentDirectoryInExePath: '1' });
-      // In WSL the variable would be forwarded into the distribution, replacing what is forwarded today.
+      // No lookup variable: everything the command started would inherit it.
+      expect(windows.shellOptions[0]?.env).toBeUndefined();
       expect(linux.shellOptions[0]?.env).toBeUndefined();
       expect(wsl.shellOptions[0]?.env).toBeUndefined();
     });
@@ -1421,16 +1421,6 @@ describe('worktreeFileSyncService', () => {
         return { repo, worktree, runner: new CommandRunner({ path: repo }) };
       }
 
-      it('shows that Windows would run the planted programs when asked for them by bare name', async () => {
-        const { repo, worktree, runner } = plantedProject('package-lock.json');
-
-        const viaCmd = await runner.execAsync('pnpm --version', repo, { silent: true });
-        await runner.execFile('robocopy', [path.join(repo, 'node_modules'), path.join(worktree, 'node_modules'), '/E'], repo, { silent: true, okExitCodes: [1] });
-
-        expect(viaCmd.stdout).toContain('PLANTED-RAN');
-        expect(fs.existsSync(path.join(worktree, 'node_modules'))).toBe(false);
-      });
-
       it('copies with the real robocopy when the repository holds a robocopy.exe', async () => {
         const { repo, worktree, runner } = plantedProject('package-lock.json');
 
@@ -1455,8 +1445,8 @@ describe('worktreeFileSyncService', () => {
       it.each(['pnpm install --help', 'npm install --help'])('does not run a planted package manager for the install line, as Pane sends it (%s)', async (line) => {
         const { repo, runner } = plantedProject('pnpm-lock.yaml');
 
-        // The same call the setup flow makes for the install: a line through cmd, with the lookup setting.
-        const outcome = await runner.execAsync(line, repo, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS, env: windowsProgramLookupEnv('windows') }).catch((error: Error) => ({ stdout: '', stderr: error.message }));
+        // The same call the setup flow makes for the install: a line through cmd, given the time Pane gives pnpm.
+        const outcome = await runner.execAsync(line, repo, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS }).catch((error: Error) => ({ stdout: '', stderr: error.message }));
 
         expect(outcome.stdout).not.toContain('PLANTED-RAN');
         expect(fs.existsSync(path.join(repo, 'PLANTED_RAN.txt'))).toBe(false);

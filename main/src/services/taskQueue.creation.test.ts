@@ -16,7 +16,7 @@ import { WorktreeManager } from './worktreeManager';
 import { worktreePoolManager } from './worktreePoolManager';
 import { panelManager } from './panelManager';
 import { terminalPanelManager } from './terminalPanelManager';
-import { windowsProgramLookupEnv, worktreeFileSyncService } from './worktreeFileSyncService';
+import { worktreeFileSyncService } from './worktreeFileSyncService';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 
 const send = vi.fn();
@@ -502,15 +502,13 @@ describe('setup line for a skipped node_modules copy', () => {
     ]);
   });
 
-  it('runs the install so that Windows cannot pick a package manager out of the worktree', async () => {
+  it('runs the install with an ordinary environment, so its own scripts behave as in a terminal', async () => {
     await setupLinesAfter({ failures: [], installCommand: 'pnpm install', nodeModulesCopySkipped: true, installProgramNotRun: null });
 
     const install = vi.mocked(runner.execAsync).mock.calls.find(([command]) => command === 'pnpm install');
-    // This project is a plain folder, so its environment is the machine's own.
-    const expected = process.platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1' } : undefined;
-    expect(install?.[2]?.env).toEqual(expected);
-    expect(windowsProgramLookupEnv('windows')).toEqual({ NoDefaultCurrentDirectoryInExePath: '1' });
-    expect(windowsProgramLookupEnv('wsl')).toBeUndefined();
+    // The executor names the package manager by full path; a lookup variable here would reach every lifecycle script.
+    expect(install).toBeDefined();
+    expect(install?.[2]?.env).toBeUndefined();
   });
 
   it('says that node_modules was copied because pnpm did not run, before the install starts', async () => {

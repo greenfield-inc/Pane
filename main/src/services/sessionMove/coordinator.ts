@@ -47,6 +47,7 @@ import { resolvePeer, type MovePeer } from './peer';
 import { settleAfterFreeze, type FreezeOutcome, type FreezeWait } from './afterFreeze';
 import { listSessionFolder } from './sessionFolder';
 import { sendFile, writeResultSchema, type ChunkSender, type WriteRequest } from './transfer';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
 
 const run = promisify(execFile);
 const POLL_MS = 1_000;
@@ -143,7 +144,7 @@ function steps(): SessionMoveStep[] {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
   return stdout.trim();
 }
 

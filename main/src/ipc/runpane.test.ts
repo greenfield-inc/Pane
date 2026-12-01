@@ -5359,7 +5359,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('diagnoses built-in agents through the Pane project context', async () => {
-    const lookupCommand = process.platform === 'win32' ? 'where codex' : 'command -v codex';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:codex' : 'command -v codex';
     const executablePath = process.platform === 'win32'
       ? 'C:\\Users\\user\\AppData\\Roaming\\npm\\codex.cmd'
       : '/home/user/.local/bin/codex';
@@ -5409,7 +5409,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('reports OpenCode unavailable without attempting a session capability probe', async () => {
-    const lookupCommand = process.platform === 'win32' ? 'where opencode' : 'command -v opencode';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:opencode' : 'command -v opencode';
     const execAsync = vi.fn(async () => ({ stdout: '', stderr: '' }));
     const base = createServices();
     const services = createServices({
@@ -5473,7 +5473,7 @@ describe('runpane IPC handlers', () => {
     const executablePath = 'C:\\Program Files\\OpenCode\\opencode.cmd';
     const helpCommand = '"C:\\Program Files\\OpenCode\\opencode.cmd" --help';
     const execAsync = vi.fn(async (command: string) => {
-      if (command === 'where opencode') return { stdout: `${executablePath}\r\n`, stderr: '' };
+      if (command === 'where $PATH:opencode') return { stdout: `${executablePath}\r\n`, stderr: '' };
       if (command === 'opencode --version') return { stdout: '2.0.19\r\n', stderr: '' };
       if (command === helpCommand) return { stdout: '  --session, -s string\r\n', stderr: '' };
       return { stdout: '', stderr: '' };
@@ -5502,7 +5502,7 @@ describe('runpane IPC handlers', () => {
     ['session-id lookalike', 'Usage\n  --session-id string\n'],
     ['prose mention', 'Use --session to reconnect when supported.\n'],
   ])('rejects OpenCode help with %s', async (_caseName, help) => {
-    const lookupCommand = process.platform === 'win32' ? 'where opencode' : 'command -v opencode';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:opencode' : 'command -v opencode';
     const executablePath = process.platform === 'win32' ? 'C:\\Tools\\opencode.cmd' : '/usr/local/bin/opencode';
     const helpCommand = process.platform === 'win32'
       ? '"C:\\Tools\\opencode.cmd" --help'

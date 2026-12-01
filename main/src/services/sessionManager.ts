@@ -1389,7 +1389,8 @@ export class SessionManager extends EventEmitter {
 
     const projectEnv = await this.resolveProjectEnv(sessionId, teammatePaneCaller());
     for (const warning of projectEnv.warnings) addSessionLog(sessionId, 'warn', warning, label);
-    const options: CommandRunOptions = {};
+    // The person's own lines: a script in the worktree (build.cmd) may be named without a folder.
+    const options: CommandRunOptions = { localPrograms: true };
     if (label === 'Build') options.timeout = 0;
     if (Object.keys(projectEnv.env).length > 0) options.env = projectEnv.env;
 

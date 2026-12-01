@@ -15,7 +15,7 @@ import * as fs from 'fs';
 import { panelManager } from './panelManager';
 import { PathResolver } from '../utils/pathResolver';
 import type { Project } from '../database/models';
-import { windowsProgramLookupEnv, worktreeFileSyncService, type WorktreeFileSyncFailure } from './worktreeFileSyncService';
+import { worktreeFileSyncService, type WorktreeFileSyncFailure } from './worktreeFileSyncService';
 import { terminalPanelManager } from './terminalPanelManager';
 import { detectProjectConfig } from './projectConfigDetector';
 import { emitFolderCreatedEvent } from './folderEvents';
@@ -745,11 +745,9 @@ export class TaskQueue {
     await this.writeSetupLines(sessionId, worktreePath, ctx, [`Installing dependencies: ${installCommand}`]);
     const startedAt = Date.now();
     try {
-      // On Windows the package manager is found on the PATH, never in the worktree: a tracked pnpm.cmd must not run.
-      await ctx.commandRunner.execAsync(installCommand, worktreePath, {
-        timeout: INSTALL_TIMEOUT_MS,
-        env: windowsProgramLookupEnv(ctx.pathResolver.environment),
-      });
+      // On Windows the executor starts the package manager by its full path from the PATH, so a
+      // tracked pnpm.cmd cannot run, and the install's own scripts see an ordinary environment.
+      await ctx.commandRunner.execAsync(installCommand, worktreePath, { timeout: INSTALL_TIMEOUT_MS });
       const seconds = Math.round((Date.now() - startedAt) / 1000);
       await this.writeSetupLines(sessionId, worktreePath, ctx, [`Dependencies installed (${seconds} s)`]);
     } catch (installError) {
