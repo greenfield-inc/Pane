@@ -72,8 +72,12 @@ command changes.
 With Profiles on, **New**, the `+` beside Sessions and Search's **New Session**
 open **Create New**, the New Session page, instead of the dialogs below. It is a
 page in the main area, not a dialog: the sidebar stays, and the view it covers
-comes back when you leave. **Esc**, **Close** or going anywhere from the sidebar
-leaves it. The page has a large composer (an optional Session name, then the
+comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
+going anywhere from the sidebar, Home included, leaves it; opened from a
+maximized sidebar, it gives the main area back. While it is open, the covered
+view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
+sidebar's and the app's keep working. A create keeps the page until it is done,
+and one you leave meanwhile finishes without moving you. The page has a large composer (an optional Session name, then the
 message and its images) with its controls around it: one agent or profile
 picker above, showing the current choice (plain Claude by default), whose list
 always starts with plain Claude and Codex, in view; Run on and Create in the

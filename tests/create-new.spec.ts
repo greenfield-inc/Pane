@@ -846,6 +846,15 @@ test('clicking the To picker\'s chevron opens and closes its list and keeps focu
   await chevron.click();
   await expect(toList(page)).toBeHidden();
   await expect(to(page)).toBeFocused();
+  // Closing a filtered list drops the query: To shows its choice again, and Enter moves on with it (#1809 F-3).
+  await page.keyboard.type('seo');
+  await expect(toList(page)).toBeVisible();
+  await chevron.click();
+  await expect(toList(page)).toBeHidden();
+  await expect(to(page)).toHaveValue('Claude');
+  await page.keyboard.press('Enter');
+  await expect(dialog(page).getByRole('textbox', { name: 'Session name', exact: true })).toBeFocused();
+  await expect(to(page)).toHaveValue('Claude');
 });
 
 test('the Model chip picks a profile\'s variant, which rides on its ref; a plain agent shows its model', async ({ page }) => {
@@ -883,6 +892,110 @@ test('going elsewhere from the sidebar leaves the page, and a recent Session ope
   await dialog(page).getByTestId('create-new-recent-s1').click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByTestId('orchestration-session-s1')).toHaveAttribute('aria-current', 'page');
+});
+
+test('a create under way keeps the page, and one you left never closes New opened again or its draft (#1809 F-1)', async ({ page }) => {
+  await openApp(page, { sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });
+  await page.addInitScript(() => {
+    const api = window.electronAPI.orchestrationSessions;
+    const create = api.create;
+    api.create = async input => {
+      const result = await create(input);
+      if (result.success && result.data) result.data.panel.type = 'chat';
+      return result;
+    };
+    // The first message's send waits until the test lets it go.
+    window.electronAPI.chatTab.send = (_panelId, request) => new Promise(resolve => {
+      localStorage.setItem('__sendHeld', 'yes');
+      window.addEventListener('release-send', () => resolve({ operationId: request.operationId, generation: 1, fingerprint: 'x', state: 'accepted' }), { once: true });
+    });
+  });
+  await page.reload();
+  await dismissStartupDialogs(page);
+  const newButton = page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true });
+  await newButton.click();
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  await dialog(page).locator('input[type="file"]').setInputFiles([{ name: 'screenshot.png', mimeType: 'image/png', buffer: png }]);
+  const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
+  await message.fill('What is wrong here?');
+  await dialog(page).getByTestId('create-new-submit').click();
+  // The Session is created and selected while its image is still being sent: the page stays, busy.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('__sendHeld'))).toBe('yes');
+  await expect(dialog(page)).toBeVisible();
+  await expect(message).toBeDisabled();
+  // Leave from the sidebar, open New again and start another draft; the first create then finishes.
+  await page.getByTestId('orchestration-session-s1').click();
+  await expect(dialog(page)).toHaveCount(0);
+  await newButton.click();
+  await message.fill('Another draft');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-send')));
+  await page.waitForTimeout(300);
+  await expect(dialog(page)).toBeVisible();
+  await expect(message).toHaveValue('Another draft');
+  await expect(page.getByTestId('orchestration-session-s1')).toHaveAttribute('aria-current', 'page');
+});
+
+test('a profile variant that runs another agent leaves the agent to main (#1809 F-2)', async ({ page }) => {
+  await openApp(page, { agentFarmProfiles: { profiles: [
+    ...PROFILES.profiles,
+    profile('greenfield/researcher', 'claude', { title: 'Researcher', model: 'claude-opus-5-5', defaultVariant: 'deep', variants: [{ name: 'deep', model: 'claude-opus-5-5' }, { name: 'codex', model: 'gpt-5.5' }] }),
+  ] } });
+  await page.getByTestId('new-orchestration-session').click();
+  await page.keyboard.type('researcher');
+  await page.keyboard.press('Enter');
+  await dialog(page).getByRole('combobox', { name: 'Model', exact: true }).selectOption('codex');
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  const [input] = await createInputs(page);
+  expect(input).toMatchObject({ agentProfile: 'greenfield/researcher:codex' });
+  expect(input).not.toHaveProperty('agent');
+});
+
+test('Home, and the compact rail\'s Home, leave the page even when Home is already shown (#1809 F-4)', async ({ page }) => {
+  await openApp(page);
+  const sidebar = page.getByTestId('sidebar');
+  await sidebar.getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await sidebar.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await sidebar.getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await sidebar.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test('Esc leaves the page with focus in the sidebar, and the page takes focus when no field does (#1809 F-5)', async ({ page }) => {
+  await openApp(page);
+  const newButton = page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true });
+  await newButton.click();
+  await expect(to(page)).toBeFocused();
+  await newButton.focus();
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  // More options has no field to focus first: the page keeps focus, so Esc still leaves it.
+  await newButton.click();
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-testid="create-new-page"]'))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test('New from a maximized sidebar gives the main area back to show the page (#1809 F-6)', async ({ page }) => {
+  await openApp(page);
+  const sidebar = page.getByTestId('sidebar');
+  await sidebar.getByRole('button', { name: 'New', exact: true }).focus();
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.down(mod);
+  await page.keyboard.press('k');
+  await page.keyboard.press('m');
+  await page.keyboard.up(mod);
+  await expect(sidebar.getByTestId('restore-region')).toBeVisible();
+  await sidebar.getByRole('button', { name: 'New', exact: true }).click();
+  await expect(sidebar.getByTestId('restore-region')).toHaveCount(0);
+  await expect(dialog(page)).toBeVisible();
+  await to(page).click();
+  await expect(to(page)).toBeFocused();
 });
 
 // PANE_PROFILES_SHOTS=<dir> saves the New Session dialog, light and dark (build 9 feedback 5).

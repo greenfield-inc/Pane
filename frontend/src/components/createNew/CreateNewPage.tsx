@@ -15,6 +15,7 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useErrorStore } from '../../stores/errorStore';
+import { coverWorkspace } from '../../stores/hotkeyStore';
 import type { AppConfig } from '../../types/config';
 import type { CreateSessionRequest } from '../../types/session';
 import { visibleAgentPresets } from '../../utils/agentPresets';
@@ -190,6 +191,8 @@ export function CreateNewPage(props: NewDialogProps) {
     covered.forEach(element => element.setAttribute('inert', ''));
     return () => covered.forEach(element => element.removeAttribute('inert'));
   }, [host]);
+  // Inert stops clicks, not shortcuts: the covered Pane's tab and terminal commands wait too (#1809 F-7).
+  useEffect(() => coverWorkspace(), []);
   // The main area's host is there from the first commit; until then there's nowhere to draw.
   return host ? createPortal(<CreateNewPageContent {...props} />, host) : null;
 }
@@ -216,13 +219,27 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     setMode(initialMode);
     setScreen('main');
   }, [initialMode]);
-  // Open with To first (a Pane's own fields take focus themselves).
+  // Open with To first (a Pane's own fields take focus themselves). With no field to take it, the
+  // page itself does, so Esc still reaches it (#1809 F-5).
+  const pageRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (mode === 'session' && screen === 'main' && !document.activeElement?.closest('[data-testid="create-new-page"]')) toRef.current?.focus();
+    if (document.activeElement?.closest('[data-testid="create-new-page"]')) return;
+    if (mode === 'session' && screen === 'main') toRef.current?.focus();
+    else pageRef.current?.focus({ preventScroll: true });
   }, [mode, screen]);
   // The Sidebar hands a new onClose each render; the subscription below keeps the latest.
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
+  // A create runs past the page: it may finish after you left, or after New was opened again (#1809 F-1).
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const creating = useRef(false);
+  // Read by the window's Esc, which outlives a render.
+  const escapeBlocked = useRef(false);
+  useEffect(() => { escapeBlocked.current = busy || branchDropdownOpen; }, [busy, branchDropdownOpen]);
 
   // The page covers whatever the main area showed; going anywhere else from the sidebar leaves it.
   useEffect(() => {
@@ -230,20 +247,42 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       const navigation = useNavigationStore.getState();
       return [navigation.activeView, navigation.activeProjectId, useSessionStore.getState().activeSessionId, useOrchestrationSessionStore.getState().selectedSessionId].join('|');
     };
-    const opened = where();
-    const leaveOnMove = () => { if (where() !== opened) closeRef.current(); };
+    let opened = where();
+    // A create selects the Session it made; the page stays until that create has finished with it.
+    const leaveOnMove = () => {
+      if (creating.current) { opened = where(); return; }
+      if (where() !== opened) closeRef.current();
+    };
     const unsubscribe = [useNavigationStore.subscribe(leaveOnMove), useSessionStore.subscribe(leaveOnMove), useOrchestrationSessionStore.subscribe(leaveOnMove)];
     return () => unsubscribe.forEach(stop => stop());
   }, []);
   // A sidebar row for what's already shown changes nothing above, so its click leaves the page too
   // (QA #1809: the selected Session's own row). Rows that only expand, and New and Search, don't.
+  // Home and the compact rail's destinations carry data-sidebar-destination (#1809 F-4).
   useEffect(() => {
     const leaveOnRow = (event: MouseEvent) => {
-      const row = event.target instanceof Element ? event.target.closest('[data-focus-region="sidebar"] [data-sidebar-key]') : null;
-      if (row && SIDEBAR_DESTINATION.test(row.getAttribute('data-sidebar-key') ?? '')) closeRef.current();
+      const row = event.target instanceof Element ? event.target.closest('[data-focus-region="sidebar"] :is([data-sidebar-key], [data-sidebar-destination])') : null;
+      if (row && (row.hasAttribute('data-sidebar-destination') || SIDEBAR_DESTINATION.test(row.getAttribute('data-sidebar-key') ?? ''))) closeRef.current();
     };
     document.addEventListener('click', leaveOnRow);
     return () => document.removeEventListener('click', leaveOnRow);
+  }, []);
+  // Esc with focus in the sidebar (or nowhere) leaves the page too, unless a field, menu or dialog
+  // takes it. It's read before the sidebar's own Esc, which would move focus into the covered main
+  // area; the page's own Esc is handled on the page (#1809 F-5).
+  useEffect(() => {
+    const leaveOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || escapeBlocked.current) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && target !== document.body && !target.closest('[data-focus-region="sidebar"]')) return;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (document.querySelector('[aria-modal="true"], [role="menu"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeRef.current();
+    };
+    window.addEventListener('keydown', leaveOnEscape, true);
+    return () => window.removeEventListener('keydown', leaveOnEscape, true);
   }, []);
 
   // Run on: the machine you created on last, while it can take a create; else this computer.
@@ -419,18 +458,21 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     // The draft stays as it is until it can all be delivered (F-1, F-2, F-4).
     if (createBlocked) { setError(createBlocked); return; }
     setBusy(true);
+    creating.current = true;
     setError(null);
     const typedName = name.trim();
     const sendImages = images.length > 0;
+    // A variant other than the profile's default rides on its ref, and main reads its agent from
+    // it: the variant may run another agent than the default does (#1809 F-2).
+    const pickedVariant = to.profileRef && variant && variant !== defaultVariant ? variant : undefined;
+    const choice = sessionChoiceInput(to);
     const input: Omit<OrchestrationSessionCreateInput, 'name'> = {
-      ...sessionChoiceInput(to),
+      ...(pickedVariant ? { agentProfile: `${to.profileRef}:${pickedVariant}` } : choice),
       isPinned: settings.startPinned,
       goal: settings.goal.trim() || undefined,
       ...launch,
       profile: settings.profile,
     };
-    // A variant other than the profile's default rides on its ref.
-    if (to.profileRef && variant && variant !== defaultVariant) input.agentProfile = `${to.profileRef}:${variant}`;
     if (wsl) {
       input.runtime = 'wsl';
       input.wslDistribution = wslDistribution;
@@ -445,6 +487,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         rememberNewMachine(machine.id);
         rememberTo(to.key);
         await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name: sessionName }).catch(() => undefined);
+        // Left meanwhile: you went elsewhere, and New may be open again with another draft.
+        if (!mounted.current) return;
         onClose();
         void openAfterSwitch(machine.name, switchTo, () => openCreatedSession(sessionId));
         return;
@@ -481,11 +525,17 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           });
         }
       }
+      // Left meanwhile: you went elsewhere, and New may be open again with another draft.
+      if (!mounted.current) return;
       void useSessionStore.getState().setActiveSession(null);
       useNavigationStore.getState().navigateToPaneChat();
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Pane could not create the Session and gave no reason. Try again.');
+      const reason = cause instanceof Error ? cause.message : 'Pane could not create the Session and gave no reason. Try again.';
+      creating.current = false;
+      // The page is gone, so its error line is too: say it where you are.
+      if (!mounted.current) { useErrorStore.getState().showError({ title: 'Session not created', error: reason }); return; }
+      setError(reason);
       setBusy(false);
     }
   };
@@ -772,7 +822,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   return (
     // Over the main area, which stays mounted beneath; the whole page takes a dropped image for the first message.
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Esc anywhere on the page leaves it; the fields own every other key.
-    <div className="absolute inset-0 z-20 flex bg-bg-primary" data-testid="create-new-page" data-mode={mode} role="region" aria-label={title} onKeyDown={onPageKeyDown} {...dropProps}>
+    <div ref={pageRef} tabIndex={-1} className="absolute inset-0 z-20 flex bg-bg-primary focus:outline-none" data-testid="create-new-page" data-mode={mode} role="region" aria-label={title} onKeyDown={onPageKeyDown} {...dropProps}>
       <PortalContainerProvider value={layer}>
         {closeButton}
         <div className="min-h-0 flex-1 overflow-y-auto">

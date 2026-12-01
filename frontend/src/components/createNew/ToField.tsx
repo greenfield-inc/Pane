@@ -244,7 +244,9 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
         if (!chip || disabled || event.target === inputRef.current) return;
         event.preventDefault();
         inputRef.current?.focus();
-        setOpen(!openRef.current);
+        // Closing drops what was typed, so To shows its choice again rather than an unpicked query (#1809 F-3).
+        if (openRef.current) close();
+        else setOpen(true);
       }} className={cn(
         'flex items-center gap-2 transition-colors',
         // Pane's field look (as on main) until the theme design pass (T-160); the chip sizes to its choice.
