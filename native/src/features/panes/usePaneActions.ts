@@ -1,14 +1,14 @@
 import { Alert } from 'react-native';
 
-import { alertFailure } from '@/ui';
 import { useOpenFromHome } from '@/features/layout/wideLayout';
 import { useSetSessionPaused, useUpdateSession } from '@/features/sessions/hooks';
+import { toastFailure } from '@/ui';
 
 import { useArchivePane, useDeleteArchivedPane, useMarkPaneSeen, useRestorePane, useSetPanePaused, useToggleFavorite } from './hooks';
 
 /**
  * What a Pane or Session row does on the machine the phone is on: open, pin, pause, archive,
- * restore and delete, each saying what went wrong in an alert.
+ * restore and delete, each saying what went wrong in a toast.
  */
 export function usePaneActions() {
   const markSeen = useMarkPaneSeen();
@@ -20,7 +20,7 @@ export function usePaneActions() {
   const updateSession = useUpdateSession();
   const setPanePaused = useSetPanePaused();
   const setSessionPaused = useSetSessionPaused();
-  const fail = (title: string) => (error: Error) => alertFailure(title, error);
+  const fail = (title: string) => (error: Error) => toastFailure(title, error);
   const showPauseNote = (note: string | undefined) => { if (note) Alert.alert('Chat tabs keep running', note); };
 
   return {

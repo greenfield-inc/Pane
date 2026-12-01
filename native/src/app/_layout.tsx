@@ -21,6 +21,7 @@ import { NotificationTapRouter, NotifyAlertCleanup } from '@/features/notificati
 import { PushRegistrationSync } from '@/features/notifications/usePushSetup';
 import { TerminalPrewarm } from '@/features/terminal/TerminalPrewarm';
 import { useTheme } from '@/theme';
+import { ActionMenuHost, ToastHost } from '@/ui';
 import { ColumnActive } from '@/features/controller/focusContext';
 
 void SplashScreen.preventAutoHideAsync();
@@ -88,6 +89,9 @@ export default function RootLayout() {
           <ControllerInput />
           <CheatSheet />
           <NotificationTapRouter />
+          {/* Over every screen: the app's one toast, and Android's long-press menu. */}
+          <ToastHost />
+          <ActionMenuHost />
         </ThemeProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>

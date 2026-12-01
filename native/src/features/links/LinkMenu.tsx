@@ -1,14 +1,23 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { cloneElement, createContext, isValidElement, use, type ReactNode } from 'react';
-import { ActionSheetIOS, Alert, Platform, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+import { type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer } from 'react-native-marked';
 
 import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/types/runpaneOrchestration';
 
 import { useInvokeMutation, useReadOnlyHost } from '@/daemon';
+import { shareText } from '@/features/share/share';
+import { showActionMenu, toastFailure, type MenuAction } from '@/ui';
 
 import { LINK_ACTION_LABELS, linkActions, type LinkAction } from './linkActions';
+
+const LINK_ACTION_ICONS = {
+  pane: { ios: 'rectangle.split.2x1', android: 'open_in_new' },
+  browser: { ios: 'safari', android: 'open_in_browser' },
+  copy: { ios: 'doc.on.doc', android: 'content_copy' },
+  share: { ios: 'square.and.arrow.up', android: 'share' },
+} as const satisfies Record<LinkAction, MenuAction['icon']>;
 
 /** The Pane whose tabs are on screen: Open in Pane opens a link there. */
 export const LinkPane = createContext<string | undefined>(undefined);
@@ -37,8 +46,8 @@ class LinkMenuRenderer extends Renderer {
 }
 
 /**
- * A `useMarkdown` renderer whose links offer Open in Pane, Open in browser and Copy link on a
- * long press, as the desktop's link popover does. Open in Pane opens the link as a browser tab
+ * A `useMarkdown` renderer whose links offer Open in Pane, Open in browser, Copy link and Share
+ * link on a long press, as the desktop's link popover does (Share is the phone's own). Open in Pane opens the link as a browser tab
  * beside the person's tab; the phone follows the host to it. `renderCode` draws its fenced code blocks.
  */
 export function useLinkRenderer(renderCode?: CodeBlockRenderer): Renderer {
@@ -48,24 +57,17 @@ export function useLinkRenderer(renderCode?: CodeBlockRenderer): Renderer {
   const open = useInvokeMutation<[RunpanePanelOpenRequest], RunpanePanelOpenResult>('runpane:panels:open', { invalidates: ['panels:list'] });
   const run = (action: LinkAction, url: string) => {
     if (action === 'pane' && paneId) {
-      open.mutate([{ paneId, url, placement: 'split', source: 'user' }], { onError: error => Alert.alert('Couldn’t open the link in Pane', error.message) });
+      open.mutate([{ paneId, url, placement: 'split', source: 'user' }], { onError: error => toastFailure('Couldn’t open the link in Pane', error) });
     } else if (action === 'browser') {
-      Linking.openURL(url).catch(() => Alert.alert('Couldn’t open the link', url));
+      Linking.openURL(url).catch(() => toastFailure('Couldn’t open the link', url));
     } else if (action === 'copy') {
       void Clipboard.setStringAsync(url);
+    } else if (action === 'share') {
+      shareText({ url });
     }
   };
   const showMenu = (url: string) => {
-    const actions = linkActions(url, paneId);
-    const labels = actions.map(action => LINK_ACTION_LABELS[action]);
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions({ title: url, options: [...labels, 'Cancel'], cancelButtonIndex: labels.length }, index => {
-        if (index < actions.length) run(actions[index], url);
-      });
-    } else {
-      // Android shows three buttons at most, so the menu dismisses with Back or a tap outside.
-      Alert.alert(url, undefined, actions.map(action => ({ text: LINK_ACTION_LABELS[action], onPress: () => run(action, url) })), { cancelable: true });
-    }
+    showActionMenu({ title: url, actions: linkActions(url, paneId).map(action => ({ label: LINK_ACTION_LABELS[action], icon: LINK_ACTION_ICONS[action], onPress: () => run(action, url) })) });
   };
   return new LinkMenuRenderer(showMenu, renderCode);
 }

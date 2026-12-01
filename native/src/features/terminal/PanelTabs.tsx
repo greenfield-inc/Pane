@@ -2,11 +2,11 @@ import { pausedMarkOf, type ToolPanel, type ToolPanelType } from '@shared/types/
 import * as Haptics from 'expo-haptics';
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { useEffect, useRef } from 'react';
-import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
-import { Icon, Text } from '@/ui';
+import { Icon, showActionMenu, Text } from '@/ui';
 
 import { PausedBadge } from '../panes/StatusBadge';
 import { tabView } from './panels';
@@ -30,28 +30,14 @@ const CHAT = { ios: 'bubble.left', android: 'chat_bubble', label: 'chat' } as co
 
 /** A long press's menu for tab `title`: View live (a page tab an agent used), Close or Cancel. */
 export function offerClose(title: string, close: () => void, viewLive?: () => void, extra?: TabMenuAction) {
-  const actions = [
-    ...(extra ? [extra] : []),
-    ...(viewLive ? [{ label: 'View live', onPress: viewLive }] : []),
-  ];
-  if (Platform.OS === 'ios') {
-    const options = [...actions.map(action => action.label), 'Close', 'Cancel'];
-    const closeIndex = actions.length;
-    ActionSheetIOS.showActionSheetWithOptions(
-      { title, options, destructiveButtonIndex: closeIndex, cancelButtonIndex: closeIndex + 1 },
-      index => {
-        if (index === closeIndex) close();
-        else actions[index]?.onPress();
-      },
-    );
-  } else {
-    // Android shows three buttons at most; with two actions, a tap outside the dialog cancels.
-    Alert.alert(title, undefined, [
-      ...(actions.length < 2 ? [{ text: 'Cancel', style: 'cancel' as const }] : []),
-      ...actions.map(action => ({ text: action.label, onPress: action.onPress })),
-      { text: 'Close', style: 'destructive', onPress: close },
-    ], { cancelable: true });
-  }
+  showActionMenu({
+    title,
+    actions: [
+      ...(extra ? [{ ...extra, icon: { ios: 'rectangle.split.2x1', android: 'vertical_split' } as const }] : []),
+      ...(viewLive ? [{ label: 'View live', icon: { ios: 'play.circle', android: 'play_circle' } as const, onPress: viewLive }] : []),
+      { label: 'Close', icon: { ios: 'xmark', android: 'close' } as const, destructive: true, onPress: close },
+    ],
+  });
 }
 
 /** A tab menu's action beside Close, such as Open beside. */
@@ -176,7 +162,8 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         testID="panel-tab-add"
         accessibilityRole="button"
         accessibilityLabel="Add tool"
-        hitSlop={6}
+        // 30 across with 9 around it: Android's 48 dp target.
+        hitSlop={9}
         onPress={onAdd}
         style={({ pressed }) => [
           styles.add,
