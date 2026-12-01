@@ -37,9 +37,17 @@ function resolveFocusedExpandTarget(): string | null {
   });
 }
 
-/** An open menu, popover or dialog keeps its own Esc. */
-function layerOpen(): boolean {
-  return document.querySelector('[role="menu"], [role="dialog"], [role="listbox"], [data-radix-popper-content-wrapper]') !== null;
+const shown = (element: Element) => element.checkVisibility();
+
+/**
+ * An open menu, popover or modal keeps its own Esc. A list box counts only when something opened it
+ * (a control with aria-haspopup says it is expanded, or it sits in a popover): the Diff file list and
+ * an approval's choices are list boxes that are always there.
+ */
+function popupLayerOpen(root: ParentNode = document): boolean {
+  if ([...root.querySelectorAll('[aria-modal="true"], [role="menu"], [data-radix-popper-content-wrapper]')].some(shown)) return true;
+  const opened = [...root.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(shown);
+  return opened && [...root.querySelectorAll('[role="listbox"]')].some(shown);
 }
 
 /**
@@ -56,7 +64,7 @@ export function useExpandHotkeys(): void {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (useExpandedTabStore.getState().expandedId === null) return;
-      if (isTypingTarget(event.target) || layerOpen()) return;
+      if (isTypingTarget(event.target) || popupLayerOpen()) return;
       // Captured first, so Esc never also closes the approval column or Session view underneath.
       event.preventDefault();
       event.stopPropagation();
