@@ -104,6 +104,7 @@ private struct QuestionCard: View {
         HStack(spacing: 7) {
           GlyphView(glyph: .needs)
           Text(question.from)
+            .privacySensitive()
             .font(look.font(.name))
             .foregroundStyle(look.muted)
             .lineLimit(1)
@@ -115,6 +116,7 @@ private struct QuestionCard: View {
             .fixedSize()
         }
         Text(question.question)
+          .privacySensitive()
           .font(look.font(.question))
           .foregroundStyle(look.text)
           .lineLimit(1)
@@ -210,11 +212,13 @@ private struct NeedsSmall: View {
           }
           .frame(height: 48)
           Text(first.from)
+            .privacySensitive()
             .font(look.font(.name))
             .foregroundStyle(look.muted)
             .lineLimit(1)
             .padding(.top, 6)
           Text(first.question)
+            .privacySensitive()
             .font(look.font(.detail))
             .foregroundStyle(look.text)
             .lineLimit(2)
@@ -414,10 +418,12 @@ private struct QuestionRow: View {
         GlyphView(glyph: .needs).frame(width: 12)
         VStack(alignment: .leading, spacing: 1) {
           Text(question.from)
+            .privacySensitive()
             .font(look.font(.name))
             .foregroundStyle(look.text)
             .lineLimit(1)
           Text(question.question)
+            .privacySensitive()
             .font(look.font(.detail))
             .foregroundStyle(look.muted)
             .lineLimit(1)
@@ -445,7 +451,8 @@ private struct NeedsInline: View {
   }
 }
 
-/// The count, who asks first, and the question on one line.
+/// Counts only. The lock screen is read by anyone near the phone, so it never
+/// shows who asks or what they ask.
 private struct NeedsRectangular: View {
   let content: NeedsContent
 
@@ -459,10 +466,12 @@ private struct NeedsRectangular: View {
         Text("Pane").font(.headline).widgetAccentable()
         Text("Loading").font(.caption)
       case .ready:
-        if let first = content.waiting.first {
+        if !content.allClear {
           Text(needYouText(content.needs)).font(.headline).lineLimit(1).widgetAccentable()
-          Text(first.from).font(.caption).lineLimit(1)
-          Text(first.question).font(.caption).lineLimit(1)
+          if content.working > 0 {
+            Text("\(content.working) working").font(.caption).lineLimit(1)
+          }
+          Text("Open Pane to answer").font(.caption).lineLimit(1)
         } else {
           Text("All clear").font(.headline).widgetAccentable()
           Text(content.working > 0 ? "\(content.working) working" : "Nothing needs you").font(.caption).lineLimit(1)

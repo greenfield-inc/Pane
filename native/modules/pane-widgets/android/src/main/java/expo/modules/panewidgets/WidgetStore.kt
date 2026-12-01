@@ -11,8 +11,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * Where the snapshot lives on the phone (`<files>/pane-widgets/snapshot.json`) and what the
- * widgets are drawing right now. The widgets only ever read this file: they never use the
+ * Where the snapshot lives on the phone (`<no-backup files>/pane-widgets/snapshot.json`) and what
+ * the widgets are drawing right now. It holds Pane names and questions, so it is kept in the
+ * folder Android leaves out of backups and device transfers. The widgets only ever read this file: they never use the
  * network and never see a token.
  */
 internal object WidgetStore {
@@ -37,7 +38,7 @@ internal object WidgetStore {
    * one, so a widget reading at the same moment sees the old file or the new one, never half.
    */
   suspend fun write(context: Context, json: String) = withContext(Dispatchers.IO) {
-    val directory = File(context.filesDir, DIRECTORY)
+    val directory = File(context.noBackupFilesDir, DIRECTORY)
     if (!directory.isDirectory && !directory.mkdirs()) {
       throw IOException("Could not create ${directory.path} for the widget snapshot.")
     }
@@ -56,7 +57,7 @@ internal object WidgetStore {
   suspend fun reload(context: Context) {
     val text = withContext(Dispatchers.IO) {
       try {
-        File(File(context.filesDir, DIRECTORY), FILE).readText(Charsets.UTF_8)
+        File(File(context.noBackupFilesDir, DIRECTORY), FILE).readText(Charsets.UTF_8)
       } catch (e: IOException) {
         // No snapshot yet, or one that can't be read: the widgets draw their loading state.
         null

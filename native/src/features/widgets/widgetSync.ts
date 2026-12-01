@@ -18,31 +18,43 @@ import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import { machineColors } from '@/theme/tokens';
 
-import { setWidgetSnapshot, widgetsAvailable } from '../../../modules/pane-widgets';
+import { setWidgetSnapshot, widgetsAvailable, widgetsPlaced } from '../../../modules/pane-widgets';
 
-import { refreshWidgets, type WidgetProfile } from './widgetRefresh';
+import { defineWidgetBackgroundTask, syncWidgetBackgroundTask } from './widgetBackground';
+import { errorKind, oneAtATime, refreshWidgets, type WidgetProfile } from './widgetRefresh';
 
 /** While Pane is open, the widgets' snapshot is rewritten this often, so it is never far behind when the app closes. */
 const REFRESH_MS = 2 * 60_000;
 
 type SavedProfile = WidgetProfile & { profile: RemotePaneConnectionProfile };
 
-let running: Promise<void> | null = null;
+const refreshOneAtATime = oneAtATime(async () => {
+  try {
+    await refresh();
+  } catch (error) {
+    console.warn(`[widgets] The widgets were not refreshed (${errorKind(error)}). They keep their last data until the next refresh.`);
+  }
+});
 
 /**
  * Reads every saved computer and hands the home-screen widgets a new snapshot. Runs while Pane is
  * open, from the periodic background task (widgetBackground.ts) and when a push wakes the app. One
- * run at a time; a call during a run shares it. Does nothing in a build without the widgets.
+ * run at a time; a call during a run is followed by one more run. Does nothing in a build without
+ * the widgets, or while the person has placed none.
  */
 export function refreshWidgetsNow(): Promise<void> {
   if (!widgetsAvailable) return Promise.resolve();
-  running ??= refresh().catch(() => undefined).finally(() => {
-    running = null;
-  });
-  return running;
+  return refreshOneAtATime();
 }
 
+// Loaded from the app entry (index.ts), so a background launch has the task before the system runs it.
+defineWidgetBackgroundTask(refreshWidgetsNow);
+
 async function refresh(): Promise<void> {
+  const placed = await widgetsPlaced();
+  // The background task exists only while there is a widget to keep current.
+  await syncWidgetBackgroundTask(placed);
+  if (!placed) return;
   const { profiles } = await loadHosts(secureStore);
   // The same colours Home gives its machines, from their names (features/machines/machines.ts).
   const colorName = (profile: RemotePaneConnectionProfile) => profile.tailnetMachine ?? profile.label;
@@ -68,7 +80,16 @@ async function refresh(): Promise<void> {
     onPhone: useOpenedOnPhone.getState().opened,
     now: Date.now,
     clock: at => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
-    write: setWidgetSnapshot,
+    write: async json => {
+      try {
+        await setWidgetSnapshot(json);
+      } catch (error) {
+        // The module's own messages name the cause and the fix (a missing app group, say) and carry no names.
+        const message = error instanceof Error ? error.message.slice(0, 300) : errorKind(error);
+        console.warn(`[widgets] The snapshot was not saved, so the widgets keep their last data: ${message}`);
+      }
+    },
+    onReadFailed: error => console.warn(`[widgets] A computer did not answer (${errorKind(error)}). The widgets show its last answer.`),
   });
 }
 

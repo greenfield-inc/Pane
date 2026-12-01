@@ -36,6 +36,8 @@ export interface WidgetRefreshDeps<Profile extends WidgetProfile> {
   clock(at: number): string;
   /** Hands the snapshot to the widgets. */
   write(json: string): Promise<void>;
+  /** Told when a computer's read fails, before its last answer is used in its place. */
+  onReadFailed?(error: unknown): void;
 }
 
 /**
@@ -60,7 +62,8 @@ export async function refreshWidgets<Profile extends WidgetProfile>(deps: Widget
       const entry: FeedEntry = { version: VERSION, readAt: deps.now(), ...answer };
       files.write(name, JSON.stringify(entry));
       return { computer: computer(entry), readAt: entry.readAt, fresh: true };
-    } catch {
+    } catch (error) {
+      deps.onReadFailed?.(error);
       return { computer: computer(previous, previous?.readAt), readAt: previous?.readAt, fresh: false };
     }
   }));
@@ -71,6 +74,42 @@ export async function refreshWidgets<Profile extends WidgetProfile>(deps: Widget
   const snapshot = buildWidgetSnapshot({ computers: reads.map(read => read.computer), onPhone: deps.onPhone, updatedAt, now: deps.now(), clock: deps.clock });
   await deps.write(JSON.stringify(snapshot));
   return snapshot;
+}
+
+/**
+ * Runs `run` one at a time. A call made during a run does not start a second one beside it, but
+ * the run that is going may have read what has since changed (a computer signed out, a question
+ * that just arrived), so one more run follows it. Every call resolves when nothing is left to run.
+ */
+export function oneAtATime(run: () => Promise<void>): () => Promise<void> {
+  let running: Promise<void> | null = null;
+  let again = false;
+  return () => {
+    if (running) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      do {
+        again = false;
+        await run();
+      } while (again);
+    })().finally(() => {
+      running = null;
+    });
+    return running;
+  };
+}
+
+/**
+ * A short reason for a log line: the error's code or its class name, never its message, which
+ * can carry a computer's address.
+ */
+export function errorKind(error: unknown): string {
+  if (typeof error !== 'object' || error === null) return 'unknown';
+  const { code, name } = error as { code?: unknown; name?: unknown };
+  const kind = typeof code === 'string' && code ? code : typeof name === 'string' && name ? name : 'unknown';
+  return kind.slice(0, 60);
 }
 
 function parseEntry(text: string | null): FeedEntry | undefined {

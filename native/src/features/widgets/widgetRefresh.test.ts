@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { machineFileName, type SavedStateFiles } from '@/daemon/savedState';
 import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
 
-import { refreshWidgets, type WidgetProfile, type WidgetRefreshDeps } from './widgetRefresh';
+import { errorKind, oneAtATime, refreshWidgets, type WidgetProfile, type WidgetRefreshDeps } from './widgetRefresh';
 import type { WidgetSnapshot } from './widgetSnapshot';
 
 const NOW = Date.parse('2026-11-30T10:24:00Z');
@@ -108,5 +108,45 @@ describe('refreshWidgets', () => {
     files.write(machineFileName('devbox'), 'not json');
     await refreshWidgets(deps);
     expect(written.map(snapshot => snapshot.state)).toEqual(['loading', 'loading']);
+  });
+});
+
+describe('oneAtATime', () => {
+  it('follows a run with one more when it was asked for again meanwhile', async () => {
+    const gates: Array<() => void> = [];
+    const run = vi.fn(() => new Promise<void>(resolve => gates.push(resolve)));
+    const refresh = oneAtATime(run);
+    const first = refresh();
+    const second = refresh();
+    const third = refresh();
+    expect(run).toHaveBeenCalledTimes(1);
+    gates[0]?.();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    gates[1]?.();
+    await Promise.all([first, second, third]);
+    expect(run).toHaveBeenCalledTimes(2);
+    // Nothing is left over: the next call is a run of its own.
+    const next = refresh();
+    gates[2]?.();
+    await next;
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('refreshWidgets, a failed read', () => {
+  it('reports the error before using the last answer', async () => {
+    const failure = new Error('offline');
+    const seen: unknown[] = [];
+    const { deps } = setup({ profiles: [devbox], read: async () => { throw failure; } });
+    await refreshWidgets({ ...deps, onReadFailed: error => seen.push(error) });
+    expect(seen).toEqual([failure]);
+  });
+});
+
+describe('errorKind', () => {
+  it('names an error by its code or class and never by its message', () => {
+    expect(errorKind(Object.assign(new Error('https://devbox.example:8443 refused'), { code: 'ERR_OFFLINE' }))).toBe('ERR_OFFLINE');
+    expect(errorKind(new TypeError('https://devbox.example:8443 refused'))).toBe('TypeError');
+    expect(errorKind('text')).toBe('unknown');
   });
 });

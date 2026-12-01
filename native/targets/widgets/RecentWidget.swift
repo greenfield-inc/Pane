@@ -199,7 +199,8 @@ struct SpokenWhenSmall: ViewModifier {
 }
 
 // MARK: - Lock screen
-// Lock-screen sizes show counts and at most the names drawn in the design.
+// Counts only: the lock screen is read by anyone near the phone, so no Pane
+// name is drawn there.
 
 /// Beside the date: "3 working · 2 need you".
 private struct RecentInline: View {
@@ -215,7 +216,7 @@ private struct RecentInline: View {
   }
 }
 
-/// The first row with its status, then the next Pane that needs the person.
+/// How many Panes work and need the person, over how many there are.
 private struct RecentRectangular: View {
   let content: RecentContent
 
@@ -229,11 +230,13 @@ private struct RecentRectangular: View {
         Text("Pane").font(.headline).widgetAccentable()
         Text("Loading").font(.caption)
       case .ready:
-        if let first = content.rows.first {
-          Text(first.name).font(.headline).lineLimit(1).widgetAccentable()
-          Text(first.detailLine(now: content.now)).font(.caption).lineLimit(1)
-          if let waiting = content.rows.dropFirst().first(where: { $0.status == .needs && !$0.faded }) {
-            Text("\(waiting.name) needs you").font(.caption).lineLimit(1)
+        if !content.rows.isEmpty {
+          Text("\(content.working) working").font(.headline).lineLimit(1).widgetAccentable()
+          if let needText = content.needText {
+            Text(needText).font(.caption).lineLimit(1)
+          }
+          if let all = content.snapshot.counts.all {
+            Text(Ages.plural(all, "Pane")).font(.caption).lineLimit(1)
           }
         } else {
           Text("No recent Panes").font(.headline).widgetAccentable()

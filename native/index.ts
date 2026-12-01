@@ -4,5 +4,5 @@ import './src/features/perf/perfJourneys';
 // background launch (a button press, a data-only message) runs them too.
 import './src/features/notify/notifyBackground';
 // The widgets' background refresh defines its task here for the same reason.
-import './src/features/widgets/widgetBackground';
+import './src/features/widgets/widgetSync';
 import 'expo-router/entry';

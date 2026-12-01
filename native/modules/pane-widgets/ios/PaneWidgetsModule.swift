@@ -15,6 +15,17 @@ public class PaneWidgetsModule: Module {
       try PaneWidgetSnapshotFile.write(json)
       WidgetCenter.shared.reloadAllTimelines()
     }
+
+    // Whether any Pane widget is on the home screen or the lock screen: the
+    // app only reads its computers for the widgets when one is.
+    AsyncFunction("hasWidgets") { (promise: Promise) in
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        switch result {
+        case .success(let widgets): promise.resolve(!widgets.isEmpty)
+        case .failure(let error): promise.reject(WidgetListException(error.localizedDescription))
+        }
+      }
+    }
   }
 }
 
@@ -53,6 +64,13 @@ final class WidgetAppGroupMissingException: GenericException<String>, @unchecked
   override var reason: String {
     "The widgets' snapshot was not saved because this build has no access to the app group \(param). "
       + "Add it to ios.entitlements[\"com.apple.security.application-groups\"] in app.json and rebuild the app."
+  }
+}
+
+/// iOS could not say which widgets are placed.
+final class WidgetListException: GenericException<String>, @unchecked Sendable {
+  override var reason: String {
+    "iOS could not list the placed Pane widgets, so they were not refreshed this time: \(param)"
   }
 }
 

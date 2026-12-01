@@ -64,6 +64,7 @@ struct Tap<Content: View>: View {
   @ViewBuilder let content: () -> Content
 
   @Environment(\.look) private var look
+  @Environment(\.redactionReasons) private var redaction
 
   var body: some View {
     if look.linksAllowed {
@@ -71,7 +72,7 @@ struct Tap<Content: View>: View {
         content().contentShape(Rectangle())
       }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel(spoken)
+      .accessibilityLabel(redaction.contains(.privacy) ? lockedSpoken : spoken)
     } else {
       content()
     }
@@ -95,7 +96,23 @@ extension View {
 
   /// Reads a whole widget (or a part without its own link) as one sentence.
   func spokenAsOne(_ sentence: String) -> some View {
-    accessibilityElement(children: .ignore).accessibilityLabel(sentence)
+    modifier(SpokenAsOne(sentence: sentence))
+  }
+}
+
+/// What VoiceOver says in place of a sentence while iOS hides private text
+/// (the phone is locked): sentences carry Pane names and questions.
+let lockedSpoken = "Pane. Unlock to see."
+
+private struct SpokenAsOne: ViewModifier {
+  let sentence: String
+
+  @Environment(\.redactionReasons) private var redaction
+
+  func body(content: Content) -> some View {
+    content
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(redaction.contains(.privacy) ? lockedSpoken : sentence)
   }
 }
 
@@ -224,6 +241,7 @@ struct LineRow: View {
 
   private var nameText: some View {
     Text(name)
+      .privacySensitive()
       .font(look.font(.name))
       .foregroundStyle(look.text)
       .lineLimit(1)
@@ -244,6 +262,7 @@ struct DetailRow: View {
       GlyphView(glyph: Glyph(row: row)).frame(width: 12)
       VStack(alignment: .leading, spacing: 1) {
         Text(row.name)
+          .privacySensitive()
           .font(look.font(.name))
           .foregroundStyle(look.text)
           .lineLimit(1)
