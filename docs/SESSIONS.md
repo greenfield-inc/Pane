@@ -74,10 +74,11 @@ open **Create New**, the New Session page, instead of the dialogs below. It is a
 page in the main area, not a dialog: the sidebar stays, and the view it covers
 comes back when you leave. **Esc**, **Close** or going anywhere from the sidebar
 leaves it. The page has a large composer (an optional Session name, then the
-message and its images) with compact chips around it: the agent or profile
-picker above, with plain Claude and Codex one click away beside a profile; Run
-on and Create in the composer; the model and More options below; and the three
-most recent Sessions under it, each of which opens on a click. The model chip
+message and its images) with its controls around it: one agent or profile
+picker above, showing the current choice (plain Claude by default), whose list
+always starts with plain Claude and Codex, in view; Run on and Create in the
+composer; the model and More options below; and the three most recent Sessions
+under it, each of which opens on a click. The model chip
 shows a plain agent's model; for a profile with variants it picks one, which
 the Session takes as `plugin/profile:variant`. The page asks, in order:
 

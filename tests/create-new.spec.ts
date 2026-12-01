@@ -655,34 +655,42 @@ test('New opens the New Session page in the main area: the sidebar stays, no dia
   await expect(page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true })).not.toHaveAttribute('aria-current', 'page');
 });
 
-// Round 6 polish ("I don't like the boxy design"): soft surfaces and quiet chips, no outlines.
-test('the New Session page is soft: the composer, chips, Create and recent Sessions carry no outline', async ({ page }) => {
+// Round 6 polish, then the person's feedback (M-482): the soft composer, borderless recents and roomy To panel
+// stay; Create, the To picker and the controls keep Pane's current style (as on main) until the theme pass (T-160).
+test('the New Session page: a soft composer and borderless recents, with Pane\'s current button and field style', async ({ page }) => {
   await openApp(page, { sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });
   await page.getByTestId('new-orchestration-session').click();
-  const borderless = async (locator: Locator) => {
-    await expect(locator).toBeVisible();
-    expect(await locator.evaluate(node => getComputedStyle(node).borderTopWidth)).toBe('0px');
-  };
+  const border = (locator: Locator) => locator.evaluate(node => getComputedStyle(node).borderTopWidth);
+  const radius = async (locator: Locator) => Number.parseFloat(await locator.evaluate(node => getComputedStyle(node).borderTopLeftRadius));
   const composer = dialog(page).getByTestId('create-new-composer');
-  await borderless(composer);
-  expect(Number.parseFloat(await composer.evaluate(node => getComputedStyle(node).borderTopLeftRadius))).toBeGreaterThanOrEqual(16);
+  await expect(composer).toBeVisible();
+  expect(await border(composer)).toBe('0px');
+  expect(await radius(composer)).toBeGreaterThanOrEqual(16);
   expect(await composer.evaluate(node => getComputedStyle(node).boxShadow)).toMatch(/rgba?\(/);
   // The name lives inside the composer.
   expect(await composer.getByRole('textbox', { name: 'Session name' }).count()).toBe(1);
-  await borderless(dialog(page).getByTestId('to-chip'));
-  await borderless(dialog(page).getByTestId('create-new-plain-codex'));
-  await borderless(dialog(page).getByRole('button', { name: 'More options', exact: true }));
-  await borderless(dialog(page).getByTestId('create-new-recent-s1'));
-  // Create is a pill, not the blue primary button.
+  expect(await border(dialog(page).getByTestId('create-new-recent-s1'))).toBe('0px');
+  // Create is Pane's primary button, not a pill; the picker and Run on are bordered fields.
   const create = dialog(page).getByTestId('create-new-submit');
-  const [createBg, blue] = await create.evaluate(node => [getComputedStyle(node).backgroundColor, getComputedStyle(document.documentElement).getPropertyValue('--color-interactive-primary')]);
-  expect(createBg).not.toBe(blue.trim());
-  expect(Number.parseFloat(await create.evaluate(node => getComputedStyle(node).borderTopLeftRadius))).toBeGreaterThanOrEqual(16);
+  const [createBg, primaryBg] = await create.evaluate(node => {
+    const probe = document.createElement('div');
+    probe.style.background = 'var(--color-interactive-primary)';
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return [getComputedStyle(node).backgroundColor, colour];
+  });
+  expect(createBg).toBe(primaryBg);
+  expect(await radius(create)).toBeLessThan(16);
+  expect(await border(page.getByTestId('to-chip'))).toBe('1px');
+  expect(await radius(page.getByTestId('to-chip'))).toBeLessThan(16);
+  expect(await border(dialog(page).getByRole('combobox', { name: 'Run on', exact: true }))).toBe('1px');
+  await expect(dialog(page).getByRole('button', { name: 'More options', exact: true })).toHaveAttribute('data-pane-part', 'button');
   // To's list floats as a rounded panel with a soft shadow and roomy rows.
   await to(page).press('ArrowDown');
   await expect(toList(page)).toBeVisible();
-  await borderless(toList(page));
-  expect(Number.parseFloat(await toList(page).evaluate(node => getComputedStyle(node).borderTopLeftRadius))).toBeGreaterThanOrEqual(16);
+  expect(await border(toList(page))).toBe('0px');
+  expect(await radius(toList(page))).toBeGreaterThanOrEqual(16);
   const row = await layoutBox(toList(page).getByRole('option').first());
   expect(row.height).toBeGreaterThanOrEqual(48);
 });
@@ -773,7 +781,7 @@ test('the New Session page by keyboard alone: To → Session name → message �
   const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
   const runOn = dialog(page).getByRole('combobox', { name: 'Run on', exact: true });
   await expect(name).toBeFocused();
-  // Tab skips the plain Claude and Codex chips, which are To's first rows by keyboard.
+  // Shift+Tab goes straight back to To: there are no chips beside it.
   await page.keyboard.press('Shift+Tab');
   await expect(to(page)).toBeFocused();
   await page.keyboard.press('Tab');
@@ -797,26 +805,35 @@ test('the New Session page by keyboard alone: To → Session name → message �
   expect(input.openingPrompt).toContain('Pull this week\'s numbers.');
 });
 
-test('the page keeps plain Claude and Codex one click away beside a picked profile', async ({ page }) => {
+test('one To picker: plain Claude and Codex are inside it, first and in view, with no chips beside it (M-482)', async ({ page }) => {
   await openApp(page, { initialConfig: { pinnedProfiles: ['greenfield/orchestrator'] } });
   await page.getByTestId('new-orchestration-session').click();
+  // Closed, the picker shows the current choice: plain Claude by default.
+  await expect(to(page)).toHaveValue('Claude');
+  const pickerRow = dialog(page).getByTestId('create-new-picker-row');
+  await expect(pickerRow.getByRole('button')).toHaveCount(0);
+  await expect(pickerRow.getByRole('combobox')).toHaveCount(1);
   await page.keyboard.type('orch');
   await page.keyboard.press('Enter');
   await expect(to(page)).toHaveValue('Orchestrator');
-  // The chip names the profile's plugin beside it.
+  // The picker names the profile's plugin beside it, and nothing else sits beside it.
   await expect(page.getByTestId('to-chip')).toContainText('greenfield');
-  await expect(dialog(page).getByTestId('create-new-plain-claude')).toBeVisible();
-  await dialog(page).getByTestId('create-new-plain-codex').click();
-  await expect(to(page)).toHaveValue('Codex');
-  await expect(dialog(page).getByRole('textbox', { name: 'Session name', exact: true })).toBeFocused();
-  await expect(dialog(page).getByTestId('create-new-plain-codex')).toHaveCount(0);
-  await expect(dialog(page).getByTestId('create-new-plain-claude')).toBeVisible();
-  // The To list is wider than the chip, and floats below it over the page.
+  await expect(pickerRow.getByRole('button')).toHaveCount(0);
+  // Opened over a picked profile, plain Claude and Codex still lead the list, in view.
   await to(page).click();
+  const options = toList(page).getByRole('option');
+  await expect(options.nth(0)).toHaveText(/^Claude/);
+  await expect(options.nth(1)).toHaveText(/^Codex/);
+  await expect(options.nth(0)).toBeInViewport();
+  await expect(options.nth(1)).toBeInViewport();
+  // The list is wider than the picker, and floats below it over the page.
   const chip = await layoutBox(page.getByTestId('to-chip'));
   const list = await layoutBox(toList(page));
   expect(list.width).toBeGreaterThan(chip.width);
   expect(list.y).toBeGreaterThanOrEqual(chip.y + chip.height);
+  await options.nth(1).click();
+  await expect(to(page)).toHaveValue('Codex');
+  await expect(dialog(page).getByRole('textbox', { name: 'Session name', exact: true })).toBeFocused();
 });
 
 test('the Model chip picks a profile\'s variant, which rides on its ref; a plain agent shows its model', async ({ page }) => {

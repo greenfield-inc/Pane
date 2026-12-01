@@ -229,7 +229,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
       className={cn(
         'h-full min-w-0 bg-transparent text-text-primary focus:outline-none',
         chip ? 'placeholder:text-text-tertiary' : 'placeholder:text-text-muted',
-        chip ? 'col-start-1 row-start-1 w-full text-[15px] font-medium' : 'flex-1 text-[13.5px]',
+        chip ? 'col-start-1 row-start-1 w-full text-sm font-medium' : 'flex-1 text-[13.5px]',
       )}
     />
   );
@@ -240,16 +240,16 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
     <div className={cn('relative min-w-0', chip ? 'flex-none' : 'flex-1')}>
       <div ref={fieldRef} data-testid={chip ? 'to-chip' : undefined} className={cn(
         'flex items-center gap-2 transition-colors',
-        // The chip is quiet text with no outline; focus shows as a soft fill and a faint ring.
-        chip ? 'h-9 max-w-[28rem] cursor-text rounded-full pl-1 pr-2.5 hover:bg-surface-hover focus-within:bg-surface-hover focus-within:ring-1 focus-within:ring-border-hover'
-          : 'h-9 rounded-md border border-border-primary bg-bg-primary px-2.5 focus-within:border-interactive focus-within:ring-2 focus-within:ring-interactive',
+        // Pane's field look (as on main) until the theme design pass (T-160); the chip sizes to its choice.
+        'h-9 rounded-md border border-border-primary bg-bg-primary focus-within:border-interactive focus-within:ring-2 focus-within:ring-interactive',
+        chip ? 'max-w-[28rem] cursor-text pl-1.5 pr-2 hover:bg-surface-hover' : 'px-2.5',
         disabled && 'opacity-60',
       )}>
-        {!query && value && <ProfileAvatar profileRef={value.profileRef} agent={value.agent} size={chip ? 26 : 20} />}
+        {!query && value && <ProfileAvatar profileRef={value.profileRef} agent={value.agent} size={chip ? 22 : 20} />}
         {chip ? (
           // The chip is as wide as what it shows: an invisible copy of the text sizes the input.
           <span className="inline-grid h-full min-w-[4rem] items-center">
-            <span aria-hidden="true" className="invisible col-start-1 row-start-1 truncate whitespace-pre text-[15px] font-medium">{shownText || placeholder}</span>
+            <span aria-hidden="true" className="invisible col-start-1 row-start-1 truncate whitespace-pre text-sm font-medium">{shownText || placeholder}</span>
             {input}
           </span>
         ) : input}
