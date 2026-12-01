@@ -33,6 +33,18 @@ describe('Session activity icon (Option 1, D-363)', () => {
     expect(html).not.toContain('status-error');
   });
 
+  it('names how many agents work in its accessible name, which its tooltip repeats (T-163)', () => {
+    expect(renderToStaticMarkup(<SessionActivityIcon state="working" working={1} />)).toContain('aria-label="1 agent working"');
+    expect(renderToStaticMarkup(<SessionActivityIcon state="working" working={3} />)).toContain('aria-label="3 agents working"');
+    // Only the Session's own chat works: no Pane is counted.
+    expect(renderToStaticMarkup(<SessionActivityIcon state="working" working={0} />)).toContain('aria-label="Session chat working"');
+    expect(renderToStaticMarkup(<SessionActivityIcon state="idle" working={0} />)).toContain('aria-label="Session idle"');
+  });
+
+  it('says it in a tooltip, not a slow native title', () => {
+    expect(renderToStaticMarkup(<SessionActivityIcon state="working" working={2} />)).not.toContain('title=');
+  });
+
   it('keeps one fixed 12 px box in both states, so swapping moves nothing', () => {
     const box = (html: string) => html.match(/^<span class="([^"]+)"/)?.[1];
     const idle = renderToStaticMarkup(<SessionActivityIcon state="idle" />);
@@ -43,8 +55,8 @@ describe('Session activity icon (Option 1, D-363)', () => {
 });
 
 describe('Session activity label', () => {
-  it('says how many Panes the host counts as working', () => {
-    expect(text(renderToStaticMarkup(<SessionActivityCount blocked={0} working={2} panes={3} />))).toBe('2 working');
+  it('shows nothing while Panes work: the spinner alone says so (T-163)', () => {
+    expect(renderToStaticMarkup(<SessionActivityCount blocked={0} working={2} panes={3} />)).toBe('');
   });
 
   it('puts "need input" first', () => {
