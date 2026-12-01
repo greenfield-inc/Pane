@@ -114,6 +114,25 @@ jobs:
         key: apk-ccache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
         restore-keys: apk-ccache-${{ runner.os }}-
 
+    # The Gradle cache above comes from debug builds, so it holds no release
+    # task outputs. This build keeps its own Gradle build cache in a directory
+    # of its own, small enough to save from here.
+    - name: Restore the release build cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.gradle/apk-build-cache
+        key: apk-gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'native/package.json', 'native/app.json', 'native/app.config.js') }}
+        restore-keys: apk-gradle-${{ runner.os }}-
+
+    - name: Point Gradle's build cache at that directory
+      run: |
+        mkdir -p ~/.gradle/init.d
+        cat > ~/.gradle/init.d/apk-build-cache.gradle <<'GRADLE'
+        settingsEvaluated { settings ->
+          settings.buildCache.local.directory = new File(System.getProperty('user.home'), '.gradle/apk-build-cache')
+        }
+        GRADLE
+
     - name: Install ccache
       run: command -v ccache > /dev/null || sudo apt-get install -y --no-install-recommends ccache
 
@@ -133,6 +152,7 @@ jobs:
         # shellcheck disable=SC2086 # SKIP_PANE_DIRECT is two words or none.
         ./gradlew assembleRelease --no-daemon --build-cache           -PreactNativeArchitectures=arm64-v8a           "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g"           $SKIP_PANE_DIRECT
         ccache --show-stats
+        du -sh ~/.gradle/apk-build-cache ~/.cache/ccache
 
     - name: Check the APK carries the app and pane-direct
       working-directory: native/android/app/build/outputs/apk/release
