@@ -2,17 +2,14 @@ package expo.modules.panewidgets
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
-import androidx.glance.ColorFilter
 import androidx.glance.GlanceModifier
-import androidx.glance.Image
-import androidx.glance.ImageProvider
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
-import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
+import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
@@ -55,14 +52,19 @@ private fun Slot(letter: Char, modifier: GlanceModifier) {
       'd' -> Bar(5, Palette.ready.solid)
       'i' -> Bar(2, Palette.neutral.alpha(Palette.FADE))
       // 'o', and any letter this version doesn't know.
-      else -> Image(
-        provider = ImageProvider(R.drawable.pw_strip_hollow),
-        contentDescription = null,
-        modifier = GlanceModifier.fillMaxWidth().height(5.dp),
-        contentScale = ContentScale.FillBounds,
-        colorFilter = ColorFilter.tint(Palette.neutral.solid),
-      )
+      else -> Hollow()
     }
+  }
+}
+
+/**
+ * An offline or unknown slot: a 1dp outline with the widget's own background inside. Drawn as a
+ * box in a box, because a tinted outline drawable fills in when the launcher scales it.
+ */
+@Composable
+private fun Hollow() {
+  Box(modifier = GlanceModifier.fillMaxWidth().height(5.dp).background(Palette.neutral.alpha(0.6f)).padding(1.dp)) {
+    Spacer(GlanceModifier.fillMaxSize().background(Ink.container))
   }
 }
 

@@ -68,6 +68,9 @@ private fun tilesOf(counts: Counts): List<Tile> = listOf(
   Tile("Ready", R.drawable.pw_glyph_ready, Palette.ready, counts.ready, Links.READY),
 )
 
+/** The 4x2 row of counts: room for a 17sp number over a 10sp label without clipping the label's descenders. */
+private val TILE_ROW = 46.dp
+
 /** A count as drawn: a dash for one the phone can't vouch for. */
 private fun countText(count: Int?): String = count?.toString() ?: "–"
 
@@ -105,7 +108,7 @@ private fun StatusMedium(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayo
   val updated = snapshot.unreachable?.let { "Updated ${it.since}" } ?: "Updated ${freshness.text}"
   WidgetFrame(layout) {
     Column(modifier = GlanceModifier.fillMaxSize()) {
-      Row(modifier = GlanceModifier.fillMaxWidth().height(40.dp)) {
+      Row(modifier = GlanceModifier.fillMaxWidth().height(TILE_ROW)) {
         tilesOf(snapshot.counts).forEachIndexed { index, tile ->
           if (index > 0) Spacer(GlanceModifier.width(6.dp))
           // The cover screen's tiles are too narrow for a glyph beside the label.
@@ -114,12 +117,13 @@ private fun StatusMedium(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayo
       }
       Spacer(GlanceModifier.height(5.dp))
       snapshot.machines.take(2).forEach { machine -> MachineLine(machine) }
-      Spacer(GlanceModifier.defaultWeight())
+      // The axis belongs to the strips, so it sits right under them; a taller cell leaves its spare room below.
       Row(modifier = GlanceModifier.fillMaxWidth()) {
         Text("2 h ago", style = type(Ink.muted, 12), maxLines = 1)
         Spacer(GlanceModifier.defaultWeight())
         Text(updated, style = type(if (freshness.stale) Palette.amber.solid else Ink.muted, 12), maxLines = 1)
       }
+      Spacer(GlanceModifier.defaultWeight())
     }
   }
 }
@@ -135,7 +139,8 @@ private fun StatusLarge(snapshot: WidgetSnapshot, now: Long) {
       Spacer(GlanceModifier.height(5.dp))
       TileGrid(
         tilesOf(snapshot.counts),
-        GlanceModifier.fillMaxWidth().height(if (tall) 110.dp else 90.dp),
+        // Each tile needs about 54dp for its number over its label.
+        GlanceModifier.fillMaxWidth().height(if (tall) 128.dp else 114.dp),
         TileStyle(if (tall) 24 else 20, 12),
       )
       MachineColumn(snapshot.machines.take(if (tall) 4 else 2), GlanceModifier.defaultWeight().fillMaxWidth())
@@ -165,18 +170,18 @@ private fun StatusHeader(snapshot: WidgetSnapshot, now: Long) {
   WidgetHeader("Status", Links.HOME, "Pane, Status board. ${freshness.spoken}", freshness)
 }
 
-/** "Last 2 hours", a line and strip per machine, and the strip's axis at the bottom. */
+/** "Last 2 hours", a line and strip per machine, and the strip's axis under them. */
 @Composable
 private fun MachineColumn(machines: List<Machine>, modifier: GlanceModifier) {
   Column(modifier = modifier) {
     SectionLabel("Last 2 hours")
     machines.forEach { machine -> MachineLine(machine) }
-    Spacer(GlanceModifier.defaultWeight())
     Row(modifier = GlanceModifier.fillMaxWidth()) {
       Text("2 h ago", style = type(Ink.muted, 12), maxLines = 1)
       Spacer(GlanceModifier.defaultWeight())
       Text("now", style = type(Ink.muted, 12), maxLines = 1)
     }
+    Spacer(GlanceModifier.defaultWeight())
   }
 }
 
@@ -272,7 +277,7 @@ private fun StatusLoading(layout: WidgetLayout) {
       TileGrid(tiles, GlanceModifier.fillMaxSize(), TileStyle(20, 10, tappable = false, loading = true))
     } else {
       Column(modifier = GlanceModifier.fillMaxSize()) {
-        Row(modifier = GlanceModifier.fillMaxWidth().height(40.dp)) {
+        Row(modifier = GlanceModifier.fillMaxWidth().height(TILE_ROW)) {
           tiles.forEachIndexed { index, tile ->
             if (index > 0) Spacer(GlanceModifier.width(6.dp))
             CountTile(
