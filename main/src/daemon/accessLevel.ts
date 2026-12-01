@@ -37,6 +37,8 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'panels:agent-statuses',
   'mission-control:list-agents',
   'mission-control:snapshots',
+  // This computer's last two hours, one letter per five minutes (blocked, working, done, idle, off): no names or text.
+  'mobile:status-history',
   // Chat transcripts. Reading one starts no agent for a read-only device (`ChatTabManager.view`).
   'chat-tab:get',
   'chat-tab:history',
