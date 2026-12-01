@@ -34,6 +34,36 @@ export function selectTerminalRestoreContent(state: TerminalPanelState): Termina
 }
 
 /**
+ * Whether the snapshot's active terminal state has bracketed paste (`?2004h`) enabled,
+ * or `undefined` when an unserialized fallback buffer carries no `?2004` or reset sequence.
+ */
+export function selectTerminalBracketedPasteMode(state: TerminalPanelState): boolean | undefined {
+  const restore = selectTerminalRestoreContent(state);
+  if (!restore) return undefined;
+  if (restore.source === 'serialized') {
+    return restore.content.includes('\x1b[?2004h');
+  }
+  let enabled: boolean | undefined;
+  const content = restore.content;
+  for (let esc = content.indexOf('\x1b'); esc >= 0; esc = content.indexOf('\x1b', esc + 1)) {
+    if (content[esc + 1] === 'c' || content.startsWith('[!p', esc + 1)) {
+      enabled = false;
+      continue;
+    }
+    if (!content.startsWith('[?', esc + 1)) continue;
+    let cursor = esc + 3;
+    while (cursor < content.length && ((content[cursor] >= '0' && content[cursor] <= '9') || content[cursor] === ';')) {
+      cursor += 1;
+    }
+    const final = content[cursor];
+    if ((final === 'h' || final === 'l') && cursor > esc + 3 && content.slice(esc + 3, cursor).split(';').includes('2004')) {
+      enabled = final === 'h';
+    }
+  }
+  return enabled;
+}
+
+/**
  * Byte count of a terminal chunk, as the flow-control ack contract measures it.
  * Shared by every viewer that writes to a PTY and must ack what it wrote.
  */

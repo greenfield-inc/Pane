@@ -53,7 +53,11 @@ import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../../shared/types/appearance'
 import {
   loadTerminalCapabilities, terminalCapabilityOptions, type LoadedTerminalCapabilities,
 } from '../../utils/terminalCapabilities';
-import { createTerminalOutputAcknowledger, selectTerminalRestoreContent } from '../../utils/terminalRestore';
+import {
+  createTerminalOutputAcknowledger,
+  selectTerminalBracketedPasteMode,
+  selectTerminalRestoreContent,
+} from '../../utils/terminalRestore';
 import { TerminalInterceptor } from '../../services/terminalInterceptor/TerminalInterceptor';
 import { createAtTerminalHandler } from '../../services/terminalInterceptor/handlers/atTerminalHandler';
 import { InterceptorDropdown } from '../terminal/InterceptorDropdown';
@@ -161,6 +165,22 @@ function getTerminalVisibilityViewerId(): string {
 
 function isClipboardImagePlaceholderText(text: string): boolean {
   return text.trim() === '[Image]';
+}
+
+function pasteTerminalText(
+  terminal: Terminal | null,
+  panelId: string,
+  text: string,
+  isCliPanel: boolean,
+  tuiActive: boolean,
+): void {
+  if (!terminal) return;
+  const inAlternateScreen = tuiActive || terminal.buffer.active.type === 'alternate';
+  if (isCliPanel && !inAlternateScreen && !terminal.modes.bracketedPasteMode && /[\r\n]/.test(text)) {
+    sendTerminalInput(panelId, toAgentPasteInput(text));
+    return;
+  }
+  terminal.paste(text);
 }
 
 function waitForNextPaint(): Promise<void> {
@@ -348,7 +368,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   useControllerTarget(terminalRef, {
     panelId: panel.id,
     kind: 'terminal',
-    insertText: text => xtermRef.current?.paste(text),
+    insertText: text => pasteTerminalText(xtermRef.current, panel.id, text, isCliPanelRef.current, tuiActiveRef.current),
     send: () => {
       sendTerminalInput(panel.id, '\r');
       noteSendConfirmed(panel.id);
@@ -918,6 +938,26 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       setRefreshError(null);
       // A read-only viewer can't ask the app to redraw, so its screen is replayed like a normal buffer's.
       if (state?.isAlternateScreen && !watching) {
+        const restore = selectTerminalRestoreContent(state);
+        if (terminal.buffer.active.type !== 'alternate' && restore && restore.source !== 'scrollback') {
+          terminal.reset();
+          pendingReplayWritesRef.current += 1;
+          await new Promise<void>((resolve) => {
+            terminal.write(restore.content, () => {
+              pendingReplayWritesRef.current -= 1;
+              resolve();
+            });
+          });
+          if (xtermRef.current !== terminal) return;
+        } else {
+          const bracketedPaste = selectTerminalBracketedPasteMode(state);
+          if (bracketedPaste !== undefined && bracketedPaste !== terminal.modes.bracketedPasteMode) {
+            await new Promise<void>((resolve) => {
+              terminal.write(bracketedPaste ? '\x1b[?2004h' : '\x1b[?2004l', resolve);
+            });
+            if (xtermRef.current !== terminal) return;
+          }
+        }
         // Renderer refresh alone cannot repair an application frame that was
         // restored before the visible grid settled. Ask main for a forced resize
         // (single PTY row nudge) so the foreground app receives a real resize
@@ -1560,14 +1600,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           // path-detection — on Windows+WSL it caused Claude to cache the file but
           // never attach it to the API call (see commit 7b76ee5).
           const pasteText = (text: string) => {
-            if (!terminal) return;
-            const shouldProtectMultilinePaste = isCliPanelRef.current && !tuiActiveRef.current && /[\r\n]/.test(text);
-            if (shouldProtectMultilinePaste) {
-              sendTerminalInput(panel.id, toAgentPasteInput(text));
-              return;
-            }
-
-            terminal.paste(text);
+            pasteTerminalText(terminal, panel.id, text, isCliPanelRef.current, tuiActiveRef.current);
           };
 
           const handlePaste = (e: ClipboardEvent) => {
@@ -1605,7 +1638,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
             if (terminalRuntimeRef.current.isRemoteMode) {
               if (text && !isClipboardImagePlaceholderText(text) && !disposed && terminal) {
-                terminal.paste(text);
+                pasteText(text);
               } else {
                 setToastMessage('Native image clipboard paste is unavailable in remote mode. Use drag and drop or browser image paste instead.');
                 scheduleToastClear(2500);
@@ -1841,7 +1874,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                   lines,
                 );
                 if (response?.success && response.data && terminal && !disposed) {
-                  terminal.paste(response.data.content);
+                  pasteText(response.data.content);
                   setToastMessage(`Pasted ${response.data.lineCount} lines from ${response.data.panelTitle}`);
                 } else {
                   setToastMessage('Failed — no scrollback available');

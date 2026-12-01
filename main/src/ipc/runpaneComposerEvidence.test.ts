@@ -115,6 +115,21 @@ describe('assessComposerEvidence', () => {
       agentType: 'agy',
     })).toBe('cleared');
 
+    const longSingleLine = 'x'.repeat(1001);
+    expect(assessComposerEvidence({
+      beforeText: agyFrame('> [Pasted text #1 1001 chars]'),
+      afterText: agyFrame('> [Pasted text #1 1001 chars]'),
+      stagedText: longSingleLine,
+      agentType: 'agy',
+    })).toBe('staged');
+
+    expect(assessComposerEvidence({
+      beforeText: agyFrame('> [Pasted text #1 1001 chars]'),
+      afterText: agyFrame('>'),
+      stagedText: longSingleLine,
+      agentType: 'agy',
+    })).toBe('cleared');
+
     const placeholderOnly = agyFrame('> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)', ['auto · gemini-4-neon-high']);
     expect(assessComposerEvidence({
       beforeText: placeholderOnly,
