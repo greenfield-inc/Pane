@@ -134,7 +134,7 @@ function BoxAction({ testID, label, hint, ios, android, tinted: alwaysTinted = f
       accessibilityHint={hint}
       accessibilityState={{ disabled, selected }}
       disabled={disabled}
-      hitSlop={4}
+      hitSlop={TARGET_SLOP}
       onPress={() => {
         void Haptics.selectionAsync();
         onPress();
@@ -168,6 +168,7 @@ function SendButton({ hasText, sending, dimmed, onPress }: { hasText: boolean; s
   return (
     <Focusable enabled={!dimmed} onActivate={() => { if (!sending) onPress(); }}>
     <Pressable
+      hitSlop={{ top: 8, bottom: 8 }}
       testID="terminal-send"
       accessibilityRole="button"
       accessibilityLabel={hasText ? 'Send' : 'Enter'}
@@ -218,7 +219,7 @@ function MicButton({ voice, disabled, onSetup }: { voice: Voice; disabled: boole
         accessibilityHint={voice.available || listening ? undefined : 'Sets up voice on the host first'}
         accessibilityState={{ busy, disabled: off }}
         disabled={off}
-        hitSlop={4}
+        hitSlop={TARGET_SLOP}
         onPress={() => {
           void Haptics.impactAsync(listening ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium);
           if (voice.available || listening) voice.toggle();
@@ -268,6 +269,8 @@ function RecordingTime({ startedAt }: { startedAt: number }) {
 }
 
 const ACTION = 32;
+/** Around a 32 pt icon button: 48 tall, and as wide as the row's 2 pt gaps allow (42), toward Android's 48 dp target. */
+const TARGET_SLOP = { top: 8, bottom: 8, left: 5, right: 5 };
 const ACTION_MIN = 28;
 
 const styles = StyleSheet.create({

@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { originLine } from '@shared/approvalReceipts';
@@ -26,12 +26,13 @@ import { StateScreen } from '@/features/tabs/StateScreen';
 import { perfMark } from '@/features/perf/perfMarks';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { BottomGap, Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { BottomGap, Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 
 import { ApprovalActions, ConnectedRow, QuestionActions } from './ApprovalActions';
 import { useApprovalSort } from './approvalSortPreference';
-import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalParams, approvalPosition, approvalWorkspace, connectedLink, isResolved, nextApproval, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
+import { ApprovalPagerBar, FlickCard } from './ApprovalPager';
+import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalNeighbours, approvalPager, approvalParams, approvalWorkspace, connectedLink, isResolved, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { SummaryTab } from './SummaryTab';
 import { ACTIVATE_GUARD_MS } from '@/features/controller/FocusScope';
 import { useControllerActions } from '@/features/controller/useControllerActions';
@@ -46,8 +47,15 @@ function openApproval(notifyId: string, list: ApprovalList = 'waiting') {
   router.push({ pathname: '/approval/[notifyId]', params: list === 'waiting' ? { notifyId } : { notifyId, list } });
 }
 
+/** Leaves the approval for where it was opened from: most often the Approvals list on Home. */
+function leaveApprovals() {
+  if (router.canGoBack()) router.back();
+  else router.replace('/');
+}
+
 /**
- * One approval at a time, as on the desktop's Approvals screen ("1 of N", Next), drawn as tabs: the
+ * One approval at a time, drawn as tabs under a bar with Back alone, and over a pager bar with
+ * Previous, "1 of N" and Next (D-36; a sideways flick on the card flips too): the
  * approval itself first, then the Summary and each related file or page opened from it, then the
  * tabs of the Session it belongs to (its orchestrator's chat, where you can ask about it) or of
  * the Pane that asked. An item answered elsewhere steps to the next, or back home when it was the
@@ -68,17 +76,23 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
   const goHome = selection?.kind === 'home';
   useEffect(() => {
     if (moveTo) router.setParams(approvalParams(moveTo));
-    else if (goHome) {
-      if (router.canGoBack()) router.back();
-      else router.replace('/');
-    }
+    else if (goHome) leaveApprovals();
   }, [moveTo, goHome]);
 
   const item = selection?.kind === 'show' ? shared.data?.items.find(candidate => candidate.id === selection.id) : undefined;
-  const position = item ? approvalPosition(order, item.id) : null;
-  const next = item ? nextApproval(order, item.id) : null;
-  const onNext = next ? () => router.setParams(approvalParams(next)) : undefined;
-  const topBar = <ApprovalTopBar position={position} onNext={onNext} />;
+  const pager = item ? approvalPager(order, item.id, list) : null;
+  const neighbours = approvalNeighbours(order, item?.id ?? '');
+  // The side the card on screen came in from: the right for a later card (and for the one that
+  // takes an answered card's place), the left for an earlier one.
+  const at = item ? order.indexOf(item.id) : -1;
+  const [seen, setSeen] = useState({ id: '', at: -1, from: 1 as 1 | -1 });
+  if (item && seen.id !== item.id) setSeen({ id: item.id, at, from: seen.at >= 0 && at < seen.at ? -1 : 1 });
+  else if (item && seen.at !== at) setSeen({ ...seen, at });
+  const flip = (to: 'next' | 'previous') => {
+    const target = neighbours[to];
+    if (target) router.setParams(approvalParams(target));
+  };
+  const topBar = <ApprovalTopBar />;
 
   // The Summary and links opened on this item, in the order they were opened. Next starts over.
   const { panelId } = useLocalSearchParams<{ panelId?: string }>();
@@ -99,7 +113,11 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
   // first one this machine ever sent (or while the screen steps to another item).
   let content: ReactNode = null;
   if (item && shared.data) {
-    content = <ApprovalCard key={item.id} item={item} shared={shared.data} onNext={onNext} onOpenTab={openTab} />;
+    content = (
+      <FlickCard cardId={item.id} enterFrom={seen.from} neighbours={neighbours} onFlip={flip}>
+        <ApprovalCard key={item.id} item={item} shared={shared.data} onOpenTab={openTab} onRefresh={() => shared.refetch()} />
+      </FlickCard>
+    );
   } else if (selection?.kind === 'gone') {
     content = <TabFrame testID="approval-gone"><Text variant="subhead" tone="secondary">This question is no longer waiting. Nothing else is waiting on you.</Text></TabFrame>;
   } else if (shared.isError) {
@@ -118,6 +136,16 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
       const reference = item ? referenceOf(item, id) : null;
       return item && reference ? <ReferenceBody item={item} reference={reference} /> : card;
     },
+    footer: pager ? (
+      <ApprovalPagerBar
+        pager={pager}
+        onPrevious={neighbours.previous ? () => flip('previous') : undefined}
+        onNext={neighbours.next ? () => flip('next') : undefined}
+        held={item?.state === 'sent'}
+        onOpenList={leaveApprovals}
+      />
+    ) : null,
+    edgeBack: true,
   };
 
   // While the item is loading or gone, the alert's Pane stands in. A finished item's asker may be gone, so nothing mounts under it.
@@ -223,16 +251,19 @@ function Bare({ topBar, leading }: { topBar: ReactNode; leading: LeadingTabs }) 
   const tab = leading.tabs.find(candidate => candidate.id === panelId) ?? leading.tabs[0];
   return (
     <KeyboardAvoider testID="approval-bare" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
+      {/* The card takes sideways flicks, so the iPhone's swipe-back starts from the left edge only. */}
+      <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
       {topBar}
       <PanelTabs panels={[]} selectedId={tab?.id ?? null} leading={leading.tabs} onSelectLeading={id => router.setParams({ panelId: id })} />
       <LeadingBodies leading={leading} selectedId={tab?.id ?? null} />
+      {leading.footer}
       <BottomGap />
     </KeyboardAvoider>
   );
 }
 
-/** Back, "Approvals 1 of N", the machine's badge, and Next. */
-function ApprovalTopBar({ position, onNext }: { position: string | null; onNext?: () => void }) {
+/** Back, "Approvals" and the machine's badge. Nothing here flips cards: the pager bar at the bottom does. */
+function ApprovalTopBar() {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -248,30 +279,17 @@ function ApprovalTopBar({ position, onNext }: { position: string | null; onNext?
             testID="approval-back"
             accessibilityRole="button"
             accessibilityLabel="Back"
-            hitSlop={4}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            hitSlop={6}
+            onPress={leaveApprovals}
             style={({ pressed }) => [styles.square, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
           >
             <Icon ios="chevron.left" android="arrow_back" size={20} color={colors.textSecondary} />
           </Pressable>
           ) : null}
-          <View style={styles.barTitle} accessible accessibilityRole="header" accessibilityLabel={position ? `Approvals, ${position}` : 'Approvals'}>
+          <View style={styles.barTitle} accessible accessibilityRole="header" accessibilityLabel="Approvals">
             <Text variant="headline" numberOfLines={1}>Approvals</Text>
-            {position ? <Text testID="approval-position" variant="subhead" tone="muted" numberOfLines={1}>{position}</Text> : null}
           </View>
           {current ? <MachineBadge machine={current} full /> : null}
-          <Pressable
-            testID="approval-next"
-            accessibilityRole="button"
-            accessibilityLabel="Next approval"
-            accessibilityState={{ disabled: !onNext }}
-            disabled={!onNext}
-            hitSlop={4}
-            onPress={onNext}
-            style={({ pressed }) => [styles.square, { opacity: onNext ? 1 : 0.35, borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
-          >
-            <Icon ios="chevron.right" android="chevron_right" size={20} color={colors.textSecondary} />
-          </Pressable>
         </View>
       </View>
       <ConnectionBar notice={notice} onRetry={retry} />
@@ -311,8 +329,14 @@ function CardSkeleton() {
  * related links, its answer controls (the Notify sheet's, or Yes and No for an agent's prompt),
  * its receipts, and Close, Override or Reopen. An older machine's mirror is read-only.
  */
-function ApprovalCard({ item, shared, onNext, onOpenTab }: { item: NotifyItem; shared: NotifySharedState; onNext?: () => void; onOpenTab: (id: string) => void }) {
+function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem; shared: NotifySharedState; onOpenTab: (id: string) => void; onRefresh: () => Promise<unknown> }) {
   const theme = useTheme();
+  // Pull down to read Approvals again: an answer given elsewhere, a card the agent updated.
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => {
+    setRefreshing(true);
+    void onRefresh().catch(() => undefined).then(() => setRefreshing(false));
+  };
   const { profile } = useDaemon();
   const [answeredHere, setAnsweredHere] = useState<AnsweredHere | null>(null);
   // The A that opened this item (+ or a row) can't also answer it.
@@ -362,14 +386,14 @@ function ApprovalCard({ item, shared, onNext, onOpenTab }: { item: NotifyItem; s
       <>
         <Text variant="footnote" tone="muted">{state.title}</Text>
         <SentLine summary={state.summary} />
-        <View style={styles.actions}>
-          {state.kind === 'held' || undoing ? (
+        {/* Moving on is the pager bar's Next, which turns primary while this is held. */}
+        {state.kind === 'held' || undoing ? (
+          <View style={styles.actions}>
             <View style={styles.action}>
               <Button testID="notify-undo" title="Undo" variant="secondary" loading={undoing} onPress={() => command.mutate([{ type: 'undo', id: item.id }])} />
             </View>
-          ) : null}
-          {onNext ? <View style={styles.action}><Button testID="approval-card-next" title="Next" variant="secondary" onPress={onNext} /></View> : null}
-        </View>
+          </View>
+        ) : null}
       </>
     );
   } else if (state.kind === 'closed') {
@@ -382,7 +406,8 @@ function ApprovalCard({ item, shared, onNext, onOpenTab }: { item: NotifyItem; s
   }
 
   return (
-    <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, { backgroundColor: theme.colors.background }]} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled">
+    <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, { backgroundColor: theme.colors.background }]} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled"
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.textMuted} colors={[theme.colors.accent]} progressBackgroundColor={theme.colors.surfaceRaised} />}>
       <View style={styles.metaRow}>
         <Icon ios="checkmark.circle" android="check_circle" size={15} color={finished ? theme.colors.textMuted : theme.colors.warning} />
         <Text variant="footnote" tone="secondary" numberOfLines={1} style={[styles.fill, styles.bold]}>{approvalKindLabel(item)}</Text>
@@ -420,7 +445,7 @@ function LinkChips({ item, shared, onOpenTab }: { item: NotifyItem; shared: Noti
     if (link && 'approval' in link) {
       const target = approvalLinkTarget(shared, link.approval, Date.now());
       if (target) openApproval(target.id, target.list);
-      else Alert.alert(`Couldn’t open ${link.label}`, `${profile.label} doesn’t list it on Approvals: it may be older than a day or named by its Q-n. Open it in Pane on ${profile.label}.`);
+      else toastFailure(`Couldn’t open ${link.label}`, `${profile.label} doesn’t list it on Approvals: it may be older than a day or named by its Q-n. Open it in Pane on ${profile.label}.`);
       return;
     }
     onOpenTab(linkTab(index));
@@ -452,7 +477,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   bold: { fontWeight: '600' },
   bar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 2 },
-  barTitle: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  barTitle: { flex: 1, minWidth: 0 },
   square: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   cardContent: { padding: 16, gap: 8 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },

@@ -16,11 +16,15 @@ export interface ButtonProps {
   loading?: boolean;
   disabled?: boolean;
   icon?: React.ReactNode;
+  /** Drawn after the title, such as Next's chevron. */
+  trailingIcon?: React.ReactNode;
+  /** What a screen reader says in place of the title. */
+  accessibilityLabel?: string;
   testID?: string;
   accessibilityHint?: string;
 }
 
-export function Button({ title, onPress, variant = 'primary', loading, disabled, icon, testID, accessibilityHint }: ButtonProps) {
+export function Button({ title, onPress, variant = 'primary', loading, disabled, icon, trailingIcon, accessibilityLabel, testID, accessibilityHint }: ButtonProps) {
   const theme = useTheme();
   const inactive = disabled || loading;
   const background = {
@@ -39,7 +43,7 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={title}
+      accessibilityLabel={accessibilityLabel ?? title}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled: inactive, busy: loading }}
       disabled={inactive}
@@ -62,6 +66,7 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
       <View style={styles.content}>
         {loading ? <ActivityIndicator color={variant === 'primary' ? theme.colors.onAccent : theme.colors.accentText} /> : icon}
         <Text variant="callout" tone={tone} style={styles.label}>{title}</Text>
+        {trailingIcon}
       </View>
     </Pressable>
     </View>
@@ -73,6 +78,6 @@ const styles = StyleSheet.create({
   // PWA: rounded-md px-4 py-2.5 text-sm font-semibold, 1px border on outlined buttons.
   frame: { overflow: 'hidden' },
   base: { minHeight: 44, paddingHorizontal: 16, justifyContent: 'center', borderWidth: 1 },
-  label: { fontWeight: '600' },
+  label: { fontWeight: '600', flexShrink: 1 },
   content: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
 });

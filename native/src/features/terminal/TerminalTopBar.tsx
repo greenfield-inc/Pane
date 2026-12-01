@@ -46,7 +46,7 @@ export function TerminalTopBar({ paneName, onClearScrollback }: { paneName: stri
               testID="terminal-back"
               accessibilityRole="button"
               accessibilityLabel={paneName ? `Back from ${paneName}` : 'Back'}
-              hitSlop={4}
+              hitSlop={6}
               onPress={() => router.back()}
               style={({ pressed }) => [
                 styles.back,
@@ -82,7 +82,7 @@ export function TerminalTopBar({ paneName, onClearScrollback }: { paneName: stri
             testID="terminal-more"
             accessibilityRole="button"
             accessibilityLabel="More"
-            hitSlop={4}
+            hitSlop={6}
             onPress={() => setMenuOpen(true)}
             style={({ pressed }) => [
               styles.more,

@@ -1,11 +1,11 @@
 import { router } from 'expo-router';
-import { Alert } from 'react-native';
 
 import { passwordProblem } from '@/auth/computers';
 import { useHostsStore } from '@/auth/hostsStore';
 import { useDaemon } from '@/daemon';
 import { useComputers, useConnectComputer } from '@/features/computers/useComputers';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { toastFailure } from '@/ui';
 
 import { listMachines, type Machine } from './machines';
 
@@ -56,7 +56,7 @@ export function useSelectMachine() {
       return;
     }
     connect.mutate({ machine: tailnet, domain }, {
-      onError: error => (passwordProblem(error) ? askPassword(machine) : Alert.alert(`Couldn’t connect to ${machine.name}`, error.message)),
+      onError: error => (passwordProblem(error) ? askPassword(machine) : toastFailure(`Couldn’t connect to ${machine.name}`, error)),
     });
   };
 

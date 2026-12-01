@@ -417,8 +417,8 @@ composer marks it in amber like a mode that never asks.
   agent's activity. **Copy conversation** above the thread copies the whole
   conversation, including messages scrolled out of the window, under **You:**
   and the agent's name, with each tool step as one short line and no raw output. Code blocks have their own copy button. On the
-  phone app, each message has a copy action, and a long press on a reply copies
-  it.
+  phone app, each message has a copy action, and a long press on a message
+  selects its text.
 - **Attachments** (desktop and PWA): drop photos and files anywhere on the chat,
   paste them into the composer, or pick them with **+**. An image the agent
   takes (PNG, JPEG, WebP or GIF up to 5 MB, the most Anthropic's API takes as
@@ -445,7 +445,7 @@ and notices fold into one row, "Worked for 27s", that opens to them.
 The latest turn says when it finished (D-202): "Worked for 27s · 2:04 PM", or
 "2:04 PM" alone when it did nothing but answer. An older time reads "Yesterday
 4:12 PM" or "Nov 3, 4:12 PM", in the person's locale. Every other message shows
-its time on hover; on the phone, a long press shows it. A conversation reopened
+its time on hover; on the phone, a tap on your own message shows it. A conversation reopened
 after a restart keeps the times of its last 200 turns; older turns show none.
 
 The conversation stays in the order things happened (D-193). Claude can start a

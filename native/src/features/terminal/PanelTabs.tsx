@@ -2,11 +2,11 @@ import { pausedMarkOf, type ToolPanel, type ToolPanelType } from '@shared/types/
 import * as Haptics from 'expo-haptics';
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { useEffect, useRef } from 'react';
-import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
-import { Icon, Text } from '@/ui';
+import { Icon, showActionMenu, Text } from '@/ui';
 
 import { PausedBadge } from '../panes/StatusBadge';
 import { tabView } from './panels';
@@ -30,28 +30,14 @@ const CHAT = { ios: 'bubble.left', android: 'chat_bubble', label: 'chat' } as co
 
 /** A long press's menu for tab `title`: View live (a page tab an agent used), Close or Cancel. */
 export function offerClose(title: string, close: () => void, viewLive?: () => void, extra?: TabMenuAction) {
-  const actions = [
-    ...(extra ? [extra] : []),
-    ...(viewLive ? [{ label: 'View live', onPress: viewLive }] : []),
-  ];
-  if (Platform.OS === 'ios') {
-    const options = [...actions.map(action => action.label), 'Close', 'Cancel'];
-    const closeIndex = actions.length;
-    ActionSheetIOS.showActionSheetWithOptions(
-      { title, options, destructiveButtonIndex: closeIndex, cancelButtonIndex: closeIndex + 1 },
-      index => {
-        if (index === closeIndex) close();
-        else actions[index]?.onPress();
-      },
-    );
-  } else {
-    // Android shows three buttons at most; with two actions, a tap outside the dialog cancels.
-    Alert.alert(title, undefined, [
-      ...(actions.length < 2 ? [{ text: 'Cancel', style: 'cancel' as const }] : []),
-      ...actions.map(action => ({ text: action.label, onPress: action.onPress })),
-      { text: 'Close', style: 'destructive', onPress: close },
-    ], { cancelable: true });
-  }
+  showActionMenu({
+    title,
+    actions: [
+      ...(extra ? [{ ...extra, icon: { ios: 'rectangle.split.2x1', android: 'vertical_split' } as const }] : []),
+      ...(viewLive ? [{ label: 'View live', icon: { ios: 'play.circle', android: 'play_circle' } as const, onPress: viewLive }] : []),
+      { label: 'Close', icon: { ios: 'xmark', android: 'close' } as const, destructive: true, onPress: close },
+    ],
+  });
 }
 
 /** A tab menu's action beside Close, such as Open beside. */
@@ -176,7 +162,8 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         testID="panel-tab-add"
         accessibilityRole="button"
         accessibilityLabel="Add tool"
-        hitSlop={6}
+        // 30 across with 9 around it: Android's 48 dp target.
+        hitSlop={9}
         onPress={onAdd}
         style={({ pressed }) => [
           styles.add,
@@ -233,42 +220,52 @@ function StripTab({ id, title, icon, accessibilityLabel, accessibilityHint, sele
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         onClose();
       } : undefined}
-      style={({ pressed }) => [
-        styles.tab,
-        {
-          borderTopLeftRadius: theme.radius.md,
-          borderTopRightRadius: theme.radius.md,
-          borderColor: colors.border,
-          backgroundColor: selected ? colors.background : pressed ? colors.surfacePressed : colors.surface,
-        },
-      ]}
+      // The touch target is the strip's full 48; the tab drawn in it is 36. Android gives a view
+      // no touches outside its parent, so slop around a 36 pt tab in a 36 pt strip added nothing.
+      style={styles.target}
     >
-      {paused ? <PausedBadge /> : null}
-      <Icon ios={icon.ios} android={icon.android} size={16} color={tint} />
-      <Text variant="callout" style={[styles.label, { color: tint }, dimmed && !selected && styles.dimmed]} numberOfLines={1}>
-        {title}
-      </Text>
+      {({ pressed }) => (
+        <View
+          style={[
+            styles.tab,
+            {
+              borderTopLeftRadius: theme.radius.md,
+              borderTopRightRadius: theme.radius.md,
+              borderColor: colors.border,
+              backgroundColor: selected ? colors.background : pressed ? colors.surfacePressed : colors.surface,
+            },
+          ]}
+        >
+          {paused ? <PausedBadge /> : null}
+          <Icon ios={icon.ios} android={icon.android} size={16} color={tint} />
+          <Text variant="callout" style={[styles.label, { color: tint }, dimmed && !selected && styles.dimmed]} numberOfLines={1}>
+            {title}
+          </Text>
+        </View>
+      )}
     </Pressable>
     </Focusable>
   );
 }
 
+/** A tab's touch target, and so the strip's height: Android's 48 dp. */
+const TAB_TARGET = 48;
+
 const styles = StyleSheet.create({
   bar: {
-    minHeight: 40,
+    minHeight: TAB_TARGET,
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 8,
     paddingHorizontal: 8,
-    paddingTop: 4,
     borderBottomWidth: 1,
   },
   scroll: { flex: 1 },
   tabs: { alignItems: 'flex-end', gap: 4 },
+  target: { height: TAB_TARGET, maxWidth: 192, justifyContent: 'flex-end' },
   // Open at the bottom, so the tab reads as attached to the terminal below it.
   tab: {
     height: 36,
-    maxWidth: 192,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

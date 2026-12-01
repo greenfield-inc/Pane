@@ -8,7 +8,7 @@ export interface ScreenProps {
   children: ReactNode;
   /** Scrollable content that sits under a native (large-title) header. */
   scroll?: boolean;
-  /** Safe-area edges to pad. Screens under a native header only need the bottom. */
+  /** Safe-area edges to pad. Screens under a native header need the bottom, and the sides for a phone held sideways. */
   edges?: Edge[];
   padded?: boolean;
   /** Grouped page (Settings): the gray behind ListSection cards. */
@@ -21,7 +21,7 @@ export interface ScreenProps {
  * Screen background and safe areas. Long data lists should render a
  * Legend List directly instead of passing `scroll`.
  */
-export function Screen({ children, scroll, edges = ['bottom'], padded = true, grouped, style, testID }: ScreenProps) {
+export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], padded = true, grouped, style, testID }: ScreenProps) {
   const theme = useTheme();
   const padding = padded ? theme.spacing.lg : 0;
   const backgroundColor = grouped ? theme.colors.grouped : theme.colors.background;

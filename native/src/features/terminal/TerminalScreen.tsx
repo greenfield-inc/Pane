@@ -14,7 +14,7 @@ import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { alertFailure, BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -114,7 +114,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const [contentWidth, setContentWidth] = useState(0);
   const resumePanel = useInvokeMutation<[{ panelId: string }]>('runpane:panels:resume', { invalidates: ['panels:list'] });
   const resume = (tab: ToolPanel) => resumePanel.mutate([{ panelId: tab.id }], {
-    onError: error => alertFailure('Couldn’t resume the tab', error),
+    onError: error => toastFailure('Couldn’t resume the tab', error),
   });
 
   // Tabs opened, closed or switched on the desktop show up here too. When the
@@ -257,7 +257,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     applySplit(selectTab(split, next.id));
     // The phone shows the tab either way; only the computer's own refusal is worth an alert.
     setActive.mutate([paneId, next.id], {
-      onError: error => { if (tabSwitchRefused(error, client.getState().status)) alertFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
+      onError: error => { if (tabSwitchRefused(error, client.getState().status)) toastFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
     });
     if (resumeOnOpen && next.id !== focusedPanel?.id && pausedMarkOf(next)) resume(next);
   };
@@ -272,7 +272,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   // A long press on a tab offers Close (and View live on a page tab an agent used); a tab whose agent is still at work asks once more.
   const closePanel = (tab: ToolPanel) => {
-    const close = () => deletePanel.mutate([tab.id], { onError: error => alertFailure('Couldn’t close the tab', error) });
+    const close = () => deletePanel.mutate([tab.id], { onError: error => toastFailure('Couldn’t close the tab', error) });
     const state = statuses.data?.agentStatus[tab.id];
     const confirm = state === 'working' || state === 'blocked'
       ? () => Alert.alert(`Close “${tab.title}”?`, 'Its agent is still working. Closing the tab stops it.', [
@@ -323,8 +323,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       enabled={avoidsKeyboard}
       style={[styles.fill, { backgroundColor: theme.colors.surface }]}
     >
-      {/* A watched terminal pans sideways, so swipe-back there starts from the left edge only. */}
-      <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) }} />
+      {/* A watched terminal pans sideways, and a screen's own tabs can take a sideways flick (an approval's card), so swipe-back there starts from the left edge only. */}
+      <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) && !(leadingTab && leading?.edgeBack) }} />
       {topBar ?? <TerminalTopBar paneName={title} onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined} />}
       {/* An approval's layout is final once the tabs and the tab body stop moving (perf marks). */}
       <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
@@ -387,6 +387,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       </View>
       )}
       </View>
+      {leadingTab ? leading?.footer : null}
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
     </KeyboardAvoider>
@@ -398,6 +399,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 export interface LeadingTabs {
   tabs: readonly LeadingTab[];
   render: (id: string) => ReactNode;
+  /** Sits under these tabs' bodies, above the bottom safe area (an approval's pager bar). */
+  footer?: ReactNode;
+  /** These tabs take sideways drags themselves, so the iPhone's swipe-back starts from the left edge only while one shows. */
+  edgeBack?: boolean;
 }
 
 /**
@@ -549,7 +554,6 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     const timer = setTimeout(() => setVoiceSaved(false), NOTICE_MS);
     return () => clearTimeout(timer);
   }, [voiceSaved]);
-  const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   // Input waits for a live terminal. While the connection comes back the last screen stays at full
   // strength and keys wait for it (useTerminal); past the grace window it dims.
@@ -627,16 +631,15 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   }, use(ColumnActive));
   const insertText = (text: string) => {
     composer.insert(text);
-    setClipboardError(null);
     voice.clearError();
   };
   const paste = async () => {
     try {
       const text = await Clipboard.getStringAsync();
       if (text) insertText(text);
-      else setClipboardError('Clipboard is empty or unavailable.');
+      else toastFailure('Nothing to paste: the clipboard is empty or unavailable');
     } catch {
-      setClipboardError('Clipboard access is unavailable. Paste into the input instead.');
+      toastFailure('Couldn’t read the clipboard. Paste into the box instead');
     }
   };
   const openShortcuts = () => {
@@ -729,7 +732,6 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           selection={composer.selection}
           disabled={disabled}
         />
-        {clipboardError ? <Text variant="footnote" tone="danger">{clipboardError}</Text> : null}
         {sendError ? (
           <Pressable testID="send-error" onPress={() => setSendError(null)} accessibilityHint="Dismiss">
             <Text variant="footnote" tone="danger">{sendError}</Text>
