@@ -37,15 +37,19 @@ function resolveFocusedExpandTarget(): string | null {
   });
 }
 
-const shown = (element: Element) => element.checkVisibility();
+const shown = (element: Element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
 
 /**
- * An open menu, popover or modal keeps its own Esc. A list box counts only when something opened it
+ * An open menu, popover or modal keeps its own Esc, and so does a dialog that holds focus. A list
+ * box counts only when something opened it
  * (a control with aria-haspopup says it is expanded, or it sits in a popover): the Diff file list and
  * an approval's choices are list boxes that are always there.
  */
 function popupLayerOpen(root: ParentNode = document): boolean {
   if ([...root.querySelectorAll('[aria-modal="true"], [role="menu"], [data-radix-popper-content-wrapper]')].some(shown)) return true;
+  // A non-modal Pane dialog (a popover editor, the streamed page's question) keeps Esc while it has focus (G-5).
+  const focused = document.activeElement;
+  if (focused && [...root.querySelectorAll('[role="dialog"]')].some((dialog) => shown(dialog) && dialog.contains(focused))) return true;
   const opened = [...root.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(shown);
   return opened && [...root.querySelectorAll('[role="listbox"]')].some(shown);
 }
