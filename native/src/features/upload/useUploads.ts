@@ -109,6 +109,11 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
       setPickError(error instanceof Error ? error.message : String(error));
       return;
     }
+    attachFiles(files);
+  };
+
+  /** Uploads files already on the phone: a drop, a paste or a share. */
+  const attachFiles = (files: readonly PickedFile[]) => {
     for (const file of files) {
       const id = createUploadId();
       jobs.current.set(id, { file, controller: new AbortController(), nudge: null });
@@ -153,7 +158,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
     };
   }, []);
 
-  return { receipts, attach, cancel, retry, pickError, clearPickError: () => setPickError(null) };
+  return { receipts, attach, attachFiles, cancel, retry, pickError, setPickError, clearPickError: () => setPickError(null) };
 }
 
 function createUploadId(): string {

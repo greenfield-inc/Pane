@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
+import { File, Paths } from 'expo-file-system';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Alert, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -12,6 +13,8 @@ import { pausedMarkOf, type BrowserPanelState, type EditorPanelState, type Panel
 import { offersViewLive, streamChoices, viewLive } from '@shared/utils/streamChoice';
 import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
 import { dictationForTerminal } from '@shared/voice/dictationMic';
+
+import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
@@ -41,7 +44,11 @@ import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet';
 import { PlaceholderTab } from '../tabs/PlaceholderTab';
 import { ChatTabBody } from '../chatTab/ChatTabBody';
 import { LinkPane } from '../links/LinkMenu';
+import { ContentReceiver } from '../receive/ContentReceiver';
+import { ANY_FILE } from '../receive/received';
+import { ShareDestination, useTakeShare } from '../receive/useTakeShare';
 import { AttachSheet } from '../upload/AttachSheet';
+import { toPickedFile } from '../upload/pickFiles';
 import { UploadReceipts } from '../upload/UploadReceipts';
 import { useUploads } from '../upload/useUploads';
 import { dictationMaySend, joinDictation } from '../voice/dictationRules';
@@ -324,6 +331,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   return (
     <ColumnActive value={focused}>
+    <ShareDestination value={session?.session.id ?? paneId}>
     <KeyboardAvoider
       testID="pane-detail-screen"
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
@@ -398,6 +406,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
     </KeyboardAvoider>
+    </ShareDestination>
     </ColumnActive>
   );
 }
@@ -662,11 +671,28 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     composer.insert(text);
     voice.clearError();
   };
+  // Files dropped on the box, pasted into it, sent from the keyboard or shared into Pane: upload each and insert its host path.
+  const receiveFiles = (content: ReceivedContent) => {
+    if (content.error) uploads.setPickError(content.error);
+    if (!content.files.length) return;
+    if (isDemoProfile(profile)) return explainDemoLimit('Sending files');
+    uploads.attachFiles(content.files.map(file => toPickedFile(file.uri, file.name, file.mimeType)));
+  };
+  useTakeShare(use(ColumnActive) && !readOnly && !disabled, shared => {
+    if (shared.text) insertText(shared.text);
+    receiveFiles(shared);
+  });
   const paste = async () => {
     try {
       const text = await Clipboard.getStringAsync();
-      if (text) insertText(text);
-      else toastFailure('Nothing to paste: the clipboard is empty or unavailable');
+      if (text) return insertText(text);
+      // A copied screenshot: upload it like an attached photo.
+      const image = disabled ? null : await Clipboard.getImageAsync({ format: 'png' });
+      const data = image?.data.split(',')[1];
+      if (!data) return toastFailure('Nothing to paste: the clipboard is empty or unavailable');
+      const file = new File(Paths.cache, `pasted-${Date.now()}.png`);
+      file.write(data, { encoding: 'base64' });
+      receiveFiles({ files: [{ uri: file.uri, name: file.name, mimeType: 'image/png', size: file.size }] });
     } catch {
       toastFailure('Couldn’t read the clipboard. Paste into the box instead');
     }
@@ -740,6 +766,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
+        <ContentReceiver accepts={ANY_FILE} enabled={!disabled} onReceive={receiveFiles}>
         <TerminalInputBar
           draft={draft}
           onChangeDraft={onChangeDraft}
@@ -758,6 +785,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           selection={composer.selection}
           disabled={disabled}
         />
+        </ContentReceiver>
         {sendError ? (
           <Pressable testID="send-error" onPress={() => setSendError(null)} accessibilityHint="Dismiss">
             <Text variant="footnote" tone="danger">{sendError}</Text>
