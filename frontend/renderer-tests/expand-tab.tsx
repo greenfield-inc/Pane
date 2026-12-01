@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../../shared/types/notify';
 import { DEFAULT_APPEARANCE } from '../../shared/types/appearance';
@@ -8,6 +9,11 @@ import { ApprovalColumn } from '../src/components/approvals/ApprovalColumn';
 import { AutopilotStack } from '../src/components/autopilot/AutopilotStack';
 import { useAutopilotStore } from '../src/stores/autopilotStore';
 import type { AutopilotSnapshot } from '../../shared/types/autopilot';
+import type { TodoAttachment, TodoDetail, TodoRecord } from '../../shared/types/todos';
+import { TodoSplit } from '../src/components/todos/page/TodoSplit';
+import type { TodoSplitItem } from '../src/components/todos/page/splitTabs';
+import { expandMenuItem } from '../src/components/expand/expandMenu';
+import { browserExpandId } from '../src/stores/expandedTabStore';
 import { BrowserLayer, BrowserSlot } from '../src/components/panels/browser/BrowserLayer';
 import { useExpandHotkeys } from '../src/components/expand/useExpandHotkeys';
 import { useConfigStore } from '../src/stores/configStore';
@@ -31,6 +37,8 @@ const api = {
   appearanceSnapshot: undefined,
   // The toolbar's Ports count: nothing listening.
   invoke: (channel: string) => (channel === 'ports:list' ? Promise.resolve({ host: 'this machine', ports: [] }) : empty()),
+  // An approval's Summary: a long page Pane writes, in its sandboxed frame.
+  machines: { read: () => Promise.resolve({ data: { kind: 'template', html: `<!doctype html><html><body style="margin:0;padding:16px;font:14px system-ui">${Array.from({ length: 120 }, (_, line) => `<p>Summary line ${line + 1}: what is being decided and why.</p>`).join('')}</body></html>` } }) },
   // A document on the Autopilot stack (&doc=text): its text, which plain Chromium shows (it has no <webview>).
   autopilot: { readDoc: (file: string) => Promise.resolve({ kind: 'text', path: file, text: Array.from({ length: 60 }, (_, line) => `Round 13 notes, line ${line + 1}: the to-dos and Forms direction.`).join('\n') }) },
 };
@@ -73,11 +81,36 @@ useAutopilotStore.setState({ snapshot: {
 } as AutopilotSnapshot });
 useApprovalColumnStore.setState((state) => ({ open: { ...state.open, approvals: { itemId: item.id, tab: 'link:0:Web prototype' } } }));
 
+// The browser tab's slot: shown, switched away (another tab in its split), or closed.
+type SlotState = 'active' | 'inactive' | 'closed';
+let slotState: SlotState = new URLSearchParams(location.search).has('inactive') ? 'inactive' : 'active';
+const slotListeners = new Set<() => void>();
+const setSlot = (next: SlotState) => { slotState = next; for (const listener of slotListeners) listener(); };
+const subscribeSlot = (listener: () => void) => { slotListeners.add(listener); return () => slotListeners.delete(listener); };
+
 // SAFETY: tests/renderer/expand-tab.renderer.ts declares this hook's shape.
 Object.assign(window, { expandTabTest: {
   expanded: () => useExpandedTabStore.getState().expandedId,
   showTab: (tab: string) => useApprovalColumnStore.getState().setTab('approvals', item.id, tab),
+  setSlot,
+  // The tab menu's Expand, on the browser tab: `select` shows the tab first, as the strip's menu does.
+  menuExpand: (select: boolean) => expandMenuItem(browserExpandId(browserPanel.id), select ? () => setSlot('active') : undefined).onClick?.(),
 } });
+
+function Slot() {
+  const state = useSyncExternalStore(subscribeSlot, () => slotState);
+  return state === 'closed' ? <div className="p-4 text-text-secondary">Another tab</div> : <BrowserSlot panel={browserPanel} isActive={state === 'active'} />;
+}
+
+// A to-do with the mock-up attached (?surface=todo), its split showing the attachment.
+const attachment: TodoAttachment = { id: 1, todoNumber: 7, kind: 'mockup', target: PAGE_URL, label: 'Web prototype', addedBy: 'you', source: 'attached', addedAt: Date.now() - 60_000 };
+/** The fields of a to-do the split reads. */
+type FixtureTodo = Pick<TodoDetail, 'machine' | 'attachments'> & { todo: Pick<TodoRecord, 'number' | 'ref' | 'title'> };
+const fixtureTodo: FixtureTodo = { todo: { number: 7, ref: 'T-7', title: 'Review the web prototype' }, machine: 'This Mac', attachments: [{ attachments: [attachment] }] };
+// SAFETY: the split reads only FixtureTodo's fields of a to-do.
+const todoDetail = fixtureTodo as TodoDetail;
+const todoItem: TodoSplitItem = { kind: 'attachment', attachment };
+
 
 function Hotkeys() {
   useExpandHotkeys();
@@ -99,13 +132,21 @@ createRoot(document.getElementById('root')!).render(
       <div className="h-[38px] shrink-0 bg-bg-chrome" data-testid="window-title-bar" />
       <div className="flex min-h-0 flex-1">
         <aside className="w-[240px] shrink-0 border-r border-border-primary p-3 text-text-primary" data-testid="sidebar">Sidebar</aside>
-        <div className="w-[420px] shrink-0 border-r border-border-primary" data-testid="split-left"><Chat /></div>
+        <div className="flex w-[420px] shrink-0 flex-col border-r border-border-primary" data-testid="split-left">
+          {/* Always on screen, like the Diff tab's file list: never a popup that keeps Esc (F-1). */}
+          <div role="listbox" aria-label="Changed files" className="shrink-0 border-b border-border-primary p-2 text-[12px] text-text-secondary" data-testid="persistent-listbox">
+            <div role="option" aria-selected="true">README.md</div>
+          </div>
+          <div className="min-h-0 flex-1"><Chat /></div>
+        </div>
         <div className="relative flex min-w-0 flex-1" data-testid="split-right">
           {surface === 'approval'
             ? <ApprovalColumn surface="approvals" itemId={item.id} order={[item.id]} onSelect={() => undefined} groupLabel="To-dos approvals" items={[item]} />
             : surface === 'autopilot'
               ? <div className="flex min-w-0 flex-1 flex-col"><AutopilotStack /></div>
-              : <BrowserSlot panel={browserPanel} isActive />}
+              : surface === 'todo'
+                ? <TodoSplit detail={todoDetail} split={{ all: [todoItem], extras: [], closed: [], items: [todoItem], active: 0, hidden: false, reveal: null, todoShown: false }} dispatch={() => undefined} approval={null} onOpenApproval={() => undefined} onCloseApproval={() => undefined} onAttached={() => undefined} idBase="fixture" />
+                : <Slot />}
         </div>
       </div>
     </div>

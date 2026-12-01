@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 declare global {
   interface Window {
-    expandTabTest: { expanded: () => string | null; showTab: (tab: string) => void };
+    expandTabTest: { expanded: () => string | null; showTab: (tab: string) => void; setSlot: (state: 'active' | 'inactive' | 'closed') => void; menuExpand: (select: boolean) => void };
     expandTabMarks: { removed: number; page: Element | null; webview: Element | null };
   }
 }
@@ -73,7 +73,9 @@ test.describe('expand a tab to fill the window (T-161)', () => {
     // Nothing under it moved.
     expect(await layout(page)).toEqual(before);
 
-    // Esc in Pane's own controls collapses it.
+    // Esc in Pane's own controls collapses it, though a list box sits on screen (the Diff tab's file
+    // list is one): only a list box something opened keeps Esc (F-1).
+    await expect(page.getByTestId('persistent-listbox')).toBeVisible();
     await page.locator(pageSelector).getByTestId('expand-tab').focus();
     await page.keyboard.press('Escape');
     await expect(page.locator(pageSelector)).not.toHaveAttribute('data-expanded', 'true');
@@ -152,5 +154,136 @@ test.describe('expand a tab to fill the window (T-161)', () => {
     await expect.poll(() => page.evaluate(() => window.expandTabTest.expanded())).toBeNull();
     await expect(page.locator('[data-expand-ancestor]')).toHaveCount(0);
     await expect(page.getByTestId('approval-tabs').getByTestId('expand-tab')).toHaveCount(0);
+  });
+
+  const expanded = (page: Page) => page.evaluate(() => window.expandTabTest.expanded());
+
+  test('F-5: an expanded browser tab collapses when its split shows another tab, or the tab closes', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=split');
+    const pageSelector = '[data-browser-page="b1"]';
+    await expect(page.locator(`${pageSelector} webview`)).toHaveCount(1);
+    const slot = await rectOf(page, '[data-browser-slot="b1"]');
+    for (const away of ['inactive', 'closed'] as const) {
+      await page.evaluate(() => window.expandTabTest.setSlot('active'));
+      await page.locator(pageSelector).getByTestId('expand-tab').click();
+      await expect.poll(() => expanded(page)).toBe('browser:b1');
+      await page.evaluate((state) => window.expandTabTest.setSlot(state), away);
+      await expect.poll(() => expanded(page)).toBeNull();
+      // A closed tab's page leaves the layer here (no agent holds it); one switched away stays, hidden.
+      if (away === 'inactive') await expect(page.locator(pageSelector)).not.toHaveAttribute('data-expanded', 'true');
+      else await expect(page.locator(`${pageSelector}[data-expanded="true"]`)).toHaveCount(0);
+    }
+    // Shown again, it is back in its place, not over the window.
+    await page.evaluate(() => window.expandTabTest.setSlot('active'));
+    await expect.poll(() => rectOf(page, pageSelector)).toEqual(slot);
+  });
+
+  test('F-5: the tab menu\'s Expand on a tab not in view shows it, then expands it; with nothing showing it, it gives up', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=split&inactive');
+    const pageSelector = '[data-browser-page="b1"]';
+    // The menu shows the tab first: it comes into view expanded and stays so.
+    await page.evaluate(() => window.expandTabTest.menuExpand(true));
+    await expect(page.locator(pageSelector)).toHaveAttribute('data-expanded', 'true');
+    await page.waitForTimeout(1500);
+    expect(await expanded(page)).toBe('browser:b1');
+    await page.keyboard.press(EXPAND_KEY);
+    await expect.poll(() => expanded(page)).toBeNull();
+    // Expanded while its tab stays out of view: after a moment it collapses instead of waiting forever.
+    await page.evaluate(() => window.expandTabTest.setSlot('inactive'));
+    await page.evaluate(() => window.expandTabTest.menuExpand(false));
+    await expect.poll(() => expanded(page)).toBe('browser:b1');
+    await expect.poll(() => expanded(page), { timeout: 3000 }).toBeNull();
+  });
+
+  test('F-5: a to-do\'s attached page expands over the window and collapses in place, without remounting it', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=todo');
+    const region = '[data-testid="todo-split-attachment"] [data-testid="expandable-region"]';
+    await expect(page.locator(`${region} webview`)).toHaveCount(1);
+    const before = await layout(page);
+    const placed = await rectOf(page, region);
+    await markPage(page, region);
+    await page.getByTestId('todo-split-filebar').getByTestId('expand-tab').click();
+    await expect(page.locator(region)).toHaveAttribute('data-expanded', 'true');
+    expect(await rectOf(page, region)).toEqual({ left: 0, top: TITLE_BAR, width: 1400, height: 900 - TITLE_BAR });
+    await page.keyboard.press(EXPAND_KEY);
+    await expect(page.locator(region)).toHaveAttribute('data-expanded', 'false');
+    expect(await rectOf(page, region)).toEqual(placed);
+    expect(await layout(page)).toEqual(before);
+    await expectSamePage(page, region);
+  });
+
+  test('F-3: a text document keeps its scroll: what the bigger size moved goes back on collapse', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=autopilot&doc=text');
+    const doc = page.getByTestId('autopilot-text-doc');
+    await expect(doc).toBeVisible();
+    // Near the end, where a taller box can't stay.
+    const before = await doc.evaluate((element) => { element.scrollTop = element.scrollHeight; return element.scrollTop; });
+    expect(before).toBeGreaterThan(0);
+    await page.getByTestId('autopilot-entry').getByTestId('expand-tab').click();
+    await expect(page.getByTestId('expandable-region')).toHaveAttribute('data-expanded', 'true');
+    await page.waitForTimeout(100);
+    expect(await doc.evaluate((element) => element.scrollTop)).toBeLessThan(before);
+    await page.keyboard.press(EXPAND_KEY);
+    await expect(page.getByTestId('expandable-region')).toHaveAttribute('data-expanded', 'false');
+    expect(await doc.evaluate((element) => element.scrollTop)).toBe(before);
+
+    // Scrolled while expanded: it stays where the person left it.
+    await page.getByTestId('autopilot-entry').getByTestId('expand-tab').click();
+    await expect(page.getByTestId('expandable-region')).toHaveAttribute('data-expanded', 'true');
+    await page.waitForTimeout(100);
+    await doc.evaluate((element) => { element.scrollTop = 40; });
+    await page.keyboard.press(EXPAND_KEY);
+    await expect(page.getByTestId('expandable-region')).toHaveAttribute('data-expanded', 'false');
+    expect(await doc.evaluate((element) => element.scrollTop)).toBe(40);
+  });
+
+  test('F-4: in an expanded Summary, the page\'s own frame still takes Esc and the Expand key', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=approval');
+    await page.evaluate(() => window.expandTabTest.showTab('summary'));
+    const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
+    await expect(frame.getByText('Summary line 1:')).toBeVisible();
+    const region = page.getByTestId('expandable-region');
+    // The Expand key from inside the frame expands it.
+    await frame.getByText('Summary line 3:').click();
+    await page.keyboard.press(EXPAND_KEY);
+    await expect(region).toHaveAttribute('data-expanded', 'true');
+    // Esc from inside the frame collapses it.
+    await frame.getByText('Summary line 3:').click();
+    await page.keyboard.press('Escape');
+    await expect(region).toHaveAttribute('data-expanded', 'false');
+    // Its scroll, read through the frame, is kept too (F-3).
+    const scroller = page.locator('[data-testid="approval-summary-frame"]');
+    const before = await scroller.evaluate((element) => {
+      // SAFETY: the locator is the Summary's <iframe>, whose srcdoc page is same-origin.
+      const root = (element as HTMLIFrameElement).contentDocument!.scrollingElement!;
+      root.scrollTop = root.scrollHeight;
+      return root.scrollTop;
+    });
+    await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
+    await expect(region).toHaveAttribute('data-expanded', 'true');
+    await page.waitForTimeout(100);
+    await page.getByTestId('expanded-bar').getByTestId('expand-tab').click();
+    await expect(region).toHaveAttribute('data-expanded', 'false');
+    // SAFETY: as above, the Summary's same-origin <iframe>.
+    expect(await scroller.evaluate((element) => (element as HTMLIFrameElement).contentDocument!.scrollingElement!.scrollTop)).toBe(before);
+  });
+
+  test('F-6: while expanded the layout underneath is inert; collapsing puts focus back on Expand', async ({ page }) => {
+    await page.goto('/renderer-tests/expand-tab.html?surface=approval');
+    const expand = page.getByTestId('approval-tabs').getByTestId('expand-tab');
+    await expand.click();
+    const region = page.getByTestId('expandable-region');
+    await expect(region).toHaveAttribute('data-expanded', 'true');
+    await expect(region).toHaveAttribute('role', 'region');
+    await expect(region).toHaveAttribute('aria-label', 'Web prototype, expanded');
+    const inert = () => page.evaluate(() => ['sidebar', 'split-left', 'approval-tabs'].map((id) => document.querySelector(`[data-testid="${id}"]`)!.closest('[inert]') !== null));
+    expect(await inert()).toEqual([true, true, true]);
+    // The title bar stays live.
+    expect(await page.evaluate(() => document.querySelector('[data-testid="window-title-bar"]')!.closest('[inert]') === null)).toBe(true);
+    // The bar's Collapse goes away as it collapses: focus returns to the Expand that opened it.
+    await page.getByTestId('expanded-bar').getByTestId('expand-tab').click();
+    await expect(region).toHaveAttribute('data-expanded', 'false');
+    await expect(expand).toBeFocused();
+    expect(await inert()).toEqual([false, false, false]);
   });
 });
