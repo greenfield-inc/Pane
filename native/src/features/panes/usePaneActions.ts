@@ -1,5 +1,6 @@
 import { Alert } from 'react-native';
 
+import { alertFailure } from '@/ui';
 import { useOpenFromHome } from '@/features/layout/wideLayout';
 import { useSetSessionPaused, useUpdateSession } from '@/features/sessions/hooks';
 
@@ -19,7 +20,7 @@ export function usePaneActions() {
   const updateSession = useUpdateSession();
   const setPanePaused = useSetPanePaused();
   const setSessionPaused = useSetSessionPaused();
-  const fail = (title: string) => (error: Error) => Alert.alert(title, error.message);
+  const fail = (title: string) => (error: Error) => alertFailure(title, error);
   const showPauseNote = (note: string | undefined) => { if (note) Alert.alert('Chat tabs keep running', note); };
 
   return {
