@@ -1,0 +1,90 @@
+import { useEffect } from 'react';
+import { useHotkey } from '../../hooks/useHotkey';
+import { usePanelStore } from '../../stores/panelStore';
+import { useSessionStore } from '../../stores/sessionStore';
+import { browserExpandId, collapseExpandedTab, toggleExpandedTab, useExpandedTabStore } from '../../stores/expandedTabStore';
+import { isTypingTarget } from '../../utils/typingTarget';
+import { isFindRootShown, innermostFirst } from '../find/findRouter';
+import { expandTargets, resolveExpandTarget } from './expandTargets';
+
+let lastInteractedId: string | null = null;
+
+function shownTargets() {
+  const hit = (x: number, y: number) => document.elementFromPoint(x, y);
+  return innermostFirst(Array.from(expandTargets(), ([id, target]) => ({ id, root: target.root() })))
+    .filter((entry): entry is { id: string; root: Element } => entry.root !== null && isFindRootShown(entry.root, hit));
+}
+
+function targetIdContaining(node: EventTarget | null): string | null {
+  if (!(node instanceof Node)) return null;
+  for (const [id, target] of expandTargets()) {
+    if (target.root()?.contains(node)) return id;
+  }
+  return null;
+}
+
+/** The tab the shortcut expands: the one with focus, else the one last used, else the focused split's tab. */
+function resolveFocusedExpandTarget(): string | null {
+  const activeElement = document.activeElement;
+  const active = activeElement && activeElement !== document.body && activeElement !== document.documentElement ? activeElement : null;
+  const sessionId = useSessionStore.getState().activeSessionId;
+  const activePanelId = sessionId ? usePanelStore.getState().activePanels[sessionId] : undefined;
+  return resolveExpandTarget<Node>({
+    active,
+    shown: shownTargets(),
+    lastInteractedId,
+    fallbackId: activePanelId ? browserExpandId(activePanelId) : null,
+  });
+}
+
+/** An open menu, popover or dialog keeps its own Esc. */
+function layerOpen(): boolean {
+  return document.querySelector('[role="menu"], [role="dialog"], [role="listbox"], [data-radix-popper-content-wrapper]') !== null;
+}
+
+/**
+ * Expand or Collapse Tab (⌘⇧↩, T-161), and Esc to collapse. Mount once, at the app root.
+ * While a tab is expanded, Esc in Pane's own controls collapses it unless a menu or dialog is
+ * open or a text field has focus; Esc inside its page is handled by useGuestEscape.
+ */
+export function useExpandHotkeys(): void {
+  useEffect(() => {
+    const remember = (event: Event) => {
+      const id = targetIdContaining(event.target);
+      if (id) lastInteractedId = id;
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (useExpandedTabStore.getState().expandedId === null) return;
+      if (isTypingTarget(event.target) || layerOpen()) return;
+      // Captured first, so Esc never also closes the approval column or Session view underneath.
+      event.preventDefault();
+      event.stopPropagation();
+      collapseExpandedTab();
+    };
+    window.addEventListener('pointerdown', remember, true);
+    window.addEventListener('focusin', remember, true);
+    window.addEventListener('keydown', onEscape, true);
+    return () => {
+      window.removeEventListener('pointerdown', remember, true);
+      window.removeEventListener('focusin', remember, true);
+      window.removeEventListener('keydown', onEscape, true);
+    };
+  }, []);
+
+  useHotkey({
+    id: 'toggle-expand-tab',
+    label: 'Expand or Collapse Tab',
+    category: 'view',
+    enabled: () => useExpandedTabStore.getState().expandedId !== null || resolveFocusedExpandTarget() !== null,
+    action: () => {
+      const expanded = useExpandedTabStore.getState().expandedId;
+      if (expanded !== null) {
+        collapseExpandedTab();
+        return;
+      }
+      const id = resolveFocusedExpandTarget();
+      if (id) toggleExpandedTab(id);
+    },
+  });
+}

@@ -1459,3 +1459,9 @@ html.window-hidden .skeleton-fade-out {
   background-color: var(--color-status-warning);
   color: var(--color-text-on-status-warning);
 }
+
+/* A page expanded to fill the window (T-161, ExpandableRegion): each ancestor is lifted over its
+   siblings, so no overlay or stacking context around it covers the expanded page. */
+[data-expand-ancestor] {
+  z-index: var(--z-expanded) !important;
+}

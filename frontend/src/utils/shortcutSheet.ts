@@ -65,6 +65,7 @@ const PLACEMENTS = {
     { command: 'cycle-tab-next-d' }, { command: 'cycle-tab-prev-a' }, { run: 'panel-tab-', label: 'Switch to tab 1–9' },
     { command: 'close-active-tab' }, { command: 'open-add-tool' }, { command: 'split-right' }, { command: 'split-down' },
     { command: 'zoom-toggle' }, { command: 'minimize-region' },
+    { command: 'toggle-expand-tab', label: 'Expand a browser tab or page to fill the window, or collapse it' },
   ],
   find: [
     { command: 'find-in-tab', label: 'Find in the focused tab, chat or approval' }, { command: 'find-next' }, { command: 'find-previous' },

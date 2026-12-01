@@ -6,6 +6,8 @@ import { PanelErrorBoundary } from '../PanelErrorBoundary';
 import { reportShownTabs, type WatchedTab } from './browserWatch';
 import { StreamedBrowserPanel } from './stream/StreamedBrowserPanel';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
+import { browserExpandId, collapseExpandedTab, useExpandedTabStore } from '../../../stores/expandedTabStore';
+import { EXPANDED_Z_INDEX, expandedArea } from '../../expand/expandTargets';
 
 const BrowserPanel = lazy(() => import('./BrowserPanel'));
 
@@ -32,6 +34,12 @@ const lastPanels = new Map<string, ToolPanel>();
 const requested = new Set<string>();
 let held: ReadonlyArray<{ panelId: string; sessionId?: string; painting?: boolean }> = [];
 const busy = new Map<string, number>();
+/** The expanded tab's id once its page was drawn over the window (T-161). */
+let drawnExpanded: string | null = null;
+/** The tab this render draws expanded over the window, if any. */
+interface DrawnExpanded { expanded: string | null }
+/** How long an expanded tab may take to come into view (its tab is selected first) before it collapses. */
+const EXPAND_SHOW_GRACE_MS = 1000;
 let version = 0;
 const listeners = new Set<() => void>();
 
@@ -71,6 +79,10 @@ export const BrowserLayer = memo(function BrowserLayer() {
   const [, relayout] = useState(0);
   // On a desktop showing another computer's Pane, tabs stream from that computer (S3).
   const remote = useRemoteRuntimeState().connectionState.mode === 'remote';
+  // An expanded tab's page is drawn over the window instead of its slot (T-161). Only its rect and
+  // stacking change: the page element stays where it is, so its webview never reloads.
+  const expandedId = useExpandedTabStore(state => state.expandedId);
+  const drawnNow: DrawnExpanded = { expanded: null };
 
   useEffect(() => {
     const onHeld = (event: Event) => {
@@ -127,6 +139,27 @@ export const BrowserLayer = memo(function BrowserLayer() {
   const shown = new Map<string, WatchedTab>();
   // Main hears which tabs this window shows, so their pages outlive a switch away.
   useEffect(() => reportShownTabs(shown));
+  // An expanded tab that leaves view (another Pane or tab shown, the tab closed) collapses, so it
+  // comes back in place next time. One expanded before it came into view gets a moment to show.
+  useEffect(() => {
+    if (!expandedId?.startsWith('browser:')) {
+      drawnExpanded = null;
+      return;
+    }
+    if (drawnNow.expanded === expandedId) {
+      drawnExpanded = expandedId;
+      return;
+    }
+    if (drawnExpanded === expandedId) {
+      drawnExpanded = null;
+      collapseExpandedTab();
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (drawnExpanded !== expandedId && useExpandedTabStore.getState().expandedId === expandedId) collapseExpandedTab();
+    }, EXPAND_SHOW_GRACE_MS);
+    return () => clearTimeout(timer);
+  });
 
   return (
     <>
@@ -139,8 +172,11 @@ export const BrowserLayer = memo(function BrowserLayer() {
         // A slot inside something hidden (Settings over the Pane) is not on screen, whatever its tab says.
         const measured = slot?.active && slot.element.isConnected && slot.element.checkVisibility() ? slot.element.getBoundingClientRect() : undefined;
         const visible = measured !== undefined && measured.width > 0 && measured.height > 0;
-        const rect = visible ? { left: measured.left, top: measured.top, width: measured.width, height: measured.height } : lastRects.get(id) ?? { left: 0, top: 0, width: 1280, height: 800 };
-        lastRects.set(id, rect);
+        const slotRect = visible ? { left: measured.left, top: measured.top, width: measured.width, height: measured.height } : lastRects.get(id) ?? { left: 0, top: 0, width: 1280, height: 800 };
+        lastRects.set(id, slotRect);
+        const expanded = visible && expandedId === browserExpandId(id);
+        if (expanded) drawnNow.expanded = expandedId;
+        const rect = expanded ? expandedArea() : slotRect;
         // A desktop showing another computer's Pane reports from the stream itself (StreamedBrowserPanel).
         // A tab this computer's own agents hold is this computer's page, even while it shows another computer.
         // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
@@ -155,13 +191,13 @@ export const BrowserLayer = memo(function BrowserLayer() {
           position: 'fixed',
           ...rect,
           // Above the panel area it covers, below every popover, dropdown and dialog.
-          zIndex: visible ? 1 : 0,
+          zIndex: expanded ? EXPANDED_Z_INDEX : visible ? 1 : 0,
           visibility: painting ? 'visible' : 'hidden',
           opacity: visible ? 1 : 0,
           pointerEvents: visible ? 'auto' : 'none',
         };
         return (
-          <div key={id} style={style} aria-hidden={!visible} inert={!visible ? true : undefined} data-browser-page={id} data-browser-page-visible={visible}>
+          <div key={id} style={style} aria-hidden={!visible} inert={!visible ? true : undefined} data-browser-page={id} data-browser-page-visible={visible} data-expanded={expanded || undefined}>
             <PanelErrorBoundary panelId={panel.id}>
               <Suspense fallback={null}>
                 {fromHost

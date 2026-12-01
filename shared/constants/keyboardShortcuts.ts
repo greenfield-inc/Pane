@@ -51,7 +51,7 @@ const STATIC_SHORTCUT_IDS = [
   'close-active-tab', 'archive-active-session', 'split-right', 'split-down',
   'focus-group-left', 'focus-group-right', 'focus-group-up', 'focus-group-down',
   'focus-next-region', 'focus-previous-region',
-  'zoom-toggle', 'minimize-region',
+  'zoom-toggle', 'minimize-region', 'toggle-expand-tab',
   'git-commit', 'git-push', 'git-soft-reset', 'git-pull',
   'git-rebase-from-main', 'git-merge-to-main', 'cycle-session-next-0',
   'cycle-session-prev-0', 'cycle-sidebar-session-next', 'cycle-sidebar-session-prev',
@@ -135,6 +135,9 @@ const APP_ENTRIES: readonly ShortcutCatalogEntry[] = [
   nav({ id: 'focus-previous-region', label: 'Focus Previous Region', category: 'navigation', scope: 'app', defaultChord: 'shift+F6' }),
   nav({ id: 'zoom-toggle', label: 'Maximize or Restore Focused Region', category: 'view', scope: 'app', defaultChord: 'mod+k mod+m' }),
   nav({ id: 'minimize-region', label: 'Minimize Focused Side Region', category: 'view', scope: 'app', defaultChord: 'mod+shift+m' }),
+  // A browser tab, or a page in an approval, fills the window and back (T-161). It reaches Pane from the page itself;
+  // terminals keep Ctrl+Shift+Enter (full-screen programs and agents bind it), so it never leaves a terminal.
+  entry({ id: 'toggle-expand-tab', label: 'Expand or Collapse Tab', category: 'view', scope: 'app', defaultChord: 'mod+shift+Enter', releaseFromTerminal: false }),
   nav({ id: 'open-machine-switcher', label: 'Open Machine Switcher', category: 'machines', scope: 'app', defaultChord: 'mod+alt+o' }),
   nav({ id: 'next-machine', label: 'Next Machine', category: 'machines', scope: 'app', defaultChord: 'mod+ctrl+]', defaultChordOther: 'mod+alt+shift+]' }),
   nav({ id: 'previous-machine', label: 'Previous Machine', category: 'machines', scope: 'app', defaultChord: 'mod+ctrl+[', defaultChordOther: 'mod+alt+shift+[' }),

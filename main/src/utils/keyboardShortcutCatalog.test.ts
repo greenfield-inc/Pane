@@ -92,7 +92,7 @@ describe('keyboard shortcut catalog', () => {
     const notReleasedFromTerminal = KEYBOARD_SHORTCUT_CATALOG
       .filter(entry => !entry.releaseFromTerminal)
       .map(entry => entry.id);
-    expect(notReleasedFromTerminal).toEqual(['send-approval', 'usage-share']);
+    expect(notReleasedFromTerminal).toEqual(['toggle-expand-tab', 'send-approval', 'usage-share']);
     const notForwarded = KEYBOARD_SHORTCUT_CATALOG.filter(entry => !entry.forwardFromWebview).map(entry => entry.id).sort();
     expect(notForwarded).toEqual(['find-in-tab', 'find-next', 'find-previous', 'send-approval', 'show-keyboard-shortcuts', 'split-down', 'split-right', 'usage-download', 'usage-share']);
     const releasedInTui = KEYBOARD_SHORTCUT_CATALOG

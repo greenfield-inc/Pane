@@ -24,6 +24,10 @@ import { usePanelFind } from '../../find/usePanelFind';
 import { closeFind, getFindBar, reportFindResult, setFindQuery, useFindBar } from '../../find/findController';
 import { createBrowserFindAdapter } from './browserFind';
 import { AgentOverlay } from './AgentDriving';
+import { ExpandButton } from '../../expand/ExpandButton';
+import { registerExpandTarget } from '../../expand/expandTargets';
+import { useGuestEscape } from '../../expand/guestEscape';
+import { browserExpandId } from '../../../stores/expandedTabStore';
 
 const COPIED_FEEDBACK_MS = 1500;
 /** The most notices a tab shows at once; older ones drop off. */
@@ -117,6 +121,10 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     setWebview(element);
   }, []);
   const devToolsPlaceholderRef = useRef<HTMLDivElement>(null);
+  // Expand to fill the window (T-161): BrowserLayer draws this tab's page element over the window.
+  const expandId = browserExpandId(panel.id);
+  useEffect(() => registerExpandTarget(expandId, { root: () => document.querySelector(`[data-browser-page="${CSS.escape(panel.id)}"]`) }), [expandId, panel.id]);
+  useGuestEscape(webview, expandId);
   // While a screen on another device controls the page's size, the page's own view takes that size
   // (so frames streamed to it are exactly the page) and shows here scaled to fit, letterboxed.
   const [pageArea, setPageArea] = useState<{ width: number; height: number } | null>(null);
@@ -912,6 +920,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             }
           />
         )}
+        <ExpandButton id={expandId} />
       </div>
 
       {/* Error feedback */}
