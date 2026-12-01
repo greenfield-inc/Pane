@@ -29,7 +29,8 @@ describe('AwayMachineLine', () => {
 
   it('is one line: the machine, since when it has been offline, and how many Sessions it folds', async () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
-    const { AwayMachineLine, formatOfflineSince } = await import('./AllMachinesSidebar');
+    const { AwayMachineLine } = await import('./AllMachinesSidebar');
+    const { formatOfflineSince } = await import('../../utils/offlineSince');
     // No zone suffix: local time, so it reads 3:10 in any time zone.
     const since = '2026-10-30T15:10:00';
     const today = new Date('2026-10-30T18:00:00');

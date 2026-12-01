@@ -37,22 +37,7 @@ import { foldAwaySessions, savedOrderAfterMove, type AllMachinesPane, type AllMa
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../../hooks/useRowReorder';
 import { cn } from '../../utils/cn';
 import { moveMarkLabel } from '../../utils/sessionMoveView';
-
-/** "9:14", in this computer's clock format. */
-function formatClock(iso: string | null): string {
-  const date = new Date(iso ?? '');
-  return Number.isNaN(date.getTime()) ? 'an unknown time' : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-/**
- * "3:10 PM" for an outage that began today, "Oct 30" for one from another day: a clock time alone
- * would read as today's.
- */
-export function formatOfflineSince(iso: string | null, now = new Date()): string {
-  const date = new Date(iso ?? '');
-  if (Number.isNaN(date.getTime())) return 'an unknown time';
-  return date.toDateString() === now.toDateString() ? formatClock(iso) : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-}
+import { formatClock, formatOfflineSince } from '../../utils/offlineSince';
 
 /** What a row's mark says of its machine's outage: a machine away long enough to fold still reads offline. */
 const markOutage = (outage: OutagePhase | null): MarkOutage | null => (outage === 'away' ? 'offline' : outage);
@@ -440,7 +425,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   const [moving, setMoving] = useState<MoveSessionTarget | null>(null);
   // The away machines opened by hand, each as `<machine id> <start of the outage it was opened in>`:
   // a machine that answers and later goes away again starts folded.
-  const [awayOpened, setAwayOpened] = useState<string[]>([]);
+  const [awayOpened, setAwayOpened] = useState<ReadonlySet<string>>(new Set());
 
   const isActivePane = (row: AllMachinesPane) => row.machine.id === activeMachineId && activeView === 'sessions' && row.pane.id === activeSessionId;
   const renderPane = (nested: boolean) => (row: AllMachinesPane) => (
@@ -563,7 +548,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
             <div className="mt-2" data-testid="all-machines-away-list">
               {away.map((group) => {
                 const opened = `${group.machine.id} ${group.since}`;
-                const expanded = awayOpened.includes(opened);
+                const expanded = awayOpened.has(opened);
                 return (
                   <AwayMachineLine
                     key={group.machine.id}
@@ -571,7 +556,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
                     since={group.since}
                     sessionCount={group.sessions.length}
                     expanded={expanded}
-                    onToggle={() => setAwayOpened((keys) => (expanded ? keys.filter((key) => key !== opened) : [...keys, opened]))}
+                    onToggle={() => setAwayOpened((keys) => new Set(expanded ? [...keys].filter((key) => key !== opened) : [...keys, opened]))}
                   >
                     {group.sessions.map((row) => renderSession(row))}
                   </AwayMachineLine>
