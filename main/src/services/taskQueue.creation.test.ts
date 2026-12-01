@@ -16,7 +16,7 @@ import { WorktreeManager } from './worktreeManager';
 import { worktreePoolManager } from './worktreePoolManager';
 import { panelManager } from './panelManager';
 import { terminalPanelManager } from './terminalPanelManager';
-import { worktreeFileSyncService } from './worktreeFileSyncService';
+import { windowsProgramLookupEnv, worktreeFileSyncService } from './worktreeFileSyncService';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 
 const send = vi.fn();
@@ -500,6 +500,17 @@ describe('setup line for a skipped node_modules copy', () => {
       'Dependency install failed: pnpm did not run the build scripts of esbuild, because nobody has approved them (ERR_PNPM_IGNORED_BUILDS)',
       'To approve them, run pnpm approve-builds in a terminal, or list them in pnpm-workspace.yaml under allowBuilds (onlyBuiltDependencies in pnpm 10), then run pnpm install',
     ]);
+  });
+
+  it('runs the install so that Windows cannot pick a package manager out of the worktree', async () => {
+    await setupLinesAfter({ failures: [], installCommand: 'pnpm install', nodeModulesCopySkipped: true, installProgramNotRun: null });
+
+    const install = vi.mocked(runner.execAsync).mock.calls.find(([command]) => command === 'pnpm install');
+    // This project is a plain folder, so its environment is the machine's own.
+    const expected = process.platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1' } : undefined;
+    expect(install?.[2]?.env).toEqual(expected);
+    expect(windowsProgramLookupEnv('windows')).toEqual({ NoDefaultCurrentDirectoryInExePath: '1' });
+    expect(windowsProgramLookupEnv('wsl')).toBeUndefined();
   });
 
   it('says that node_modules was copied because pnpm did not run, before the install starts', async () => {

@@ -240,6 +240,25 @@ function runFile(
   return run.commandRunner.execFile(file, args, cwd, options);
 }
 
+/**
+ * Windows looks for a program in the working folder before the PATH, and these commands run
+ * in folders full of repository files: a tracked `robocopy.exe` or `pnpm.cmd` would run in
+ * place of the real one. Two controls, because one setting does not cover both ways in:
+ *   - a program run directly is named by its full path under the Windows folder;
+ *   - a line run through `cmd` (a package manager, which may be a `.cmd` shim somewhere on the
+ *     PATH) gets `NoDefaultCurrentDirectoryInExePath`, which makes `cmd` skip the working folder.
+ *     That variable does nothing for a program Node starts directly.
+ * Not for WSL: there the variable would be forwarded into the distribution for nothing, and a
+ * Linux shell does not look in the working folder.
+ */
+export function windowsProgramLookupEnv(environment: ProjectEnvironment): Record<string, string> | undefined {
+  return environment === 'windows' ? { NoDefaultCurrentDirectoryInExePath: '1' } : undefined;
+}
+
+function windowsSystemProgram(name: string): string {
+  return path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', name);
+}
+
 /** Robocopy exits 0 to 7 when it worked (1 = copied, 2 to 7 = informational) and 8 or more on errors. */
 const ROBOCOPY_OK_EXIT_CODES = [1, 2, 3, 4, 5, 6, 7];
 
@@ -280,7 +299,7 @@ async function fastCopy(
   }
 
   if (environment === 'windows') {
-    await runFile(run, 'robocopy', [src, dest, '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS'], mainRepoPath, {
+    await runFile(run, windowsSystemProgram('robocopy.exe'), [src, dest, '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS'], mainRepoPath, {
       timeout: COPY_TIMEOUT_MS,
       okExitCodes: ROBOCOPY_OK_EXIT_CODES,
     });
@@ -419,8 +438,13 @@ async function installLinksNodeModules(run: SyncRun): Promise<boolean> {
   const program = STORE_LINKING_INSTALLS.get(run.installCommand);
   if (program === undefined) return false;
   try {
-    // A fixed string with no path in it. It goes through the shell so that Windows finds pnpm.cmd.
-    await run.commandRunner.execAsync(`${program} --version`, run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
+    // A fixed string with no path in it. It goes through the shell so that Windows finds pnpm.cmd
+    // on the PATH, and never one in the main checkout: see windowsProgramLookupEnv.
+    await run.commandRunner.execAsync(`${program} --version`, run.mainRepoPath, {
+      silent: true,
+      timeout: PROGRAM_CHECK_TIMEOUT_MS,
+      env: windowsProgramLookupEnv(run.environment),
+    });
     return true;
   } catch {
     run.installProgramNotRun = program;

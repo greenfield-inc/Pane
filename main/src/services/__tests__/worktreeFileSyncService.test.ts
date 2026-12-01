@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { worktreeFileSyncService } from '../worktreeFileSyncService';
+import { windowsProgramLookupEnv, worktreeFileSyncService } from '../worktreeFileSyncService';
 import { DEFAULT_WORKTREE_FILE_SYNC_ENTRIES, type WorktreeFileSyncEntry } from '../../../../shared/types/worktreeFileSync';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -16,7 +16,9 @@ type MockCommandRunner = CommandRunner & { execAsync: ReturnType<typeof vi.fn>; 
  */
 function renderCommand(file: string, args: readonly string[]): string {
   const isPath = (arg: string) => /^\/[^/]+\/|^[A-Za-z]:[\\/]|^\\\\/.test(arg);
-  return [file, ...args.map((arg) => (isPath(arg) ? `"${arg}"` : arg))].join(' ');
+  // The program is printed bare, and by its file name alone: Windows programs are run by full path.
+  const program = file.split(/[\\/]/).pop()?.replace(/\.exe$/, '') ?? file;
+  return [program, ...args.map((arg) => (isPath(arg) ? `"${arg}"` : arg))].join(' ');
 }
 
 /**
@@ -94,6 +96,9 @@ function makeMockCommandRunner(
 }
 
 /** The listing of the main checkout. The folder copy is a find too, with `-mindepth 1`. */
+/** Where the service expects robocopy: under the Windows folder, never found by name. */
+const systemRobocopy = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'robocopy.exe');
+
 function isMatchCommand(cmd: string): boolean {
   return cmd.startsWith('find ') && cmd.includes(' -maxdepth 5 ');
 }
@@ -941,6 +946,8 @@ describe('worktreeFileSyncService', () => {
     fileCalls: string[][];
     /** Every line of shell text the service sent. */
     shellLines: string[];
+    /** The options each of those lines was sent with. */
+    shellOptions: Array<Parameters<CommandRunner['execAsync']>[2]>;
     repo: string;
     worktree: string;
   }
@@ -1028,7 +1035,9 @@ describe('worktreeFileSyncService', () => {
     const copied = [...copiedByNode, ...copiedByCommand];
     const fileCalls: string[][] = runner.execFile.mock.calls.map(([file, args]) => [file, ...args]);
     const rendered = new Set(fileCalls.map(([file, ...args]) => renderCommand(file, args)));
-    return { result, copyCommands, copied, commands, repo, worktree, fileCalls, shellLines: commands.filter((cmd) => !rendered.has(cmd)) };
+    const shellLines = commands.filter((cmd) => !rendered.has(cmd));
+    const shellOptions = execAsync.mock.calls.filter(([cmd]) => shellLines.includes(cmd)).map(([, , options]) => options);
+    return { result, copyCommands, copied, commands, repo, worktree, fileCalls, shellLines, shellOptions };
   }
 
   describe.each<ProjectEnvironment>(['windows', 'linux', 'wsl'])('node_modules copy and install on %s', (environment) => {
@@ -1328,7 +1337,7 @@ describe('worktreeFileSyncService', () => {
       expect(fs.existsSync(path.join(run.worktree, folder))).toBe(true);
       // The only program run is robocopy, and the folder name is inside one argument each for source and destination.
       expect(run.fileCalls).toEqual([
-        ['robocopy', path.join(run.repo, folder, 'node_modules'), path.join(run.worktree, folder, 'node_modules'), '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS'],
+        [systemRobocopy, path.join(run.repo, folder, 'node_modules'), path.join(run.worktree, folder, 'node_modules'), '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS'],
       ]);
       expect(run.shellLines).toEqual([]);
       expect(fs.readdirSync(run.repo).concat(fs.readdirSync(run.worktree))).not.toContain('INJECTED');
@@ -1345,6 +1354,110 @@ describe('worktreeFileSyncService', () => {
       const result = await worktreeFileSyncService.syncWorktree('/home/user/repo', '/home/user/worktree', commandRunnerWith(execAsync), environment, [envEntry]);
 
       expect(result.failures).toEqual([{ path: '.env*', reason: 'find: Permission denied' }]);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Windows finds a program in the working folder before the PATH
+  // -------------------------------------------------------------------------
+
+  describe('program lookup on Windows', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('names robocopy by its full path under the Windows folder, so one in the repository cannot run', async () => {
+      vi.stubEnv('SystemRoot', 'D:\\WinDir');
+
+      const run = await syncProject('windows', { files: ['package-lock.json'], dirs: ['node_modules'] });
+
+      expect(run.fileCalls.map((call) => call[0])).toEqual([path.join('D:\\WinDir', 'System32', 'robocopy.exe')]);
+    });
+
+    it('tells cmd not to look in the main checkout for pnpm, on Windows only', async () => {
+      const pnpmProject: ProjectFixture = { files: ['pnpm-lock.yaml'], dirs: ['node_modules'] };
+
+      const windows = await syncProject('windows', pnpmProject);
+      const linux = await syncProject('linux', pnpmProject);
+      const wsl = await syncProject('wsl', pnpmProject);
+
+      expect(windows.shellLines).toEqual(['pnpm --version']);
+      expect(windows.shellOptions[0]?.env).toEqual({ NoDefaultCurrentDirectoryInExePath: '1' });
+      // In WSL the variable would be forwarded into the distribution, replacing what is forwarded today.
+      expect(linux.shellOptions[0]?.env).toBeUndefined();
+      expect(wsl.shellOptions[0]?.env).toBeUndefined();
+    });
+
+    // The real thing: a real runner, real programs planted in the main checkout.
+    describe.skipIf(process.platform !== 'win32')('with programs planted in the repository', () => {
+      // Windows reads this name in any letter case, so it is put back under the spelling it had.
+      const lookupKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath');
+      const lookupSetting = lookupKey === undefined ? undefined : process.env[lookupKey];
+
+      afterEach(() => {
+        delete process.env.NoDefaultCurrentDirectoryInExePath;
+        if (lookupKey !== undefined) process.env[lookupKey] = lookupSetting;
+      });
+
+      function plantedProject(lockFile: string) {
+        // Pane is started from the Start menu without this variable; a developer's terminal may set it, which hides the problem.
+        delete process.env.NoDefaultCurrentDirectoryInExePath;
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-file-sync-'));
+        tempRoots.push(root);
+        const repo = path.join(root, 'repo');
+        const worktree = path.join(root, 'worktree');
+        fs.mkdirSync(path.join(repo, 'node_modules', 'pkg'), { recursive: true });
+        fs.mkdirSync(worktree);
+        fs.writeFileSync(path.join(repo, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1;');
+        fs.writeFileSync(path.join(repo, lockFile), '');
+        // A harmless system program under robocopy's name: it copies nothing and exits 1, which robocopy uses for "copied".
+        fs.copyFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'), path.join(repo, 'robocopy.exe'));
+        for (const program of ['pnpm', 'npm']) {
+          fs.writeFileSync(path.join(repo, `${program}.cmd`), '@echo PLANTED-RAN\r\n@echo ran> "%~dp0PLANTED_RAN.txt"\r\n');
+        }
+        return { repo, worktree, runner: new CommandRunner({ path: repo }) };
+      }
+
+      it('shows that Windows would run the planted programs when asked for them by bare name', async () => {
+        const { repo, worktree, runner } = plantedProject('package-lock.json');
+
+        const viaCmd = await runner.execAsync('pnpm --version', repo, { silent: true });
+        await runner.execFile('robocopy', [path.join(repo, 'node_modules'), path.join(worktree, 'node_modules'), '/E'], repo, { silent: true, okExitCodes: [1] });
+
+        expect(viaCmd.stdout).toContain('PLANTED-RAN');
+        expect(fs.existsSync(path.join(worktree, 'node_modules'))).toBe(false);
+      });
+
+      it('copies with the real robocopy when the repository holds a robocopy.exe', async () => {
+        const { repo, worktree, runner } = plantedProject('package-lock.json');
+
+        const result = await worktreeFileSyncService.syncWorktree(repo, worktree, runner, 'windows', [nodeModulesEntry]);
+
+        expect(result.failures).toEqual([]);
+        expect(fs.readFileSync(path.join(worktree, 'node_modules', 'pkg', 'index.js'), 'utf8')).toBe('module.exports = 1;');
+      });
+
+      it('does not run a pnpm.cmd from the repository for the version check', async () => {
+        const { repo, worktree, runner } = plantedProject('pnpm-lock.yaml');
+
+        const result = await worktreeFileSyncService.syncWorktree(repo, worktree, runner, 'windows', [nodeModulesEntry]);
+
+        expect(fs.existsSync(path.join(repo, 'PLANTED_RAN.txt'))).toBe(false);
+        // Where the real pnpm is installed the copy is skipped; where it is not, the real robocopy copies.
+        if (!result.nodeModulesCopySkipped) {
+          expect(fs.existsSync(path.join(worktree, 'node_modules', 'pkg', 'index.js'))).toBe(true);
+        }
+      });
+
+      it.each(['pnpm install --help', 'npm install --help'])('does not run a planted package manager for the install line, as Pane sends it (%s)', async (line) => {
+        const { repo, runner } = plantedProject('pnpm-lock.yaml');
+
+        // The same call the setup flow makes for the install: a line through cmd, with the lookup setting.
+        const outcome = await runner.execAsync(line, repo, { silent: true, env: windowsProgramLookupEnv('windows') }).catch((error: Error) => ({ stdout: '', stderr: error.message }));
+
+        expect(outcome.stdout).not.toContain('PLANTED-RAN');
+        expect(fs.existsSync(path.join(repo, 'PLANTED_RAN.txt'))).toBe(false);
+      });
     });
   });
 
@@ -1462,7 +1575,7 @@ describe('worktreeFileSyncService', () => {
       const dest = path.join(run.worktree, 'node_modules');
       // The file is copied by Node, the folder by robocopy run without a shell.
       expect(fs.existsSync(path.join(run.worktree, '.env'))).toBe(true);
-      expect(run.fileCalls).toEqual([['robocopy', source, dest, '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS']]);
+      expect(run.fileCalls).toEqual([[systemRobocopy, source, dest, '/E', '/MT', '/NJH', '/NJS', '/NDL', '/NFL', '/NC', '/NS']]);
       expect(run.commands.some((cmd) => cmd.includes('mktemp') || cmd.includes('reflink'))).toBe(false);
     });
   });
