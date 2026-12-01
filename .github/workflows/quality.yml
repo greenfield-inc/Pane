@@ -46,6 +46,8 @@ jobs:
       if: github.event_name != 'merge_group'
       uses: dorny/paths-filter@v3
       with:
+        # Each list ends with this workflow and the shared actions its
+        # skippable jobs run, so a change to either runs them.
         filters: |
           runpane:
             - 'packages/runpane/**'
@@ -67,6 +69,7 @@ jobs:
             - 'scripts/runpane-test-shard.js'
             - 'scripts/fixtures/**'
             - '.github/workflows/quality.yml'
+            - '.github/actions/setup-pnpm/**'
           relay:
             - 'relay/**'
             - 'packages/runpane/src/relay*.ts'
@@ -74,6 +77,7 @@ jobs:
             - 'direct/**'
             - 'main/src/daemon/relay/**'
             - '.github/workflows/quality.yml'
+            - '.github/actions/setup-pnpm/**'
           main:
             - 'main/**'
             - 'shared/**'
@@ -81,6 +85,8 @@ jobs:
             - 'pnpm-lock.yaml'
             - 'pnpm-workspace.yaml'
             - '.github/workflows/quality.yml'
+            - '.github/actions/setup-pnpm/**'
+            - '.github/actions/fetch-electron/**'
 
     - name: Declare the jobs this run may skip
       id: manifest
