@@ -2,6 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
 import { LinkPopoverHost } from '../../frontend/src/components/links/LinkPopover';
+import { RealDictation } from './real-dictation';
+import { useDictationStore } from '../../frontend/src/stores/dictationStore';
 import type { AgentChatConfigOption } from '../../shared/types/agentChat';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
 import '../../frontend/src/index.css';
@@ -175,6 +177,40 @@ if (params.has('links')) {
     openExternal: async (url: string) => { window.qaOpened.push(`external ${url}`); return { success: true }; },
   } });
 }
+// ?dictation=<state>: the composer's mic as the desktop draws it, in one state of a recording; window.qaDictation(state)
+// moves it to another. A press on the mic, or Esc while listening, is kept in qaCalls as "dictate:<panel>".
+type DictationState = Partial<ReturnType<typeof useDictationStore.getState>>;
+const HEARD = { heard: 'run the tests again and show me', hearing: 'only the failures' };
+const IDLE: DictationState = {};
+const DICTATION = new Map<string, DictationState>([
+  ['key', {}],
+  ['no-key', { host: { availableModes: [], defaultMode: 'streaming' } }],
+  ['loading', { host: null }],
+  ['starting', { phase: 'starting', panelId: 'composer' }],
+  ['listening', { phase: 'listening', panelId: 'composer', ...HEARD }],
+  ['finishing', { phase: 'transcribing', panelId: 'composer', ...HEARD }],
+  ['elsewhere', { phase: 'listening', panelId: 'another-tab' }],
+  ['error', { problem: { text: 'The voice connection dropped. Kept what was heard.', settings: false, panelId: 'composer' } }],
+  ['no-permission', { problem: { text: "The microphone is blocked. Allow desktop apps to use it in your system's privacy settings, then try again.", settings: false, panelId: 'composer' } }],
+]);
+declare global { interface Window { qaDictation: (state: string) => void } }
+window.qaDictation = state => {
+  // An unknown name leaves the mic idle with a key. A recording in progress began seven seconds ago.
+  const named = DICTATION.get(state) ?? IDLE;
+  useDictationStore.setState({
+  ready: true, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null,
+  host: { availableModes: ['streaming'], defaultMode: 'streaming' },
+  toggle: panelId => { window.qaCalls.push(`dictate:${panelId ?? ''}`); },
+  dismiss: () => useDictationStore.setState({ problem: null }),
+    ...named,
+    startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,
+  });
+};
+const dictationParam = params.get('dictation');
+// ?dictation=real: the desktop's own dictation layer runs over the panel, so the mic records for real
+// (the test supplies the microphone, the voice service and window.electronAPI).
+const realDictation = dictationParam === 'real';
+if (dictationParam && !realDictation) window.qaDictation(dictationParam);
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
@@ -185,6 +221,7 @@ const render = (mounted: boolean) => root.render(<StrictMode>
     </div>
   </div>
   <LinkPopoverHost />
+  {realDictation && <RealDictation />}
 </StrictMode>);
 declare global { interface Window { qaSwitchAway: () => Promise<void> } }
 window.qaSwitchAway = async () => {

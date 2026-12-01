@@ -1,14 +1,19 @@
 import { AttachmentPrimitive, ComposerPrimitive, useAuiState } from '@assistant-ui/react-native';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text as RNText, View } from 'react-native';
 
 import type { ComposerMark } from '@shared/composerMentions';
+import { dictationPreview } from '@shared/voice/dictationMic';
 
 import { scaleType, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { useAutocorrectInputProps } from '../composer/autocorrectPreference';
 import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
+import { DictationMic } from '../voice/DictationMic';
+import { showsChatMic } from '../voice/dictationRules';
+import { isNarrowRow } from '../voice/dictationRules';
+import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { attachmentPreview } from './chatThread';
 
 /** One attached image in the composer, in assistant-ui's attachment scope. */
@@ -44,6 +49,8 @@ export interface ChatTabComposerProps {
   disabled: boolean;
   /** A send awaits its receipt: the draft is frozen until it is checked or retried. */
   pending: boolean;
+  /** The agent stopped: the mic is not drawn, since nothing dictated here could be sent. */
+  stopped?: boolean;
   working: boolean;
   canStop: boolean;
   canAttach: boolean;
@@ -66,18 +73,30 @@ export interface ChatTabComposerProps {
   onStop: () => void;
   /** Sends the draft: Return on a hardware keyboard, when the person's setting allows it. */
   onSubmit: () => void;
+  voice: ReturnType<typeof useVoiceDictation>;
+  /** The mic, when the host lacks a voice key: asks for it, then records. */
+  onSetupVoice: () => void;
+  /** A long-press on the mic: Live or Recorded, Send when I stop, and the host's voice keys. */
+  onVoiceOptions: () => void;
 }
 
 /**
  * The phone's composer on assistant-ui's primitives: the runtime holds the text and
  * the attached images and hands a send to the screen's onNew. Pane draws it.
+ * While dictating, the box shows the draft and the words heard so far, dimmed
+ * and read-only, without changing the draft; the finished text goes in after.
  */
-export function ChatTabComposer({ agent, placeholder, disabled, pending, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit }: ChatTabComposerProps) {
+export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
   const theme = useTheme();
   const empty = useAuiState(state => state.composer.isEmpty);
   const attached = useAuiState(state => state.composer.attachments.length > 0);
   const text = useAuiState(state => state.composer.text);
-  const sendDisabled = disabled || pending || empty;
+  const voiceBusy = voice.phase !== 'idle';
+  const previewing = voiceBusy && voice.preview.length > 0;
+  const sendDisabled = disabled || pending || empty || voiceBusy;
+  const [width, setWidth] = useState(0);
+  // On a narrow box the model label gives way to the timer, so every 44 pt target keeps its size.
+  const showSettings = settings && !(voice.phase === 'listening' && isNarrowRow(width));
   // Settings › Autocorrect (D-155). A message is prose, so it keeps sentence capitals and
   // smart punctuation, unlike the terminal's box.
   const autocorrect = useAutocorrectInputProps();
@@ -88,16 +107,21 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, working
   // Return adds a line, since a message is prose. With the person's setting on and no on-screen
   // keyboard up (a hardware keyboard), Return sends and Shift+Return adds a line (P-17).
   const keyboard = useHardwareKeyboard();
-  return <ComposerPrimitive.Root style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
+  // The preview replaces what the input shows and ignores keys, so the runtime's text stays the draft.
+  const shown = previewing
+    ? { value: dictationPreview(text, voice.preview), children: undefined, onChangeText: () => undefined }
+    : marks.length ? { value: undefined, children: markedText(text, marks, theme.chat.border) } : undefined;
+  return <ComposerPrimitive.Root onLayout={event => setWidth(event.nativeEvent.layout.width)} style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
     {attached && <ScrollView horizontal testID="chat-images" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thumbs}>
       <ComposerPrimitive.Attachments>{() => <ChatAttachment locked={pending} />}</ComposerPrimitive.Attachments>
     </ScrollView>}
     <ComposerPrimitive.Input {...autocorrect} {...keyboard.inputProps} autoCapitalize="sentences" testID="chat-input"
-      submitBehavior={keyboard.hardware ? 'submit' : 'newline'} onSubmitEditing={() => { if (keyboard.hardware && !sendDisabled) onSubmit(); }} accessibilityLabel={`Message ${agent}`} placeholder={placeholder} placeholderTextColor={theme.chat.mutedForeground}
-      onChange={event => onDraft(event.nativeEvent.text)} onSelectionChange={event => onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end)}
-      selection={caret === undefined ? undefined : { start: caret, end: caret }}
-      editable={!pending} multiline style={[scaleType(styles.input, theme.uiScale), { color: theme.chat.foreground }]}
-      {...(marks.length ? { value: undefined, children: markedText(text, marks, theme.chat.border) } : undefined)} />
+      submitBehavior={keyboard.hardware ? 'submit' : 'newline'} onSubmitEditing={() => { if (keyboard.hardware && !sendDisabled && !previewing) onSubmit(); }} accessibilityLabel={`Message ${agent}`} placeholder={placeholder} placeholderTextColor={theme.chat.mutedForeground}
+      onChange={event => { if (!previewing) onDraft(event.nativeEvent.text); }}
+      onSelectionChange={event => { if (!previewing) onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end); }}
+      selection={caret === undefined || previewing ? undefined : { start: caret, end: caret }}
+      editable={!pending && !previewing} multiline style={[scaleType(styles.input, theme.uiScale), { color: previewing ? theme.chat.mutedForeground : theme.chat.foreground }]}
+      {...shown} />
     <View style={styles.actions}>
       {canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled || pending} onPress={onAttach} android_ripple={ripple}
         style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
@@ -106,8 +130,10 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, working
       {riskyMode && <View testID="chat-risky-mode" accessible accessibilityRole="image" accessibilityLabel={`Permissions: ${riskyMode}`} style={styles.marker}>
         <Icon ios="shield.slash" android="remove_moderator" size={15} color={theme.colors.warning} />
       </View>}
+      {/* A recording already running keeps its stop key. */}
+      {showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="after" />}
       <View style={styles.spacer} />
-      {settings && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
+      {showSettings && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
         disabled={!canConfigure || disabled} onPress={onSettings} style={({ pressed }) => [styles.model, { backgroundColor: pressed ? theme.chat.muted : 'transparent', opacity: !canConfigure || disabled ? 0.5 : 1 }]}>
         {model || effort
           ? <>{model && <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.foreground }]}>{model}</Text>}

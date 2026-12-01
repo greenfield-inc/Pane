@@ -31,6 +31,7 @@ const BROWSER_SPECS = [
   'commit-dialog.spec.ts',
   'desktop-notifications.spec.ts',
   'device-tab.spec.ts',
+  'dictation.spec.ts',
   'discord-presence.spec.ts',
   'dropdown-keyboard-nav.spec.ts',
   'feedback.spec.ts',

@@ -5,6 +5,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
+import { useReadOnlyHost } from '@/daemon';
 import { InColumn, screenJustClosed, useWideLayout } from '@/features/layout/wideLayout';
 import { IconButton } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
@@ -12,6 +13,7 @@ import { Icon, useKeyboardHeight } from '@/ui';
 import { Focusable } from '@/features/controller/Focusable';
 import { ListeningBar } from '@/features/controller/ListeningBar';
 import { useControllerActions } from '@/features/controller/useControllerActions';
+import { DictationSheets, useDictationSheets } from '@/features/voice/DictationSheets';
 import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
 import { VoiceAudio } from '@/features/voice/VoiceAudio';
 import { insertAtSelection } from '@/features/composer/insertText';
@@ -61,11 +63,17 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
     if (inColumn && !wanted && screenJustClosed()) return input.current?.blur();
     onFocusChange(true);
   };
-  // While searching, a controller's R2 dictates the query.
+  // While searching, a controller's R2 dictates the query; with no voice key on the host, it opens setup.
   const voice = useVoiceDictation(words => onQuery(insertAtSelection(query, null, words).text.trimEnd()));
+  const dictation = useDictationSheets();
+  const readOnly = useReadOnlyHost();
   useControllerActions('search', {
     'dictate-hold': event => {
-      if (!voice.available) return false;
+      if (!voice.available) {
+        if (readOnly || !voice.loaded) return false;
+        if (event.phase === 'start') dictation.openSetup();
+        return;
+      }
       if (event.phase === 'start') voice.hold();
       else voice.release();
     },
@@ -91,6 +99,7 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
         <Rect width="100%" height="100%" fill="url(#home-bar-fade)" />
       </Svg>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
+      <DictationSheets sheets={dictation} voice={voice} />
       {voice.phase === 'idle' ? null : <View style={styles.listening}><ListeningBar phase={voice.phase} preview={voice.preview} /></View>}
       <View style={[styles.search, { backgroundColor: theme.colors.surfaceRaised }]}>
         <Icon ios="magnifyingglass" android="search" size={16} />

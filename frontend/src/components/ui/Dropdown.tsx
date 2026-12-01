@@ -135,8 +135,9 @@ export function Dropdown({
   const contextFocus = useRef<HTMLElement | null>(null);
   const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const openContextMenu = () => {
-    contextFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  /** `focusBefore`: what had focus before the trigger took it, when the caller moved focus first. */
+  const openContextMenu = (focusBefore: Element | null = document.activeElement) => {
+    contextFocus.current = focusBefore instanceof HTMLElement && focusBefore !== document.body ? focusBefore : null;
     setActiveIndex(initialActiveIndex(items, selectedId));
     setIsOpen(true);
     onOpenChange?.(true);
@@ -372,10 +373,16 @@ export function Dropdown({
       <Slot
         ref={triggerRef}
         onClick={contextMenu ? undefined : handleToggle}
-        onContextMenu={contextMenu ? event => { event.preventDefault(); triggerRef.current?.focus(); openContextMenu(); } : undefined}
+        onContextMenu={contextMenu ? event => {
+          event.preventDefault();
+          // Where focus was (a terminal, a message box) gets it back when the menu closes.
+          const focusBefore = document.activeElement;
+          triggerRef.current?.focus();
+          openContextMenu(focusBefore);
+        } : undefined}
         onPointerDown={contextMenu ? event => {
           clearTouch();
-          if (event.pointerType === 'touch') touchTimer.current = setTimeout(openContextMenu, 500);
+          if (event.pointerType === 'touch') touchTimer.current = setTimeout(() => openContextMenu(), 500);
         } : undefined}
         onPointerUp={contextMenu ? clearTouch : undefined}
         onPointerCancel={contextMenu ? clearTouch : undefined}

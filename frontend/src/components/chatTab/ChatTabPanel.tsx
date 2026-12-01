@@ -22,6 +22,7 @@ import { ChatBlocksContext, type ChatRendering } from './chatRendering';
 import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
+import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
@@ -445,6 +446,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (sendDisabled || !runtime.thread.composer.getState().text.trim()) return;
       void runtime.thread.composer.send();
     },
+    sendsOnStop: () => true,
     jumpToBottom: () => followLiveEnd.current?.(),
   });
   // The launch outline's message box (index.html) hands over as this tab first paints: its text and
@@ -565,6 +567,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setPicking(true);
   }
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The mic: its words show dimmed in the box while listening, then join the draft (the controller target above).
+  const dictation = usePanelDictation(panelId, disabled || readOnly || !!snapshot.pendingDelivery);
+  const dictatedWords = hasDictationWords(dictation);
   const composerMenu = useComposerMenu({
     client, panelId, view, draft: snapshot.draft, commands, skills, input: inputRef,
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
@@ -648,12 +653,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} onClear={clearable && !disabled ? requestClear : undefined}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
+        <ChatDictationNote dictation={dictation} />
         <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
-          <div className="chat-input-box">
-          <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery} aria-label={`Message ${agentName}`} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
+          <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
+          {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
+          {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
+          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords} aria-label={`Message ${agentName}`}
+            placeholder={dictation.phase === 'listening' ? 'Listening…' : placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             // Pasted images and files attach through attachFiles, which shows any refusal.
             addAttachmentOnPaste={false}
             onPaste={event => {
@@ -673,6 +681,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             onKeyDown={event => {
               // Keys that pick an IME candidate are the input method's.
               if (event.nativeEvent.isComposing) return;
+              // Esc ends a recording before it means anything else; the words heard go into the box.
+              if (event.key === 'Escape' && dictation.phase === 'listening') {
+                event.preventDefault();
+                dictation.toggle();
+                return;
+              }
               // Sending exactly /resume opens the picker, also while sending is off (a stopped chat).
               if (event.key === 'Enter' && !event.shiftKey && isResumeCommand(snapshot.draft) && !runtime.thread.composer.getState().attachments.length) {
                 event.preventDefault();
@@ -701,12 +715,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             }}
             className="chat-input" />
           </div>
-          <div ref={actionsRef} className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined}>
+          <div ref={actionsRef} className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
             {attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
             {/* Model and mode stay on the composer row (D-267). */}
             {phone || !composerRow.mode
               ? <ChatRiskyModeMarker setting={riskySetting(composerRow)} />
               : <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />}
+            {!readOnly && !stopped && <ChatDictationMic dictation={dictation} />}
             <div className="chat-composer-end">
               {phone
                 ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />

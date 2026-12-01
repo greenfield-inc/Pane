@@ -11,6 +11,7 @@ import type { OrchestrationSessionView } from '@shared/types/orchestrationSessio
 import { pausedMarkOf, type BrowserPanelState, type EditorPanelState, type PanelActivationRequest, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '@shared/types/panels';
 import { offersViewLive, streamChoices, viewLive } from '@shared/utils/streamChoice';
 import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
+import { dictationForTerminal } from '@shared/voice/dictationMic';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
@@ -25,7 +26,7 @@ import { ExplorerTab } from '../files/ExplorerTab';
 import { FileViewer } from '../files/FileViewer';
 import { isDemoProfile } from '../demo/demoHost';
 import { explainDemoLimit } from '../demo/explainDemoLimit';
-import { draftKey } from '../composer/composerDrafts';
+import { composerDraftStore, draftKey } from '../composer/composerDrafts';
 import { useComposerDraft } from '../composer/useComposerDraft';
 import { perfMark } from '../perf/perfMarks';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '../perf/usePerfMarks';
@@ -43,9 +44,11 @@ import { LinkPane } from '../links/LinkMenu';
 import { AttachSheet } from '../upload/AttachSheet';
 import { UploadReceipts } from '../upload/UploadReceipts';
 import { useUploads } from '../upload/useUploads';
+import { dictationMaySend, joinDictation } from '../voice/dictationRules';
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
-import { VoiceSetupSheet } from '../voice/VoiceSetupSheet';
+import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/DictationSheets';
+import { VoiceMessage } from '../voice/VoiceMessage';
 import { ColumnActive } from '../controller/focusContext';
 import { Focusable } from '../controller/Focusable';
 import { KeyPad } from '../controller/KeyPad';
@@ -68,8 +71,12 @@ import { TerminalTouchSurface } from './TerminalTouchSurface';
 import { TerminalWebView } from './TerminalWebView';
 import { useTerminal } from './useTerminal';
 
-/** How long "Voice keys saved" stays above the box. */
-const NOTICE_MS = 4000;
+/** A terminal tab running an agent, not a plain shell. */
+function isAgentTerminal(panel: ToolPanel): boolean {
+  // SAFETY: a terminal tab's custom state is a TerminalPanelState.
+  return (panel.state.customState as TerminalPanelState | undefined)?.isCliPanel === true;
+}
+
 const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:activeChanged', 'panel:layoutChanged'];
 
 /**
@@ -449,7 +456,26 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   const theme = useTheme();
   const { profile } = useDaemon();
   const composer = useComposerDraft(panel ? draftKey(profile.id, paneId, panel.id) : null);
-  const voice = useVoiceDictation(composer.insert);
+  // The tab a recording started in: its words go to that tab's box even when another tab is open by the time
+  // they arrive. While nothing records it follows the open tab.
+  const dictatingIn = useRef<ToolPanel | null>(null);
+  const openPanel = useRef<ToolPanel | null>(null);
+  const voice = useVoiceDictation((text, send) => {
+    const into = dictatingIn.current;
+    // A terminal reads a line break as Enter, so dictated words arrive as one line.
+    const words = dictationForTerminal(text);
+    if (!into || !words) return;
+    const stillOpen = openPanel.current?.id === into.id;
+    if (stillOpen) composer.insert(words);
+    else composerDraftStore.update(draftKey(profile.id, paneId, into.id), draft => joinDictation(draft, words));
+    // "Send when I stop": the terminal sends its box as Send would, only while it is the open tab (the
+    // open tab's Send is the one within reach) and only to an agent: a plain shell never gets Enter by itself.
+    if (send && dictationMaySend({ stillOpen, agent: isAgentTerminal(into) })) actions.current?.submit();
+  });
+  useEffect(() => {
+    openPanel.current = panel ?? null;
+    if (voice.phase === 'idle') dictatingIn.current = panel ?? null;
+  });
   const uploads = useUploads(paneId, composer.insert);
   const paused = panel ? pausedMarkOf(panel) : undefined;
   return (
@@ -520,6 +546,8 @@ function TabView({ panel, title, panels }: { panel: ToolPanel; title: string; pa
 
 interface TerminalActions {
   clearScrollback: () => void;
+  /** Sends the box, as Send does. */
+  submit: () => void;
 }
 
 function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads, voice, shortcuts, shortcutsLoading, onOpenShortcuts }: {
@@ -544,16 +572,10 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showAttach, setShowAttach] = useState(false);
   const [showCopy, setShowCopy] = useState(false);
-  const [showVoiceSetup, setShowVoiceSetup] = useState(false);
+  const dictation = useDictationSheets();
   const [controllerShown, setControllerShown] = useControllerShown();
   const [terminalHeight, setTerminalHeight] = useState(0);
   const terminalWidth = useRef(0);
-  const [voiceSaved, setVoiceSaved] = useState(false);
-  useEffect(() => {
-    if (!voiceSaved) return;
-    const timer = setTimeout(() => setVoiceSaved(false), NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [voiceSaved]);
   const [sendError, setSendError] = useState<string | null>(null);
   // Input waits for a live terminal. While the connection comes back the last screen stays at full
   // strength and keys wait for it (useTerminal); past the grace window it dims.
@@ -583,6 +605,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         terminal.scrollToBottom();
         void terminal.clearScrollback().catch(() => undefined);
       },
+      submit: () => submit(),
     };
     return () => {
       actions.current = null;
@@ -624,7 +647,13 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     'scroll-focused-surface-down': () => terminal.scrollLines(SCROLL_LINES),
     'jump-to-bottom': () => terminal.scrollToBottom(),
     'dictate-hold': event => {
-      if (readOnly || !voice.available) return false;
+      if (readOnly) return false;
+      // With no voice key on the host, R2 opens setup as the mic does.
+      if (!voice.available) {
+        if (!voice.loaded) return false;
+        if (event.phase === 'start') dictation.openSetup();
+        return;
+      }
       if (event.phase === 'start') voice.hold();
       else voice.release();
     },
@@ -708,13 +737,9 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       </View>
       {readOnly ? null : <>
       <View style={[styles.inputArea, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border }]}>
-        {voiceSaved ? (
-          <View testID="voice-keys-saved" accessibilityLiveRegion="polite" style={[styles.notice, { borderRadius: theme.radius.lg, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised }]}>
-            <Icon ios="checkmark" android="check" size={13} color={theme.colors.success} />
-            <Text variant="footnote" style={{ color: theme.colors.success }}>Voice keys saved to {profile.label}</Text>
-          </View>
-        ) : null}
+        {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
+        {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
         <TerminalInputBar
           draft={draft}
           onChangeDraft={onChangeDraft}
@@ -725,7 +750,8 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           onPaste={() => void paste()}
           onShortcuts={openShortcuts}
           onCopy={() => setShowCopy(true)}
-          onSetupVoice={() => (isDemoProfile(profile) ? explainDemoLimit('Voice') : setShowVoiceSetup(true))}
+          onSetupVoice={() => dictation.openSetup()}
+          onVoiceOptions={dictation.openOptions}
           controllerShown={controllerShown}
           onToggleController={() => setControllerShown(!controllerShown)}
           onSelectionChange={composer.onSelectionChange}
@@ -742,11 +768,6 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
             <Text variant="footnote" tone="danger">{uploads.pickError}</Text>
           </Pressable>
         ) : null}
-        {voice.error ? (
-          <Pressable testID="voice-error" onPress={voice.clearError} accessibilityHint="Dismiss">
-            <Text variant="footnote" tone="danger">{voice.error}</Text>
-          </Pressable>
-        ) : null}
       </View>
       <AttachSheet visible={showAttach} onClose={() => setShowAttach(false)} onPick={source => void uploads.attach(source)} />
       <ShortcutsSheet
@@ -756,15 +777,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         loading={shortcutsLoading}
         onPick={insertText}
       />
-      <VoiceSetupSheet
-        visible={showVoiceSetup}
-        onClose={() => setShowVoiceSetup(false)}
-        voice={voice}
-        onStarted={saved => {
-          setShowVoiceSetup(false);
-          setVoiceSaved(saved);
-        }}
-      />
+      <DictationSheets sheets={dictation} voice={voice} />
       <CopySheet visible={showCopy} onClose={() => setShowCopy(false)} panelId={panel.id} screenText={terminal.screenText} />
       </>}
     </>
@@ -782,6 +795,5 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   // The web app insets xterm 8 pt from the sides and top.
   screen: { flex: 1, paddingHorizontal: 8, paddingTop: 8 },
-  notice: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1 },
   inputArea: { borderTopWidth: 1, paddingHorizontal: 12, paddingTop: 6, gap: 6 },
 });

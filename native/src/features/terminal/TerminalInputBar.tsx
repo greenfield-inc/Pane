@@ -1,14 +1,17 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+
+import { dictationPreview } from '@shared/voice/dictationMic';
 
 import { scaleType, useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
 import { useAutocorrect } from '../composer/autocorrectPreference';
 import { straightenKeyboardEdit } from '../composer/smartPunctuation';
-import { recordingClock } from '../voice/recordingLimits';
+import { DictationMic, RecordingTime } from '../voice/DictationMic';
+import { isNarrowRow } from '../voice/dictationRules';
 import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { Focusable } from '../controller/Focusable';
 
@@ -31,6 +34,8 @@ export interface TerminalInputBarProps {
   onCopy: () => void;
   /** The mic, when the host lacks a voice key: asks for it, then records. */
   onSetupVoice: () => void;
+  /** A long-press on the mic: Live or Recorded, Send when I stop, and the host's voice keys. */
+  onVoiceOptions: () => void;
   /** Whether the floating D-pad and joystick show, and the button that shows or hides them. */
   controllerShown: boolean;
   onToggleController: () => void;
@@ -47,9 +52,11 @@ export interface TerminalInputBarProps {
  * Shortcuts and Copy on the left and the mic and Send/Enter on the right.
  * Return and the button both send, and sending closes the keyboard. While
  * dictating, the words heard so far show in the box, dimmed and read-only.
+ * In a box under 360 pt wide the recording timer sits in the box's top-right
+ * corner, so the row never overflows.
  */
 export function TerminalInputBar({
-  draft, onChangeDraft, onSubmit, sending = false, voice, onAttach, onPaste, onShortcuts, onCopy, onSetupVoice, controllerShown, onToggleController, onSelectionChange, selection, disabled = false,
+  draft, onChangeDraft, onSubmit, sending = false, voice, onAttach, onPaste, onShortcuts, onCopy, onSetupVoice, onVoiceOptions, controllerShown, onToggleController, onSelectionChange, selection, disabled = false,
 }: TerminalInputBarProps) {
   const theme = useTheme();
   const { colors } = theme;
@@ -57,10 +64,16 @@ export function TerminalInputBar({
   const previewing = voiceBusy && voice.preview.length > 0;
   // Settings › Autocorrect. On, iOS also turns on smart punctuation, which the box undoes so commands still parse.
   const autocorrect = useAutocorrect(state => state.enabled);
-  const shown = previewing ? (draft.trim() ? `${draft}${/\s$/.test(draft) ? '' : ' '}${voice.preview}` : voice.preview) : draft;
+  const shown = previewing ? dictationPreview(draft, voice.preview) : draft;
+  const [boxWidth, setBoxWidth] = useState(0);
+  const timerInCorner = voice.phase === 'listening' && isNarrowRow(boxWidth);
 
   return (
-    <View style={[styles.box, { borderRadius: theme.radius.lg, borderColor: colors.border, backgroundColor: colors.background }]}>
+    <View
+      style={[styles.box, { borderRadius: theme.radius.lg, borderColor: colors.border, backgroundColor: colors.background }]}
+      onLayout={event => setBoxWidth(event.nativeEvent.layout.width)}
+    >
+      {timerInCorner ? <View style={styles.cornerTimer}><RecordingTime startedAt={voice.startedAt} /></View> : null}
       <TextInput
         testID="terminal-input"
         value={shown}
@@ -84,7 +97,7 @@ export function TerminalInputBar({
         keyboardAppearance={theme.scheme}
         textAlignVertical="top"
         selectionColor={colors.accent}
-        style={[scaleType(styles.input, theme.uiScale), { color: previewing ? colors.textMuted : colors.text }]}
+        style={[scaleType(styles.input, theme.uiScale), { color: previewing ? colors.textMuted : colors.text }, timerInCorner && styles.inputBesideTimer]}
       />
       <View style={styles.actions}>
         <BoxAction testID="terminal-attach" label="Attach files" hint="Copies photos or files to the host and inserts their paths" ios="paperclip" android="attach_file" disabled={disabled} onPress={onAttach} />
@@ -102,7 +115,15 @@ export function TerminalInputBar({
           disabled={false}
           onPress={onToggleController}
         />
-        <MicButton voice={voice} disabled={disabled} onSetup={onSetupVoice} />
+        <DictationMic
+          testID="terminal-mic"
+          variant="terminal"
+          voice={voice}
+          blocked={disabled || sending}
+          onSetup={onSetupVoice}
+          onOptions={onVoiceOptions}
+          timer={timerInCorner ? 'none' : 'before'}
+        />
         <SendButton hasText={draft.trim().length > 0} sending={sending} dimmed={disabled || voiceBusy} onPress={onSubmit} />
       </View>
     </View>
@@ -200,74 +221,6 @@ function SendButton({ hasText, sending, dimmed, onPress }: { hasText: boolean; s
   );
 }
 
-/** The mic; while recording, a red stop key with the elapsed time, then the last minute counting down, beside it. */
-function MicButton({ voice, disabled, onSetup }: { voice: Voice; disabled: boolean; onSetup: () => void }) {
-  const theme = useTheme();
-  const { colors } = theme;
-  const listening = voice.phase === 'listening';
-  const busy = voice.phase === 'starting' || voice.phase === 'transcribing';
-  const off = !listening && (disabled || busy || !voice.loaded);
-
-  return (
-    <View style={styles.micRow}>
-      {listening ? <RecordingTime startedAt={voice.startedAt} /> : null}
-      <Focusable enabled={!off} onActivate={() => (voice.available || listening ? voice.toggle() : onSetup())}>
-      <Pressable
-        testID="terminal-mic"
-        accessibilityRole="button"
-        accessibilityLabel={listening ? 'Stop voice recording' : 'Start voice recording'}
-        accessibilityHint={voice.available || listening ? undefined : 'Sets up voice on the host first'}
-        accessibilityState={{ busy, disabled: off }}
-        disabled={off}
-        hitSlop={TARGET_SLOP}
-        onPress={() => {
-          void Haptics.impactAsync(listening ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium);
-          if (voice.available || listening) voice.toggle();
-          else onSetup();
-        }}
-        style={({ pressed }) => [
-          styles.action,
-          {
-            borderRadius: theme.radius.md,
-            backgroundColor: listening ? colors.danger : pressed ? colors.surfacePressed : 'transparent',
-            opacity: off && !busy ? 0.5 : 1,
-          },
-        ]}
-      >
-        {busy ? (
-          <ActivityIndicator size="small" color={colors.textSecondary} />
-        ) : (
-          <Icon
-            ios={listening ? 'stop.fill' : 'mic'}
-            android={listening ? 'stop' : 'mic'}
-            size={listening ? 14 : 18}
-            color={listening ? colors.onAccent : colors.textSecondary}
-          />
-        )}
-      </Pressable>
-      </Focusable>
-    </View>
-  );
-}
-
-/** Time since the hook started recording; in the last minute, the time left. */
-function RecordingTime({ startedAt }: { startedAt: number }) {
-  const { colors } = useTheme();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    // Ticks faster than a second so the label turns over within 250 ms of the hook's limit check.
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, []);
-  const clock = recordingClock(now - startedAt);
-  return (
-    <View style={styles.timer} accessibilityLabel={clock.countdown ? `Recording, ${clock.seconds} seconds left` : `Recording, ${clock.seconds} seconds`}>
-      <Icon ios="waveform" android="graphic_eq" size={15} color={colors.danger} />
-      <Text variant="footnote" tone="danger" style={styles.timerText}>{clock.label}</Text>
-    </View>
-  );
-}
-
 const ACTION = 32;
 /** Around a 32 pt icon button: 48 tall, and as wide as the row's 2 pt gaps allow (42), toward Android's 48 dp target. */
 const TARGET_SLOP = { top: 8, bottom: 8, left: 5, right: 5 };
@@ -288,10 +241,9 @@ const styles = StyleSheet.create({
   spacer: { flex: 1 },
   // On a 320 pt screen the row is a few points short; the icon buttons give way, Send/Enter never does.
   action: { width: ACTION, minWidth: ACTION_MIN, flexShrink: 1, height: ACTION, alignItems: 'center', justifyContent: 'center' },
-  micRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: 4 },
-  timer: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  // Wide enough for "14:59", so the count-up and the countdown share one footprint.
-  timerText: { width: 38, textAlign: 'right', fontWeight: '600', fontVariant: ['tabular-nums'] },
+  cornerTimer: { position: 'absolute', top: 8, right: 6, zIndex: 1 },
+  // Room for the corner timer, so the words never run under it.
+  inputBesideTimer: { paddingRight: 64 },
   send: {
     width: 78,
     height: ACTION,

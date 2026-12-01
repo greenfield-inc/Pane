@@ -18,11 +18,12 @@ import { EmptyState, failureHaptic, LatestButton, SkeletonSwap, Text } from '@/u
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
-import { ListeningBar } from '../controller/ListeningBar';
 import { rumbleOnConfirm } from '../controller/rumble';
 import { useControllerActions } from '../controller/useControllerActions';
+import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/DictationSheets';
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
+import { VoiceMessage } from '../voice/VoiceMessage';
 import { Dimmed } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
@@ -244,6 +245,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   };
 
   // A controller: Y sends like Send, R2 dictates into the box (the words wait for Y), the right stick scrolls.
+  // The mic dictates into the box too; with "Send when I stop" on, a clean recording sends.
   const list = useRef<LegendListRef>(null);
   /** Scrolled up, out of reach of the newest message: Latest shows. */
   const [away, setAway] = useState(false);
@@ -253,11 +255,13 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     setRefreshing(true);
     void viewer.refresh().catch(() => undefined).then(() => setRefreshing(false));
   };
-  const voice = useVoiceDictation(text => {
+  const voice = useVoiceDictation((text, send) => {
     const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
     viewer.setDraft(next);
     runtime.thread.composer.setText(next);
+    if (send) runtime.thread.composer.send();
   });
+  const dictation = useDictationSheets();
   const scrollBy = (by: number) => {
     const current = list.current;
     if (current) void current.scrollToOffset({ offset: Math.max(0, current.getState().scroll + by), animated: false });
@@ -265,7 +269,12 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   useControllerActions('tab', {
     'send-draft': () => (readOnly ? false : runtime.thread.composer.send()),
     'dictate-hold': event => {
-      if (readOnly || !voice.available) return false;
+      if (readOnly || !voice.loaded) return false;
+      // With no voice key on the host, R2 opens setup as the mic does.
+      if (!voice.available) {
+        if (event.phase === 'start') dictation.openSetup();
+        return;
+      }
       if (event.phase === 'start') voice.hold();
       else voice.release();
     },
@@ -321,16 +330,18 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
         {!!view?.queue.length && <QueueList queue={view.queue} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
-        <ListeningBar phase={voice.phase} preview={voice.preview} />
-        {voice.error ? <Text testID="chat-voice-error" variant="footnote" tone="danger" onPress={voice.clearError}>{voice.error}</Text> : null}
+        {dictation.saved ? <VoiceSavedNotice /> : null}
+        {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         <ChatCommandList chat={chat} panelId={panelId} trigger={pending ? null : menu.open} view={view} onPick={pick} />
         <ChatTabComposer agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
-          disabled={disabled} pending={pending} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
+          disabled={disabled} pending={pending} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
           model={labels.model} effort={labels.effort}
           riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings={showSettings}
           marks={marksOf(snapshot.draft)} caret={caret}
           onDraft={draftChanged} onCaret={caretMoved} onAttach={() => void attach()} onSettings={() => setSettings(true)} onStop={() => void act(() => chat.cancel(panelId))}
-          onSubmit={() => runtime.thread.composer.send()} />
+          onSubmit={() => runtime.thread.composer.send()}
+          voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
+        <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">
         <ChatTabSettings arranged={arranged} disabled={disabled || busy || view?.status !== 'idle'} configure={(id, value) => void act(() => chat.configure(panelId, id, value))} />
