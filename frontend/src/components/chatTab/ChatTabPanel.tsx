@@ -320,8 +320,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     noteSendConfirmed(panelId);
     return true;
   };
-  const deliver = async (request: ChatTabSend, retry: boolean): Promise<boolean> => {
-    viewer.setPendingDelivery(request);
+  const deliver = (request: ChatTabSend, retry: boolean): Promise<boolean> => viewer.confirmDelivery(request, async () => {
     try {
       const receipt = retry ? await client.send(panelId, request) : await client.receipt(panelId, request.operationId);
       if (!receipt) { viewer.setError('Pane has no record of that message yet. Retry sends it once, with the same ID.'); return false; }
@@ -336,7 +335,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       viewer.setError(`${reason} Check delivery before sending again.`);
       return false;
     }
-  };
+  });
 
   const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0;
   const runtime = useExternalStoreRuntime({
@@ -631,7 +630,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       <div ref={footerRef} className="chat-composer-footer">
         <ScrollToLatest viewer={viewer} hasNewer={snapshot.hasNewer} follow={followLiveEnd} />
         {dock}
-        {snapshot.pendingDelivery && <div className="needs-full-access chat-dock" role="status">
+        {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <div className="needs-full-access chat-dock" role="status">
           <span>Delivery is unconfirmed.</span>
           <button type="button" className="chat-button chat-button-outline" disabled={!connected} onClick={() => void deliver(snapshot.pendingDelivery!, false)}>Check delivery</button>
           <button type="button" className="chat-button chat-button-outline" disabled={!connected} onClick={() => void deliver(snapshot.pendingDelivery!, true)}>Retry same message</button>
