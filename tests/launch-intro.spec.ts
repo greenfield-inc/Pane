@@ -54,7 +54,8 @@ test.describe('launch animation', () => {
     expect(await page.evaluate(() => getComputedStyle(document.getElementById('pane-launch-intro')!).zIndex))
       .toBe('2147483600');
     release();
-    await expect(sidebar(page)).toBeAttached();
+    // The whole app loads only now, cold through Vite: give it room.
+    await expect(sidebar(page)).toBeAttached({ timeout: 45_000 });
     await expect(intro(page)).toHaveCount(0, { timeout: 8_000 });
     await expect(sidebar(page)).toBeVisible();
   });
@@ -62,8 +63,7 @@ test.describe('launch animation', () => {
   test('a key skips it at once and the window takes input again', async ({ page }) => {
     await installElectronApiMock(page, { ...base, launchIntro: true });
     await page.goto('/');
-    await expect(sidebar(page)).toBeAttached();
-    await expect(intro(page)).toBeVisible();
+    await page.waitForFunction(() => !!window.__paneLaunchIntro);
     await page.keyboard.press('a');
     await expect(intro(page)).toHaveCSS('pointer-events', 'none', { timeout: 1_000 });
     await expect(intro(page)).toHaveCount(0, { timeout: 1_000 });
@@ -104,7 +104,24 @@ test.describe('launch animation', () => {
     await installElectronApiMock(page, { ...base, launchIntro: true });
     await page.goto('/');
     await expect(intro(page)).toBeVisible();
+    // Timed from its first drawn frame (the ground's own colour goes then), not from the worker's start.
+    await page.waitForFunction(() => {
+      const ground = document.getElementById('pane-launch-intro');
+      return !ground || ground.style.background === 'transparent';
+    });
     await expect(intro(page)).toHaveCount(0, { timeout: 2_000 });
+  });
+
+  test('a key before the first frame is drawn still skips it at once', async ({ page }) => {
+    await installElectronApiMock(page, { ...base, launchIntro: true });
+    const release = await holdApp(page);
+    await page.goto('/', { waitUntil: 'commit' });
+    await expect(intro(page)).toBeVisible();
+    // Only index.html's ground is up: the animation's code hasn't loaded.
+    release();
+    await page.waitForFunction(() => !!window.__paneLaunchIntro);
+    await page.keyboard.press('Escape');
+    await expect(intro(page)).toHaveCount(0, { timeout: 1_000 });
   });
 });
 
