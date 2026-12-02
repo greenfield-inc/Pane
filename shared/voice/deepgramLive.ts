@@ -102,8 +102,11 @@ const resultsMetadataSchema = boundary.object({
   }),
 });
 
-export function buildDeepgramListenUrl(keyterms = DEEPGRAM_STREAMING_KEYTERMS): string {
-  const url = new URL('wss://api.deepgram.com/v1/listen');
+/** Deepgram's streaming API. */
+export const DEEPGRAM_LISTEN_ENDPOINT = 'wss://api.deepgram.com/v1/listen';
+
+export function buildDeepgramListenUrl(endpoint: string = DEEPGRAM_LISTEN_ENDPOINT, keyterms = DEEPGRAM_STREAMING_KEYTERMS): string {
+  const url = new URL(endpoint);
   url.searchParams.set('model', 'nova-3');
   url.searchParams.set('language', 'en-US');
   url.searchParams.set('smart_format', 'true');
