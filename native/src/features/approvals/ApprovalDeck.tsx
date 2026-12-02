@@ -109,25 +109,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
   return { state, onStepped, step, seenSeq: () => latest.current.seen };
 }
 
-/**
- * Moves the deck one card on the UI thread: the card on top leaves, its neighbour arrives, and
- * React hears about it after. A step that lands mid-flight starts every card from where it is
- * this frame; past either end nothing happens. Returns false when it didn't step.
- */
-export function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): boolean {
-  'worklet';
-  const to = stepTarget(deck.pos.value, dir, deck.count.value);
-  if (to === null) return false;
-  let target = -1;
-  for (let slot = 0; slot < deck.slots.length; slot += 1) if (deck.slots[slot].idx.value === to) target = slot;
-  playMove(deck, target, dir, velocity, flicked);
-  deck.pos.value = to;
-  deck.seq.value += 1;
-  deck.lastDir.value = dir;
-  scheduleOnRN(onStepped, to, deck.seq.value);
-  return true;
-}
-
+// Worklet functions capture what they call when they are defined, so each is defined after the ones it calls.
 /** The card in `target` comes to the top from side `dir`; the card on top now leaves; anything else still on screen clears. */
 function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number, flicked: boolean): void {
   'worklet';
@@ -192,6 +174,25 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
   card.y.value = withSpring(0, DECK.enter);
   card.s.value = withSpring(1, DECK.enter);
   card.o.value = withTiming(1, { duration: DECK.fadeIn, easing: Easing.out(Easing.cubic) });
+}
+
+/**
+ * Moves the deck one card on the UI thread: the card on top leaves, its neighbour arrives, and
+ * React hears about it after. A step that lands mid-flight starts every card from where it is
+ * this frame; past either end nothing happens. Returns false when it didn't step.
+ */
+export function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): boolean {
+  'worklet';
+  const to = stepTarget(deck.pos.value, dir, deck.count.value);
+  if (to === null) return false;
+  let target = -1;
+  for (let slot = 0; slot < deck.slots.length; slot += 1) if (deck.slots[slot].idx.value === to) target = slot;
+  playMove(deck, target, dir, velocity, flicked);
+  deck.pos.value = to;
+  deck.seq.value += 1;
+  deck.lastDir.value = dir;
+  scheduleOnRN(onStepped, to, deck.seq.value);
+  return true;
 }
 
 /** Puts `target` on top at rest with no motion: the first card, or a jump of more than one. */
