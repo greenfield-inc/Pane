@@ -19,6 +19,7 @@ import {
 } from '../../../shared/voice/deepgramLive';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { microphoneFailure as microphoneFailureOf, type MicrophoneFailure } from '../../../shared/voice/microphoneAccess';
+import type { VoiceStreamSocket } from '../utils/dictationStreamSocket';
 
 const MAX_RECORDING_MS = 15 * 60_000;
 /** Keeps a 15-minute recorded clip near 7 MB, under MAX_AUDIO_BYTES; browsers default to about 128 kbps. */
@@ -42,7 +43,9 @@ interface UseVoiceDictationOptions {
   mode: VoiceTranscriptionMode;
   onTranscript: (text: string) => void;
   onTranscribeAudio?: (request: VoiceTranscriptionRequest) => Promise<VoiceTranscriptionResult>;
-  onCreateStreamingSocket?: () => WebSocket;
+  /** A live voice connection that needs no token: the host's voice stream, or the desktop's stream through its main process. */
+  onCreateStreamingSocket?: () => VoiceStreamSocket | Promise<VoiceStreamSocket>;
+  /** Used only without `onCreateStreamingSocket`: the browser then connects to Deepgram itself. */
   onGetDeepgramToken?: () => Promise<VoiceDeepgramTokenResult>;
   onFinalizeStreamingAudio?: (request: VoiceStreamingFinalizeRequest) => Promise<VoiceTranscriptionResult>;
 }
@@ -86,7 +89,7 @@ export function useVoiceDictation({
   const recordingTimerRef = useRef<number | null>(null);
   const streamingKeepaliveTimerRef = useRef<number | null>(null);
 
-  const socketRef = useRef<WebSocket | null>(null);
+  const socketRef = useRef<VoiceStreamSocket | null>(null);
   const stopStreamingRef = useRef<(notice?: string) => Promise<void>>(async () => {});
   /** The live service's own reason, shown instead of the generic drop notice. */
   const serverErrorRef = useRef<string | null>(null);
@@ -282,9 +285,9 @@ export function useVoiceDictation({
     try {
       const selectedMimeType = selectRecordingMimeType();
       const stream = await openMicrophone();
-      let socket: WebSocket;
+      let socket: VoiceStreamSocket;
       if (onCreateStreamingSocket) {
-        socket = await openStreamingSocket(onCreateStreamingSocket(), handleDeepgramMessage);
+        socket = await openStreamingSocket(await onCreateStreamingSocket(), handleDeepgramMessage);
       } else {
         if (!onGetDeepgramToken) {
           throw new Error('Live voice transcription is unavailable.');
@@ -533,14 +536,20 @@ function normalizeMimeType(mimeType: string): string {
 function openDeepgramSocket(
   accessToken: string,
   onMessage: (data: string) => void,
-): Promise<WebSocket> {
+): Promise<VoiceStreamSocket> {
   return openStreamingSocket(new WebSocket(buildDeepgramListenUrl(), [DEEPGRAM_AUTH_PROTOCOL, accessToken]), onMessage);
 }
 
 function openStreamingSocket(
-  socket: WebSocket,
+  socket: VoiceStreamSocket,
   onMessage: (data: string) => void,
-): Promise<WebSocket> {
+): Promise<VoiceStreamSocket> {
+  socket.addEventListener('message', (event) => {
+    const message = decodeOptionalBoundary(event.data, boundary.string);
+    if (message !== undefined) onMessage(message);
+  });
+  // The desktop's stream is handed over already open.
+  if (socket.readyState === WebSocket.OPEN) return Promise.resolve(socket);
   return new Promise((resolve, reject) => {
     const timeout = window.setTimeout(() => {
       socket.close();
@@ -555,14 +564,10 @@ function openStreamingSocket(
       window.clearTimeout(timeout);
       reject(new Error('Failed to connect to Deepgram live transcription.'));
     }, { once: true });
-    socket.addEventListener('message', (event) => {
-      const message = decodeOptionalBoundary(event.data, boundary.string);
-      if (message !== undefined) onMessage(message);
-    });
   });
 }
 
-function closeSocket(socketRef: { current: WebSocket | null }): void {
+function closeSocket(socketRef: { current: VoiceStreamSocket | null }): void {
   const socket = socketRef.current;
   if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) {
     socket.close();

@@ -1,6 +1,7 @@
 /**
  * Dictation on desktop: the same host dictation the phone and the web client
- * use (useVoiceDictation over this machine's voice:* commands). A tab's mic,
+ * use (useVoiceDictation over this machine's voice:* commands). Live audio
+ * goes through the main process, which holds the Deepgram key and connection. A tab's mic,
  * the Dictate key or a controller's R2 starts it. The words go into "the
  * box": the mic's own tab, or for the key and R2 the focused chat composer,
  * search field or answer box, or a terminal agent's input line as a paste
@@ -9,7 +10,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic } from 'lucide-react';
 import type {
-  VoiceDeepgramTokenResult,
   VoiceStreamingFinalizeRequest,
   VoiceTranscriptionMode,
   VoiceTranscriptionRequest,
@@ -17,6 +17,7 @@ import type {
 } from '../../../shared/types/voiceTranscription';
 import { dictationForTerminal, pickDictationMode, type DictationPhase } from '../../../shared/voice/dictationMic';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
+import { openDictationStream } from '../utils/dictationStreamSocket';
 import { microphoneAdvice, type MicrophoneAccess, type MicrophoneFailure } from '../../../shared/voice/microphoneAccess';
 import { DictationProblemButtons } from '../components/dictation/DictationMic';
 import { loadDictationHost, loadDictationPreferences, useDictationStore, type DictationProblem, type DictationProblemAction } from '../stores/dictationStore';
@@ -30,8 +31,8 @@ import { isMac, rendererPlatform } from '../utils/platformUtils';
 const PROBLEM_SHOWN_MS = 8000;
 /** A note in the bar that sends the person to the system's settings and back stays long enough for the trip. */
 const SETTINGS_PROBLEM_SHOWN_MS = 60_000;
-/** The voice service refused the saved key (main's voiceTranscriptionService and the host's voice stream): fixed in Settings › Integrations. */
-const VOICE_KEY_CODES: ReadonlySet<string> = new Set(['ERR_VOICE_TOKEN_FORBIDDEN', 'ERR_VOICE_KEY_INVALID', 'ERR_VOICE_KEY_REJECTED']);
+/** No key is saved, or the voice service refused the saved one (main's dictation stream and the host's voice stream): fixed in Settings › Integrations. */
+const VOICE_KEY_CODES: ReadonlySet<string> = new Set(['ERR_VOICE_KEY_MISSING', 'ERR_VOICE_KEY_INVALID', 'ERR_VOICE_KEY_REJECTED']);
 /** A terminal agent reads text and Enter arriving together as a paste, so the Enter follows on its own. */
 const SEND_AFTER_PASTE_MS = 150;
 /** How often a recording checks that its tab is still on screen. */
@@ -156,7 +157,7 @@ export function useControllerDictation(): ControllerDictation {
       if (useDictationStore.getState().sendOnStop && !leftTab.current && box.sendsOnStop()) sendWhenDone.current = box;
     },
     onTranscribeAudio: (request: VoiceTranscriptionRequest) => invoke<VoiceTranscriptionResult>('voice:transcribe', request),
-    onGetDeepgramToken: () => invoke<VoiceDeepgramTokenResult>('voice:deepgram-token'),
+    onCreateStreamingSocket: () => openDictationStream(window.electronAPI.dictationStream),
     onFinalizeStreamingAudio: (request: VoiceStreamingFinalizeRequest) => invoke<VoiceTranscriptionResult>('voice:finalize-streaming', request),
   });
   const voiceRef = useRef(voice);

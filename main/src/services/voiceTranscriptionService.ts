@@ -223,6 +223,11 @@ export class VoiceTranscriptionService {
     return { ...await this.cleanTranscript(rawText, openRouterApiKey), model: CLEANUP_MODEL };
   }
 
+  /**
+   * A short-lived Deepgram token for a client that connects to Deepgram itself. Pane's own clients
+   * stream through the computer instead (voiceStreamRelay.ts), which needs no token; the web
+   * client asks for one only when it has no voice stream to open.
+   */
   async getDeepgramStreamingToken(): Promise<VoiceDeepgramTokenResult> {
     const deepgramApiKey = this.getDeepgramApiKey();
     if (!deepgramApiKey) {
@@ -840,9 +845,8 @@ function firstNonEmpty(...values: Array<string | undefined>): string | undefined
 /**
  * Asks Deepgram whether it takes `key`, by listing the key's projects. A refusal is 401; a 403
  * can be a working key scoped without project access, so it and any other non-success mean Pane
- * couldn't tell. A key Deepgram takes is then asked for a token, as live dictation on a computer
- * does first: a 403 there is a known limit (the key is below the Member role) and is said so; any
- * other answer, or none, leaves the key accepted. Never logs or returns the key.
+ * couldn't tell. Live dictation streams through this computer with the key itself, so a key that
+ * may not create tokens (one below the Member role) is as good as any. Never logs or returns the key.
  */
 export async function checkDeepgramKey(key: string): Promise<VoiceKeyCheck> {
   const problem = voiceKeyProblem('deepgramApiKey', key);
@@ -856,18 +860,7 @@ export async function checkDeepgramKey(key: string): Promise<VoiceKeyCheck> {
   } catch (error) {
     return { result: 'unchecked', message: `Saved, but Pane couldn't reach Deepgram to check the key (${error instanceof Error ? error.message : String(error)}). Live dictation will say if Deepgram refuses it.` };
   }
-  if (status >= 200 && status < 300) {
-    // A real key may still be refused a token, which live dictation on this computer asks for first.
-    const grant = await fetch(DEEPGRAM_AUTH_GRANT_ENDPOINT, {
-      method: 'POST',
-      headers: { Authorization: `Token ${key}` },
-      signal: AbortSignal.timeout(KEY_CHECK_TIMEOUT_MS),
-    }).then(response => response.status, () => 0);
-    if (grant === 403) {
-      return { result: 'unchecked', message: 'Saved. Deepgram accepts this key but will not let it create tokens (HTTP 403), which live dictation on this computer needs. Use a key with the Member role or higher, or dictate in Recorded mode.' };
-    }
-    return { result: 'accepted', message: 'Deepgram accepted this key.' };
-  }
+  if (status >= 200 && status < 300) return { result: 'accepted', message: 'Deepgram accepted this key.' };
   if (status === 401) {
     return { result: 'rejected', message: 'Saved, but Deepgram rejected this key (HTTP 401). Copy a current key from console.deepgram.com and paste it again.' };
   }

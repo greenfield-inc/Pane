@@ -98,9 +98,15 @@ page, the button becomes **Try again**. A press on the mic also tries again.
 
 A voice service that refuses the saved key is not a microphone problem, even
 when its reason says "permissions": the note quotes the service and offers
-**Open Settings**. Live dictation on a computer asks Deepgram for a short-lived
-token, which Deepgram issues only to a key with the Member role or higher; with
-a lesser key, save another one or switch the mic to **Recorded**.
+**Open Settings**.
+
+Live dictation on a computer streams through Pane itself: the window sends the
+microphone's audio to Pane's main process, which opens the connection to
+Deepgram with the saved key (`main/src/ipc/dictationStream.ts`), the way the
+computer does for a phone. The key never reaches the window and no short-lived
+token is created, so any working Deepgram key will do, whatever its role. While
+the window shows another computer, the audio goes to that computer's voice
+stream, since it holds the key.
 
 The sentences and the settings addresses are in
 `shared/voice/microphoneAccess.ts`; `main/src/ipc/microphone.ts` reads what

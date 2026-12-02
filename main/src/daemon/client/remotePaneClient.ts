@@ -651,7 +651,16 @@ export class RemotePaneClient {
 
   /** One raw byte stream to a forwarded port on the host, signed in like every other request. */
   openPortStream(port: number): WebSocket {
-    const endpoint = new URL(`ports/${port}`, this.normalizedBaseUrl);
+    return this.openStream(`ports/${port}`);
+  }
+
+  /** The host's live dictation stream: audio in, Deepgram's frames back, with the key the host holds. */
+  openVoiceStream(): WebSocket {
+    return this.openStream('voice/deepgram-stream');
+  }
+
+  private openStream(path: string): WebSocket {
+    const endpoint = new URL(path, this.normalizedBaseUrl);
     const lookup = createTailscaleFallbackLookup(this.profile, endpoint, this.dnsLookup);
     const options: ClientOptions & { lookup?: LookupFunction } = { headers: this.authorizationHeader() };
     if (lookup) options.lookup = lookup;
