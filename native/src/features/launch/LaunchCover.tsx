@@ -6,6 +6,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { launchColors } from '@/theme';
 
+import { fade } from './fade';
 import { useLaunch } from './launchStore';
 import { Sheen } from './LaunchMark';
 import { MARK_SIZE } from './launchTimeline';
@@ -69,7 +70,7 @@ export function LaunchCover({ ready }: { ready: boolean }) {
       finish();
       return;
     }
-    shown.value = withTiming(0, { duration: LEAVE_MS, easing: Easing.out(Easing.quad) }, done => {
+    shown.value = withTiming(0, fade(LEAVE_MS, Easing.out(Easing.quad)), done => {
       if (done) scheduleOnRN(finish);
     });
   };

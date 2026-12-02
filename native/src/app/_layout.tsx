@@ -15,6 +15,7 @@ import { ControllerInput } from '@/features/controller/ControllerInput';
 import { FocusRing, hideRingOnTouch } from '@/features/controller/FocusRing';
 import { AfterLaunch } from '@/features/launch/AfterLaunch';
 import { LaunchCover } from '@/features/launch/LaunchCover';
+import { LaunchReplay } from '@/features/launch/LaunchReplay';
 import { useLaunchDark } from '@/features/launch/launchStore';
 import { EdgeBack } from '@/features/layout/EdgeBack';
 import { WideFrame } from '@/features/layout/WideFrame';
@@ -118,6 +119,8 @@ export default function RootLayout() {
             <ActionMenuHost />
             <ShareIntake signedIn={!!activeHost} />
             <AndroidChrome />
+            {/* Home's logo replays Launch D over everything, toasts and menus included. */}
+            <LaunchReplay />
           </ThemeProvider>
         </QueryClientProvider>
       ) : null}
