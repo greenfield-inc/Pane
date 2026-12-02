@@ -21,14 +21,14 @@ type Kind = 'session' | 'pane';
 
 /**
  * Home's + (and a repository's own +): one sheet for a Session or a Pane. The toggle picks which,
- * the machine row picks where (starting on the last machine New created on), and the form below
- * is that machine's. Create goes straight to the picked machine; then the phone switches there and
+ * the machine row picks where (starting on the machine a link names as `host`, else the last
+ * machine New created on), and the form below is that machine's. Create goes straight to the picked machine; then the phone switches there and
  * opens what it made.
  */
 function NewSheet() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ kind?: Kind; projectId?: string }>();
+  const params = useLocalSearchParams<{ kind?: Kind; projectId?: string; host?: string }>();
   const machines = useMachines();
   const lastNew = useMachinePrefs(state => state.lastNew);
   const setLastNew = useMachinePrefs(state => state.setLastNew);
@@ -38,7 +38,12 @@ function NewSheet() {
   // A repository's own + names a repository on the machine the phone is on.
   const projectId = params.projectId ? Number(params.projectId) : undefined;
   const last = saved.find(machine => machine.key === lastNew);
-  const [pickedKey, setPickedKey] = useState(() => (projectId === undefined && last && reachable(last) ? last.key : (current ?? saved[0])?.key));
+  // The hold menu's New Pane names a computer; one this phone can't create on (unknown, read only, offline) leaves the usual pick.
+  const named = saved.find(machine => machine.key === params.host);
+  const [pickedKey, setPickedKey] = useState(() => {
+    if (named && reachable(named)) return named.key;
+    return projectId === undefined && last && reachable(last) ? last.key : (current ?? saved[0])?.key;
+  });
   const [kind, setKind] = useState<Kind>(params.kind ?? 'session');
   const machine = saved.find(candidate => candidate.key === pickedKey) ?? current ?? saved[0];
   // While a create is in flight the sheet stays open (no Cancel, no swipe down) and the form stays

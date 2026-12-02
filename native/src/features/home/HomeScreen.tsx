@@ -53,7 +53,7 @@ import { bottomBarHeight, HomeBottomBar } from './HomeBottomBar';
 import { homeScroll, useHomeView } from './homeView';
 import { useFreshCounts, useSeenWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
-import { boardCounts, PINNED_PREVIEW, sessionWaiting, terminalWaiting, tilePanes, type PaneRecentRow } from './statusBoard';
+import { boardCounts, pinnedPanes, PINNED_PREVIEW, sessionWaiting, terminalWaiting, tilePanes, type PaneRecentRow } from './statusBoard';
 import { StatusTiles } from './StatusTiles';
 import { useHomeFeeds } from './useHomeData';
 import { useOpenedOnPhone } from './useOpenedOnPhone';
@@ -135,7 +135,7 @@ export function HomeScreen() {
   const counts = loading || !answered.lists ? undefined : { ...tally, needs: answered.approvals ? tally.needs : undefined };
   // One machine's Home dims once its connection has been down past the grace window; All never dims as a whole.
   const dimmed = !all && !live;
-  useValueMark('counts', counts ? `${counts.needs ?? '-'}/${counts.working}/${counts.ready}/${counts.all}` : '-');
+  useValueMark('counts', counts ? `${counts.needs ?? '-'}/${counts.working}/${counts.pinned}/${counts.all}` : '-');
   useLiveMarks('home', !dimmed && !loading, Math.min(here.projects.dataUpdatedAt, here.statuses.dataUpdatedAt, here.notify.dataUpdatedAt));
   useEffect(() => markNextFrame(['launch', 'switch'], 'home-frame'), []);
   const machineOf = (key: string) => chipMachines.find(machine => machine.key === key);
@@ -193,15 +193,15 @@ export function HomeScreen() {
       const items = sidebar(query, { pinned: true, sessions: true, repositories: true, archived: true });
       return items.map((item, index) => ({ kind: 'sidebar', key: item.key, item, previous: items[index - 1], first: index === 0 }));
     }
-    if (tile === 'working' || tile === 'ready') {
-      const panes = tilePanes(board.recent, tile);
+    if (tile === 'working' || tile === 'pinned') {
+      const panes = tile === 'working' ? tilePanes(board.recent, tile) : pinnedPanes(board.recent);
       return panes.map((row, index) => ({ kind: 'activity', key: row.key, row, first: index === 0, last: index === panes.length - 1 }));
     }
     if (tile === 'all' && all) return board.recent.map(row => ({ kind: 'recent', key: row.key, row }));
     return [];
   })();
 
-  // A Pane in a card: Working, Ready, or waiting in its terminal.
+  // A Pane in a card: Working, Pinned, or waiting in its terminal.
   const activityRow = (row: PaneRecentRow, first: boolean, last: boolean, tint = theme.colors.surfaceRaised) => {
     const swipes = row.machineKey === profile.id && !row.stale;
     const radius = theme.radius.card;
@@ -496,7 +496,7 @@ export function HomeScreen() {
     </>
   );
 
-  const tileTitle = tile === 'working' ? 'Working' : 'Ready';
+  const tileTitle = tile === 'working' ? 'Working' : 'Pinned';
   const header = searching ? null : (
     <View>
       <StatusTiles counts={counts} fresh={fresh.total} selected={tile} onSelect={selectTile} />
@@ -511,7 +511,7 @@ export function HomeScreen() {
   const empty = searching ? <Notice testID="panes-no-results" message={all ? `No panes match “${query}” on any machine.` : `No panes match “${query}”.`} />
     : !answered.lists ? null
     : tile === 'working' ? <EmptyCard testID="board-working-empty" title="Nothing working" detail="Panes show here while their agent works." />
-    : tile === 'ready' ? <EmptyCard testID="board-ready-empty" title="Nothing ready" detail="Panes show here when their agent finishes, until you open them." />
+    : tile === 'pinned' ? <EmptyCard testID="board-pinned-empty" title="Nothing pinned" detail="Pin a Pane to keep it here." />
     : null;
 
   // Until the board's first read lands, the tiles sit over a skeleton of what the selected one lists.

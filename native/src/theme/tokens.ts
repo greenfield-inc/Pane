@@ -43,7 +43,8 @@ const dark = {
   shadow: '#000000',
   autopilotText: '#c4b5fd',
   // Home's All panes tile. Purple, clear of machine slot 0's violet in both themes (machineColors).
-  allPanes: '#c084fc',
+  allPanes: '#c084fc',  // Home's Pinned tile: its pin mark and its ring, a quiet silver beside the status colours.
+  pinned: '#c8d0d9',
 };
 
 type ColorTokens = { [Key in keyof typeof dark]: string };
@@ -79,6 +80,7 @@ const light: ColorTokens = {
   shadow: '#000000',
   autopilotText: '#6d28d9',
   allPanes: '#a855f7',
+  pinned: '#5d656e',
 };
 
 export const colors = { light, dark };

@@ -181,12 +181,24 @@ describe('parseIncomingLink', () => {
   it('opens Home, on one of its four counts when the link names it', () => {
     expect(parseIncomingLink('pane://home')).toEqual({ type: 'home' });
     expect(parseIncomingLink('pane://home?tile=needs')).toEqual({ type: 'home', tile: 'needs' });
+    expect(parseIncomingLink('pane://home?tile=pinned')).toEqual({ type: 'home', tile: 'pinned' });
     expect(parseIncomingLink('pane://home?tile=everything')).toEqual({ type: 'home' });
     expect(parseIncomingLink('pane://home/elsewhere')).toEqual({ type: 'route' });
   });
 
+  it('opens All panes from a widget on a build from before Pinned replaced Ready', () => {
+    expect(parseIncomingLink('pane://home?tile=ready')).toEqual({ type: 'home', tile: 'all' });
+  });
+
   it('opens the Recent list', () => {
     expect(parseIncomingLink('pane://recent')).toEqual({ type: 'recent' });
+  });
+
+  it('opens New Pane, on the computer the link names', () => {
+    expect(parseIncomingLink('pane://new?host=studio-mac')).toEqual({ type: 'new', host: 'studio-mac' });
+    expect(parseIncomingLink('pane://new?host=a%20b')).toEqual({ type: 'new', host: 'a b' });
+    expect(parseIncomingLink('pane://new')).toEqual({ type: 'new' });
+    expect(parseIncomingLink('pane://new/thing')).toEqual({ type: 'route' });
   });
 
   it('leaves other links alone', () => {
@@ -260,6 +272,11 @@ describe('placeHref', () => {
     expect(placeHref({ type: 'home' })).toBe('/');
     expect(placeHref({ type: 'home', tile: 'working' })).toBe('/?tile=working');
     expect(placeHref({ type: 'recent' })).toBe('/?sheet=recent');
+  });
+
+  it('routes New Pane links through Home, which opens the sheet with the computer', () => {
+    expect(placeHref({ type: 'new', host: 'a b' })).toBe('/?sheet=new&host=a%20b');
+    expect(placeHref({ type: 'new' })).toBe('/?sheet=new');
   });
 
   it('marks a computer link so Home shows that computer alone', () => {

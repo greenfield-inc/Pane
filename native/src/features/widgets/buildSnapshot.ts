@@ -4,6 +4,7 @@ import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHi
 import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 
+import { buildHoldMenu, type OpenedPane } from './holdMenu';
 import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
 
 /** One saved computer as the widgets need it: its feed (features/allMachines), colour and history. */
@@ -12,6 +13,8 @@ export interface WidgetComputer {
   color: WidgetColor;
   /** Its last two hours (`mobile:status-history`); null from a computer whose Pane is too old to report it. */
   history: StatusHistory | null;
+  /** Paired read only: the Watch answers none of its approvals, and New Pane never creates on it. */
+  readOnly?: boolean;
 }
 
 export interface BuildWidgetSnapshotInput {
@@ -19,6 +22,8 @@ export interface BuildWidgetSnapshotInput {
   computers: readonly WidgetComputer[];
   /** When this phone last opened each Pane, by computer, then Pane id (features/home/openedOnPhone.ts). */
   onPhone?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** The computer New last created on (`useMachinePrefs.lastNew`): the hold menu's New Pane creates there. */
+  lastNew?: string | null;
   /** Epoch ms of the newest fresh read. */
   updatedAt: number;
   now: number;
@@ -30,20 +35,25 @@ export interface BuildWidgetSnapshotInput {
 const ROWS = 12;
 const QUESTIONS = 6;
 
-const NO_COUNTS = { all: null, needs: null, working: null, ready: null };
+const NO_COUNTS = { all: null, needs: null, working: null, ready: null, pinned: null };
 
 /**
  * The snapshot the three widgets draw, from the same rows Home lists: Home's counts, Pinned and
  * Recent, what waits on the person, and each computer's line. Pure, so the app and its background
  * refresh write the same thing.
  */
-export function buildWidgetSnapshot({ computers: saved, onPhone = {}, updatedAt, now, clock }: BuildWidgetSnapshotInput): WidgetSnapshot {
+export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, updatedAt, now, clock }: BuildWidgetSnapshotInput): WidgetSnapshot {
   // Every count, list and line below is made from the lists each computer answered with this time.
   const computers = saved.map(computer => ({ ...computer, feed: answeredLists(computer.feed) }));
-  const empty: Omit<WidgetSnapshot, 'state'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [] };
-  if (computers.length === 0) return { ...empty, state: 'unpaired' };
+  // New Pane creates on the computer New was last used on, else the first that takes new Panes.
+  const creators = computers.filter(computer => !computer.readOnly);
+  const creator = (creators.find(computer => computer.feed.key === lastNew) ?? creators[0])?.feed;
+  const newOn = creator ? { key: creator.key, name: creator.name } : null;
+  const menuFor = (state: 'unpaired' | 'loading') => buildHoldMenu({ state, counts: NO_COUNTS, lost: null, waiting: [], lastOpened: null, pinned: [], opened: [], newOn, clock });
+  const empty: Omit<WidgetSnapshot, 'state' | 'menu'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [], lastOpened: null, topPin: null };
+  if (computers.length === 0) return { ...empty, state: 'unpaired', menu: menuFor('unpaired') };
   const feeds = computers.map(computer => computer.feed);
-  if (feeds.every(feed => feed.snapshot === undefined)) return { ...empty, state: 'loading' };
+  if (feeds.every(feed => feed.snapshot === undefined)) return { ...empty, state: 'loading', menu: menuFor('loading') };
 
   const list = buildAllMachinesList(feeds, '', now);
   const byKey = new Map(computers.map(computer => [computer.feed.key, computer]));
@@ -82,18 +92,33 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, updatedAt,
     ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], quick: [], options: [], reply: false, link: paneLink(row.machineKey, row.pane.id) })),
   ];
 
+  // Home's counts, and Ready for the widgets on builds from before Pinned replaced it.
+  const counts = lost ? NO_COUNTS : { ...boardCounts(list), ready: tilePanes(panes, 'ready').length };
+  // The Pane this phone opened last, pinned or not; and what any device opened lately, to fill the menu.
+  const openedHere = panes.flatMap(row => {
+    const at = onPhone[row.machineKey]?.[row.pane.id];
+    return at === undefined ? [] : [{ row, at }];
+  }).sort((a, b) => b.at - a.at)[0];
+  const lastOpened: OpenedPane | null = openedHere ? { row: paneRow(openedHere.row), at: openedHere.at } : null;
+  const openedLately = recentlyOpened(list.recent, onPhone).flatMap(row => (row.type === 'pane' && row.openedAt !== undefined ? [{ row: paneRow(row), at: row.openedAt }] : []));
+  const pinnedRows = pinned.slice(0, ROWS).map(paneRow);
+  const unreachable = lost ? { name: lost.name, since: lostSince, note: `Can't reach ${lost.name}. Showing ${lostSince}.` } : null;
+
   return {
     version: WIDGET_SNAPSHOT_VERSION,
     updatedAt,
     state: 'ready',
-    unreachable: lost ? { name: lost.name, since: lostSince, note: `Can't reach ${lost.name}. Showing ${lostSince}.` } : null,
-    counts: lost ? NO_COUNTS : boardCounts(list),
+    unreachable,
+    counts,
     machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: rowsOn(asking, computer.feed.key) + rowsOn(waitingInTerminal, computer.feed.key), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
-    pinned: pinned.slice(0, ROWS).map(paneRow),
+    pinned: pinnedRows,
     recent: opened.slice(0, ROWS).map(paneRow),
     waiting: waiting.slice(0, QUESTIONS),
     working: tilePanes(panes, 'working').slice(0, ROWS).map(paneRow),
     ready: tilePanes(panes, 'ready').slice(0, ROWS).map(paneRow),
+    menu: buildHoldMenu({ state: 'ready', counts, lost: unreachable, waiting, lastOpened, pinned: pinnedRows, opened: openedLately, newOn, clock }),
+    lastOpened: lastOpened?.row ?? null,
+    topPin: pinnedRows[0] ?? null,
   };
 }
 

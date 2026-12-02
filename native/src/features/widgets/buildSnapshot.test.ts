@@ -75,7 +75,8 @@ describe('buildWidgetSnapshot', () => {
 
   it('counts what Home counts: every open Pane, what needs you, working and ready, leaving paused Panes out', () => {
     // Needs you: the approval and the Pane waiting in its terminal. release-notes works but is paused.
-    expect(build().counts).toEqual({ all: 7, needs: 2, working: 2, ready: 1 });
+    // Pinned: worktree-disk-savings and offline-collapse. Ready stays filled for widgets on builds from before Pinned.
+    expect(build().counts).toEqual({ all: 7, needs: 2, working: 2, ready: 1, pinned: 2 });
   });
 
   it('lists Pinned, then the Panes last opened that are not pinned, each with its status and link', () => {
@@ -185,7 +186,7 @@ describe('buildWidgetSnapshot', () => {
     const since = Date.parse('2026-11-30T09:40:00Z');
     const snapshot = build({ computers: [{ feed: { ...devbox, offlineSince: since }, color: violet, history: null }, onMac] });
     expect(snapshot.unreachable).toEqual({ name: 'Parsa-DevBox', since: '09:40', note: 'Can\'t reach Parsa-DevBox. Showing 09:40.' });
-    expect(snapshot.counts).toEqual({ all: null, needs: null, working: null, ready: null });
+    expect(snapshot.counts).toEqual({ all: null, needs: null, working: null, ready: null, pinned: null });
     expect(snapshot.machines[0]).toMatchObject({ label: 'Can\'t reach', reachable: false, labelNeeds: false });
     // One offline computer with fewer rows fades its rows only.
     expect(build().unreachable).toBeNull();
@@ -217,5 +218,63 @@ describe('stripAt', () => {
   it('reads anything it does not know as unknown', () => {
     expect(stripAt({ slotMs: slot, endsAt, slots: 'x'.repeat(24) }, NOW)).toBe('o'.repeat(24));
     expect(stripAt({ slotMs: 0, endsAt, slots: '' }, NOW)).toBe('o'.repeat(24));
+  });
+});
+
+describe('the hold menu and the fields added beside version 1', () => {
+  it('keeps version 1 and fills Ready, so widgets on builds from before keep drawing', () => {
+    const snapshot = build();
+    expect(snapshot.version).toBe(1);
+    expect(snapshot.counts.ready).toBe(1);
+  });
+
+  it('names the top pin and the Pane this phone opened last', () => {
+    expect(build().topPin).toMatchObject({ name: 'worktree-disk-savings', link: 'pane://pane/disk?host=devbox' });
+    // The host's own "last viewed" doesn't count: only what this phone opened.
+    expect(build().lastOpened).toBeNull();
+    expect(build({ onPhone: { devbox: { triage: NOW - 60_000, apk: NOW - 120_000 } } }).lastOpened).toMatchObject({ name: 'issue-triage' });
+  });
+
+  it('lists the counts, the oldest approval, then the pins', () => {
+    expect(build().menu.map(({ title, subtitle, label, link }) => ({ title, subtitle, label, link }))).toEqual([
+      { title: '2 need you', subtitle: '2 working · 2 pinned · 7 all', label: '2 need you · 2 working', link: 'pane://home?tile=needs' },
+      { title: 'Merge #1812 now that CI result is green?', subtitle: 'offline-collapse · 10:20', label: 'Merge #1812 now that CI…', link: 'pane://approval/q-1?host=devbox' },
+      { title: 'worktree-disk-savings', subtitle: 'Pinned · Parsa-DevBox', label: 'worktree-disk-savings', link: 'pane://pane/disk?host=devbox' },
+      { title: 'offline-collapse', subtitle: 'Pinned · Parsa-DevBox', label: 'offline-collapse', link: 'pane://pane/collapse?host=devbox' },
+    ]);
+  });
+
+  it('gives the pin slot to the next pin when the top pin is the Pane opened last', () => {
+    const menu = build({ onPhone: { devbox: { disk: NOW - 60_000 } } }).menu;
+    expect(menu.map(item => [item.icon, item.title, item.subtitle])).toEqual([
+      ['counts', '2 need you', '2 working · 2 pinned · 7 all'],
+      ['approval', 'Merge #1812 now that CI result is green?', 'offline-collapse · 10:20'],
+      ['pane', 'worktree-disk-savings', 'Last opened 10:23'],
+      ['pin', 'offline-collapse', 'Pinned · Parsa-DevBox'],
+    ]);
+  });
+
+  it('says the computer most Panes are on is offline in place of counts, and keeps its pins', () => {
+    const since = Date.parse('2026-11-30T09:40:00Z');
+    const menu = build({ computers: [{ feed: { ...devbox, offlineSince: since }, color: violet, history: null }, onMac] }).menu;
+    expect(menu[0]).toMatchObject({ icon: 'offline', title: 'Parsa-DevBox is offline', subtitle: 'Last heard 09:40' });
+    // Its approval can't be answered, so it is left out; its pins stay.
+    expect(menu.some(item => item.icon === 'approval')).toBe(false);
+    expect(menu.filter(item => item.icon === 'pin').map(item => item.title)).toEqual(['worktree-disk-savings', 'offline-collapse']);
+  });
+
+  it('says to pair a computer when none is saved, and offers New Pane alone before the first read', () => {
+    expect(build({ computers: [] }).menu).toEqual([{ id: 'pane://home', icon: 'pair', status: null, title: 'Pair a computer', subtitle: null, label: 'Pair a computer', link: 'pane://home' }]);
+    const loading = build({ computers: [{ feed: { key: 'devbox', name: 'Parsa-DevBox', snapshot: undefined }, color: violet, history: null }] });
+    expect(loading.menu).toEqual([expect.objectContaining({ icon: 'new', title: 'New Pane', subtitle: 'On Parsa-DevBox', link: 'pane://new?host=devbox' })]);
+  });
+
+  it('creates New Pane on the computer New was last used on, never one paired read only', () => {
+    const quiet = (key: string, name: string, readOnly = false): WidgetComputer => ({ feed: { key, name, snapshot: { projects: [] } }, color: violet, history: null, ...(readOnly ? { readOnly } : {}) });
+    const newOf = (over: Partial<Parameters<typeof buildWidgetSnapshot>[0]>) => build(over).menu.find(item => item.icon === 'new')?.link;
+    expect(newOf({ computers: [quiet('a', 'A'), quiet('b', 'B')], lastNew: 'b' })).toBe('pane://new?host=b');
+    expect(newOf({ computers: [quiet('a', 'A'), quiet('b', 'B')], lastNew: 'gone' })).toBe('pane://new?host=a');
+    expect(newOf({ computers: [quiet('a', 'A', true), quiet('b', 'B')], lastNew: 'a' })).toBe('pane://new?host=b');
+    expect(newOf({ computers: [quiet('a', 'A', true)] })).toBeUndefined();
   });
 });
