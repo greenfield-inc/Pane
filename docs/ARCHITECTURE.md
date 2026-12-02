@@ -40,7 +40,11 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   desktop window shows on its first frame, the launch outline that an inline
   script in `index.html` draws before any app code loads: the title bar,
   sidebar and, when launch reopens a chat, that chat's message box, which the
-  chat takes over as it mounts (`frontend/src/utils/launchOutline.ts`).
+  chat takes over as it mounts (`frontend/src/utils/launchOutline.ts`). On
+  the first launch after install, main makes the window the launch
+  animation's dark instead, and the animation plays over the app while it
+  loads, drawn in a worker so loading can't stall it
+  (`frontend/src/launchIntro/`, `main/src/services/launchIntro.ts`).
 - **Daemon** (`main/src/daemon`) serves the command registry over a local
   socket (a `pane-daemon-*` directory under the system temp directory, or a
   named pipe on Windows). The `runpane` CLI talks to it. For Remote Pane it also

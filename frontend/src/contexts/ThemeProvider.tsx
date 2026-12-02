@@ -13,6 +13,7 @@ import { applyCustomThemeStyles, useCustomThemeState } from '../utils/customThem
 import { useConfigStore } from '../stores/configStore';
 import { readAppearanceCache, readLegacyThemeAsFixed, writeAppearanceCache } from '../utils/appearanceCache';
 import { isWindowControlsOverlayEnabled, readThemeTokenHex, readTitleBarOverlayColors } from '../utils/titleBarOverlay';
+import { isLaunchIntroPlaying } from '../launchIntro/launchIntro';
 import { THEME_CLASSES, ThemeContext, type ThemeContextType } from './themeContextValue';
 
 const ALL_THEME_CLASSES = [...new Set([...Object.values(THEME_CLASSES).flat(), CUSTOM_THEME_CLASS])];
@@ -125,6 +126,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     if (!isWindowControlsOverlayEnabled()) return;
+    // The launch animation wears its own dark plate and hands back the theme's when it leaves.
+    if (isLaunchIntroPlaying()) return;
     const colors = readTitleBarOverlayColors();
     if (!colors) return;
     void window.electronAPI?.setTitleBarOverlay(colors)
