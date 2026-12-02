@@ -27,6 +27,12 @@ private struct BoardContent {
   var stale: Bool { snapshot.isStale(now: now) }
   var offline: Int { snapshot.machines.filter { !$0.reachable }.count }
 
+  /// Whether any of the first `limit` machines draws a strip: the strips' axis
+  /// is only labelled when there is one to read it against.
+  func hasStrips(limit: Int) -> Bool {
+    snapshot.machines.prefix(limit).contains { $0.strip?.isEmpty == false }
+  }
+
   /// A count as a word for the lock screen and VoiceOver: a dash when unknown.
   func text(_ count: Int?) -> String {
     count.map(String.init) ?? "–"
@@ -182,8 +188,10 @@ private struct BoardSmall: View {
   }
 }
 
-/// Medium: the four counts in a row, two machines with their strips, and the
-/// strip's axis, which also says when the data was last updated.
+/// Medium: the four counts in a row, two machines with their strips, and a
+/// footer: what the strips span on the left, when the data was last updated
+/// on the right. Without a strip the footer only says when it was updated, so
+/// no second time sits beside "Updated now" to be read as the data's age.
 private struct BoardMedium: View {
   let content: BoardContent
 
@@ -214,9 +222,11 @@ private struct BoardMedium: View {
         Filler()
         if let freshness = content.freshness {
           HStack {
-            Text("2 h ago")
-              .font(look.font(.label))
-              .foregroundStyle(look.muted)
+            if content.hasStrips(limit: 2) {
+              Text("Last 2 hours")
+                .font(look.font(.label))
+                .foregroundStyle(look.muted)
+            }
             Spacer(minLength: 4)
             Text("Updated \(freshness.afterUpdated)")
               .font(look.font(.label))
@@ -269,7 +279,7 @@ private struct BoardLarge: View {
           ForEach(Array(content.snapshot.machines.prefix(4).enumerated()), id: \.offset) { item in
             MachineRow(machine: item.element)
           }
-          if content.snapshot.machines.contains(where: { $0.strip?.isEmpty == false }) {
+          if content.hasStrips(limit: 4) {
             HStack {
               Text("2 h ago")
               Spacer(minLength: 4)

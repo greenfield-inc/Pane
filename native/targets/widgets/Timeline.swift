@@ -26,6 +26,9 @@ struct PaneEntry: TimelineEntry {
 /// itself in plain text, so the timeline holds an entry for each moment a
 /// label may change: every minute for ten minutes, then every five minutes up
 /// to two hours, and one at the exact minute the data turns out of date. The
+/// minutes are counted from the snapshot's `updatedAt`, not from when this
+/// timeline was made, so two widgets drawing the same snapshot change "now" to
+/// "1 min ago" at the same moment and never show different ages for it. The
 /// app reloads the timeline whenever it saves a new snapshot; without the app,
 /// WidgetKit asks again when the last entry has been shown.
 struct PaneTimelineProvider: TimelineProvider {
@@ -49,14 +52,25 @@ struct PaneTimelineProvider: TimelineProvider {
     completion(Timeline(entries: entries, policy: .atEnd))
   }
 
-  /// The dates to draw at, oldest first and without repeats.
+  /// The dates to draw at, oldest first and without repeats: `now`, then the
+  /// whole minutes since `updatedAt` that follow it.
   static func entryDates(from now: Date, updatedAt: Date?) -> [Date] {
-    var offsets: [TimeInterval] = []
+    // How long until the snapshot is next a whole number of minutes old.
+    var untilMinute: TimeInterval = 0
+    if let updatedAt {
+      let elapsed = now.timeIntervalSince(updatedAt)
+      if elapsed > 0 {
+        // Half a second past the minute: an entry a rounding error short of
+        // it would still read as the minute before, for a whole minute.
+        untilMinute = 60 - elapsed.truncatingRemainder(dividingBy: 60) + 0.5
+      }
+    }
+    var offsets: [TimeInterval] = untilMinute > 0 ? [0] : []
     for minute in 0...10 {
-      offsets.append(TimeInterval(minute * 60))
+      offsets.append(untilMinute + TimeInterval(minute * 60))
     }
     for minute in stride(from: 15, through: 120, by: 5) {
-      offsets.append(TimeInterval(minute * 60))
+      offsets.append(untilMinute + TimeInterval(minute * 60))
     }
     if let updatedAt {
       let staleIn = updatedAt.addingTimeInterval(WidgetSnapshot.staleAfter).timeIntervalSince(now)
