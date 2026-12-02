@@ -124,6 +124,15 @@ function choiceLabels(value: unknown): string[] {
   return Array.isArray(list) ? list.filter((label): label is string => typeof label === 'string' && label.length > 0) : [];
 }
 
+/**
+ * Whether a saved computer sent this push: an alert, a silent clear, or the silent update it sends
+ * a phone with a widget when its agents change state. Takes what `parseNotifyPush` takes.
+ */
+export function isComputerPush(value: unknown): boolean {
+  return [pushData(value), pushData(field(field(value, 'notification'), 'request')), field(value, 'data')]
+    .some(candidate => stringField(candidate, 'hostProfileId') !== undefined);
+}
+
 /** Whether a Pane host's alert is about this Pane, or about a worker of the Session this Pane is. */
 export function isPushForPane(request: unknown, paneId: string): boolean {
   const data = pushData(request);

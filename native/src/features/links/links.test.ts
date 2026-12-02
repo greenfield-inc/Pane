@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
-import { isPushForPane, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
+import { isComputerPush, isPushForPane, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
 
 const work: RemotePaneConnectionProfile = { id: 'Work Mac:http://127.0.0.1:42157:abcd1234', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157', token: 't', transport: 'http+sse' };
 const home: RemotePaneConnectionProfile = { id: 'Home:https://home.tail.ts.net:efgh5678', label: 'Home', baseUrl: 'https://home.tail.ts.net', token: 't', transport: 'http+sse' };
@@ -93,6 +93,13 @@ describe('parseNotifyPush', () => {
     const android = { data: { eventId: 'notify:q2:clear', hostProfileId: home.id, notifyId: 'q2', notifyClear: '1', notifyTag: 'abc123' } };
     expect(parseNotifyPush(ios)).toMatchObject({ notifyId: 'q1', clear: true });
     expect(parseNotifyPush(android)).toMatchObject({ notifyId: 'q2', clear: true, tag: 'abc123' });
+  });
+
+  it('knows a computer\'s push from any other, in a request and in a background task\'s payload', () => {
+    expect(isComputerPush({ data: { eventId: 'widgets:1', hostProfileId: work.id }, aps: { 'content-available': 1 } })).toBe(true);
+    expect(isComputerPush({ trigger: { payload: { hostProfileId: work.id, paneId: 'p1' } }, content: {} })).toBe(true);
+    expect(isComputerPush({ data: { campaign: 'spring' } })).toBe(false);
+    expect(isComputerPush(null)).toBe(false);
   });
 
   it('reads the alert behind a button press', () => {

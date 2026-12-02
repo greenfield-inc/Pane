@@ -73,6 +73,35 @@ describe('Android question alerts', () => {
   });
 });
 
+describe('any push from a computer', () => {
+  const refreshedBy = async (data: Record<string, unknown>) => {
+    native.widgets.mockClear();
+    native.schedule.mockClear();
+    await native.task?.({ data: { data } });
+    return native.widgets.mock.calls.length;
+  };
+
+  it('refreshes the widgets for the silent push a computer sends when its agents change state, and draws nothing', async () => {
+    expect(await refreshedBy({ eventId: 'widgets:4', hostProfileId: 'host-1' })).toBe(1);
+    expect(native.schedule).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the widgets behind a blocked or finished alert', async () => {
+    expect(await refreshedBy({ eventId: 'pane:p1:t1:needs-input:7', hostProfileId: 'host-1', paneId: 'p1', panelId: 't1', sessionPaneId: 'p1' })).toBe(1);
+  });
+
+  it('waits for the refresh, so a background launch is not suspended before the snapshot is saved', async () => {
+    let saved = false;
+    native.widgets.mockImplementationOnce(() => new Promise<void>(resolve => setTimeout(() => { saved = true; resolve(); }, 20)));
+    await native.task?.({ data: { data: { eventId: 'widgets:5', hostProfileId: 'host-1' } } });
+    expect(saved).toBe(true);
+  });
+
+  it('leaves the widgets alone for a push that names no computer', async () => {
+    expect(await refreshedBy({ campaign: 'spring' })).toBe(0);
+  });
+});
+
 describe('relay grants', () => {
   it('hands the grant to the paired computer the push names, and to no other', async () => {
     native.profiles = [{ id: 'host-1', token: 't' }, { id: 'host-2', token: 't' }];
