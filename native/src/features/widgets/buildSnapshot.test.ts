@@ -127,6 +127,48 @@ describe('buildWidgetSnapshot', () => {
     expect(build({ computers: [quiet({ disk: 'idle' })] }).machines[0]?.label).toBe('Idle');
   });
 
+  describe('with two computers answering', () => {
+    const macOnline: MachineFeed = {
+      key: 'macbook',
+      name: 'Parsas-MacBook-Pro',
+      snapshot: {
+        ...macbook.snapshot,
+        projects: [{ id: 1, name: 'relay', sessions: [
+          { id: 'relay', name: 'relay-reconnect', createdAt: minutesAgo(600), lastActivity: minutesAgo(50) },
+          { id: 'seo', name: 'seo-loop', createdAt: minutesAgo(600), lastActivity: minutesAgo(5) },
+        ] }] as MachineSnapshot['projects'],
+        statuses: statuses({ relay: 'idle', seo: 'working' }),
+        notify: notify([{ id: 'q-7', title: 'Fix the small review findings?' }, { id: 'q-8', title: 'Merge #473?' }, { id: 'q-9', title: 'Twilio Account SID' }]),
+      },
+    };
+    const both = (devboxSnapshotNow: MachineSnapshot = devboxSnapshot) => build({ computers: [{ feed: { ...devbox, snapshot: devboxSnapshotNow }, color: violet, history: null }, { feed: macOnline, color: cyan, history: null }] });
+
+    it('counts what needs you on the computer that asked, and the lines add up to the count every widget shows', () => {
+      const snapshot = both();
+      expect(snapshot.machines.map(machine => [machine.name, machine.label])).toEqual([['Parsa-DevBox', '2 need you'], ['Parsas-MacBook-Pro', '3 need you']]);
+      expect(snapshot.counts).toMatchObject({ needs: 5, working: 3 });
+      // Each question opens on its own computer.
+      expect(snapshot.waiting.map(row => row.link.split('?host=')[1])).toEqual(['devbox', 'macbook', 'macbook', 'macbook', 'devbox']);
+    });
+
+    it('says a computer is not up to date, never Idle, when its statuses and approvals could not be read', () => {
+      // The screenshots of 1 Dec 2026: the devbox answered with its Panes, but not its statuses or approvals.
+      const snapshot = both({ projects: devboxSnapshot.projects, sessions: devboxSnapshot.sessions, missed: ['statuses', 'notify'] });
+      expect(snapshot.machines[0]).toMatchObject({ name: 'Parsa-DevBox', label: 'Not up to date', labelNeeds: false, reachable: true });
+      expect(snapshot.machines[1]).toMatchObject({ label: '3 need you', labelNeeds: true });
+    });
+
+    it('still says what needs you when only the statuses could not be read', () => {
+      const snapshot = both({ ...devboxSnapshot, statuses: undefined, missed: ['statuses'] });
+      expect(snapshot.machines[0]).toMatchObject({ label: '1 needs you', labelNeeds: true });
+    });
+
+    it('says not up to date in place of a working count read from old statuses', () => {
+      const snapshot = both({ ...devboxSnapshot, notify: undefined, missed: ['statuses'] });
+      expect(snapshot.machines[0]?.label).toBe('Not up to date');
+    });
+  });
+
   it('cannot vouch for the counts when the computer most rows are on stops answering', () => {
     const since = Date.parse('2026-11-30T09:40:00Z');
     const snapshot = build({ computers: [{ feed: { ...devbox, offlineSince: since }, color: violet, history: null }, onMac] });

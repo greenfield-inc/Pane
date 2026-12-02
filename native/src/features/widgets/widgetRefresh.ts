@@ -1,7 +1,7 @@
 import type { StatusHistory } from '@shared/types/statusHistory';
 
 import { keepMachineFiles, machineFileName, type SavedStateFiles } from '@/daemon/savedState';
-import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
+import type { MachinePart, MachineSnapshot } from '@/features/allMachines/allMachinesList';
 
 import { buildWidgetSnapshot, type WidgetComputer } from './buildSnapshot';
 import type { WidgetColor, WidgetSnapshot } from './widgetSnapshot';
@@ -38,12 +38,14 @@ export interface WidgetRefreshDeps<Profile extends WidgetProfile> {
   write(json: string): Promise<void>;
   /** Told when a computer's read fails, before its last answer is used in its place. */
   onReadFailed?(error: unknown): void;
+  /** Told when a computer answered without some of its lists (`MachineSnapshot.missed`): its line reads "Not up to date". */
+  onPartMissed?(profile: Profile, parts: readonly MachinePart[]): void;
 }
 
 /**
  * Reads every saved computer once, keeps each answer in its own file, and writes the widgets one
  * snapshot built from them. A computer that doesn't answer keeps its last answer, drawn as from
- * then. Files of computers no longer saved are deleted, so signing out leaves nothing behind.
+ * then; one that answers without its statuses or approvals is drawn as not up to date. Files of computers no longer saved are deleted, so signing out leaves nothing behind.
  */
 export async function refreshWidgets<Profile extends WidgetProfile>(deps: WidgetRefreshDeps<Profile>): Promise<WidgetSnapshot> {
   const { profiles, files } = deps;
@@ -59,6 +61,7 @@ export async function refreshWidgets<Profile extends WidgetProfile>(deps: Widget
     });
     try {
       const answer = await deps.read(profile, previous?.snapshot);
+      if (answer.snapshot.missed?.length) deps.onPartMissed?.(profile, answer.snapshot.missed);
       const entry: FeedEntry = { version: VERSION, readAt: deps.now(), ...answer };
       files.write(name, JSON.stringify(entry));
       return { computer: computer(entry), readAt: entry.readAt, fresh: true };

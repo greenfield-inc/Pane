@@ -143,6 +143,16 @@ describe('refreshWidgets, a failed read', () => {
   });
 });
 
+describe('refreshWidgets, a read that answered in part', () => {
+  it('reports which lists a computer did not answer, and draws it as not up to date', async () => {
+    const missed: Array<[string, readonly string[]]> = [];
+    const { deps, written } = setup({ read: async profile => ({ snapshot: { ...lists(`on-${profile.id}`), ...(profile.id === 'devbox' ? { missed: ['statuses', 'notify'] as const } : {}) }, history: null }) });
+    await refreshWidgets({ ...deps, onPartMissed: (profile, parts) => missed.push([profile.id, parts]) });
+    expect(missed).toEqual([['devbox', ['statuses', 'notify']]]);
+    expect(written[0]?.machines.map(machine => machine.label)).toEqual(['Not up to date', 'Idle']);
+  });
+});
+
 describe('errorKind', () => {
   it('names an error by its code or class and never by its message', () => {
     expect(errorKind(Object.assign(new Error('https://devbox.example:8443 refused'), { code: 'ERR_OFFLINE' }))).toBe('ERR_OFFLINE');

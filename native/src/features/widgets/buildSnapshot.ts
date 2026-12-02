@@ -1,6 +1,6 @@
 import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
-import { buildAllMachinesList, recentlyOpened, type MachineFeed, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
+import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 
 import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
@@ -85,7 +85,7 @@ export function buildWidgetSnapshot({ computers, onPhone = {}, updatedAt, now, c
     state: 'ready',
     unreachable: lost ? { name: lost.name, since: lostSince, note: `Can't reach ${lost.name}. Showing ${lostSince}.` } : null,
     counts: lost ? NO_COUNTS : boardCounts(list),
-    machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: needsOn(asking, waitingInTerminal, computer.feed.key), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
+    machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: needsOn(asking, waitingInTerminal, computer.feed), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
     pinned: pinned.slice(0, ROWS).map(paneRow),
     recent: opened.slice(0, ROWS).map(paneRow),
     waiting: waiting.slice(0, QUESTIONS),
@@ -130,6 +130,8 @@ function machineLine(computer: WidgetComputer, { lost, needs, working, now, cloc
   else if (since !== undefined) label = `Offline since ${clock(since)}`;
   else if (!reachable) label = 'Offline';
   else if (needs > 0) label = needs === 1 ? '1 needs you' : `${needs} need you`;
+  // It answered, but not with everything its line is made from: "Idle" or a count would be a guess.
+  else if (LINE_PARTS.some(part => feed.snapshot?.missed?.includes(part))) label = 'Not up to date';
   else if (working > 0) label = `${working} working`;
   return {
     key: feed.key,
@@ -166,8 +168,18 @@ function rowsOn(panes: readonly RecentRow[], key: string): number {
   return panes.filter(row => row.machineKey === key).length;
 }
 
-function needsOn(asking: readonly WaitingRow[], inTerminal: readonly PaneRecentRow[], key: string): number {
-  return asking.filter(row => row.machineKey === key).length + inTerminal.filter(row => row.machineKey === key).length;
+/** The reads a computer's line is made from: its agents' statuses and what waits on the person. */
+const LINE_PARTS: readonly MachinePart[] = ['statuses', 'notify', 'permissions'];
+
+/**
+ * What needs the person on one computer, from the lists it answered with this time: a question
+ * from an approvals list it did not answer, or a Pane blocked in statuses it did not answer, may
+ * be long settled.
+ */
+function needsOn(asking: readonly WaitingRow[], inTerminal: readonly PaneRecentRow[], feed: MachineFeed): number {
+  const missed = feed.snapshot?.missed ?? [];
+  const fresh = (row: WaitingRow) => row.machineKey === feed.key && !missed.includes(row.type === 'question' ? 'notify' : 'permissions');
+  return asking.filter(fresh).length + (missed.includes('statuses') ? 0 : inTerminal.filter(row => row.machineKey === feed.key).length);
 }
 
 function paneLink(machineKey: string, paneId: string): string {
