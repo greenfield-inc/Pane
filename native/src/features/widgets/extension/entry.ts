@@ -1,17 +1,21 @@
-import { refreshFromAnswers, widgetReads, type ExtensionInput } from './widgetExtension';
+import { refreshFromAnswers, WIDGET_SCRIPT_API, widgetReads, type ExtensionInput } from './widgetExtension';
 
 /**
  * What the widget extension's script exposes to Swift (native/targets/widgets/Refresh.swift).
- * Everything crosses as JSON text. `paneWidgetReads` is called when the script is generated
- * (scripts/build-widget-script.mjs), which writes its answers beside the script. `paneWidgetRefresh` is asynchronous inside and has settled by
+ * Everything crosses as JSON text. `paneWidgetApi` and `paneWidgetReads` are read when the script
+ * is generated (scripts/build-widget-script.mjs), which writes their answers beside the script. `paneWidgetRefresh` is asynchronous inside and has settled by
  * the time the call returns to Swift (nothing in it waits on anything but resolved promises), so
  * Swift reads `paneWidgetOutput` straight after: an `ExtensionOutput`, or `{ "error": "<kind>" }`.
  */
+// SAFETY: the script's own globals, set below; nothing else in the bare context it runs in declares them.
 const scope = globalThis as unknown as {
+  paneWidgetApi: number;
   paneWidgetReads(readOnly: boolean): string;
   paneWidgetRefresh(input: string): void;
   paneWidgetOutput?: string;
 };
+
+scope.paneWidgetApi = WIDGET_SCRIPT_API;
 
 scope.paneWidgetReads = readOnly => JSON.stringify(widgetReads(readOnly));
 

@@ -13,17 +13,17 @@ import { CLIENT_LABEL, getRuntimeId } from '@/daemon/createClient';
 import { readChannel } from '@/daemon/invoke';
 import { withMachineClient } from '@/daemon/machines';
 import { queryClient } from '@/daemon/queryClient';
-import { widgetFeedFiles, widgetPhoneFiles } from '@/daemon/savedStateFiles';
+import { widgetFeedFiles, widgetPhoneFiles, widgetScriptFiles } from '@/daemon/savedStateFiles';
 import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import { readMachineSnapshot } from '@/features/allMachines/useOtherMachines';
-import { isDemoProfile } from '@/features/demo/demoHost';
 import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import { machineColors } from '@/theme/tokens';
 
 import { setWidgetSnapshot, widgetsAvailable, widgetsPlaced } from '../../../modules/pane-widgets';
 
-import { widgetHandoffSaver, type WidgetHandoff } from './extensionHandoff';
+import widgetScript from './extension/widgetScript.generated.json';
+import { HANDOFF_GROUP, HANDOFF_SERVICE, handoffFor, widgetHandoffSaver } from './extensionHandoff';
 import { defineWidgetBackgroundTask, syncWidgetBackgroundTask } from './widgetBackground';
 import { errorKind, oneAtATime, parseHistory, refreshWidgets, widgetClock, type WidgetProfile } from './widgetRefresh';
 
@@ -32,11 +32,8 @@ const REFRESH_MS = 2 * 60_000;
 
 type SavedProfile = WidgetProfile & { profile: RemotePaneConnectionProfile };
 
-/**
- * The keychain group the widget extension shares: the app group's own name, which iOS accepts as
- * one. The app's other keychain items (auth/secureStore.ts) stay outside it.
- */
-const HANDOFF_ITEMS = { keychainService: 'pane.widgets', accessGroup: 'group.com.dcouple.pane.mobile', keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
+/** Where the handoff's keychain items live. The app's other items (auth/secureStore.ts) stay outside this group. */
+const HANDOFF_ITEMS = { keychainService: HANDOFF_SERVICE, accessGroup: HANDOFF_GROUP, keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 const saveHandoff = widgetHandoffSaver({
   getItem: key => SecureStore.getItemAsync(key, HANDOFF_ITEMS),
   setItem: (key, value) => SecureStore.setItemAsync(key, value, HANDOFF_ITEMS),
@@ -45,22 +42,29 @@ const saveHandoff = widgetHandoffSaver({
 
 /**
  * Tells the iPhone widget extension which computers to read while Pane is closed, or with null
- * that it has none to read. A failure leaves the extension drawing what the app last saved.
+ * that it has none to read, and gives it the app's current script to read them with. The script
+ * file is saved before the keychain index that names its hash, so the extension never finds a
+ * hash for a file that is not there yet; a hash that matches no file makes it run the copy it
+ * was compiled with. A failure leaves the extension drawing what the app last saved.
  */
 async function handOffToExtension(saved: readonly SavedProfile[] | null): Promise<void> {
   if (Platform.OS !== 'ios') return;
   try {
-    // The demo's computers answer inside the app; the extension could not reach them.
-    const handoff: WidgetHandoff | null = !saved || saved.length === 0 || saved.some(({ profile }) => isDemoProfile(profile)) ? null : {
-      runtimeId: await getRuntimeId(),
-      clientLabel: CLIENT_LABEL,
-      computers: saved.map(({ id, name, color, profile }) => ({ id, name, color, readOnly: isReadOnlyProfile(profile), baseUrl: profile.baseUrl, token: profile.token })),
-    };
+    const computers = saved?.map(({ id, name, color, profile }) => ({ id, name, color, readOnly: isReadOnlyProfile(profile), baseUrl: profile.baseUrl, token: profile.token })) ?? null;
+    const script = widgetScriptFiles ? { api: widgetScript.api, sha256: widgetScript.sha256 } : undefined;
+    const handoff = handoffFor(computers, { runtimeId: await getRuntimeId(), clientLabel: CLIENT_LABEL, script });
+    if (handoff && widgetScriptFiles && savedScript !== widgetScript.sha256) {
+      widgetScriptFiles.write('script.json', widgetScript.package);
+      savedScript = widgetScript.sha256;
+    }
     await saveHandoff(handoff);
   } catch (error) {
     console.warn(`[widgets] The widgets were not given the computers to read while Pane is closed (${errorKind(error)}). They update when Pane does.`);
   }
 }
+
+/** The hash of the script package this launch has saved for the extension. */
+let savedScript: string | undefined;
 
 const refreshOneAtATime = oneAtATime(async () => {
   try {

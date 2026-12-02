@@ -14,6 +14,15 @@ import { parseHistory, refreshWidgets, widgetClock, type WidgetProfile } from '.
  */
 
 /** A saved computer as the app hands it to the extension. Its address and token stay in Swift. */
+/**
+ * The version of the contract between this script and Swift (Refresh.swift): the globals
+ * entry.ts sets, and the shapes of `ExtensionInput` and `ExtensionOutput`. The app hands the
+ * extension its current script over the air, and the extension runs it only when this number is
+ * the one it was compiled for. Raise it with any change Swift would have to follow, which is
+ * then a native change (`pnpm --filter @pane/native run build:widget-script --native`).
+ */
+export const WIDGET_SCRIPT_API = 1;
+
 export interface ExtensionComputer extends WidgetProfile {
   /** The phone is paired Read only with it (the token says so). */
   readOnly: boolean;

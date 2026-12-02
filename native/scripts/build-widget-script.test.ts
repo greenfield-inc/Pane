@@ -1,15 +1,38 @@
+import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 
 import { describe, expect, it } from 'vitest';
 
-import type { ExtensionInput, ExtensionOutput } from '../src/features/widgets/extension/widgetExtension';
+import { WIDGET_SCRIPT_API, widgetReads, type ExtensionInput, type ExtensionOutput } from '../src/features/widgets/extension/widgetExtension';
 
-import { bundleWidgetScript, widgetScriptIsCurrent } from './build-widget-script.mjs';
+import { bundleWidgetScript, compiledScriptIsForThisRuntime, packageFor, widgetScriptIsCurrent } from './build-widget-script.mjs';
 
 describe('the widget extension\'s script', () => {
   it('is checked in as built from the current code', async () => {
     // Fails after a change to anything the script bundles: run `pnpm --filter @pane/native run build:widget-script`.
+    // That rewrites the package the app carries, which ships over the air.
     expect(await widgetScriptIsCurrent()).toBe(true);
+  });
+
+  it('has a compiled-in copy written for this runtimeVersion and script contract', async () => {
+    // Fails after a `runtimeVersion` bump or a new WIDGET_SCRIPT_API: run
+    // `pnpm --filter @pane/native run build:widget-script --native`. That is a native change.
+    expect(await compiledScriptIsForThisRuntime()).toBe(true);
+  });
+
+  it('is packaged with its reads, its contract version and a hash of exactly the bytes the app saves', async () => {
+    const script = await bundleWidgetScript();
+    const saved = packageFor(script);
+    // SAFETY: the package is the output of this repository's own generator, read back as written.
+    const parsed = JSON.parse(saved.package) as { api: number; reads: unknown; readsReadOnly: unknown; source: string };
+    expect(parsed.source).toBe(script);
+    expect(parsed.api).toBe(WIDGET_SCRIPT_API);
+    expect(saved.api).toBe(WIDGET_SCRIPT_API);
+    expect(parsed.reads).toEqual(widgetReads(false));
+    expect(parsed.readsReadOnly).toEqual(widgetReads(true));
+    expect(saved.sha256).toBe(createHash('sha256').update(Buffer.from(saved.package, 'utf8')).digest('hex'));
+    // ASCII only: the same bytes whatever writes the text.
+    expect(Buffer.byteLength(saved.package, 'utf8')).toBe(saved.package.length);
   });
 
   it('runs with nothing but the language: no React Native, no timers, no network', async () => {

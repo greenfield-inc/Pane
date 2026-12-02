@@ -73,5 +73,11 @@ const sharedWidgets = sharedWidgetFolder();
  */
 export const widgetFeedFiles = filesIn(sharedWidgets ? new Directory(sharedWidgets, 'feed') : new Directory(Paths.cache, 'widget-feed'));
 
+/**
+ * The script package the widget extension runs (features/widgets/extension/widgetScript.generated.json),
+ * saved as `script.json`. Null where there is no extension.
+ */
+export const widgetScriptFiles = sharedWidgets ? filesIn(new Directory(sharedWidgets, 'script')) : null;
+
 /** What else the widget extension reads from the phone: `opened.json`, when the phone opened each Pane. Null where there is no extension. */
 export const widgetPhoneFiles = sharedWidgets ? filesIn(new Directory(sharedWidgets, 'phone')) : null;
