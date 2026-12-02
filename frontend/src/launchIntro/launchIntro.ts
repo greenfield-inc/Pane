@@ -14,7 +14,8 @@
  */
 import { LAUNCH_COLORS } from '../../../shared/constants/launchIntro';
 import { isWindowControlsOverlayEnabled, readTitleBarOverlayColors } from '../utils/titleBarOverlay';
-import { launchDuration, type LaunchMode } from './launchPlayer';
+import { setLaunchIntroPlaying } from './launchIntroState';
+import { launchDuration, SKIP_EXIT_S, type LaunchMode } from './launchPlayer';
 import LaunchWorker from './launchIntro.worker?worker&inline';
 import { LaunchSurface, type SurfaceSize } from './launchSurface';
 import type { LaunchWorkerInput, LaunchWorkerOutput } from './launchWorkerProtocol';
@@ -60,12 +61,6 @@ export interface Runner {
 
 let playing: LaunchIntroHandle | null = null;
 
-/** The launch is on screen (the title bar's plate is the launch's until it leaves). */
-export function isLaunchIntroPlaying(): boolean {
-  return playing !== null;
-}
-
-
 function prefersReducedMotion(): boolean {
   return 'matchMedia' in window && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
@@ -106,6 +101,7 @@ export function playLaunchIntro(
   const finished = new Promise<void>(resolve => { resolveFinished = resolve; });
   let skipped = false;
   let ended = false;
+  let drawn = false;
   let plateRestored = false;
   const restorePlate = () => {
     if (plateRestored) return;
@@ -117,6 +113,8 @@ export function playLaunchIntro(
   let cap = window.setTimeout(() => end(), FIRST_FRAME_CAP_MS);
   const events = {
     onFirstFrame: () => {
+      drawn = true;
+      if (skipped) return;
       window.clearTimeout(cap);
       cap = window.setTimeout(() => end(), launchDuration(mode, reducedMotion) * 1000 + OVERRUN_MS);
       // The canvas now draws the ground; the element's own colour would hide the closing fade.
@@ -159,7 +157,16 @@ export function playLaunchIntro(
     window.removeEventListener('keydown', onKey, true);
     // From here the window takes input again; the fade underneath is only paint.
     ground.style.pointerEvents = 'none';
-    runner.skip();
+    if (drawn) {
+      runner.skip();
+      return;
+    }
+    // Nothing drawn yet (the worker is still starting): the ground itself fades, as the skip would.
+    window.clearTimeout(cap);
+    ground.style.transition = reducedMotion ? 'none' : `opacity ${SKIP_EXIT_S}s ease-out`;
+    ground.style.opacity = '0';
+    restorePlate();
+    cap = window.setTimeout(() => end(), reducedMotion ? 0 : SKIP_EXIT_S * 1000);
   }
 
   function end(): void {
@@ -173,6 +180,7 @@ export function playLaunchIntro(
     ground.remove();
     restorePlate();
     playing = null;
+    setLaunchIntroPlaying(false);
     if (window.__paneLaunchIntro === handle) window.__paneLaunchIntro = null;
     resolveFinished();
   }
@@ -192,6 +200,7 @@ export function playLaunchIntro(
     finished,
   };
   playing = handle;
+  setLaunchIntroPlaying(true);
   window.__paneLaunchIntro = handle;
   return handle;
 }

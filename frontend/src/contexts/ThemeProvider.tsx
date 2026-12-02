@@ -13,7 +13,7 @@ import { applyCustomThemeStyles, useCustomThemeState } from '../utils/customThem
 import { useConfigStore } from '../stores/configStore';
 import { readAppearanceCache, readLegacyThemeAsFixed, writeAppearanceCache } from '../utils/appearanceCache';
 import { isWindowControlsOverlayEnabled, readThemeTokenHex, readTitleBarOverlayColors } from '../utils/titleBarOverlay';
-import { isLaunchIntroPlaying } from '../launchIntro/launchIntro';
+import { isLaunchIntroPlaying } from '../launchIntro/launchIntroState';
 import { THEME_CLASSES, ThemeContext, type ThemeContextType } from './themeContextValue';
 
 const ALL_THEME_CLASSES = [...new Set([...Object.values(THEME_CLASSES).flat(), CUSTOM_THEME_CLASS])];

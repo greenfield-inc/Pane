@@ -100,8 +100,10 @@ describe('the launch over the window', () => {
   });
 
   it('any key skips it at once and gives the window its input back', async () => {
-    const { isLaunchIntroPlaying, playLaunchIntro } = await import('./launchIntro');
+    const { playLaunchIntro } = await import('./launchIntro');
+    const { isLaunchIntroPlaying } = await import('./launchIntroState');
     const handle = playLaunchIntro('replay', fakeRunner)!;
+    runners[0].events.onFirstFrame();
     expect(isLaunchIntroPlaying()).toBe(true);
     const ground = groundOf()!;
     expect(ground.style.pointerEvents).toBeUndefined();
@@ -122,6 +124,7 @@ describe('the launch over the window', () => {
   it('a shortcut skips it and still reaches the app', async () => {
     const { playLaunchIntro } = await import('./launchIntro');
     const handle = playLaunchIntro('replay', fakeRunner)!;
+    runners[0].events.onFirstFrame();
     expect(win.dispatch('keydown', { metaKey: true }).prevented).toBe(false);
     expect(runners[0].skip).toHaveBeenCalledTimes(1);
     runners[0].events.onDone();
@@ -131,6 +134,7 @@ describe('the launch over the window', () => {
   it('a click skips it, keeping focus where it was', async () => {
     const { playLaunchIntro } = await import('./launchIntro');
     const handle = playLaunchIntro('replay', fakeRunner)!;
+    runners[0].events.onFirstFrame();
     const ground = groundOf()!;
     const press = ground.dispatch('pointerdown');
     expect(press.prevented).toBe(true);
@@ -138,6 +142,22 @@ describe('the launch over the window', () => {
     expect(ground.style.pointerEvents).toBe('none');
     runners[0].events.onDone();
     await handle.finished;
+  });
+
+  it('a key before anything is drawn fades the ground itself and ends', async () => {
+    vi.useFakeTimers();
+    const { playLaunchIntro } = await import('./launchIntro');
+    const handle = playLaunchIntro('replay', fakeRunner)!;
+    const ground = groundOf()!;
+    win.dispatch('keydown');
+    // The worker has nothing on screen to fade, so the skip doesn't wait for it.
+    expect(runners[0].skip).not.toHaveBeenCalled();
+    expect(ground.style.pointerEvents).toBe('none');
+    expect(ground.style.opacity).toBe('0');
+    runners[0].events.onFirstFrame();
+    vi.advanceTimersByTime(180);
+    await handle.finished;
+    expect(groundOf()).toBeUndefined();
   });
 
   it('hands the title bar plate back to the theme as it leaves', async () => {
