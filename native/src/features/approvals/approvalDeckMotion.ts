@@ -140,6 +140,21 @@ export const PARKED_X = 100_000;
  */
 export const TAP_SHIELD_MS = Math.max(DECK.fadeOut, DECK.flickFade, DECK.doneFade, DECK.reduced, DECK.clear) + 17;
 
+/**
+ * How long taps on the deck are held after a drag is let go short of a flip: longer than its
+ * neighbours take to fade away (the previous card fades over twice DECK.fadeIn).
+ */
+export const SETTLE_SHIELD_MS = DECK.fadeIn * 2 + 17;
+
+/**
+ * Whether a pan ending without success should settle the cards back. Only a pan that started
+ * moved them; a plain tap on the card also ends the pan, and must not raise the tap shield.
+ */
+export function settlesOnFinalize({ started, success }: { started: boolean; success: boolean }): boolean {
+  'worklet';
+  return started && !success;
+}
+
 /** A card that starts its arrival while another is still on its way: at least half drawn, so the deck never goes pale. */
 export function arrivalOpacity(start: number, interrupted: boolean): number {
   'worklet';

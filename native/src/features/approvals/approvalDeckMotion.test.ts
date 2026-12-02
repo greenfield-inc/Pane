@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { arrivalOpacity, assignSlots, criticalSpring, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, PARKED_X, pressStepsFromJs, stackOrder, stepTarget, TAP_SHIELD_MS } from './approvalDeckMotion';
+import { arrivalOpacity, assignSlots, criticalSpring, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, stepTarget, TAP_SHIELD_MS } from './approvalDeckMotion';
 
 /** The response (seconds) of a critically damped spring, back from its stiffness. */
 const responseOf = ({ stiffness }: { stiffness: number }) => (2 * Math.PI) / Math.sqrt(stiffness);
@@ -113,6 +113,19 @@ describe('quick presses retarget and never queue', () => {
     for (const fade of [DECK.fadeOut, DECK.flickFade, DECK.doneFade, DECK.reduced, DECK.clear]) expect(TAP_SHIELD_MS).toBeGreaterThan(fade);
     // And it is short: under a fifth of a second.
     expect(TAP_SHIELD_MS).toBeLessThan(200);
+  });
+
+  it('a drag let go short of a flip holds taps while its neighbours fade away (N-2)', () => {
+    // settleBack fades the next card over DECK.fadeIn and the previous over twice that.
+    expect(SETTLE_SHIELD_MS).toBeGreaterThan(DECK.fadeIn * 2);
+    expect(SETTLE_SHIELD_MS).toBeLessThan(250);
+  });
+
+  it('a pan that never started settles nothing when it ends, so a plain tap raises no shield (N-2)', () => {
+    expect(settlesOnFinalize({ started: false, success: false })).toBe(false);
+    expect(settlesOnFinalize({ started: true, success: false })).toBe(true);
+    // A pan that ended normally already settled in onEnd.
+    expect(settlesOnFinalize({ started: true, success: true })).toBe(false);
   });
 
   it('a card arriving mid-flight starts at least half drawn', () => {

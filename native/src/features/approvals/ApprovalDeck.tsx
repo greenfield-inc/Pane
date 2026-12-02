@@ -8,7 +8,6 @@ import Animated, {
   makeMutable,
   useAnimatedStyle,
   useReducedMotion,
-  withDelay,
   withSpring,
   withTiming,
   type SharedValue,
@@ -20,8 +19,9 @@ import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
-import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, PARKED_X, pressStepsFromJs, stackOrder, TAP_SHIELD_MS } from './approvalDeckMotion';
+import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, TAP_SHIELD_MS } from './approvalDeckMotion';
 import { flickAllowed, flickOutcome } from './approvals';
+import { raiseShield } from './tapShield';
 import { createApprovalDeckStore, useShownApproval, type ApprovalDeckStore } from './approvalDeckStore';
 
 /** The screen's left edge belongs to Back: a flick starts inside it. */
@@ -67,6 +67,8 @@ interface DeckState {
   pressPlayed: SharedValue<boolean>;
   /** Where the tap shield is: over the deck while a card leaves, parked off it otherwise (TAP_SHIELD_MS). */
   shieldX: SharedValue<number>;
+  /** A pan began moving the cards (its onStart ran) and hasn't finished. */
+  panning: SharedValue<boolean>;
   slots: readonly Slot[];
 }
 
@@ -100,7 +102,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
     }));
     return {
       pos: makeMutable(at), front: makeMutable(at >= 0 ? 0 : -1), count: makeMutable(order.length), width: makeMutable(0),
-      reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), pressPlayed: makeMutable(false), shieldX: makeMutable(PARKED_X), slots,
+      reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), pressPlayed: makeMutable(false), shieldX: makeMutable(PARKED_X), panning: makeMutable(false), slots,
     };
   });
   const latest = useRef<{ order: readonly string[]; seen: number; timer: ReturnType<typeof setTimeout> | null; onSettle: (id: string) => void }>({ order, seen: 0, timer: null, onSettle });
@@ -158,14 +160,6 @@ function hide(card: Slot): void {
   card.x.value = PARKED_X;
 }
 
-/** Holds taps on the deck while a card leaves, so none reaches it (TAP_SHIELD_MS). */
-function raiseShield(deck: DeckState): void {
-  'worklet';
-  cancelAnimation(deck.shieldX);
-  deck.shieldX.value = 0;
-  deck.shieldX.value = withDelay(TAP_SHIELD_MS, withTiming(PARKED_X, { duration: 0 }));
-}
-
 /** The card in `target` comes to the top from side `dir`; the card on top now leaves; anything else still on screen clears. */
 function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number, flicked: boolean): void {
   'worklet';
@@ -173,7 +167,7 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
   const reduced = deck.reduced.value;
   const leaving = deck.front.value;
   let interrupted = false;
-  raiseShield(deck);
+  raiseShield(deck.shieldX, TAP_SHIELD_MS);
   for (let slot = 0; slot < deck.slots.length; slot += 1) {
     const other = deck.slots[slot];
     if (slot === leaving || slot === target) continue;
@@ -345,6 +339,7 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
     .failOffsetY([-12, 12])
     .hitSlop({ left: -BACK_EDGE })
     .onStart(() => {
+      state.panning.value = true;
       const front = state.front.value;
       if (front >= 0) {
         cancelAnimation(state.slots[front].x);
@@ -378,7 +373,9 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
       settleBack(state, event.velocityX);
     })
     .onFinalize((_event, success) => {
-      if (!success) settleBack(state, 0);
+      const started = state.panning.value;
+      state.panning.value = false;
+      if (settlesOnFinalize({ started, success })) settleBack(state, 0);
     });
 
   return (
@@ -421,6 +418,8 @@ function settleBack(deck: DeckState, velocity: number): void {
   'worklet';
   const front = deck.front.value;
   if (front < 0) return;
+  // Its neighbours fade away: hold taps until they are gone, so none reaches them.
+  raiseShield(deck.shieldX, SETTLE_SHIELD_MS);
   const card = deck.slots[front];
   card.x.value = withSpring(0, { ...DECK.back, velocity });
   card.y.value = withSpring(0, DECK.back);
