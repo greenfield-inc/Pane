@@ -26,6 +26,7 @@ struct WatchAnswerOutcome: Equatable {
     if self == .unreachable { return "iPhone not reachable" }
     switch status {
     case "sent": return "Sent"
+    case "opened": return "Look at your iPhone"
     case "unconfirmed": return "Check your iPhone"
     // The computer's reason (already answered, withdrawn) is in the app, which a tap opens.
     case "refused": return "Not sent. Tap for why."

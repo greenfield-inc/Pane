@@ -79,7 +79,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, updatedAt,
 
   const waiting: WidgetQuestion[] = [
     ...asking.map(row => question(row)),
-    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], quick: [], link: paneLink(row.machineKey, row.pane.id) })),
+    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], quick: [], options: [], reply: false, link: paneLink(row.machineKey, row.pane.id) })),
   ];
 
   return {
@@ -106,8 +106,34 @@ function statusOf(row: PaneRecentRow): WidgetStatus {
   return row.pane.status === 'done' ? 'ready' : 'idle';
 }
 
-/** The two one-tap answers a question has, or none (`quick` in widgetSnapshot.ts says when). */
-export function quickAnswers(item: Pick<NotifyQuestion, 'ui' | 'choices' | 'questions' | 'lease' | 'agentPrompt'>): WidgetQuickAnswer[] {
+type Answerable = Pick<NotifyQuestion, 'ui' | 'choices' | 'questions' | 'lease' | 'agentPrompt'>;
+
+function choiceButton(choice: { label: string }, recommended: boolean): WidgetQuickAnswer {
+  return { label: choice.label, value: `choice:${choice.label}`, ...(recommended ? { recommended } : {}) };
+}
+
+/**
+ * Every answer one tap can give, for the watch app (`options` in widgetSnapshot.ts). A choice the
+ * asker marked as recommended comes first; nothing says an unmarked first choice is preferred.
+ */
+export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
+  // An agent's own prompt (allow this command?) is never one tap: what is being allowed is in
+  // the context the watch doesn't get.
+  if (item.agentPrompt) return [];
+  if (item.ui === 'approve' && !item.lease) {
+    return [{ label: 'Approve', value: 'approve', recommended: true }, { label: 'Deny', value: 'deny' }];
+  }
+  if (item.ui === 'options' && !item.questions) {
+    const choices = item.choices ?? [];
+    const marked = choices.filter(choice => choice.recommended);
+    const preferred = marked.length === 1 ? marked[0] : undefined;
+    return [...choices.filter(choice => choice === preferred), ...choices.filter(choice => choice !== preferred)].map(choice => choiceButton(choice, choice === preferred));
+  }
+  return [];
+}
+
+/** The two one-tap answers the card offers, or none (`quick` in widgetSnapshot.ts says when). */
+export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
   // An agent's own prompt (allow this command?) is never one tap: the card has one line, and
   // what is being allowed is in the context the watch doesn't get.
   if (item.agentPrompt) return [];
@@ -117,12 +143,11 @@ export function quickAnswers(item: Pick<NotifyQuestion, 'ui' | 'choices' | 'ques
   if (item.ui === 'options' && !item.questions && item.choices?.length === 2) {
     const [first, second] = item.choices;
     if (!first || !second) return [];
-    const button = (choice: { label: string }, recommended: boolean): WidgetQuickAnswer => ({ label: choice.label, value: `choice:${choice.label}`, ...(recommended ? { recommended } : {}) });
     // Only a choice the asker marked is filled, and it goes last, on the right. Nothing says the
     // first choice is the one to prefer.
-    if (first.recommended && !second.recommended) return [button(second, false), button(first, true)];
-    if (second.recommended && !first.recommended) return [button(first, false), button(second, true)];
-    return [button(first, false), button(second, false)];
+    if (first.recommended && !second.recommended) return [choiceButton(second, false), choiceButton(first, true)];
+    if (second.recommended && !first.recommended) return [choiceButton(first, false), choiceButton(second, true)];
+    return [choiceButton(first, false), choiceButton(second, false)];
   }
   return [];
 }
@@ -130,7 +155,7 @@ export function quickAnswers(item: Pick<NotifyQuestion, 'ui' | 'choices' | 'ques
 function question(row: WaitingRow): WidgetQuestion {
   if (row.type === 'permission') {
     // A permission request is answered on the Pane's own sheet, so it opens the Pane.
-    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], quick: [], link: paneLink(row.machineKey, row.request.sessionId) };
+    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], quick: [], options: [], reply: false, link: paneLink(row.machineKey, row.request.sessionId) };
   }
   const { item } = row;
   return {
@@ -141,6 +166,8 @@ function question(row: WaitingRow): WidgetQuestion {
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
     quick: quickAnswers(item),
+    options: oneTapAnswers(item),
+    reply: item.ui === 'ask',
     link: `pane://approval/${encodeURIComponent(item.id)}?host=${encodeURIComponent(row.machineKey)}`,
   };
 }

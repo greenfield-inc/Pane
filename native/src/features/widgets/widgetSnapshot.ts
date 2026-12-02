@@ -44,8 +44,8 @@ export interface WidgetPaneRow {
 }
 
 /**
- * One of the two answers a question can take with a single tap. `value` is what the tap sends
- * back: `approve`, `deny`, or `choice:<label>` (features/watch/watchAnswers.ts reads it).
+ * An answer a question can take with a single tap. `value` is what the tap sends back:
+ * `approve`, `deny`, or `choice:<label>` (features/watch/watchAnswers.ts reads it).
  */
 export interface WidgetQuickAnswer {
   label: string;
@@ -72,6 +72,14 @@ export interface WidgetQuestion {
    * several questions, a lease, or an agent's own prompt (its command is too long for the card).
    */
   quick: WidgetQuickAnswer[];
+  /**
+   * Every one-tap answer, for the Apple Watch app, which has room for a button each: Approve then
+   * Deny for a plain approval, or all of a question's choices, the recommended one first. Empty
+   * when no single tap answers (see `quick`).
+   */
+  options: WidgetQuickAnswer[];
+  /** The question takes a typed answer, which the watch app can dictate. */
+  reply: boolean;
   /** `pane://approval/<notifyId>?host=<computer>` for an approval, the Pane's link for a terminal prompt. */
   link: string;
 }

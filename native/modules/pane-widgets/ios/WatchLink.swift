@@ -132,7 +132,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
   /// The snapshot with only the fields the watch reads
   /// (native/targets/_shared/WatchSnapshot.swift), and what its face shows.
   /// The rest (every Pane's name and link, each computer's history) stays on
-  /// the phone: the watch has no use for it, and a smaller message is surer
+  /// the phone (links, computers, history, all but six Panes of a kind): the
+  /// watch has no use for it, and a smaller message is surer
   /// to fit WatchConnectivity's limit.
   static func forWatch(_ json: String, number: Int64) -> (json: String, face: String)? {
     guard let root = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return nil }
@@ -143,10 +144,14 @@ final class WatchLink: NSObject, WCSessionDelegate {
     cut["counts"] = ["needs": counts["needs"] ?? NSNull(), "working": counts["working"] ?? NSNull(), "ready": counts["ready"] ?? NSNull()]
     let waiting = (root["waiting"] as? [[String: Any]] ?? []).map { question -> [String: Any] in
       var kept: [String: Any] = [:]
-      for key in ["id", "kind", "from", "question", "at", "quick"] { kept[key] = question[key] }
+      for key in ["id", "kind", "from", "question", "at", "quick", "options", "reply"] { kept[key] = question[key] }
       return kept
     }
     cut["waiting"] = waiting
+    // The watch app's Recents: a name and a time for the first few Panes of each kind.
+    for key in ["working", "ready"] {
+      cut[key] = (root[key] as? [[String: Any]] ?? []).prefix(6).map { row in ["name": row["name"] ?? "", "at": row["at"] ?? 0] }
+    }
     guard let data = try? JSONSerialization.data(withJSONObject: cut), let text = String(data: data, encoding: .utf8) else { return nil }
     let face = ["needs", "working", "ready"].map { "\(counts[$0] ?? "-")" }.joined(separator: "/") + "/" + (waiting.first?["id"] as? String ?? "")
     return (text, face)
