@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The watch app's one screen for now: the three counts and how old they are.
+/// The watch app's one screen for now: the three counts and how old they are,
+/// and what became of an answer tapped on the Smart Stack card.
 struct HomeView: View {
   @ObservedObject var model: PaneWatchModel
 
@@ -12,6 +13,7 @@ struct HomeView: View {
       let snapshot = model.snapshot
       ScrollView {
         VStack(alignment: .leading, spacing: 6) {
+          answerLine(now: context.date)
           switch snapshot.state {
           case .ready:
             // Amber is for something waiting: a zero is drawn like the other counts.
@@ -45,6 +47,31 @@ struct HomeView: View {
     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.1)))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(count.map { "\(label): \($0)" } ?? "\(label): not known")
+  }
+
+  /// What became of the answer just tapped on the Smart Stack card, which
+  /// opened this app to send it. Shown for two minutes.
+  @ViewBuilder private func answerLine(now: Date) -> some View {
+    if model.sending {
+      banner("Sending your answer…", look.text)
+    } else if let answer = model.answer, now.timeIntervalSince(answer.at) < WatchAnswerRecord.saysFor {
+      if answer.outcome.sent {
+        banner("Answer sent", look.ready)
+      } else {
+        banner(answer.outcome.message, look.needs)
+      }
+    }
+  }
+
+  private func banner(_ text: String, _ color: Color) -> some View {
+    Text(text)
+      .font(.system(size: 15, weight: .semibold))
+      .foregroundStyle(color)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.vertical, 6)
+      .padding(.horizontal, 10)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.1)))
   }
 
   @ViewBuilder private func footer(_ snapshot: WatchSnapshot, now: Date) -> some View {

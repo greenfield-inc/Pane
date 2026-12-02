@@ -16,7 +16,13 @@ struct PaneWatchApp: App {
     // Set before anything else runs: the system may have started the app in
     // the background only to run an answer button's intent.
     WatchAnswerRoute.sender = { question, value in
-      await PaneWatchDelegate.answer(question: question, value: value)
+      await MainActor.run { PaneWatchModel.shared.sending = true }
+      let outcome = await PaneWatchDelegate.answer(question: question, value: value)
+      await MainActor.run {
+        PaneWatchModel.shared.sending = false
+        PaneWatchModel.shared.answer = WatchAnswerRecord(question: question, outcome: outcome, at: Date())
+      }
+      return outcome
     }
   }
 
@@ -37,11 +43,18 @@ struct PaneWatchApp: App {
 
 /// The snapshot the screens draw, kept on the main thread.
 final class PaneWatchModel: ObservableObject {
+  /// One for the app: the answer route starts outside any view.
+  static let shared = PaneWatchModel()
+
   @Published var snapshot = WatchSnapshotStore.load()
+  /// An answer is on its way to the iPhone.
+  @Published var sending = false
+  /// The last answer tapped and what became of it.
+  @Published var answer = WatchAnswerStore.load()
 }
 
 final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegate {
-  let model = PaneWatchModel()
+  let model = PaneWatchModel.shared
   /// Background wake-ups the system is waiting for us to finish. Main thread only.
   private var pendingTasks: [WKWatchConnectivityRefreshBackgroundTask] = []
 

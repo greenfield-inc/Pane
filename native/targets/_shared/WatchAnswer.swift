@@ -4,11 +4,12 @@ import AppIntents
 import Foundation
 import WidgetKit
 
-// Answering from the watch. A button on the Smart Stack card or in the watch
-// app runs `PaneAnswerIntent`. The watch has no token: the answer goes to the
-// iPhone, which sends it to the computer and says what happened
+// Answering from the watch. A button on the Smart Stack card runs
+// `PaneAnswerIntent`, which opens the watch app and sends the answer from
+// there. The watch has no token: the answer goes to the iPhone, which sends
+// it to the computer and says what happened
 // (modules/pane-widgets/ios/WatchLink.swift). Nothing is queued: an answer
-// that can't be sent now is not sent, and the card says so.
+// that can't be sent now is not sent, and the watch says so.
 
 /// What became of a tap, in the iPhone's words (`NotifySendResult` in
 /// native/src/features/notify/notifyActions.ts).
@@ -100,12 +101,18 @@ enum WatchAnswerRoute {
 }
 
 /// One tap on an answer button. A widget's button normally runs its intent
-/// inside the widget extension, which has no link to the iPhone. A
-/// `LiveActivityIntent` is one of the kinds the system runs in the app's
-/// process instead, in the background, which is where the link is.
-struct PaneAnswerIntent: LiveActivityIntent {
+/// inside the widget extension, which has no link to the iPhone; only the
+/// watch app has one. watchOS has no way to run a widget's intent in the app
+/// in the background short of calling it audio playback (`LiveActivityIntent`,
+/// the usual way on iPhone, does not exist on the watch). So the tap opens
+/// the app, the one documented route that runs the intent there, and the app
+/// sends the answer at once and shows what became of it: one tap, no second.
+struct PaneAnswerIntent: AppIntent {
   static let title: LocalizedStringResource = "Answer in Pane"
   static let isDiscoverable = false
+  // From watchOS 26 Apple prefers `supportedModes`; this is the spelling
+  // that also works on watchOS 11.
+  static let openAppWhenRun = true
 
   /// The question's id in the snapshot.
   @Parameter(title: "Question") var question: String

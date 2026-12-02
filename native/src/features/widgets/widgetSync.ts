@@ -78,7 +78,7 @@ const refreshOneAtATime = oneAtATime(async () => {
  * Reads every saved computer and hands the home-screen widgets a new snapshot. Runs while Pane is
  * open, from the periodic background task (widgetBackground.ts) and when a push wakes the app. One
  * run at a time; a call during a run is followed by one more run. Does nothing in a build without
- * the widgets, or while the person has placed none.
+ * the widgets, or while the person has placed none and has no Apple Watch with Pane.
  */
 export function refreshWidgetsNow(): Promise<void> {
   if (!widgetsAvailable) return Promise.resolve();

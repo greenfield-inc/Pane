@@ -32,7 +32,7 @@ export interface MobilePushRegistrationRequest {
   completedEnabled?: boolean;
   /** The app build draws Notify's answer buttons itself from a data-only Android message. */
   notifyButtons?: boolean;
-  /** The phone has a Pane widget placed. Sent on every registration, so the nudges stop when the phone registers again (it does when Pane is next opened) after its last widget is removed. */
+  /** The phone has a Pane widget placed, or Pane on its Apple Watch. Sent on every registration, so the nudges stop when the phone registers again (it does when Pane is next opened) after its last widget is removed. */
   widgets?: boolean;
 }
 
