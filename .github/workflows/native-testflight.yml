@@ -1,0 +1,336 @@
+name: Native iOS TestFlight
+
+# Builds the Expo app (native/) for iPhone on a GitHub-hosted Mac, signs it
+# with Xcode's automatic signing through an App Store Connect API key (held
+# in the ios-testflight environment, which only main may use), and uploads it
+# to TestFlight. It never submits for App Store review and never
+# changes testers. See docs/NATIVE_MOBILE.md, "iOS releases".
+#
+# - A push to main uploads a build when it changes what an installed app is
+#   built from: the Expo iOS fingerprint (native/fingerprint.config.js, the
+#   same one the Native Runtime PR check compares), runtimeVersion or the
+#   app's version in native/app.json. A JavaScript-only change ships over the
+#   air (native-updates.yml) and builds nothing here.
+# - A manual run on main uploads. A manual run with `upload` unchecked, on any
+#   branch, builds an unsigned archive and uploads nothing.
+# - A PR that changes this workflow or its build-number script runs the
+#   unsigned build, so the build is proven before it reaches main.
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'native/**', 'pnpm-lock.yaml', 'scripts/ci-native-fingerprint.sh' ]
+  pull_request:
+    paths: [ '.github/workflows/native-testflight.yml', 'scripts/ci-asc-build-number.mjs' ]
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: 'Sign and upload to TestFlight (main only). Unchecked: build an unsigned archive only.'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  fingerprint:
+    name: iOS fingerprint
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      build: ${{ steps.compare.outputs.build }}
+    env:
+      BASE_SHA: ${{ github.event.before }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        filter: blob:none
+        persist-credentials: false
+
+    - name: Setup Node.js and pnpm
+      uses: ./.github/actions/setup-pnpm
+
+    # A failure here (a registry timeout, a base commit gone after a
+    # force-push) must build, not skip: Compare finds a missing fingerprint
+    # and builds.
+    - name: Fingerprint the head and the base
+      if: env.BASE_SHA != '0000000000000000000000000000000000000000'
+      continue-on-error: true
+      run: scripts/ci-native-fingerprint.sh "$BASE_SHA" ios
+
+    # Builds when in doubt: a needless TestFlight build costs a Mac run, a
+    # missed one leaves phones without a native change.
+    - name: Compare
+      id: compare
+      run: |
+        set -euo pipefail
+        t="$RUNNER_TEMP"
+        version() { git show "$1:native/app.json" 2> /dev/null | jq -r '.expo.version // empty' || true; }
+        if [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ]; then
+          reason="This push has no previous commit to compare with; building for TestFlight."
+          build=true
+        elif [ ! -s "$t/base-ios" ] || [ ! -s "$t/head-ios" ]; then
+          reason="No iOS fingerprint was written for the base or the head (see the step above), so this push can't be shown to leave the app alone; building for TestFlight."
+          build=true
+        elif ! cmp -s "$t/base-ios" "$t/head-ios"; then
+          reason="The iOS fingerprint changed ($(cat "$t/base-ios") -> $(cat "$t/head-ios")); building for TestFlight."
+          build=true
+        elif ! cmp -s "$t/base-runtime" "$t/head-runtime"; then
+          reason="runtimeVersion changed ($(cat "$t/base-runtime") -> $(cat "$t/head-runtime")); building for TestFlight."
+          build=true
+        elif [ "$(version "$BASE_SHA")" != "$(version HEAD)" ]; then
+          reason="The app version changed ($(version "$BASE_SHA") -> $(version HEAD)); building for TestFlight."
+          build=true
+        else
+          reason="The iOS fingerprint ($(cat "$t/head-ios")), runtimeVersion and version are unchanged, so this push ships over the air; no TestFlight build."
+          build=false
+        fi
+        echo "$reason"
+        echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+        echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    # A fixed name: GitHub shows a skipped job's name unevaluated.
+    name: Build for TestFlight
+    needs: fingerprint
+    # Manual and PR runs skip the fingerprint job and always build.
+    if: ${{ !cancelled() && (needs.fingerprint.result == 'skipped' || needs.fingerprint.outputs.build == 'true') }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    # An upload is requested by a push, or by a manual run with `upload`.
+    # Keep the four copies of that condition below in step: job-level
+    # `environment` and `concurrency` can't read `env`.
+    env:
+      UPLOAD: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload) }}
+      # The toolchain that compiles libpane_direct.a (native/modules/pane-direct).
+      RUST_VERSION: '1.100.1'
+    # The App Store Connect key lives in the ios-testflight environment, which
+    # only main may use. An upload from main gets it; every other run gets no
+    # environment and so no key.
+    environment: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload)) && 'ios-testflight' || '' }}
+    # One upload at a time, from main only. A newer push waits behind a running
+    # upload instead of cancelling it (GitHub keeps only the newest waiting
+    # run), and every upload builds the tip of main (see Checkout code), so the
+    # last one to run carries the newest code. Any other run, including a
+    # branch run that asks to upload and is then refused, gets its own group,
+    # where a newer run of the same branch replaces it.
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload)) && 'native-testflight-upload' || format('native-testflight-{0}', github.ref) }}
+      cancel-in-progress: ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload))) }}
+
+    steps:
+    # Fail before the long build, naming every problem at once.
+    - name: Check the upload request and its secrets
+      if: env.UPLOAD == 'true'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      run: |
+        set -euo pipefail
+        if [ "$GITHUB_REF" != refs/heads/main ]; then
+          echo "::error::TestFlight uploads run from main only. Run this workflow on main, or uncheck upload to build an unsigned archive."
+          exit 1
+        fi
+        failed=false
+        for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+          if [ -z "${!name}" ]; then
+            echo "::error::$name is not set in the ios-testflight environment (Settings › Environments › ios-testflight), so nothing can be signed or uploaded. See docs/NATIVE_MOBILE.md, \"iOS releases\". Nothing was uploaded."
+            failed=true
+          fi
+        done
+        if [ -z "$APPLE_TEAM_ID" ]; then
+          echo "::error::The repository secret APPLE_TEAM_ID is not set (see docs/NATIVE_MOBILE.md, \"iOS releases\"). Nothing was uploaded."
+          failed=true
+        fi
+        if [ -n "$ASC_KEY_P8" ] && ! printf '%s' "$ASC_KEY_P8" | base64 --decode 2> /dev/null | grep -q 'BEGIN PRIVATE KEY'; then
+          echo "::error::ASC_KEY_P8 is not a base64-encoded App Store Connect .p8 key. Set it with: base64 -i AuthKey_<id>.p8 | gh secret set ASC_KEY_P8 --env ios-testflight. Nothing was uploaded."
+          failed=true
+        fi
+        [ "$failed" = false ]
+
+    # An upload builds the tip of main, not the commit that queued it, so a
+    # run that waited behind another can't upload older code last.
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ env.UPLOAD == 'true' && 'refs/heads/main' || '' }}
+        persist-credentials: false
+
+    - name: Setup Node.js and pnpm
+      uses: ./.github/actions/setup-pnpm
+
+    - name: Show the Mac's tools
+      run: |
+        sw_vers
+        xcodebuild -version
+        pod --version
+
+    - name: Set up Rust for the pane-direct library
+      run: |
+        rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+        rustup target add aarch64-apple-ios
+
+    - name: Install dependencies
+      run: pnpm install --frozen-lockfile --ignore-scripts
+
+    # The key lives under the runner's temp folder, outside the checkout, and
+    # the last step deletes it.
+    - name: Write the App Store Connect key
+      if: env.UPLOAD == 'true'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      run: |
+        set -euo pipefail
+        umask 077
+        mkdir -p "$RUNNER_TEMP/asc"
+        key="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+        printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key"
+        echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
+
+    # Asks App Store Connect for the highest build so far, so a build uploaded
+    # by hand from Xcode still counts. The new number goes into app.json on
+    # this runner only, so prebuild writes it into the app and its extensions.
+    - name: Choose the build number
+      id: build-number
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      run: |
+        set -euo pipefail
+        bundle_id="$(jq -er .expo.ios.bundleIdentifier native/app.json)"
+        current="$(jq -er .expo.ios.buildNumber native/app.json)"
+        if [ "$UPLOAD" = true ]; then
+          number="$(node scripts/ci-asc-build-number.mjs "$bundle_id" "$current")"
+        else
+          number="$current"
+          echo "An unsigned build keeps app.json's build number."
+        fi
+        jq --arg n "$number" '.expo.ios.buildNumber = $n' native/app.json > "$RUNNER_TEMP/app.json"
+        mv "$RUNNER_TEMP/app.json" native/app.json
+        {
+          echo "number=$number"
+          echo "version=$(jq -er .expo.version native/app.json)"
+          echo "runtime=$(jq -er .expo.runtimeVersion native/app.json)"
+          echo "commit=$(git rev-parse --short HEAD)"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Generate the iOS project
+      working-directory: native
+      run: |
+        set -euo pipefail
+        pnpm exec expo prebuild --platform ios --no-install
+        cd ios
+        pod install
+
+    - name: Archive
+      working-directory: native/ios
+      env:
+        NODE_ENV: production
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      run: |
+        set -euo pipefail
+        workspace="$(find . -maxdepth 1 -name '*.xcworkspace' | head -n 1)"
+        scheme="$(basename "$workspace" .xcworkspace)"
+        args=(-workspace "$workspace" -scheme "$scheme" -configuration Release
+          -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Pane.xcarchive")
+        if [ "$UPLOAD" = true ]; then
+          args+=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH"
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            CODE_SIGN_STYLE=Automatic "DEVELOPMENT_TEAM=$APPLE_TEAM_ID")
+        else
+          args+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=)
+        fi
+        # The full log runs to tens of thousands of lines; it is kept as an
+        # artifact when the build fails.
+        log="$RUNNER_TEMP/xcodebuild-archive.log"
+        if ! xcodebuild archive "${args[@]}" > "$log" 2>&1; then
+          grep -E 'error:|\*\* ARCHIVE FAILED' "$log" | head -n 60 || true
+          echo '--- last 80 lines ---'
+          tail -n 80 "$log"
+          echo "::error::xcodebuild archive failed; the xcodebuild-log artifact has the full log."
+          exit 1
+        fi
+        tail -n 5 "$log"
+
+    - name: Check the archive carries the app, its JavaScript and extensions
+      env:
+        NUMBER: ${{ steps.build-number.outputs.number }}
+      run: |
+        set -euo pipefail
+        app="$(find "$RUNNER_TEMP/Pane.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -n 1)"
+        [ -n "$app" ] || { echo "::error::The archive has no app."; exit 1; }
+        [ -s "$app/main.jsbundle" ] || { echo "::error::$(basename "$app") has no main.jsbundle, so it would start with no JavaScript."; exit 1; }
+        # The notification service and the widgets (native/targets/), each at
+        # the app's build number, as App Store Connect requires.
+        for bundle in "$app" "$app/PlugIns/NotifyService.appex" "$app/PlugIns/PaneWidgetsExtension.appex"; do
+          [ -f "$bundle/Info.plist" ] || { echo "::error::The archive has no $(basename "$bundle")."; exit 1; }
+          built="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$bundle/Info.plist")"
+          echo "$(basename "$bundle"): build $built"
+          [ "$built" = "$NUMBER" ] || { echo "::error::$(basename "$bundle") has build number $built, expected $NUMBER."; exit 1; }
+        done
+
+    # xcodebuild uploads the export itself with the same key (destination
+    # upload). Signing for distribution uses Apple's cloud-managed
+    # certificate. Nothing is submitted for review and testers are unchanged.
+    - name: Sign and upload to TestFlight
+      if: env.UPLOAD == 'true'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      run: |
+        set -euo pipefail
+        options="$RUNNER_TEMP/ExportOptions.plist"
+        cat > "$options" <<EOF
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+          <key>method</key><string>app-store-connect</string>
+          <key>destination</key><string>upload</string>
+          <key>signingStyle</key><string>automatic</string>
+          <key>teamID</key><string>$APPLE_TEAM_ID</string>
+          <key>manageAppVersionAndBuildNumber</key><false/>
+          <key>uploadSymbols</key><true/>
+        </dict>
+        </plist>
+        EOF
+        xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Pane.xcarchive" \
+          -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export" \
+          -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+          -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+    - name: Remove the App Store Connect key
+      if: always()
+      run: rm -rf "$RUNNER_TEMP/asc"
+
+    - name: Keep the build log
+      if: failure()
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: xcodebuild-log
+        path: ${{ runner.temp }}/xcodebuild-archive.log
+        if-no-files-found: ignore
+        retention-days: 14
+
+    - name: Summarize
+      env:
+        NUMBER: ${{ steps.build-number.outputs.number }}
+        VERSION: ${{ steps.build-number.outputs.version }}
+        RUNTIME: ${{ steps.build-number.outputs.runtime }}
+        COMMIT: ${{ steps.build-number.outputs.commit }}
+      run: |
+        if [ "$UPLOAD" = true ]; then
+          echo "### Uploaded Pane $VERSION ($NUMBER), runtime $RUNTIME, built from $COMMIT, to TestFlight" >> "$GITHUB_STEP_SUMMARY"
+          echo 'App Store Connect processes it for a few minutes before TestFlight testers get it.' >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "### Built an unsigned archive of Pane $VERSION ($NUMBER), runtime $RUNTIME, from $COMMIT; nothing was uploaded" >> "$GITHUB_STEP_SUMMARY"
+        fi

@@ -111,3 +111,43 @@ The Expo app in `native/` uses the same host commands and payload. It registers 
 **Home-screen widgets.** The Expo app has three widgets on Android and iPhone (Recent Panes, Needs you, Status board), drawn from one snapshot the app saves on the phone; see `native/README.md` (Home-screen widgets). The host's part is `mobile:status-history`: Pane records its own status in five-minute slots (`main/src/services/statusHistory.ts`, saved as `status-history.json` in the data folder) and the channel returns the last two hours as 24 letters (`shared/types/statusHistory.ts`): `b` an agent needed the person, `w` working, `d` an agent finished, `i` idle, `o` Pane was not running or the computer slept. It is a read that carries no names, so a device paired Read only may call it. Phones get the widgets only from a build with runtime 1.8 or newer.
 
 Provider credentials, Apple signing, Firebase setup, and physical-device delivery cannot be validated by this repository alone. In Apple Developer, create an App ID matching the final bundle ID, enable Push Notifications, create a second App ID for the widget extension (`com.dcouple.pane.mobile.widgets`), enable App Groups on both with the group `group.com.dcouple.pane.mobile`, create an APNs auth key, and configure an App Store Connect record/signing team before TestFlight upload. In Google Play/Firebase, create the Android app and give the host a sender identity as described above. iOS Simulator builds do not prove APNs delivery; A Google Play system image in the Android emulator does receive real FCM messages, so the Android path can be checked end to end without a device. Missing host delivery configuration produces an actionable registration error while ordinary remote terminal use continues.
+
+## iOS releases
+
+TestFlight builds of the Expo app in `native/` come from the `Native iOS TestFlight` workflow (`.github/workflows/native-testflight.yml`), on a GitHub-hosted Mac. Nobody builds on their own Mac.
+
+**When it uploads.** A push to `main` that touches `native/`, `pnpm-lock.yaml` or `scripts/ci-native-fingerprint.sh` first compares the commit before the push with the new one, using the Expo iOS fingerprint (`native/fingerprint.config.js`, the one the `Native Runtime` PR check compares), `runtimeVersion` and `version` in `native/app.json`. When any of the three changed, it builds, signs and uploads to TestFlight; otherwise the push is JavaScript only, ships over the air through `Native OTA Updates`, and the Mac job is skipped. When the comparison itself fails (a registry timeout, a base commit gone after a force-push), it builds. A native change already bumps `runtimeVersion` (the `Native Runtime` check requires it), so merging one uploads the store build that carries it. It never submits for App Store review and never changes testers: add the build to a review or a test group in App Store Connect as before.
+
+**By hand.** `gh workflow run native-testflight.yml --ref main` builds the tip of `main` and uploads it. Uploads run from `main` only. With `-f upload=false`, on any branch, it builds an unsigned archive and uploads nothing, which proves the app still builds. A pull request that changes the workflow or `scripts/ci-asc-build-number.mjs` runs that unsigned build too.
+
+**Build numbers.** Each upload asks App Store Connect for the highest build number of the app, across versions, and uses one more, or one past `ios.buildNumber` in `app.json` if that is higher. A build uploaded by hand from Xcode before the run starts is counted. One uploaded while a run is building (about 20 minutes) can take the same number; Apple then rejects the run's upload, and running the workflow again picks a new number. The number is written into `app.json` on the runner only; the repository's `ios.buildNumber` is not bumped, and does not need to be. To ship a new version, change `version` in `app.json`, which also triggers an upload. Once a version is approved for the App Store, App Store Connect takes no more builds of it, so bump `version` before the next upload.
+
+**One at a time.** Uploads from `main` share one queue: a newer push waits for a running upload rather than cancelling it. GitHub keeps only the newest waiting run, and every upload checks out the tip of `main` when it starts, not the commit that queued it, so the last upload carries the newest code and an older commit is never uploaded after a newer one. A push whose build failed is not retried by later JavaScript-only pushes; run the workflow by hand on `main`.
+
+**Secrets.** The App Store Connect key goes in the GitHub environment **`ios-testflight`** (Settings › Environments), never in repository secrets. That environment's deployment branches are limited to `main`, so a workflow edited on another branch can't read the key. Only an upload from `main` uses the environment; unsigned builds run without it. Secrets are read by name only and never printed.
+
+| Secret | Where | What it holds |
+| --- | --- | --- |
+| `ASC_KEY_ID` | `ios-testflight` environment | The App Store Connect API key's Key ID |
+| `ASC_ISSUER_ID` | `ios-testflight` environment | The Issuer ID shown above the keys in App Store Connect › Users and Access › Integrations |
+| `ASC_KEY_P8` | `ios-testflight` environment | The key's `.p8` file, base64-encoded |
+| `APPLE_TEAM_ID` | repository (already set for macOS signing) | The team that owns `com.dcouple.pane.mobile`, `FBM5YSF467` |
+
+Once, a maintainer creates the environment limited to `main`, the way `android-release` is, then adds the three secrets. Add no required reviewers: pushes to `main` upload without anyone present.
+
+```bash
+repo=greenfield-inc/Pane
+echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' \
+  | gh api -X PUT "repos/$repo/environments/ios-testflight" --input -
+gh api -X POST "repos/$repo/environments/ios-testflight/deployment-branch-policies" -f name=main -f type=branch
+gh secret set ASC_KEY_ID --env ios-testflight -R "$repo"       # prompts for the value
+gh secret set ASC_ISSUER_ID --env ios-testflight -R "$repo"
+base64 -i AuthKey_<KEY_ID>.p8 | gh secret set ASC_KEY_P8 --env ios-testflight -R "$repo"
+gh secret list --env ios-testflight -R "$repo"
+```
+
+If an upload runs before the environment exists, GitHub creates it with no branch limit; set the limit before adding the secrets.
+
+Create a **team** key (not an individual one) with the **Admin** role: automatic signing creates certificates, App IDs and provisioning profiles, including the widget extension's, and signs for distribution with Apple's cloud-managed certificate, which needs Admin. Missing secrets stop an upload in its first step with an error naming each one and where it goes, before the Mac builds anything. The key is decoded into the runner's temporary folder, outside the checkout, and deleted when the job ends.
+
+**When signing fails.** Every run is a new Mac, so Xcode may create a new Apple Development certificate for it. If a run fails with "already has an Apple Development signing certificate for this machine, but its private key is not installed" or reaches the team's certificate limit, revoke the stale Apple Development certificates Xcode created in Certificates, Identifiers & Profiles and run again. When the archive step fails, the run keeps `xcodebuild-archive.log` as the `xcodebuild-log` artifact; a failed signing or upload step logs in the step's own output.
