@@ -8,24 +8,24 @@ import Animated, {
   makeMutable,
   useAnimatedStyle,
   useReducedMotion,
+  withDelay,
   withSpring,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
+import { fade } from '@/features/launch/fade';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
-import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, dragPoses, enterPose, exitPose, stackOrder, stepTarget } from './approvalDeckMotion';
+import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, PARKED_X, pressStepsFromJs, stackOrder, TAP_SHIELD_MS } from './approvalDeckMotion';
 import { flickAllowed, flickOutcome } from './approvals';
 import { createApprovalDeckStore, useShownApproval, type ApprovalDeckStore } from './approvalDeckStore';
 
 /** The screen's left edge belongs to Back: a flick starts inside it. */
 const BACK_EDGE = 20;
-/** A physical press within this long of a JavaScript press was the same press, already played on the UI thread. */
-const SAME_PRESS_MS = 1500;
 /**
  * New neighbours mount once stepping has been quiet this long. Mounting a card holds the UI thread
  * (about 300 ms on an emulator), which would freeze a motion mid-flight; two cards either side are
@@ -63,8 +63,10 @@ interface DeckState {
   /** Counts steps played on the UI thread, so React knows when it has caught up. */
   seq: SharedValue<number>;
   lastDir: SharedValue<number>;
-  /** When a finger last pressed Next or Previous, on the UI thread. */
-  touchedAt: SharedValue<number>;
+  /** A finger's Next or Previous already stepped on touch-down; the same press reaching JavaScript uses this up. */
+  pressPlayed: SharedValue<boolean>;
+  /** Where the tap shield is: over the deck while a card leaves, parked off it otherwise (TAP_SHIELD_MS). */
+  shieldX: SharedValue<number>;
   slots: readonly Slot[];
 }
 
@@ -89,7 +91,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
     const at = routeId ? order.indexOf(routeId) : -1;
     const slots = Array.from({ length: DECK_SLOTS }, (_, slot): Slot => ({
       idx: makeMutable(slot === 0 ? at : -1),
-      x: makeMutable(0),
+      x: makeMutable(slot === 0 && at >= 0 ? 0 : PARKED_X),
       y: makeMutable(0),
       s: makeMutable(1),
       o: makeMutable(slot === 0 && at >= 0 ? 1 : 0),
@@ -98,7 +100,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
     }));
     return {
       pos: makeMutable(at), front: makeMutable(at >= 0 ? 0 : -1), count: makeMutable(order.length), width: makeMutable(0),
-      reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), touchedAt: makeMutable(0), slots,
+      reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), pressPlayed: makeMutable(false), shieldX: makeMutable(PARKED_X), slots,
     };
   });
   const latest = useRef<{ order: readonly string[]; seen: number; timer: ReturnType<typeof setTimeout> | null; onSettle: (id: string) => void }>({ order, seen: 0, timer: null, onSettle });
@@ -122,8 +124,11 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
     }, PUBLISH_AFTER_MS);
   };
   const step = (dir: 1 | -1) => {
-    // The physical press already played this step on its finger-down frame.
-    if (Date.now() - state.touchedAt.value < SAME_PRESS_MS) return;
+    // A finger's press already played this step on its touch-down frame, however long it was held.
+    if (!pressStepsFromJs({ playedOnTouch: state.pressPlayed.value })) {
+      state.pressPlayed.value = false;
+      return;
+    }
     scheduleOnUI(() => {
       'worklet';
       stepDeck(state, onStepped, dir, 0, false);
@@ -133,6 +138,34 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
 }
 
 // Worklet functions capture what they call when they are defined, so each is defined after the ones it calls.
+/** Fades `card` out, then parks it off the deck so it can't take a tap meant for the card on screen. */
+function fadeOutAndPark(card: Slot, duration: number, easing?: (t: number) => number): void {
+  'worklet';
+  card.o.value = withTiming(0, fade(duration, easing), finished => {
+    'worklet';
+    if (!finished) return;
+    cancelAnimation(card.x);
+    card.x.value = PARKED_X;
+  });
+}
+
+/** Out of sight at once, and parked. */
+function hide(card: Slot): void {
+  'worklet';
+  cancelAnimation(card.o);
+  cancelAnimation(card.x);
+  card.o.value = 0;
+  card.x.value = PARKED_X;
+}
+
+/** Holds taps on the deck while a card leaves, so none reaches it (TAP_SHIELD_MS). */
+function raiseShield(deck: DeckState): void {
+  'worklet';
+  cancelAnimation(deck.shieldX);
+  deck.shieldX.value = 0;
+  deck.shieldX.value = withDelay(TAP_SHIELD_MS, withTiming(PARKED_X, { duration: 0 }));
+}
+
 /** The card in `target` comes to the top from side `dir`; the card on top now leaves; anything else still on screen clears. */
 function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number, flicked: boolean): void {
   'worklet';
@@ -140,13 +173,14 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
   const reduced = deck.reduced.value;
   const leaving = deck.front.value;
   let interrupted = false;
+  raiseShield(deck);
   for (let slot = 0; slot < deck.slots.length; slot += 1) {
     const other = deck.slots[slot];
     if (slot === leaving || slot === target) continue;
     if (other.o.value > 0.01) {
       // A card still leaving from an earlier press: it goes now, so presses never queue behind it.
       interrupted = true;
-      other.o.value = withTiming(0, { duration: DECK.clear, easing: Easing.out(Easing.quad) });
+      fadeOutAndPark(other, DECK.clear, Easing.out(Easing.quad));
       other.mark.value = withTiming(0, { duration: DECK.clear });
     }
   }
@@ -160,11 +194,11 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
       card.s.value = withSpring(out.s, DECK.exit);
     }
     card.mark.value = card.done.value && !reduced ? 1 : 0;
-    const fade = reduced ? { duration: DECK.reduced, easing: Easing.linear }
-      : card.done.value ? { duration: DECK.doneFade, easing: Easing.in(Easing.quad) }
-      : flicked && dir === 1 ? { duration: DECK.flickFade, easing: Easing.linear }
-      : { duration: DECK.fadeOut, easing: Easing.out(Easing.quad) };
-    card.o.value = withTiming(0, fade);
+    // fade(): with Reduce Motion on, Reanimated's default would cut a fade; a crossfade is what it keeps.
+    if (reduced) fadeOutAndPark(card, DECK.reduced, Easing.linear);
+    else if (card.done.value) fadeOutAndPark(card, DECK.doneFade, Easing.in(Easing.quad));
+    else if (flicked && dir === 1) fadeOutAndPark(card, DECK.flickFade, Easing.linear);
+    else fadeOutAndPark(card, DECK.fadeOut, Easing.out(Easing.quad));
   }
   deck.front.value = target;
   if (target < 0) return;
@@ -186,7 +220,7 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
     card.x.value = 0;
     card.y.value = 0;
     card.s.value = 1;
-    card.o.value = withTiming(1, { duration: DECK.reduced, easing: Easing.linear });
+    card.o.value = withTiming(1, fade(DECK.reduced, Easing.linear));
     return;
   }
   // A flick back keeps the finger's speed on the card it drew in.
@@ -203,11 +237,12 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
  */
 function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): boolean {
   'worklet';
-  const to = stepTarget(deck.pos.value, dir, deck.count.value);
-  if (to === null) return false;
-  let target = -1;
-  for (let slot = 0; slot < deck.slots.length; slot += 1) if (deck.slots[slot].idx.value === to) target = slot;
-  playMove(deck, target, dir, velocity, flicked);
+  const mounted: number[] = [];
+  for (let slot = 0; slot < deck.slots.length; slot += 1) mounted.push(deck.slots[slot].idx.value);
+  const next = deckStep(deck.pos.value, dir, deck.count.value, mounted);
+  if (next === null) return false;
+  const to = next.to;
+  playMove(deck, next.slot, dir, velocity, flicked);
   deck.pos.value = to;
   deck.seq.value += 1;
   deck.lastDir.value = dir;
@@ -224,7 +259,7 @@ function placeDeck(deck: DeckState, target: number): void {
     cancelAnimation(card.y);
     cancelAnimation(card.s);
     cancelAnimation(card.o);
-    card.x.value = 0;
+    card.x.value = slot === target ? 0 : PARKED_X;
     card.y.value = 0;
     card.s.value = 1;
     card.o.value = slot === target ? 1 : 0;
@@ -353,6 +388,7 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
           // Keyed by slot: a slot's card changes only while it is out of sight.
           <DeckCard key={slot} slot={state.slots[slot]} front={slot === shownSlot} z={id === null ? 0 : stackOrder(idxs[slot], count)} id={id} renderCard={renderCard} />
         ))}
+        <TapShield x={state.shieldX} z={count + 2} />
       </View>
     </GestureDetector>
   );
@@ -380,12 +416,6 @@ function setPose(card: Slot, pose: { x: number; y: number; s: number; o: number 
   card.o.value = pose.o;
 }
 
-function hide(card: Slot): void {
-  'worklet';
-  cancelAnimation(card.o);
-  card.o.value = 0;
-}
-
 /** A drag let go short of a flip: the top card springs back and its neighbours slip away again. */
 function settleBack(deck: DeckState, velocity: number): void {
   'worklet';
@@ -402,16 +432,21 @@ function settleBack(deck: DeckState, velocity: number): void {
     const under = enterPose(1, w, false);
     deck.slots[next].y.value = withSpring(under.y, DECK.back);
     deck.slots[next].s.value = withSpring(under.s, DECK.back);
-    deck.slots[next].o.value = withTiming(0, { duration: DECK.fadeIn });
+    fadeOutAndPark(deck.slots[next], DECK.fadeIn);
   }
   const previous = slotAt(deck, deck.pos.value - 1);
   if (previous >= 0 && deck.slots[previous].o.value > 0) {
     deck.slots[previous].x.value = withSpring(-w, { ...DECK.back, velocity });
-    deck.slots[previous].o.value = withTiming(0, { duration: DECK.fadeIn * 2, easing: Easing.in(Easing.quad) });
+    fadeOutAndPark(deck.slots[previous], DECK.fadeIn * 2, Easing.in(Easing.quad));
   }
 }
 
-/** One mounted card. It draws its approval itself, so a step (which changes only `front`) renders no card again. */
+/**
+ * One mounted card. It draws its approval itself, so a step (which changes only `front`) renders no
+ * card again. Every card takes touches: the ones out of sight are parked off the deck on the UI
+ * thread, so a tap right after a step reaches the card now on screen before React hears of it.
+ * The screen reader follows React's `front`.
+ */
 function DeckCard({ slot, front, z, id, renderCard }: { slot: Slot; front: boolean; z: number; id: string | null; renderCard: (id: string) => ReactNode }) {
   const theme = useTheme();
   const { x, y, s, o, mark } = slot;
@@ -419,13 +454,12 @@ function DeckCard({ slot, front, z, id, renderCard }: { slot: Slot; front: boole
   const markStyle = useAnimatedStyle(() => ({ opacity: mark.value }));
   return (
     <Animated.View
-      pointerEvents={front ? 'auto' : 'none'}
       importantForAccessibility={front ? 'auto' : 'no-hide-descendants'}
       accessibilityElementsHidden={!front}
       style={[StyleSheet.absoluteFill, { zIndex: z, backgroundColor: theme.colors.background }, style]}
     >
       {id === null ? null : renderCard(id)}
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.done, { borderColor: theme.colors.success }, markStyle]}>
+      <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.done, { borderColor: theme.colors.success }, markStyle]}>
         <View style={[styles.donePill, { backgroundColor: theme.colors.success, borderRadius: theme.radius.md }]}>
           <Icon ios="checkmark" android="check" size={14} color={theme.colors.onAccent} />
           <Text variant="footnote" style={{ color: theme.colors.onAccent, fontWeight: '600' }}>Sent</Text>
@@ -433,6 +467,15 @@ function DeckCard({ slot, front, z, id, renderCard }: { slot: Slot; front: boole
       </Animated.View>
     </Animated.View>
   );
+}
+
+/**
+ * Over the deck while a card leaves (TAP_SHIELD_MS), parked off it otherwise. Touching it does
+ * nothing, so a tap in that moment reaches neither card; the flick on the deck still works.
+ */
+function TapShield({ x, z }: { x: SharedValue<number>; z: number }) {
+  const style = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  return <Animated.View testID="approval-deck-shield" accessible={false} importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, { zIndex: z }, style]} />;
 }
 
 /**
@@ -445,7 +488,7 @@ export function DeckStepTouch({ deck, dir, enabled, children }: { deck: Approval
   const touch = Gesture.Manual()
     .enabled(enabled)
     .onTouchesDown((_event, manager) => {
-      state.touchedAt.value = Date.now();
+      state.pressPlayed.value = true;
       stepDeck(state, onStepped, dir, 0, false);
       // Never claims the touch: the button keeps its own press.
       manager.fail();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { arrivalOpacity, assignSlots, criticalSpring, DECK, DECK_SLOTS, dragPoses, enterPose, exitPose, stackOrder, stepTarget } from './approvalDeckMotion';
+import { arrivalOpacity, assignSlots, criticalSpring, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, PARKED_X, pressStepsFromJs, stackOrder, stepTarget, TAP_SHIELD_MS } from './approvalDeckMotion';
 
 /** The response (seconds) of a critically damped spring, back from its stiffness. */
 const responseOf = ({ stiffness }: { stiffness: number }) => (2 * Math.PI) / Math.sqrt(stiffness);
@@ -87,6 +87,32 @@ describe('quick presses retarget and never queue', () => {
     expect(landed).toEqual([1, 2]);
     expect(stepTarget(0, -1, 3)).toBeNull();
     expect(stepTarget(-1, 1, 3)).toBeNull();
+  });
+
+  it('a step goes only to a card that is drawn: a third quick press past what is mounted does nothing, never a blank (F-3)', () => {
+    // Mounted at rest: the card on screen (index 4) and two either side.
+    const mounted = [4, 5, 6, 2, 3, -1];
+    expect(deckStep(4, 1, 10, mounted)).toEqual({ to: 5, slot: 1 });
+    expect(deckStep(5, 1, 10, mounted)).toEqual({ to: 6, slot: 2 });
+    // Index 7 isn't mounted yet: the press is dropped, the card on screen stays.
+    expect(deckStep(6, 1, 10, mounted)).toBeNull();
+    expect(deckStep(2, -1, 10, mounted)).toBeNull();
+    expect(deckStep(9, 1, 10, [9, -1, -1, -1, -1, -1])).toBeNull();
+  });
+
+  it('a press plays once: the touch-down steps, and the same press arriving later from JavaScript does not (F-5)', () => {
+    // However long the finger rests on Next before lifting.
+    expect(pressStepsFromJs({ playedOnTouch: true })).toBe(false);
+    // A screen reader, a controller or a keyboard press has no touch-down, so it steps.
+    expect(pressStepsFromJs({ playedOnTouch: false })).toBe(true);
+  });
+
+  it('only the card on screen can take a tap: a card out of sight is parked off the deck, and taps are held while a card leaves (F-1)', () => {
+    expect(PARKED_X).toBeGreaterThan(10_000);
+    // The shield outlasts every way a card leaves, so once it drops the leaving card is gone and parked.
+    for (const fade of [DECK.fadeOut, DECK.flickFade, DECK.doneFade, DECK.reduced, DECK.clear]) expect(TAP_SHIELD_MS).toBeGreaterThan(fade);
+    // And it is short: under a fifth of a second.
+    expect(TAP_SHIELD_MS).toBeLessThan(200);
   });
 
   it('a card arriving mid-flight starts at least half drawn', () => {

@@ -7,7 +7,7 @@
  * (D-12, "like 30 % faster"); distances are unchanged, so it reads as the same motion.
  */
 
-/** A critically damped spring that settles in about `response` × 1.2 s (Reanimated's physics form). */
+/** A critically damped spring with this `response` (seconds per radian cycle); it is visibly still after about 1.5 × `response`. */
 export interface SpringConfig { stiffness: number; damping: number; mass: number }
 
 export function criticalSpring(response: number): SpringConfig {
@@ -106,6 +106,40 @@ export function stepTarget(at: number, dir: 1 | -1, count: number): number | nul
   return at < 0 || to < 0 || to >= count ? null : to;
 }
 
+/**
+ * A step from index `at` one card toward `dir`, to the slot already holding that card. Null past
+ * either end, and null when that card isn't mounted yet: a press then does nothing rather than
+ * slide the card on screen away with nothing to take its place.
+ */
+export function deckStep(at: number, dir: 1 | -1, count: number, mounted: readonly number[]): { to: number; slot: number } | null {
+  'worklet';
+  const to = stepTarget(at, dir, count);
+  if (to === null) return null;
+  for (let slot = 0; slot < mounted.length; slot += 1) if (mounted[slot] === to) return { to, slot };
+  return null;
+}
+
+/**
+ * Whether a Next or Previous press that reaches JavaScript should step. A finger's press already
+ * stepped on its touch-down (on the UI thread), however long it rested before lifting; a screen
+ * reader's, a controller's or a keyboard's press never touched down, so it steps here.
+ */
+export function pressStepsFromJs({ playedOnTouch }: { playedOnTouch: boolean }): boolean {
+  return !playedOnTouch;
+}
+
+/**
+ * Where a card out of sight waits: far off the deck, so it can't take a tap meant for the card on
+ * screen. Moving it there is a transform, which the UI thread applies without a React commit.
+ */
+export const PARKED_X = 100_000;
+
+/**
+ * How long taps on the deck are held after a step: longer than any way a card leaves, so a tap
+ * never reaches a card on its way out. A flick still works through it.
+ */
+export const TAP_SHIELD_MS = Math.max(DECK.fadeOut, DECK.flickFade, DECK.doneFade, DECK.reduced, DECK.clear) + 17;
+
 /** A card that starts its arrival while another is still on its way: at least half drawn, so the deck never goes pale. */
 export function arrivalOpacity(start: number, interrupted: boolean): number {
   'worklet';
@@ -113,8 +147,9 @@ export function arrivalOpacity(start: number, interrupted: boolean): number {
 }
 
 /**
- * How many cards the deck keeps mounted: the one on screen, two either side (so a third quick
- * press still finds its card drawn), and one spare for a card leaving that is no longer listed.
+ * How many cards the deck keeps mounted: the one on screen, two either side, and one spare for a
+ * card leaving that is no longer listed. Two quick presses find their cards drawn; a third waits
+ * for its card to mount (deckStep).
  */
 export const DECK_SLOTS = 6;
 const REACH = 2;

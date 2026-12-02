@@ -22,6 +22,8 @@ export interface ApprovalDeckStore {
 
 export function createApprovalDeckStore(onSettle: (id: string) => void): ApprovalDeckStore {
   let shown: string | null = null;
+  /** What the route names: a settle back onto it moves nothing and lets go (a peek and return). */
+  let route: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   const listeners = new Set<() => void>();
@@ -37,10 +39,15 @@ export function createApprovalDeckStore(onSettle: (id: string) => void): Approva
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
-        if (shown && !disposed) onSettle(shown);
+        if (!shown || disposed) return;
+        if (shown === route) {
+          shown = null;
+          notify();
+        } else onSettle(shown);
       }, SETTLE_MS);
     },
     caughtUp(routeId) {
+      route = routeId;
       if (shown !== routeId || timer) return;
       shown = null;
       notify();

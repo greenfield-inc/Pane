@@ -25,6 +25,21 @@ describe('approval deck store', () => {
     expect(store.getShown()).toBeNull();
   });
 
+  it('a peek that comes back to the route\'s card lets go once it settles, so a later route move is followed (F-2)', () => {
+    const settled: string[] = [];
+    const store = createApprovalDeckStore(id => settled.push(id));
+    store.caughtUp('a');
+    store.show('b');
+    store.show('a');
+    vi.advanceTimersByTime(900);
+    // Back where the route already is: nothing to move, and nothing left overriding it.
+    expect(settled).toEqual([]);
+    expect(store.getShown()).toBeNull();
+    // A answered on the desktop: the route moves to C, and the deck follows the route.
+    store.caughtUp('c');
+    expect(store.getShown()).toBeNull();
+  });
+
   it('each screen has its own: a second screen stepping never moves the first one\'s card or route', () => {
     const first: string[] = [];
     const second: string[] = [];
