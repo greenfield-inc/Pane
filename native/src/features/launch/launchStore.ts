@@ -9,13 +9,28 @@ import { create } from 'zustand';
 interface LaunchState {
   revealed: boolean;
   handoff: boolean;
+  /** The cover is on screen. */
+  covered: boolean;
+  /** Onboarding's Launch D shows the launch's dark background. */
+  introDark: boolean;
   reveal(): void;
   claimHandoff(): void;
+  uncover(): void;
+  setIntroDark(dark: boolean): void;
 }
 
 export const useLaunch = create<LaunchState>(set => ({
   revealed: false,
   handoff: false,
+  covered: true,
+  introDark: false,
   reveal: () => set({ revealed: true }),
   claimHandoff: () => set({ handoff: true }),
+  uncover: () => set({ covered: false }),
+  setIntroDark: dark => set({ introDark: dark }),
 }));
+
+/** The launch's dark is on screen (dark in either theme), so the status bar's icons are light. */
+export function useLaunchDark(): boolean {
+  return useLaunch(state => state.covered || state.introDark);
+}
