@@ -346,7 +346,7 @@ struct WatchCard: View {
       }
       if let failure {
         // What went wrong takes the question's line; the buttons stay, to try again.
-        Text(failure).font(.system(size: 13, weight: .medium)).foregroundStyle(look.needs).lineLimit(1)
+        Text(failure).font(.system(size: 14, weight: .medium)).foregroundStyle(look.needs).lineLimit(1).minimumScaleFactor(0.8)
       } else {
         Text(top.question.isEmpty ? top.from : top.question)
           .font(.system(size: 14, weight: .medium))

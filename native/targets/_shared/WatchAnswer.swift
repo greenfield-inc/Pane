@@ -20,6 +20,18 @@ struct WatchAnswerOutcome: Equatable {
 
   var sent: Bool { status == "sent" }
 
+  /// The outcome in the card's one line of about twenty characters. The
+  /// watch app, which the tap opened, shows `message` in full.
+  var short: String {
+    if self == .unreachable { return "iPhone not reachable" }
+    switch status {
+    case "sent": return "Sent"
+    case "unconfirmed": return "Check your iPhone"
+    case "refused": return "Not sent. Open Pane."
+    default: return "Not sent. Try again."
+    }
+  }
+
   static let unreachable = WatchAnswerOutcome(status: "retry", message: "iPhone not reachable. Not sent.")
   static let noReply = WatchAnswerOutcome(status: "unconfirmed", message: "May have been sent. Check your iPhone.")
   /// The tap ran where there is no link to the iPhone: the answer is one tap away in the app.
@@ -48,7 +60,7 @@ struct WatchAnswerRecord: Equatable {
   /// What went wrong with the last tap on this question, while it is news.
   func failure(for id: String, now: Date) -> String? {
     guard !outcome.sent, question == id, now.timeIntervalSince(at) < WatchAnswerRecord.saysFor else { return nil }
-    return outcome.message
+    return outcome.short
   }
 }
 
