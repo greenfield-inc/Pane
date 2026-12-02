@@ -119,7 +119,7 @@ const styles = StyleSheet.create({
   labelButton: { minWidth: 132, flexShrink: 0 },
   // A fixed width, not a share of the bar: nothing the count or a fold does can make one arrow narrower than the other.
   arrowButton: { width: 64, flexShrink: 0 },
-  count: { minWidth: 100, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8, borderWidth: 1, overflow: 'hidden' },
+  count: { minWidth: 100, flexShrink: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8, borderWidth: 1, overflow: 'hidden' },
   // Between the arrows the count takes the room that is left, up to a width that still reads as one control on a phone on its side.
   countCompact: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, maxWidth: 280 },
   countLines: { alignItems: 'center', flexShrink: 1 },

@@ -91,7 +91,7 @@ export function waitingRowText(row: WaitingRow): { title: string; detail: string
 }
 
 /** One row of All machines' every Pane and Session, newest first, tinted in its machine's colour. */
-export function RecentRowView({ row, waiting, fresh = 0, machine, currentKey, actions, onOpen, at, idPrefix = 'all', card }: {
+export function RecentRowView({ row, waiting, fresh = 0, machine, named, currentKey, actions, onOpen, at, idPrefix = 'all', card }: {
   row: RecentRow;
   /** The time its detail shows: its last activity unless given. */
   at?: number;
@@ -104,6 +104,8 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, currentKey, ac
   /** What waits on the person in the row's Session or Pane that the phone hasn't shown yet. */
   fresh?: number;
   machine: Machine | undefined;
+  /** Starts the detail with the machine's name: for a list with no machine chips above it to pair a colour with a name. */
+  named?: boolean;
   currentKey: string;
   actions: CurrentMachineActions;
   onOpen: () => void;
@@ -111,11 +113,12 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, currentKey, ac
   const time = sinceLabel(at ?? (row.type === 'pane' ? row.pane.activeAt : row.activeAt), Date.now());
   const swipes = !card && row.machineKey === currentKey && !row.stale;
   const divided = card?.divided;
+  const machineName = named ? machine?.name : undefined;
   return row.type === 'pane' ? (
     <AllRow
       testID={`${idPrefix}-pane-row-${row.key}`}
       title={row.pane.name}
-      detail={[row.pane.repository, row.pane.session?.name, time].filter(Boolean).join(' · ')}
+      detail={[machineName, row.pane.repository, row.pane.session?.name, time].filter(Boolean).join(' · ')}
       label={[paneLabel(row.pane, machine?.name), fresh > 0 ? `${fresh} new` : undefined].filter(Boolean).join(', ')}
       machine={machine}
       stale={row.stale}
@@ -135,7 +138,7 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, currentKey, ac
     <AllRow
       testID={`${idPrefix}-session-row-${row.key}`}
       title={row.session.name || 'Untitled'}
-      detail={['Session', row.paneCount === 1 ? '1 Pane' : row.paneCount > 1 ? `${row.paneCount} Panes` : undefined, time].filter(Boolean).join(' · ')}
+      detail={[machineName, 'Session', row.paneCount === 1 ? '1 Pane' : row.paneCount > 1 ? `${row.paneCount} Panes` : undefined, time].filter(Boolean).join(' · ')}
       machine={machine}
       stale={row.stale}
       label={[row.session.name || 'Untitled', 'Session', waiting > 0 ? `${waiting} waiting` : undefined, fresh > 0 ? `${fresh} new` : undefined, machine?.name].filter(Boolean).join(', ')}

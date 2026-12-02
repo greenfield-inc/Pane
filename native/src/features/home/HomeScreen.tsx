@@ -529,7 +529,7 @@ export function HomeScreen() {
         data={rows}
         keyExtractor={row => row.key}
         getItemType={row => row.kind}
-        // All's rows carry a second line and a machine badge.
+        // All's rows carry a second line.
         estimatedItemSize={tile === 'all' && all ? 60 : 52}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"

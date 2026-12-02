@@ -55,6 +55,7 @@ export function RecentPicker({ title, testID, empty, onPick, children }: { title
                 at={row.openedAt}
                 waiting={row.type === 'session' ? waiting.get(sessionKey(row.machineKey, row.session.id)) ?? 0 : 0}
                 machine={all ? chipMachines.find(machine => machine.key === row.machineKey) : undefined}
+                named
                 currentKey={here.profile.id}
                 actions={actions}
                 onOpen={() => {
