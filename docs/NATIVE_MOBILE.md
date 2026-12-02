@@ -137,7 +137,8 @@ Once, a maintainer creates the environment limited to `main`, the way `android-r
 
 ```bash
 repo=greenfield-inc/Pane
-echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'   | gh api -X PUT "repos/$repo/environments/ios-testflight" --input -
+echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' \
+  | gh api -X PUT "repos/$repo/environments/ios-testflight" --input -
 gh api -X POST "repos/$repo/environments/ios-testflight/deployment-branch-policies" -f name=main -f type=branch
 gh secret set ASC_KEY_ID --env ios-testflight -R "$repo"       # prompts for the value
 gh secret set ASC_ISSUER_ID --env ios-testflight -R "$repo"
