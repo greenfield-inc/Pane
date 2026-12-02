@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { NewBadge } from '@/features/approvals/NewBadge';
 import type { BoardTile } from '@/features/home/statusBoard';
+import { statusPresentation } from '@/features/panes/StatusBadge';
 import { useTheme, withAlpha, type ThemeColors } from '@/theme';
 import { Icon, Text } from '@/ui';
 import type { AgentDisplayStatus } from '@shared/types/agentStatus';
@@ -47,8 +48,8 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const statusColor = (status: AgentDisplayStatus) =>
-    status === 'working' ? theme.colors.accent : status === 'blocked' ? theme.colors.warning : status === 'done' ? theme.colors.success : theme.colors.textMuted;
+  // The same status colors and words as Home's rows.
+  const statusColor = (status: AgentDisplayStatus) => theme.colors[statusPresentation[status].color];
 
   return (
     <View testID="home-rail" style={[styles.rail, { width: RAIL_WIDTH, paddingTop: insets.top + 6, paddingBottom: Math.max(insets.bottom, 12) }]}>
@@ -89,7 +90,8 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
             key={row.key}
             testID={`home-rail-recent-${row.key}`}
             accessibilityRole="button"
-            accessibilityLabel={`${row.kind === 'session' ? 'Session' : 'Pane'} ${row.name}${row.waiting > 0 ? `, ${row.waiting} waiting` : ''}${row.open ? ', open' : ''}`}
+            accessibilityLabel={[`${row.kind === 'session' ? 'Session' : 'Pane'} ${row.name}`, statusPresentation[row.status].label, row.waiting > 0 ? `${row.waiting} waiting` : undefined].filter(Boolean).join(', ')}
+            accessibilityState={{ selected: row.open }}
             onPress={row.onOpen}
             style={({ pressed }) => [
               styles.badge,
@@ -123,6 +125,7 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
             testID="home-rail-new"
             accessibilityRole="button"
             accessibilityLabel="New"
+            accessibilityHint="Starts a Session or a Pane"
             onPress={() => router.push('/new')}
             style={({ pressed }) => [styles.new, { backgroundColor: theme.colors.accent, opacity: pressed ? 0.85 : 1 }]}
           >

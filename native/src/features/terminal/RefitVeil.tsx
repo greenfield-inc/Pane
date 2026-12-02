@@ -27,7 +27,8 @@ export function RefitVeil({ active, text, rows, height }: { active: boolean; tex
     transform: [{ scale: 1 - shown.value * 0.012 }],
   }));
   return (
-    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: terminal.background }, style]}>
+    // A stand-in for the eye only: screen readers keep the live terminal.
+    <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, { backgroundColor: terminal.background }, style]}>
       {text ? <KeptScreen text={text} rows={rows} height={height} /> : null}
       {/* A faint frost over the ghost, so it reads as a stand-in, not the live screen. */}
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(terminal.background, 0.28) }]} />

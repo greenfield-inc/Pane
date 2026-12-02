@@ -97,6 +97,14 @@ export function StatusTiles({ counts, fresh = 0, selected, onSelect }: {
     if (target.value !== selected) flyTo(selected, colorOf(selected));
   }, [selected]);
 
+  // A switch between light and dark recolors the ring for the tile it is on (or flying to).
+  const scheme = useRef(theme.scheme);
+  useEffect(() => {
+    if (scheme.current === theme.scheme) return;
+    scheme.current = theme.scheme;
+    ringColor.value = colorOf(target.value as BoardTile);
+  }, [theme.scheme]);
+
   const ringStyle = useAnimatedStyle(() => ({
     opacity: placed.value ? 1 : 0,
     transform: [{ translateX: ringX.value }, { translateY: ringY.value }],
@@ -187,7 +195,9 @@ function Tile({ id, label, color, count, fresh, on, onLayout, onRelease, onSelec
             accessibilityRole="tab"
             accessibilityLabel={[label, count === undefined ? undefined : String(count), fresh > 0 ? `${fresh} new` : undefined].filter(Boolean).join(', ')}
             accessibilityState={{ selected: on }}
-            onAccessibilityTap={() => onSelect(id)}
+            // TalkBack and VoiceOver activate through this action: the tap gesture never sees their double tap.
+            accessibilityActions={[{ name: 'activate' }]}
+            onAccessibilityAction={() => onSelect(id)}
             style={[styles.tile, { borderRadius: theme.radius.card }, pressStyle]}
           >
             <View>

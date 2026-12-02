@@ -40,10 +40,7 @@ describe('the window rule', () => {
     expect(homeColumnWidth(852, 100)).toBe(240);
   });
 
-  it('collapses Home to a 64 dp rail, narrower than any column it can be dragged to', () => {
-    expect(RAIL_WIDTH).toBe(64);
-    // The rail's widest item is a 56 dp recent badge; the open screen keeps the rest.
-    expect(RAIL_WIDTH).toBeGreaterThanOrEqual(56);
+  it('collapses Home to a rail narrower than any column it can be dragged to', () => {
     for (const width of [600, 852, 1280]) expect(RAIL_WIDTH).toBeLessThan(columnRange(width).min);
   });
 

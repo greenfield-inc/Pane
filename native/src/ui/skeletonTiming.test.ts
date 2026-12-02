@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { SKELETON_REVEAL_MS, SKELETON_UNDERLAY_MS, skeletonReveal, skeletonStart, skeletonState } from './skeletonTiming';
+import { skeletonReveal, skeletonStart, skeletonState } from './skeletonTiming';
 
 it('shows no skeleton for a load that answers within 150 ms', () => {
   expect(skeletonState(1_000, null, 1_100)).toMatchObject({ skeleton: true, bones: false });
@@ -32,14 +32,15 @@ it('never moves a skeleton’s start later, so two skeletons can’t keep taking
   expect(skeletonStart(1_000, { started: 2_000, ended: 2_010 })).toBe(1_000);
 });
 
-it('fades content in over the skeleton where the swap fills a box, so no blank frame shows between them', () => {
-  expect(skeletonReveal({ fade: true, reveal: true, fills: true })).toBe('over-skeleton');
-  expect(skeletonReveal({ fade: true, reveal: true, fills: false })).toBe('fade');
+it('fades a shown skeleton out over its content, and only a shown one', () => {
+  expect(skeletonReveal({ fade: true, reveal: true })).toBe(true);
   // Nothing shown to fade from, or a skeleton that already drew this content.
-  expect(skeletonReveal({ fade: true, reveal: false, fills: true })).toBe('none');
-  expect(skeletonReveal({ fade: false, reveal: true, fills: true })).toBe('none');
+  expect(skeletonReveal({ fade: true, reveal: false })).toBe(false);
+  expect(skeletonReveal({ fade: false, reveal: true })).toBe(false);
 });
 
-it('keeps the skeleton under the content until its fade has finished', () => {
-  expect(SKELETON_UNDERLAY_MS).toBeGreaterThan(SKELETON_REVEAL_MS);
+it('swaps to the content in the same steps as before: bones held, then revealed', () => {
+  const end = skeletonState(1_000, 1_200, 1_450);
+  expect(skeletonReveal({ fade: true, reveal: end.reveal })).toBe(true);
+  expect(skeletonReveal({ fade: true, reveal: skeletonState(1_000, 1_120, 1_120).reveal })).toBe(false);
 });

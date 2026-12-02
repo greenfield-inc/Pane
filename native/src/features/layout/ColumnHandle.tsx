@@ -54,7 +54,11 @@ export function ColumnHandle({ inset, edge, width, min, max, onRelease, onReset 
       guide.value = limit === null ? wanted : limit + rubber(over);
     })
     .onEnd((event, success) => {
-      if (!success) return;
+      // A pan the system cancelled leaves the column as it was: the guide goes back to its edge.
+      if (!success) {
+        guide.value = withSpring(edge.value, SPRING.snap);
+        return;
+      }
       const landed = Math.min(max, Math.max(min, guide.value));
       // The guide gives back its stretch with the finger's speed; the column follows the same curve.
       guide.value = withSpring(landed, { ...SPRING.thrown, velocity: event.velocityX });

@@ -120,7 +120,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
         <Animated.View
           key="stack"
           style={wide
-            ? [styles.stack, { width: Math.max(0, frameWidth - basis), backgroundColor: theme.colors.background }, stackStyle]
+            ? [styles.stack, { width: Math.max(0, frameWidth - basis), backgroundColor: theme.colors.background, shadowColor: theme.colors.shadow }, stackStyle]
             : [styles.fill, stackStyle]}
         >
           <LandingWidth value={wide ? Math.max(0, frameWidth - target) : null}>{children}</LandingWidth>
@@ -133,7 +133,8 @@ export function WideFrame({ children }: { children: ReactNode }) {
             min={range.min}
             max={range.max}
             onRelease={(next, v) => {
-              velocity.current = v;
+              // A release on the width it already has starts no flight, so it must leave no speed behind.
+              velocity.current = next === column ? 0 : v;
               setColumnWidth(orientation, next);
             }}
             onReset={() => setColumnWidth(orientation, null)}
@@ -153,7 +154,7 @@ const styles = StyleSheet.create({
     // Clip to its own bounds: Android's native push slides the outgoing screen left past this edge,
     // which would draw it over Home's column for the length of every open.
     position: 'absolute', top: 0, bottom: 0, overflow: 'hidden',
-    elevation: 10, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: -2, height: 0 },
+    elevation: 10, shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: -2, height: 0 },
   },
   fill: { flex: 1 },
 });

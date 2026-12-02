@@ -1,12 +1,12 @@
 import { createContext, use, useEffect, useState, type ReactNode } from 'react';
-import { StyleSheet, View, type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
-  FadeIn,
   makeMutable,
   useAnimatedStyle,
   useReducedMotion,
+  useSharedValue,
   withRepeat,
   withSequence,
   withTiming,
@@ -103,9 +103,11 @@ function useSkeletonHold(loading: boolean) {
 
 /**
  * The one way to swap a skeleton for what it stands in for, as on the desktop: the skeleton's
- * bones wait 150 ms, a shown skeleton stays 300 ms, and the content then fades in. Pass `loading`
- * only while there is nothing to show: content the screen already has never gets a skeleton.
- * `style` lays out the content's wrapper (`{ flex: 1 }` for a screen body).
+ * bones wait 150 ms, a shown skeleton stays 300 ms, and then the content takes its place. The
+ * content lays out at once, in the caller's own wrapper and `style`, and the bones fade out on top
+ * of it, so the swap never passes through a blank (white in a light theme) frame and nothing moves.
+ * Pass `loading` only while there is nothing to show: content the screen already has never gets a
+ * skeleton. `style` lays out the content's wrapper (`{ flex: 1 }` for a screen body).
  */
 export function SkeletonSwap({ loading, skeleton, children, style, fade = true }: {
   loading: boolean;
@@ -117,28 +119,36 @@ export function SkeletonSwap({ loading, skeleton, children, style, fade = true }
 }) {
   const hold = useSkeletonHold(loading);
   if (hold.skeleton) return <BonesShown value={hold.bones}>{skeleton}</BonesShown>;
-  const reveal = skeletonReveal({ fade, reveal: hold.reveal, fills: style !== undefined });
-  if (reveal === 'over-skeleton') return <RevealOver style={style} skeleton={skeleton}>{children}</RevealOver>;
   return (
-    <Animated.View style={style} entering={reveal === 'fade' ? FadeIn.duration(SKELETON_REVEAL_MS) : undefined}>
+    <Animated.View style={style}>
       {children}
+      {/* Positioned absolutely, so it takes no part in the wrapper's layout. */}
+      {skeletonReveal({ fade, reveal: hold.reveal }) ? <BonesLeaving skeleton={skeleton} /> : null}
     </Animated.View>
   );
 }
 
-/** The skeleton stays under the arriving content until its fade has finished, then leaves. */
-function RevealOver({ style, skeleton, children }: { style: StyleProp<ViewStyle>; skeleton: ReactNode; children: ReactNode }) {
-  const [under, setUnder] = useState(true);
+/** The skeleton over the content that replaced it, fading out, then gone. */
+function BonesLeaving({ skeleton }: { skeleton: ReactNode }) {
+  const [gone, setGone] = useState(false);
+  const shown = useSharedValue(1);
   useEffect(() => {
-    const t = setTimeout(() => setUnder(false), SKELETON_UNDERLAY_MS);
+    shown.value = withTiming(0, { duration: SKELETON_REVEAL_MS });
+    const t = setTimeout(() => setGone(true), SKELETON_UNDERLAY_MS);
     return () => clearTimeout(t);
-  }, []);
+  }, [shown]);
+  const style = useAnimatedStyle(() => ({ opacity: shown.value }));
+  if (gone) return null;
   return (
-    <View style={style}>
-      {under ? <View style={StyleSheet.absoluteFill} pointerEvents="none">{skeleton}</View> : null}
-      <Animated.View style={revealStyles.fill} entering={FadeIn.duration(SKELETON_REVEAL_MS)}>{children}</Animated.View>
-    </View>
+    <Animated.View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[StyleSheet.absoluteFill, leavingStyles.box, style]}
+    >
+      <BonesShown value>{skeleton}</BonesShown>
+    </Animated.View>
   );
 }
 
-const revealStyles = StyleSheet.create({ fill: { flex: 1 } });
+const leavingStyles = StyleSheet.create({ box: { overflow: 'hidden' } });
