@@ -95,10 +95,10 @@ struct PaneCountsView: View {
       case .accessoryCircular:
         WatchCircular(snapshot: entry.snapshot, now: entry.now, look: look)
       case .accessoryCorner:
-        WatchCorner(snapshot: entry.snapshot, look: look)
-          .widgetLabel(watchCornerLabel(entry.snapshot))
+        WatchCorner(snapshot: entry.snapshot, now: entry.now, look: look)
+          .widgetLabel(watchCornerLabel(entry.snapshot, now: entry.now))
       case .accessoryInline:
-        Text(entry.snapshot.summary)
+        Text(entry.snapshot.datedSummary(now: entry.now))
       default:
         WatchRectangular(snapshot: entry.snapshot, now: entry.now, look: look)
       }

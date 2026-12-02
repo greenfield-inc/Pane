@@ -137,6 +137,15 @@ extension WatchSnapshot {
       return parts.isEmpty ? "Can't reach your computer" : parts.joined(separator: " · ")
     }
   }
+
+  /// The summary, ending with the data's age once it is old: "3 need you ·
+  /// 2 h ago". The age takes the working count's place, so the line still
+  /// fits above the time.
+  func datedSummary(now: Date) -> String {
+    guard isAmber(now: now), let age = ageText(now: now), let needs else { return summary }
+    let first = needs == 0 ? "All clear" : (needs == 1 ? "1 needs you" : "\(needs) need you")
+    return "\(first) · \(age)"
+  }
 }
 
 enum WatchAges {

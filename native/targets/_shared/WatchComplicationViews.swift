@@ -12,12 +12,21 @@ import WidgetKit
 /// (a tinted face): white at different strengths then carries what colour can't.
 struct WatchLook {
   var fullColor: Bool
+  /// Old data: the status colours give way to grey, so a count that may no
+  /// longer be true never looks current. The small shapes have no room for
+  /// the rectangular shape's "Updated 2 h ago".
+  var old = false
 
   var text: Color { fullColor ? Color(red: 0.90, green: 0.93, blue: 0.95) : .white }
   var muted: Color { fullColor ? Color(red: 0.49, green: 0.52, blue: 0.56) : .white.opacity(0.62) }
-  var needs: Color { fullColor ? Color(red: 0.82, green: 0.60, blue: 0.13) : .white }
-  var working: Color { fullColor ? Color(red: 0.22, green: 0.55, blue: 0.99) : .white.opacity(0.62) }
-  var ready: Color { fullColor ? Color(red: 0.25, green: 0.73, blue: 0.31) : .white.opacity(0.38) }
+  var needs: Color { old ? muted : fullColor ? Color(red: 0.82, green: 0.60, blue: 0.13) : .white }
+  var working: Color { old ? muted : fullColor ? Color(red: 0.22, green: 0.55, blue: 0.99) : .white.opacity(0.62) }
+  var ready: Color { old ? muted : fullColor ? Color(red: 0.25, green: 0.73, blue: 0.31) : .white.opacity(0.38) }
+
+  /// This look, in grey when the snapshot is old at `now` (`isAmber`).
+  func dated(_ snapshot: WatchSnapshot, now: Date) -> WatchLook {
+    WatchLook(fullColor: fullColor, old: snapshot.isAmber(now: now))
+  }
 }
 
 /// The small marks beside counts. Each status has its own shape as well as its
@@ -57,6 +66,12 @@ struct WatchCircular: View {
   let now: Date
   let look: WatchLook
 
+  init(snapshot: WatchSnapshot, now: Date, look: WatchLook) {
+    self.snapshot = snapshot
+    self.now = now
+    self.look = look.dated(snapshot, now: now)
+  }
+
   var body: some View {
     GeometryReader { box in
       let side = min(box.size.width, box.size.height)
@@ -69,7 +84,7 @@ struct WatchCircular: View {
       .frame(width: box.size.width, height: box.size.height)
     }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(snapshot.summary)
+    .accessibilityLabel(snapshot.datedSummary(now: now))
   }
 
   /// The share of the ring each status takes, clockwise from the top.
@@ -142,7 +157,14 @@ struct WatchCircular: View {
 /// `watchCornerLabel`, which only a real complication can draw.
 struct WatchCorner: View {
   let snapshot: WatchSnapshot
+  let now: Date
   let look: WatchLook
+
+  init(snapshot: WatchSnapshot, now: Date, look: WatchLook) {
+    self.snapshot = snapshot
+    self.now = now
+    self.look = look.dated(snapshot, now: now)
+  }
 
   var body: some View {
     Group {
@@ -158,16 +180,18 @@ struct WatchCorner: View {
       }
     }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(snapshot.summary)
+    .accessibilityLabel(snapshot.datedSummary(now: now))
   }
 }
 
-/// The words that curve beside the corner count: "4 WORKING".
-func watchCornerLabel(_ snapshot: WatchSnapshot) -> String {
+/// The words that curve beside the corner count: "4 WORKING", or the data's
+/// age once it is old ("2 H AGO", "FROM 9:40").
+func watchCornerLabel(_ snapshot: WatchSnapshot, now: Date) -> String {
   switch snapshot.state {
   case .unpaired: return "NOT PAIRED"
   case .loading: return "OPEN PANE"
   case .ready:
+    if snapshot.isAmber(now: now), let age = snapshot.ageText(now: now) { return age.uppercased() }
     if let working = snapshot.working { return "\(working) WORKING" }
     return "NO DATA"
   }

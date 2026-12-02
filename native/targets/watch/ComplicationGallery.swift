@@ -32,7 +32,7 @@ struct ComplicationGallery: View {
     let snapshot = self.snapshot
     let now = Date()
     VStack(spacing: 5) {
-      Text(snapshot.summary)
+      Text(snapshot.datedSummary(now: now))
         .font(.system(size: 13, weight: .medium))
         .lineLimit(1)
         .foregroundStyle(look.text)
@@ -41,9 +41,9 @@ struct ComplicationGallery: View {
           .frame(width: sizes.circular, height: sizes.circular)
           .background(Circle().fill(Color.white.opacity(0.12)))
         VStack(spacing: 0) {
-          WatchCorner(snapshot: snapshot, look: look)
+          WatchCorner(snapshot: snapshot, now: now, look: look)
             .frame(width: sizes.corner, height: sizes.corner)
-          Text(watchCornerLabel(snapshot))
+          Text(watchCornerLabel(snapshot, now: now))
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(look.text)
         }
