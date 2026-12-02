@@ -11,6 +11,7 @@ import { useTheme } from '@/theme';
 import { Button, Icon, Text } from '@/ui';
 
 import { flickAllowed, flickOutcome, type ApprovalNeighbours } from './approvals';
+import { APPROVAL_MOTION, RollingCount } from './ApprovalSwitch';
 
 /** The screen's left edge belongs to Back (Android's edge strip, the iPhone's edge swipe): a flick starts inside it. */
 const BACK_EDGE = 20;
@@ -26,6 +27,8 @@ export interface ApprovalPagerBarProps {
   held: boolean;
   /** Tapping the count leaves Approvals, for the list it was opened from. */
   onOpenList: () => void;
+  /** PROTOTYPE (Lift): the side the count rolls in from, 1 below (Next), -1 above. */
+  roll?: 1 | -1;
 }
 
 /**
@@ -33,7 +36,7 @@ export interface ApprovalPagerBarProps {
  * the top flips cards. Both stop at the ends. The count is a button that leaves Approvals, like
  * Back (D-38). Hidden while the keyboard is up; in a wide window the three gather at the right.
  */
-export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList }: ApprovalPagerBarProps) {
+export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, roll = 1 }: ApprovalPagerBarProps) {
   const theme = useTheme();
   const { colors } = theme;
   const wide = useWideLayout(state => state.wide);
@@ -78,7 +81,9 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList }
     >
       <Icon ios="list.bullet" android="list" size={15} color={colors.textSecondary} />
       <View style={styles.countLines}>
-        <Text variant="callout" numberOfLines={1} style={styles.countText}>{pager.count}</Text>
+        {APPROVAL_MOTION === 3
+          ? <RollingCount text={pager.count} dir={roll}><Text variant="callout" numberOfLines={1} style={styles.countText}>{pager.count}</Text></RollingCount>
+          : <Text variant="callout" numberOfLines={1} style={styles.countText}>{pager.count}</Text>}
         <Text variant="footnote" tone="muted" numberOfLines={1}>{pager.list}</Text>
       </View>
     </Pressable>

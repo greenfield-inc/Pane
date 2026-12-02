@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -32,6 +32,8 @@ import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 import { ApprovalActions, ConnectedRow, QuestionActions } from './ApprovalActions';
 import { useApprovalSort } from './approvalSortPreference';
 import { ApprovalPagerBar, FlickCard } from './ApprovalPager';
+import { APPROVAL_MOTION, ApprovalSwitch } from './ApprovalSwitch';
+import { resetShown, routeCaughtUp, setSettle, stepApproval, useShownApproval } from './approvalSwitchStore';
 import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalNeighbours, approvalPager, approvalParams, approvalWorkspace, connectedLink, isResolved, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { SummaryTab } from './SummaryTab';
 import { ACTIVATE_GUARD_MS } from '@/features/controller/FocusScope';
@@ -93,6 +95,21 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
     if (target) router.setParams(approvalParams(target));
   };
   const topBar = <ApprovalTopBar />;
+  // PROTOTYPE: the deck's cards, rendered again only when the data changes, not when the route catches up.
+  const latest = useRef({ openTab: (_id: string) => {}, refetch: () => Promise.resolve() as Promise<unknown> });
+  const snapshot = shared.data;
+  const renderCard = useCallback((id: string) => {
+    const card = snapshot?.items.find(candidate => candidate.id === id);
+    return card && snapshot ? <ApprovalCard key={id} item={card} shared={snapshot} onOpenTab={tab => latest.current.openTab(tab)} onRefresh={() => latest.current.refetch()} /> : null;
+  }, [snapshot]);
+  // PROTOTYPE (approval-switch options): the card and count step at once; the route follows once stepping stops.
+  const routeId = item?.id;
+  useEffect(() => {
+    if (APPROVAL_MOTION === 0) return;
+    setSettle(id => router.setParams(approvalParams(id)));
+    return () => { setSettle(null); resetShown(); };
+  }, []);
+  useEffect(() => { if (routeId) routeCaughtUp(routeId); }, [routeId]);
 
   // The Summary and links opened on this item, in the order they were opened. Next starts over.
   const { panelId } = useLocalSearchParams<{ panelId?: string }>();
@@ -103,6 +120,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
     if (!openIds.includes(id)) setOpened({ itemId: item.id, ids: [...openIds, id] });
     router.setParams({ panelId: id });
   };
+  latest.current = { openTab, refetch: () => shared.refetch() };
   const closeTab = (id: string) => {
     if (!item) return;
     setOpened({ itemId: item.id, ids: openIds.filter(open => open !== id) });
@@ -113,10 +131,21 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
   // first one this machine ever sent (or while the screen steps to another item).
   let content: ReactNode = null;
   if (item && shared.data) {
+    const data = shared.data;
     content = (
-      <FlickCard cardId={item.id} enterFrom={seen.from} neighbours={neighbours} onFlip={flip}>
-        <ApprovalCard key={item.id} item={item} shared={shared.data} onOpenTab={openTab} onRefresh={() => shared.refetch()} />
-      </FlickCard>
+      APPROVAL_MOTION === 0 ? (
+        <FlickCard cardId={item.id} enterFrom={seen.from} neighbours={neighbours} onFlip={flip}>
+          <ApprovalCard key={item.id} item={item} shared={shared.data} onOpenTab={openTab} onRefresh={() => shared.refetch()} />
+        </FlickCard>
+      ) : (
+        <ApprovalSwitch
+          motion={APPROVAL_MOTION}
+          routeId={item.id}
+          order={order}
+          isDone={id => { const card = data.items.find(candidate => candidate.id === id); return card !== undefined && card.state !== 'waiting'; }}
+          renderCard={renderCard}
+        />
+      )
     );
   } else if (selection?.kind === 'gone') {
     content = <TabFrame testID="approval-gone"><Text variant="subhead" tone="secondary">This question is no longer waiting. Nothing else is waiting on you.</Text></TabFrame>;
@@ -136,7 +165,9 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
       const reference = item ? referenceOf(item, id) : null;
       return item && reference ? <ReferenceBody item={item} reference={reference} /> : card;
     },
-    footer: pager ? (
+    footer: pager && item && APPROVAL_MOTION !== 0 ? (
+      <LivePagerBar routeId={item.id} order={order} list={list} items={shared.data?.items ?? []} />
+    ) : pager ? (
       <ApprovalPagerBar
         pager={pager}
         onPrevious={neighbours.previous ? () => flip('previous') : undefined}
@@ -470,6 +501,31 @@ function LinkChips({ item, shared, onOpenTab }: { item: NotifyItem; shared: Noti
         ))}
       </View>
     </View>
+  );
+}
+
+/**
+ * PROTOTYPE (approval-switch options): the pager bar for the approval on screen, which steps ahead
+ * of the route. Lift rolls its count.
+ */
+function LivePagerBar({ routeId, order, list, items }: { routeId: string; order: readonly string[]; list: ApprovalList; items: readonly NotifyItem[] }) {
+  const id = useShownApproval(routeId);
+  const pager = approvalPager(order, id, list);
+  const { previous, next } = approvalNeighbours(order, id);
+  const at = order.indexOf(id);
+  const last = useRef({ id, at, dir: 1 as 1 | -1 });
+  if (last.current.id !== id) last.current = { id, at, dir: at >= 0 && at < last.current.at ? -1 : 1 };
+  const held = items.find(candidate => candidate.id === id)?.state === 'sent';
+  if (!pager) return null;
+  return (
+    <ApprovalPagerBar
+      pager={pager}
+      onPrevious={previous ? () => stepApproval(order, routeId, 'previous') : undefined}
+      onNext={next ? () => stepApproval(order, routeId, 'next') : undefined}
+      held={held}
+      roll={last.current.dir}
+      onOpenList={leaveApprovals}
+    />
   );
 }
 
