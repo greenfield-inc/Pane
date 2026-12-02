@@ -6,6 +6,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useOwnsBack } from '@/features/app/backOwner';
 import { launchColors } from '@/theme';
 
+import { fade } from './fade';
 import { useLaunch } from './launchStore';
 import { LaunchMark } from './LaunchMark';
 import { replayPlan, SKIP_FADE_MS } from './replayPlan';
@@ -46,11 +47,11 @@ function Replay() {
     setLeaving(true);
     // The status bar turns back with the dark half gone, as onboarding's does.
     later(fadeMs / 2, () => setReplayDark(false));
-    shown.value = withTiming(0, { duration: fadeMs, easing: Easing.out(Easing.quad) }, () => scheduleOnRN(endReplay));
+    shown.value = withTiming(0, fade(fadeMs, Easing.out(Easing.quad)), () => scheduleOnRN(endReplay));
   };
 
   useEffect(() => {
-    shown.value = withTiming(1, { duration: plan.fadeInMs, easing: Easing.out(Easing.quad) });
+    shown.value = withTiming(1, fade(plan.fadeInMs, Easing.out(Easing.quad)));
     later(plan.fadeInMs / 2, () => setReplayDark(true));
     if (plan.markStartsMs > 0) later(plan.markStartsMs, () => setStarted(true));
     later(plan.leaveAtMs, () => leave(plan.fadeOutMs));

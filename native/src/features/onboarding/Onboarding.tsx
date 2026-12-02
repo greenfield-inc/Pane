@@ -20,6 +20,7 @@ import Animated, {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 
+import { fade } from '@/features/launch/fade';
 import { LaunchMark } from '@/features/launch/LaunchMark';
 import { useLaunch } from '@/features/launch/launchStore';
 import { MARK_SIZE, SETTLED_S } from '@/features/launch/launchTimeline';
@@ -47,7 +48,7 @@ function TaglineWord({ word, order, after, children }: { word: string; order: nu
   const shown = useSharedValue(0);
   useEffect(() => {
     shown.value = reduceMotion
-      ? withTiming(1, { duration: 300 })
+      ? withTiming(1, fade(300))
       : withDelay(after + order * STAGGER_MS, withSpring(1, { damping: 14, stiffness: 120 }));
   }, [after, order, reduceMotion, shown]);
   const style = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateY: (1 - shown.value) * 10 }] }));
@@ -65,7 +66,7 @@ function Cursor({ delay }: { delay: number }) {
   const reduceMotion = useReducedMotion();
   const blink = useSharedValue(0);
   useEffect(() => {
-    blink.value = reduceMotion ? withTiming(1, { duration: 300 }) : withDelay(delay, withRepeat(withTiming(1, { duration: PULSE_MS / 2 }), -1, true));
+    blink.value = reduceMotion ? withTiming(1, fade(300)) : withDelay(delay, withRepeat(withTiming(1, { duration: PULSE_MS / 2 }), -1, true));
   }, [blink, delay, reduceMotion]);
   const style = useAnimatedStyle(() => ({ opacity: blink.value > 0.5 ? 1 : 0 }));
   return <Animated.View style={[styles.cursor, { backgroundColor: theme.colors.accentText }, style]} />;
@@ -104,10 +105,10 @@ function Intro({ onStart }: { onStart(): void }) {
   const dark = useSharedValue(1);
   useEffect(() => {
     if (!started) return;
-    const fade = reduceMotion ? 200 : 500;
-    dark.value = withDelay(settled, withTiming(0, { duration: fade }));
+    const fadeMs = reduceMotion ? 200 : 500;
+    dark.value = withDelay(settled, withTiming(0, fade(fadeMs)));
     // The icons follow the theme again halfway through the fade.
-    const lightened = setTimeout(() => setIntroDark(false), settled + fade / 2);
+    const lightened = setTimeout(() => setIntroDark(false), settled + fadeMs / 2);
     const landed = reduceMotion ? null : setTimeout(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => undefined), DOT_LANDS_MS);
     return () => {
       clearTimeout(lightened);
