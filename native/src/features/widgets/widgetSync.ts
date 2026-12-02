@@ -20,7 +20,7 @@ import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import { machineColors } from '@/theme/tokens';
 
-import { setWidgetSnapshot, widgetsAvailable, widgetsPlaced } from '../../../modules/pane-widgets';
+import { phoneWidgetsPlaced, setWidgetSnapshot, widgetsAvailable, widgetsPlaced } from '../../../modules/pane-widgets';
 
 import widgetScript from './extension/widgetScript.generated.json';
 import { HANDOFF_GROUP, HANDOFF_SERVICE, handoffFor, widgetHandoffSaver } from './extensionHandoff';
@@ -93,7 +93,7 @@ async function refresh(): Promise<void> {
   // The background task exists only while there is a widget to keep current.
   await syncWidgetBackgroundTask(placed);
   if (!placed) {
-    // No widget: the extension keeps no copy of any computer's token.
+    // No widget and no watch: the extension keeps no copy of any computer's token.
     await handOffToExtension(null);
     return;
   }
@@ -108,7 +108,9 @@ async function refresh(): Promise<void> {
   // A background launch starts with nothing restored.
   const opened = useOpenedOnPhone.getState();
   if (Object.keys(opened.opened).length === 0 && saved.length > 0) opened.restore(saved.map(profile => profile.id));
-  await handOffToExtension(saved);
+  // Pane on an Apple Watch alone gets here too. The extension is given the computers only when
+  // a widget is placed on the phone; otherwise it keeps no copy of any computer's token.
+  await handOffToExtension(Platform.OS === 'ios' && (await phoneWidgetsPlaced()) ? saved : null);
   widgetPhoneFiles?.write('opened.json', JSON.stringify(useOpenedOnPhone.getState().opened));
   await refreshWidgets({
     profiles: saved,

@@ -268,9 +268,13 @@ jobs:
         app="$(find "$RUNNER_TEMP/Pane.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -n 1)"
         [ -n "$app" ] || { echo "::error::The archive has no app."; exit 1; }
         [ -s "$app/main.jsbundle" ] || { echo "::error::$(basename "$app") has no main.jsbundle, so it would start with no JavaScript."; exit 1; }
-        # The notification service and the widgets (native/targets/), each at
-        # the app's build number, as App Store Connect requires.
-        for bundle in "$app" "$app/PlugIns/NotifyService.appex" "$app/PlugIns/PaneWidgetsExtension.appex"; do
+        # The notification service, the widgets, the Apple Watch app and its
+        # complications (native/targets/), each at the app's build number, as
+        # App Store Connect requires. The complications must be inside the
+        # watch app: @bacons/apple-targets puts them in the iPhone app if it
+        # creates them before the watch app, and such a build can't install.
+        watch="$app/Watch/PaneWatch.app"
+        for bundle in "$app" "$app/PlugIns/NotifyService.appex" "$app/PlugIns/PaneWidgetsExtension.appex"           "$watch" "$watch/PlugIns/PaneWatchWidgets.appex"; do
           [ -f "$bundle/Info.plist" ] || { echo "::error::The archive has no $(basename "$bundle")."; exit 1; }
           built="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$bundle/Info.plist")"
           echo "$(basename "$bundle"): build $built"
