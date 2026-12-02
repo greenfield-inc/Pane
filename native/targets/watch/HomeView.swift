@@ -19,21 +19,24 @@ struct HomeView: View {
   private let look = WatchLook(fullColor: true)
 
   var body: some View {
-    // Redrawn every minute so ages keep counting.
-    TimelineView(.periodic(from: .now, by: 60)) { context in
-      NavigationStack(path: $path) {
+    NavigationStack(path: $path) {
+      // Each screen redraws every minute so ages keep counting. The clock sits
+      // inside the stack: a stack rebuilt by a clock never draws its first screen.
+      TimelineView(.periodic(from: .now, by: 60)) { context in
         root(now: context.date)
-          .navigationDestination(for: WatchRoute.self) { route in
-            switch route {
-            case .needs:
-              NeedsListView(model: model, now: context.date, look: look) { id in
-                shown = id
-                path = []
-              }
-            case .recents:
-              RecentsView(model: model, now: context.date, look: look, allClear: false)
+      }
+      .navigationDestination(for: WatchRoute.self) { route in
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+          switch route {
+          case .needs:
+            NeedsListView(model: model, now: context.date, look: look) { id in
+              shown = id
+              path = []
             }
+          case .recents:
+            RecentsView(model: model, now: context.date, look: look, allClear: false)
           }
+        }
       }
     }
     .onAppear(perform: applyDebugScreen)
