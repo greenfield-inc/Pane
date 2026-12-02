@@ -37,8 +37,10 @@ export function appStoreConnectToken({ keyId, issuerId, privateKeyPem, now = Mat
 async function get(path, token) {
   const response = await fetch(`${API}${path}`, { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`App Store Connect answered ${response.status} for ${path.split('?')[0]}: ${body.slice(0, 500)}. Check that ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 belong to one active key of the team that owns the app.`);
+    // One line: a workflow annotation shows only the first, and a later line
+    // of Apple's body must not read as a workflow command.
+    const body = (await response.text()).replace(/\s+/g, ' ').slice(0, 500);
+    throw new Error(`App Store Connect answered ${response.status} for ${path.split('?')[0]}: ${body}. Check that ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 in the ios-testflight environment belong to one active key of the team that owns the app.`);
   }
   return response.json();
 }
