@@ -817,9 +817,8 @@ describe('widget updates', () => {
     }
     expect(messages).toHaveLength(0);
     expect(relayed).toHaveLength(1);
-    expect(relayed[0]).toMatchObject({ platform: 'android', message: { token: 'fcm-token', data: { hostProfileId: 'profile-3' } } });
-    expect(Object.keys((relayed[0] as { message: { data: object } }).message.data).sort()).toEqual(['eventId', 'hostProfileId']);
-    expect((relayed[0] as { message: object }).message).not.toHaveProperty('notification');
+    // The whole message: a token and the two ids, with no alert for the system to draw.
+    expect(relayed[0]).toEqual(expect.objectContaining({ platform: 'android', message: { token: 'fcm-token', data: { eventId: expect.stringMatching(/^widgets:/), hostProfileId: 'profile-3' } } }));
   });
 
   it('wakes a phone that has Needs Input off when an agent blocks or a question opens', async () => {
