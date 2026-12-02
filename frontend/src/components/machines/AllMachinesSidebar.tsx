@@ -2,7 +2,7 @@ import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
 import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { PausedGlyph } from '../ui/AgentStatusDot';
-import { SessionActivityIcon } from '../SessionActivity';
+import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
 import { RenameDialog } from '../CompactSessionMenu';
@@ -246,9 +246,13 @@ function MarkSlot({ machine, outage, label, onMenu }: { machine: MachineRef; out
   );
 }
 
+function paneLabel({ pane }: AllMachinesPane): string {
+  return pane.gitStatus?.prTitle || pane.name || 'Untitled';
+}
+
 function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPane; active: boolean; nested: boolean; onMenu: (menu: RowMenu) => void; reorder?: RowReorder }) {
   const { pane, machine } = row;
-  const label = pane.gitStatus?.prTitle || pane.name || 'Untitled';
+  const label = paneLabel(row);
   const openMenu = (x: number, y: number) => { if (!machine.readOnly) onMenu({ x, y, machine, target: { kind: 'pane', row } }); };
   return (
     <div
@@ -313,6 +317,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
   const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
   const arriving = session.move?.state === 'arriving';
   const dimmed = Boolean(session.paused || moveLabel);
+  const open = () => { if (!arriving) void openOnMachine(machine.id, { kind: 'session', id: session.id, name: session.name }); };
   return (
     <div className="relative" data-row-key={row.key} {...reorder?.drag} onKeyDown={reorder?.onKeyDown}>
       <DropLine edge={reorder?.indicator ?? null} />
@@ -331,7 +336,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           data-row-open
           data-sidebar-item
           data-sidebar-key={`machine-session-${row.key}`}
-          onClick={() => { if (!arriving) void openOnMachine(machine.id, { kind: 'session', id: session.id, name: session.name }); }}
+          onClick={open}
           aria-current={active ? 'page' : undefined}
           aria-disabled={arriving || undefined}
           title={arriving ? `${moveLabel}: it opens once it has arrived` : undefined}
@@ -350,7 +355,16 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
         </button>
         {dimmed
           ? <PausedGlyph size="sm" className="pointer-events-none flex-shrink-0" />
-          : <SessionActivityIcon state={row.activity} className="pointer-events-none" />}
+          : (
+            <SessionActivityIcon
+              state={row.activity}
+              working={row.workingPanes}
+              names={<WorkingPaneNames names={row.panes.flatMap(pane => pane.status === 'working' ? [paneLabel(pane)] : [])} />}
+              // Above the row's open button, so hovering it shows the tooltip; a click still opens the row.
+              className={row.activity === 'working' ? 'relative z-10' : 'pointer-events-none'}
+              onClick={open}
+            />
+          )}
         <span className={cn('pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
         {moveLabel ? (
           <span data-testid="session-move-label" className="pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
@@ -358,9 +372,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           <SessionApprovalsCount
             sessionId={session.id}
             machineId={machine.id}
-            otherwise={row.workingPanes > 0
-              ? <span className="text-[12px] tabular-nums text-text-secondary">{row.workingPanes} working</span>
-              : row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
+            // While Panes work the spinner alone says so, its count on hover (T-163); else the Session's Pane count.
+            otherwise={row.workingPanes === 0 && row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
           />
         )}
         {session.isPinned && <PinnedMark />}

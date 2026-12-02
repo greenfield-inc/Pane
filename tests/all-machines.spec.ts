@@ -173,7 +173,11 @@ test('agent events move no Session or Pane row', async ({ page }) => {
     });
     // The event landed: build-box's activity was read again and its Session shows it.
     await expect(icon()).toHaveAttribute('data-state', state === 'working' ? 'working' : 'idle');
-    if (state === 'working') await expect(sessionRows(page).filter({ hasText: 'Backup rotation' })).toContainText('1 working');
+    if (state === 'working') {
+      // The spinner alone: its count is in its name and tooltip, not the row (T-163).
+      await expect(icon()).toHaveAccessibleName('1 agent working');
+      await expect(sessionRows(page).filter({ hasText: 'Backup rotation' })).not.toContainText('working');
+    }
     await expect(icon()).not.toHaveClass(/status-error/);
     await expect(projectRows(page, 'acme-web')).toHaveText(before);
     await expect(sessionRows(page)).toHaveText([/Spring sale launch/, /Backup rotation/]);
@@ -184,12 +188,21 @@ test('All machines shows each machine\'s own Session activity, and an offline ma
   await openAllMachines(page);
   const icon = (name: string) => sessionRows(page).filter({ hasText: name }).getByTestId('session-activity-icon');
   // build-box says its Session works (an idle orchestrator with a working worker); this machine says nothing.
-  await (await mock(page)).evaluate((api, build) => api.emitMachineEvent(
-    { type: 'event', machineId: 'build', channel: 'orchestration-sessions:activity', args: [] }, { build },
-  ), { 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 1 }] } });
+  await (await mock(page)).evaluate((api, build) => {
+    api.emitMachineEvent({ type: 'event', machineId: 'build', channel: 'panel:agentStatus', args: [] }, { build });
+    api.emitMachineEvent({ type: 'event', machineId: 'build', channel: 'orchestration-sessions:activity', args: [] }, { build });
+  }, {
+    'panels:agent-statuses': { success: true, data: [{ panelId: 'w', sessionId: 'b2', state: 'working', reason: null }] },
+    'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 1 }] },
+  });
   await expect(icon('Backup rotation')).toHaveAttribute('data-state', 'working');
   await expect(icon('Spring sale launch')).toHaveAttribute('data-state', 'idle');
   await page.screenshot({ path: testInfo.outputPath('j13-all-machines-working.png') });
+  // Hovering the spinner says how many agents work, and in which Panes (T-163).
+  await icon('Backup rotation').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('1 agent workingterraform-upgrade');
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
   // build-box goes offline: past the grace its marks pulse and its Session reads idle.
   const offline = machines.map(machine => machine.id === 'build' ? { ...machine, status: 'offline' as const, offlineSince: new Date(Date.now() - 60_000).toISOString() } : machine);
   await (await mock(page)).evaluate((api, list) => api.emitMachineEvent({ type: 'machines', machines: list }), offline);
