@@ -53,6 +53,19 @@ describe('the widget extension\'s refresh', () => {
     expect(Object.keys(output.files)).toEqual([machineFileName('devbox')]);
   });
 
+  it('lists in Recent the Panes the phone opened, newest first, as the app does', async () => {
+    const twoPanes = {
+      ...answers('x'),
+      'sessions:get-all-with-projects': ok({ success: true, data: [{ id: 1, name: 'Billing', sessions: [
+        { id: 'p1', name: 'invoice-export', createdAt: new Date(NOW - 60_000).toISOString() },
+        { id: 'p2', name: 'search-index', createdAt: new Date(NOW - 3_600_000).toISOString() },
+      ] }] }),
+    };
+    const recent = async (onPhone?: ExtensionInput['onPhone']) => snapshotOf((await refreshFromAnswers(input({ answers: { devbox: twoPanes }, onPhone }))).snapshot).recent.map(row => row.name);
+    expect(await recent()).toEqual([]);
+    expect(await recent({ devbox: { p1: NOW - 60_000, p2: NOW - 1_000 } })).toEqual(['search-index', 'invoice-export']);
+  });
+
   it('keeps a computer that did not answer as it last was, drawn as offline, and leaves its saved answer alone', async () => {
     const first = await refreshFromAnswers(input({ computers: [devbox, laptop], answers: { devbox: answers('invoice-export'), laptop: answers('search-index') } }));
     const saved = Object.fromEntries(Object.entries(first.files).flatMap(([name, text]) => (text === null ? [] : [[name, text]])));
