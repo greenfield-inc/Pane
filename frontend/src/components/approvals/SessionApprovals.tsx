@@ -23,6 +23,7 @@ export function SessionApprovalsButton({ sessionId }: { sessionId: string }) {
       onClick={() => { const first = firstToOpen(waiting); if (first) openSessionApproval(sessionId, first.id); }}
       className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-status-warning/40 bg-status-warning/10 pl-2.5 pr-1 text-[12.5px] font-medium text-status-warning-on-tint hover:bg-status-warning/20"
       data-testid="session-approvals-button"
+      data-surface="tint"
     >
       <Inbox className="h-3.5 w-3.5" aria-hidden="true" />
       Approvals

@@ -128,6 +128,7 @@ export const Modal: React.FC<ModalProps> = ({
           {ariaLabel && <Dialog.Title className="sr-only">{ariaLabel}</Dialog.Title>}
           <PortalContainerProvider value={portalContainer}>
             <div
+              data-surface="dialog"
               className={cn(
                 'relative bg-surface-primary border border-border-primary rounded-modal shadow-modal w-full overflow-hidden flex flex-col',
                 // mx-auto keeps a panel that a caller narrows with className centered in the positioned box.

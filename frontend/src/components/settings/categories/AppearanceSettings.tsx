@@ -134,6 +134,18 @@ export function AppearanceSettings({ persistence }: { persistence: SettingsPersi
           />
         </SettingRow>
         <SettingRow
+          settingId="soft-surfaces"
+          label="Soft surfaces"
+          description="Rounder corners, soft shadows instead of outlines, filled inputs and a quiet main button, on top of your theme."
+          saveState={persistence.saveStates['soft-surfaces']}
+        >
+          <ImmediateToggle
+            label="Soft surfaces"
+            value={config.softSurfaces === true}
+            onSave={(value) => persistence.saveConfig('soft-surfaces', { softSurfaces: value })}
+          />
+        </SettingRow>
+        <SettingRow
           settingId="ui-scale"
           label="UI scale"
           description="Adjust all application UI between 0.8x and 1.5x."

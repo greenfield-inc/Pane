@@ -413,6 +413,7 @@ export function Dropdown({
           aria-label={formLabel ?? menuLabel}
           aria-orientation={formLabel ? undefined : 'vertical'}
           onKeyDown={handleMenuKeyDown}
+          data-surface="menu"
           className={cn(
             'z-[10000] pointer-events-auto',
             'bg-surface-primary rounded-lg shadow-dropdown',

@@ -277,11 +277,11 @@ function ColumnHeader({ index, total, groupLabel, closeLabel, onClose, onStep, d
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-primary px-3 text-[13px]" data-testid="approval-column-header">
       <Tooltip content={<KeyTip label="Previous approval" keys="←" />} side="bottom">
-        <button type="button" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} {...approvalStepProps('previous')}><ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /></button>
+        <button type="button" data-surface="quiet" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} {...approvalStepProps('previous')}><ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /></button>
       </Tooltip>
       <span className="shrink-0 font-semibold tabular-nums text-text-primary" data-testid="approval-pager">{total > 0 ? `${index + 1} of ${total}` : '0 of 0'}</span>
       <Tooltip content={<KeyTip label="Next approval" keys="→" />} side="bottom">
-        <button type="button" className={stepButton} aria-label="Next approval" disabled={total < 2} onClick={() => onStep(1)} {...approvalStepProps('next')}><ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
+        <button type="button" data-surface="quiet" className={stepButton} aria-label="Next approval" disabled={total < 2} onClick={() => onStep(1)} {...approvalStepProps('next')}><ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
       </Tooltip>
       {!narrow && <span className="min-w-0 truncate text-text-tertiary">{groupLabel}</span>}
       <span className={cn('shrink-0 items-center gap-1', narrow ? 'hidden' : 'flex')} aria-hidden="true" data-testid="approval-dots">
@@ -623,6 +623,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
               placeholder="Reply: pick above, add a note, answer in your own words, or ask about it…"
               className="w-full resize-none overflow-y-auto rounded-lg border border-border-primary bg-surface-primary px-3 py-2 text-[14px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
               data-testid={APPROVAL_REPLY_BOX_ID}
+              data-surface="field"
             />
           )}
           {waiting && closing && <ItemCloseForm item={item} onCommand={(command) => { runNotify(command); setClosing(false); }} onCancel={() => setClosing(false)} className="mt-2" />}
@@ -639,7 +640,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
               )}
               <Tooltip content={<KeyTip label="Send" keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />} side="top">
                 <button type="button" disabled={sending || !canSend(item, picks, text) || item.unreachable} onClick={() => void send()}
-                  className="inline-flex h-8 shrink-0 items-center rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50" data-testid="approval-send">
+                  className="inline-flex h-8 shrink-0 items-center rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50" data-testid="approval-send" data-surface="primary">
                   Send
                 </button>
               </Tooltip>
@@ -728,7 +729,7 @@ function QuestionBlock({ question, label, picked, disabled, onPick, onChoose, on
   // Roving focus: the picked option is the group's one Tab stop, else the first.
   const stop = question.choices.some((choice) => choice.label === picked) ? picked : question.choices[0]?.label;
   return (
-    <section className="mt-4 rounded-xl border border-border-secondary p-4" data-testid="approval-question">
+    <section className="mt-4 rounded-xl border border-border-secondary p-4" data-testid="approval-question" data-surface="well">
       <div className="text-[12px] font-medium uppercase tracking-wide text-text-tertiary">{label}</div>
       {showTitle && <p className="mt-1 text-[15px] font-semibold text-text-primary">{question.title}</p>}
       {question.why && <p className="mt-0.5 text-[13px] leading-relaxed text-text-secondary" data-testid="approval-question-why">{question.why}</p>}
@@ -756,6 +757,8 @@ function QuestionBlock({ question, label, picked, disabled, onPick, onChoose, on
                 choice.mark === 'reworded' && 'border-l-[3px] border-l-status-info',
               )}
               data-testid="approval-choice"
+              data-surface="choice"
+              data-selected={selected || undefined}
               data-mark={choice.mark}
               aria-keyshortcuts={digit}
             >

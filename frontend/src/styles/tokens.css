@@ -8,6 +8,8 @@
 @import './tokens/spacing.css';
 @import './tokens/typography.css';
 @import './tokens/effects.css';
+/* Last: Soft surfaces reshapes whichever theme is on (Settings > Appearance). */
+@import './tokens/softSurfaces.css';
 
 /* 
  * Token Categories:

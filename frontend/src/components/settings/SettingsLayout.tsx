@@ -39,7 +39,7 @@ export function SettingsLayout({ category, categories, onCategoryChange, onBack,
           <ArrowLeft className="h-3.5 w-3.5" /> Back
         </button>
         <h1 className="mb-3 px-2 text-[14px] font-semibold text-text-primary">Settings</h1>
-        <label className="mb-3 flex h-7 items-center gap-1.5 rounded-md border border-border-primary bg-surface-primary px-2 text-[12px] text-text-tertiary focus-within:border-border-focus">
+        <label data-surface="field" className="mb-3 flex h-7 items-center gap-1.5 rounded-md border border-border-primary bg-surface-primary px-2 text-[12px] text-text-tertiary focus-within:border-border-focus">
           <Search className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
           <input
             type="search"

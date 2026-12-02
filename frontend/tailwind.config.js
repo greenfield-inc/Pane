@@ -232,6 +232,15 @@ const config = {
         '1/2': '50%',
       },
       borderRadius: {
+        // Tailwind's own scale, read from the radius tokens (effects.css holds the same values), so
+        // Soft surfaces (styles/tokens/softSurfaces.css) can rescale every corner at once.
+        'sm': 'var(--radius-sm)',
+        'DEFAULT': 'var(--radius-default)',
+        'md': 'var(--radius-md)',
+        'lg': 'var(--radius-lg)',
+        'xl': 'var(--radius-xl)',
+        '2xl': 'var(--radius-2xl)',
+        '3xl': 'var(--radius-3xl)',
         'button': 'var(--button-radius)',
         'card': 'var(--card-radius)',
         'input': 'var(--input-radius)',

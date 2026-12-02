@@ -50,6 +50,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         data-pane-part="button"
+        data-variant={variant}
         className={cn(
           baseStyles,
           buttonVariants[variant],
@@ -128,6 +129,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
       <button
         ref={ref}
         data-pane-part="button"
+        data-variant={variant}
         className={cn(
           baseStyles,
           iconButtonVariants[variant],

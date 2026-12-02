@@ -130,6 +130,9 @@ export interface AppConfig {
   // Opt-in high contrast mode: raises muted chrome text to AAA and the terminal's
   // minimumContrastRatio so dim CLI output stays legible
   highContrast?: boolean;
+  // Soft surfaces (T-160): larger radii, soft shadows instead of borders, filled inputs and a
+  // neutral primary button, on top of the chosen theme. Off by default.
+  softSurfaces?: boolean;
   // UI scale factor (0.75 to 1.5, default 1.0)
   uiScale?: number;
   // Notification settings
@@ -276,6 +279,7 @@ export interface UpdateConfigRequest {
   systemLightTheme?: ThemeChoice;
   systemDarkTheme?: ThemeChoice;
   highContrast?: boolean;
+  softSurfaces?: boolean;
   uiScale?: number;
   notifications?: AppConfig['notifications'];
   notify?: Partial<NotifySettings>;

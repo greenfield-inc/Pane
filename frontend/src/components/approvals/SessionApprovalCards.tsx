@@ -111,9 +111,9 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
       <p className="mt-1 line-clamp-2 text-[15px] font-semibold leading-snug text-text-primary" data-testid="session-approval-card-title">{item.title}</p>
       {item.context && <p className="line-clamp-2 text-[13.5px] leading-snug text-text-secondary" data-testid="session-approval-card-subtitle">{item.context}</p>}
       <div className="mt-2 flex items-center gap-1.5 text-[13px]">
-        <button type="button" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} data-testid="session-approval-card-prev"><ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /></button>
+        <button type="button" data-surface="quiet" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} data-testid="session-approval-card-prev"><ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /></button>
         <span className="tabular-nums text-text-tertiary" data-testid="session-approval-card-pager"><span className="font-semibold text-text-primary">{index + 1}</span> of {total}</span>
-        <button type="button" className={stepButton} aria-label="Next approval" disabled={total < 2} onClick={() => onStep(1)} data-testid="session-approval-card-next"><ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
+        <button type="button" data-surface="quiet" className={stepButton} aria-label="Next approval" disabled={total < 2} onClick={() => onStep(1)} data-testid="session-approval-card-next"><ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
         {total > 1 && (
           <span className="ml-1 flex items-center gap-1" aria-hidden="true">
             {Array.from({ length: Math.min(total, 8) }, (_, at) => (
@@ -129,7 +129,7 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
           // The tooltip names the key that opens it from the chat (⌥⌘A); no badge (D-381).
           <Tooltip content={<ApprovalKeyTip label="Open" keys={openKeys ? formatKeyDisplay(openKeys) : ''} />} side="top">
             <button type="button" onClick={() => onOpen()}
-              className="ml-2 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-interactive px-3 text-[13px] font-medium text-text-on-interactive hover:bg-interactive-hover" data-testid="session-approval-card-open">
+              className="ml-2 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-interactive px-3 text-[13px] font-medium text-text-on-interactive hover:bg-interactive-hover" data-testid="session-approval-card-open" data-surface="primary">
               Open <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </Tooltip>

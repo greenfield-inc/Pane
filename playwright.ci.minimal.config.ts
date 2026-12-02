@@ -88,6 +88,7 @@ const BROWSER_SPECS = [
   'sidebar-compact.spec.ts',
   'sidebar-session-status.spec.ts',
   'smoke.spec.ts',
+  'soft-surfaces.spec.ts',
   'split-groups.spec.ts',
   'ssh-hosts.spec.ts',
   'start-link-dialog.spec.ts',
