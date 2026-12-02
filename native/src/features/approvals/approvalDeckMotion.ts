@@ -16,7 +16,7 @@ export function criticalSpring(response: number): SpringConfig {
 }
 
 /** How much faster than the prototype (0.16 s / 0.13 s springs, 130 / 90 ms fades). */
-export const DECK_SPEED = 0.7;
+const DECK_SPEED = 0.7;
 
 export const DECK = {
   /** The card arriving, and the card leaving. */
@@ -43,8 +43,6 @@ export const DECK = {
 } as const;
 
 export interface Pose { x: number; y: number; s: number; o: number }
-export const REST: Pose = { x: 0, y: 0, s: 1, o: 1 };
-export const HIDDEN: Pose = { x: 0, y: 0, s: 1, o: 0 };
 
 /** Where a card arriving from `dir` starts (1: Next, it rises from under; -1: Previous, it drops in from the left). */
 export function enterPose(dir: 1 | -1, width: number, reduced: boolean): Pose {

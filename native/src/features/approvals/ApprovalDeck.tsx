@@ -195,7 +195,7 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
  * React hears about it after. A step that lands mid-flight starts every card from where it is
  * this frame; past either end nothing happens. Returns false when it didn't step.
  */
-export function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): boolean {
+function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): boolean {
   'worklet';
   const to = stepTarget(deck.pos.value, dir, deck.count.value);
   if (to === null) return false;

@@ -13,7 +13,7 @@ const listeners = new Set<() => void>();
 /** How long stepping must pause before the route follows. */
 const SETTLE_MS = 900;
 
-export function getShown(): string | null {
+function getShown(): string | null {
   return shown;
 }
 

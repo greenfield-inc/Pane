@@ -97,7 +97,7 @@ export interface CardSnapshot {
   rootLeft: number;
 }
 
-export const CARD_SELECTOR = '[data-testid="approval-qa"]';
+const CARD_SELECTOR = '[data-testid="approval-qa"]';
 const GHOST = 'data-approval-ghost';
 
 /** Copies the card on screen in `root`, as it looks this frame (mid-flight included). */
@@ -164,7 +164,7 @@ function doneMark(done: NonNullable<SwitchIntent['done']>): HTMLElement {
 }
 
 /** One card's motion in a switch: travel on the spring, opacity on its own short curve. */
-export interface CardMotion {
+interface CardMotion {
   transform: [string, string];
   travelMs: number;
   travelDelay: number;
