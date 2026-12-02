@@ -139,12 +139,13 @@ enum SnapshotStore {
   /// The saved snapshot, or the loading state when the file is missing,
   /// unreadable, or written by a version of the app this extension doesn't know.
   static func load() -> WidgetSnapshot {
-    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
-      return .loading
-    }
-    let file = container.appendingPathComponent(folder, isDirectory: true).appendingPathComponent(fileName)
-    guard let data = try? Data(contentsOf: file) else { return .loading }
+    guard let folder = folderURL(), let data = try? Data(contentsOf: folder.appendingPathComponent(fileName)) else { return .loading }
     return decode(data)
+  }
+
+  /// The widgets' folder in the app group, or nil in a build without the group.
+  static func folderURL() -> URL? {
+    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appendingPathComponent(folder, isDirectory: true)
   }
 
   static func decode(_ data: Data) -> WidgetSnapshot {

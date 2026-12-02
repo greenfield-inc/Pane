@@ -1,32 +1,66 @@
+import * as SecureStore from 'expo-secure-store';
 import { useEffect } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
-import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 import { assignMachineColorSlots } from '@shared/utils/machineColor';
 
+import { isReadOnlyProfile } from '@/auth/access';
 import { loadHosts } from '@/auth/hosts';
 import { useHostsStore } from '@/auth/hostsStore';
 import { secureStore } from '@/auth/secureStore';
+import { CLIENT_LABEL, getRuntimeId } from '@/daemon/createClient';
 import { readChannel } from '@/daemon/invoke';
 import { withMachineClient } from '@/daemon/machines';
 import { queryClient } from '@/daemon/queryClient';
-import { widgetFeedFiles } from '@/daemon/savedStateFiles';
+import { widgetFeedFiles, widgetPhoneFiles } from '@/daemon/savedStateFiles';
 import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import { readMachineSnapshot } from '@/features/allMachines/useOtherMachines';
+import { isDemoProfile } from '@/features/demo/demoHost';
 import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import { machineColors } from '@/theme/tokens';
 
 import { setWidgetSnapshot, widgetsAvailable, widgetsPlaced } from '../../../modules/pane-widgets';
 
+import { widgetHandoffSaver, type WidgetHandoff } from './extensionHandoff';
 import { defineWidgetBackgroundTask, syncWidgetBackgroundTask } from './widgetBackground';
-import { errorKind, oneAtATime, refreshWidgets, type WidgetProfile } from './widgetRefresh';
+import { errorKind, oneAtATime, parseHistory, refreshWidgets, widgetClock, type WidgetProfile } from './widgetRefresh';
 
 /** While Pane is open, the widgets' snapshot is rewritten this often, so it is never far behind when the app closes. */
 const REFRESH_MS = 2 * 60_000;
 
 type SavedProfile = WidgetProfile & { profile: RemotePaneConnectionProfile };
+
+/**
+ * The keychain group the widget extension shares: the app group's own name, which iOS accepts as
+ * one. The app's other keychain items (auth/secureStore.ts) stay outside it.
+ */
+const HANDOFF_ITEMS = { keychainService: 'pane.widgets', accessGroup: 'group.com.dcouple.pane.mobile', keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
+const saveHandoff = widgetHandoffSaver({
+  getItem: key => SecureStore.getItemAsync(key, HANDOFF_ITEMS),
+  setItem: (key, value) => SecureStore.setItemAsync(key, value, HANDOFF_ITEMS),
+  deleteItem: key => SecureStore.deleteItemAsync(key, HANDOFF_ITEMS),
+});
+
+/**
+ * Tells the iPhone widget extension which computers to read while Pane is closed, or with null
+ * that it has none to read. A failure leaves the extension drawing what the app last saved.
+ */
+async function handOffToExtension(saved: readonly SavedProfile[] | null): Promise<void> {
+  if (Platform.OS !== 'ios') return;
+  try {
+    // The demo's computers answer inside the app; the extension could not reach them.
+    const handoff: WidgetHandoff | null = !saved || saved.length === 0 || saved.some(({ profile }) => isDemoProfile(profile)) ? null : {
+      runtimeId: await getRuntimeId(),
+      clientLabel: CLIENT_LABEL,
+      computers: saved.map(({ id, name, color, profile }) => ({ id, name, color, readOnly: isReadOnlyProfile(profile), baseUrl: profile.baseUrl, token: profile.token })),
+    };
+    await saveHandoff(handoff);
+  } catch (error) {
+    console.warn(`[widgets] The widgets were not given the computers to read while Pane is closed (${errorKind(error)}). They update when Pane does.`);
+  }
+}
 
 const refreshOneAtATime = oneAtATime(async () => {
   try {
@@ -54,7 +88,11 @@ async function refresh(): Promise<void> {
   const placed = await widgetsPlaced();
   // The background task exists only while there is a widget to keep current.
   await syncWidgetBackgroundTask(placed);
-  if (!placed) return;
+  if (!placed) {
+    // No widget: the extension keeps no copy of any computer's token.
+    await handOffToExtension(null);
+    return;
+  }
   const { profiles } = await loadHosts(secureStore);
   // The same colours Home gives its machines, from their names (features/machines/machines.ts).
   const colorName = (profile: RemotePaneConnectionProfile) => profile.tailnetMachine ?? profile.label;
@@ -66,6 +104,8 @@ async function refresh(): Promise<void> {
   // A background launch starts with nothing restored.
   const opened = useOpenedOnPhone.getState();
   if (Object.keys(opened.opened).length === 0 && saved.length > 0) opened.restore(saved.map(profile => profile.id));
+  await handOffToExtension(saved);
+  widgetPhoneFiles?.write('opened.json', JSON.stringify(useOpenedOnPhone.getState().opened));
   await refreshWidgets({
     profiles: saved,
     read: async ({ profile }, previous) => {
@@ -79,7 +119,7 @@ async function refresh(): Promise<void> {
     files: widgetFeedFiles,
     onPhone: useOpenedOnPhone.getState().opened,
     now: Date.now,
-    clock: at => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+    clock: widgetClock,
     write: async json => {
       try {
         await setWidgetSnapshot(json);
@@ -104,13 +144,6 @@ function withLiveStatuses(profileId: string, previous: MachineSnapshot | undefin
   const live = queryClient.getQueryData<AgentStatusSnapshot>([profileId, 'runpane:workspace:state']);
   if (!live) return previous;
   return { ...(previous ?? { projects: [] }), statuses: live };
-}
-
-function parseHistory(value: unknown): StatusHistory | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const { slotMs, endsAt, slots } = value as Partial<StatusHistory>;
-  if (typeof slotMs !== 'number' || typeof endsAt !== 'number' || typeof slots !== 'string' || slots.length !== STATUS_HISTORY_SLOTS) return null;
-  return { slotMs, endsAt, slots };
 }
 
 /**
