@@ -11,6 +11,7 @@ import { ArchiveProgress } from './ArchiveProgress';
 import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { IconButton } from './ui/Button';
+import { PaneMarkButton } from './PaneMarkButton';
 import { Tooltip } from './ui/Tooltip';
 import { ResourcesButton } from './machineHealth/ResourcesButton';
 import { Kbd } from './ui/Kbd';
@@ -599,6 +600,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const showHostPillLabel = hostPillRoom >= 96;
   const headerControls = (
     <>
+      <PaneMarkButton className="mr-1 h-6 w-6" />
       {onToggleCollapse && (
         <Tooltip
           content={(
@@ -652,6 +654,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           style={{ width: '48px' }}
         >
           <div className="flex shrink-0 flex-col items-center gap-1 border-b border-border-primary py-2">
+            <PaneMarkButton className="h-9 w-9" />
             {onToggleCollapse && (
               <Tooltip content={hotkeyDisplay('toggle-sidebar') ? <Kbd>{hotkeyDisplay('toggle-sidebar')}</Kbd> : undefined} side="right">
                 <button
