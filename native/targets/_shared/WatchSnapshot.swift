@@ -27,6 +27,18 @@ struct WatchQuestion: Equatable {
   var at: Date
   /// The two buttons, the recommended or approving one last. Empty when one tap can't answer.
   var quick: [WatchQuickAnswer] = []
+  /// Every one-tap answer, the approving or recommended one first, for the
+  /// watch app, which has room for a button each.
+  var options: [WatchQuickAnswer] = []
+  /// It takes a typed answer, which the watch app can dictate.
+  var reply = false
+}
+
+/// A Pane under Working or Ready in the watch app's Recents.
+struct WatchPaneRow: Equatable {
+  var name: String
+  /// Its last activity: the row's age counts from here.
+  var at: Date
 }
 
 struct WatchSnapshot: Equatable {
@@ -51,6 +63,9 @@ struct WatchSnapshot: Equatable {
   var working: Int?
   var ready: Int?
   var waiting: [WatchQuestion]
+  /// The first few Panes at work and the first few ready to look at.
+  var workingRows: [WatchPaneRow] = []
+  var readyRows: [WatchPaneRow] = []
 
   /// What is drawn before the iPhone has sent anything the watch can read.
   static let loading = WatchSnapshot(
@@ -80,8 +95,17 @@ struct WatchSnapshot: Equatable {
       needs: wholeNumber(counts["needs"]),
       working: wholeNumber(counts["working"]),
       ready: wholeNumber(counts["ready"]),
-      waiting: (root["waiting"] as? [Any] ?? []).compactMap(question)
+      waiting: (root["waiting"] as? [Any] ?? []).compactMap(question),
+      workingRows: rows(root["working"]),
+      readyRows: rows(root["ready"])
     )
+  }
+
+  private static func rows(_ value: Any?) -> [WatchPaneRow] {
+    (value as? [Any] ?? []).compactMap { item in
+      guard let row = item as? [String: Any], let name = row["name"] as? String, !name.isEmpty else { return nil }
+      return WatchPaneRow(name: name, at: time(row["at"]))
+    }
   }
 
   private static func question(_ value: Any) -> WatchQuestion? {
@@ -94,13 +118,21 @@ struct WatchSnapshot: Equatable {
       from: from,
       question: fields["question"] as? String ?? "",
       at: time(fields["at"]),
-      quick: quick(fields["quick"])
+      quick: quick(fields["quick"]),
+      options: answers(fields["options"]),
+      reply: fields["reply"] as? Bool ?? false
     )
   }
 
   /// Exactly two usable buttons, or none: a card never offers half an answer.
   private static func quick(_ value: Any?) -> [WatchQuickAnswer] {
-    let answers = (value as? [Any] ?? []).compactMap { item -> WatchQuickAnswer? in
+    let both = answers(value)
+    return both.count == 2 ? both : []
+  }
+
+  private static func answers(_ value: Any?) -> [WatchQuickAnswer] {
+    let list = value as? [Any] ?? []
+    let answers = list.compactMap { item -> WatchQuickAnswer? in
       guard
         let fields = item as? [String: Any],
         let label = fields["label"] as? String, !label.isEmpty,
@@ -108,7 +140,9 @@ struct WatchSnapshot: Equatable {
       else { return nil }
       return WatchQuickAnswer(label: label, value: value)
     }
-    return answers.count == 2 ? answers : []
+    // One that can't be read makes the whole set unsafe to offer: the
+    // missing one might be the answer the person wanted.
+    return answers.count == list.count ? answers : []
   }
 
   /// A whole count, or nil for null, a missing field or something that is not a number.
@@ -241,11 +275,14 @@ enum WatchSample {
   static func json(needs: Int = 3, updatedAt: Date = WatchSample.updatedAt) -> String {
     let at = Int(updatedAt.timeIntervalSince1970 * 1000)
     let waiting = [
-      #"{"id":"h1:question:n1","kind":"approval","from":"Checkout redesign","question":"Approve plan v2: retry queue with backoff","at":\#(at - 300_000),"choices":[],"quick":[{"label":"Deny","value":"deny"},{"label":"Approve","value":"approve"}],"link":"pane://approval/n1?host=h1"}"#,
-      #"{"id":"h1:question:n2","kind":"approval","from":"offline-collapse","question":"Merge #1812 now that CI result is green?","at":\#(at - 540_000),"choices":["Merge","Wait"],"quick":[{"label":"Wait","value":"choice:Wait"},{"label":"Merge","value":"choice:Merge"}],"link":"pane://approval/n2?host=h1"}"#,
-      #"{"id":"h1:pane:p7","kind":"terminal","from":"apk-build-cache","question":"Waiting in its terminal","at":\#(at - 720_000),"choices":[],"link":"pane://pane/p7?host=h1"}"#,
+      #"{"id":"h1:question:n1","kind":"approval","from":"Checkout redesign","question":"Q-41: Approve plan v2: retry queue with backoff","at":\#(at - 300_000),"choices":[],"quick":[{"label":"Deny","value":"deny"},{"label":"Approve","value":"approve"}],"options":[{"label":"Approve","value":"approve"},{"label":"Deny","value":"deny"}],"reply":false}"#,
+      #"{"id":"h1:question:n2","kind":"approval","from":"Billing sprint 2","question":"Q-38: Which cache for invoice totals?","at":\#(at - 1_320_000),"choices":["Redis","In-memory","Skip caching"],"quick":[],"options":[{"label":"Redis","value":"choice:Redis"},{"label":"In-memory","value":"choice:In-memory"},{"label":"Skip caching","value":"choice:Skip caching"}],"reply":false}"#,
+      #"{"id":"h1:question:n3","kind":"approval","from":"release-notes","question":"Q-36: What should the changelog title be?","at":\#(at - 2_460_000),"choices":[],"quick":[],"options":[],"reply":true}"#,
     ].prefix(needs).joined(separator: ",")
-    return #"{"version":1,"updatedAt":\#(at),"state":"ready","unreachable":null,"counts":{"all":9,"needs":\#(needs),"working":4,"ready":1},"waiting":[\#(waiting)]}"#
+    let working = [("invoice-pdf", 120_000), ("login-rate-limit", 840_000), ("search-filters", 1_500_000), ("docs-site", 2_700_000)]
+      .map { #"{"name":"\#($0.0)","at":\#(at - $0.1)}"# }.joined(separator: ",")
+    let ready = #"{"name":"search-index","at":\#(at - 3_600_000)}"#
+    return #"{"version":1,"updatedAt":\#(at),"state":"ready","unreachable":null,"counts":{"all":9,"needs":\#(needs),"working":4,"ready":1},"waiting":[\#(waiting)],"working":[\#(working)],"ready":[\#(ready)]}"#
   }
 
   static func snapshot(needs: Int = 3) -> WatchSnapshot {

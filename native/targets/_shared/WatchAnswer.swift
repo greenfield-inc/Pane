@@ -26,6 +26,7 @@ struct WatchAnswerOutcome: Equatable {
     if self == .unreachable { return "iPhone not reachable" }
     switch status {
     case "sent": return "Sent"
+    case "opened": return "Look at your iPhone"
     case "unconfirmed": return "Check your iPhone"
     case "refused": return "Not sent. Open Pane."
     default: return "Not sent. Try again."

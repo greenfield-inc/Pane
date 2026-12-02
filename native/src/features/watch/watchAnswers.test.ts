@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { commandForWatchAnswer, watchAnswerHandler, watchResult, type WatchAnswer, type WatchAnswerResult } from './watchAnswers';
+import { commandForWatchAnswer, openTargetForWatch, watchAnswerHandler, watchResult, type WatchAnswer, type WatchAnswerResult } from './watchAnswers';
 
 describe('an answer tapped on the watch', () => {
   it('becomes the command an alert button sends, for the computer in the question id', () => {
     expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'approve' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { approved: true } } });
     expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'deny' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { approved: false } } });
     expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'choice:Merge: now' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { choice: 'Merge: now' } } });
+  });
+
+  it('sends a dictated reply as text, and nothing for an empty one', () => {
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'text: Ship it: today ' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { text: 'Ship it: today' } } });
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'text:  ' })).toBeNull();
+  });
+
+  it('points Open on iPhone at the question, or at the Pane for a terminal prompt', () => {
+    expect(openTargetForWatch('devbox:question:q-1')).toEqual({ hostProfileId: 'devbox', notifyId: 'q-1' });
+    expect(openTargetForWatch('devbox:pane:apk')).toEqual({ hostProfileId: 'devbox', paneId: 'apk' });
+    expect(openTargetForWatch('devbox')).toBeNull();
+    expect(openTargetForWatch(':pane:apk')).toBeNull();
   });
 
   it('keeps a computer id and a notify id that hold colons', () => {

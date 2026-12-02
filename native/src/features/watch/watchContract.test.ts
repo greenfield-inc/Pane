@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { quickAnswers } from '@/features/widgets/buildSnapshot';
+import { oneTapAnswers, quickAnswers } from '@/features/widgets/buildSnapshot';
 import { WIDGET_SNAPSHOT_VERSION } from '@/features/widgets/widgetSnapshot';
 
 import { commandForWatchAnswer } from './watchAnswers';
@@ -31,8 +31,15 @@ describe('the watch reads the snapshot the phone builds', () => {
       expect(link).toContain(`counts["${count}"]`);
       expect(reader).toContain(`counts["${count}"]`);
     }
-    expect(link).toContain('["id", "kind", "from", "question", "at", "quick"]');
-    for (const field of ['id', 'kind', 'from', 'question', 'at', 'quick']) expect(reader).toContain(`fields["${field}"]`);
+    expect(link).toContain('["id", "kind", "from", "question", "at", "quick", "options", "reply"]');
+    for (const field of ['id', 'kind', 'from', 'question', 'at', 'quick', 'options', 'reply']) expect(reader).toContain(`fields["${field}"]`);
+    // The Panes under Working and Ready in the watch app's Recents: a name and a time each.
+    expect(link).toContain('for key in ["working", "ready"]');
+    for (const list of ['working', 'ready']) expect(reader).toContain(`root["${list}"]`);
+    for (const field of ['name', 'at']) {
+      expect(link).toContain(`"${field}": row["${field}"]`);
+      expect(reader).toContain(`row["${field}"]`);
+    }
     expect(reader).toContain('root["seq"]');
     expect(link).toContain('"seq"');
   });
@@ -56,6 +63,13 @@ describe('the buttons the watch offers', () => {
     expect(quickAnswers({ ui: 'info' })).toEqual([]);
     expect(quickAnswers({ ui: 'approve', lease: {} as never })).toEqual([]);
     expect(quickAnswers({ ui: 'approve', agentPrompt: {} as never })).toEqual([]);
+  });
+
+  it('are every choice in the watch app, the first one first', () => {
+    expect(oneTapAnswers({ ui: 'approve' })).toEqual([{ label: 'Approve', value: 'approve' }, { label: 'Deny', value: 'deny' }]);
+    expect(oneTapAnswers({ ui: 'options', choices: [{ label: 'Redis' }, { label: 'In-memory' }, { label: 'Skip caching' }] }).map(answer => answer.label)).toEqual(['Redis', 'In-memory', 'Skip caching']);
+    expect(oneTapAnswers({ ui: 'ask' })).toEqual([]);
+    expect(oneTapAnswers({ ui: 'options', questions: [], choices: [{ label: 'A' }] })).toEqual([]);
   });
 
   it('each send back a value the phone turns into an answer', () => {

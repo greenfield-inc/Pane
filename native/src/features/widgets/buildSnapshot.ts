@@ -79,7 +79,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, updatedAt,
 
   const waiting: WidgetQuestion[] = [
     ...asking.map(row => question(row)),
-    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], quick: [], link: paneLink(row.machineKey, row.pane.id) })),
+    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], quick: [], options: [], reply: false, link: paneLink(row.machineKey, row.pane.id) })),
   ];
 
   return {
@@ -106,23 +106,29 @@ function statusOf(row: PaneRecentRow): WidgetStatus {
   return row.pane.status === 'done' ? 'ready' : 'idle';
 }
 
-/** The two one-tap answers a question has, or none (`quick` in widgetSnapshot.ts says when). */
-export function quickAnswers(item: Pick<NotifyQuestion, 'ui' | 'choices' | 'questions' | 'lease' | 'agentPrompt'>): WidgetQuickAnswer[] {
+type Answerable = Pick<NotifyQuestion, 'ui' | 'choices' | 'questions' | 'lease' | 'agentPrompt'>;
+
+/** Every answer one tap can give, the approving or recommended one first (`options` in widgetSnapshot.ts). */
+export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
   if (item.ui === 'approve' && !item.lease && !item.agentPrompt) {
-    return [{ label: 'Deny', value: 'deny' }, { label: 'Approve', value: 'approve' }];
+    return [{ label: 'Approve', value: 'approve' }, { label: 'Deny', value: 'deny' }];
   }
-  if (item.ui === 'options' && !item.questions && item.choices?.length === 2) {
-    const [first, second] = item.choices;
-    // The first choice is the recommended one: it goes last, on the right.
-    if (first && second) return [second, first].map(choice => ({ label: choice.label, value: `choice:${choice.label}` }));
+  if (item.ui === 'options' && !item.questions) {
+    return (item.choices ?? []).map(choice => ({ label: choice.label, value: `choice:${choice.label}` }));
   }
   return [];
+}
+
+/** The card's two buttons, or none (`quick` in widgetSnapshot.ts says when): the first answer goes last, on the right. */
+export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
+  const [first, second, ...more] = oneTapAnswers(item);
+  return first && second && more.length === 0 ? [second, first] : [];
 }
 
 function question(row: WaitingRow): WidgetQuestion {
   if (row.type === 'permission') {
     // A permission request is answered on the Pane's own sheet, so it opens the Pane.
-    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], quick: [], link: paneLink(row.machineKey, row.request.sessionId) };
+    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], quick: [], options: [], reply: false, link: paneLink(row.machineKey, row.request.sessionId) };
   }
   const { item } = row;
   return {
@@ -133,6 +139,8 @@ function question(row: WaitingRow): WidgetQuestion {
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
     quick: quickAnswers(item),
+    options: oneTapAnswers(item),
+    reply: item.ui === 'ask',
     link: `pane://approval/${encodeURIComponent(item.id)}?host=${encodeURIComponent(row.machineKey)}`,
   };
 }
