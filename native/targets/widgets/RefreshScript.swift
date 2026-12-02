@@ -215,4 +215,9 @@ enum RefreshScript {
     "c3RyaW5naWZ5KHtlcnJvcjp0IGluc3RhbmNlb2YgRXJyb3I/dC5uYW1lOiJ1bmtub3duIn0pfTt0cnl7QmUoSlNPTi5wYXJzZShlKSkudGhlbih0PT57JC5w",
     "YW5lV2lkZ2V0T3V0cHV0PUpTT04uc3RyaW5naWZ5KHQpfSxuKX1jYXRjaCh0KXtuKHQpfX07fSkoKTsK",
   ].joined()
+
+  /// The reads one refresh sends a computer (`widgetReads`): base64 of a JSON list of `{ channel, args }`.
+  static let reads = "W3siY2hhbm5lbCI6InNlc3Npb25zOmdldC1hbGwtd2l0aC1wcm9qZWN0cyIsImFyZ3MiOltdfSx7ImNoYW5uZWwiOiJydW5wYW5lOndvcmtzcGFjZTpzdGF0ZSIsImFyZ3MiOlt7fV19LHsiY2hhbm5lbCI6InBlcm1pc3Npb246Z2V0UGVuZGluZyIsImFyZ3MiOltdfSx7ImNoYW5uZWwiOiJub3RpZnk6cmVtb3RlLXNuYXBzaG90IiwiYXJncyI6W119LHsiY2hhbm5lbCI6Im9yY2hlc3RyYXRpb24tc2Vzc2lvbnM6bGlzdCIsImFyZ3MiOltdfSx7ImNoYW5uZWwiOiJtb2JpbGU6c3RhdHVzLWhpc3RvcnkiLCJhcmdzIjpbXX1d"
+  /// The shorter list for a computer the phone is paired Read only with.
+  static let readsReadOnly = "W3siY2hhbm5lbCI6InNlc3Npb25zOmdldC1hbGwtd2l0aC1wcm9qZWN0cyIsImFyZ3MiOltdfSx7ImNoYW5uZWwiOiJydW5wYW5lOndvcmtzcGFjZTpzdGF0ZSIsImFyZ3MiOlt7fV19LHsiY2hhbm5lbCI6Im9yY2hlc3RyYXRpb24tc2Vzc2lvbnM6bGlzdCIsImFyZ3MiOltdfSx7ImNoYW5uZWwiOiJtb2JpbGU6c3RhdHVzLWhpc3RvcnkiLCJhcmdzIjpbXX1d"
 }

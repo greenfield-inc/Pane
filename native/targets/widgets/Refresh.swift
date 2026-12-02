@@ -72,8 +72,8 @@ enum WidgetRefresh {
       log.error("The widgets were not refreshed: the builder script could not be decoded.")
       return
     }
-    guard let reads = Builder.reads(script: script) else {
-      log.error("The widgets were not refreshed: the builder script did not list its reads.")
+    guard let reads = Builder.reads() else {
+      log.error("The widgets were not refreshed: the list of reads could not be decoded.")
       return
     }
     let replies = await fetch(handoff: handoff, reads: reads)
@@ -281,9 +281,9 @@ struct Handoff {
 
 // MARK: - The app's builder
 
-/// Runs `RefreshScript` (native/src/features/widgets/extension/entry.ts). Each
-/// call makes its own JavaScript context and lets it go, so the script's memory
-/// is held only while it runs.
+/// Runs `RefreshScript` (native/src/features/widgets/extension/entry.ts) in a
+/// JavaScript context made for the one call and let go after it, so the
+/// script's memory is held only while it runs.
 private enum Builder {
   struct Read {
     let channel: String
@@ -307,25 +307,24 @@ private enum Builder {
     return context.exception == nil ? context : nil
   }
 
-  /// The reads to send a computer, and the shorter list for one paired Read only.
-  static func reads(script: String) -> Reads? {
-    autoreleasepool {
-      guard let context = context(script: script) else { return nil }
-      func list(_ readOnly: Bool) -> [Read]? {
-        guard let text = context.objectForKeyedSubscript("paneWidgetReads")?.call(withArguments: [readOnly])?.toString(),
-              let reads = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [[String: Any]] else { return nil }
-        var result: [Read] = []
-        for read in reads {
-          guard let channel = read["channel"] as? String, let args = read["args"],
-                let argsData = try? JSONSerialization.data(withJSONObject: args),
-                let argsJSON = String(data: argsData, encoding: .utf8) else { return nil }
-          result.append(Read(channel: channel, channelJSON: Handoff.quoted(channel), argsJSON: argsJSON))
-        }
-        return result.isEmpty ? nil : result
+  /// The reads to send a computer, and the shorter list for one paired Read
+  /// only. They come from the script, written out when it was generated, so
+  /// no JavaScript runs before the network does.
+  static func reads() -> Reads? {
+    func list(_ base64: String) -> [Read]? {
+      guard let data = Data(base64Encoded: base64),
+            let reads = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+      var result: [Read] = []
+      for read in reads {
+        guard let channel = read["channel"] as? String, let args = read["args"],
+              let argsData = try? JSONSerialization.data(withJSONObject: args),
+              let argsJSON = String(data: argsData, encoding: .utf8) else { return nil }
+        result.append(Read(channel: channel, channelJSON: Handoff.quoted(channel), argsJSON: argsJSON))
       }
-      guard let full = list(false), let readOnly = list(true) else { return nil }
-      return Reads(full: full, readOnly: readOnly)
+      return result.isEmpty ? nil : result
     }
+    guard let full = list(RefreshScript.reads), let readOnly = list(RefreshScript.readsReadOnly) else { return nil }
+    return Reads(full: full, readOnly: readOnly)
   }
 
   static func refresh(script: String, input: String) -> Result {

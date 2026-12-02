@@ -2,7 +2,8 @@ import { refreshFromAnswers, widgetReads, type ExtensionInput } from './widgetEx
 
 /**
  * What the widget extension's script exposes to Swift (native/targets/widgets/Refresh.swift).
- * Everything crosses as JSON text. `paneWidgetRefresh` is asynchronous inside and has settled by
+ * Everything crosses as JSON text. `paneWidgetReads` is called when the script is generated
+ * (scripts/build-widget-script.mjs), which writes its answers beside the script. `paneWidgetRefresh` is asynchronous inside and has settled by
  * the time the call returns to Swift (nothing in it waits on anything but resolved promises), so
  * Swift reads `paneWidgetOutput` straight after: an `ExtensionOutput`, or `{ "error": "<kind>" }`.
  */
