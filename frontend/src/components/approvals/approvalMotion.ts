@@ -107,10 +107,10 @@ export function snapshotCard(root: HTMLElement): CardSnapshot | null {
   const style = getComputedStyle(card);
   // SAFETY: a deep clone of an HTMLElement is an HTMLElement.
   const clone = card.cloneNode(true) as HTMLElement;
-  // A copy for the eye only: no ids, test ids, focus or clicks.
+  // A copy for the eye only: no ids, test ids, focus or clicks. Roles and tab stops go too, so
+  // focus code looking for "the first option" (focusFirstQuestion) finds the real card, not this.
   for (const element of [clone, ...Array.from(clone.querySelectorAll<HTMLElement>('*'))]) {
-    element.removeAttribute('id');
-    element.removeAttribute('data-testid');
+    for (const name of ['id', 'data-testid', 'role', 'tabindex', 'name', 'for']) element.removeAttribute(name);
   }
   clone.setAttribute('inert', '');
   clone.setAttribute('aria-hidden', 'true');
