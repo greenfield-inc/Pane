@@ -87,6 +87,24 @@ export const colors = { light, dark };
 export const brandColors = { tile: '#080a0c', silver: ['#ffffff', '#f5f7f9', '#d7dce1'] } as const;
 
 /**
+ * The launch's colors, the same in both themes: the splash screen's background (app.json's
+ * expo-splash-screen config, which must match), the cursor's accent, the swarm's agent statuses,
+ * and the full stop's silver once it lands.
+ */
+export const launchColors = {
+  background: '#010409',
+  text: '#e6edf3',
+  edge: 'rgba(230, 237, 243, 0.16)',
+  cursor: '#2563eb',
+  blue: '#58a6ff',
+  green: '#3fb950',
+  amber: '#d29922',
+  violet: '#c084fc',
+  white: '#ffffff',
+  dot: '#eef1f4',
+} as const;
+
+/**
  * Machine colors by slot (shared/utils/machineColor.ts): violet, cyan, pink, lime, orange, rose. Clear of the agent
  * status dots and the danger red; the first four stay apart for red-green and blue-yellow color
  * blindness. Dark uses lighter tints of the same hues.

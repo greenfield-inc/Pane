@@ -16,13 +16,15 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 
-import { monoFontFamily, useTheme } from '@/theme';
+import { LaunchMark } from '@/features/launch/LaunchMark';
+import { useLaunch } from '@/features/launch/launchStore';
+import { MARK_SIZE, SETTLED_S } from '@/features/launch/launchTimeline';
+import { launchColors, monoFontFamily, useTheme } from '@/theme';
 import { Button, Text } from '@/ui';
 
-import { AnimatedPaneLogo, LOGO_SETTLED_MS } from './AnimatedPaneLogo';
 import { PAGE_SETTLE_MS, PULSE_MS, STAGGER_MS } from './motion';
 import { CONNECT_STEPS, INTRO_LINE, nextPage, ONBOARDING_PAGES, pageAtOffset, TAGLINE, type OnboardingPage } from './onboardingFlow';
 import { Enter, OnboardingArt } from './OnboardingArt';
@@ -38,14 +40,14 @@ export interface OnboardingProps {
   onSkip(): void;
 }
 
-function TaglineWord({ word, order, children }: { word: string; order: number; children?: ReactNode }) {
+function TaglineWord({ word, order, after, children }: { word: string; order: number; after: number; children?: ReactNode }) {
   const reduceMotion = useReducedMotion();
   const shown = useSharedValue(0);
   useEffect(() => {
     shown.value = reduceMotion
       ? withTiming(1, { duration: 300 })
-      : withDelay(LOGO_SETTLED_MS + order * STAGGER_MS, withSpring(1, { damping: 14, stiffness: 120 }));
-  }, [order, reduceMotion, shown]);
+      : withDelay(after + order * STAGGER_MS, withSpring(1, { damping: 14, stiffness: 120 }));
+  }, [after, order, reduceMotion, shown]);
   const style = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateY: (1 - shown.value) * 10 }] }));
   return (
     <Animated.View style={[styles.taglineWordBox, style]}>
@@ -67,37 +69,75 @@ function Cursor({ delay }: { delay: number }) {
   return <Animated.View style={[styles.cursor, { backgroundColor: theme.colors.accentText }, style]} />;
 }
 
-/** The logo assembling itself, then Pane's line typed under it, what Pane on a phone is for, then Get started. */
+/** When Launch D has settled and the intro's words can arrive, from the launch's start. */
+const SETTLED_MS = SETTLED_S * 1000;
+/** When the last agent lands as the full stop. */
+const DOT_LANDS_MS = SETTLED_MS - 520;
+
+/**
+ * The first launch: Launch D plays from the splash screen's own frame (the mark, centered in the
+ * window, on the launch's dark background), then Pane's line is typed under it, what Pane on a phone
+ * is for, then Get started. The dark background gives way to the theme's as the words arrive.
+ */
 function Intro({ onStart }: { onStart(): void }) {
-  const words = TAGLINE.split(' ');
-  const typed = LOGO_SETTLED_MS + words.length * STAGGER_MS;
-  const buttonDelay = typed + 500;
+  const claimHandoff = useLaunch(state => state.claimHandoff);
+  const started = useLaunch(state => state.revealed);
+  const reduceMotion = useReducedMotion();
+  // The launch cover leaves at once over this screen: the mark under it is in the same place.
+  useEffect(() => claimHandoff(), [claimHandoff]);
+  const settled = reduceMotion ? 0 : SETTLED_MS;
+  const dark = useSharedValue(1);
   useEffect(() => {
-    const landed = setTimeout(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => undefined), 680);
+    if (!started) return;
+    dark.value = withDelay(settled, withTiming(0, { duration: reduceMotion ? 200 : 500 }));
+    if (reduceMotion) return;
+    const landed = setTimeout(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => undefined), DOT_LANDS_MS);
     return () => clearTimeout(landed);
-  }, []);
+  }, [started, settled, reduceMotion, dark]);
+  const darkStyle = useAnimatedStyle(() => ({ opacity: dark.value }));
   return (
-    <Animated.View style={styles.intro} exiting={FadeOut.duration(220)}>
-      <View style={styles.introCenter}>
-        <AnimatedPaneLogo size={136} />
-        <View style={styles.introText}>
-          <View accessible accessibilityRole="text" accessibilityLabel={TAGLINE} style={styles.tagline}>
-            {/* The cursor rides the last word, so it never wraps onto a line of its own. */}
-            {words.map((word, index) => (
-              <TaglineWord key={`${word}-${index}`} word={word} order={index}>
-                {index === words.length - 1 ? <Cursor delay={typed} /> : null}
-              </TaglineWord>
-            ))}
-          </View>
-          <Animated.View entering={FadeIn.delay(typed + 150).duration(500)}>
-            <Text variant="body" tone="secondary" style={styles.centered}>{INTRO_LINE}</Text>
-          </Animated.View>
+    <Animated.View style={StyleSheet.absoluteFill} pointerEvents="box-none" exiting={FadeOut.duration(220)}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: launchColors.background }, darkStyle]} pointerEvents="none" />
+      <View style={styles.introCenter} pointerEvents="box-none">
+        <View style={styles.introMark} pointerEvents="box-none">
+          <LaunchMark started={started} />
+          {started ? <IntroWords after={settled} /> : null}
         </View>
       </View>
-      <Animated.View entering={FadeIn.delay(buttonDelay).duration(400)} style={styles.footer}>
+      {started ? <IntroFooter after={settled} onStart={onStart} /> : null}
+    </Animated.View>
+  );
+}
+
+function IntroWords({ after }: { after: number }) {
+  const words = TAGLINE.split(' ');
+  const typed = after + words.length * STAGGER_MS;
+  return (
+    <View style={styles.introText}>
+      <View accessible accessibilityRole="text" accessibilityLabel={TAGLINE} style={styles.tagline}>
+        {/* The cursor rides the last word, so it never wraps onto a line of its own. */}
+        {words.map((word, index) => (
+          <TaglineWord key={`${word}-${index}`} word={word} order={index} after={after}>
+            {index === words.length - 1 ? <Cursor delay={typed} /> : null}
+          </TaglineWord>
+        ))}
+      </View>
+      <Animated.View entering={FadeIn.delay(typed + 150).duration(500)}>
+        <Text variant="body" tone="secondary" style={styles.centered}>{INTRO_LINE}</Text>
+      </Animated.View>
+    </View>
+  );
+}
+
+function IntroFooter({ after, onStart }: { after: number; onStart(): void }) {
+  const insets = useSafeAreaInsets();
+  const delay = after + TAGLINE.split(' ').length * STAGGER_MS + 500;
+  return (
+    <View style={[styles.introFooter, { bottom: insets.bottom }]} pointerEvents="box-none">
+      <Animated.View entering={FadeIn.delay(delay).duration(400)} style={styles.footer}>
         <Button testID="onboarding-start" title="Get started" onPress={onStart} />
       </Animated.View>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -237,10 +277,12 @@ function Walkthrough({ onScan, onOtherWays, onDemo, onGetPane }: Omit<Onboarding
 export function Onboarding(props: OnboardingProps) {
   const theme = useTheme();
   const [step, setStep] = useState<'intro' | 'pages'>('intro');
+  const reduceMotion = useReducedMotion();
   const skipped = useRef(false);
   const { width, height } = useWindowDimensions();
+  const skipAfter = step === 'intro' && !reduceMotion ? SETTLED_MS : 300;
   return (
-    <SafeAreaView style={[styles.flex, { backgroundColor: theme.colors.background }]} testID="onboarding">
+    <View style={[styles.flex, { backgroundColor: theme.colors.background }]} testID="onboarding">
       {/* A soft accent glow behind everything, strongest around the logo and the art. Redrawn at the new size after a rotation. */}
       <Svg key={`${width}x${height}`} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Defs>
@@ -251,34 +293,40 @@ export function Onboarding(props: OnboardingProps) {
         </Defs>
         <Rect width="100%" height="100%" fill="url(#onboarding-glow)" />
       </Svg>
-      <View style={styles.top}>
-        <Animated.View entering={FadeIn.delay(300).duration(300)}>
-          <Pressable
-            testID="onboarding-skip"
-            accessibilityRole="button"
-            accessibilityLabel="Skip"
-            hitSlop={12}
-            onPress={() => {
-              if (skipped.current) return;
-              skipped.current = true;
-              props.onSkip();
-            }}
-          >
-            <Text variant="callout" tone="muted">Skip</Text>
-          </Pressable>
-        </Animated.View>
-      </View>
-      {step === 'intro' ? <Intro onStart={() => setStep('pages')} /> : <Walkthrough {...props} />}
-    </SafeAreaView>
+      {/* The intro is laid out on the whole window, so its mark sits exactly where the splash drew it. */}
+      {step === 'intro' ? <Intro onStart={() => setStep('pages')} /> : null}
+      <SafeAreaView style={styles.flex} pointerEvents="box-none">
+        <View style={styles.top}>
+          <Animated.View key={step} entering={FadeIn.delay(skipAfter).duration(300)}>
+            <Pressable
+              testID="onboarding-skip"
+              accessibilityRole="button"
+              accessibilityLabel="Skip"
+              hitSlop={12}
+              onPress={() => {
+                if (skipped.current) return;
+                skipped.current = true;
+                props.onSkip();
+              }}
+            >
+              <Text variant="callout" tone="muted">Skip</Text>
+            </Pressable>
+          </Animated.View>
+        </View>
+        {step === 'pages' ? <Walkthrough {...props} /> : null}
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   top: { height: 44, paddingHorizontal: 20, alignItems: 'flex-end', justifyContent: 'center' },
-  intro: { flex: 1 },
-  introCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 44, paddingHorizontal: 32 },
-  introText: { alignItems: 'center', gap: 12, maxWidth: 320 },
+  introCenter: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  introMark: { width: MARK_SIZE, height: MARK_SIZE, alignItems: 'center' },
+  // Under the mark, as in the approved launch: the line's center about 58 dp below the tile.
+  introText: { position: 'absolute', top: MARK_SIZE + 44, width: 320, alignItems: 'center', gap: 12 },
+  introFooter: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   tagline: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', columnGap: 8 },
   taglineWordBox: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   taglineWord: { fontFamily: monoFontFamily, fontSize: 16 },
