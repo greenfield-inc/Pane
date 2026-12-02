@@ -1,7 +1,8 @@
 /**
  * Dictation on desktop: the same host dictation the phone and the web client
  * use (useVoiceDictation over this machine's voice:* commands). Live audio
- * goes through the main process, which holds the Deepgram key and connection. A tab's mic,
+ * goes through the main process to whichever computer holds the Deepgram
+ * key: this one, or the one the window shows. A tab's mic,
  * the Dictate key or a controller's R2 starts it. The words go into "the
  * box": the mic's own tab, or for the key and R2 the focused chat composer,
  * search field or answer box, or a terminal agent's input line as a paste

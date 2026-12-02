@@ -12,6 +12,11 @@ const OPEN = 1;
 const CONNECTING = 0;
 const KEY_FIX = 'Fix it in Pane on this computer: Settings › Integrations › Voice transcription.';
 
+/** The Deepgram key saved in Pane's config, or the one in the environment; undefined when neither is set. */
+export function savedDeepgramKey(config: { deepgramApiKey?: string }): string | undefined {
+  return [config.deepgramApiKey, process.env.DEEPGRAM_API_KEY].map(value => value?.trim()).find(Boolean);
+}
+
 /** The end that sends audio and reads transcripts: a `ws` socket, or the desktop window's IPC stream. */
 export interface VoiceRelayClient {
   readonly readyState: number;

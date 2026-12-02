@@ -96,7 +96,7 @@ page, the button becomes **Try again**. A press on the mic also tries again.
   holding it): **Open sound settings** opens the system's sound settings on
   macOS and Windows.
 
-A voice service that refuses the saved key is not a microphone problem, even
+A missing voice key, or a voice service that refuses the saved one, is not a microphone problem, even
 when its reason says "permissions": the note quotes the service and offers
 **Open Settings**.
 

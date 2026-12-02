@@ -1,7 +1,8 @@
 import type { AddressInfo } from 'net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
-import { registerDictationStreamHandlers, type DictationStreamHost } from './dictationStream';
+import { remotePaneClientController } from '../daemon/client/remotePaneClient';
+import { desktopDictationStreamHost, registerDictationStreamHandlers, type DictationStreamHost } from './dictationStream';
 
 const KEY = 'test-key-0123456789abcdef';
 type Sent = [channel: string, streamId: string, text?: string];
@@ -38,13 +39,14 @@ async function farEnd(refuseWith?: number) {
 
 function makeWindow() {
   const sent: Sent[] = [];
-  let destroy = () => {};
+  const listeners = new Map<string, () => void>();
   return {
     sent,
     send: (channel: string, streamId: string | number, text?: string | number) => { sent.push(text === undefined ? [channel, String(streamId)] : [channel, String(streamId), String(text)]); },
     isDestroyed: () => false,
-    once: (_event: 'destroyed', listener: () => void) => { destroy = listener; },
-    destroy: () => destroy(),
+    on: (event: string, listener: () => void) => { listeners.set(event, listener); },
+    /** The window closed ('destroyed'), reloaded ('did-navigate') or lost its renderer ('render-process-gone'). */
+    emit: (event: 'destroyed' | 'did-navigate' | 'render-process-gone') => listeners.get(event)?.(),
   };
 }
 type TestWindow = ReturnType<typeof makeWindow>;
@@ -107,8 +109,61 @@ describe('the desktop dictation stream', () => {
     close(otherWindow, streamId);
     send(window, streamId, 'mine');
     await vi.waitFor(() => expect(deepgram.received.map(frame => frame.text)).toEqual(['mine']));
-    window.destroy();
+    window.emit('destroyed');
     await vi.waitFor(() => expect(deepgram.isClosed()).toBe(true));
+  });
+
+  it.each(['did-navigate', 'render-process-gone'] as const)("closes a window's stream when the window reports %s", async (event) => {
+    const deepgram = await farEnd();
+    const { window, open } = desktop({ deepgramListenEndpoint: deepgram.url });
+    await open();
+    window.emit(event);
+    await vi.waitFor(() => expect(deepgram.isClosed()).toBe(true));
+  });
+
+  it('gives a window one stream at a time: opening another ends the one before', async () => {
+    const deepgram = await farEnd();
+    const { window, open, send } = desktop({ deepgramListenEndpoint: deepgram.url });
+    const first = await open();
+    const second = await open();
+    await vi.waitFor(() => expect(deepgram.server.clients.size).toBe(1));
+    send(window, first, 'to the ended stream');
+    send(window, second, 'to the open stream');
+    await vi.waitFor(() => expect(deepgram.received.map(frame => frame.text)).toEqual(['to the open stream']));
+  });
+
+  it('passes on the reason and then the close when the far end fails after the stream opened, keeping the words already sent', async () => {
+    const deepgram = await farEnd();
+    const { window, open, send } = desktop({ deepgramListenEndpoint: deepgram.url });
+    const streamId = await open();
+    send(window, streamId, JSON.stringify({ type: 'KeepAlive' }));
+    await vi.waitFor(() => expect(window.sent).toHaveLength(1));
+    // The network drops: the socket ends without a close frame.
+    for (const socket of deepgram.server.clients) socket.terminate();
+    await vi.waitFor(() => expect(window.sent.at(-1)).toEqual(['dictation-stream:closed', streamId]));
+    expect(window.sent[0]).toEqual(['dictation-stream:message', streamId, expect.stringContaining('hello there')]);
+  });
+
+  it('never sends the key to the window, in a frame or in a refusal', async () => {
+    const deepgram = await farEnd();
+    const working = desktop({ deepgramListenEndpoint: deepgram.url });
+    const streamId = await working.open();
+    working.send(working.window, streamId, JSON.stringify({ type: 'Finalize' }));
+    await vi.waitFor(() => expect(working.window.sent).toHaveLength(1));
+    const refusing = await farEnd(401);
+    const refused = await desktop({ deepgramListenEndpoint: refusing.url }).open().then(() => null, (error: Error) => error);
+    expect(JSON.stringify([working.window.sent, streamId, refused?.name, refused?.message])).not.toContain(KEY);
+  });
+
+  it('says a failed connection as a full sentence with a next step', async () => {
+    // Nothing listens on this port, so the connection is refused.
+    const closed = await farEnd();
+    const url = closed.url;
+    await new Promise<void>(resolve => closed.server.close(() => resolve()));
+    await expect(desktop({ deepgramListenEndpoint: url }).open()).rejects.toMatchObject({
+      name: 'Error [ERR_VOICE_UPSTREAM]',
+      message: expect.stringMatching(/^Deepgram streaming connection failed: .+[^.]\. Nothing was recorded\. Next: Check the network, then try again\.$/),
+    });
   });
 
   it.each([
@@ -163,6 +218,41 @@ describe('the desktop dictation stream', () => {
         .rejects.toMatchObject({ name: 'Error [ERR_VOICE_KEY_INVALID]', message: expect.stringContaining('Studio Mac has no Deepgram key saved') });
       const offline = new Error('offline');
       await expect(desktop({ remoteHost: () => { throw offline; } }).open()).rejects.toBe(offline);
+    });
+  });
+
+  describe('the desktop host', () => {
+    afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+    const config = (deepgramApiKey?: string) => ({ getConfig: () => ({ deepgramApiKey }) });
+
+    it("uses this computer's saved key, or the environment's, while the window shows this computer", () => {
+      vi.spyOn(remotePaneClientController, 'isRemoteModeActive').mockReturnValue(false);
+      vi.stubEnv('DEEPGRAM_API_KEY', ' from-the-environment ');
+      // SAFETY: the host reads only getConfig().deepgramApiKey.
+      expect(desktopDictationStreamHost(config(KEY) as never).deepgramApiKey()).toBe(KEY);
+      // SAFETY: as above.
+      const unset = desktopDictationStreamHost(config() as never);
+      expect(unset.deepgramApiKey()).toBe('from-the-environment');
+      expect(unset.remoteHost()).toBeNull();
+    });
+
+    it("opens the shown computer's voice stream while the window shows another computer", () => {
+      const openVoiceStream = vi.fn();
+      vi.spyOn(remotePaneClientController, 'isRemoteModeActive').mockReturnValue(true);
+      // SAFETY: the host reads only the client's label and its voice stream.
+      vi.spyOn(remotePaneClientController, 'getActiveRemoteClient').mockReturnValue({ profile: { label: 'Studio Mac' }, openVoiceStream } as never);
+      // SAFETY: the host reads only getConfig().deepgramApiKey.
+      const remote = desktopDictationStreamHost(config(KEY) as never).remoteHost();
+      expect(remote?.label).toBe('Studio Mac');
+      remote?.openVoiceStream();
+      expect(openVoiceStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('says the shown computer is not connected, without falling back to this computer', () => {
+      vi.spyOn(remotePaneClientController, 'isRemoteModeActive').mockReturnValue(true);
+      vi.spyOn(remotePaneClientController, 'getActiveRemoteClient').mockReturnValue(null);
+      // SAFETY: the host reads only getConfig().deepgramApiKey.
+      expect(() => desktopDictationStreamHost(config(KEY) as never).remoteHost()).toThrow(expect.objectContaining({ code: 'ERR_REMOTE_OFFLINE' }));
     });
   });
 });

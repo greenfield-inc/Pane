@@ -11,6 +11,7 @@ import type {
 } from '../../../shared/types/voiceTranscription';
 import { voiceKeyProblem, type VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
 import { PaneError } from '../../../shared/paneError';
+import { savedDeepgramKey } from './voiceStreamRelay';
 import {
   boundary,
   decodeBoundary,
@@ -317,7 +318,7 @@ export class VoiceTranscriptionService {
   }
 
   private getDeepgramApiKey(): string | undefined {
-    return firstNonEmpty(this.configManager.getConfig().deepgramApiKey, process.env.DEEPGRAM_API_KEY);
+    return savedDeepgramKey(this.configManager.getConfig());
   }
 
   private async transcribeWithFal(

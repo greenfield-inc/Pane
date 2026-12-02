@@ -8,7 +8,9 @@
  * `dictation-stream:open` resolves with a stream id once the far end has taken the stream, and
  * rejects with a coded PaneError when it refuses. The window then sends `dictation-stream:send`
  * (id, audio bytes or a control frame's text) and `dictation-stream:close` (id), and receives
- * `dictation-stream:message` (id, text) and `dictation-stream:closed` (id).
+ * `dictation-stream:message` (id, text) and `dictation-stream:closed` (id). A window has one
+ * stream at a time: opening another ends the one before, and so does the window closing,
+ * reloading or losing its renderer.
  */
 import { EventEmitter } from 'events';
 import type WebSocket from 'ws';
@@ -19,7 +21,7 @@ import { boundary, decodeOptionalBoundary } from '../../../shared/validation/bou
 import { rejectWithPaneErrorText } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import type { ConfigManager } from '../services/configManager';
-import { relayDeepgramLive, relayHostVoiceStream, type VoiceRelayClient } from '../services/voiceStreamRelay';
+import { relayDeepgramLive, relayHostVoiceStream, savedDeepgramKey, type VoiceRelayClient } from '../services/voiceStreamRelay';
 
 const OPEN = 1;
 const CLOSED = 3;
@@ -30,7 +32,8 @@ const OPEN_TIMEOUT_MS = 8_000;
 interface StreamWindow {
   send(channel: string, ...args: Array<string | number>): void;
   isDestroyed(): boolean;
-  once(event: 'destroyed', listener: () => void): void;
+  /** `destroyed`: the window closed. `did-navigate`: it reloaded. `render-process-gone`: its renderer crashed. */
+  on(event: 'destroyed' | 'did-navigate' | 'render-process-gone', listener: () => void): void;
 }
 
 interface StreamEvent { readonly sender: StreamWindow }
@@ -79,7 +82,14 @@ class WindowVoiceClient extends EventEmitter implements VoiceRelayClient {
     const text = Buffer.isBuffer(data) || Array.isArray(data) || data instanceof ArrayBuffer ? rawDataBuffer(data).toString('utf8') : data;
     if (!this.opened) {
       const frame = parseDeepgramLiveMessage(text);
-      if (frame.type === 'error') this.refusal = new PaneError(frame.code ?? 'ERR_VOICE_UPSTREAM', `${frame.message} Nothing was recorded.`);
+      // A failed connection carries the socket's own reason, which ends without a period and says nothing to do next.
+      if (frame.type === 'error') {
+        this.refusal = new PaneError(
+          frame.code ?? 'ERR_VOICE_UPSTREAM',
+          `${frame.message.replace(/\.?$/, '.')} Nothing was recorded.`,
+          frame.code === 'ERR_VOICE_UPSTREAM' ? 'Check the network, then try again.' : undefined,
+        );
+      }
       return;
     }
     if (!this.window.isDestroyed()) this.window.send('dictation-stream:message', this.streamId, text);
@@ -130,7 +140,7 @@ function rawDataBuffer(data: RawData): Buffer {
 /** This computer's key and, while the window shows another computer, that computer's voice stream. */
 export function desktopDictationStreamHost(configManager: Pick<ConfigManager, 'getConfig'>): DictationStreamHost {
   return {
-    deepgramApiKey: () => [configManager.getConfig().deepgramApiKey, process.env.DEEPGRAM_API_KEY].map(value => value?.trim()).find(Boolean),
+    deepgramApiKey: () => savedDeepgramKey(configManager.getConfig()),
     remoteHost: () => {
       if (!remotePaneClientController.isRemoteModeActive()) return null;
       const client = remotePaneClientController.getActiveRemoteClient();
@@ -152,12 +162,18 @@ export function registerDictationStreamHandlers(ipcMain: IpcMainLike, host: Dict
     return stream?.window === event.sender ? stream.client : undefined;
   };
 
+  const endStreamsOf = (window: StreamWindow) => {
+    for (const stream of [...streams.values()]) if (stream.window === window) stream.client.endFromWindow();
+  };
+
   const open = (window: StreamWindow): Promise<string> => new Promise((resolve, reject) => {
     const remote = host.remoteHost();
     const key = remote ? undefined : host.deepgramApiKey();
     if (!remote && !key) {
       throw new PaneError('ERR_VOICE_KEY_MISSING', 'Live dictation needs a Deepgram key, and none is saved on this computer. Nothing was recorded.', 'Add one in Settings › Integrations, or switch dictation to Recorded.');
     }
+    // One stream a window: a start that was abandoned (or a bug that opens in a loop) does not pile up connections.
+    endStreamsOf(window);
     const streamId = `dictation-${nextId++}`;
     const timer = setTimeout(() => {
       reject(new PaneError('ERR_VOICE_UPSTREAM', `${remote ? remote.label : 'Deepgram'} did not answer within ${Math.round((host.openTimeoutMs ?? OPEN_TIMEOUT_MS) / 1000)} seconds, so live dictation did not start. Nothing was recorded.`, 'Check the network, then try again.'));
@@ -171,9 +187,7 @@ export function registerDictationStreamHandlers(ipcMain: IpcMainLike, host: Dict
     streams.set(streamId, { window, client });
     if (!watched.has(window)) {
       watched.add(window);
-      window.once('destroyed', () => {
-        for (const stream of [...streams.values()]) if (stream.window === window) stream.client.endFromWindow();
-      });
+      for (const gone of ['destroyed', 'did-navigate', 'render-process-gone'] as const) window.on(gone, () => endStreamsOf(window));
     }
     const onOpen = () => client.markOpen();
     if (remote) relayHostVoiceStream(client, remote.openVoiceStream(), remote.label, onOpen);

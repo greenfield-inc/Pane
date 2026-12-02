@@ -50,7 +50,7 @@ import type { BoundarySchema, JsonValue } from '../../../shared/validation/bound
 import { serializeJsonTransport } from './jsonTransport';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
 import { DEEPGRAM_LISTEN_ENDPOINT } from '../../../shared/voice/deepgramLive';
-import { relayDeepgramLive } from '../services/voiceStreamRelay';
+import { relayDeepgramLive, savedDeepgramKey } from '../services/voiceStreamRelay';
 import { streamWorktreePreview } from '../services/mediaStream';
 import { confirmedSharers } from './relay/confirmedSharers';
 import { RecentWrites, type InvokeAnswer } from './recentWrites';
@@ -619,7 +619,7 @@ export class PaneRemoteHttpApiServer {
       return;
     }
 
-    const deepgramApiKey = firstNonEmpty(this.configManager.getConfig().deepgramApiKey, process.env.DEEPGRAM_API_KEY);
+    const deepgramApiKey = savedDeepgramKey(this.configManager.getConfig());
     if (!deepgramApiKey) {
       writeRawHttpError(socket, 503, 'Deepgram API key is not configured');
       return;
@@ -2103,10 +2103,6 @@ function getSingleString(value: string | null | undefined): string | null {
 
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-function firstNonEmpty(...values: Array<string | undefined>): string | undefined {
-  return values.map(value => value?.trim()).find(Boolean);
 }
 
 function isTcpAddress(address: string | AddressInfo | null): address is AddressInfo {

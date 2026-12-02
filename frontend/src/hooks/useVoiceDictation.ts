@@ -31,6 +31,7 @@ const STREAM_OPEN_TIMEOUT_MS = 8_000;
 const STREAM_KEEPALIVE_MS = 5_000;
 const DEEPGRAM_AUTH_PROTOCOL = 'bearer';
 const DROPPED_NOTICE = 'The voice connection dropped. Kept what was heard.';
+const CLOSED_WHILE_STARTING = 'Dictation was closed while it was starting. Nothing was recorded.';
 const RAW_TEXT_NOTICE = 'Inserted the words as heard: the connection dropped before cleanup.';
 
 const PREFERRED_RECORDING_MIME_TYPES = [
@@ -90,6 +91,8 @@ export function useVoiceDictation({
   const streamingKeepaliveTimerRef = useRef<number | null>(null);
 
   const socketRef = useRef<VoiceStreamSocket | null>(null);
+  /** The hook's owner went away; a start still opening releases what it opened. */
+  const disposedRef = useRef(false);
   const stopStreamingRef = useRef<(notice?: string) => Promise<void>>(async () => {});
   /** The live service's own reason, shown instead of the generic drop notice. */
   const serverErrorRef = useRef<string | null>(null);
@@ -284,7 +287,11 @@ export function useVoiceDictation({
     setIsTranscribing(true);
     try {
       const selectedMimeType = selectRecordingMimeType();
+      // The microphone and the socket are kept as soon as each opens, so a start that fails
+      // further on (a refused key, no answer, a recorder that will not start) releases both.
       const stream = await openMicrophone();
+      mediaStreamRef.current = stream;
+      if (disposedRef.current) throw new Error(CLOSED_WHILE_STARTING);
       let socket: VoiceStreamSocket;
       if (onCreateStreamingSocket) {
         socket = await openStreamingSocket(await onCreateStreamingSocket(), handleDeepgramMessage);
@@ -295,13 +302,13 @@ export function useVoiceDictation({
         const token = await onGetDeepgramToken();
         socket = await openDeepgramSocket(token.accessToken, handleDeepgramMessage);
       }
+      socketRef.current = socket;
+      if (disposedRef.current) throw new Error(CLOSED_WHILE_STARTING);
       const recorder = selectedMimeType
         ? new MediaRecorder(stream, { mimeType: selectedMimeType })
         : new MediaRecorder(stream);
 
-      mediaStreamRef.current = stream;
       mediaRecorderRef.current = recorder;
-      socketRef.current = socket;
       // Stopping detaches the socket before closing it, so a close while it is still
       // attached means the host, Deepgram or the network gave up: stop and keep the words.
       socket.addEventListener('close', () => {
@@ -334,6 +341,7 @@ export function useVoiceDictation({
     } catch (err) {
       closeSocket(socketRef);
       stopMediaStream();
+      mediaRecorderRef.current = null;
       setIsRecording(false);
       setIsTranscribing(false);
       setActiveMode(null);
@@ -452,18 +460,22 @@ export function useVoiceDictation({
     await start();
   }, [isRecording, start, stop]);
 
-  useEffect(() => () => {
-    clearRecordingTimer();
-    clearStreamingKeepaliveTimer();
-    const recorder = mediaRecorderRef.current;
-    if (recorder) {
-      recorder.onstop = null;
-      if (recorder.state === 'recording') {
-        recorder.stop();
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => {
+      disposedRef.current = true;
+      clearRecordingTimer();
+      clearStreamingKeepaliveTimer();
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        if (recorder.state === 'recording') {
+          recorder.stop();
+        }
       }
-    }
-    closeSocket(socketRef);
-    stopMediaStream();
+      closeSocket(socketRef);
+      stopMediaStream();
+    };
   }, [clearRecordingTimer, clearStreamingKeepaliveTimer, stopMediaStream]);
 
   return {

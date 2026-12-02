@@ -18,6 +18,12 @@ interface VoiceStub {
   opened(): number;
   /** How many frames (audio and control) the window sent to the main process. */
   frames(): number;
+  /** The streams the window asked the main process to close, in order. */
+  closedStreams(): string[];
+  /** Every microphone stream getUserMedia handed out. */
+  microphones: MediaStream[];
+  /** How many of them still capture: a track of theirs has not been stopped. */
+  microphonesLive(): number;
   /** How many times the window asked for a Deepgram token; live dictation on a computer needs none. */
   tokensAsked(): number;
   /** The microphone from now on: it opens, or getUserMedia refuses it the way a blocked, missing or busy one does. */
@@ -104,6 +110,7 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
         const destination = context.createMediaStreamDestination();
         oscillator.connect(destination);
         oscillator.start();
+        window.__voice.microphones.push(destination.stream);
         return destination.stream;
       },
     });
@@ -111,6 +118,7 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
     let live: string | null = null;
     let opened = 0;
     let frames = 0;
+    const closedStreams: string[] = [];
     const heard = new Set<(streamId: string, text: string) => void>();
     const hungUp = new Set<(streamId: string) => void>();
     // SAFETY: installElectronApiMock defined window.electronAPI; this adds the stream it does not have.
@@ -121,7 +129,10 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
         return live;
       },
       send: () => { frames += 1; },
-      close: (streamId: string) => { if (live === streamId) live = null; },
+      close: (streamId: string) => {
+        closedStreams.push(streamId);
+        if (live === streamId) live = null;
+      },
       onMessage: (callback: (streamId: string, text: string) => void) => { heard.add(callback); return () => heard.delete(callback); },
       onClosed: (callback: (streamId: string) => void) => { hungUp.add(callback); return () => hungUp.delete(callback); },
     };
@@ -137,6 +148,9 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
       },
       opened: () => opened,
       frames: () => frames,
+      closedStreams: () => closedStreams,
+      microphones: [],
+      microphonesLive: () => window.__voice.microphones.filter(stream => stream.getTracks().some(track => track.readyState === 'live')).length,
       tokensAsked: () => tokensAsked,
       microphone: mic,
       settingsOpened: [],
@@ -426,6 +440,48 @@ test.describe('the terminal\'s mic', () => {
     await expect(line.getByTestId('dictation-problem-action')).toHaveText('Open Settings');
     expect(await page.evaluate(() => window.__voice.settingsOpened)).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath('terminal-6c-key-refused.png') });
+  });
+
+  test('a live start that fails releases the microphone, and the stream when it had opened', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'] });
+    const { screen, mic, line } = agentTab(page);
+    // The stream does not open (a refused key, no answer, the shown computer offline): the microphone had opened first.
+    await page.evaluate(() => {
+      // SAFETY: installVoice gave window.electronAPI its dictation stream.
+      const stream = (window as typeof window & { electronAPI: { dictationStream: { open(): Promise<string> } } }).electronAPI.dictationStream;
+      const open = stream.open.bind(stream);
+      let refused = false;
+      stream.open = () => {
+        if (refused) return open();
+        refused = true;
+        return Promise.reject(new Error("Error invoking remote method 'dictation-stream:open': Error [ERR_VOICE_UPSTREAM]: Deepgram did not answer within 8 seconds, so live dictation did not start. Nothing was recorded."));
+      };
+    });
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('Deepgram did not answer');
+    expect(await page.evaluate(() => [window.__voice.microphones.length, window.__voice.microphonesLive(), window.__voice.closedStreams()])).toEqual([1, 0, []]);
+
+    // The stream opens, then the recorder will not start: the stream is closed in the main process too.
+    await page.evaluate(() => {
+      const Recorder = window.MediaRecorder;
+      window.MediaRecorder = new Proxy(Recorder, {
+        construct: () => {
+          window.MediaRecorder = Recorder;
+          throw new DOMException('The recorder could not start', 'NotSupportedError');
+        },
+      });
+    });
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('The recorder could not start');
+    expect(await page.evaluate(() => [window.__voice.microphones.length, window.__voice.microphonesLive(), window.__voice.closedStreams()])).toEqual([2, 0, ['dictation-1']]);
+
+    // And the next start records as usual.
+    await screen.hover();
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    expect(await page.evaluate(() => window.__voice.microphonesLive())).toBe(1);
   });
 
   test('live dictation streams through the computer: the window sends its audio to the main process and asks for no token', async ({ page }) => {

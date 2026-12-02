@@ -1,7 +1,8 @@
 /**
  * The desktop window's live dictation stream, in the shape of the WebSocket the web client uses,
  * so useVoiceDictation drives both the same way. The audio goes to the main process over IPC
- * (main/src/ipc/dictationStream.ts), which holds the connection to Deepgram and the key.
+ * (main/src/ipc/dictationStream.ts), which holds the connection to Deepgram and the key, or
+ * passes the audio to the computer the window shows when that one holds the key.
  */
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
@@ -10,7 +11,7 @@ export type VoiceStreamSocket = Pick<WebSocket, 'readyState' | 'send' | 'close' 
 
 /** The preload's `electronAPI.dictationStream`. */
 export interface DictationStreamApi {
-  /** Resolves with the stream's id once Deepgram has taken it; rejects with the reason it did not. */
+  /** Resolves with the stream's id once the far end (Deepgram, or the computer the window shows) has taken it; rejects with the reason it did not. */
   open(): Promise<string>;
   send(streamId: string, data: string | Uint8Array): void;
   close(streamId: string): void;
