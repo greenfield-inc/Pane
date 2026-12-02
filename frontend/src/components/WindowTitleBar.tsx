@@ -319,7 +319,7 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
         </div>
       )}
       {renaming && (
-        <RenameDialog noun="Session" initialName={renaming.name} onClose={() => setRenaming(null)}
+        <RenameDialog noun="Session" initialName={renaming.name} onClose={() => setRenaming(null)} selectOnOpen
           save={async name => { await useOrchestrationSessionStore.getState().update({ sessionId: renaming.sessionId }, { name }); }} />
       )}
     </div>

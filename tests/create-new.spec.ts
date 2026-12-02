@@ -275,7 +275,9 @@ test('with Profiles on, double-clicking the open Session\'s title renames it (bu
   const field = renameDialog(page).getByRole('textbox', { name: 'Session name', exact: true });
   await expect(field).toHaveValue('Original title');
   await expect(field).toBeFocused();
-  await field.fill('Better title');
+  // The name opens selected, so typing replaces it (QA #1809 build 18, J4).
+  await page.keyboard.type('Better title');
+  await expect(field).toHaveValue('Better title');
   await field.press('Enter');
   await expect(renameDialog(page)).toHaveCount(0);
   await expect(titleName(page)).toHaveText('Better title');
