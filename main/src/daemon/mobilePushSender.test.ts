@@ -594,7 +594,7 @@ describe('Notify question alerts', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ pushType: 'alert', payload: {
       notifyId: 'question-1', hostProfileId: 'profile-1', paneId: 'pane-1', panelId: 'panel-1', notifyUi: 'options', notifyChoices: ['Drop it', 'Keep it'],
-      aps: { alert: { title: 'billing-migration', body: 'billing-migration has a question' }, category: 'pane.notify.options', 'mutable-content': 1 },
+      aps: { alert: { title: 'billing-migration', body: 'billing-migration has a question' }, category: 'pane.notify.options', 'mutable-content': 1, 'content-available': 1 },
     } });
     expect(JSON.stringify(requests[0]?.payload)).not.toContain('users table');
   });
@@ -692,18 +692,25 @@ describe('widget updates', () => {
     setEnvironment({ team: 'TEAM', key: 'KEY', keyPath, topic: 'com.dcouple.pane.mobile', environment: 'production' });
     const config = createDefaultRemoteDaemonConfig();
     config.host.clients = [{ id: 'client-1', label: 'Phone', tokenHash: 'hash', createdAt: '2026-09-04T00:00:00.000Z' }];
+    config.host.clients.push({ id: 'client-2', label: 'Tablet', tokenHash: 'hash-2', createdAt: '2026-09-04T00:00:00.000Z' });
     const requests: Parameters<MobilePushTransport['apns']>[0][] = [];
+    const messages: Parameters<MobilePushTransport['fcm']>[0][] = [];
+    const answers = { apns: 200 };
     const sender = new MobilePushSender(new ConfigManagerStub(config), {
-      apns: async request => { requests.push(request); return { status: 200, body: '' }; },
-      fcm: async () => ({ status: 200, body: '' }),
+      // A provider round trip takes time, so two phones are never woken at the same instant.
+      apns: async request => { requests.push(request); await new Promise(resolve => setTimeout(resolve, 200)); return { status: answers.apns, body: '' }; },
+      fcm: async request => { messages.push(request); return { status: 200, body: '' }; },
     });
     await sender.register('client-1', { platform: 'ios', token: 'token', installationId: 'install-1', hostProfileId: 'profile-1', ...registration });
-    return { sender, requests };
+    const secondPhone = () => sender.register('client-2', { platform: 'ios', token: 'token-2', installationId: 'install-2', hostProfileId: 'profile-2', widgets: true });
+    /** Runs `action` to its end with the providers' round trips included. */
+    const settle = async (action: Promise<unknown>) => { await vi.advanceTimersByTimeAsync(2000); await action; };
+    return { sender, requests, messages, answers, secondPhone, settle };
   }
 
   it('wakes a phone with a widget silently when an agent starts working, with nothing but the computer in it', async () => {
-    const { sender, requests } = await host();
-    await sender.observeStatus(status('working'));
+    const { sender, requests, settle } = await host();
+    await settle(sender.observeStatus(status('working')));
 
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ pushType: 'background', payload: { hostProfileId: 'profile-1', aps: { 'content-available': 1 } } });
@@ -711,24 +718,25 @@ describe('widget updates', () => {
   });
 
   it('sends a phone without a widget nothing but its alerts', async () => {
-    const { sender, requests } = await host({});
-    await sender.observeStatus(status('working'));
-    await sender.observeStatus(status('idle'));
+    const { sender, requests, settle } = await host({});
+    await settle(sender.observeStatus(status('working')));
+    await settle(sender.observeStatus(status('idle')));
 
     expect(requests).toHaveLength(0);
   });
 
   it('wakes a phone once per quiet time, and once more at its end for the changes in between', async () => {
-    const { sender, requests } = await host();
-    await sender.observeStatus(status('working'));
-    await sender.observeStatus(status('idle'));
-    await sender.observeStatus(status('working', 'panel-2'));
-    await sender.observeStatus(status('working'));
+    const { sender, requests, settle } = await host();
+    await settle(sender.observeStatus(status('working')));
+    await settle(sender.observeStatus(status('idle')));
+    await settle(sender.observeStatus(status('working', 'panel-2')));
+    await settle(sender.observeStatus(status('working')));
     expect(requests).toHaveLength(1);
 
-    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS - 1000);
+    // The four changes above took eight seconds of provider time.
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS - 10_000);
     expect(requests).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(requests).toHaveLength(2);
 
     // Nothing changed since: the phone is left alone.
@@ -737,28 +745,98 @@ describe('widget updates', () => {
   });
 
   it('counts an alert as the wake: it carries content-available, and no silent push follows it', async () => {
-    const { sender, requests } = await host();
-    await sender.observeStatus(status('blocked'));
+    const { sender, requests, settle } = await host();
+    await settle(sender.observeStatus(status('blocked')));
 
     expect(requests).toHaveLength(1);
     expect(requests[0]?.payload.aps).toMatchObject({ alert: { body: 'Pane is blocked' }, 'content-available': 1 });
+
+    // Three hours with no change: the alert was the wake, so nothing else is ever sent for it.
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('sends two phones their alerts and then nothing, however long nothing changes', async () => {
+    const { sender, requests, secondPhone, settle } = await host();
+    await secondPhone();
+    await settle(sender.observeStatus(status('blocked')));
+    expect(requests.map(request => request.pushType ?? 'alert')).toEqual(['alert', 'alert']);
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('sends two phones one silent push each for a change, and one more each for a change inside their quiet time', async () => {
+    const { sender, requests, secondPhone, settle } = await host();
+    await secondPhone();
+    await settle(sender.observeStatus(status('working')));
+    expect(requests.map(request => request.token)).toEqual(['token', 'token-2']);
+    await settle(sender.observeStatus(status('idle')));
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests.map(request => request.token).sort()).toEqual(['token', 'token', 'token-2', 'token-2']);
+  });
+
+  it('wakes a phone for a change that follows an alert, once its quiet time ends', async () => {
+    const { sender, requests, settle } = await host();
+    await settle(sender.observeStatus(status('blocked')));
+    await settle(sender.observeStatus(status('working')));
+    expect(requests).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS);
+    expect(requests.map(request => request.pushType ?? 'alert')).toEqual(['alert', 'background']);
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('tries a silent push that failed again after the quiet time, not on every change', async () => {
+    const { sender, requests, answers, settle } = await host();
+    answers.apns = 503;
+    await settle(sender.observeStatus(status('working')));
+    await settle(sender.observeStatus(status('idle')));
+    expect(requests).toHaveLength(1);
+
+    answers.apns = 200;
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS + 2000);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('sends an Android phone a data-only message with nothing but the computer in it', async () => {
+    vi.stubEnv('PANE_FCM_SERVICE_ACCOUNT_PATH', '');
+    const { sender, messages, settle } = await host({});
+    const relayed: RelayAlert[] = [];
+    setRelayPushChannel({ available: () => true, id: () => 'studio', send: async alert => { relayed.push(alert); return { status: 200, body: '' }; }, grant: async () => ({ status: 200, body: '' }) });
+    try {
+      await sender.register('client-2', { platform: 'android', token: 'fcm-token', installationId: 'install-3', hostProfileId: 'profile-3', widgets: true });
+      await sender.confirmGrant('client-2', { platform: 'android', installationId: 'install-3', grant: `studio.${Math.floor(Date.now() / 86_400_000)}.sig` });
+      await settle(sender.observeStatus(status('working')));
+    } finally {
+      setRelayPushChannel(null);
+    }
+    expect(messages).toHaveLength(0);
+    expect(relayed).toHaveLength(1);
+    expect(relayed[0]).toMatchObject({ platform: 'android', message: { token: 'fcm-token', data: { hostProfileId: 'profile-3' } } });
+    expect(Object.keys((relayed[0] as { message: { data: object } }).message.data).sort()).toEqual(['eventId', 'hostProfileId']);
+    expect((relayed[0] as { message: object }).message).not.toHaveProperty('notification');
   });
 
   it('wakes a phone that has Needs Input off when an agent blocks or a question opens', async () => {
-    const { sender, requests } = await host({ widgets: true, needsInputEnabled: false });
-    await sender.observeStatus(status('blocked'));
+    const { sender, requests, settle } = await host({ widgets: true, needsInputEnabled: false });
+    await settle(sender.observeStatus(status('blocked')));
     expect(requests.map(request => request.pushType)).toEqual(['background']);
 
     await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS);
     const item: NotifyItem = { id: 'question-1', ui: 'approve', title: 'Ship it?', state: 'waiting', createdAt: 0, source: { name: 'release' } };
-    await sender.observeQuestion({ item, open: true });
+    await settle(sender.observeQuestion({ item, open: true }));
     expect(requests.map(request => request.pushType)).toEqual(['background', 'background']);
   });
 
   it('stops when the phone registers again without a widget', async () => {
-    const { sender, requests } = await host();
+    const { sender, requests, settle } = await host();
     await sender.register('client-1', { platform: 'ios', token: 'token', installationId: 'install-1', hostProfileId: 'profile-1' });
-    await sender.observeStatus(status('working'));
+    await settle(sender.observeStatus(status('working')));
 
     expect(requests).toHaveLength(0);
   });

@@ -32,7 +32,7 @@ export interface MobilePushRegistrationRequest {
   completedEnabled?: boolean;
   /** The app build draws Notify's answer buttons itself from a data-only Android message. */
   notifyButtons?: boolean;
-  /** The phone has a Pane widget placed. Sent on every registration, so removing the last widget stops the nudges. */
+  /** The phone has a Pane widget placed. Sent on every registration, so the nudges stop when the phone registers again (it does when Pane is next opened) after its last widget is removed. */
   widgets?: boolean;
 }
 
@@ -127,9 +127,11 @@ export class MobilePushSender {
   private readonly questionRounds = new Map<string, { round: number; open: boolean }>();
   /** When each registration may next ask the relay for a grant, by `<registration id> <token>`. */
   private readonly grantRetryAt = new Map<string, number>();
-  /** When each phone was last woken for its widgets, by registration id. */
+  /** When each phone was last woken (a silent push was tried, or an alert reached it), by registration id. */
   private readonly nudgedAt = new Map<string, number>();
-  /** The one pending nudge: a change inside a phone's quiet time is sent when that time ends. */
+  /** Phones a change is waiting for: nothing has woken them since it happened. Only these are ever sent a silent push. */
+  private readonly nudgeWaiting = new Set<string>();
+  /** Fires when the first waiting phone's quiet time ends. */
   private nudgeTimer: ReturnType<typeof setTimeout> | null = null;
   private nudgeSequence = 0;
 
@@ -326,6 +328,7 @@ export class MobilePushSender {
     const round = previous.round + (open ? 1 : 0);
     this.questionRounds.set(item.id, { round, open });
     const eventId = `notify:${item.id}:${open ? `ask:${round}` : 'clear'}`;
+    const woken = new Set<string>();
     for (const registration of config.host.mobilePush.registrations) {
       if (!isLive(config, registration) || !registration.needsInputEnabled) continue;
       if (registration.recentEventIds.includes(eventId)) continue;
@@ -334,14 +337,14 @@ export class MobilePushSender {
       try {
         await this.deliverQuestion(registration, eventId, item, open);
         // Both platforms' apps run for this message (an iPhone alert wakes the app, Android's is data-only).
-        if (registration.platform === 'ios' || registration.notifyButtons) this.nudgedAt.set(registration.id, Date.now());
+        if (registration.platform === 'ios' || registration.notifyButtons) woken.add(registration.id);
         if (open) await this.markDelivered(registration.id, eventId);
         console.log('[Pane mobile push] Delivered', { platform: registration.platform, kind: open ? 'question' : 'question-clear' });
       } catch (error) {
         await this.deliveryFailed(registration, open ? 'question' : 'question-clear', error instanceof ProviderDeliveryError ? error : null);
       }
     }
-    await this.nudgeWidgets();
+    await this.widgetsChanged(woken);
   }
 
   private async deliverQuestion(registration: RemoteMobilePushRegistration, eventId: string, item: NotifyItem, open: boolean): Promise<void> {
@@ -415,44 +418,70 @@ export class MobilePushSender {
     const previous = config.host.mobilePush.panelStates[event.panelId];
     const ended = event.reason === 'exit' || event.reason === 'destroyed';
     if (!ended && event.state === 'blocked' && previous !== 'blocked' && !this.inProgramAlertCooldown(event)) {
-      await this.notify(event, 'needs-input');
-      await this.nudgeWidgets();
+      await this.widgetsChanged(await this.notify(event, 'needs-input'));
       return;
     }
     if (previous === event.state) return;
     await this.save(withPanelState(config, event));
-    await this.nudgeWidgets();
+    await this.widgetsChanged();
   }
 
   /**
-   * An agent's state or a question changed: wakes each phone that has a Pane widget and has not
-   * been woken in the last `WIDGET_NUDGE_MS`, so the app rebuilds the widgets' snapshot. A phone
-   * still inside that time is woken once when it ends, however many changes came meanwhile.
+   * An agent's state or a question changed. Every phone with a Pane widget now has a change
+   * waiting, except those in `woken`, which an alert for this change has just woken. A waiting
+   * phone gets one silent push: at once when it has not been woken in the last `WIDGET_NUDGE_MS`,
+   * otherwise when that time ends, however many changes came meanwhile. A phone nothing is waiting
+   * for is never sent one.
    */
-  private async nudgeWidgets(): Promise<void> {
+  private async widgetsChanged(woken: ReadonlySet<string> = new Set()): Promise<void> {
+    const config = this.config();
+    for (const registration of config.host.mobilePush.registrations) {
+      if (woken.has(registration.id)) this.wokeUp(registration.id);
+      else if (registration.widgets && isLive(config, registration)) this.nudgeWaiting.add(registration.id);
+    }
+    await this.sendWaitingNudges();
+  }
+
+  /** The phone's app ran, or will for a push just accepted: nothing waits for it, and its quiet time starts. */
+  private wokeUp(registrationId: string): void {
+    this.nudgedAt.set(registrationId, Date.now());
+    this.nudgeWaiting.delete(registrationId);
+  }
+
+  private async sendWaitingNudges(): Promise<void> {
+    if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = null;
     const now = Date.now();
     let next = Infinity;
-    for (const registration of this.config().host.mobilePush.registrations) {
-      if (!registration.widgets || !isLive(this.config(), registration)) continue;
-      const due = (this.nudgedAt.get(registration.id) ?? -Infinity) + WIDGET_NUDGE_MS;
+    for (const id of [...this.nudgeWaiting]) {
+      const config = this.config();
+      const registration = config.host.mobilePush.registrations.find(item => item.id === id);
+      if (!registration?.widgets || !isLive(config, registration)) {
+        this.nudgeWaiting.delete(id);
+        continue;
+      }
+      const due = (this.nudgedAt.get(id) ?? -Infinity) + WIDGET_NUDGE_MS;
       if (now < due) {
         next = Math.min(next, due);
         continue;
       }
-      this.nudgedAt.set(registration.id, now);
+      // Stamped before the send, so a push that fails is tried again in 20 minutes, not on every change.
+      this.nudgedAt.set(id, now);
       this.askForGrant(registration);
       try {
         await this.deliverNudge(registration);
+        this.nudgeWaiting.delete(id);
         console.log('[Pane mobile push] Delivered', { platform: registration.platform, kind: 'widgets' });
       } catch (error) {
+        next = Math.min(next, now + WIDGET_NUDGE_MS);
         await this.deliveryFailed(registration, 'widgets', error instanceof ProviderDeliveryError ? error : null);
       }
     }
-    if (next === Infinity || this.nudgeTimer) return;
+    if (next === Infinity) return;
     this.nudgeTimer = setTimeout(() => {
       this.nudgeTimer = null;
-      void this.mutate(() => this.nudgeWidgets()).catch(() => console.warn('[Pane mobile push] Could not send a widget update'));
-    }, next - now);
+      void this.mutate(() => this.sendWaitingNudges()).catch(() => console.warn('[Pane mobile push] Could not send a widget update'));
+    }, Math.max(0, next - Date.now()));
     this.nudgeTimer.unref?.();
   }
 
@@ -494,9 +523,11 @@ export class MobilePushSender {
     return false;
   }
 
-  private async notify(event: PanelAgentStatusEvent, kind: AttentionKind): Promise<void> {
+  /** Sends the alert, and returns the phones whose app it wakes (iPhones: the alert carries `content-available`). */
+  private async notify(event: PanelAgentStatusEvent, kind: AttentionKind): Promise<Set<string>> {
+    const woken = new Set<string>();
     const config = this.config();
-    if (!hasLiveRegistration(config)) return;
+    if (!hasLiveRegistration(config)) return woken;
     const sequence = config.host.mobilePush.attentionSequence + 1;
     const eventId = `pane:${event.sessionId}:${event.panelId}:${kind}:${sequence}`;
     const updatedConfig = withPanelState(config, event, sequence);
@@ -507,12 +538,17 @@ export class MobilePushSender {
       this.askForGrant(registration);
       try {
         await this.deliver(registration, eventId, event, kind);
+        if (registration.platform === 'ios') {
+          woken.add(registration.id);
+          this.wokeUp(registration.id);
+        }
         await this.markDelivered(registration.id, eventId);
         console.log('[Pane mobile push] Delivered', { platform: registration.platform, kind });
       } catch (error) {
         await this.deliveryFailed(registration, kind, error instanceof ProviderDeliveryError ? error : null);
       }
     }
+    return woken;
   }
 
   private async deliver(registration: RemoteMobilePushRegistration, eventId: string, event: PanelAgentStatusEvent, kind: AttentionKind): Promise<void> {
@@ -526,7 +562,6 @@ export class MobilePushSender {
     // `content-available` wakes the app behind the alert, which refreshes the home-screen widgets.
     const payload: JsonObject = { ...routing, aps: { alert: { title, body }, sound: 'default', 'thread-id': subject.groupPaneId, 'content-available': 1 } };
     if (registration.platform === 'ios') {
-      this.nudgedAt.set(registration.id, Date.now());
       const credentials = readApnsCredentials(this.configManager.getConfig().apns);
       const relay = credentials ? null : relayForPush();
       if (credentials) await this.sendApns(registration, credentials, { collapseId, payload });
