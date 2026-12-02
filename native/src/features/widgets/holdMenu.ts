@@ -105,5 +105,5 @@ export function androidLabel(text: string, max = ANDROID_LABEL): string {
   const head = clean.slice(0, max - 1);
   const space = head.lastIndexOf(' ');
   // A first word longer than the label is cut where it must be.
-  return `${(space > max / 2 ? head.slice(0, space) : head).replace(/[\s,.;:·-]+$/u, '')}…`;
+  return `${(space > max / 2 ? head.slice(0, space) : head).replace(/[\s,.;:\u00b7-]+$/u, '')}…`;
 }
