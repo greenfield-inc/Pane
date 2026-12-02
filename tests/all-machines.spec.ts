@@ -527,18 +527,21 @@ test('a Session row shows its avatar at the row\'s padding, and while it works a
   await page.screenshot({ path: testInfo.outputPath('j18-all-machines-rows.png') });
 });
 
-test('while Profiles is open, All machines lists its profiles under the Profiles row, as one machine does (#1789 review F-2)', async ({ page }) => {
+test('in All machines, Profiles is one sidebar item too: it opens the Profiles screen, with no list under it (D-518)', async ({ page }) => {
   const summary = (name: string, title: string) => ({ name, ref: `greenfield/${name}`, entry: `agents/${name}.md`, harness: 'claude', title, tree: [] });
   const overview: ProfilesOverview = { machine: 'studio-mac', plugins: [{ name: 'greenfield', version: '0.1.0', bundled: true, edited: false, files: [], profiles: [summary('orchestrator', 'Orchestrator'), summary('business', 'Business')] }] };
   await openAllMachines(page, 'light', { extra: { initialConfig: PROFILES_ON, profileEditor: { overview, files: {} } } });
   await page.getByTestId('profiles-nav').click();
-  const section = page.getByTestId('all-machines-sidebar').getByTestId('profiles-sidebar');
-  await expect(section.locator('[data-sidebar-key^="profile:"]')).toHaveCount(2);
-  await expect(section.getByTestId('profiles-sidebar-new')).toBeVisible();
-  await section.getByTestId('profiles-sidebar-greenfield/business').click();
+  await expect(page.getByTestId('profiles-view')).toBeVisible();
+  const sidebar = page.getByTestId('all-machines-sidebar');
+  await expect(sidebar.getByTestId('profiles-sidebar')).toHaveCount(0);
+  await expect(sidebar.locator('[data-sidebar-key^="profile:"]')).toHaveCount(0);
+  await page.getByTestId('profile-row-greenfield-business').click();
   await expect(page.getByTestId('profiles-title')).toHaveText('Business');
+  await page.getByTestId('profiles-back').click();
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
   await page.getByTestId('profiles-nav').click();
-  await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-view')).toHaveCount(0);
 });
 
 test('a working Session with approvals waiting reads spinner, badge, machine mark (T-63)', async ({ page }) => {

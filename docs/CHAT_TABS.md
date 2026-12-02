@@ -663,10 +663,9 @@ sidebar's **Profiles** tab lists every profile Agent Farm's
 `profiles list --json` lists (greenfield's Orchestrator, Business and SEO, and
 any of your own), pinned ones first, each with Agent Farm's title, description
 and SVG photo. Every other role is an agent a profile links to, and shows in its
-tree. While the tab is open, the left sidebar lists the same profiles under its
-**Profiles** row (pinned first, then New profile), and Sessions move down until
-you leave; one click there opens any profile, and the open one is highlighted.
-The back arrow in a profile's top bar (or Esc) returns to All profiles. With Profiles off there is no tab
+tree. **Profiles** is a single item in the left sidebar (in both the one-machine
+and All machines views); a profile is opened from the list, and the back arrow in
+its top bar (or Esc) returns to All profiles. With Profiles off there is no tab
 and its channels refuse. A profile opens on its cover page,
 `covers/<profile>.html` or `.md` in the plugin when there is one (HTML is shown in
 a sandboxed frame with no scripts and no network), otherwise one Pane makes from

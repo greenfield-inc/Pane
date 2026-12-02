@@ -1,11 +1,7 @@
-import { ChevronDown, Plus, UserCheck } from 'lucide-react';
+import { UserCheck } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { profileDisplayName } from '../../utils/profileAvatar';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
-import { useProfilesStore } from '../../stores/profilesStore';
-import { ProfileAvatar } from './ProfileAvatar';
-import { splitPinned, usePinnedProfiles } from './profilePins';
 import { toggleProfiles } from './profilesNavigation';
 
 /** The sidebar row classes ProjectSessionList's other entries use (Loops, Approvals, To-dos). */
@@ -19,97 +15,30 @@ function useProfilesShown(): boolean {
 
 /**
  * Profiles (T-63), under To-dos: opens the Profiles tab, and clicked again returns to the view you
- * left. While it is open, its profiles are listed under it, in both the one-machine and the All
- * machines sidebar (#1789 review F-2). Desktop only, and only with the Profiles switch on (D-474);
- * off, the sidebar is main's.
+ * left. It is a single row in both the one-machine and the All machines sidebar: the profiles are
+ * picked in the Profiles screen, whose back arrow returns to All profiles (D-518 removed the list
+ * round 5 put under this row). Desktop only, and only with the Profiles switch on (D-474); off, the
+ * sidebar is main's.
  */
 export function ProfilesNavRow() {
   const open = useNavigationStore(state => state.activeView === 'profiles');
   if (!useProfilesShown()) return null;
   return (
-    <>
-      <button
-        type="button"
-        data-testid="profiles-nav"
-        data-sidebar-item
-        data-sidebar-key="profiles"
-        // Not aria-expanded: the sidebar keeps focus on a toggle, and Enter here goes into Profiles.
-        aria-pressed={open}
-        aria-label="Profiles"
-        title="Profiles"
-        onClick={toggleProfiles}
-        className={cn(ROW, open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
-      >
-        <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Profiles</span>
-        {open && <ChevronDown className="ml-auto h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />}
-      </button>
-      {open && <ProfilesSidebarSection />}
-    </>
-  );
-}
-
-/** One profile in the sidebar: its photo and name; clicking shows its cover in the Profiles tab. */
-function SidebarProfileRow({ plugin, name, refName, title, pinned, selected }: { plugin: string; name: string; refName: string; title?: string; pinned: boolean; selected: boolean }) {
-  const label = title ?? profileDisplayName(refName);
-  return (
     <button
       type="button"
+      data-testid="profiles-nav"
       data-sidebar-item
-      data-sidebar-key={`profile:${refName}`}
-      data-testid={`profiles-sidebar-${refName}`}
-      aria-current={selected ? 'page' : undefined}
-      title={`${label} · ${refName}`}
-      onClick={() => useProfilesStore.getState().open(plugin, name)}
-      // Selected reads like the open Session row, not a hover (build 17 feedback 4).
-      className={cn(ROW, 'pl-[30px]', selected ? 'bg-surface-selected font-medium text-text-primary hover:bg-surface-selected' : 'text-text-secondary')}
+      data-sidebar-key="profiles"
+      // Not aria-expanded: the sidebar keeps focus on a toggle, and Enter here goes into Profiles.
+      aria-pressed={open}
+      aria-label="Profiles"
+      title="Profiles"
+      onClick={toggleProfiles}
+      className={cn(ROW, open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
     >
-      <ProfileAvatar profileRef={refName} size={16} />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {pinned && <span className="shrink-0 text-[11px] text-text-tertiary">pinned</span>}
+      <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+      <span>Profiles</span>
     </button>
-  );
-}
-
-/**
- * The profiles under the Profiles row while the tab is open (T-63 round 5, layout (a)), the way
- * To-dos lists its items: pinned first, then the rest, then New profile. Clicking one shows its
- * cover; the Sessions and Projects below move down while it is open and come back when you leave.
- */
-function ProfilesSidebarSection() {
-  // The Profiles tab, open beside it, loads the list (#1789 review F-6).
-  const overview = useProfilesStore(state => state.overview);
-  const place = useProfilesStore(state => state.place);
-  const pins = usePinnedProfiles();
-  const { pinned, rest } = splitPinned(overview?.plugins ?? [], pins);
-  const row = ({ plugin, profile }: (typeof pinned)[number], isPinned: boolean) => (
-    <SidebarProfileRow
-      key={profile.ref}
-      plugin={plugin.name}
-      name={profile.name}
-      refName={profile.ref}
-      title={profile.title}
-      pinned={isPinned}
-      selected={place.level === 'profile' && place.plugin === plugin.name && place.profile === profile.name}
-    />
-  );
-  return (
-    <div role="group" aria-label="Profiles" data-testid="profiles-sidebar">
-      {pinned.map(item => row(item, true))}
-      {pinned.length > 0 && rest.length > 0 && <div role="presentation" className="my-1 ml-[30px] mr-4 border-t border-border-primary" />}
-      {rest.map(item => row(item, false))}
-      <button
-        type="button"
-        data-sidebar-item
-        data-sidebar-key="profiles-new"
-        data-testid="profiles-sidebar-new"
-        onClick={() => useProfilesStore.getState().setCreating(true)}
-        className={cn(ROW, 'pl-[30px] text-text-tertiary')}
-      >
-        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>New profile</span>
-      </button>
-    </div>
   );
 }
 

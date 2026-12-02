@@ -195,6 +195,13 @@ async function openProfilesTab(page: Page, options: Omit<ProfilesOptions, 'on'> 
   await expect(page.getByTestId('profiles-view')).toBeVisible();
 }
 
+/** Another profile, from the Profiles screen: back to All profiles with the arrow, then its row (D-518: no sidebar list). */
+async function openProfile(page: Page, plugin: string, name: string): Promise<void> {
+  const back = page.getByTestId('profiles-back');
+  if (await back.isVisible()) await back.click();
+  await page.getByTestId(`profile-row-${plugin}-${name}`).click();
+}
+
 /** Back to the list page: Esc, from anywhere but a text field (round 5 dropped the ‹ Profiles pill). */
 async function backToList(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
@@ -303,7 +310,7 @@ test('a profile opens on its cover page: its own HTML in a sandbox, or one Pane 
   });
   expect(body.ran).toBeNull();
   expect(body.text).toContain('Runs one workstream');
-  await page.getByTestId('profiles-sidebar-greenfield/business').click();
+  await openProfile(page, 'greenfield', 'business');
   const cover = page.getByTestId('profiles-generated-cover');
   await expect(cover.getByRole('heading', { name: 'Business', exact: true })).toBeVisible();
   await expect(cover).toContainText('Answers BloomText support tickets and escalates refunds to you.');
@@ -533,8 +540,9 @@ test('New subagent, skill and reference add a file to the tree and open it; New 
     await expect(page.getByTestId('profiles-path')).toHaveText(path);
     await expect(page.getByTestId(`profiles-file-${path}`).first()).toBeVisible();
   }
-  // New profile, from the sidebar's row.
-  await page.getByTestId('profiles-sidebar-new').click();
+  // New profile, from All profiles (D-518: the sidebar has no New profile row).
+  await page.getByTestId('profiles-back').click();
+  await page.getByTestId('profiles-new').click();
   await page.getByTestId('profiles-new-dialog').getByLabel('Name').fill('researcher');
   await page.getByTestId('profiles-new-create').click();
   await expect(page.getByTestId('profiles-title')).toHaveText('Researcher');
@@ -557,7 +565,7 @@ test('a sample photo shows in the profile and its Session row; removing it bring
   await expect(row.getByTestId('profile-avatar').first()).toHaveAttribute('data-avatar', 'initials');
   await page.keyboard.press('Escape');
   // The Orchestrator has greenfield's own photo: yours replaces it, and removing yours brings it back.
-  await page.getByTestId('profiles-sidebar-greenfield/orchestrator').click();
+  await openProfile(page, 'greenfield', 'orchestrator');
   await expect(avatar.locator('img')).toHaveAttribute('src', ORCHESTRATOR_PHOTO);
   await page.getByTestId('profile-photo').click();
   await expect(page.getByRole('menuitem', { name: 'Remove my photo' })).toBeDisabled();
@@ -704,29 +712,25 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
-test('while Profiles is open the sidebar lists every profile, pinned first; one click shows a cover, the tree sits on the right (round 5)', async ({ page }) => {
+// D-518: the sidebar list round 5 added under Profiles is gone. Profiles is one sidebar item; the screen lists
+// the profiles, and a profile's back arrow returns to All profiles.
+test('Profiles is one sidebar item that opens the Profiles screen; a profile\'s back arrow returns to All profiles, and the tree sits on the right (D-518)', async ({ page }) => {
   await openProfilesTab(page, { pins: ['greenfield/business'] });
-  const section = page.getByTestId('profiles-sidebar');
-  await expect(page.getByTestId('profiles-nav')).toHaveAttribute('aria-pressed', 'true');
-  const rows = section.locator('[data-sidebar-key^="profile:"]');
-  await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toHaveAttribute('data-testid', 'profiles-sidebar-greenfield/business');
-  await expect(rows.nth(0)).toContainText('Businesspinned');
-  await expect(rows.nth(1)).toHaveAttribute('data-testid', 'profiles-sidebar-greenfield/orchestrator');
-  await expect(rows.nth(1)).not.toContainText('pinned');
-  await expect(section.getByTestId('profiles-sidebar-new')).toBeVisible();
-  // Sessions move down under the section.
-  const sectionBox = await section.boundingBox();
+  const nav = page.getByTestId('profiles-nav');
+  await expect(nav).toHaveAttribute('aria-pressed', 'true');
+  // No list under the item: no profile rows, no New profile row; Sessions follow straight after.
+  await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').locator('[data-sidebar-key^="profile:"]')).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').locator('[data-sidebar-key="profiles-new"]')).toHaveCount(0);
+  const navBox = await nav.boundingBox();
   const sessionsBox = await page.getByTestId('sessions-section-header').boundingBox();
-  expect(sessionsBox!.y).toBeGreaterThan(sectionBox!.y + sectionBox!.height - 1);
-  // One click from the list, and from one profile to another.
-  await rows.nth(1).click();
+  expect(sessionsBox!.y - (navBox!.y + navBox!.height)).toBeLessThan(40);
+  // The screen lists the profiles, pinned first.
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
+  await expect(page.getByTestId('profiles-pinned-heading')).toBeVisible();
+  await page.getByTestId('profile-row-greenfield-orchestrator').click();
   await expect(page.getByTestId('profiles-title')).toHaveText('Orchestrator');
-  await expect(rows.nth(1)).toHaveAttribute('aria-current', 'page');
-  // The open profile is highlighted like the open Session row, not just hovered (build 17 feedback 4).
-  await expect(rows.nth(1)).toHaveClass(/\bbg-surface-selected\b/);
-  await expect(rows.nth(0)).not.toHaveClass(/\bbg-surface-selected\b/);
-  // A back arrow in the top bar returns to All profiles; the sidebar list stays (build 17 feedback 4).
+  // A back arrow in the top bar, left of the title, returns to All profiles.
   const back = page.getByTestId('profiles-back');
   await expect(back).toHaveAccessibleName('All profiles');
   const backBox = await back.boundingBox();
@@ -734,10 +738,7 @@ test('while Profiles is open the sidebar lists every profile, pinned first; one 
   expect(backBox!.x).toBeLessThan(titleBox!.x);
   await back.click();
   await expect(page.getByTestId('profiles-list')).toBeVisible();
-  await expect(rows).toHaveCount(3);
-  await expect(section.locator('[aria-current="page"]')).toHaveCount(0);
-  await rows.nth(1).click();
-  await expect(page.getByTestId('profiles-title')).toHaveText('Orchestrator');
+  await page.getByTestId('profile-row-greenfield-orchestrator').click();
   // The tree is a right sidebar beside the file.
   const tree = await page.getByTestId('profiles-tree').boundingBox();
   const file = await page.getByTestId('profiles-editor-pane').boundingBox();
@@ -746,20 +747,11 @@ test('while Profiles is open the sidebar lists every profile, pinned first; one 
   await page.getByTestId('profiles-tree-orchestrator/instructions').click();
   await page.getByTestId('profiles-file-instructions/standing-rules.md').click();
   await expect(page.getByTestId('profiles-path')).toHaveText('instructions/standing-rules.md');
-  await rows.nth(0).click();
-  await expect(page.getByTestId('profiles-title')).toHaveText('Business');
-  await expect(rows.nth(1)).not.toHaveAttribute('aria-current', 'page');
-  // ↓ moves through the section in the sidebar's keyboard order.
-  await rows.nth(0).focus();
-  await page.keyboard.press('ArrowDown');
-  await expect(rows.nth(1)).toBeFocused();
-  // Esc goes back to the list even from a focused row in the sidebar (#1789 review F-5); the section
-  // stays while Profiles is open, and goes when you leave.
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('profiles-list')).toBeVisible();
-  await expect(section).toBeVisible();
-  await page.getByTestId('profiles-nav').click();
-  await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);
+  // Esc also goes back to the list; the item, clicked again, leaves Profiles.
+  await backToList(page);
+  await nav.click();
+  await expect(page.getByTestId('profiles-view')).toHaveCount(0);
+  await expect(nav).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('with Profiles off, there is no Profiles row or page, and nothing reads profiles', async ({ page }) => {
@@ -813,7 +805,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByTestId('profiles-edit').click();
     await shot(page, `page-edit-${theme}`);
     await page.getByTestId('profiles-cancel').click();
-    await page.getByTestId('profiles-sidebar-greenfield/business').click();
+    await openProfile(page, 'greenfield', 'business');
     await expect(page.getByTestId('profiles-generated-cover')).toBeVisible();
     await shot(page, `page-cover-generated-${theme}`);
     await page.getByTestId('profiles-edit-details').click();
@@ -1032,7 +1024,7 @@ test('Markdown, a cover file and a generated cover share one centred 56rem colum
   expect(markdown.offCentre).toBeLessThan(2);
 
   // The cover Pane makes for a profile without a cover file.
-  await page.getByTestId('profiles-sidebar-greenfield/business').click();
+  await openProfile(page, 'greenfield', 'business');
   const generated = await column(page.getByTestId('profiles-cover-column'), filePane);
   expect(generated.width).toBeCloseTo(56 * 16, 0);
   expect(generated.offCentre).toBeLessThan(2);
