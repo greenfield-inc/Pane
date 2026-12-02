@@ -7,8 +7,9 @@ struct RecentWidget: Widget {
   let kind = "PaneRecentWidget"
 
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: kind, provider: PaneTimelineProvider()) { entry in
+    AppIntentConfiguration(kind: kind, intent: AppearanceIntent.self, provider: PaneTimelineProvider()) { entry in
       RecentWidgetView(entry: entry)
+        .environment(\.appearance, entry.appearance)
     }
     .configurationDisplayName("Recent Panes")
     .description("Your pinned and recent Panes with their latest status. Tap one to open it.")

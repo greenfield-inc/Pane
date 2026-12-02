@@ -5,12 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.ColorFilter
+import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
@@ -19,6 +21,7 @@ import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
@@ -98,18 +101,25 @@ internal object WidgetSizes {
 
 /**
  * What every Pane widget does to draw: read the snapshot file, keep the redraw timer running,
- * then draw [content] and draw it again whenever a new frame is published (see [WidgetStore]).
+ * then draw [content] in this widget's appearance, and draw it again whenever a new frame is
+ * published (see [WidgetStore]) or the person picks another appearance (see [AppearanceStore]).
  */
 internal suspend fun GlanceAppWidget.provideSnapshotContent(
   context: Context,
+  id: GlanceId,
   content: @Composable (snapshot: WidgetSnapshot, now: Long, layout: WidgetLayout) -> Unit,
 ) {
   WidgetStore.reload(context)
   WidgetRefreshWorker.sync(context)
+  AppearanceStore.load(context)
+  val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
   provideContent {
     val frame by WidgetStore.frame.collectAsState()
-    GlanceTheme {
-      content(frame.snapshot, frame.now, WidgetSizes.layoutFor(LocalSize.current))
+    val picks by AppearanceStore.picks.collectAsState()
+    CompositionLocalProvider(LocalAppearance provides (picks[widgetId] ?: Appearance.System)) {
+      GlanceTheme {
+        content(frame.snapshot, frame.now, WidgetSizes.layoutFor(LocalSize.current))
+      }
     }
   }
 }
@@ -131,11 +141,13 @@ internal fun GlanceModifier.opens(link: String, spoken: String): GlanceModifier 
  * A filled shape with round corners. Android 12 and later can round a view's corners; older
  * versions cannot, so there the shape is drawn square.
  */
-internal fun GlanceModifier.rounded(color: ColorProvider, radius: Dp): GlanceModifier =
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) background(color).cornerRadius(radius) else background(color)
+internal fun GlanceModifier.rounded(color: ColorProvider, radius: Dp): GlanceModifier = rounded(Fill(color), radius)
+
+internal fun GlanceModifier.rounded(fill: Fill, radius: Dp): GlanceModifier =
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) fill(fill).cornerRadius(radius) else fill(fill)
 
 /**
- * The widget's own surface: Material You's widget colour, the system's widget corner radius and
+ * The widget's own surface: the appearance's container colour, the system's widget corner radius and
  * the padding around the content. With [link] the whole widget is one tap target.
  */
 @Composable
@@ -145,7 +157,7 @@ internal fun WidgetFrame(
   spoken: String = "",
   content: @Composable () -> Unit,
 ) {
-  val surface = GlanceModifier.fillMaxSize().appWidgetBackground().background(Ink.container)
+  val surface = GlanceModifier.fillMaxSize().appWidgetBackground().fill(Ink.container)
   // Before Android 12 a widget can't round its own corners, and launchers there draw them square.
   val shaped = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
     surface.cornerRadius(android.R.dimen.system_app_widget_background_radius)
@@ -258,7 +270,12 @@ internal fun Hairline() {
 /** A grey bar standing in for text while the first snapshot loads. */
 @Composable
 internal fun Bone(modifier: GlanceModifier, color: ColorProvider) {
-  Spacer(modifier.rounded(color, 4.dp))
+  Bone(modifier, Fill(color))
+}
+
+@Composable
+internal fun Bone(modifier: GlanceModifier, fill: Fill) {
+  Spacer(modifier.rounded(fill, 4.dp))
 }
 
 /** The amber bar with the "can't reach" sentence. */

@@ -32,12 +32,17 @@ class NeedsYouWidget : GlanceAppWidget() {
   override val sizeMode = SizeMode.Responsive(WidgetSizes.all)
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
-    provideSnapshotContent(context) { snapshot, now, layout -> NeedsYou(snapshot, now, layout) }
+    provideSnapshotContent(context, id) { snapshot, now, layout -> NeedsYou(snapshot, now, layout) }
   }
 }
 
 class NeedsYouWidgetReceiver : GlanceAppWidgetReceiver() {
   override val glanceAppWidget: GlanceAppWidget = NeedsYouWidget()
+
+  override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    super.onDeleted(context, appWidgetIds)
+    AppearanceStore.forget(context, appWidgetIds)
+  }
 }
 
 @Composable

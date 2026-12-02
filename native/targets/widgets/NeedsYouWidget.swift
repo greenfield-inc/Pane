@@ -8,8 +8,9 @@ struct NeedsYouWidget: Widget {
   let kind = "PaneNeedsYouWidget"
 
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: kind, provider: PaneTimelineProvider()) { entry in
+    AppIntentConfiguration(kind: kind, intent: AppearanceIntent.self, provider: PaneTimelineProvider()) { entry in
       NeedsYouWidgetView(entry: entry)
+        .environment(\.appearance, entry.appearance)
     }
     .configurationDisplayName("Needs you")
     .description("What is waiting on your answer, and what your agents are doing.")

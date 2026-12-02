@@ -30,18 +30,24 @@ struct WidgetFrame<Content: View>: View {
   @Environment(\.widgetFamily) private var widgetFamily
   @Environment(\.widgetRenderingMode) private var renderingMode
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.appearance) private var appearance
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   var body: some View {
     let family = PaneFamily(widgetFamily)
+    // Light and Dark hold the widget to one palette; System follows the phone.
+    let dark = appearance.isDark(in: colorScheme)
     let look = Look.make(
-      dark: colorScheme == .dark,
+      dark: dark,
       fullColor: renderingMode == .fullColor && !family.isAccessory,
       linksAllowed: family.allowsLinks,
       textScale: Look.textScale(for: dynamicTypeSize)
     )
     content(family)
       .environment(\.look, look)
+      // System styles used below (a secondary text colour, say) follow the pick too,
+      // where iOS leaves the widget its colours.
+      .environment(\.colorScheme, !look.fullColor ? colorScheme : dark ? .dark : .light)
       .widgetURL(url)
       .containerBackground(for: .widget) {
         if family == .circular {

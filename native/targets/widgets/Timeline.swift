@@ -8,17 +8,20 @@ struct PaneEntry: TimelineEntry {
   let date: Date
   let snapshot: WidgetSnapshot
   let now: Date
+  /// What the person picked for this widget (Appearance.swift).
+  let appearance: WidgetAppearance
 
-  init(date: Date, snapshot: WidgetSnapshot, now: Date? = nil) {
+  init(date: Date, snapshot: WidgetSnapshot, appearance: WidgetAppearance = .system, now: Date? = nil) {
     self.date = date
     self.snapshot = snapshot
+    self.appearance = appearance
     self.now = now ?? date
   }
 
   /// The sample from the design, three minutes after its last update.
-  static func sample(date: Date = Date()) -> PaneEntry {
+  static func sample(date: Date = Date(), appearance: WidgetAppearance = .system) -> PaneEntry {
     let snapshot = SampleSnapshot.snapshot
-    return PaneEntry(date: date, snapshot: snapshot, now: snapshot.updatedAt.addingTimeInterval(3 * 60))
+    return PaneEntry(date: date, snapshot: snapshot, appearance: appearance, now: snapshot.updatedAt.addingTimeInterval(3 * 60))
   }
 }
 
@@ -32,15 +35,17 @@ struct PaneEntry: TimelineEntry {
 /// app reloads the timeline whenever it saves a new snapshot. Without the app,
 /// WidgetKit is asked for a new timeline every `reloadAfter`, and making one
 /// reads the computers from here (Refresh.swift).
-struct PaneTimelineProvider: TimelineProvider {
+struct PaneTimelineProvider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> PaneEntry {
     .sample()
   }
 
-  func getSnapshot(in context: Context, completion: @escaping (PaneEntry) -> Void) {
+  func snapshot(for configuration: AppearanceIntent, in context: Context) async -> PaneEntry {
     // The widget gallery shows the sample, so a phone with nothing paired
     // still previews what the widget is for.
-    completion(context.isPreview ? .sample() : PaneEntry(date: Date(), snapshot: SnapshotStore.load()))
+    context.isPreview
+      ? .sample(appearance: configuration.appearance)
+      : PaneEntry(date: Date(), snapshot: SnapshotStore.load(), appearance: configuration.appearance)
   }
 
   /// How long after a timeline is made WidgetKit is asked for the next one,
@@ -49,28 +54,25 @@ struct PaneTimelineProvider: TimelineProvider {
   /// reloads a day and spends fewer on one that is rarely seen.
   static let reloadAfter: TimeInterval = 15 * 60
 
-  func getTimeline(in context: Context, completion: @escaping (Timeline<PaneEntry>) -> Void) {
+  func timeline(for configuration: AppearanceIntent, in context: Context) async -> Timeline<PaneEntry> {
     // Without computers handed over by the app there is nothing to read here:
     // the timeline is the saved snapshot, as before.
     guard WidgetRefresh.hasHandoff else {
-      completion(PaneTimelineProvider.timeline(reloads: false))
-      return
+      return PaneTimelineProvider.timeline(reloads: false, appearance: configuration.appearance)
     }
-    Task {
-      // Reads the computers when the snapshot is old enough; otherwise, and
-      // whenever the read fails, the saved snapshot is drawn.
-      await WidgetRefresh.runIfDue()
-      completion(PaneTimelineProvider.timeline(reloads: true))
-    }
+    // Reads the computers when the snapshot is old enough; otherwise, and
+    // whenever the read fails, the saved snapshot is drawn.
+    await WidgetRefresh.runIfDue()
+    return PaneTimelineProvider.timeline(reloads: true, appearance: configuration.appearance)
   }
 
   /// The saved snapshot as a timeline. With `reloads`, WidgetKit is asked to
   /// come back in `reloadAfter`; without, when the last entry has been shown.
-  static func timeline(reloads: Bool, now: Date = Date()) -> Timeline<PaneEntry> {
+  static func timeline(reloads: Bool, appearance: WidgetAppearance, now: Date = Date()) -> Timeline<PaneEntry> {
     let snapshot = SnapshotStore.load()
     let updatedAt = snapshot.state == .ready ? snapshot.updatedAt : nil
     let entries = entryDates(from: now, updatedAt: updatedAt).map {
-      PaneEntry(date: $0, snapshot: snapshot)
+      PaneEntry(date: $0, snapshot: snapshot, appearance: appearance)
     }
     return Timeline(entries: entries, policy: reloads ? .after(now.addingTimeInterval(reloadAfter)) : .atEnd)
   }

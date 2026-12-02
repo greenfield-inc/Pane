@@ -7,8 +7,9 @@ struct StatusBoardWidget: Widget {
   let kind = "PaneStatusBoardWidget"
 
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: kind, provider: PaneTimelineProvider()) { entry in
+    AppIntentConfiguration(kind: kind, intent: AppearanceIntent.self, provider: PaneTimelineProvider()) { entry in
       StatusBoardWidgetView(entry: entry)
+        .environment(\.appearance, entry.appearance)
     }
     .configurationDisplayName("Status board")
     .description("Counts across all your machines, and each machine's last two hours.")
