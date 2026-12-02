@@ -37,6 +37,19 @@ public class PaneWidgetsModule: Module {
         }
       }
     }
+
+    // Whether a Pane widget is placed on this iPhone, leaving the watch out.
+    // Only then is the widget extension given the computers to read by
+    // itself: Pane on a watch alone is no reason to keep a second copy of
+    // their tokens.
+    AsyncFunction("hasPhoneWidgets") { (promise: Promise) in
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        switch result {
+        case .success(let widgets): promise.resolve(!widgets.isEmpty)
+        case .failure(let error): promise.reject(WidgetListException(error.localizedDescription))
+        }
+      }
+    }
   }
 }
 

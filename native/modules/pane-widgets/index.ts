@@ -5,6 +5,8 @@ declare class PaneWidgetsNativeModule extends NativeModule {
   setSnapshot(json: string): Promise<void>;
   /** Whether any Pane widget is placed, or (iPhone) Pane is on a paired Apple Watch. */
   hasWidgets(): Promise<boolean>;
+  /** iPhone only: whether a Pane widget is placed on the phone itself, leaving the watch out. */
+  hasPhoneWidgets?(): Promise<boolean>;
 }
 
 const native = requireOptionalNativeModule<PaneWidgetsNativeModule>('PaneWidgets');
@@ -25,6 +27,14 @@ export const widgetsAvailable = native !== null;
  */
 export async function widgetsPlaced(): Promise<boolean> {
   return (await native?.hasWidgets()) ?? false;
+}
+
+/**
+ * iPhone: whether a Pane widget is placed on the phone itself. Pane on a paired Apple Watch does
+ * not count here: the watch is fed by the app, so the widget extension needs no computers to read.
+ */
+export async function phoneWidgetsPlaced(): Promise<boolean> {
+  return (await native?.hasPhoneWidgets?.()) ?? false;
 }
 
 export async function setWidgetSnapshot(json: string): Promise<void> {
