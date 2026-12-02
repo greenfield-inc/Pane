@@ -18,13 +18,15 @@ export interface ButtonProps {
   icon?: React.ReactNode;
   /** Drawn after the title, such as Next's chevron. */
   trailingIcon?: React.ReactNode;
+  /** Draws the icons alone, for a bar too narrow for words. The title is still what a screen reader says. */
+  iconOnly?: boolean;
   /** What a screen reader says in place of the title. */
   accessibilityLabel?: string;
   testID?: string;
   accessibilityHint?: string;
 }
 
-export function Button({ title, onPress, variant = 'primary', loading, disabled, icon, trailingIcon, accessibilityLabel, testID, accessibilityHint }: ButtonProps) {
+export function Button({ title, onPress, variant = 'primary', loading, disabled, icon, trailingIcon, iconOnly, accessibilityLabel, testID, accessibilityHint }: ButtonProps) {
   const theme = useTheme();
   const inactive = disabled || loading;
   const background = {
@@ -65,7 +67,7 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
     >
       <View style={styles.content}>
         {loading ? <ActivityIndicator color={variant === 'primary' ? theme.colors.onAccent : theme.colors.accentText} /> : icon}
-        <Text variant="callout" tone={tone} style={styles.label}>{title}</Text>
+        {iconOnly ? null : <Text variant="callout" tone={tone} style={styles.label}>{title}</Text>}
         {trailingIcon}
       </View>
     </Pressable>

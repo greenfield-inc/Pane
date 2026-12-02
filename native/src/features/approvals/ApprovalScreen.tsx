@@ -290,7 +290,7 @@ function ApprovalTopBar() {
           <View style={styles.barTitle} accessible accessibilityRole="header" accessibilityLabel="Approvals">
             <Text variant="headline" numberOfLines={1}>Approvals</Text>
           </View>
-          {current ? <MachineBadge machine={current} full /> : null}
+          {current ? <MachineBadge machine={current} /> : null}
         </View>
       </View>
       <ConnectionBar notice={notice} onRetry={retry} />
