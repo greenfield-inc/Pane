@@ -111,3 +111,28 @@ The Expo app in `native/` uses the same host commands and payload. It registers 
 **Home-screen widgets.** The Expo app has three widgets on Android and iPhone (Recent Panes, Needs you, Status board), drawn from one snapshot the app saves on the phone; see `native/README.md` (Home-screen widgets). The host's part is `mobile:status-history`: Pane records its own status in five-minute slots (`main/src/services/statusHistory.ts`, saved as `status-history.json` in the data folder) and the channel returns the last two hours as 24 letters (`shared/types/statusHistory.ts`): `b` an agent needed the person, `w` working, `d` an agent finished, `i` idle, `o` Pane was not running or the computer slept. It is a read that carries no names, so a device paired Read only may call it. Phones get the widgets only from a build with runtime 1.8 or newer.
 
 Provider credentials, Apple signing, Firebase setup, and physical-device delivery cannot be validated by this repository alone. In Apple Developer, create an App ID matching the final bundle ID, enable Push Notifications, create a second App ID for the widget extension (`com.dcouple.pane.mobile.widgets`), enable App Groups on both with the group `group.com.dcouple.pane.mobile`, create an APNs auth key, and configure an App Store Connect record/signing team before TestFlight upload. In Google Play/Firebase, create the Android app and give the host a sender identity as described above. iOS Simulator builds do not prove APNs delivery; A Google Play system image in the Android emulator does receive real FCM messages, so the Android path can be checked end to end without a device. Missing host delivery configuration produces an actionable registration error while ordinary remote terminal use continues.
+
+## iOS releases
+
+TestFlight builds of the Expo app in `native/` come from the `Native iOS TestFlight` workflow (`.github/workflows/native-testflight.yml`), on a GitHub-hosted Mac. Nobody builds on their own Mac.
+
+**When it uploads.** A push to `main` that touches `native/` or `pnpm-lock.yaml` first compares the commit before the push with the new one, using the Expo iOS fingerprint (`native/fingerprint.config.js`, the one the `Native Runtime` PR check compares), `runtimeVersion` and `version` in `native/app.json`. When any of the three changed, it builds, signs and uploads to TestFlight; otherwise the push is JavaScript only, ships over the air through `Native OTA Updates`, and the Mac job is skipped. A native change already bumps `runtimeVersion` (the `Native Runtime` check requires it), so merging one uploads the store build that carries it. It never submits for App Store review and never changes testers: add the build to a review or a test group in App Store Connect as before.
+
+**By hand.** `gh workflow run native-testflight.yml --ref main` builds the tip of `main` and uploads it. With `-f upload=false`, on any branch, it builds an unsigned archive and uploads nothing, which proves the app still builds. A pull request that changes the workflow or `scripts/ci-asc-build-number.mjs` runs that unsigned build too.
+
+**Build numbers.** Each upload asks App Store Connect for the highest build number of the app, across versions, and uses one more, or one past `ios.buildNumber` in `app.json` if that is higher. A build someone uploaded from Xcode is counted, so the two can't collide. The number is written into `app.json` on the runner only; the repository's `ios.buildNumber` is not bumped, and does not need to be. To ship a new version, change `version` in `app.json`, which also triggers an upload. Once a version is approved for the App Store, App Store Connect takes no more builds of it, so bump `version` before the next upload.
+
+**One at a time.** Uploads share one queue: a newer push waits for a running upload rather than cancelling it. GitHub keeps only the newest waiting run, so of several pushes during one upload, the last is built. A push whose build failed is not retried by later JavaScript-only pushes; run the workflow by hand on `main`.
+
+**Secrets.** Repository secrets, read by name only and never printed:
+
+| Secret | What it holds |
+| --- | --- |
+| `ASC_KEY_ID` | The App Store Connect API key's Key ID |
+| `ASC_ISSUER_ID` | The Issuer ID shown above the keys in App Store Connect › Users and Access › Integrations |
+| `ASC_KEY_P8` | The key's `.p8` file, base64-encoded: `base64 -i AuthKey_<KEY_ID>.p8 \| gh secret set ASC_KEY_P8 -R greenfield-inc/Pane` |
+| `APPLE_TEAM_ID` | The team that owns `com.dcouple.pane.mobile` (already set for macOS signing; the app's team is `FBM5YSF467`) |
+
+Create a **team** key (not an individual one) with the **Admin** role: automatic signing creates certificates, App IDs and provisioning profiles, including the widget extension's, and signs for distribution with Apple's cloud-managed certificate, which needs Admin. Missing secrets stop the run in its first step with an error naming each one, before the Mac builds anything. The key is decoded into the runner's temporary folder, outside the checkout, and deleted when the job ends.
+
+**When signing fails.** Every run is a new Mac, so Xcode may create a new Apple Development certificate for it. If a run fails with "already has an Apple Development signing certificate for this machine, but its private key is not installed" or reaches the team's certificate limit, revoke the stale Apple Development certificates Xcode created in Certificates, Identifiers & Profiles and run again. A failed run keeps `xcodebuild-archive.log` as the `xcodebuild-log` artifact.
