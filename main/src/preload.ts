@@ -471,6 +471,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     settings: (): Promise<IPCResponse> => ipcRenderer.invoke('device-settings:get'),
     updateSettings: (patch: { enabled?: boolean; iosMachineId?: string | null; maxBooted?: number }): Promise<IPCResponse> => ipcRenderer.invoke('device-settings:update', patch),
   },
+  /** Live dictation through the main process, which holds the key (main/src/ipc/dictationStream.ts). */
+  dictationStream: {
+    open: (): Promise<string> => ipcRenderer.invoke('dictation-stream:open'),
+    send: (streamId: string, data: string | Uint8Array): void => ipcRenderer.send('dictation-stream:send', streamId, data),
+    close: (streamId: string): void => ipcRenderer.send('dictation-stream:close', streamId),
+    onMessage: (callback: (streamId: string, text: string) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, streamId: string, text: string) => callback(streamId, text);
+      ipcRenderer.on('dictation-stream:message', listener);
+      return () => ipcRenderer.removeListener('dictation-stream:message', listener);
+    },
+    onClosed: (callback: (streamId: string) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, streamId: string) => callback(streamId);
+      ipcRenderer.on('dictation-stream:closed', listener);
+      return () => ipcRenderer.removeListener('dictation-stream:closed', listener);
+    },
+  },
   onNotesChanged: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('notes:changed', listener);

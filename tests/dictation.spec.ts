@@ -16,6 +16,16 @@ interface VoiceStub {
   drop(): void;
   /** How many live connections were opened. */
   opened(): number;
+  /** How many frames (audio and control) the window sent to the main process. */
+  frames(): number;
+  /** The streams the window asked the main process to close, in order. */
+  closedStreams(): string[];
+  /** Every microphone stream getUserMedia handed out. */
+  microphones: MediaStream[];
+  /** How many of them still capture: a track of theirs has not been stopped. */
+  microphonesLive(): number;
+  /** How many times the window asked for a Deepgram token; live dictation on a computer needs none. */
+  tokensAsked(): number;
   /** The microphone from now on: it opens, or getUserMedia refuses it the way a blocked, missing or busy one does. */
   microphone: Microphone;
   /** The system settings pages Pane was asked to open, in order. */
@@ -65,9 +75,13 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
     // SAFETY: installElectronApiMock defined window.electronAPI just before, with an invoke function.
     const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
     const invoke = api.invoke.bind(api);
+    let tokensAsked = 0;
     api.invoke = (channel, ...args) => {
       if (channel === 'remote:pwa-affordances') return Promise.resolve({ voiceTranscription: { availableModes, defaultMode: availableModes[0] ?? 'streaming' } });
-      if (channel === 'voice:deepgram-token') return Promise.resolve({ accessToken: 'test-token', expiresIn: 30, expiresAt: Date.now() + 30_000 });
+      if (channel === 'voice:deepgram-token') {
+        tokensAsked += 1;
+        return Promise.resolve({ accessToken: 'test-token', expiresIn: 30, expiresAt: Date.now() + 30_000 });
+      }
       // The host's cleanup pass: capitals and a full stop.
       if (channel === 'voice:finalize-streaming') return Promise.resolve({ mode: 'streaming', provider: 'deepgram/nova-3', text: cleaned, rawText: 'run the tests again and show me only the failures' });
       // This computer's privacy settings refuse the microphone while it is 'denied'.
@@ -96,39 +110,48 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
         const destination = context.createMediaStreamDestination();
         oscillator.connect(destination);
         oscillator.start();
+        window.__voice.microphones.push(destination.stream);
         return destination.stream;
       },
     });
-    // The live voice service. Every other socket (Vite's own) stays real.
-    let live: EventTarget | null = null;
+    // The live voice service, reached through this window's stream to the main process (preload's dictationStream).
+    let live: string | null = null;
     let opened = 0;
-    const RealSocket = window.WebSocket;
-    class VoiceSocket extends EventTarget {
-      readyState = 0;
-      constructor() {
-        super();
-        setTimeout(() => { this.readyState = 1; this.dispatchEvent(new Event('open')); }, 0);
-      }
-      send(): void {}
-      close(): void {
-        if (this.readyState === 3) return;
-        this.readyState = 3;
-        this.dispatchEvent(new Event('close'));
-      }
-    }
-    window.WebSocket = new Proxy(RealSocket, {
-      construct: (target, args: ConstructorParameters<typeof WebSocket>) => {
-        if (!String(args[0]).includes('deepgram')) return new target(...args);
+    let frames = 0;
+    const closedStreams: string[] = [];
+    const heard = new Set<(streamId: string, text: string) => void>();
+    const hungUp = new Set<(streamId: string) => void>();
+    // SAFETY: installElectronApiMock defined window.electronAPI; this adds the stream it does not have.
+    (api as typeof api & { dictationStream: object }).dictationStream = {
+      open: async () => {
         opened += 1;
-        const socket = new VoiceSocket();
-        live = socket;
-        return socket;
+        live = `dictation-${opened}`;
+        return live;
       },
-    });
+      send: () => { frames += 1; },
+      close: (streamId: string) => {
+        closedStreams.push(streamId);
+        if (live === streamId) live = null;
+      },
+      onMessage: (callback: (streamId: string, text: string) => void) => { heard.add(callback); return () => heard.delete(callback); },
+      onClosed: (callback: (streamId: string) => void) => { hungUp.add(callback); return () => hungUp.delete(callback); },
+    };
     window.__voice = {
-      say: (transcript, final) => live?.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'Results', is_final: final, channel: { alternatives: [{ transcript }] } }) })),
-      drop: () => { if (live instanceof VoiceSocket) live.close(); },
+      say: (transcript, final) => {
+        const streamId = live;
+        if (streamId) heard.forEach(listener => listener(streamId, JSON.stringify({ type: 'Results', is_final: final, channel: { alternatives: [{ transcript }] } })));
+      },
+      drop: () => {
+        const streamId = live;
+        live = null;
+        if (streamId) hungUp.forEach(listener => listener(streamId));
+      },
       opened: () => opened,
+      frames: () => frames,
+      closedStreams: () => closedStreams,
+      microphones: [],
+      microphonesLive: () => window.__voice.microphones.filter(stream => stream.getTracks().some(track => track.readyState === 'live')).length,
+      tokensAsked: () => tokensAsked,
       microphone: mic,
       settingsOpened: [],
       settings: 'opens',
@@ -378,17 +401,15 @@ test.describe('the terminal\'s mic', () => {
   test('a refused key is known by its error code, whatever its sentence says', async ({ page }) => {
     await openTerminal(page, { modes: ['streaming'] });
     await page.evaluate(() => {
-      // SAFETY: installElectronApiMock defined window.electronAPI, with an invoke function.
-      const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
-      const invoke = api.invoke.bind(api);
+      // SAFETY: installVoice gave window.electronAPI its dictation stream.
+      const stream = (window as typeof window & { electronAPI: { dictationStream: { open(): Promise<string> } } }).electronAPI.dictationStream;
       let refusals = 0;
-      api.invoke = (channel, ...args) => {
-        if (channel !== 'voice:deepgram-token') return invoke(channel, ...args);
+      stream.open = () => {
         refusals += 1;
         // First a coded refusal that names neither the key nor a status; then a coded error that is not about the key but mentions one.
         return Promise.reject(new Error(refusals === 1
-          ? "Error invoking remote method 'voice:deepgram-token': Error [ERR_VOICE_TOKEN_FORBIDDEN]: Deepgram said no."
-          : "Error invoking remote method 'voice:deepgram-token': Error [ERR_REMOTE_OFFLINE]: The host is offline, so its key could not be used."));
+          ? "Error invoking remote method 'dictation-stream:open': Error [ERR_VOICE_KEY_REJECTED]: Deepgram said no."
+          : "Error invoking remote method 'dictation-stream:open': Error [ERR_REMOTE_OFFLINE]: The host is offline, so its key could not be used."));
       };
     });
     const { screen, mic, line } = agentTab(page);
@@ -405,23 +426,76 @@ test.describe('the terminal\'s mic', () => {
   test('a voice service that refuses the key for "permissions" is not called a blocked microphone', async ({ page }, testInfo) => {
     await openTerminal(page, { modes: ['streaming'] });
     await page.evaluate(() => {
-      // SAFETY: installElectronApiMock defined window.electronAPI, with an invoke function.
-      const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
-      const invoke = api.invoke.bind(api);
-      // What Electron hands back when Deepgram forbids the key to create a token (voiceTranscriptionService.ts).
-      api.invoke = (channel, ...args) => channel === 'voice:deepgram-token'
-        ? Promise.reject(new Error("Error invoking remote method 'voice:deepgram-token': Error [ERR_VOICE_TOKEN_FORBIDDEN]: Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403: Insufficient permissions.). It needs a key with the Member role or higher. Nothing was recorded. Next: Save such a key there, or switch dictation to Recorded."))
-        : invoke(channel, ...args);
+      // SAFETY: installVoice gave window.electronAPI its dictation stream.
+      const stream = (window as typeof window & { electronAPI: { dictationStream: { open(): Promise<string> } } }).electronAPI.dictationStream;
+      // What Electron hands back when a voice stream passes on a refusal that speaks of permissions (main/src/ipc/dictationStream.ts).
+      stream.open = () => Promise.reject(new Error("Error invoking remote method 'dictation-stream:open': Error [ERR_VOICE_KEY_REJECTED]: Deepgram rejected the key saved on this computer (HTTP 403: Insufficient permissions.). Fix it in Pane on this computer: Settings › Integrations › Voice transcription. Nothing was recorded."));
     });
     const { screen, mic, line } = agentTab(page);
     await screen.hover();
     await mic.click();
-    await expect(line).toContainText('Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403: Insufficient permissions.).');
-    await expect(line).toContainText('switch dictation to Recorded');
+    await expect(line).toContainText('Deepgram rejected the key saved on this computer (HTTP 403: Insufficient permissions.).');
+    await expect(line).toContainText('Nothing was recorded.');
     await expect(line).not.toContainText('microphone');
     await expect(line.getByTestId('dictation-problem-action')).toHaveText('Open Settings');
     expect(await page.evaluate(() => window.__voice.settingsOpened)).toEqual([]);
-    await page.screenshot({ path: testInfo.outputPath('terminal-6c-key-may-not-create-tokens.png') });
+    await page.screenshot({ path: testInfo.outputPath('terminal-6c-key-refused.png') });
+  });
+
+  test('a live start that fails releases the microphone, and the stream when it had opened', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'] });
+    const { screen, mic, line } = agentTab(page);
+    // The stream does not open (a refused key, no answer, the shown computer offline): the microphone had opened first.
+    await page.evaluate(() => {
+      // SAFETY: installVoice gave window.electronAPI its dictation stream.
+      const stream = (window as typeof window & { electronAPI: { dictationStream: { open(): Promise<string> } } }).electronAPI.dictationStream;
+      const open = stream.open.bind(stream);
+      let refused = false;
+      stream.open = () => {
+        if (refused) return open();
+        refused = true;
+        return Promise.reject(new Error("Error invoking remote method 'dictation-stream:open': Error [ERR_VOICE_UPSTREAM]: Deepgram did not answer within 8 seconds, so live dictation did not start. Nothing was recorded."));
+      };
+    });
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('Deepgram did not answer');
+    expect(await page.evaluate(() => [window.__voice.microphones.length, window.__voice.microphonesLive(), window.__voice.closedStreams()])).toEqual([1, 0, []]);
+
+    // The stream opens, then the recorder will not start: the stream is closed in the main process too.
+    await page.evaluate(() => {
+      const Recorder = window.MediaRecorder;
+      window.MediaRecorder = new Proxy(Recorder, {
+        construct: () => {
+          window.MediaRecorder = Recorder;
+          throw new DOMException('The recorder could not start', 'NotSupportedError');
+        },
+      });
+    });
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('The recorder could not start');
+    expect(await page.evaluate(() => [window.__voice.microphones.length, window.__voice.microphonesLive(), window.__voice.closedStreams()])).toEqual([2, 0, ['dictation-1']]);
+
+    // And the next start records as usual.
+    await screen.hover();
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    expect(await page.evaluate(() => window.__voice.microphonesLive())).toBe(1);
+  });
+
+  test('live dictation streams through the computer: the window sends its audio to the main process and asks for no token', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'] });
+    const { screen, mic } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    // The recorder hands over a chunk of audio every quarter second.
+    await expect.poll(() => page.evaluate(() => window.__voice.frames())).toBeGreaterThan(0);
+    await page.evaluate(() => window.__voice.say('run the tests again and show me only the failures', true));
+    await mic.click();
+    await expect.poll(() => terminalInputs(page)).toEqual(['Run the tests again and show me only the failures.']);
+    expect(await page.evaluate(() => [window.__voice.opened(), window.__voice.tokensAsked()])).toEqual([1, 0]);
   });
 
   test('keeps the words heard when the voice connection drops, and says so', async ({ page }, testInfo) => {
@@ -439,13 +513,10 @@ test.describe('the terminal\'s mic', () => {
   test('a refused key is said in the service\'s own words, with the way to Settings, and Dismiss leaves typing in the terminal', async ({ page }) => {
     await openTerminal(page, { modes: ['streaming'] });
     await page.evaluate(() => {
-      // SAFETY: installElectronApiMock defined window.electronAPI, with an invoke function.
-      const api = (window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> } }).electronAPI;
-      const invoke = api.invoke.bind(api);
-      // What Electron hands back when the computer's voice service refuses the key.
-      api.invoke = (channel, ...args) => channel === 'voice:deepgram-token'
-        ? Promise.reject(new Error("Error invoking remote method 'voice:deepgram-token': Error: Deepgram refused the key (401)."))
-        : invoke(channel, ...args);
+      // SAFETY: installVoice gave window.electronAPI its dictation stream.
+      const stream = (window as typeof window & { electronAPI: { dictationStream: { open(): Promise<string> } } }).electronAPI.dictationStream;
+      // What Electron hands back when the computer's voice service refuses the key, in words without a code.
+      stream.open = () => Promise.reject(new Error("Error invoking remote method 'dictation-stream:open': Error: Deepgram refused the key (401)."));
     });
     const { screen, mic, line } = agentTab(page);
     await screen.click();

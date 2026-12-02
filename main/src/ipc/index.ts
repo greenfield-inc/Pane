@@ -36,6 +36,7 @@ import { registerResourceMonitorHandlers } from './resourceMonitor';
 import { registerOnboardingHandlers } from './onboarding';
 import { registerVoiceHandlers } from './voice';
 import { registerMicrophoneHandlers } from './microphone';
+import { desktopDictationStreamHost, registerDictationStreamHandlers } from './dictationStream';
 import { registerPaneChatHandlers } from './paneChat';
 import { registerSshHostHandlers } from './sshHosts';
 import { registerSshRouteHandlers } from './sshRoutes';
@@ -212,6 +213,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerAgentUsageHandlers(ipcMain, services, commandRegistry);
   registerVoiceHandlers(ipcMain, services, commandRegistry);
   registerMicrophoneHandlers(ipcMain);
+  registerDictationStreamHandlers(ipcMain, desktopDictationStreamHost(services.configManager));
   registerPaneChatHandlers(ipcMain, services, commandRegistry);
   registerChatTabHandlers(ipcMain, services, commandRegistry);
   registerSshHostHandlers(ipcMain, services, commandRegistry);

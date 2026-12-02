@@ -2,6 +2,7 @@
 import type { DeviceCapture, DeviceControls, DeviceInput, DeviceLogPage, DeviceRecording, DeviceSettings, DeviceSettingsView } from '../../../shared/types/devices';
 import type { PreferencesApi } from '../../../shared/types/preferences';
 import type { VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
+import type { DictationStreamApi } from '../utils/dictationStreamSocket';
 // Type definitions for Electron preload API
 import type { Session, SessionOutput, GitStatus, VersionInfo, VersionUpdateInfo } from './session';
 import type { Project } from './project';
@@ -172,6 +173,8 @@ interface ElectronAPI {
     moveToOnePassword: (project: string, name: string) => Promise<IPCResponse<{ reference: string }>>;
     onChanged: (callback: () => void) => () => void;
   };
+  /** Live dictation through the main process, which holds the key. */
+  dictationStream: DictationStreamApi;
   onNotesChanged: (callback: () => void) => () => void;
   preferences: PreferencesApi;
   // Generic invoke method. Daemon-owned channels route through the main-process
