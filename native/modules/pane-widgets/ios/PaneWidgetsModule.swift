@@ -5,23 +5,30 @@ import WidgetKit
 /// Hands the home-screen widgets their data. JavaScript builds one status
 /// snapshot (native/src/features/widgets/widgetSnapshot.ts) and passes it here
 /// as JSON; this saves it where the widget extension (native/targets/widgets)
-/// reads it, then asks iOS to redraw the widgets. The snapshot holds names and
-/// counts only: no token ever goes into the shared folder.
+/// reads it, asks iOS to redraw the widgets, and sends it to Pane on a paired
+/// Apple Watch (WatchLink.swift). The snapshot holds names and counts only: no
+/// token ever goes into the shared folder or to the watch.
 public class PaneWidgetsModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PaneWidgets")
 
+    OnCreate {
+      WatchLink.shared.start()
+    }
+
     AsyncFunction("setSnapshot") { (json: String) in
       try PaneWidgetSnapshotFile.write(json)
       WidgetCenter.shared.reloadAllTimelines()
+      WatchLink.shared.send(json)
     }
 
-    // Whether any Pane widget is on the home screen or the lock screen: the
-    // app only reads its computers for the widgets when one is.
+    // Whether anything draws from the snapshot: a Pane widget on the home
+    // screen or the lock screen, or Pane on a paired Apple Watch. The app
+    // only reads its computers for the snapshot when something does.
     AsyncFunction("hasWidgets") { (promise: Promise) in
       WidgetCenter.shared.getCurrentConfigurations { result in
         switch result {
-        case .success(let widgets): promise.resolve(!widgets.isEmpty)
+        case .success(let widgets): promise.resolve(!widgets.isEmpty || WatchLink.shared.watchHasPane)
         case .failure(let error): promise.reject(WidgetListException(error.localizedDescription))
         }
       }
