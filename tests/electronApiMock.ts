@@ -102,6 +102,8 @@ export type ElectronApiMockOptions = {
   appearanceSnapshot?: boolean;
   /** The chat this launch reopens: main's answer, and the outline it draws in the first frame (index.html). */
   launchChat?: { paneId: string; panelId: string; dockTerminal?: boolean };
+  /** Main chose this launch to play the first-launch animation (index.html puts up its ground). */
+  launchIntro?: boolean;
   availableShells?: Array<Record<string, string>>;
   configReadDelayMs?: number;
   configGetFailures?: number;
@@ -1440,6 +1442,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       getPlatform: () => Promise.resolve(mockOptions.platform ?? 'linux'),
       windowControlsOverlayEnabled: mockOptions.windowControlsOverlayEnabled === true,
       appearanceSnapshot: mockOptions.appearanceSnapshot === false ? undefined : clone(mockOptions.appearance.seeded),
+      launchIntro: mockOptions.launchIntro === true,
       launchChat: mockOptions.launchChat && {
         panelId: mockOptions.launchChat.panelId,
         dockTerminal: mockOptions.launchChat.dockTerminal ?? false,

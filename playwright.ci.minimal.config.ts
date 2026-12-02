@@ -44,6 +44,7 @@ const BROWSER_SPECS = [
   'html-editable-source.spec.ts',
   'html-explorer-open.spec.ts',
   'keyboard-navigation.spec.ts',
+  'launch-intro.spec.ts',
   'launch-outline.spec.ts',
   'launch-shortcuts.spec.ts',
   'leaderboard.spec.ts',
