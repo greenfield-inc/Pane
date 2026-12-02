@@ -61,6 +61,7 @@ enum WidgetRefresh {
   private static func refresh() async {
     guard let folder = SnapshotStore.folderURL(), let handoff = Handoff.load() else { return }
     let started = Date()
+    let before = Memory.megabytes().now
     let marker = folder.appendingPathComponent("refresh.json")
     let saved = SnapshotStore.load()
     if saved.state == .ready, started.timeIntervalSince(saved.updatedAt) < minimumInterval { return }
@@ -123,7 +124,7 @@ enum WidgetRefresh {
       return
     }
     let memory = Memory.megabytes()
-    log.notice("Refreshed the widgets: \(answered, privacy: .public) of \(handoff.computers.count, privacy: .public) computers answered in \(Date().timeIntervalSince(started), format: .fixed(precision: 1), privacy: .public) s; memory \(memory.now, format: .fixed(precision: 1), privacy: .public) MB, peak \(memory.peak, format: .fixed(precision: 1), privacy: .public) MB.")
+    log.notice("Refreshed the widgets: \(answered, privacy: .public) of \(handoff.computers.count, privacy: .public) computers answered in \(Date().timeIntervalSince(started), format: .fixed(precision: 1), privacy: .public) s; memory \(before, format: .fixed(precision: 1), privacy: .public) MB before, \(memory.now, format: .fixed(precision: 1), privacy: .public) MB after, peak \(memory.peak, format: .fixed(precision: 1), privacy: .public) MB.")
   }
 
   // MARK: - The network
