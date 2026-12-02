@@ -93,6 +93,21 @@
     </script>
     <div id="root"></div>
     <script>
+      // The first launch's ground: main decided this launch plays the animation (--pane-launch-intro)
+      // and made the window this colour, so it is the first frame too. src/launchIntro/launchIntro.ts
+      // draws the animation over it; LAUNCH_COLORS.background (shared/constants/launchIntro.ts) is
+      // this colour. A reload is not a launch.
+      (() => {
+        if (!window.electronAPI?.launchIntro) return;
+        if (performance.getEntriesByType('navigation')[0]?.type === 'reload') return;
+        const ground = document.createElement('div');
+        ground.id = 'pane-launch-intro';
+        ground.setAttribute('aria-hidden', 'true');
+        Object.assign(ground.style, { position: 'fixed', inset: '0', zIndex: '2147483600', background: '#010409' });
+        document.body.append(ground);
+      })();
+    </script>
+    <script>
       // The launch outline: the window's first frame, drawn before the app's code loads (main shows
       // the window on it). The title bar, sidebar and, when launch reopens a chat, that chat's message
       // box, each where the app draws it, with the app's own classes. A person can type into the box
