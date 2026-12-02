@@ -26,7 +26,7 @@ import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
 import { MachineChips } from '@/features/machines/MachineChips';
-import { PaneLogo } from '@/features/machines/PaneLogo';
+import { ReplayLogo } from '@/features/launch/ReplayLogo';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
 import { useArchivedProjects } from '@/features/panes/hooks';
 import { LoadingRows, Notice } from '@/features/panes/PaneKit';
@@ -578,7 +578,7 @@ export function HomeScreen() {
           accessibilityRole="header"
           accessibilityLabel={`Pane on ${current?.name ?? profile.label}`}
         >
-          <PaneLogo />
+          <ReplayLogo />
           <Text variant="title" numberOfLines={1} style={styles.brandTitle}>Pane</Text>
         </View>
         {!all && current?.readOnly ? <ReadOnlyChip /> : null}
