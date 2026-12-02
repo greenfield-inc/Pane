@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { select: (options: { default?: unknown }) => options.default } }));
 
 const { colors, machineColors } = await import('@/theme/tokens');
-const { machineRowTint } = await import('./machineTint');
+const { machineDetailName, machineRowTint } = await import('./machineTint');
 
 type Rgb = [number, number, number];
 
@@ -66,5 +66,17 @@ describe('machineRowTint', () => {
         expect.soft(contrast(parseHex(edge), over(wash, palette[surface])), `${scheme} edge on ${surface}, slot ${slot}`).toBeGreaterThanOrEqual(3);
       }
     });
+  });
+});
+
+describe('machineDetailName', () => {
+  it('keeps a short name whole', () => {
+    expect(machineDetailName('studio-mac')).toBe('studio-mac');
+    expect(machineDetailName('sixteen-letters-')).toBe('sixteen-letters-');
+  });
+
+  it('cuts a long name to 16 characters, ending in an ellipsis', () => {
+    expect(machineDetailName("Parsa's MacBook Pro (work, 16-inch)")).toBe("Parsa's MacBook…");
+    expect(machineDetailName('desktop-4f9a2c71b3e8')).toBe('desktop-4f9a2c7…');
   });
 });

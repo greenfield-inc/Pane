@@ -9,7 +9,7 @@ import { NewBadge } from '@/features/approvals/NewBadge';
 import { WaitingCount } from '@/features/approvals/WaitingCount';
 import { MachineMark } from '@/features/machines/MachineMark';
 import type { Machine } from '@/features/machines/machines';
-import { machineRowTint } from '@/features/machines/machineTint';
+import { machineDetailName, machineRowTint } from '@/features/machines/machineTint';
 import { Notice } from '@/features/panes/PaneKit';
 import { describePermission } from '@/features/panes/permissions';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
@@ -113,7 +113,7 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, named, current
   const time = sinceLabel(at ?? (row.type === 'pane' ? row.pane.activeAt : row.activeAt), Date.now());
   const swipes = !card && row.machineKey === currentKey && !row.stale;
   const divided = card?.divided;
-  const machineName = named ? machine?.name : undefined;
+  const machineName = named && machine ? machineDetailName(machine.name) : undefined;
   return row.type === 'pane' ? (
     <AllRow
       testID={`${idPrefix}-pane-row-${row.key}`}
