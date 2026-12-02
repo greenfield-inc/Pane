@@ -150,23 +150,24 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     } finally {
       setAwaitingConnection(false);
     }
-    viewer.setPendingDelivery(request);
-    try {
-      const receipt = retry ? await chat.send(panelId, request) : await chat.receipt(panelId, request.operationId);
-      if (!receipt) { failureHaptic(); viewer.setError('The computer has no record of that message yet. Retry sends it once, with the same ID.'); return; }
-      viewer.setPendingDelivery(undefined);
-      viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
-      if (receipt.state === 'failed') failureHaptic();
-      else {
-        rumbleOnConfirm();
-        viewer.setDraft('');
-        runtime.thread.composer.setText('');
-        void runtime.thread.composer.clearAttachments();
+    await viewer.confirmDelivery(request, async () => {
+      try {
+        const receipt = retry ? await chat.send(panelId, request) : await chat.receipt(panelId, request.operationId);
+        if (!receipt) { failureHaptic(); viewer.setError('The computer has no record of that message yet. Retry sends it once, with the same ID.'); return; }
+        viewer.setPendingDelivery(undefined);
+        viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
+        if (receipt.state === 'failed') failureHaptic();
+        else {
+          rumbleOnConfirm();
+          viewer.setDraft('');
+          runtime.thread.composer.setText('');
+          void runtime.thread.composer.clearAttachments();
+        }
+      } catch (error) {
+        failureHaptic();
+        viewer.setError(`${errorText(error)} Not sent, or not confirmed: check delivery before sending again.`);
       }
-    } catch (error) {
-      failureHaptic();
-      viewer.setError(`${errorText(error)} Not sent, or not confirmed: check delivery before sending again.`);
-    }
+    });
   };
   /** The composer's send. It detached the draft; put it back until the host confirms the message. */
   const send = async (composed: AppendMessage) => {
@@ -348,7 +349,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         </SkeletonSwap>
       </Dimmed>
       {readOnly ? null : <View style={styles.dock}>
-        {snapshot.pendingDelivery && <View style={styles.inline}>
+        {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, false)} />
           <DockButton testID="chat-retry-delivery" title="Retry same message" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, true)} />
