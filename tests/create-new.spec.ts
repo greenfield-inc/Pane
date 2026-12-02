@@ -7,7 +7,7 @@ import { notifyFixture } from './fixtures/notifySnapshot';
 
 /**
  * T-63 behind the Profiles switch (sessionProfilesEnabled): Create New, the New Session page since
- * round 6 (To → Session name → message, sent with Enter or the round arrow; Run on under the composer;
+ * round 6 (To → message, sent with Enter or the round arrow; Run on under the composer;
  * More options, which holds the Session/Pane switch since build 17), and the
  * Session rows' avatars.
  * Off, New and the rows are as before; orchestration-sessions.spec.ts covers those.
@@ -64,7 +64,7 @@ test('with Profiles off, New and the + beside Sessions open the dialogs they alw
   await expect(row.getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'idle');
 });
 
-test('Create New by keyboard: To filters profiles by title or ref, Return picks and moves on through Name and the message, and Return creates', async ({ page }) => {
+test('Create New by keyboard: To filters profiles by title or ref, Return picks and moves on to the message, and Return creates a Session named from it', async ({ page }) => {
   await openApp(page);
   await page.getByTestId('new-orchestration-session').click();
   await expect(dialog(page)).toHaveAttribute('data-mode', 'session');
@@ -82,13 +82,11 @@ test('Create New by keyboard: To filters profiles by title or ref, Return picks 
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
-  const name = dialog(page).getByRole('textbox', { name: 'Session name', exact: true });
-  await expect(name).toBeFocused();
-  await expect(to(page)).toHaveValue('Orchestrator');
-  await page.keyboard.type('Refund tickets');
-  await page.keyboard.press('Enter');
+  // No name field on the page (build 18): picking moves straight on to the message.
+  await expect(dialog(page).getByRole('textbox', { name: /name/i })).toHaveCount(0);
   const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
   await expect(message).toBeFocused();
+  await expect(to(page)).toHaveValue('Orchestrator');
   await page.keyboard.type('Draft replies for the open refund tickets.');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('Keep them short.');
@@ -96,7 +94,7 @@ test('Create New by keyboard: To filters profiles by title or ref, Return picks 
   await page.keyboard.press('Enter');
   await expect(dialog(page)).toHaveCount(0);
   const [input] = await createInputs(page);
-  expect(input).toMatchObject({ agent: 'claude', agentProfile: 'greenfield/orchestrator', name: 'Refund tickets', nameFromFirstMessage: false, isPinned: false });
+  expect(input).toMatchObject({ agent: 'claude', agentProfile: 'greenfield/orchestrator', name: 'New chat', nameFromFirstMessage: true, isPinned: false });
   // The first message goes once, as a one-time opening prompt.
   expect(input.openingPrompt).toBe('Pane sent this once, with the person\'s first message from New Session:\n\nDraft replies for the open refund tickets.\nKeep them short.');
 });
@@ -122,7 +120,6 @@ test('Create New skips the optional name and message: the Session is named from 
   await expect(toList(page)).toBeHidden();
   await expect(dialog(page)).toBeVisible();
   await expect(to(page)).toHaveValue('Claude');
-  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(dialog(page).getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
@@ -227,6 +224,88 @@ test('More options holds the old Create Session settings, Back returns, and they
     return mockWindow.__paneTestElectronMock.getConfigUpdates();
   });
   expect(configUpdates.some(update => 'defaultSessionPinned' in update)).toBe(false);
+});
+
+// Build 18 (D-515): the name moved from the composer to More options, for anyone who wants one.
+test('More options takes an optional Name that names the Session; left empty, or blank, the first message names it (build 18)', async ({ page }) => {
+  await openApp(page);
+  await page.getByTestId('new-orchestration-session').click();
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  const name = dialog(page).getByRole('textbox', { name: 'Name', exact: true });
+  // Name comes first in More options, empty, and says what happens without one.
+  await expect(name).toHaveValue('');
+  await expect(name).toHaveAttribute('placeholder', 'Named from your first message');
+  await expect(dialog(page).getByRole('textbox').first()).toHaveAccessibleName('Name');
+  await name.fill('  Refund tickets  ');
+  await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
+  // The main screen still shows no name field; the name waits in the draft.
+  await expect(dialog(page).getByRole('textbox', { name: /name/i })).toHaveCount(0);
+  const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
+  await message.fill('Draft replies for the open refund tickets.');
+  await message.press('Enter');
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await createInputs(page))[0]).toMatchObject({ name: 'Refund tickets', nameFromFirstMessage: false });
+
+  // A blank name is no name.
+  await page.getByTestId('new-orchestration-session').click();
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  await dialog(page).getByRole('textbox', { name: 'Name', exact: true }).fill('   ');
+  await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).fill('Weekly metrics');
+  await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).press('Enter');
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await createInputs(page))[1]).toMatchObject({ nameFromFirstMessage: true });
+  expect((await createInputs(page))[1].name).not.toBe('   ');
+});
+
+const asMac = (page: Page) => page.addInitScript(() => {
+  // The window title bar, where an open Session's name shows, renders on macOS without the overlay flag.
+  Object.defineProperty(navigator, 'platform', { configurable: true, get: () => 'MacIntel' });
+});
+const titleName = (page: Page) => page.getByTestId('window-title-bar').getByTestId('window-title-bar-name');
+const renameDialog = (page: Page) => page.getByRole('dialog', { name: 'Rename Session', exact: true });
+
+test('with Profiles on, double-clicking the open Session\'s title renames it (build 18)', async ({ page }) => {
+  await asMac(page);
+  await openApp(page, { sessions: [sessionFixture('titled', 'Original title', '', '', '2026-11-30T12:00:00.000Z')] });
+  await page.getByTestId('orchestration-session-titled').click();
+  await expect(titleName(page)).toHaveText('Original title');
+  await expect(titleName(page)).toHaveAttribute('title', 'Original title: double-click to rename');
+  await titleName(page).dblclick();
+  const field = renameDialog(page).getByRole('textbox', { name: 'Session name', exact: true });
+  await expect(field).toHaveValue('Original title');
+  await expect(field).toBeFocused();
+  await field.fill('Better title');
+  await field.press('Enter');
+  await expect(renameDialog(page)).toHaveCount(0);
+  await expect(titleName(page)).toHaveText('Better title');
+  await expect(page.getByRole('button', { name: 'Open Session Better title', exact: true })).toBeVisible();
+  // Cancel leaves the name as it was.
+  await titleName(page).dblclick();
+  await renameDialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(titleName(page)).toHaveText('Better title');
+});
+
+test('with Profiles on, a Session row\'s right-click menu has Rename Session… (build 18: already there, kept)', async ({ page }) => {
+  await openApp(page, { sessions: [sessionFixture('menu-rename', 'Before', '', '', '2026-11-30T12:00:00.000Z')] });
+  await page.getByTestId('orchestration-session-menu-rename').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename Session…', exact: true }).click();
+  const field = renameDialog(page).getByRole('textbox', { name: 'Session name', exact: true });
+  await expect(field).toHaveValue('Before');
+  await field.fill('After');
+  await renameDialog(page).getByRole('button', { name: 'Save name', exact: true }).click();
+  await expect(renameDialog(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open Session After', exact: true })).toBeVisible();
+});
+
+test('with Profiles off, double-clicking the Session title does nothing new', async ({ page }) => {
+  await asMac(page);
+  await openApp(page, { sessions: [sessionFixture('plain', 'Plain title', '', '', '2026-11-30T12:00:00.000Z')], initialConfig: { sessionProfilesEnabled: false } });
+  await page.getByTestId('orchestration-session-plain').click();
+  await expect(titleName(page)).toHaveText('Plain title');
+  await expect(titleName(page)).not.toHaveAttribute('title', /.+/);
+  await titleName(page).dblclick();
+  await expect(renameDialog(page)).toHaveCount(0);
 });
 
 test('More options switches to a Pane, which is remembered; a Pane\'s More options holds its advanced options (build 17)', async ({ page }) => {
@@ -676,8 +755,10 @@ test('the New Session page: a soft composer with a round send arrow and the atta
   expect(await border(composer)).toBe('0px');
   expect(await radius(composer)).toBeGreaterThanOrEqual(16);
   expect(await composer.evaluate(node => getComputedStyle(node).boxShadow)).toMatch(/rgba?\(/);
-  // The name lives inside the composer.
-  expect(await composer.getByRole('textbox', { name: 'Session name' }).count()).toBe(1);
+  // No name in the composer, or anywhere on the page: the first message names the Session; More options takes one (build 18).
+  await expect(composer.getByRole('textbox')).toHaveCount(1);
+  await expect(dialog(page).getByPlaceholder('Session name (optional)')).toHaveCount(0);
+  await expect(dialog(page).getByRole('textbox', { name: /name/i })).toHaveCount(0);
   expect(await border(dialog(page).getByTestId('create-new-recent-s1'))).toBe('0px');
   // No Create session button: a small round arrow in Pane's primary colour sends, inside the composer at the right.
   const send = composer.getByTestId('create-new-submit');
@@ -721,14 +802,13 @@ test('the New Session page: a soft composer with a round send arrow and the atta
   expect(row.height).toBeGreaterThanOrEqual(48);
 });
 
-// Build 17, item 5: the message grows like Claude's input, and the name above it never covers it.
+// Build 17, item 5: the message grows like Claude's input, from the top of the composer (build 18: no name above it).
 test('the message grows with its text from about three lines to 60% of the window, then scrolls, with send pinned below it (build 17)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openApp(page);
   await page.getByTestId('new-orchestration-session').click();
   const composer = dialog(page).getByTestId('create-new-composer');
   const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
-  const name = dialog(page).getByRole('textbox', { name: 'Session name', exact: true });
   const lineHeight = await message.evaluate(node => Number.parseFloat(getComputedStyle(node).lineHeight));
   const start = await layoutBox(message);
   expect(start.height).toBeGreaterThanOrEqual(lineHeight * 3);
@@ -736,11 +816,10 @@ test('the message grows with its text from about three lines to 60% of the windo
   const lines = (count: number) => Array.from({ length: count }, (_, index) => `Line ${index + 1} of the brief`).join('\n');
   const pinned = async () => {
     const box = await layoutBox(message);
-    const nameBox = await layoutBox(name);
     const sendBox = await layoutBox(dialog(page).getByTestId('create-new-submit'));
     const composerBox = await layoutBox(composer);
-    // The name sits above the text and never over it; send stays inside the composer, below the text.
-    expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(box.y + 0.5);
+    // The text starts at the top of the composer; send stays inside it, below the text.
+    expect(Math.abs(box.y - composerBox.y)).toBeLessThan(1);
     expect(sendBox.y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
     expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(composerBox.y + composerBox.height);
     return box;
@@ -811,35 +890,27 @@ test('New leaves Approvals, as going anywhere else does, and shows the page over
   await expect(page.getByTestId('notify-inbox')).toHaveCount(0);
 });
 
-// QA #1809 polish findings: Name and Message each show focus, and the placeholders meet AA in light and dark.
+// QA #1809 polish findings: Message shows focus, and its placeholder meets AA in light and dark.
 for (const theme of ['light', 'dark'] as const) {
-  test(`the composer shows focus on Name and Message, with AA placeholders (${theme})`, async ({ page }) => {
+  test(`the composer shows focus on Message, with an AA placeholder (${theme})`, async ({ page }) => {
     await openApp(page, { initialConfig: { theme } });
     await page.getByTestId('new-orchestration-session').click();
     const composer = dialog(page).getByTestId('create-new-composer');
-    const name = dialog(page).getByRole('textbox', { name: 'Session name' });
     const message = dialog(page).getByRole('textbox', { name: 'Message' });
     await expect(to(page)).toBeFocused();
     const ring = () => composer.evaluate(node => getComputedStyle(node).boxShadow);
-    const fill = () => name.evaluate(node => getComputedStyle(node).backgroundColor);
-    const [restRing, restFill] = [await ring(), await fill()];
+    const restRing = await ring();
     // The ring is a 2px spread (a dropped ring-2 left only the resting 1px hairline, QA re-check).
     const spreads = (shadow: string) => [...shadow.matchAll(/0px 0px 0px (\d+)px/g)].map(match => Number(match[1])).filter(spread => spread > 0);
     expect(spreads(restRing)).toEqual([1]);
     await page.keyboard.press('Tab');
-    await expect(name).toBeFocused();
-    await expect.poll(async () => spreads(await ring())).toEqual([2]);
-    await expect.poll(fill).not.toBe(restFill);
-    await page.keyboard.press('Tab');
     await expect(message).toBeFocused();
-    // Message keeps the ring, and the name row's fill goes, so the two read differently.
     await expect.poll(async () => spreads(await ring())).toEqual([2]);
-    await expect.poll(fill).toBe(restFill);
     // The send arrow shows its own focus; the composer goes back to rest.
     await page.keyboard.press('Tab');
     await expect(dialog(page).getByTestId('create-new-submit')).toBeFocused();
     await expect.poll(ring).toBe(restRing);
-    // Placeholders against what is behind them: the composer, and Name's fill while it has focus.
+    // The placeholder against what is behind it: the composer.
     const contrast = () => composer.evaluate(node => {
       const parse = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number);
       const over = (top: string, under: number[]) => {
@@ -859,11 +930,8 @@ for (const theme of ['light', 'dark'] as const) {
       });
     });
     const atRest = await contrast();
-    expect(atRest).toHaveLength(2);
+    expect(atRest).toHaveLength(1);
     for (const ratio of atRest) expect(ratio).toBeGreaterThanOrEqual(4.5);
-    await name.focus();
-    const [focusedName] = await contrast();
-    expect(focusedName).toBeGreaterThanOrEqual(4.5);
   });
 }
 
@@ -882,27 +950,23 @@ test('a quick second Esc after closing the To list leaves the page (QA #1809, fi
   }
 });
 
-test('the New Session page by keyboard alone: To → Session name → message → send → attach → Run on, and Enter on Run on creates', async ({ page }) => {
+test('the New Session page by keyboard alone: To → message → send → attach → Run on, and Enter on Run on creates', async ({ page }) => {
   await openApp(page);
   await page.getByTestId('new-orchestration-session').click();
   await expect(to(page)).toBeFocused();
-  // Down opens the list with plain Claude and Codex first; Return picks and moves on to the name.
+  // Down opens the list with plain Claude and Codex first; Return picks and moves on to the message.
   await page.keyboard.press('ArrowDown');
   await expect(toList(page)).toBeVisible();
   await expect(toList(page).getByRole('option').first()).toHaveText(/^Claude/);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(to(page)).toHaveValue('Codex');
-  const name = dialog(page).getByRole('textbox', { name: 'Session name', exact: true });
   const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
   const runOn = dialog(page).getByRole('combobox', { name: 'Run on', exact: true });
-  await expect(name).toBeFocused();
-  // Shift+Tab goes straight back to To: there are no chips beside it.
+  await expect(message).toBeFocused();
+  // Shift+Tab goes straight back to To: there are no chips beside it, and no name between.
   await page.keyboard.press('Shift+Tab');
   await expect(to(page)).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(name).toBeFocused();
-  await page.keyboard.type('Weekly metrics');
   await page.keyboard.press('Tab');
   await expect(message).toBeFocused();
   await page.keyboard.type('Pull this week\'s numbers.');
@@ -918,7 +982,7 @@ test('the New Session page by keyboard alone: To → Session name → message �
   await page.keyboard.press('Enter');
   await expect(dialog(page)).toHaveCount(0);
   const [input] = await createInputs(page);
-  expect(input).toMatchObject({ agent: 'codex', name: 'Weekly metrics', nameFromFirstMessage: false });
+  expect(input).toMatchObject({ agent: 'codex', name: 'New chat', nameFromFirstMessage: true });
   expect(input.openingPrompt).toContain('Pull this week\'s numbers.');
 });
 
@@ -950,7 +1014,7 @@ test('one To picker: plain Claude and Codex are inside it, first and in view, wi
   expect(list.y).toBeGreaterThanOrEqual(chip.y + chip.height);
   await options.nth(1).click();
   await expect(to(page)).toHaveValue('Codex');
-  await expect(dialog(page).getByRole('textbox', { name: 'Session name', exact: true })).toBeFocused();
+  await expect(dialog(page).getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
 });
 
 test('clicking the To picker\'s chevron opens and closes its list and keeps focus on To (QA #1809 feedback)', async ({ page }) => {
@@ -970,7 +1034,7 @@ test('clicking the To picker\'s chevron opens and closes its list and keeps focu
   await expect(toList(page)).toBeHidden();
   await expect(to(page)).toHaveValue('Claude');
   await page.keyboard.press('Enter');
-  await expect(dialog(page).getByRole('textbox', { name: 'Session name', exact: true })).toBeFocused();
+  await expect(dialog(page).getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
   await expect(to(page)).toHaveValue('Claude');
 });
 

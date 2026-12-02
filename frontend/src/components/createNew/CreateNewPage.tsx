@@ -51,7 +51,7 @@ import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
 import { openPaneTarget } from '../terminal/openPaneLink';
 import { Button } from '../ui/Button';
-import { Textarea } from '../ui/Input';
+import { Input, Textarea } from '../ui/Input';
 import { Toggle } from '../ui/Toggle';
 import {
   ATTACHABLE_IMAGE_TYPES,
@@ -164,7 +164,7 @@ const MODE_LABELS = { session: 'Session', pane: 'Pane' } satisfies Record<Create
 /** The main screen's heading: a greeting rather than a form title (round 6 polish). */
 const MAIN_GREETINGS = { session: 'What should we work on?', pane: 'Start a new Pane' } satisfies Record<CreateNewMode, string>;
 
-/** The composer's ring while you type in Name or Message. */
+/** The composer's ring while you type the message. */
 const COMPOSER_TYPING_RING = 'has-[:is(input[type=text],textarea):focus]:ring-2 has-[:is(input[type=text],textarea):focus]:ring-[color:color-mix(in_srgb,var(--color-interactive-primary)_45%,transparent)]';
 /** A select in Pane's current control style (as on main), until the theme design pass (T-160). */
 const CONTROL_SELECT = 'h-8 min-w-0 max-w-[16rem] rounded-md border border-border-primary bg-bg-primary pl-2 pr-7 text-sm text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive';
@@ -179,9 +179,9 @@ const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|pro
 
 /**
  * The New Session page (T-63 round 6, behind the Profiles switch): a page in the main area, not a
- * dialog. To → Session name → message, sent with Enter or the composer's round arrow; Run on sits
- * under it (build 17). More options holds whether to create a Session or a Pane (remembered) and every
- * setting the old dialogs had. No hotkey hints and no Session/Pane toggle on the main screen; Esc
+ * dialog. To → message, sent with Enter or the composer's round arrow; Run on sits under it (build 17).
+ * With no name, Pane names the Session from its first message; More options holds an optional Name
+ * (build 18), whether to create a Session or a Pane (remembered) and every setting the old dialogs had. No hotkey hints and no Session/Pane toggle on the main screen; Esc
  * leaves the page.
  */
 export function CreateNewPage(props: NewDialogProps) {
@@ -225,7 +225,6 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const nameId = useId();
   const messageId = useId();
   const toRef = useRef<HTMLInputElement>(null);
-  const nameRef = useRef<HTMLInputElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const config = useConfigStore(state => state.config);
@@ -345,7 +344,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const orderedMachines = [...machines.filter(candidate => candidate.current), ...machines.filter(candidate => !candidate.current)];
   const onOtherMachine = machine !== undefined && !machine.current;
 
-  // Session: To, name, message and images; More options holds the old dialog's settings.
+  // Session: To, message and images; More options holds the name and the old dialog's settings.
   const [settings, setSettings] = useState<SessionSettings>(() => initialSettings(config));
   const launchEdited = useRef(false);
   const runtimes = useMachineRuntimes(machine);
@@ -684,25 +683,20 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-1.5 px-1" data-testid="create-new-picker-row">
         <ToField ref={toRef} variant="chip" minListWidth={640} choices={choices} value={to} disabled={busy} profilesStatus={profilesStatus}
-          onPick={pickTo} onPicked={() => nameRef.current?.focus()} />
+          onPick={pickTo} onPicked={() => messageRef.current?.focus()} />
       </div>
-      {/* The composer: an optional name, the message with its images, then Run on and Create. */}
-      {/* Typing in Name or Message shows a tinted ring (QA #1809 polish, finding 1); Run on and Create show their own
+      {/* The composer: the message with its images, then attach and send. No name here: the first message names the
+          Session, and More options takes a name for anyone who wants one (build 18). */}
+      {/* Typing the message shows a tinted ring (QA #1809 polish, finding 1); Run on and Create show their own
           focus. `color:` keeps tailwind-merge from reading the colour as a ring width and dropping ring-2. A dragged image
           shows the full accent. */}
       <div data-testid="create-new-composer" className={cn(SOFT_SURFACE, 'transition-shadow', COMPOSER_TYPING_RING, dragging && 'ring-2 ring-interactive')}>
-        <label htmlFor={nameId} className="sr-only">Session name</label>
-        <input id={nameId} ref={nameRef} type="text" value={name} disabled={busy} autoComplete="off"
-          onChange={event => setName(event.target.value)}
-          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); messageRef.current?.focus(); } }}
-          placeholder="Session name (optional)"
-          className="mx-2 mt-2 block w-[calc(100%-1rem)] rounded-lg bg-transparent px-3 py-1.5 text-[13px] font-medium text-text-primary transition-colors placeholder:text-text-tertiary focus:bg-surface-hover focus:outline-none focus:placeholder:text-text-secondary" />
         <label htmlFor={messageId} className="sr-only">Message</label>
-        {/* Grows with its text from about three lines to 60% of the window, then scrolls, under the name (build 17). */}
+        {/* Grows with its text from about three lines to 60% of the window, then scrolls (build 17). */}
         <textarea id={messageId} ref={messageRef} value={message} disabled={busy} rows={3} data-testid="create-new-message"
           onChange={event => setMessage(event.target.value)} onKeyDown={handleMessageKeyDown} onPaste={onPaste}
           placeholder="What should this Session do?"
-          className="mt-0.5 block max-h-[60vh] min-h-[calc(3lh+0.375rem)] w-full resize-none overflow-y-auto bg-transparent px-5 pt-1.5 text-[15px] leading-relaxed text-text-primary [field-sizing:content] placeholder:text-text-tertiary focus:outline-none" />
+          className="block max-h-[60vh] min-h-[calc(3lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-5 pt-[1.125rem] text-[15px] leading-relaxed text-text-primary [field-sizing:content] placeholder:text-text-tertiary focus:outline-none" />
         {images.length > 0 && (
           <ul aria-label="Attachments" className="flex flex-wrap gap-1.5 px-5 pt-1">
             {images.map(image => (
@@ -775,6 +769,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
 
   const sessionOptions = (
     <div className={cn(SOFT_SURFACE, 'space-y-5 p-6')}>
+      {/* Optional: with none, Pane names the Session from its first message (build 18). */}
+      <Input id={nameId} label="Name" value={name} disabled={busy} autoComplete="off" fullWidth
+        placeholder="Named from your first message" helperText="Optional. Rename it any time from its title or the sidebar."
+        onChange={event => setName(event.target.value)} />
       <Textarea label="What is this Session for?" value={settings.goal} rows={2} fullWidth
         onChange={event => setSettings(current => ({ ...current, goal: event.target.value }))} />
       <div className="flex items-center gap-3">
