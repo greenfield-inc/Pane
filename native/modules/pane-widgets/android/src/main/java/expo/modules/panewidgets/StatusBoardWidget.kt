@@ -31,12 +31,17 @@ class StatusBoardWidget : GlanceAppWidget() {
   override val sizeMode = SizeMode.Responsive(WidgetSizes.all)
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
-    provideSnapshotContent(context) { snapshot, now, layout -> StatusBoard(snapshot, now, layout) }
+    provideSnapshotContent(context, id) { snapshot, now, layout -> StatusBoard(snapshot, now, layout) }
   }
 }
 
 class StatusBoardWidgetReceiver : GlanceAppWidgetReceiver() {
   override val glanceAppWidget: GlanceAppWidget = StatusBoardWidget()
+
+  override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    super.onDeleted(context, appWidgetIds)
+    AppearanceStore.forget(context, appWidgetIds)
+  }
 }
 
 /** One of the four counts. [count] is null while loading or when the phone can't vouch for it. */

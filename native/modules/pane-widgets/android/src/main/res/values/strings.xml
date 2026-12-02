@@ -7,4 +7,10 @@
   <string name="pw_needs_description">What is waiting on your answer, and what your agents are doing.</string>
   <string name="pw_status_name">Status board</string>
   <string name="pw_status_description">Counts across all your machines, and each machine\'s last two hours.</string>
+
+  <!-- A widget's settings: how it is drawn. -->
+  <string name="pw_appearance_title">Appearance</string>
+  <string name="pw_appearance_system">System (see-through, follows your phone)</string>
+  <string name="pw_appearance_light">Light</string>
+  <string name="pw_appearance_dark">Dark</string>
 </resources>

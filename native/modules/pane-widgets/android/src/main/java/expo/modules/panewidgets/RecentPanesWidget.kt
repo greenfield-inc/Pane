@@ -32,12 +32,17 @@ class RecentPanesWidget : GlanceAppWidget() {
   override val sizeMode = SizeMode.Responsive(WidgetSizes.all)
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
-    provideSnapshotContent(context) { snapshot, now, layout -> RecentPanes(snapshot, now, layout) }
+    provideSnapshotContent(context, id) { snapshot, now, layout -> RecentPanes(snapshot, now, layout) }
   }
 }
 
 class RecentPanesWidgetReceiver : GlanceAppWidgetReceiver() {
   override val glanceAppWidget: GlanceAppWidget = RecentPanesWidget()
+
+  override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    super.onDeleted(context, appWidgetIds)
+    AppearanceStore.forget(context, appWidgetIds)
+  }
 }
 
 @Composable

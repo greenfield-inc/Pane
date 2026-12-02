@@ -36,5 +36,17 @@
         android:name="android.appwidget.provider"
         android:resource="@xml/pw_status_info" />
     </receiver>
+
+    <!-- A widget's settings (its Appearance). Exported because the launcher, another app, opens it. -->
+    <activity
+      android:name="expo.modules.panewidgets.WidgetAppearanceActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
   </application>
 </manifest>

@@ -1,31 +1,56 @@
 package expo.modules.panewidgets
 
+import androidx.annotation.ColorRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.background
 import androidx.glance.text.FontWeight
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 
-/** A colour with a light-theme and a dark-theme value; Android picks by the phone's theme. */
-internal fun dayNight(day: Color, night: Color): ColorProvider =
-  androidx.glance.color.ColorProvider(day = day, night = night)
+/**
+ * A colour with a light and a dark value. A System widget takes the one for the phone's theme; a
+ * Light or Dark widget always takes its own (see [Appearance]).
+ */
+@Composable
+internal fun themed(day: Color, night: Color): ColorProvider = when (LocalAppearance.current) {
+  Appearance.System -> androidx.glance.color.ColorProvider(day = day, night = night)
+  Appearance.Light -> ColorProvider(day)
+  Appearance.Dark -> ColorProvider(night)
+}
 
 /**
  * One of Pane's own colours. Glance has no opacity setting, so a lighter version of a colour is
  * made by lowering the alpha of the colour itself.
  */
 internal class Tone(private val day: Color, private val night: Color) {
-  val solid: ColorProvider = dayNight(day, night)
+  val solid: ColorProvider
+    @Composable get() = themed(day, night)
 
-  fun alpha(alpha: Float): ColorProvider = dayNight(day.copy(alpha = alpha), night.copy(alpha = alpha))
+  @Composable
+  fun alpha(alpha: Float): ColorProvider = themed(day.copy(alpha = alpha), night.copy(alpha = alpha))
 }
 
 /**
- * Colours that are Pane's own in every theme. A status colour always means the same state, so
- * these never follow the wallpaper the way the surfaces and text do (see [Ink]).
+ * What a surface is filled with: a colour, or a colour resource. The see-through System surfaces
+ * are resources (res/color/pw_system_*.xml), because only a resource can put an alpha on a
+ * Material You colour and still follow the phone's theme and wallpaper by itself.
+ */
+internal class Fill private constructor(val color: ColorProvider?, @ColorRes val resource: Int) {
+  constructor(color: ColorProvider) : this(color, 0)
+  constructor(@ColorRes resource: Int) : this(null, resource)
+}
+
+internal fun GlanceModifier.fill(fill: Fill): GlanceModifier =
+  if (fill.color != null) background(fill.color) else background(fill.resource)
+
+/**
+ * Colours that are Pane's own in every appearance. A status colour always means the same state,
+ * so these never follow the wallpaper the way a System widget's surfaces and text do (see [Ink]).
  */
 internal object Palette {
   /** How strongly a faded row or an out-of-date number is drawn. */
@@ -43,12 +68,16 @@ internal object Palette {
    * behind a pill use a fixed near-black (light theme) and near-white (dark theme) instead.
    */
   private val text = Tone(day = Color(0xFF1F2328), night = Color(0xFFE6EDF3))
-  val fadedText: ColorProvider = text.alpha(FADE)
-  val hairline: ColorProvider = text.alpha(0.11f)
-  val wash: ColorProvider = text.alpha(0.10f)
+  val fadedText: ColorProvider
+    @Composable get() = text.alpha(FADE)
+  val hairline: ColorProvider
+    @Composable get() = text.alpha(0.11f)
+  val wash: ColorProvider
+    @Composable get() = text.alpha(0.10f)
 
   /** A machine's colour from the two hex strings in the snapshot; neutral when one is not a colour. */
-  fun machine(color: MachineColor): ColorProvider = dayNight(parse(color.light), parse(color.dark))
+  @Composable
+  fun machine(color: MachineColor): ColorProvider = themed(parse(color.light), parse(color.dark))
 
   private fun parse(hex: String): Color =
     try {
@@ -59,22 +88,42 @@ internal object Palette {
 }
 
 /**
- * Surfaces, text and the button follow Material You through Glance's theme: on Android 12 and
- * later they take the wallpaper's colours, before that Glance's fixed ones.
+ * Surfaces, text and the button. In a System widget they follow Material You through Glance's
+ * theme: on Android 12 and later they take the wallpaper's colours, before that Glance's fixed
+ * ones, and the surfaces are see-through. A Light or Dark widget uses Pane's own colours, the
+ * ones the iPhone widgets use, on a solid surface.
  */
 internal object Ink {
   val text: ColorProvider
-    @Composable get() = GlanceTheme.colors.onSurface
+    @Composable get() = own(GlanceTheme.colors.onSurface, Color(0xFF1F2328), Color(0xFFE6EDF3))
   val muted: ColorProvider
-    @Composable get() = GlanceTheme.colors.onSurfaceVariant
-  val container: ColorProvider
-    @Composable get() = GlanceTheme.colors.widgetBackground
-  val raised: ColorProvider
-    @Composable get() = GlanceTheme.colors.secondaryContainer
+    @Composable get() = own(GlanceTheme.colors.onSurfaceVariant, Color(0xFF6B7280), Color(0xFF7D8590))
+  val container: Fill
+    @Composable get() = surface(R.color.pw_system_surface, Color(0xFFFFFFFF), Color(0xFF0D1117))
+
+  /** The container's colour with nothing showing through: for a shape that must hide what is under it. */
+  val containerSolid: ColorProvider
+    @Composable get() = own(GlanceTheme.colors.widgetBackground, Color(0xFFFFFFFF), Color(0xFF0D1117))
+  val raised: Fill
+    @Composable get() = surface(R.color.pw_system_raised, Color(0xFFF6F8FA), Color(0xFF161B22))
   val button: ColorProvider
-    @Composable get() = GlanceTheme.colors.primary
+    @Composable get() = own(GlanceTheme.colors.primary, Color(0xFF2563EB), Color(0xFF1F6FEB))
   val onButton: ColorProvider
-    @Composable get() = GlanceTheme.colors.onPrimary
+    @Composable get() = own(GlanceTheme.colors.onPrimary, Color.White, Color.White)
+
+  @Composable
+  private fun own(system: ColorProvider, light: Color, dark: Color): ColorProvider = when (LocalAppearance.current) {
+    Appearance.System -> system
+    Appearance.Light -> ColorProvider(light)
+    Appearance.Dark -> ColorProvider(dark)
+  }
+
+  @Composable
+  private fun surface(@ColorRes system: Int, light: Color, dark: Color): Fill = when (LocalAppearance.current) {
+    Appearance.System -> Fill(system)
+    Appearance.Light -> Fill(ColorProvider(light))
+    Appearance.Dark -> Fill(ColorProvider(dark))
+  }
 }
 
 /**
