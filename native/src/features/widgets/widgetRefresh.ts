@@ -1,6 +1,6 @@
-import type { StatusHistory } from '@shared/types/statusHistory';
+import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
-import { keepMachineFiles, machineFileName, type SavedStateFiles } from '@/daemon/savedState';
+import { keepMachineFiles, machineFileName, type SavedStateFiles } from '@/daemon/machineFiles';
 import type { MachinePart, MachineSnapshot } from '@/features/allMachines/allMachinesList';
 
 import { buildWidgetSnapshot, type WidgetComputer } from './buildSnapshot';
@@ -125,3 +125,14 @@ function parseEntry(text: string | null): FeedEntry | undefined {
     return undefined;
   }
 }
+
+/** A computer's answer to `mobile:status-history`, or null when it is not one (an older Pane has none). */
+export function parseHistory(value: unknown): StatusHistory | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { slotMs, endsAt, slots } = value as Partial<StatusHistory>;
+  if (typeof slotMs !== 'number' || typeof endsAt !== 'number' || typeof slots !== 'string' || slots.length !== STATUS_HISTORY_SLOTS) return null;
+  return { slotMs, endsAt, slots };
+}
+
+/** A time of day for "Offline since 9:40", in the phone's own format. */
+export const widgetClock = (at: number): string => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });

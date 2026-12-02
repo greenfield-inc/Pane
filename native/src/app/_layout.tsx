@@ -15,6 +15,8 @@ import { ControllerInput } from '@/features/controller/ControllerInput';
 import { FocusRing, hideRingOnTouch } from '@/features/controller/FocusRing';
 import { AfterLaunch } from '@/features/launch/AfterLaunch';
 import { LaunchCover } from '@/features/launch/LaunchCover';
+import { LaunchReplay } from '@/features/launch/LaunchReplay';
+import { useLaunchDark } from '@/features/launch/launchStore';
 import { EdgeBack } from '@/features/layout/EdgeBack';
 import { WideFrame } from '@/features/layout/WideFrame';
 import { useShowsBack } from '@/features/layout/wideLayout';
@@ -35,6 +37,7 @@ export { RouteErrorBoundary as ErrorBoundary } from '@/features/app/RouteErrorBo
 
 export default function RootLayout() {
   const theme = useTheme();
+  const launchDark = useLaunchDark();
   const hydrated = useHostsStore(state => state.hydrated);
   const hydrate = useHostsStore(state => state.hydrate);
   const activeHost = useActiveHost();
@@ -76,10 +79,11 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }} onStartShouldSetResponderCapture={hideRingOnTouch}>
+      {/* Light icons over the launch's dark (the cover, Launch D) in either theme; then the theme's. */}
+      <StatusBar style={launchDark ? 'light' : 'auto'} />
       {hydrated ? (
         <QueryClientProvider client={queryClient}>
           <ThemeProvider value={navigationTheme}>
-            <StatusBar style="auto" />
             {/* Android: a swipe from the window's left edge is Back, also with 3-button navigation. */}
             <EdgeBack>
             {activeHost ? (
@@ -115,6 +119,8 @@ export default function RootLayout() {
             <ActionMenuHost />
             <ShareIntake signedIn={!!activeHost} />
             <AndroidChrome />
+            {/* Home's logo replays Launch D over everything, toasts and menus included. */}
+            <LaunchReplay />
           </ThemeProvider>
         </QueryClientProvider>
       ) : null}

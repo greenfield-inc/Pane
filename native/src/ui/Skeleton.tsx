@@ -23,17 +23,26 @@ import { SKELETON_REVEAL_MS, SKELETON_UNDERLAY_MS, skeletonReveal, skeletonStart
  */
 const breathe = makeMutable(1);
 let breathingBones = 0;
+let breathing = false;
 function startBreathing() {
   breathingBones += 1;
-  if (breathingBones > 1) return;
+  if (breathing) return;
+  breathing = true;
   const step = { duration: 1_000, easing: Easing.steps(5) };
   breathe.value = withRepeat(withSequence(withTiming(0.5, step), withTiming(1, step)), -1);
 }
 function stopBreathing() {
   breathingBones -= 1;
   if (breathingBones > 0) return;
-  cancelAnimation(breathe);
-  breathe.value = 1;
+  // Bones that replace these in the same commit (a skeleton fading out over its content) mount
+  // after this cleanup: stop only if none did, so the breathe carries on where it was instead of
+  // restarting at full strength for a frame.
+  queueMicrotask(() => {
+    if (breathingBones > 0 || !breathing) return;
+    breathing = false;
+    cancelAnimation(breathe);
+    breathe.value = 1;
+  });
 }
 
 /** False for the first 150 ms of a load: the skeleton keeps the screen's shape, blank. */

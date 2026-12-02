@@ -6,6 +6,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { launchColors } from '@/theme';
 
+import { fade } from './fade';
 import { useLaunch } from './launchStore';
 import { Sheen } from './LaunchMark';
 import { MARK_SIZE } from './launchTimeline';
@@ -30,6 +31,7 @@ const MAX_COVER_MS = 6_000;
 export function LaunchCover({ ready }: { ready: boolean }) {
   const handoff = useLaunch(state => state.handoff);
   const reveal = useLaunch(state => state.reveal);
+  const uncover = useLaunch(state => state.uncover);
   const [gone, setGone] = useState(false);
   const shown = useSharedValue(1);
   const sheen = useSharedValue<number | null>(null);
@@ -55,17 +57,21 @@ export function LaunchCover({ ready }: { ready: boolean }) {
     return () => clearTimeout(cap);
   }, []);
 
+  const finish = () => {
+    setGone(true);
+    uncover();
+  };
   const leave = (instant: boolean) => {
     if (leaving.current) return;
     leaving.current = true;
     reveal();
     if (instant) {
       shown.value = 0;
-      setGone(true);
+      finish();
       return;
     }
-    shown.value = withTiming(0, { duration: LEAVE_MS, easing: Easing.out(Easing.quad) }, done => {
-      if (done) scheduleOnRN(setGone, true);
+    shown.value = withTiming(0, fade(LEAVE_MS, Easing.out(Easing.quad)), done => {
+      if (done) scheduleOnRN(finish);
     });
   };
   useEffect(() => {

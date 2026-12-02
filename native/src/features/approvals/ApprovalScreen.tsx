@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -31,7 +31,9 @@ import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 
 import { ApprovalActions, ConnectedRow, QuestionActions } from './ApprovalActions';
 import { useApprovalSort } from './approvalSortPreference';
-import { ApprovalPagerBar, FlickCard } from './ApprovalPager';
+import { ApprovalDeck, useApprovalDeck, type ApprovalDeckHandle } from './ApprovalDeck';
+import { useShownApproval } from './approvalDeckStore';
+import { ApprovalPagerBar } from './ApprovalPager';
 import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalNeighbours, approvalPager, approvalParams, approvalWorkspace, connectedLink, isResolved, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { SummaryTab } from './SummaryTab';
 import { ACTIVATE_GUARD_MS } from '@/features/controller/FocusScope';
@@ -81,18 +83,19 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
 
   const item = selection?.kind === 'show' ? shared.data?.items.find(candidate => candidate.id === selection.id) : undefined;
   const pager = item ? approvalPager(order, item.id, list) : null;
-  const neighbours = approvalNeighbours(order, item?.id ?? '');
-  // The side the card on screen came in from: the right for a later card (and for the one that
-  // takes an answered card's place), the left for an earlier one.
-  const at = item ? order.indexOf(item.id) : -1;
-  const [seen, setSeen] = useState({ id: '', at: -1, from: 1 as 1 | -1 });
-  if (item && seen.id !== item.id) setSeen({ id: item.id, at, from: seen.at >= 0 && at < seen.at ? -1 : 1 });
-  else if (item && seen.at !== at) setSeen({ ...seen, at });
-  const flip = (to: 'next' | 'previous') => {
-    const target = neighbours[to];
-    if (target) router.setParams(approvalParams(target));
-  };
   const topBar = <ApprovalTopBar />;
+  // The deck: Previous, Next and a flick move the card on the UI thread, and the pager count
+  // follows at once; the route, whose re-render is slow, follows once stepping stops.
+  const routeId = item?.id;
+  const deck = useApprovalDeck(order, routeId, id => router.setParams(approvalParams(id)));
+  useEffect(() => { if (routeId) deck.store.caughtUp(routeId); }, [deck.store, routeId]);
+  // The deck's cards, drawn again only when the data changes, not when the route catches up.
+  const latest = useRef({ openTab: (_id: string) => {}, refetch: () => Promise.resolve() as Promise<unknown> });
+  const snapshot = shared.data;
+  const renderCard = (id: string) => {
+    const card = snapshot?.items.find(candidate => candidate.id === id);
+    return card && snapshot ? <ApprovalCard key={id} item={card} shared={snapshot} onOpenTab={tab => latest.current.openTab(tab)} onRefresh={() => latest.current.refetch()} /> : null;
+  };
 
   // The Summary and links opened on this item, in the order they were opened. Next starts over.
   const { panelId } = useLocalSearchParams<{ panelId?: string }>();
@@ -103,6 +106,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
     if (!openIds.includes(id)) setOpened({ itemId: item.id, ids: [...openIds, id] });
     router.setParams({ panelId: id });
   };
+  latest.current = { openTab, refetch: () => shared.refetch() };
   const closeTab = (id: string) => {
     if (!item) return;
     setOpened({ itemId: item.id, ids: openIds.filter(open => open !== id) });
@@ -113,10 +117,15 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
   // first one this machine ever sent (or while the screen steps to another item).
   let content: ReactNode = null;
   if (item && shared.data) {
+    const data = shared.data;
     content = (
-      <FlickCard cardId={item.id} enterFrom={seen.from} neighbours={neighbours} onFlip={flip}>
-        <ApprovalCard key={item.id} item={item} shared={shared.data} onOpenTab={openTab} onRefresh={() => shared.refetch()} />
-      </FlickCard>
+      <ApprovalDeck
+        deck={deck}
+        routeId={item.id}
+        order={order}
+        isDone={id => { const card = data.items.find(candidate => candidate.id === id); return card !== undefined && card.state !== 'waiting'; }}
+        renderCard={renderCard}
+      />
     );
   } else if (selection?.kind === 'gone') {
     content = <TabFrame testID="approval-gone"><Text variant="subhead" tone="secondary">This question is no longer waiting. Nothing else is waiting on you.</Text></TabFrame>;
@@ -136,15 +145,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
       const reference = item ? referenceOf(item, id) : null;
       return item && reference ? <ReferenceBody item={item} reference={reference} /> : card;
     },
-    footer: pager ? (
-      <ApprovalPagerBar
-        pager={pager}
-        onPrevious={neighbours.previous ? () => flip('previous') : undefined}
-        onNext={neighbours.next ? () => flip('next') : undefined}
-        held={item?.state === 'sent'}
-        onOpenList={leaveApprovals}
-      />
-    ) : null,
+    footer: pager && item ? <LivePagerBar deck={deck} routeId={item.id} order={order} list={list} items={shared.data?.items ?? []} /> : null,
     edgeBack: true,
   };
 
@@ -470,6 +471,25 @@ function LinkChips({ item, shared, onOpenTab }: { item: NotifyItem; shared: Noti
         ))}
       </View>
     </View>
+  );
+}
+
+/** The pager bar for the approval on screen, which steps ahead of the route. */
+function LivePagerBar({ deck, routeId, order, list, items }: { deck: ApprovalDeckHandle; routeId: string; order: readonly string[]; list: ApprovalList; items: readonly NotifyItem[] }) {
+  const id = useShownApproval(deck.store, routeId);
+  const pager = approvalPager(order, id, list);
+  const { previous, next } = approvalNeighbours(order, id);
+  const held = items.find(candidate => candidate.id === id)?.state === 'sent';
+  if (!pager) return null;
+  return (
+    <ApprovalPagerBar
+      pager={pager}
+      deck={deck}
+      onPrevious={previous ? () => deck.step(-1) : undefined}
+      onNext={next ? () => deck.step(1) : undefined}
+      held={held}
+      onOpenList={leaveApprovals}
+    />
   );
 }
 

@@ -52,6 +52,10 @@ enum PaneWidgetSnapshotFile {
         to: directory.appendingPathComponent(fileName),
         options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
       )
+      // The widget extension's record of its own last run (`Marker` in
+      // native/targets/widgets/Refresh.swift): with a snapshot from the app in
+      // place, a run of its own that did not finish no longer holds it back.
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent("refresh.json"))
     } catch {
       throw WidgetSnapshotWriteException(error.localizedDescription)
     }
