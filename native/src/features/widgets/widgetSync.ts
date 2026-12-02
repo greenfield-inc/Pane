@@ -90,6 +90,8 @@ async function refresh(): Promise<void> {
         console.error(`[widgets] The snapshot was not saved, so the widgets keep their last data: ${message}`);
       }
     },
+    // Part names only ("statuses, notify"): they say which read to look at, and name no computer.
+    onPartMissed: (_profile, parts) => console.warn(`[widgets] A computer answered without its ${parts.join(', ')}. Its line on the Status board reads "Not up to date" until they are read.`),
     onReadFailed: error => console.warn(`[widgets] A computer did not answer (${errorKind(error)}). The widgets show its last answer.`),
   });
 }

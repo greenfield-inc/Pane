@@ -65,7 +65,10 @@ export interface WidgetMachine {
   color: WidgetColor;
   /** False while the phone has no fresh answer from it: its name draws muted. */
   reachable: boolean;
-  /** Beside the name: "2 need you", "3 working", "Idle", "Offline since 9:40", "Can't reach". */
+  /**
+   * Beside the name: "2 need you", "3 working", "Idle", "Offline since 9:40", "Can't reach", or
+   * "Not up to date" when it answered without its statuses or approvals.
+   */
   label: string;
   /** The label draws in amber: something on it needs the person. */
   labelNeeds: boolean;
