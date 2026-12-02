@@ -36,7 +36,7 @@
         "playwright*.ts"
       ],
       "ignoreUnresolved": ["/usr/bin/time"],
-      "ignoreBinaries": ["lychee", "check"],
+      "ignoreBinaries": ["lychee", "check", "ffmpeg"],
       "ignoreDependencies": [
         "original-fs",
         "@agentclientprotocol/claude-agent-acp",
