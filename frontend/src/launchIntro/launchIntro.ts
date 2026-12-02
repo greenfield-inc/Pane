@@ -178,7 +178,8 @@ export function playLaunchIntro(
     ground.removeEventListener('pointerdown', onPointerDown);
     runner.stop();
     ground.remove();
-    restorePlate();
+    // Always, even if the plate went back as it began to leave: the theme may have changed since.
+    setPlate(readTitleBarOverlayColors());
     playing = null;
     setLaunchIntroPlaying(false);
     if (window.__paneLaunchIntro === handle) window.__paneLaunchIntro = null;
@@ -241,7 +242,13 @@ function startWorker(
   events: RunnerEvents,
 ): Runner {
   const worker = new LaunchWorker();
-  const offscreen = canvas.transferControlToOffscreen();
+  let offscreen: OffscreenCanvas;
+  try {
+    offscreen = canvas.transferControlToOffscreen();
+  } catch (error) {
+    worker.terminate();
+    throw error;
+  }
   const sought = new Map<number, () => void>();
   const post = (message: LaunchWorkerInput, transfer: Transferable[] = []) => worker.postMessage(message, transfer);
   worker.onmessage = ({ data }: MessageEvent<LaunchWorkerOutput>) => {
