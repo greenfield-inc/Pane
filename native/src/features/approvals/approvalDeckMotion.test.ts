@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { arrivalOpacity, assignSlots, criticalSpring, DECK, DECK_SLOTS, dragPoses, enterPose, exitPose, stepTarget, zOrder } from './approvalDeckMotion';
+import { arrivalOpacity, assignSlots, criticalSpring, DECK, DECK_SLOTS, dragPoses, enterPose, exitPose, stackOrder, stepTarget } from './approvalDeckMotion';
 
 /** The response (seconds) of a critically damped spring, back from its stiffness. */
 const responseOf = ({ stiffness }: { stiffness: number }) => (2 * Math.PI) / Math.sqrt(stiffness);
@@ -25,13 +25,16 @@ describe('poses', () => {
   it('Next: the card on top slides off left over the next, which rises from under it', () => {
     expect(enterPose(1, 400, false)).toEqual({ x: 0, y: 10, s: 0.95, o: 0.4 });
     expect(exitPose(1, 400, false, false)).toEqual({ x: -160, y: 0, s: 1 });
-    expect(zOrder(1)).toEqual({ leaving: 2, arriving: 1 });
+    // The card leaving (index 1) draws over the one arriving (index 2).
+    expect(stackOrder(1, 5)).toBeGreaterThan(stackOrder(2, 5));
   });
 
   it('Previous: the earlier card drops on top from the left while this one tucks behind', () => {
     expect(enterPose(-1, 400, false)).toEqual({ x: -160, y: 0, s: 1, o: 0 });
     expect(exitPose(-1, 400, false, false)).toEqual({ x: 0, y: 10, s: 0.95 });
-    expect(zOrder(-1)).toEqual({ leaving: 1, arriving: 2 });
+    // The card arriving (index 1) draws over the one leaving (index 2); one no longer listed is on top of all.
+    expect(stackOrder(1, 5)).toBeGreaterThan(stackOrder(2, 5));
+    expect(stackOrder(-1, 5)).toBeGreaterThan(stackOrder(0, 5));
   });
 
   it('a flick sends the card all the way off, at the finger\'s speed', () => {
@@ -48,7 +51,7 @@ describe('poses', () => {
 describe('dragging', () => {
   it('left: the top card follows the finger and the next card is already there under it', () => {
     const poses = dragPoses(-100, 400, true, true);
-    expect(poses.front).toMatchObject({ x: -100, o: 1, z: 2 });
+    expect(poses.front).toMatchObject({ x: -100, o: 1 });
     expect(poses.next?.o).toBeCloseTo(0.55);
     expect(poses.next?.s).toBeCloseTo(0.9625);
     expect(poses.previous).toBeNull();
@@ -57,12 +60,12 @@ describe('dragging', () => {
   it('right: the earlier card follows the finger in on top while this one tucks', () => {
     const poses = dragPoses(100, 400, true, true);
     expect(poses.previous).toEqual({ x: -300, y: 0, s: 1, o: 1 });
-    expect(poses.front).toMatchObject({ x: 0, z: 1 });
+    expect(poses.front).toMatchObject({ x: 0 });
     expect(poses.front.s).toBeCloseTo(0.9875);
   });
 
   it('with nothing that way, the card drags stiffly and nothing peeks', () => {
-    expect(dragPoses(-100, 400, false, true)).toEqual({ front: { x: -25, y: 0, s: 1, o: 1, z: 2 }, next: null, previous: null });
+    expect(dragPoses(-100, 400, false, true)).toEqual({ front: { x: -25, y: 0, s: 1, o: 1 }, next: null, previous: null });
   });
 
   it('the next card never shows blank: at the end of a full drag it is fully drawn', () => {

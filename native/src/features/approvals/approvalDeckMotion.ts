@@ -62,10 +62,15 @@ export function exitPose(dir: 1 | -1, width: number, flicked: boolean, reduced: 
   return { x: 0, y: DECK.underDrop, s: DECK.underScale };
 }
 
-/** Which card draws on top: Next's card leaving slides off the top; Previous's card arriving drops on top. */
-export function zOrder(dir: 1 | -1): { leaving: number; arriving: number } {
-  'worklet';
-  return dir === 1 ? { leaving: 2, arriving: 1 } : { leaving: 1, arriving: 2 };
+/**
+ * Which card draws on top: the earlier in the list. That is the whole stacking rule: on Next the
+ * card leaving (earlier) slides off over the one rising; on Previous the card arriving (earlier)
+ * drops on top; a drag left lifts the top card off the next, a drag right brings the earlier card
+ * over this one. A card no longer listed (answered elsewhere) leaves on top. Set as a plain prop, so
+ * a step never changes it: changing zIndex from the UI thread costs a whole-tree commit there.
+ */
+export function stackOrder(index: number, count: number): number {
+  return index < 0 ? count + 1 : count - index;
 }
 
 /**
@@ -73,7 +78,7 @@ export function zOrder(dir: 1 | -1): { leaving: number; arriving: number } {
  * the next rises under it as it goes. Right: the earlier card slides in on top, following the
  * finger, while this one tucks. With nothing that way the card drags stiffly.
  */
-export interface DragPoses { front: Pose & { z: number }; next: Pose | null; previous: Pose | null }
+export interface DragPoses { front: Pose; next: Pose | null; previous: Pose | null }
 
 export function dragPoses(dx: number, width: number, hasNext: boolean, hasPrevious: boolean): DragPoses {
   'worklet';
@@ -81,19 +86,19 @@ export function dragPoses(dx: number, width: number, hasNext: boolean, hasPrevio
   const p = Math.min(1, Math.abs(dx) / w);
   if (dx < 0 && hasNext) {
     return {
-      front: { x: dx, y: 0, s: 1, o: 1, z: 2 },
+      front: { x: dx, y: 0, s: 1, o: 1 },
       next: { x: 0, y: DECK.underDrop * (1 - p), s: DECK.underScale + (1 - DECK.underScale) * p, o: DECK.underOpacity + (1 - DECK.underOpacity) * p },
       previous: null,
     };
   }
   if (dx > 0 && hasPrevious) {
     return {
-      front: { x: 0, y: DECK.underDrop * p, s: 1 - (1 - DECK.underScale) * p, o: 1 - 0.6 * p, z: 1 },
+      front: { x: 0, y: DECK.underDrop * p, s: 1 - (1 - DECK.underScale) * p, o: 1 - 0.6 * p },
       next: null,
       previous: { x: dx - w, y: 0, s: 1, o: 1 },
     };
   }
-  return { front: { x: dx / 4, y: 0, s: 1, o: 1, z: 2 }, next: null, previous: null };
+  return { front: { x: dx / 4, y: 0, s: 1, o: 1 }, next: null, previous: null };
 }
 
 /** The index a step from `at` lands on, or null past either end: presses never queue, they move the deck or do nothing. */
