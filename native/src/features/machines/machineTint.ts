@@ -1,7 +1,7 @@
 import { withAlpha } from '@/theme/withAlpha';
 
 /** How strongly a row is washed in its machine's colour: enough to tell two machines apart, little enough to leave its text alone. */
-export const MACHINE_WASH = { light: 0.05, dark: 0.09 } as const;
+const MACHINE_WASH = { light: 0.05, dark: 0.09 } as const;
 
 /**
  * A row's machine, shown without words: a light wash of the machine's colour over the row, and
