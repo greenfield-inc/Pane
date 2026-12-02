@@ -30,7 +30,7 @@
         "ITSAppUsesNonExemptEncryption": false,
         "NSLocalNetworkUsageDescription": "Pane connects to Pane on computers on your local network."
       },
-      "buildNumber": "22",
+      "buildNumber": "23",
       "appleTeamId": "FBM5YSF467",
       "entitlements": {
         "com.apple.security.application-groups": [
