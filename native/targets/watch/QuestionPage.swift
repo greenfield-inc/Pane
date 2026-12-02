@@ -2,7 +2,8 @@ import SwiftUI
 
 /// One question, with every way the watch can answer it: Deny and Approve
 /// side by side, a button for each choice, or a dictated reply. Anything the
-/// watch can't answer offers "Open on iPhone".
+/// watch can't answer offers "Open on iPhone", and so does every question
+/// once the data is too old to answer from.
 struct QuestionPage: View {
   @ObservedObject var model: PaneWatchModel
   let question: WatchQuestion
@@ -31,9 +32,12 @@ struct QuestionPage: View {
           .foregroundStyle(look.text)
           .fixedSize(horizontal: false, vertical: true)
           .privacySensitive()
-        if model.snapshot.isAmber(now: now), let age = model.snapshot.ageText(now: now) {
-          // The question may be gone by now; the computer refuses an answer to one that is.
-          Text(age == "now" ? "Updated now" : "Updated \(age)").font(.system(size: 13)).foregroundStyle(look.needs)
+        if !model.snapshot.canAnswer(now: now), let age = model.snapshot.ageText(now: now) {
+          // The question may have changed or gone since: no answer is offered from here.
+          Text("Updated \(age). Answer on your iPhone.")
+            .font(.system(size: 13))
+            .foregroundStyle(look.needs)
+            .fixedSize(horizontal: false, vertical: true)
         }
         answers
         HStack(spacing: 6) {
@@ -50,23 +54,28 @@ struct QuestionPage: View {
     .accessibilityLabel("Question \(position) of \(total)")
   }
 
+  /// Answers are offered under the card's rule: only from a snapshot under
+  /// ten minutes old, and not after the computer refused one for this question.
+  private var canAnswer: Bool {
+    model.snapshot.canAnswer(now: now) && !(model.answer?.refused(question.id, now: now) ?? false)
+  }
+
   @ViewBuilder private var answers: some View {
-    if question.quick.count == 2 {
-      // Deny beside Approve, the approving or recommended one on the right, as on the card.
+    if canAnswer, question.quick.count == 2 {
+      // Deny beside Approve, as on the card; only a recommended answer is filled.
       HStack(spacing: 6) {
-        answer(question.quick[0], color: nil)
-        answer(question.quick[1], color: look.needs)
+        answer(question.quick[0], color: question.quick[0].recommended ? look.needs : nil)
+        answer(question.quick[1], color: question.quick[1].recommended ? look.needs : nil)
       }
-    } else if !question.options.isEmpty {
+    } else if canAnswer, !question.options.isEmpty {
       VStack(spacing: 5) {
-        ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
-          // The first choice is the recommended one.
-          answer(option, color: index == 0 ? look.working : nil)
+        ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
+          answer(option, color: option.recommended ? look.working : nil)
         }
       }
     } else {
       VStack(spacing: 5) {
-        if question.reply {
+        if canAnswer, question.reply {
           // Opens the watch's own text entry: dictation, scribble or the keyboard.
           TextFieldLink(prompt: Text("Your answer")) {
             pill("Reply", color: look.working)
