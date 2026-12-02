@@ -1,0 +1,56 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { commandForWatchAnswer, watchAnswerHandler, watchResult, type WatchAnswer, type WatchAnswerResult } from './watchAnswers';
+
+describe('an answer tapped on the watch', () => {
+  it('becomes the command an alert button sends, for the computer in the question id', () => {
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'approve' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { approved: true } } });
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'deny' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { approved: false } } });
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'choice:Merge: now' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { choice: 'Merge: now' } } });
+  });
+
+  it('keeps a computer id and a notify id that hold colons', () => {
+    expect(commandForWatchAnswer({ question: 'a:b:question:n:1', value: 'approve' })).toMatchObject({ host: 'a:b', command: { id: 'n:1' } });
+  });
+
+  it('is nothing for a terminal prompt, a missing id or a value the snapshot never offers', () => {
+    expect(commandForWatchAnswer({ question: 'devbox:pane:apk', value: 'approve' })).toBeNull();
+    expect(commandForWatchAnswer({ question: ':question:q-1', value: 'approve' })).toBeNull();
+    expect(commandForWatchAnswer({ question: 'devbox:question:', value: 'approve' })).toBeNull();
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'choice:' })).toBeNull();
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'dismiss' })).toBeNull();
+  });
+
+  it('tells the watch what happened in the phone\'s own words', () => {
+    expect(watchResult({ status: 'sent' })).toEqual({ status: 'sent', message: '' });
+    expect(watchResult({ status: 'retry', message: 'Not sent: can\'t reach devbox.' })).toEqual({ status: 'retry', message: 'Not sent: can\'t reach devbox.' });
+  });
+});
+
+describe('handling taps the native side hands over', () => {
+  const tap: WatchAnswer = { token: 't1', question: 'devbox:question:q-1', value: 'approve' };
+
+  it('sends each tap once, even when it is handed over again before it finishes', async () => {
+    let release: (result: WatchAnswerResult) => void = () => undefined;
+    const send = vi.fn(() => new Promise<WatchAnswerResult>(resolve => { release = resolve; }));
+    const finish = vi.fn(async () => undefined);
+    const sent = vi.fn();
+    const handle = watchAnswerHandler({ take: async () => [tap], send, finish, sent });
+    const first = handle();
+    const second = handle();
+    await second;
+    release({ status: 'sent', message: '' });
+    await first;
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledWith('t1', { status: 'sent', message: '' });
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a send that threw as unconfirmed, and asks for no new snapshot', async () => {
+    const finish = vi.fn(async () => undefined);
+    const sent = vi.fn();
+    await watchAnswerHandler({ take: async () => [tap], send: async () => { throw new Error('boom'); }, finish, sent })();
+    expect(finish).toHaveBeenCalledWith('t1', expect.objectContaining({ status: 'unconfirmed' }));
+    expect(sent).not.toHaveBeenCalled();
+  });
+});

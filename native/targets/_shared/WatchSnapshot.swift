@@ -11,6 +11,13 @@ import Foundation
 // reading is forgiving: a missing field falls back, a broken question is
 // dropped, and a file it can't read at all draws the loading state.
 
+/// One of the two answers a question takes with a single tap (`quick` in
+/// widgetSnapshot.ts). `value` goes back to the iPhone as it came.
+struct WatchQuickAnswer: Equatable {
+  var label: String
+  var value: String
+}
+
 /// Something waiting on the person: an approval, or a Pane at a terminal prompt.
 struct WatchQuestion: Equatable {
   var id: String
@@ -18,6 +25,8 @@ struct WatchQuestion: Equatable {
   var from: String
   var question: String
   var at: Date
+  /// The two buttons, the recommended or approving one last. Empty when one tap can't answer.
+  var quick: [WatchQuickAnswer] = []
 }
 
 struct WatchSnapshot: Equatable {
@@ -26,10 +35,13 @@ struct WatchSnapshot: Equatable {
   }
 
   static let supportedVersion = 1
-  /// After this long without a fresh snapshot the watch calls it out of date
-  /// (WIDGET_STALE_AFTER_MS in widgetSnapshot.ts).
+  /// After this long without a fresh snapshot the watch calls it out of date:
+  /// the iPhone widgets' hour (`staleAfter` in targets/widgets/Freshness.swift).
   static let staleAfter: TimeInterval = 60 * 60
 
+  /// The iPhone's send number: it rises with every snapshot sent
+  /// (WatchLink.swift). Zero for one that carries none.
+  var seq: Int64 = 0
   var updatedAt: Date
   var state: State
   /// "9:40" when the iPhone can't reach the computer most rows are on.
@@ -61,6 +73,7 @@ struct WatchSnapshot: Equatable {
     let unreachable = root["unreachable"] as? [String: Any]
     let since = unreachable?["since"] as? String
     return WatchSnapshot(
+      seq: (root["seq"] as? NSNumber)?.int64Value ?? 0,
       updatedAt: time(root["updatedAt"]),
       state: (root["state"] as? String).flatMap(State.init(rawValue:)) ?? .loading,
       unreachableSince: since.flatMap { $0.isEmpty ? nil : $0 },
@@ -80,8 +93,22 @@ struct WatchSnapshot: Equatable {
       isTerminal: fields["kind"] as? String == "terminal",
       from: from,
       question: fields["question"] as? String ?? "",
-      at: time(fields["at"])
+      at: time(fields["at"]),
+      quick: quick(fields["quick"])
     )
+  }
+
+  /// Exactly two usable buttons, or none: a card never offers half an answer.
+  private static func quick(_ value: Any?) -> [WatchQuickAnswer] {
+    let answers = (value as? [Any] ?? []).compactMap { item -> WatchQuickAnswer? in
+      guard
+        let fields = item as? [String: Any],
+        let label = fields["label"] as? String, !label.isEmpty,
+        let value = fields["value"] as? String, !value.isEmpty
+      else { return nil }
+      return WatchQuickAnswer(label: label, value: value)
+    }
+    return answers.count == 2 ? answers : []
   }
 
   /// A whole count, or nil for null, a missing field or something that is not a number.
@@ -214,8 +241,8 @@ enum WatchSample {
   static func json(needs: Int = 3, updatedAt: Date = WatchSample.updatedAt) -> String {
     let at = Int(updatedAt.timeIntervalSince1970 * 1000)
     let waiting = [
-      #"{"id":"h1:question:n1","kind":"approval","from":"Checkout redesign","question":"Approve plan v2: retry queue with backoff","at":\#(at - 300_000),"choices":["Approve","Deny"],"link":"pane://approval/n1?host=h1"}"#,
-      #"{"id":"h1:question:n2","kind":"approval","from":"offline-collapse","question":"Merge #1812 now that CI result is green?","at":\#(at - 540_000),"choices":["Merge","Wait"],"link":"pane://approval/n2?host=h1"}"#,
+      #"{"id":"h1:question:n1","kind":"approval","from":"Checkout redesign","question":"Approve plan v2: retry queue with backoff","at":\#(at - 300_000),"choices":[],"quick":[{"label":"Deny","value":"deny"},{"label":"Approve","value":"approve"}],"link":"pane://approval/n1?host=h1"}"#,
+      #"{"id":"h1:question:n2","kind":"approval","from":"offline-collapse","question":"Merge #1812 now that CI result is green?","at":\#(at - 540_000),"choices":["Merge","Wait"],"quick":[{"label":"Wait","value":"choice:Wait"},{"label":"Merge","value":"choice:Merge"}],"link":"pane://approval/n2?host=h1"}"#,
       #"{"id":"h1:pane:p7","kind":"terminal","from":"apk-build-cache","question":"Waiting in its terminal","at":\#(at - 720_000),"choices":[],"link":"pane://pane/p7?host=h1"}"#,
     ].prefix(needs).joined(separator: ",")
     return #"{"version":1,"updatedAt":\#(at),"state":"ready","unreachable":null,"counts":{"all":9,"needs":\#(needs),"working":4,"ready":1},"waiting":[\#(waiting)]}"#

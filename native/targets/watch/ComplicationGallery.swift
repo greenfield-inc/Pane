@@ -28,6 +28,18 @@ struct ComplicationGallery: View {
     return (50, 38, CGSize(width: 191, height: 81.5))
   }
 
+  /// `-paneCard` draws the rectangular shape as the Smart Stack shows it, with
+  /// its answer buttons; `-paneCardFailed` adds a tap that could not be sent.
+  @ViewBuilder private func rectangular(_ snapshot: WatchSnapshot, now: Date) -> some View {
+    let arguments = ProcessInfo.processInfo.arguments
+    if arguments.contains("-paneCard") || arguments.contains("-paneCardFailed") {
+      let failed = snapshot.waiting.first.map { WatchAnswerRecord(question: $0.id, outcome: .unreachable, at: now) }
+      WatchCard(snapshot: snapshot, answer: arguments.contains("-paneCardFailed") ? failed : nil, now: now, look: look)
+    } else {
+      WatchRectangular(snapshot: snapshot, now: now, look: look)
+    }
+  }
+
   var body: some View {
     let snapshot = self.snapshot
     let now = Date()
@@ -48,7 +60,7 @@ struct ComplicationGallery: View {
             .foregroundStyle(look.text)
         }
       }
-      WatchRectangular(snapshot: snapshot, now: now, look: look)
+      rectangular(snapshot, now: now)
         .frame(width: sizes.rectangular.width, height: sizes.rectangular.height)
         .background(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.15)))
     }

@@ -1,0 +1,131 @@
+// Watch only: see the note at the top of WatchSnapshot.swift.
+#if os(watchOS)
+import AppIntents
+import Foundation
+import WidgetKit
+
+// Answering from the watch. A button on the Smart Stack card or in the watch
+// app runs `PaneAnswerIntent`. The watch has no token: the answer goes to the
+// iPhone, which sends it to the computer and says what happened
+// (modules/pane-widgets/ios/WatchLink.swift). Nothing is queued: an answer
+// that can't be sent now is not sent, and the card says so.
+
+/// What became of a tap, in the iPhone's words (`NotifySendResult` in
+/// native/src/features/notify/notifyActions.ts).
+struct WatchAnswerOutcome: Equatable {
+  /// "sent", or one of the ways it wasn't: "retry", "refused", "unconfirmed".
+  var status: String
+  var message: String
+
+  var sent: Bool { status == "sent" }
+
+  static let unreachable = WatchAnswerOutcome(status: "retry", message: "iPhone not reachable. Not sent.")
+  static let noReply = WatchAnswerOutcome(status: "unconfirmed", message: "May have been sent. Check your iPhone.")
+  /// The tap ran where there is no link to the iPhone: the answer is one tap away in the app.
+  static let needsApp = WatchAnswerOutcome(status: "retry", message: "Not sent. Tap to open Pane.")
+}
+
+/// The last tap and its outcome, saved beside the snapshot so the card can
+/// show it: the snapshot still lists a question for a moment after its answer
+/// was sent, and a tap that failed has to say so.
+struct WatchAnswerRecord: Equatable {
+  var question: String
+  var outcome: WatchAnswerOutcome
+  var at: Date
+
+  /// A sent answer hides its question until the iPhone's next snapshot drops
+  /// it. Should it never be dropped (the answer did not take after all), the
+  /// question comes back.
+  static let hidesFor: TimeInterval = 10 * 60
+  /// A failure is news for a short while, then the card is the question again.
+  static let saysFor: TimeInterval = 2 * 60
+
+  func hides(_ id: String, now: Date) -> Bool {
+    outcome.sent && question == id && now.timeIntervalSince(at) < WatchAnswerRecord.hidesFor
+  }
+
+  /// What went wrong with the last tap on this question, while it is news.
+  func failure(for id: String, now: Date) -> String? {
+    guard !outcome.sent, question == id, now.timeIntervalSince(at) < WatchAnswerRecord.saysFor else { return nil }
+    return outcome.message
+  }
+}
+
+enum WatchAnswerStore {
+  private static var file: URL? {
+    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: WatchSnapshotStore.appGroup)?
+      .appendingPathComponent(WatchSnapshotStore.folder, isDirectory: true)
+      .appendingPathComponent("answer.json")
+  }
+
+  static func load() -> WatchAnswerRecord? {
+    guard
+      let file, let data = try? Data(contentsOf: file),
+      let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+      let question = fields["question"] as? String,
+      let status = fields["status"] as? String,
+      let at = (fields["at"] as? NSNumber)?.doubleValue
+    else { return nil }
+    return WatchAnswerRecord(
+      question: question,
+      outcome: WatchAnswerOutcome(status: status, message: fields["message"] as? String ?? ""),
+      at: Date(timeIntervalSince1970: at / 1000)
+    )
+  }
+
+  static func save(_ record: WatchAnswerRecord) {
+    guard let file else { return }
+    let fields: [String: Any] = [
+      "question": record.question,
+      "status": record.outcome.status,
+      "message": record.outcome.message,
+      "at": Int(record.at.timeIntervalSince1970 * 1000),
+    ]
+    guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return }
+    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+}
+
+/// How an answer leaves the watch. Only the watch app has the link to the
+/// iPhone, so it sets `sender` when it starts. Where it is nil (the widget
+/// extension), nothing can be sent and the tap says to open the app.
+enum WatchAnswerRoute {
+  static var sender: ((_ question: String, _ value: String) async -> WatchAnswerOutcome)?
+
+  static func send(question: String, value: String) async -> WatchAnswerOutcome {
+    guard let sender else { return .needsApp }
+    return await sender(question, value)
+  }
+}
+
+/// One tap on an answer button. A widget's button normally runs its intent
+/// inside the widget extension, which has no link to the iPhone. A
+/// `LiveActivityIntent` is one of the kinds the system runs in the app's
+/// process instead, in the background, which is where the link is.
+struct PaneAnswerIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Answer in Pane"
+  static let isDiscoverable = false
+
+  /// The question's id in the snapshot.
+  @Parameter(title: "Question") var question: String
+  /// The tapped button's value from the snapshot's `quick` list.
+  @Parameter(title: "Answer") var value: String
+
+  init() {}
+
+  init(question: String, value: String) {
+    self.question = question
+    self.value = value
+  }
+
+  func perform() async throws -> some IntentResult {
+    let outcome = await WatchAnswerRoute.send(question: question, value: value)
+    WatchAnswerStore.save(WatchAnswerRecord(question: question, outcome: outcome, at: Date()))
+    // The system redraws the widget whose button was tapped; this covers the
+    // other shapes and a tap made in the app.
+    WidgetCenter.shared.reloadAllTimelines()
+    return .result()
+  }
+}
+#endif

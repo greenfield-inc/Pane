@@ -1,9 +1,10 @@
+import type { NotifyQuestion } from '@shared/types/notify';
 import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
 import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 
-import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
+import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
 
 /** One saved computer as the widgets need it: its feed (features/allMachines), colour and history. */
 export interface WidgetComputer {
@@ -78,7 +79,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, updatedAt,
 
   const waiting: WidgetQuestion[] = [
     ...asking.map(row => question(row)),
-    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], link: paneLink(row.machineKey, row.pane.id) })),
+    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], quick: [], link: paneLink(row.machineKey, row.pane.id) })),
   ];
 
   return {
@@ -105,10 +106,23 @@ function statusOf(row: PaneRecentRow): WidgetStatus {
   return row.pane.status === 'done' ? 'ready' : 'idle';
 }
 
+/** The two one-tap answers a question has, or none (`quick` in widgetSnapshot.ts says when). */
+export function quickAnswers(item: Pick<NotifyQuestion, 'ui' | 'choices' | 'questions' | 'lease' | 'agentPrompt'>): WidgetQuickAnswer[] {
+  if (item.ui === 'approve' && !item.lease && !item.agentPrompt) {
+    return [{ label: 'Deny', value: 'deny' }, { label: 'Approve', value: 'approve' }];
+  }
+  if (item.ui === 'options' && !item.questions && item.choices?.length === 2) {
+    const [first, second] = item.choices;
+    // The first choice is the recommended one: it goes last, on the right.
+    if (first && second) return [second, first].map(choice => ({ label: choice.label, value: `choice:${choice.label}` }));
+  }
+  return [];
+}
+
 function question(row: WaitingRow): WidgetQuestion {
   if (row.type === 'permission') {
     // A permission request is answered on the Pane's own sheet, so it opens the Pane.
-    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], link: paneLink(row.machineKey, row.request.sessionId) };
+    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], quick: [], link: paneLink(row.machineKey, row.request.sessionId) };
   }
   const { item } = row;
   return {
@@ -118,6 +132,7 @@ function question(row: WaitingRow): WidgetQuestion {
     question: item.title,
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
+    quick: quickAnswers(item),
     link: `pane://approval/${encodeURIComponent(item.id)}?host=${encodeURIComponent(row.machineKey)}`,
   };
 }

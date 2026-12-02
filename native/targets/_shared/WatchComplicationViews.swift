@@ -1,5 +1,6 @@
 // Watch only: see the note at the top of WatchSnapshot.swift.
 #if os(watchOS)
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -284,6 +285,105 @@ struct WatchRectangular: View {
 
   private func line(_ text: String, _ color: Color) -> some View {
     Text(text).font(.system(size: 13)).foregroundStyle(color).lineLimit(1)
+  }
+}
+
+/// The Smart Stack card: who asks, the top question on one line, and its two
+/// answers. The rectangular complication on a watch face is the same widget
+/// in the same size, but a face is glanced at, not tapped, so it stays
+/// `WatchRectangular`. The card falls back to that too whenever there is
+/// nothing to answer, or the data is too old to answer from.
+struct WatchCard: View {
+  let snapshot: WatchSnapshot
+  /// The last tap and what became of it.
+  let answer: WatchAnswerRecord?
+  let now: Date
+  let look: WatchLook
+
+  /// The first question the last tap has not already answered.
+  private var top: WatchQuestion? {
+    snapshot.waiting.first { !(answer?.hides($0.id, now: now) ?? false) }
+  }
+
+  private var hidden: Int {
+    snapshot.waiting.filter { answer?.hides($0.id, now: now) ?? false }.count
+  }
+
+  var body: some View {
+    if snapshot.state != .ready || snapshot.isAmber(now: now) {
+      // Never offer an answer to a question that may be gone by now.
+      WatchRectangular(snapshot: snapshot, now: now, look: look)
+    } else if let top {
+      question(top)
+    } else if hidden > 0 {
+      VStack(alignment: .leading, spacing: 1) {
+        Text("Sent").font(.system(size: 15, weight: .semibold)).foregroundStyle(look.ready).widgetAccentable()
+        Text("Nothing else needs you").font(.system(size: 13)).foregroundStyle(look.text).lineLimit(1)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    } else {
+      WatchRectangular(snapshot: snapshot, now: now, look: look)
+    }
+  }
+
+  private func question(_ top: WatchQuestion) -> some View {
+    let failure = answer?.failure(for: top.id, now: now)
+    return VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: 4) {
+        Text(top.from)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(look.muted)
+          .lineLimit(1)
+          .privacySensitive()
+        Spacer(minLength: 0)
+        if let needs = snapshot.needs, needs - hidden > 0 {
+          Text("\(needs - hidden)")
+            .font(.system(size: 12, weight: .bold, design: .rounded))
+            .foregroundStyle(look.needs)
+            .widgetAccentable()
+            .accessibilityLabel("\(needs - hidden) need you")
+        }
+      }
+      if let failure {
+        // What went wrong takes the question's line; the buttons stay, to try again.
+        Text(failure).font(.system(size: 13, weight: .medium)).foregroundStyle(look.needs).lineLimit(1)
+      } else {
+        Text(top.question.isEmpty ? top.from : top.question)
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(look.text)
+          .lineLimit(1)
+          .privacySensitive()
+      }
+      if top.quick.count == 2 {
+        HStack(spacing: 6) {
+          button(top, top.quick[0], prominent: false)
+          button(top, top.quick[1], prominent: true)
+        }
+      } else {
+        // A typed reply or more choices: the tap opens the question in the app.
+        label("Open", prominent: false)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+  }
+
+  private func button(_ top: WatchQuestion, _ quick: WatchQuickAnswer, prominent: Bool) -> some View {
+    Button(intent: PaneAnswerIntent(question: top.id, value: quick.value)) {
+      label(quick.label, prominent: prominent)
+    }
+    // Not `.plain`: with that style a tap anywhere on the card can land on a button.
+    .buttonStyle(.borderless)
+    .accessibilityLabel("\(quick.label): \(top.question)")
+  }
+
+  private func label(_ text: String, prominent: Bool) -> some View {
+    Text(text)
+      .font(.system(size: 13, weight: .semibold))
+      .lineLimit(1)
+      .minimumScaleFactor(0.7)
+      .foregroundStyle(prominent ? Color.black : look.text)
+      .frame(maxWidth: .infinity, minHeight: 26)
+      .background(Capsule().fill(prominent ? look.needs : Color.white.opacity(0.16)))
   }
 }
 #endif

@@ -35,6 +35,8 @@ struct PaneCountsComplication: Widget {
 struct PaneWatchEntry: TimelineEntry {
   let date: Date
   let snapshot: WatchSnapshot
+  /// The last answer tapped on the watch and what became of it.
+  var answer: WatchAnswerRecord? = nil
   let now: Date
 
   static func sample() -> PaneWatchEntry {
@@ -56,14 +58,15 @@ struct PaneWatchTimeline: TimelineProvider {
     // The complication picker shows the sample, so a watch with nothing
     // loaded still previews what the complication is for.
     let now = Date()
-    completion(context.isPreview ? .sample() : PaneWatchEntry(date: now, snapshot: WatchSnapshotStore.load(), now: now))
+    completion(context.isPreview ? .sample() : PaneWatchEntry(date: now, snapshot: WatchSnapshotStore.load(), answer: WatchAnswerStore.load(), now: now))
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<PaneWatchEntry>) -> Void) {
     let now = Date()
     let snapshot = WatchSnapshotStore.load()
+    let answer = WatchAnswerStore.load()
     let entries = PaneWatchTimeline.entryDates(from: now, snapshot: snapshot).map {
-      PaneWatchEntry(date: $0, snapshot: snapshot, now: $0)
+      PaneWatchEntry(date: $0, snapshot: snapshot, answer: answer, now: $0)
     }
     completion(Timeline(entries: entries, policy: .atEnd))
   }
@@ -87,6 +90,9 @@ struct PaneCountsView: View {
 
   @Environment(\.widgetFamily) private var family
   @Environment(\.widgetRenderingMode) private var renderingMode
+  /// True in the Smart Stack, false on a watch face, which takes the
+  /// background away. It is how the one rectangular widget tells the two apart.
+  @Environment(\.showsWidgetContainerBackground) private var inSmartStack
 
   var body: some View {
     let look = WatchLook(fullColor: renderingMode == .fullColor)
@@ -100,7 +106,11 @@ struct PaneCountsView: View {
       case .accessoryInline:
         Text(entry.snapshot.datedSummary(now: entry.now))
       default:
-        WatchRectangular(snapshot: entry.snapshot, now: entry.now, look: look)
+        if inSmartStack {
+          WatchCard(snapshot: entry.snapshot, answer: entry.answer, now: entry.now, look: look)
+        } else {
+          WatchRectangular(snapshot: entry.snapshot, now: entry.now, look: look)
+        }
       }
     }
     // A tap opens the watch app.
