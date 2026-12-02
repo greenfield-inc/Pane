@@ -329,7 +329,7 @@ export function AutopilotView() {
   const fresh = snapshot.state === 'stopped' && snapshot.stack.entries.length === 0;
 
   return (
-    <div ref={viewBox.ref} className={cn('autopilot-view flex min-h-0 min-w-0 flex-1 bg-bg-primary', reveal && 'skeleton-reveal')} data-testid="autopilot-view" data-state={snapshot.state}>
+    <div ref={viewBox.ref} className={cn('autopilot-view flex min-h-0 min-w-0 flex-1 bg-bg-primary', reveal && 'skeleton-reveal')} data-testid="autopilot-view" data-state={snapshot.state} data-expand-stage>
       <section aria-label="Autopilot chat"
         className={cn('relative flex min-h-0 flex-col border-r border-border-primary', chatSized ? 'shrink-0' : 'w-[44%] min-w-[340px] max-w-[720px]')}
         style={chatSized ? { width: chatResize.renderedPx } : undefined}>
