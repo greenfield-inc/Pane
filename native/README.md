@@ -317,7 +317,7 @@ A store build needs four App IDs in the Apple developer account: `com.dcouple.pa
 
 ## Apple Watch
 
-The iPhone app carries a watch app (`targets/watch`) and a Pane complication (`targets/watch-widgets`), both plain SwiftUI: React Native does not run on the watch. They need a build with runtime 1.10 or newer and watchOS 11 or newer, and the watch app needs the iPhone app: it has no token and never talks to a computer.
+The iPhone app carries a watch app (`targets/watch`) and a Pane complication (`targets/watch-widgets`), both plain SwiftUI: React Native does not run on the watch. They need a build with runtime 1.12 or newer and watchOS 11 or newer, and the watch app needs the iPhone app: it has no token and never talks to a computer.
 
 **The complication** shows what needs you, what is working and what is ready, in the four shapes a watch face offers: circular (a ring split by status, with the count that needs you in the middle), corner (that count, with "4 WORKING" curved beside it), rectangular (the three counts, the top question, who asks and its age) and inline ("3 need you · 4 working"). The rectangular one is also Pane's card in the Smart Stack. The question and who asks are marked private, so the watch hides them when it is locked and on the always-on face. A tap opens the watch app, which for now is one screen with the three counts and their age.
 
