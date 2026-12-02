@@ -22,6 +22,7 @@ import { useNow } from '../notify/useNow';
 import { SessionBeside } from '../PaneChatView';
 import { ApprovalCaughtUp, ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
 import { advanceApproval, canAdvanceTo } from './approvalAdvance';
+import { noteSwitchIntent } from './approvalMotion';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { cardChip } from './approvalCard';
 import { approvalStatus } from '../../../../shared/approvalStatus';
@@ -437,6 +438,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
     if (current && gone.has(current)) {
       const index = order.indexOf(current);
       next = order.slice(index + 1).find((id) => !gone.has(id)) ?? order.slice(0, index).reverse().find((id) => !gone.has(id));
+      if (next) noteSwitchIntent('approvals', { to: next, dir: order.indexOf(next) > index ? 1 : -1, done: 'archived' });
       selectApproval(next ?? null);
     }
     archiveApprovals(targets);
