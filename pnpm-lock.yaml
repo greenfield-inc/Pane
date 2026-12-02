@@ -222,8 +222,8 @@ importers:
         specifier: 6.1.0-beta.302
         version: 6.1.0-beta.302(patch_hash=290300708f4c93a81873547a1bf927d29bb6d7db9c5dbb3195643342d757996d)
       allotment:
-        specifier: ^1.20.5
-        version: 1.20.5(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+        specifier: ^1.20.6
+        version: 1.20.6(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
       ansi-to-html:
         specifier: ^0.7.2
         version: 0.7.2
@@ -5788,8 +5788,8 @@ packages:
   ajv@8.17.1:
     resolution: {integrity: sha512-B/gBuNg5SiMTrPkC+A2+cW0RszwxYmn6VYxB/inlBStS5nx6xHIt/ehKRhIMhqusl7a8LjQoZnjCs5vhwxOQ1g==}
 
-  allotment@1.20.5:
-    resolution: {integrity: sha512-7i4NT7ieXEyAd5lBrXmE7WHz/e7hRuo97+j+TwrPE85ha6kyFURoc76nom0dWSZ1pTKVEAMJy/+f3/Isfu/41A==}
+  allotment@1.20.6:
+    resolution: {integrity: sha512-NvMqVVu04kKVq+ezJ/H+kO4DT3rWCm6sNxZG9kpxBd9WZafkv7GQ8zdaRQ9sPFKNukJKLLVmNnslLB+3mgQqKw==}
     peerDependencies:
       react: ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -16751,7 +16751,7 @@ snapshots:
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
 
-  allotment@1.20.5(react-dom@19.1.0(react@19.1.0))(react@19.1.0):
+  allotment@1.20.6(react-dom@19.1.0(react@19.1.0))(react@19.1.0):
     dependencies:
       classnames: 2.5.1
       eventemitter3: 5.0.4
