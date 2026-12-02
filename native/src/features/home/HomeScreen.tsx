@@ -36,6 +36,7 @@ import { SidebarItemView, type SidebarItemContext } from '@/features/panes/Sideb
 import { useSidebarSections } from '@/features/panes/sidebarSections';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
 import { HomeRail } from '@/features/layout/HomeRail';
+import { railRecents } from '@/features/layout/railRecent';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
 import { usePaneActions } from '@/features/panes/usePaneActions';
@@ -549,9 +550,12 @@ export function HomeScreen() {
   if (rail) {
     return (
       <HomeRail
-        machine={all ? undefined : current}
         counts={counts}
         fresh={fresh.total}
+        recent={railRecents(recentRows, {
+          waitingIn: row => waitingBySession.get(sessionKey(row.machineKey, row.session.id)) ?? 0,
+          isOpen: row => row.type === 'pane' ? isOpen('/pane/[paneId]', row.pane.id, row.machineKey) : isOpen('/session/[sessionId]', row.session.id, row.machineKey),
+        }).map(({ row, ...item }) => ({ ...item, onOpen: () => openRecentRow(row, profile.id, actions, sayOffline) }))}
         onExpand={() => setCollapsed(false)}
         onSelectTile={next => {
           selectTile(next);
