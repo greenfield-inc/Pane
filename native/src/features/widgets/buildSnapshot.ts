@@ -36,7 +36,9 @@ const NO_COUNTS = { all: null, needs: null, working: null, ready: null };
  * Recent, what waits on the person, and each computer's line. Pure, so the app and its background
  * refresh write the same thing.
  */
-export function buildWidgetSnapshot({ computers, onPhone = {}, updatedAt, now, clock }: BuildWidgetSnapshotInput): WidgetSnapshot {
+export function buildWidgetSnapshot({ computers: saved, onPhone = {}, updatedAt, now, clock }: BuildWidgetSnapshotInput): WidgetSnapshot {
+  // Every count, list and line below is made from the lists each computer answered with this time.
+  const computers = saved.map(computer => ({ ...computer, feed: answeredLists(computer.feed) }));
   const empty: Omit<WidgetSnapshot, 'state'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [] };
   if (computers.length === 0) return { ...empty, state: 'unpaired' };
   const feeds = computers.map(computer => computer.feed);
@@ -85,7 +87,7 @@ export function buildWidgetSnapshot({ computers, onPhone = {}, updatedAt, now, c
     state: 'ready',
     unreachable: lost ? { name: lost.name, since: lostSince, note: `Can't reach ${lost.name}. Showing ${lostSince}.` } : null,
     counts: lost ? NO_COUNTS : boardCounts(list),
-    machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: needsOn(asking, waitingInTerminal, computer.feed), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
+    machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: rowsOn(asking, computer.feed.key) + rowsOn(waitingInTerminal, computer.feed.key), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
     pinned: pinned.slice(0, ROWS).map(paneRow),
     recent: opened.slice(0, ROWS).map(paneRow),
     waiting: waiting.slice(0, QUESTIONS),
@@ -164,22 +166,26 @@ export function stripAt(history: StatusHistory, now: number, offlineSince?: numb
   return strip;
 }
 
-function rowsOn(panes: readonly RecentRow[], key: string): number {
-  return panes.filter(row => row.machineKey === key).length;
+function rowsOn(rows: readonly (RecentRow | WaitingRow)[], key: string): number {
+  return rows.filter(row => row.machineKey === key).length;
 }
 
 /** The reads a computer's line is made from: its agents' statuses and what waits on the person. */
 const LINE_PARTS: readonly MachinePart[] = ['statuses', 'notify', 'permissions'];
 
 /**
- * What needs the person on one computer, from the lists it answered with this time: a question
- * from an approvals list it did not answer, or a Pane blocked in statuses it did not answer, may
- * be long settled.
+ * A computer's feed without the lists whose read failed this time. Those hold its last answer
+ * (allMachinesList.ts), and a question or a working agent from it may be long settled: the widgets
+ * leave it out of their counts, lists and lines, and the computer's line says "Not up to date".
  */
-function needsOn(asking: readonly WaitingRow[], inTerminal: readonly PaneRecentRow[], feed: MachineFeed): number {
-  const missed = feed.snapshot?.missed ?? [];
-  const fresh = (row: WaitingRow) => row.machineKey === feed.key && !missed.includes(row.type === 'question' ? 'notify' : 'permissions');
-  return asking.filter(fresh).length + (missed.includes('statuses') ? 0 : inTerminal.filter(row => row.machineKey === feed.key).length);
+function answeredLists(feed: MachineFeed): MachineFeed {
+  const missed = feed.snapshot?.missed;
+  if (!feed.snapshot || !missed || missed.length === 0) return feed;
+  const snapshot = { ...feed.snapshot };
+  if (missed.includes('statuses')) delete snapshot.statuses;
+  if (missed.includes('permissions')) delete snapshot.permissions;
+  if (missed.includes('notify')) delete snapshot.notify;
+  return { ...feed, snapshot };
 }
 
 function paneLink(machineKey: string, paneId: string): string {

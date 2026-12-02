@@ -270,7 +270,8 @@ private struct BoardLarge: View {
           }
         }
         .flexibleHeight(135)
-        SectionLabel(text: "Last 2 hours")
+        // The heading names the strips; with none drawn, the lines are just the computers.
+        SectionLabel(text: content.loading || content.hasStrips(limit: 4) ? "Last 2 hours" : "Computers")
           .padding(.bottom, 2)
         if content.loading {
           MachineBones()

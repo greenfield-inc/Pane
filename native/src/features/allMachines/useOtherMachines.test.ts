@@ -51,4 +51,9 @@ describe('readMachineSnapshot', () => {
     expect(snapshot.missed).toBeUndefined();
     expect(snapshot.sessions).toBeUndefined();
   });
+
+  it('counts statuses as missed on a Pane that has no such read: nothing else says an agent is working', async () => {
+    answers = { ...everything, 'runpane:workspace:state': new Error('No Pane daemon command registered for runpane:workspace:state') };
+    expect((await readMachineSnapshot(profile, undefined)).missed).toEqual(['statuses']);
+  });
 });

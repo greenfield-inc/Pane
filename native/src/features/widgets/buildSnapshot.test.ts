@@ -147,6 +147,8 @@ describe('buildWidgetSnapshot', () => {
       const snapshot = both();
       expect(snapshot.machines.map(machine => [machine.name, machine.label])).toEqual([['Parsa-DevBox', '2 need you'], ['Parsas-MacBook-Pro', '3 need you']]);
       expect(snapshot.counts).toMatchObject({ needs: 5, working: 3 });
+      const onLines = snapshot.machines.reduce((sum, machine) => sum + Number.parseInt(machine.label, 10), 0);
+      expect(onLines).toBe(snapshot.counts.needs);
       // Each question opens on its own computer.
       expect(snapshot.waiting.map(row => row.link.split('?host=')[1])).toEqual(['devbox', 'macbook', 'macbook', 'macbook', 'devbox']);
     });
@@ -156,6 +158,16 @@ describe('buildWidgetSnapshot', () => {
       const snapshot = both({ projects: devboxSnapshot.projects, sessions: devboxSnapshot.sessions, missed: ['statuses', 'notify'] });
       expect(snapshot.machines[0]).toMatchObject({ name: 'Parsa-DevBox', label: 'Not up to date', labelNeeds: false, reachable: true });
       expect(snapshot.machines[1]).toMatchObject({ label: '3 need you', labelNeeds: true });
+    });
+
+    it('leaves the lists a computer did not answer with out of the counts and the lists, as it does out of its line', () => {
+      // Both reads failed and kept their last answer: one question, one Pane blocked in its terminal, two working.
+      const snapshot = both({ ...devboxSnapshot, missed: ['statuses', 'notify'] });
+      expect(snapshot.machines[0]).toMatchObject({ label: 'Not up to date', labelNeeds: false });
+      // What is left is the other computer's: its three questions and its one working Pane.
+      expect(snapshot.counts).toMatchObject({ needs: 3, working: 1 });
+      expect(snapshot.waiting.map(row => row.link.split('?host=')[1])).toEqual(['macbook', 'macbook', 'macbook']);
+      expect(snapshot.working.map(row => row.machineName)).toEqual(['Parsas-MacBook-Pro']);
     });
 
     it('still says what needs you when only the statuses could not be read', () => {

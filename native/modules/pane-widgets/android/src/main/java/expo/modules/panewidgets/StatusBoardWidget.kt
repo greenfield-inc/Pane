@@ -172,11 +172,11 @@ private fun StatusHeader(snapshot: WidgetSnapshot, now: Long) {
   WidgetHeader("Status", Links.HOME, "Pane, Status board. ${freshness.spoken}", freshness)
 }
 
-/** "Last 2 hours", a line and strip per machine, and the strip's axis under them. */
+/** A line and strip per machine under "Last 2 hours" with the strip's axis below, or under "Computers" when no strip is drawn. */
 @Composable
 private fun MachineColumn(machines: List<Machine>, modifier: GlanceModifier) {
   Column(modifier = modifier) {
-    SectionLabel("Last 2 hours")
+    SectionLabel(if (hasStrips(machines)) "Last 2 hours" else "Computers")
     machines.forEach { machine -> MachineLine(machine) }
     if (hasStrips(machines)) {
       Row(modifier = GlanceModifier.fillMaxWidth()) {

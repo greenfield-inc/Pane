@@ -68,11 +68,13 @@ export function useOtherMachines(profiles: readonly RemotePaneConnectionProfile[
  */
 export async function readMachineSnapshot(profile: RemotePaneConnectionProfile, previous: MachineSnapshot | undefined): Promise<MachineSnapshot> {
   return withMachineClient(profile, async client => {
-    // Hosts without Sessions or Notify answer those reads as unknown channels; the list goes on
-    // without them. Any other failure, such as a read that timed out, keeps the last answer.
+    // Hosts without Sessions, Notify or permission requests answer those reads as unknown
+    // channels; the list goes on without them. Any other failure, such as a read that timed out,
+    // keeps the last answer. Statuses have no "not there": without them nothing says whether an
+    // agent is working, so a host that can't answer them is missing them.
     const missed = new Set<MachinePart>();
     const optional = <T,>(part: MachinePart, read: Promise<T>, last: T | undefined) => read.catch((error: Error) => {
-      if (sessionsUnavailable(error)) return undefined;
+      if (part !== 'statuses' && sessionsUnavailable(error)) return undefined;
       missed.add(part);
       return last;
     });
