@@ -32,6 +32,18 @@ const base: ElectronApiMockOptions = {
 const intro = (page: Page) => page.locator('#pane-launch-intro');
 const sidebar = (page: Page) => page.getByTestId('sidebar');
 
+/**
+ * Presses a key and reads, in the same task, whether the launch still takes pointer input: the skip
+ * must hand input back inside the key's own handler, before any fade or removal.
+ */
+async function pressAndReadPointerEvents(page: Page, key: string): Promise<string> {
+  return page.evaluate(k => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+    const ground = document.getElementById('pane-launch-intro');
+    return ground ? getComputedStyle(ground).pointerEvents : 'gone';
+  }, key);
+}
+
 /** Holds the app's code (everything after index.html) until the returned release is called. */
 async function holdApp(page: Page): Promise<() => void> {
   let release!: () => void;
@@ -64,9 +76,9 @@ test.describe('launch animation', () => {
     await installElectronApiMock(page, { ...base, launchIntro: true });
     await page.goto('/');
     await page.waitForFunction(() => !!window.__paneLaunchIntro);
-    await page.keyboard.press('a');
-    await expect(intro(page)).toHaveCSS('pointer-events', 'none', { timeout: 1_000 });
-    await expect(intro(page)).toHaveCount(0, { timeout: 1_000 });
+    expect(await pressAndReadPointerEvents(page, 'a')).toBe('none');
+    // Removal follows the 0.18 s fade; the room is for a CI runner still busy loading the app.
+    await expect(intro(page)).toHaveCount(0, { timeout: 3_000 });
     await page.getByRole('button', { name: 'Search' }).first().click();
   });
 
@@ -120,8 +132,9 @@ test.describe('launch animation', () => {
     // Only index.html's ground is up: the animation's code hasn't loaded.
     release();
     await page.waitForFunction(() => !!window.__paneLaunchIntro);
-    await page.keyboard.press('Escape');
-    await expect(intro(page)).toHaveCount(0, { timeout: 1_000 });
+    expect(await pressAndReadPointerEvents(page, 'Escape')).toBe('none');
+    // Well short of the launch's own 4.25 s, with room for a CI runner busy loading the app.
+    await expect(intro(page)).toHaveCount(0, { timeout: 3_000 });
   });
 });
 
