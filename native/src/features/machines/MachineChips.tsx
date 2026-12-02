@@ -8,6 +8,7 @@ import { DEVICE_ACCESS_LABELS } from '@shared/types/accessLevel';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
 import { InColumn } from '@/features/layout/wideLayout';
 import { useTheme } from '@/theme';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Icon, Text } from '@/ui';
 
 import { useMachinePrefs } from './machinePrefs';
@@ -36,7 +37,9 @@ export function MachineChips({ machines, showAll }: { machines: Machine[]; showA
   // Legend List keeps each pill's measured width, so a pill measured in a narrower column (before
   // an unfold, a turn or an expand from the rail) stays cut short. A new width lays them out again.
   const [layout, setLayout] = useState({ width: 0, pass: 0 });
-  const chips: Chip[] = [...(showAll ? [{ kind: 'all' as const }] : []), ...machines.map(machine => ({ kind: 'machine' as const, machine })), { kind: 'add' }];
+  // + isn't in the scrolling row: it is pinned at its end, so it is never cut in half.
+  const chips: Chip[] = [...(showAll ? [{ kind: 'all' as const }] : []), ...machines.map(machine => ({ kind: 'machine' as const, machine }))];
+  const theme = useTheme();
 
   const press = (machine: Machine) => {
     if (machine.current) {
@@ -49,7 +52,7 @@ export function MachineChips({ machines, showAll }: { machines: Machine[]; showA
     select(machine);
   };
 
-  return (
+  const list = (
     <LegendList
       key={layout.pass}
       onLayout={event => {
@@ -66,7 +69,7 @@ export function MachineChips({ machines, showAll }: { machines: Machine[]; showA
       initialScrollOffset={scrollOffset}
       onScroll={event => { scrollOffset = event.nativeEvent.contentOffset.x; }}
       showsHorizontalScrollIndicator={false}
-      style={styles.list}
+      style={styles.fill}
       contentContainerStyle={styles.content}
       renderItem={({ item: chip }) => chip.kind === 'all'
         ? <AllChip selected={all} onPress={() => setAll(true)} />
@@ -80,6 +83,24 @@ export function MachineChips({ machines, showAll }: { machines: Machine[]; showA
           />
         )}
     />
+  );
+  return (
+    <View style={styles.row}>
+      <View style={styles.fill}>
+        {list}
+        {/* The row's end fades into the column, so a row that scrolls says so instead of slicing a pill. */}
+        <Svg pointerEvents="none" style={styles.fade} width={28} height="100%">
+          <Defs>
+            <LinearGradient id="chips-fade" x1="0" y1="0" x2="1" y2="0">
+              <Stop offset="0" stopColor={theme.colors.background} stopOpacity={0} />
+              <Stop offset="1" stopColor={theme.colors.background} stopOpacity={1} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="28" height="100%" fill="url(#chips-fade)" />
+        </Svg>
+      </View>
+      <View style={styles.pinned}><AddChip /></View>
+    </View>
   );
 }
 
@@ -162,8 +183,12 @@ function chipBackground(theme: ReturnType<typeof useTheme>, selected: boolean, p
 }
 
 const styles = StyleSheet.create({
-  list: { flexGrow: 0 },
-  content: { gap: 6, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 12 },
+  // The row, not the list, carries the 12 dp gap above the tiles, so pinning + keeps it.
+  row: { flexDirection: 'row', alignItems: 'flex-start', paddingBottom: 12 },
+  fill: { flex: 1 },
+  fade: { position: 'absolute', right: 0, top: 0, bottom: 0 },
+  pinned: { paddingTop: 4, paddingRight: 12, paddingLeft: 2, justifyContent: 'flex-start' },
+  content: { gap: 6, paddingHorizontal: 12, paddingTop: 4 },
   chip: { minHeight: 34, borderRadius: 17, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13 },
   iconChip: { minWidth: 40, paddingHorizontal: 11, justifyContent: 'center' },
   // A spinner swaps in for the mark in the same box.

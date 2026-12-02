@@ -3,7 +3,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useIsFocused } from 'exp
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
@@ -13,6 +13,9 @@ import { ReopenLastScreen } from '@/features/app/ReopenLastScreen';
 import { CheatSheet } from '@/features/controller/CheatSheet';
 import { ControllerInput } from '@/features/controller/ControllerInput';
 import { FocusRing, hideRingOnTouch } from '@/features/controller/FocusRing';
+import { AfterLaunch } from '@/features/launch/AfterLaunch';
+import { LaunchCover } from '@/features/launch/LaunchCover';
+import { useLaunchDark } from '@/features/launch/launchStore';
 import { EdgeBack } from '@/features/layout/EdgeBack';
 import { WideFrame } from '@/features/layout/WideFrame';
 import { useShowsBack } from '@/features/layout/wideLayout';
@@ -33,13 +36,25 @@ export { RouteErrorBoundary as ErrorBoundary } from '@/features/app/RouteErrorBo
 
 export default function RootLayout() {
   const theme = useTheme();
+  const launchDark = useLaunchDark();
   const hydrated = useHostsStore(state => state.hydrated);
   const hydrate = useHostsStore(state => state.hydrate);
   const activeHost = useActiveHost();
 
+  // The native splash leaves when the launch cover (its twin, drawn here) is on screen, not when the
+  // stores are read: hiding it before anything is drawn showed the window's bare background.
   useEffect(() => {
-    void hydrate().finally(() => SplashScreen.hideAsync());
+    void hydrate();
   }, [hydrate]);
+  // The first screen has drawn two frames after the commit that mounted it.
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    if (!hydrated) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setDrawn(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hydrated]);
 
   // The window behind every screen: what shows under Android's navigation bar, behind a sheet's
   // corners and while a screen resizes. The build sets it dark once; it follows the theme here.
@@ -47,8 +62,6 @@ export default function RootLayout() {
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(windowColor).catch(() => undefined);
   }, [windowColor]);
-
-  if (!hydrated) return null;
 
   const base = theme.scheme === 'dark' ? DarkTheme : DefaultTheme;
   const navigationTheme = {
@@ -65,41 +78,51 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }} onStartShouldSetResponderCapture={hideRingOnTouch}>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider value={navigationTheme}>
-          <StatusBar style="auto" />
-          {/* Android: a swipe from the window's left edge is Back, also with 3-button navigation. */}
-          <EdgeBack>
-          {activeHost ? (
-            <>
-              <DaemonProvider key={activeHost.id} profile={activeHost}>
-                <WideFrame>
-                  <RootStack signedIn />
-                </WideFrame>
-                <TerminalPrewarm />
-                <NotifyAlertCleanup />
-                <RelayComputerSync />
-              </DaemonProvider>
-              <ReopenLastScreen hostId={activeHost.id} />
-              <SharedCredentialSync />
-              <PushRegistrationSync />
-            </>
-          ) : (
-            <RootStack signedIn={false} />
-          )}
-          </EdgeBack>
-          <FocusRing scope="" />
-          <ControllerInput />
-          <CheatSheet />
-          <NotificationTapRouter />
-          <WidgetSnapshotSync />
-          {/* Over every screen: the app's one toast, and Android's long-press menu. */}
-          <ToastHost />
-          <ActionMenuHost />
-          <ShareIntake signedIn={!!activeHost} />
-          <AndroidChrome />
-        </ThemeProvider>
-      </QueryClientProvider>
+      {/* Light icons over the launch's dark (the cover, Launch D) in either theme; then the theme's. */}
+      <StatusBar style={launchDark ? 'light' : 'auto'} />
+      {hydrated ? (
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider value={navigationTheme}>
+            {/* Android: a swipe from the window's left edge is Back, also with 3-button navigation. */}
+            <EdgeBack>
+            {activeHost ? (
+              <>
+                <DaemonProvider key={activeHost.id} profile={activeHost}>
+                  <WideFrame>
+                    <RootStack signedIn />
+                  </WideFrame>
+                  <TerminalPrewarm />
+                  <NotifyAlertCleanup />
+                  <RelayComputerSync />
+                </DaemonProvider>
+                <ReopenLastScreen hostId={activeHost.id} />
+                {/* Background upkeep starts once the first screen is up, so it never delays it. */}
+                <AfterLaunch>
+                  <SharedCredentialSync />
+                  <PushRegistrationSync />
+                </AfterLaunch>
+              </>
+            ) : (
+              <RootStack signedIn={false} />
+            )}
+            </EdgeBack>
+            <FocusRing scope="" />
+            <ControllerInput />
+            <CheatSheet />
+            <NotificationTapRouter />
+            <AfterLaunch>
+              <WidgetSnapshotSync />
+            </AfterLaunch>
+            {/* Over every screen: the app's one toast, and Android's long-press menu. */}
+            <ToastHost />
+            <ActionMenuHost />
+            <ShareIntake signedIn={!!activeHost} />
+            <AndroidChrome />
+          </ThemeProvider>
+        </QueryClientProvider>
+      ) : null}
+      {/* The splash screen's twin, over everything from the first frame until the first screen has drawn. */}
+      <LaunchCover ready={drawn} />
     </GestureHandlerRootView>
   );
 }

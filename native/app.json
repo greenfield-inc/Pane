@@ -30,7 +30,7 @@
         "ITSAppUsesNonExemptEncryption": false,
         "NSLocalNetworkUsageDescription": "Pane connects to Pane on computers on your local network."
       },
-      "buildNumber": "22",
+      "buildNumber": "23",
       "appleTeamId": "FBM5YSF467",
       "entitlements": {
         "com.apple.security.application-groups": [
@@ -140,13 +140,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#ffffff",
-          "image": "./assets/images/splash-icon-light.png",
-          "imageWidth": 96,
-          "dark": {
-            "backgroundColor": "#010409",
-            "image": "./assets/images/splash-icon.png"
-          }
+          "backgroundColor": "#010409",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 132
         }
       ],
       "./plugins/withQuietDevMenu",

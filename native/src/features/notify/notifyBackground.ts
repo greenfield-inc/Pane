@@ -7,7 +7,7 @@ import { loadHosts } from '@/auth/hosts';
 import { secureStore } from '@/auth/secureStore';
 import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId, streamingFetch } from '@/daemon/createClient';
 import { invokeChannel } from '@/daemon/invoke';
-import { parseGrantPush, parseNotifyPush, type NotifyPush } from '@/features/links/links';
+import { isComputerPush, parseGrantPush, parseNotifyPush, type NotifyPush } from '@/features/links/links';
 import { clearPaneNotifications, devicePush, dismissNotifyAlerts, getInstallationId, LOUD_NOTICE } from '@/features/notifications/device';
 import { requestPushRegistration } from '@/features/notifications/usePushSetup';
 import { refreshWidgetsNow } from '@/features/widgets/widgetSync';
@@ -19,7 +19,10 @@ import { commandForAction, IOS_BUTTONS_OPEN_APP, NOTIFY_CATEGORY, notifyCategori
  * launch runs it too. A button press reaches this code through the response listener (iPhone, and
  * Android while Pane is open) or the background task (Android otherwise). The task also takes
  * Android's data-only question messages, which it draws as alerts, both platforms' silent clears,
- * and the relay's grants, which go back to the computer they name.
+ * and the relay's grants, which go back to the computer they name. Every push from a computer
+ * also refreshes the home-screen widgets: its alerts carry `content-available`, and a phone with a
+ * widget gets a silent push when the computer's agents change state, so iOS and Android run this
+ * task with Pane in the background. Neither system runs it for an app the person swiped away.
  */
 
 const TASK = 'pane-notify-background';
@@ -97,10 +100,16 @@ async function postNotice(push: NotifyPush, title: string | null, result: Exclud
 
 async function receive(payload: unknown): Promise<void> {
   if (await handBackGrant(payload)) return;
+  if (!isComputerPush(payload)) return;
+  // Something changed on that computer: the home-screen widgets show it without waiting for
+  // their next refresh. Awaited, so a background launch isn't suspended before the snapshot is saved.
+  const widgets = refreshWidgetsNow();
   const push = parseNotifyPush(payload);
-  if (!push) return;
-  // A question started or stopped waiting: the home-screen widgets show it without waiting for their next refresh.
-  void refreshWidgetsNow();
+  if (push) await receiveQuestion(push);
+  await widgets;
+}
+
+async function receiveQuestion(push: NotifyPush): Promise<void> {
   if (push.clear) {
     await dismissNotifyAlerts(alert => alert.host === push.host && alert.notifyId === push.notifyId);
     if (Platform.OS === 'android') await Notifications.deleteNotificationCategoryAsync(`${NOTIFY_CATEGORY.options}.${push.notifyId}`).catch(() => false);

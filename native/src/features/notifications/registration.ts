@@ -12,6 +12,8 @@ export interface PushDeps {
   /** The raw APNs or FCM token: the host sends to the providers directly. */
   getDeviceToken(): Promise<string>;
   getInstallationId(): Promise<string>;
+  /** Whether a Pane widget is on the home screen or the lock screen. */
+  widgetsPlaced(): Promise<boolean>;
 }
 
 /** The phone-wide alert switches. Every computer gets the same values. */
@@ -61,8 +63,10 @@ export async function registerForPush(deps: PushDeps, hostProfileId: string, pre
 
   try {
     // notifyButtons: this build draws Notify's answer buttons (Pane app 1.1+).
+    // widgets: the computer wakes this phone silently when its agents change state, only while a widget is placed.
+    const widgets = await deps.widgetsPlaced().catch(() => false);
     const status = await deps.invoke<RemoteMobilePushStatus>('mobile:push-register', [
-      { platform: deps.platform, token, installationId, hostProfileId, notifyButtons: true, ...(preferences ?? {}) },
+      { platform: deps.platform, token, installationId, hostProfileId, notifyButtons: true, ...(widgets ? { widgets: true } : {}), ...(preferences ?? {}) },
     ]);
     return status.provider === 'ready'
       ? { state: 'registered', status }

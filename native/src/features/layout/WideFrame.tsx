@@ -1,22 +1,33 @@
 import { useNavigationContainerRef } from 'expo-router';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { ScreenFocus } from '@/daemon';
 import { closedAny } from '@/features/app/reopenScreen';
 import { ArchiveHoldProvider } from '@/features/approvals/ArchiveUndo';
 import { HomeScreen } from '@/features/home/HomeScreen';
 import { useTheme } from '@/theme';
+import { SPRING } from '@/ui';
 
 import { ColumnHandle } from './ColumnHandle';
-import { InColumn, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
+import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
 import { columnRange, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
 
 /**
  * The signed-in app's frame. In a wide window Home is docked in a column to the left of the stack;
  * otherwise the stack fills the window and its root is Home. The stack keeps its place in the tree
  * either way, so folding, unfolding and collapsing only change widths: nothing open is remounted.
+ *
+ * One shared value, `edge`, is where Home's column visibly ends. Every change of width (a resize,
+ * collapsing to the rail and back, unfolding) springs `edge` from where it is to where the rule
+ * says, so a change that interrupts another starts from the current frame, never from a jump.
+ * The open screen rides `edge` on a transform and is laid out at most twice per change (at the
+ * wider of its two widths for the flight, then at its own on landing), so a terminal never
+ * resizes its computer's PTY frame by frame. Home's column is clipped, not reflowed: its content
+ * holds its final width and is revealed or covered.
  */
 export function WideFrame({ children }: { children: ReactNode }) {
   const theme = useTheme();
@@ -45,29 +56,87 @@ export function WideFrame({ children }: { children: ReactNode }) {
     return navigation.addListener('state', note);
   }, [navigation, setStack]);
 
+  const target = wide ? (rail ? RAIL_WIDTH : column) : 0;
+  const edge = useSharedValue(target);
+  // During a flight the open screen is laid out at basisLeft and slides on a transform; at rest it sits
+  // at its real `left` with no transform. Android's native screen transitions draw the screens without
+  // an ancestor's transform, so a screen positioned by transform jumps to x=0 for every push.
+  const flying = useSharedValue(false);
+  const basisLeft = useSharedValue(target);
+  const velocity = useRef(0);
+  // The open screen's laid-out width during a flight: the wider of where it left and where it lands.
+  const [basis, setBasis] = useState(target);
+  // Home's laid-out width during a flight: the wider of where it left and where it lands. The stack
+  // slides over the part it doesn't need, so nothing here animates width (a layout prop, which stalls
+  // while JavaScript is busy); only transforms move.
+  const [columnBox, setColumnBox] = useState(target);
+  const last = useRef(target);
+  useEffect(() => {
+    if (last.current === target) return;
+    const from = last.current;
+    last.current = target;
+    setBasis(Math.min(from, target));
+    setColumnBox(Math.max(from, target));
+    basisLeft.value = Math.min(from, target);
+    flying.value = true;
+    const v = velocity.current;
+    velocity.current = 0;
+    edge.value = withSpring(target, v !== 0 ? { ...SPRING.thrown, velocity: v } : SPRING.move, finished => {
+      if (finished) {
+        flying.value = false;
+        scheduleOnRN(setBasis, target);
+        scheduleOnRN(setColumnBox, target);
+      }
+    });
+  }, [edge, target, flying, basisLeft]);
+
+  // Home's content keeps its final width; arriving from the left edge, it slides in with the edge.
+  const contentStyle = useAnimatedStyle(() => ({ transform: [{ translateX: Math.min(0, edge.value - target) }] }));
+  // Position lives only on the UI thread. React sets the width alone: if it also moved the view, its
+  // commit and the worklet's next frame would land on different frames and the offset would count twice.
+  const left = insets.left;
+  // Always attached: Reanimated leaves the last transform on a view whose animated style is removed,
+  // so a fold to the phone layout would keep the screen pushed right by the old column.
+  // Left and transform change in one update, so a flight's start and end never count the offset twice.
+  const stackStyle = useAnimatedStyle(() => (wide
+    ? { left: left + (flying.value ? basisLeft.value : edge.value), transform: [{ translateX: flying.value ? edge.value - basisLeft.value : 0 }] }
+    : { left: 0, transform: [{ translateX: 0 }] }));
+
+  const frameWidth = width - insets.left - insets.right;
   return (
     <ArchiveHoldProvider>
-      {/* What is really laid out, not the reported window: React Native can report a stale size on a fold. */}
-      {/* The column and the open screen keep clear of a cutout on either side: side by side, and on a phone held sideways. */}
       <View style={[styles.row, { paddingLeft: insets.left, paddingRight: insets.right, backgroundColor: theme.colors.background }]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
         {wide ? (
-          <View key="home" testID="home-column" style={[styles.column, { width: rail ? RAIL_WIDTH : column, backgroundColor: theme.colors.background, borderRightColor: theme.colors.border }]}>
-            <InColumn value>
-              {/* The column is always in view, whatever the stack shows. */}
-              <ScreenFocus value>
-                <HomeScreen />
-              </ScreenFocus>
-            </InColumn>
+          <View key="home" testID="home-column" style={[styles.column, { width: columnBox, backgroundColor: theme.colors.background, borderRightColor: theme.colors.border }]}>
+            <Animated.View style={[{ width: target, flex: 1 }, contentStyle]}>
+              <InColumn value>
+                <ScreenFocus value>
+                  <HomeScreen />
+                </ScreenFocus>
+              </InColumn>
+            </Animated.View>
           </View>
         ) : null}
-        <View key="stack" style={styles.fill}>{children}</View>
+        <Animated.View
+          key="stack"
+          style={wide
+            ? [styles.stack, { width: Math.max(0, frameWidth - basis), backgroundColor: theme.colors.background, shadowColor: theme.colors.shadow }, stackStyle]
+            : [styles.fill, stackStyle]}
+        >
+          <LandingWidth value={wide ? Math.max(0, frameWidth - target) : null}>{children}</LandingWidth>
+        </Animated.View>
         {wide && !rail ? (
           <ColumnHandle
-            left={insets.left + column}
+            inset={insets.left}
+            edge={edge}
             width={column}
             min={range.min}
             max={range.max}
-            onResize={next => setColumnWidth(orientation, next)}
+            onRelease={(next, v) => {
+              // A release on the width it already has starts no flight, so it must leave no speed behind.
+              velocity.current = next === column ? 0 : v;
+              setColumnWidth(orientation, next);
+            }}
             onReset={() => setColumnWidth(orientation, null)}
           />
         ) : null}
@@ -77,7 +146,15 @@ export function WideFrame({ children }: { children: ReactNode }) {
 }
 
 const styles = StyleSheet.create({
-  row: { flex: 1, flexDirection: 'row' },
-  column: { borderRightWidth: StyleSheet.hairlineWidth },
+  row: { flex: 1, flexDirection: 'row', overflow: 'hidden' },
+  column: { overflow: 'hidden' },
+  // Depth: the open screen sits a layer above Home, so it casts a soft shadow onto the column
+  // instead of meeting it at a flat hairline.
+  stack: {
+    // Clip to its own bounds: Android's native push slides the outgoing screen left past this edge,
+    // which would draw it over Home's column for the length of every open.
+    position: 'absolute', top: 0, bottom: 0, overflow: 'hidden',
+    elevation: 10, shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: -2, height: 0 },
+  },
   fill: { flex: 1 },
 });

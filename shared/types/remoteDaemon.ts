@@ -255,6 +255,8 @@ export interface RemoteMobilePushRegistration {
   completedEnabled: boolean;
   /** The app build draws Notify's answer buttons from a data-only Android message (Pane app 1.1+). */
   notifyButtons?: boolean;
+  /** The phone has a Pane widget placed, so it is told, silently, when this computer's agents change state. */
+  widgets?: boolean;
   /** The APNs endpoint that accepted this token after the key's own environment refused it. */
   apnsEnvironment?: 'sandbox' | 'production';
   /** The relay's grant for this computer and token, which the phone received as a push and handed back (relay/PROTOCOL.md, Alerts). */
@@ -877,6 +879,7 @@ function normalizeRemoteMobilePushSettings(value: JsonValue | undefined): Remote
     const revokedAt = readOptionalString(raw.revokedAt);
     if (revokedAt) normalized.revokedAt = revokedAt;
     if (raw.notifyButtons === true) normalized.notifyButtons = true;
+    if (raw.widgets === true) normalized.widgets = true;
     if (raw.apnsEnvironment === 'sandbox' || raw.apnsEnvironment === 'production') normalized.apnsEnvironment = raw.apnsEnvironment;
     const relayGrant = readOptionalString(raw.relayGrant);
     if (relayGrant) normalized.relayGrant = relayGrant;
