@@ -25,6 +25,7 @@ function fakeDeps(overrides: Partial<PushDeps> & { status?: RemoteMobilePushStat
     requestPermission: request,
     getDeviceToken: async () => 'apns-token',
     getInstallationId: async () => 'install-1',
+    widgetsPlaced: async () => false,
     ...overrides,
   };
   return { deps, invoke, request };
@@ -36,6 +37,18 @@ describe('registerForPush', () => {
     await expect(registerForPush(deps, 'host-1', allOn)).resolves.toEqual({ state: 'registered', status: registered });
     expect(request).toHaveBeenCalledOnce();
     expect(invoke).toHaveBeenCalledWith('mobile:push-register', [{ platform: 'ios', token: 'apns-token', installationId: 'install-1', hostProfileId: 'host-1', notifyButtons: true, needsInputEnabled: true, completedEnabled: true }]);
+  });
+
+  it('tells the host a widget is placed, so the host wakes this phone when its agents change state', async () => {
+    const { deps, invoke } = fakeDeps({ permission: 'granted', widgetsPlaced: async () => true });
+    await registerForPush(deps, 'host-1', allOn);
+    expect(invoke).toHaveBeenCalledWith('mobile:push-register', [expect.objectContaining({ widgets: true })]);
+  });
+
+  it('registers without the widget flag when iOS cannot say which widgets are placed', async () => {
+    const { deps, invoke } = fakeDeps({ permission: 'granted', widgetsPlaced: () => Promise.reject(new Error('no list')) });
+    await expect(registerForPush(deps, 'host-1', allOn)).resolves.toMatchObject({ state: 'registered' });
+    expect(invoke).toHaveBeenCalledWith('mobile:push-register', [expect.not.objectContaining({ widgets: true })]);
   });
 
   it('does not ask for permission when the host cannot deliver notifications', async () => {
@@ -91,6 +104,7 @@ describe('registerEverywhere', () => {
       requestPermission: request,
       getDeviceToken: async () => token,
       getInstallationId: async () => 'install-1',
+      widgetsPlaced: async () => false,
     };
     return { deps, request };
   }

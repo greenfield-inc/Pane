@@ -4,6 +4,8 @@ import { Platform } from 'react-native';
 import { secureStore } from '@/auth/secureStore';
 import { isPushForPane, parseNotifyPush, type NotifyPush } from '@/features/links/links';
 
+import { widgetsPlaced } from '../../../modules/pane-widgets';
+
 import type { PermissionState, PushDeps } from './registration';
 
 const INSTALLATION_KEY = 'pane.mobile.installationId';
@@ -36,6 +38,7 @@ export const devicePush: Omit<PushDeps, 'invoke'> = {
     return lastToken;
   }), TOKEN_TIMEOUT_MS),
   getInstallationId,
+  widgetsPlaced,
 };
 
 /** Whether `token` is the one this phone last registered. Asking for the token can report it again unchanged. */

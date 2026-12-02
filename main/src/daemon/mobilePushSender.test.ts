@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import { MobilePushSender, PROGRAM_ALERT_COOLDOWN_MS, setRelayPushChannel, STABLE_IDLE_MS, type MobilePushTransport } from './mobilePushSender';
+import { MobilePushSender, PROGRAM_ALERT_COOLDOWN_MS, setRelayPushChannel, STABLE_IDLE_MS, WIDGET_NUDGE_MS, type MobilePushTransport } from './mobilePushSender';
 import { RelayRequestError, type RelayAlert } from './relay/relayAgent';
 import { decodeRemoteConnectionCode } from '../../../shared/remoteClient/pairing';
 import { encodePaneRemoteConnection } from '../../../shared/types/remoteDaemon';
@@ -677,6 +677,90 @@ describe('Notify question alerts', () => {
     expect(requests[0]?.payload.message).not.toHaveProperty('notification');
     expect(requests[1]?.payload).toMatchObject({ message: { notification: { title: 'billing-migration', body: 'billing-migration has a question' }, data: { notifyId: 'question-1' } } });
     expect(requests[2]?.payload).toMatchObject({ message: { data: { notifyClear: '1', notifyId: 'question-1' } } });
+  });
+});
+
+describe('widget updates', () => {
+  const status = (state: 'working' | 'idle' | 'blocked', panelId = 'panel-1') => ({ sessionId: 'pane-1', panelId, state, reason: state, agentType: 'claude' });
+
+  async function host(registration: { widgets?: boolean; needsInputEnabled?: boolean } = { widgets: true }) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'pane-mobile-widgets-'));
+    temporaryDirectories.push(directory);
+    const keyPath = path.join(directory, 'AuthKey.p8');
+    await writeFile(keyPath, generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    setEnvironment({ team: 'TEAM', key: 'KEY', keyPath, topic: 'com.dcouple.pane.mobile', environment: 'production' });
+    const config = createDefaultRemoteDaemonConfig();
+    config.host.clients = [{ id: 'client-1', label: 'Phone', tokenHash: 'hash', createdAt: '2026-09-04T00:00:00.000Z' }];
+    const requests: Parameters<MobilePushTransport['apns']>[0][] = [];
+    const sender = new MobilePushSender(new ConfigManagerStub(config), {
+      apns: async request => { requests.push(request); return { status: 200, body: '' }; },
+      fcm: async () => ({ status: 200, body: '' }),
+    });
+    await sender.register('client-1', { platform: 'ios', token: 'token', installationId: 'install-1', hostProfileId: 'profile-1', ...registration });
+    return { sender, requests };
+  }
+
+  it('wakes a phone with a widget silently when an agent starts working, with nothing but the computer in it', async () => {
+    const { sender, requests } = await host();
+    await sender.observeStatus(status('working'));
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ pushType: 'background', payload: { hostProfileId: 'profile-1', aps: { 'content-available': 1 } } });
+    expect(Object.keys(requests[0]?.payload ?? {}).sort()).toEqual(['aps', 'eventId', 'hostProfileId']);
+  });
+
+  it('sends a phone without a widget nothing but its alerts', async () => {
+    const { sender, requests } = await host({});
+    await sender.observeStatus(status('working'));
+    await sender.observeStatus(status('idle'));
+
+    expect(requests).toHaveLength(0);
+  });
+
+  it('wakes a phone once per quiet time, and once more at its end for the changes in between', async () => {
+    const { sender, requests } = await host();
+    await sender.observeStatus(status('working'));
+    await sender.observeStatus(status('idle'));
+    await sender.observeStatus(status('working', 'panel-2'));
+    await sender.observeStatus(status('working'));
+    expect(requests).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS - 1000);
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(requests).toHaveLength(2);
+
+    // Nothing changed since: the phone is left alone.
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 3);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('counts an alert as the wake: it carries content-available, and no silent push follows it', async () => {
+    const { sender, requests } = await host();
+    await sender.observeStatus(status('blocked'));
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.payload.aps).toMatchObject({ alert: { body: 'Pane is blocked' }, 'content-available': 1 });
+  });
+
+  it('wakes a phone that has Needs Input off when an agent blocks or a question opens', async () => {
+    const { sender, requests } = await host({ widgets: true, needsInputEnabled: false });
+    await sender.observeStatus(status('blocked'));
+    expect(requests.map(request => request.pushType)).toEqual(['background']);
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS);
+    const item: NotifyItem = { id: 'question-1', ui: 'approve', title: 'Ship it?', state: 'waiting', createdAt: 0, source: { name: 'release' } };
+    await sender.observeQuestion({ item, open: true });
+    expect(requests.map(request => request.pushType)).toEqual(['background', 'background']);
+  });
+
+  it('stops when the phone registers again without a widget', async () => {
+    const { sender, requests } = await host();
+    await sender.register('client-1', { platform: 'ios', token: 'token', installationId: 'install-1', hostProfileId: 'profile-1' });
+    await sender.observeStatus(status('working'));
+
+    expect(requests).toHaveLength(0);
   });
 });
 
