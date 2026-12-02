@@ -21,9 +21,14 @@ export function noteSwitchIntent(surface: ApprovalSurface, intent: SwitchIntent)
   intents.set(surface, intent);
 }
 
-/** The intent for a switch to `to`, else the side it lies on in `order` from `from`. */
+/**
+ * The intent for a switch to `to`, else the side it lies on in `order` from `from`. Reading it
+ * uses it up: it was said for the next switch only, and a later switch (a list click, Undo) to the
+ * same card must not inherit its "Sent".
+ */
 export function switchIntent(surface: ApprovalSurface, from: string, to: string, order: readonly string[]): SwitchIntent {
   const noted = intents.get(surface);
+  intents.delete(surface);
   if (noted && noted.to === to) return noted;
   const a = order.indexOf(from);
   const b = order.indexOf(to);
@@ -289,6 +294,7 @@ export function playSwitch(root: HTMLElement, snapshot: CardSnapshot, intent: Sw
   }
   const arriving = play(card, plan.enter, DECK.enter, 'backwards');
   const settle = () => {
+    card.style.position = '';
     card.style.zIndex = '';
     card.style.background = '';
     card.style.borderRadius = '';

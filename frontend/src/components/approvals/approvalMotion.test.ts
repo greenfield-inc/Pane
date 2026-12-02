@@ -78,6 +78,14 @@ describe('switch intent', () => {
     expect(switchIntent('session:a', 'c', 'a', ['a', 'b', 'c'])).toEqual({ to: 'a', dir: -1 });
   });
 
+  it('an intent applies to the next switch only: a later return to that card (a list click) is not marked done', () => {
+    noteSwitchIntent('approvals', { to: 'b', dir: 1, done: 'sent' });
+    expect(switchIntent('approvals', 'a', 'b', ['a', 'b', 'c', 'd'])).toEqual({ to: 'b', dir: 1, done: 'sent' });
+    // Then the person clicks d in the list, and b again: nothing was noted for those.
+    expect(switchIntent('approvals', 'b', 'd', ['a', 'b', 'c', 'd'])).toEqual({ to: 'd', dir: 1 });
+    expect(switchIntent('approvals', 'd', 'b', ['a', 'b', 'c', 'd'])).toEqual({ to: 'b', dir: -1 });
+  });
+
   it('auto-advance after Send moves forward with the card marked sent; after Dismiss, dismissed', () => {
     advanceApproval({ surface: 'approvals', order: ['a', 'b', 'c'], fromId: 'a', items: [item('a'), item('b'), item('c')], sent: true, open: vi.fn(), caughtUp: vi.fn(), focus: vi.fn() });
     expect(switchIntent('approvals', 'a', 'b', ['a', 'b', 'c'])).toEqual({ to: 'b', dir: 1, done: 'sent' });
