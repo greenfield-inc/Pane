@@ -28,7 +28,11 @@ public class PaneWidgetsModule: Module {
     AsyncFunction("hasWidgets") { (promise: Promise) in
       WidgetCenter.shared.getCurrentConfigurations { result in
         switch result {
-        case .success(let widgets): promise.resolve(!widgets.isEmpty || WatchLink.shared.watchHasPane)
+        case .success(let widgets):
+          if !widgets.isEmpty { return promise.resolve(true) }
+          // No widget: a watch with Pane still needs the snapshot. Whether
+          // there is one is known only once the watch session is active.
+          WatchLink.shared.whenKnown { promise.resolve(WatchLink.shared.watchHasPane) }
         case .failure(let error): promise.reject(WidgetListException(error.localizedDescription))
         }
       }

@@ -40,7 +40,7 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
     // A simulator has no iPhone to send anything: `-paneDemo <state>` loads
     // made-up data so the screens and complications have something to draw.
     if let demo = PaneWatchDemo.json(from: ProcessInfo.processInfo.arguments) {
-      save(demo)
+      save(demo, snapshot: WatchSnapshot.decode(Data(demo.utf8)))
     }
     #endif
     guard WCSession.isSupported() else { return }
@@ -76,10 +76,9 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
   }
 
   /// Saves a snapshot, redraws the complications and updates the screens.
-  private func save(_ json: String) {
+  private func save(_ json: String, snapshot: WatchSnapshot) {
     WatchSnapshotStore.save(json)
     WidgetCenter.shared.reloadAllTimelines()
-    let snapshot = WatchSnapshot.decode(Data(json.utf8))
     DispatchQueue.main.async {
       self.model.snapshot = snapshot
       self.finishTasksWhenDelivered()
@@ -89,7 +88,17 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
   private func receive(_ payload: [String: Any]) {
     // The iPhone sends the snapshot as JSON text under this one key.
     guard let json = payload["snapshot"] as? String else { return }
-    save(json)
+    let snapshot = WatchSnapshot.decode(Data(json.utf8))
+    // The same snapshot can arrive twice, by two routes and out of order (the
+    // ahead-of-queue send, then the application context, which is also
+    // replayed at every launch). An older one must never replace a newer one,
+    // or an answered question would come back. The iPhone stamps every
+    // snapshot with the time it was built.
+    guard snapshot.updatedAt >= WatchSnapshotStore.load().updatedAt else {
+      DispatchQueue.main.async { self.finishTasksWhenDelivered() }
+      return
+    }
+    save(json, snapshot: snapshot)
   }
 
   // MARK: WCSessionDelegate

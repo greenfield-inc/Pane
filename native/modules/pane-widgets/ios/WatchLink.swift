@@ -21,6 +21,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
   private var latest: String?
   /// The counts in the last snapshot sent ahead of the queue.
   private var lastUrgentCounts: String?
+  /// Callers waiting to learn whether a watch has Pane, until the session is active.
+  private var waiting: [() -> Void] = []
 
   /// Call once, early: the watch's state is unknown until the session is active.
   func start() {
@@ -33,6 +35,29 @@ final class WatchLink: NSObject, WCSessionDelegate {
   var watchHasPane: Bool {
     guard let session, session.activationState == .activated else { return false }
     return session.isPaired && session.isWatchAppInstalled
+  }
+
+  /// Calls back once `watchHasPane` can be trusted: at once when the session
+  /// is active (or the device has none), otherwise when activation finishes.
+  /// Activation takes a moment after a cold launch, and answering "no watch"
+  /// before it finishes would skip the snapshot for a watch that has Pane.
+  /// It gives up after three seconds, so a caller is never left waiting.
+  func whenKnown(_ done: @escaping () -> Void) {
+    guard let session, session.activationState != .activated else { return done() }
+    lock.lock()
+    waiting.append(done)
+    lock.unlock()
+    // `start()` is normally called first; this covers a caller that beat it.
+    start()
+    DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in self?.answerWaiting() }
+  }
+
+  private func answerWaiting() {
+    lock.lock()
+    let callbacks = waiting
+    waiting = []
+    lock.unlock()
+    callbacks.forEach { $0() }
   }
 
   func send(_ json: String) {
@@ -71,6 +96,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
   // MARK: WCSessionDelegate
 
   func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+    answerWaiting()
     flush()
   }
 
