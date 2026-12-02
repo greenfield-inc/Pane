@@ -14,7 +14,8 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 6) {
           switch snapshot.state {
           case .ready:
-            row(.needs, snapshot.needs, "Needs you", look.needs)
+            // Amber is for something waiting: a zero is drawn like the other counts.
+            row(.needs, snapshot.needs, "Needs you", snapshot.needs == 0 ? look.text : look.needs)
             row(.working, snapshot.working, "Working", look.text)
             row(.ready, snapshot.ready, "Ready", look.text)
             footer(snapshot, now: context.date)

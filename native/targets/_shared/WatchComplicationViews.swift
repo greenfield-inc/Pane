@@ -203,7 +203,8 @@ struct WatchRectangular: View {
 
   private var counts: some View {
     HStack(spacing: 10) {
-      count(.needs, snapshot.needs, look.needs, "need you")
+      // Amber is for something waiting: a zero is drawn like the other counts.
+      count(.needs, snapshot.needs, snapshot.needs == 0 ? look.text : look.needs, "need you")
         .widgetAccentable()
       count(.working, snapshot.working, look.text, "working")
       count(.ready, snapshot.ready, look.text, "ready")
