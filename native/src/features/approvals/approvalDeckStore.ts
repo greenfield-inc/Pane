@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * PROTOTYPE (approval-switch options). The approval the screen shows while the route catches up.
- * Stepping changes this first, so the card and the pager count move at once; the route (whose
- * re-render costs hundreds of milliseconds on a phone) follows once the stepping stops.
+ * The approval the deck shows while the route catches up. A step (played on the UI thread by
+ * ApprovalDeck) sets this, so the pager count follows at once; the route, whose re-render costs
+ * hundreds of milliseconds on a phone, follows once the stepping stops.
  */
 let shown: string | null = null;
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -26,17 +26,6 @@ export function showApproval(id: string): void {
     settleTimer = null;
     if (shown) onSettle?.(shown);
   }, SETTLE_MS);
-}
-
-/**
- * Steps from the approval on screen now (not the one the last render saw), so presses that land
- * before React renders again each count.
- */
-export function stepApproval(order: readonly string[], routeId: string, to: 'next' | 'previous'): string | null {
-  const at = order.indexOf(shown ?? routeId);
-  const target = at < 0 ? null : order[at + (to === 'next' ? 1 : -1)] ?? null;
-  if (target) showApproval(target);
-  return target;
 }
 
 /** The route now shows `routeId`: drop the override if it is the same approval. */

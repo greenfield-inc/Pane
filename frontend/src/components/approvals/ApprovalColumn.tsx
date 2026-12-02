@@ -37,11 +37,8 @@ import {
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
 } from './approvalCard';
 import { APPROVAL_COLUMN, APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
-import { ApprovalCardMotion, RollingCount } from './ApprovalCardMotion';
-import { approvalMotionOption, noteSwitchIntent } from './approvalMotion';
-
-/** Prototype switch for how the card moves between approvals (approvalMotion.ts); 0 is today's cut. */
-const MOTION = approvalMotionOption();
+import { ApprovalCardMotion } from './ApprovalCardMotion';
+import { noteSwitchIntent } from './approvalMotion';
 
 /**
  * The approval column (P3, D-243): one tabbed column, shared by a Session, Autopilot and the
@@ -176,11 +173,10 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
         onStep={step}
         dots={pager.map((id) => dotTone(byId.get(id), id === itemId))}
         chip={cardChip(item)}
-        count={MOTION === 3 ? { surface, itemId, order: pager } : undefined}
       />
       <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} />
       {sentBefore && <SentBefore item={sentBefore} left={left} onUndo={() => { runNotify({ type: 'undo', id: sentBefore.id }); select(sentBefore.id); }} />}
-      <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className={cn('relative min-h-0 flex-1', MOTION !== 0 && 'overflow-hidden')}>
+      <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className="relative min-h-0 flex-1 overflow-hidden">
         {surface !== 'approvals' && <FindBar panelId={approvalFindId(surface)} />}
         {(tab?.kind ?? 'qa') === 'qa' && (
           nested
@@ -273,20 +269,17 @@ function Chip({ chip, testId }: { chip: NonNullable<CardChip>; testId?: string }
 
 export { Chip as ApprovalChip, KeyTip as ApprovalKeyTip, CaughtUp as ApprovalCaughtUp, SentBefore as ApprovalSentBefore };
 
-function ColumnHeader({ index, total, groupLabel, closeLabel, onClose, onStep, dots, chip, narrow = false, count }: {
+function ColumnHeader({ index, total, groupLabel, closeLabel, onClose, onStep, dots, chip, narrow = false }: {
   index: number; total: number; groupLabel: string; closeLabel?: string; onClose?: () => void; onStep: (direction: 1 | -1) => void;
   dots: ReturnType<typeof dotTone>[]; chip: CardChip; narrow?: boolean;
-  /** Set: the count rolls as the column switches (motion option 3). */
-  count?: { surface: ApprovalSurface; itemId: string; order: readonly string[] };
 }) {
-  const countText = total > 0 ? `${index + 1} of ${total}` : '0 of 0';
   const stepButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-secondary text-text-secondary hover:bg-surface-hover disabled:opacity-40';
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-primary px-3 text-[13px]" data-testid="approval-column-header">
       <Tooltip content={<KeyTip label="Previous approval" keys="←" />} side="bottom">
         <button type="button" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} {...approvalStepProps('previous')}><ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /></button>
       </Tooltip>
-      <span className="shrink-0 font-semibold tabular-nums text-text-primary" data-testid="approval-pager">{count ? <RollingCount {...count} text={countText} /> : countText}</span>
+      <span className="shrink-0 font-semibold tabular-nums text-text-primary" data-testid="approval-pager">{total > 0 ? `${index + 1} of ${total}` : '0 of 0'}</span>
       <Tooltip content={<KeyTip label="Next approval" keys="→" />} side="bottom">
         <button type="button" className={stepButton} aria-label="Next approval" disabled={total < 2} onClick={() => onStep(1)} {...approvalStepProps('next')}><ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
       </Tooltip>
@@ -611,8 +604,8 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
       </div>
       {ended && line && <div className="shrink-0 border-t border-border-primary px-5 pb-1 pt-3"><ReplyNotice item={item} /></div>}
       {!plain && !ended && (
-        // Above the card as it moves (motion options): the reply box never moves or is crossed.
-        <div className={cn('shrink-0 border-t border-border-primary px-5 pb-4 pt-3', MOTION !== 0 && 'relative z-[4] bg-bg-primary')} data-testid="approval-reply">
+        // Above the card as it moves (approvalMotion.ts): the reply box never moves or is crossed.
+        <div className="relative z-[4] shrink-0 border-t border-border-primary bg-bg-primary px-5 pb-4 pt-3" data-testid="approval-reply">
           {line && <ReplyNotice item={item} />}
           {item.state === 'sent' && (
             <div className="mb-2 flex items-center gap-2 rounded-lg bg-surface-tertiary px-3 py-2 text-[13px] text-text-secondary">

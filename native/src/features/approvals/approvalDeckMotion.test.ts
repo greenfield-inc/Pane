@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+
+import { arrivalOpacity, assignSlots, criticalSpring, DECK, DECK_SLOTS, dragPoses, enterPose, exitPose, stepTarget, zOrder } from './approvalDeckMotion';
+
+/** The response (seconds) of a critically damped spring, back from its stiffness. */
+const responseOf = ({ stiffness }: { stiffness: number }) => (2 * Math.PI) / Math.sqrt(stiffness);
+
+describe('Deck timing (D-12: about 30 % faster than the prototype)', () => {
+  it('runs every spring and fade at 0.7× the prototype, critically damped', () => {
+    expect(responseOf(DECK.enter)).toBeCloseTo(0.16 * 0.7, 3);
+    expect(responseOf(DECK.exit)).toBeCloseTo(0.13 * 0.7, 3);
+    // The prototype's settle-back spring: stiffness 900, damping 60.
+    expect(responseOf(DECK.back)).toBeCloseTo(responseOf({ stiffness: 900 }) * 0.7, 3);
+    for (const spring of [DECK.enter, DECK.exit, DECK.back]) expect(spring.damping / (2 * Math.sqrt(spring.stiffness))).toBeCloseTo(1, 2);
+    expect([DECK.fadeIn, DECK.fadeOut, DECK.flickFade, DECK.doneFade, DECK.clear, DECK.reduced]).toEqual([91, 63, 112, 119, 42, 84]);
+  });
+
+  it('keeps the prototype\'s shape: the same distances, scale and depth', () => {
+    expect([DECK.travel, DECK.underScale, DECK.underDrop, DECK.underOpacity]).toEqual([0.4, 0.95, 10, 0.4]);
+    expect(criticalSpring(0.16)).toEqual({ stiffness: 1542, damping: 78.5, mass: 1 });
+  });
+});
+
+describe('poses', () => {
+  it('Next: the card on top slides off left over the next, which rises from under it', () => {
+    expect(enterPose(1, 400, false)).toEqual({ x: 0, y: 10, s: 0.95, o: 0.4 });
+    expect(exitPose(1, 400, false, false)).toEqual({ x: -160, y: 0, s: 1 });
+    expect(zOrder(1)).toEqual({ leaving: 2, arriving: 1 });
+  });
+
+  it('Previous: the earlier card drops on top from the left while this one tucks behind', () => {
+    expect(enterPose(-1, 400, false)).toEqual({ x: -160, y: 0, s: 1, o: 0 });
+    expect(exitPose(-1, 400, false, false)).toEqual({ x: 0, y: 10, s: 0.95 });
+    expect(zOrder(-1)).toEqual({ leaving: 1, arriving: 2 });
+  });
+
+  it('a flick sends the card all the way off, at the finger\'s speed', () => {
+    expect(exitPose(1, 400, true, false)).toEqual({ x: -400, y: 0, s: 1 });
+  });
+
+  it('reduce motion: a crossfade in place, nothing travels', () => {
+    expect(enterPose(1, 400, true)).toEqual({ x: 0, y: 0, s: 1, o: 0 });
+    expect(enterPose(-1, 400, true)).toEqual({ x: 0, y: 0, s: 1, o: 0 });
+    expect(exitPose(1, 400, true, true)).toBeNull();
+  });
+});
+
+describe('dragging', () => {
+  it('left: the top card follows the finger and the next card is already there under it', () => {
+    const poses = dragPoses(-100, 400, true, true);
+    expect(poses.front).toMatchObject({ x: -100, o: 1, z: 2 });
+    expect(poses.next?.o).toBeCloseTo(0.55);
+    expect(poses.next?.s).toBeCloseTo(0.9625);
+    expect(poses.previous).toBeNull();
+  });
+
+  it('right: the earlier card follows the finger in on top while this one tucks', () => {
+    const poses = dragPoses(100, 400, true, true);
+    expect(poses.previous).toEqual({ x: -300, y: 0, s: 1, o: 1 });
+    expect(poses.front).toMatchObject({ x: 0, z: 1 });
+    expect(poses.front.s).toBeCloseTo(0.9875);
+  });
+
+  it('with nothing that way, the card drags stiffly and nothing peeks', () => {
+    expect(dragPoses(-100, 400, false, true)).toEqual({ front: { x: -25, y: 0, s: 1, o: 1, z: 2 }, next: null, previous: null });
+  });
+
+  it('the next card never shows blank: at the end of a full drag it is fully drawn', () => {
+    expect(dragPoses(-400, 400, true, false).next).toEqual({ x: 0, y: 0, s: 1, o: 1 });
+  });
+});
+
+describe('quick presses retarget and never queue', () => {
+  it('three quick Nexts each move one card at once, and stop at the end', () => {
+    let at = 0;
+    const landed: number[] = [];
+    for (let press = 0; press < 4; press += 1) {
+      const to = stepTarget(at, 1, 3);
+      if (to !== null) {
+        at = to;
+        landed.push(to);
+      }
+    }
+    expect(landed).toEqual([1, 2]);
+    expect(stepTarget(0, -1, 3)).toBeNull();
+    expect(stepTarget(-1, 1, 3)).toBeNull();
+  });
+
+  it('a card arriving mid-flight starts at least half drawn', () => {
+    expect(arrivalOpacity(0, true)).toBe(0.5);
+    expect(arrivalOpacity(0.4, true)).toBe(0.5);
+    expect(arrivalOpacity(0.4, false)).toBe(0.4);
+  });
+});
+
+describe('assignSlots', () => {
+  const order = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const empty = Array.from({ length: DECK_SLOTS }, () => null);
+
+  it('mounts the card on screen and two either side', () => {
+    const slots = assignSlots(['c', ...empty.slice(1)], order, 'c', () => false);
+    expect(slots[0]).toBe('c');
+    expect([...slots].filter(Boolean).sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('after a step, keeps every card where it was (nothing on screen remounts) and mounts the new far one', () => {
+    const before = assignSlots(['c', ...empty.slice(1)], order, 'c', () => false);
+    const after = assignSlots(before, order, 'd', () => false);
+    for (const id of ['b', 'c', 'd', 'e']) expect(after.indexOf(id)).toBe(before.indexOf(id));
+    expect(after).toContain('f');
+  });
+
+  it('keeps a card still leaving even when it is no longer listed (answered elsewhere)', () => {
+    const before = assignSlots(['c', ...empty.slice(1)], order, 'c', () => false);
+    const listed = order.filter(id => id !== 'c');
+    const after = assignSlots(before, listed, 'd', slot => before[slot] === 'c');
+    expect(after.indexOf('c')).toBe(before.indexOf('c'));
+    expect(after).toContain('d');
+  });
+
+  it('returns the same slots when nothing changes', () => {
+    const slots = assignSlots(['c', ...empty.slice(1)], order, 'c', () => false);
+    expect(assignSlots(slots, order, 'c', () => false)).toBe(slots);
+  });
+});

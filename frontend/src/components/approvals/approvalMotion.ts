@@ -1,19 +1,11 @@
 import type { ApprovalSurface } from '../../stores/approvalColumnStore';
 
 /**
- * How the approval card moves when the column switches to another approval (prototype switch).
- * 0: today (the card cuts). 1: Glide, a short directional slide with slight depth. 2: Deck, the card
- * left tucks behind or flies off the stack. 3: Lift, a vertical crossfade with the count rolling.
- * Read from localStorage `pane.approvalMotion` ("0" to "3").
+ * How the approval card moves when the column switches to another approval: Deck (D-12). The
+ * approvals are a stack. Forward, the card on top slides off to the left and the next rises from
+ * under it; back, the earlier card drops back on top from the left while this one tucks behind.
+ * Only the card body moves: the header, pager and reply box stay still.
  */
-export type ApprovalMotionOption = 0 | 1 | 2 | 3;
-
-export function approvalMotionOption(): ApprovalMotionOption {
-  let raw: string | null | undefined;
-  try { raw = window.localStorage.getItem('pane.approvalMotion'); } catch { raw = null; }
-  const value = Number(raw ?? 0);
-  return value === 1 || value === 2 || value === 3 ? value : 0;
-}
 
 /** Why the card is changing: the side the next card comes from, and whether the one leaving is done. */
 export interface SwitchIntent {
@@ -38,14 +30,14 @@ export function switchIntent(surface: ApprovalSurface, from: string, to: string,
   return { to, dir: a === -1 || b === -1 || b > a ? 1 : -1 };
 }
 
+/** A WAAPI easing and the duration it was sampled over, in ms. */
+export interface Spring { easing: string; duration: number }
+
 /**
  * A critically damped spring's step response as a CSS `linear()` easing: no bounce, and it
  * settles (to 0.1 %) in about `response` × 1.47. Interruption is handled by starting the next
  * motion from where this one is, read off the element.
  */
-/** A WAAPI easing and the duration it was sampled over, in ms. */
-export interface Spring { easing: string; duration: number }
-
 export function springEasing(response: number): Spring {
   const omega = (2 * Math.PI) / response;
   // 1 - (1 + ωt)e^(-ωt) < 0.001 at ωt ≈ 9.23.
@@ -60,9 +52,31 @@ export function springEasing(response: number): Spring {
   return { easing: `linear(${samples.join(', ')})`, duration: Math.round(end * 1000) };
 }
 
-const ENTER = springEasing(0.14);
-const EXIT = springEasing(0.12);
-const REDUCED_MS = 120;
+/**
+ * Every time in the Deck, in ms. D-12 asked for the prototype about 30 % faster: each spring's
+ * response and each fade is 0.7× the prototype's (0.14 s / 0.12 s springs, 140 / 130 / 70 ms fades,
+ * a 90 ms done hold, a 120 ms reduced crossfade). Distances are unchanged, so it is the same motion.
+ */
+export const DECK = {
+  enter: springEasing(0.098),
+  exit: springEasing(0.084),
+  /** Forward: the card rising from under the stack, and the one sliding off it. */
+  riseFade: 98,
+  slideOffFade: 91,
+  /** Back: the earlier card dropping on top, and the one tucking behind. */
+  dropFade: 49,
+  tuckFade: 98,
+  /** A done card holds still this long so its mark reads before it goes. */
+  doneHold: 63,
+  /** An older leaving copy fades out this fast when a new switch lands. */
+  clearGhost: 42,
+  /** The next card's fade when a switch lands mid-flight (it starts part-drawn). */
+  interruptedFade: 56,
+  minFade: 28,
+  reduced: 84,
+  /** How far the card slides off (forward) or drops in from (back), as a share of the column's width. */
+  travel: 0.32,
+} as const;
 
 function reducedMotion(): boolean {
   return 'matchMedia' in window && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -149,61 +163,99 @@ function doneMark(done: NonNullable<SwitchIntent['done']>): HTMLElement {
   return mark;
 }
 
-/** One card's motion: travel on the spring; opacity on its own short curve, after `opacityDelay` ms. */
-type Frames = { transform: [string, string]; opacity: [number, number]; opacityMs: number; opacityDelay?: number };
+/** One card's motion in a switch: travel on the spring, opacity on its own short curve. */
+export interface CardMotion {
+  transform: [string, string];
+  travelMs: number;
+  travelDelay: number;
+  opacity: [number, number];
+  opacityMs: number;
+  opacityDelay: number;
+}
 
-/** The two motions of one switch, per option: the card arriving and the one leaving. */
-interface SwitchFrames { enter: Frames; exit: Frames; enterOnTop: boolean }
+/** Everything one switch plays: the card arriving, the copy leaving, and which is drawn on top. */
+export interface SwitchPlan { enter: CardMotion; exit: CardMotion; enterOnTop: boolean; reduced: boolean }
 
-function framesFor(option: Exclude<ApprovalMotionOption, 0>, dir: 1 | -1, width: number): SwitchFrames {
-  if (option === 1) {
-    return {
-      // The arriving card fades in as the leaving one is nearly gone: never two cards half-drawn on each other.
-      enter: { transform: [`translateX(${28 * dir}px) scale(0.985)`, 'none'], opacity: [0, 1], opacityMs: 110, opacityDelay: 40 },
-      exit: { transform: ['none', `translateX(${-28 * dir}px) scale(0.985)`], opacity: [1, 0], opacityMs: 70 },
-      enterOnTop: false,
-    };
+/** What a switch starts from: the card leaving as it is this frame, and whether a copy is still leaving from before. */
+export interface SwitchStart {
+  dir: 1 | -1;
+  width: number;
+  /** The leaving card's transform and opacity this frame ('none' and 1 at rest). */
+  transform: string;
+  opacity: number;
+  ghostOnScreen: boolean;
+  done?: SwitchIntent['done'];
+  reduced: boolean;
+}
+
+/**
+ * The Deck for one switch. Forward, the top card slides off to the left and the next rises from
+ * under it; back, the earlier card drops back on top from the left while this one tucks behind.
+ * A switch that lands mid-flight starts the leaving card from where it is and the next card
+ * part-drawn at once: presses retarget, never queue.
+ */
+export function planSwitch(start: SwitchStart): SwitchPlan {
+  const { dir, width, transform, opacity, ghostOnScreen, done, reduced } = start;
+  if (reduced) {
+    const fade = (from: number, to: number): CardMotion => ({ transform: ['none', 'none'], travelMs: 0, travelDelay: 0, opacity: [from, to], opacityMs: DECK.reduced, opacityDelay: 0 });
+    return { enter: fade(0, 1), exit: fade(opacity, 0), enterOnTop: false, reduced: true };
   }
-  if (option === 2) {
-    const off = Math.round(width * 0.32);
-    return dir === 1
-      // Forward: the top card flies off to the left and the next rises from under it.
-      ? {
-        enter: { transform: ['translateY(10px) scale(0.95)', 'none'], opacity: [0.4, 1], opacityMs: 140 },
-        exit: { transform: ['none', `translateX(${-off}px)`], opacity: [1, 0], opacityMs: 130 },
-        enterOnTop: false,
-      }
-      // Back: the earlier card drops back on top from the left while this one tucks behind.
-      : {
-        enter: { transform: [`translateX(${-off}px)`, 'none'], opacity: [0, 1], opacityMs: 70 },
-        exit: { transform: ['none', 'translateY(10px) scale(0.95)'], opacity: [1, 0], opacityMs: 140 },
-        enterOnTop: true,
-      };
-  }
+  const off = Math.round(width * DECK.travel);
+  const forward = dir === 1;
+  const interrupted = opacity < 0.98 || transform !== 'none' || ghostOnScreen;
+  const hold = done ? DECK.doneHold : 0;
+  const exitTo = forward ? `translateX(${-off}px)` : 'translateY(10px) scale(0.95)';
+  const enterFrom = forward ? 'translateY(10px) scale(0.95)' : `translateX(${-off}px)`;
+  const enterOpacity = forward ? 0.4 : 0;
   return {
-    enter: { transform: [`translateY(${12 * dir}px)`, 'none'], opacity: [0, 1], opacityMs: 130, opacityDelay: 25 },
-    exit: { transform: ['none', `translateY(${-10 * dir}px)`], opacity: [1, 0], opacityMs: 70 },
-    enterOnTop: false,
+    exit: {
+      transform: [transform, exitTo], travelMs: DECK.exit.duration, travelDelay: hold,
+      opacity: [opacity, 0], opacityMs: Math.max(DECK.minFade, (forward ? DECK.slideOffFade : DECK.tuckFade) * opacity), opacityDelay: hold,
+    },
+    enter: {
+      transform: [enterFrom, 'none'], travelMs: DECK.enter.duration, travelDelay: hold / 2,
+      // Mid-flight the next card starts at least half drawn, so the column never goes pale between presses.
+      opacity: [interrupted ? Math.max(enterOpacity, 0.5) : enterOpacity, 1],
+      opacityMs: interrupted ? DECK.interruptedFade : forward ? DECK.riseFade : DECK.dropFade,
+      opacityDelay: interrupted ? 0 : hold / 2,
+    },
+    enterOnTop: !forward,
+    reduced: false,
   };
+}
+
+/** A card on the move has an edge, so the stack reads; at rest it is the column again. */
+function liftCard(element: HTMLElement): void {
+  element.style.background = 'var(--color-bg-primary)';
+  element.style.borderRadius = '12px';
+  element.style.boxShadow = '0 6px 24px rgba(0,0,0,0.25)';
+}
+
+/** Plays one card's motion; returns whichever of its two animations ends last. */
+function play(element: HTMLElement, motion: CardMotion, spring: Spring, fill: FillMode): Animation {
+  const fade = element.animate([{ opacity: motion.opacity[0] }, { opacity: motion.opacity[1] }], { duration: motion.opacityMs, easing: motion.travelMs > 0 ? 'ease-out' : 'linear', delay: motion.opacityDelay, fill });
+  if (motion.travelMs === 0) return fade;
+  const travel = element.animate([{ transform: motion.transform[0] }, { transform: motion.transform[1] }], { duration: motion.travelMs, easing: spring.easing, delay: motion.travelDelay, fill });
+  return motion.travelDelay + motion.travelMs >= motion.opacityDelay + motion.opacityMs ? travel : fade;
 }
 
 /**
  * Plays one switch in `root`: the new card (already rendered) arrives and a copy of the old one
- * leaves. A switch mid-flight starts from where the old card was this frame, and any copy still
- * leaving from before fades out at once, so presses never queue.
+ * leaves. Any copy still leaving from before fades out at once.
  */
-export function playSwitch(root: HTMLElement, snapshot: CardSnapshot, intent: SwitchIntent, option: Exclude<ApprovalMotionOption, 0>): void {
-  const interrupted = Number(snapshot.opacity) < 0.98 || snapshot.transform !== 'none' || root.querySelector(`[${GHOST}]`) !== null;
-  for (const old of Array.from(root.querySelectorAll<HTMLElement>(`[${GHOST}]`))) {
+export function playSwitch(root: HTMLElement, snapshot: CardSnapshot, intent: SwitchIntent): void {
+  const ghosts = Array.from(root.querySelectorAll<HTMLElement>(`[${GHOST}]`));
+  const plan = planSwitch({
+    dir: intent.dir, width: snapshot.width, transform: snapshot.transform, opacity: Number(snapshot.opacity),
+    ghostOnScreen: ghosts.length > 0, done: intent.done, reduced: reducedMotion(),
+  });
+  for (const old of ghosts) {
     old.getAnimations().forEach((animation) => animation.commitStyles?.());
     old.getAnimations().forEach((animation) => animation.cancel());
-    const fade = old.animate([{ opacity: getComputedStyle(old).opacity }, { opacity: 0 }], { duration: 60, easing: 'ease-out', fill: 'forwards' });
+    const fade = old.animate([{ opacity: getComputedStyle(old).opacity }, { opacity: 0 }], { duration: DECK.clearGhost, easing: 'ease-out', fill: 'forwards' });
     fade.onfinish = () => old.remove();
   }
   const card = root.querySelector<HTMLElement>(CARD_SELECTOR);
-  const reduced = reducedMotion();
-  const { enter, exit, enterOnTop } = framesFor(option, intent.dir, snapshot.width);
-  const deck = option === 2;
 
   // The leaving copy, clipped to where the card was so it never crosses the reply box.
   const frame = document.createElement('div');
@@ -212,72 +264,36 @@ export function playSwitch(root: HTMLElement, snapshot: CardSnapshot, intent: Sw
   const now = root.getBoundingClientRect();
   const left = snapshot.left + snapshot.rootLeft - now.left;
   const top = snapshot.top + snapshot.rootTop - now.top;
-  frame.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${snapshot.width}px;height:${snapshot.height}px;overflow:hidden;pointer-events:none;z-index:${enterOnTop ? 1 : 3};`;
+  frame.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${snapshot.width}px;height:${snapshot.height}px;overflow:hidden;pointer-events:none;z-index:${plan.enterOnTop ? 1 : 3};`;
   const ghost = snapshot.clone;
   ghost.style.position = 'absolute';
   ghost.style.inset = '0';
   ghost.style.height = '100%';
   ghost.style.overflow = 'hidden';
-  if (deck) {
-    // A deck's cards are opaque, with an edge while they move.
-    ghost.style.background = 'var(--color-bg-primary)';
-    ghost.style.borderRadius = '12px';
-    ghost.style.boxShadow = '0 6px 24px rgba(0,0,0,0.25)';
-  }
-  if (intent.done) ghost.appendChild(doneMark(intent.done));
+  if (!plan.reduced) liftCard(ghost);
+  if (intent.done && !plan.reduced) ghost.appendChild(doneMark(intent.done));
   frame.appendChild(ghost);
   root.appendChild(frame);
   ghost.scrollTop = snapshot.scrollTop;
 
-  const from = snapshot.transform === 'none' ? exit.transform[0] : snapshot.transform;
-  const startOpacity = Number(snapshot.opacity);
-  // A done card holds still a beat so its mark reads before it goes.
-  const delay = intent.done && !reduced ? 90 : 0;
-  if (reduced) {
-    ghost.animate([{ opacity: startOpacity }, { opacity: 0 }], { duration: REDUCED_MS, easing: 'linear', fill: 'forwards' }).onfinish = () => frame.remove();
-    card?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: REDUCED_MS, easing: 'linear', fill: 'backwards' });
-    return;
-  }
-  ghost.animate([{ transform: from }, { transform: exit.transform[1] }], { duration: EXIT.duration, easing: EXIT.easing, delay, fill: 'both' });
-  const leaving = ghost.animate([{ opacity: startOpacity }, { opacity: 0 }], { duration: Math.max(40, exit.opacityMs * startOpacity), easing: 'ease-out', delay, fill: 'both' });
+  const leaving = play(ghost, plan.exit, DECK.exit, 'both');
   const remove = () => frame.remove();
   leaving.onfinish = remove;
   leaving.oncancel = remove;
 
   if (!card) return;
-  if (enterOnTop) {
+  if (plan.enterOnTop) {
     card.style.position = 'relative';
     card.style.zIndex = '2';
-    card.style.background = 'var(--color-bg-primary)';
-    card.style.borderRadius = '12px';
-    card.style.boxShadow = '0 6px 24px rgba(0,0,0,0.25)';
+    liftCard(card);
   }
-  const arriving = card.animate([{ transform: enter.transform[0] }, { transform: enter.transform[1] }], { duration: ENTER.duration, easing: ENTER.easing, delay: delay / 2, fill: 'backwards' });
-  // A switch that lands while the last is still arriving (quick presses): the next card starts
-  // part-drawn and at once, so the column never goes pale between presses.
-  const opacityFrom = interrupted ? Math.max(enter.opacity[0], 0.5) : enter.opacity[0];
-  const opacityDelay = interrupted ? 0 : delay / 2 + (enter.opacityDelay ?? 0);
-  card.animate([{ opacity: opacityFrom }, { opacity: enter.opacity[1] }], { duration: interrupted ? 80 : enter.opacityMs, easing: 'ease-out', delay: opacityDelay, fill: 'backwards' });
-  arriving.onfinish = () => {
+  const arriving = play(card, plan.enter, DECK.enter, 'backwards');
+  const settle = () => {
     card.style.zIndex = '';
     card.style.background = '';
     card.style.borderRadius = '';
     card.style.boxShadow = '';
   };
-}
-
-/** The count in the pager rolls with the switch (option 3): the old number leaves, the new one comes in. */
-export function rollCount(box: HTMLElement, previous: string, dir: 1 | -1): void {
-  if (reducedMotion()) return;
-  box.querySelectorAll('[data-count-ghost]').forEach((old) => old.remove());
-  const text = box.firstElementChild;
-  if (!(text instanceof HTMLElement)) return;
-  const ghost = document.createElement('span');
-  ghost.setAttribute('data-count-ghost', '');
-  ghost.setAttribute('aria-hidden', 'true');
-  ghost.textContent = previous;
-  ghost.style.cssText = 'position:absolute;left:0;top:0;';
-  box.appendChild(ghost);
-  ghost.animate([{ transform: 'none', opacity: 1 }, { transform: `translateY(${-70 * dir}%)`, opacity: 0 }], { duration: EXIT.duration, easing: EXIT.easing, fill: 'forwards' }).onfinish = () => ghost.remove();
-  text.animate([{ transform: `translateY(${70 * dir}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: ENTER.duration, easing: ENTER.easing, fill: 'backwards' });
+  arriving.onfinish = settle;
+  arriving.oncancel = settle;
 }

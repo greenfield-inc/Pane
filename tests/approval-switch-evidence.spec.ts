@@ -4,12 +4,13 @@ import path from 'node:path';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../shared/types/notify';
 
-// Evidence for the approval-switch motion options (not a CI spec; playwright.approval-switch.config.ts).
+// Evidence for the approval switch motion, Deck (not a CI spec; playwright.approval-switch.config.ts).
 // The real Approvals screen, from a fixture snapshot. Every Web Animation is created paused and
 // driven by a virtual clock stepped 1/60 s per frame, so each saved frame is an exact frame of
 // the motion at that instant: slow motion is real frames, not a slowed video.
 
-const OPTION = process.env.APPROVAL_MOTION ?? '0';
+// The folder the frames go in, under OUT: a name for the build being recorded.
+const TAKE = process.env.APPROVAL_SWITCH_TAKE ?? 'deck';
 const OUT = process.env.APPROVAL_SWITCH_OUT ?? path.resolve('tmp/approval-switch');
 const FRAME = 1000 / 60;
 
@@ -95,8 +96,7 @@ declare global {
 }
 
 async function installClock(page: Page): Promise<void> {
-  await page.addInitScript((option) => {
-    window.localStorage.setItem('pane.approvalMotion', option);
+  await page.addInitScript(() => {
     const created: Array<{ animation: Animation; born: number }> = [];
     let now = 0;
     const animate = Element.prototype.animate;
@@ -119,12 +119,11 @@ async function installClock(page: Page): Promise<void> {
         }
       },
     };
-  }, OPTION);
+  });
 }
 
 for (const [name, moment] of Object.entries<Moment>(MOMENTS)) {
-  test(`approval switch: ${name} (option ${OPTION})`, async ({ page }) => {
-    test.skip(name === 'reduced' && OPTION === '0', 'today has no motion to reduce');
+  test(`approval switch: ${name} (${TAKE})`, async ({ page }) => {
     test.setTimeout(240_000);
     await installClock(page);
     if (moment.reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -146,7 +145,7 @@ for (const [name, moment] of Object.entries<Moment>(MOMENTS)) {
     const box = await column.boundingBox();
     if (!box) throw new Error('approval column not on screen');
     const clip = { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.floor(box.width / 2) * 2, height: Math.floor(box.height / 2) * 2 };
-    const dir = path.join(OUT, `option${OPTION}`, name);
+    const dir = path.join(OUT, TAKE, name);
     await mkdir(dir, { recursive: true });
     const pending = [...moment.steps];
     const frames = Math.ceil(moment.end / FRAME);
