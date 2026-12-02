@@ -1,5 +1,6 @@
 package expo.modules.panewidgets
 
+import android.os.Build
 import androidx.annotation.ColorRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -28,17 +29,35 @@ internal fun themed(day: Color, night: Color): ColorProvider = when (LocalAppear
  * made by lowering the alpha of the colour itself.
  */
 internal class Tone(private val day: Color, private val night: Color) {
+  private var systemDay = day
+  private var systemNight = night
+
+  /**
+   * A stronger pair for a System widget. Its surface lets the wallpaper through, so a colour
+   * that reads on Pane's solid white can fall under 4.5:1 there (a light surface over a dark
+   * wallpaper turns grey); these keep text in the colour readable over any wallpaper.
+   */
+  constructor(day: Color, night: Color, systemDay: Color, systemNight: Color) : this(day, night) {
+    this.systemDay = systemDay
+    this.systemNight = systemNight
+  }
+
   val solid: ColorProvider
-    @Composable get() = themed(day, night)
+    @Composable get() = alpha(1f)
 
   @Composable
-  fun alpha(alpha: Float): ColorProvider = themed(day.copy(alpha = alpha), night.copy(alpha = alpha))
+  fun alpha(alpha: Float): ColorProvider = when (LocalAppearance.current) {
+    Appearance.System -> androidx.glance.color.ColorProvider(day = systemDay.copy(alpha = alpha), night = systemNight.copy(alpha = alpha))
+    Appearance.Light -> ColorProvider(day.copy(alpha = alpha))
+    Appearance.Dark -> ColorProvider(night.copy(alpha = alpha))
+  }
 }
 
 /**
- * What a surface is filled with: a colour, or a colour resource. The see-through System surfaces
- * are resources (res/color/pw_system_*.xml), because only a resource can put an alpha on a
- * Material You colour and still follow the phone's theme and wallpaper by itself.
+ * What a surface is filled with: a colour, or a colour resource. On Android 12 and later the
+ * see-through System surfaces are resources (res/color/pw_system_*.xml), because only a resource
+ * can put an alpha on a Material You colour and still follow the phone's theme and wallpaper by
+ * itself. Before Android 12 they are plain colours (see [Ink]).
  */
 internal class Fill private constructor(val color: ColorProvider?, @ColorRes val resource: Int) {
   constructor(color: ColorProvider) : this(color, 0)
@@ -56,9 +75,9 @@ internal object Palette {
   /** How strongly a faded row or an out-of-date number is drawn. */
   const val FADE = 0.45f
 
-  val working = Tone(day = Color(0xFF2563EB), night = Color(0xFF58A6FF))
-  val amber = Tone(day = Color(0xFF9A6700), night = Color(0xFFD29922))
-  val ready = Tone(day = Color(0xFF1A7F37), night = Color(0xFF3FB950))
+  val working = Tone(day = Color(0xFF2563EB), night = Color(0xFF58A6FF), systemDay = Color(0xFF0842A0), systemNight = Color(0xFFB9D3FC))
+  val amber = Tone(day = Color(0xFF9A6700), night = Color(0xFFD29922), systemDay = Color(0xFF5F3F00), systemNight = Color(0xFFF0C355))
+  val ready = Tone(day = Color(0xFF1A7F37), night = Color(0xFF3FB950), systemDay = Color(0xFF0D5221), systemNight = Color(0xFF6FE083))
   val neutral = Tone(day = Color(0xFF6B7280), night = Color(0xFF6E7681))
   val allPanes = Tone(day = Color(0xFFA855F7), night = Color(0xFFC084FC))
 
@@ -92,6 +111,12 @@ internal object Palette {
  * theme: on Android 12 and later they take the wallpaper's colours, before that Glance's fixed
  * ones, and the surfaces are see-through. A Light or Dark widget uses Pane's own colours, the
  * ones the iPhone widgets use, on a solid surface.
+ *
+ * Before Android 12 a System surface is Glance's fixed colour with the alpha set here, not the
+ * colour resource: there Glance sets a resource as the view's background drawable, and Android 9
+ * and older cannot load a colour selector as a drawable, so the widget would not draw at all.
+ * There are no wallpaper colours before Android 12, so nothing is lost. The values are Glance's
+ * `glance_colorWidgetBackground` and `glance_colorSecondaryContainer` (glance-appwidget 1.1.1).
  */
 internal object Ink {
   val text: ColorProvider
@@ -99,13 +124,13 @@ internal object Ink {
   val muted: ColorProvider
     @Composable get() = own(GlanceTheme.colors.onSurfaceVariant, Color(0xFF6B7280), Color(0xFF7D8590))
   val container: Fill
-    @Composable get() = surface(R.color.pw_system_surface, Color(0xFFFFFFFF), Color(0xFF0D1117))
+    @Composable get() = surface(R.color.pw_system_surface, SYSTEM_SURFACE, Color(0xFFFFFFFF), Color(0xFF0D1117))
 
   /** The container's colour with nothing showing through: for a shape that must hide what is under it. */
   val containerSolid: ColorProvider
     @Composable get() = own(GlanceTheme.colors.widgetBackground, Color(0xFFFFFFFF), Color(0xFF0D1117))
   val raised: Fill
-    @Composable get() = surface(R.color.pw_system_raised, Color(0xFFF6F8FA), Color(0xFF161B22))
+    @Composable get() = surface(R.color.pw_system_raised, SYSTEM_RAISED, Color(0xFFF6F8FA), Color(0xFF161B22))
   val button: ColorProvider
     @Composable get() = own(GlanceTheme.colors.primary, Color(0xFF2563EB), Color(0xFF1F6FEB))
   val onButton: ColorProvider
@@ -118,9 +143,13 @@ internal object Ink {
     Appearance.Dark -> ColorProvider(dark)
   }
 
+  /** The System surfaces before Android 12, with the alphas of res/color/pw_system_*.xml. */
+  private val SYSTEM_SURFACE = androidx.glance.color.ColorProvider(day = Color(0xE6E0F3FF), night = Color(0xE620333D))
+  private val SYSTEM_RAISED = androidx.glance.color.ColorProvider(day = Color(0x99E8DEF8), night = Color(0x994A4458))
+
   @Composable
-  private fun surface(@ColorRes system: Int, light: Color, dark: Color): Fill = when (LocalAppearance.current) {
-    Appearance.System -> Fill(system)
+  private fun surface(@ColorRes system: Int, systemBefore12: ColorProvider, light: Color, dark: Color): Fill = when (LocalAppearance.current) {
+    Appearance.System -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Fill(system) else Fill(systemBefore12)
     Appearance.Light -> Fill(ColorProvider(light))
     Appearance.Dark -> Fill(ColorProvider(dark))
   }

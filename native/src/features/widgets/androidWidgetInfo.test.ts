@@ -24,3 +24,24 @@ describe('the Android widgets stay off the lock screen', () => {
     expect(provider('xml-v36', file).replace('home_screen|not_keyguard', 'home_screen')).toBe(provider('xml', file));
   });
 });
+
+// The launcher shows a widget's settings only when its info names the screen and the manifest
+// declares it; a rename that misses one of them would leave Appearance unreachable without an error.
+describe('the Android widgets open their Appearance setting', () => {
+  const ACTIVITY = 'expo.modules.panewidgets.WidgetAppearanceActivity';
+
+  it.each(WIDGETS)('%s names the settings screen and makes it optional', file => {
+    for (const folder of ['xml', 'xml-v36']) {
+      expect(provider(folder, file)).toContain(`android:configure="${ACTIVITY}"`);
+      expect(provider(folder, file)).toContain('android:widgetFeatures="reconfigurable|configuration_optional"');
+    }
+  });
+
+  it('the manifest declares that screen for the launcher to open', () => {
+    const manifest = readFileSync(join(RES, '..', 'AndroidManifest.xml'), 'utf8');
+    const activity = manifest.slice(manifest.indexOf('<activity'), manifest.indexOf('</activity>'));
+    expect(activity).toContain(`android:name="${ACTIVITY}"`);
+    expect(activity).toContain('android:exported="true"');
+    expect(activity).toContain('android.appwidget.action.APPWIDGET_CONFIGURE');
+  });
+});

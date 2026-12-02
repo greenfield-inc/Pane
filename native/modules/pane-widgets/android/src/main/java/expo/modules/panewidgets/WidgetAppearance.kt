@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.compositionLocalOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /** How one widget is drawn. The person picks it per widget (see [WidgetAppearanceActivity]). */
 internal enum class Appearance(val key: String) {
@@ -53,7 +54,7 @@ internal object AppearanceStore {
 
   fun save(context: Context, widgetId: Int, appearance: Appearance) {
     preferences(context).edit().putString(PREFIX + widgetId, appearance.key).apply()
-    saved.value = saved.value + (widgetId to appearance)
+    saved.update { it + (widgetId to appearance) }
   }
 
   /** Drops the picks of widgets the person removed from the home screen. */
@@ -61,6 +62,6 @@ internal object AppearanceStore {
     val editor = preferences(context).edit()
     widgetIds.forEach { editor.remove(PREFIX + it) }
     editor.apply()
-    saved.value = saved.value - widgetIds.toSet()
+    saved.update { it - widgetIds.toSet() }
   }
 }
