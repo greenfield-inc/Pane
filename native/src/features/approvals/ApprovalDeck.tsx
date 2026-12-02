@@ -20,7 +20,7 @@ import { Icon, Text } from '@/ui';
 
 import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, dragPoses, enterPose, exitPose, stackOrder, stepTarget } from './approvalDeckMotion';
 import { flickAllowed, flickOutcome } from './approvals';
-import { showApproval, useShownApproval } from './approvalDeckStore';
+import { createApprovalDeckStore, useShownApproval, type ApprovalDeckStore } from './approvalDeckStore';
 
 /** The screen's left edge belongs to Back: a flick starts inside it. */
 const BACK_EDGE = 20;
@@ -71,6 +71,8 @@ interface DeckState {
 /** What the screen hands the card and the pager bar: the deck, and what to tell React after a step. */
 export interface ApprovalDeckHandle {
   state: DeckState;
+  /** This screen's shown approval, ahead of its route while stepping. */
+  store: ApprovalDeckStore;
   onStepped: (to: number, seq: number) => void;
   /** Steps from JavaScript: a screen reader, a controller, or a press the UI thread didn't see. */
   step: (dir: 1 | -1) => void;
@@ -82,7 +84,7 @@ export interface ApprovalDeckHandle {
  * The deck for an approval screen. Made once with the screen, from the approval it opens on, so
  * the first frame already draws that card.
  */
-export function useApprovalDeck(order: readonly string[], routeId: string | undefined): ApprovalDeckHandle {
+export function useApprovalDeck(order: readonly string[], routeId: string | undefined, onSettle: (id: string) => void): ApprovalDeckHandle {
   const [state] = useState<DeckState>(() => {
     const at = routeId ? order.indexOf(routeId) : -1;
     const slots = Array.from({ length: DECK_SLOTS }, (_, slot): Slot => ({
@@ -99,20 +101,24 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
       reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), touchedAt: makeMutable(0), slots,
     };
   });
-  const latest = useRef<{ order: readonly string[]; seen: number; timer: ReturnType<typeof setTimeout> | null }>({ order, seen: 0, timer: null });
+  const latest = useRef<{ order: readonly string[]; seen: number; timer: ReturnType<typeof setTimeout> | null; onSettle: (id: string) => void }>({ order, seen: 0, timer: null, onSettle });
+  const [store] = useState(() => createApprovalDeckStore(id => latest.current.onSettle(id)));
   useLayoutEffect(() => {
     latest.current.order = order;
-  }, [order]);
+    latest.current.onSettle = onSettle;
+  });
   useEffect(() => () => {
     if (latest.current.timer) clearTimeout(latest.current.timer);
-  }, []);
+    store.dispose();
+  }, [store]);
   const onStepped = (to: number, seq: number) => {
+    // The id now, from the list the step was played on: one arriving meanwhile shifts the indexes.
+    const id = latest.current.order[to];
     if (latest.current.timer) clearTimeout(latest.current.timer);
     latest.current.timer = setTimeout(() => {
       latest.current.timer = null;
       latest.current.seen = seq;
-      const id = latest.current.order[to];
-      if (id) showApproval(id);
+      if (id) store.show(id);
     }, PUBLISH_AFTER_MS);
   };
   const step = (dir: 1 | -1) => {
@@ -123,7 +129,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
       stepDeck(state, onStepped, dir, 0, false);
     });
   };
-  return { state, onStepped, step, seenSeq: () => latest.current.seen };
+  return { state, store, onStepped, step, seenSeq: () => latest.current.seen };
 }
 
 // Worklet functions capture what they call when they are defined, so each is defined after the ones it calls.
@@ -243,7 +249,7 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
   isDone: (id: string) => boolean;
 }) {
   const { state, onStepped } = deck;
-  const shown = useShownApproval(routeId);
+  const shown = useShownApproval(deck.store, routeId);
   const reduced = useReducedMotion();
   const keyboardVisible = useKeyboardVisible();
   const [slotIds, setSlotIds] = useState<readonly (string | null)[]>(() => Array.from({ length: DECK_SLOTS }, (_, slot) => (slot === 0 ? shown : null)));

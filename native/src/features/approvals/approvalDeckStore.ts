@@ -1,56 +1,65 @@
 import { useSyncExternalStore } from 'react';
 
-/**
- * The approval the deck shows while the route catches up. A step (played on the UI thread by
- * ApprovalDeck) sets this, so the pager count follows at once; the route, whose re-render costs
- * hundreds of milliseconds on a phone, follows once the stepping stops.
- */
-let shown: string | null = null;
-let settleTimer: ReturnType<typeof setTimeout> | null = null;
-let onSettle: ((id: string) => void) | null = null;
-const listeners = new Set<() => void>();
-
 /** How long stepping must pause before the route follows. */
 const SETTLE_MS = 900;
 
-function getShown(): string | null {
-  return shown;
+/**
+ * The approval one Approval screen's deck shows while its route catches up. A step (played on the
+ * UI thread by ApprovalDeck) sets it, so the pager count follows at once; the route, whose
+ * re-render costs hundreds of milliseconds on a phone, follows once stepping pauses. Each screen
+ * has its own, so a second Approval screen pushed on top (an approval link) never moves this one.
+ */
+export interface ApprovalDeckStore {
+  /** The stepped-to approval, or null when the route already names the one on screen. */
+  getShown(): string | null;
+  show(id: string): void;
+  /** The route now names `routeId`: stop overriding it if that is the approval shown. */
+  caughtUp(routeId: string): void;
+  subscribe(listener: () => void): () => void;
+  /** The screen is gone: drop any pending route move, and ignore steps that land late. */
+  dispose(): void;
 }
 
-export function showApproval(id: string): void {
-  if (shown === id) return;
-  shown = id;
-  for (const listener of listeners) listener();
-  if (settleTimer) clearTimeout(settleTimer);
-  settleTimer = setTimeout(() => {
-    settleTimer = null;
-    if (shown) onSettle?.(shown);
-  }, SETTLE_MS);
-}
-
-/** The route now shows `routeId`: drop the override if it is the same approval. */
-export function routeCaughtUp(routeId: string): void {
-  if (shown !== routeId || settleTimer) return;
-  shown = null;
-  for (const listener of listeners) listener();
-}
-
-export function resetShown(): void {
-  if (settleTimer) clearTimeout(settleTimer);
-  settleTimer = null;
-  shown = null;
-}
-
-export function setSettle(callback: ((id: string) => void) | null): void {
-  onSettle = callback;
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+export function createApprovalDeckStore(onSettle: (id: string) => void): ApprovalDeckStore {
+  let shown: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  return {
+    getShown: () => shown,
+    show(id) {
+      if (disposed || shown === id) return;
+      shown = id;
+      notify();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (shown && !disposed) onSettle(shown);
+      }, SETTLE_MS);
+    },
+    caughtUp(routeId) {
+      if (shown !== routeId || timer) return;
+      shown = null;
+      notify();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose() {
+      disposed = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      shown = null;
+      listeners.clear();
+    },
+  };
 }
 
 /** The approval on screen: the stepped-to one, else the route's. */
-export function useShownApproval(routeId: string): string {
-  return useSyncExternalStore(subscribe, getShown) ?? routeId;
+export function useShownApproval(store: ApprovalDeckStore, routeId: string): string {
+  return useSyncExternalStore(store.subscribe, store.getShown) ?? routeId;
 }

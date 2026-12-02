@@ -32,7 +32,7 @@ import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 import { ApprovalActions, ConnectedRow, QuestionActions } from './ApprovalActions';
 import { useApprovalSort } from './approvalSortPreference';
 import { ApprovalDeck, useApprovalDeck, type ApprovalDeckHandle } from './ApprovalDeck';
-import { resetShown, routeCaughtUp, setSettle, useShownApproval } from './approvalDeckStore';
+import { useShownApproval } from './approvalDeckStore';
 import { ApprovalPagerBar } from './ApprovalPager';
 import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalNeighbours, approvalPager, approvalParams, approvalWorkspace, connectedLink, isResolved, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { SummaryTab } from './SummaryTab';
@@ -87,12 +87,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { not
   // The deck: Previous, Next and a flick move the card on the UI thread, and the pager count
   // follows at once; the route, whose re-render is slow, follows once stepping stops.
   const routeId = item?.id;
-  const deck = useApprovalDeck(order, routeId);
-  useEffect(() => {
-    setSettle(id => router.setParams(approvalParams(id)));
-    return () => { setSettle(null); resetShown(); };
-  }, []);
-  useEffect(() => { if (routeId) routeCaughtUp(routeId); }, [routeId]);
+  const deck = useApprovalDeck(order, routeId, id => router.setParams(approvalParams(id)));
+  useEffect(() => { if (routeId) deck.store.caughtUp(routeId); }, [deck.store, routeId]);
   // The deck's cards, drawn again only when the data changes, not when the route catches up.
   const latest = useRef({ openTab: (_id: string) => {}, refetch: () => Promise.resolve() as Promise<unknown> });
   const snapshot = shared.data;
@@ -480,7 +476,7 @@ function LinkChips({ item, shared, onOpenTab }: { item: NotifyItem; shared: Noti
 
 /** The pager bar for the approval on screen, which steps ahead of the route. */
 function LivePagerBar({ deck, routeId, order, list, items }: { deck: ApprovalDeckHandle; routeId: string; order: readonly string[]; list: ApprovalList; items: readonly NotifyItem[] }) {
-  const id = useShownApproval(routeId);
+  const id = useShownApproval(deck.store, routeId);
   const pager = approvalPager(order, id, list);
   const { previous, next } = approvalNeighbours(order, id);
   const held = items.find(candidate => candidate.id === id)?.state === 'sent';
