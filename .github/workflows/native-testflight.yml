@@ -88,7 +88,8 @@ jobs:
         echo "build=$build" >> "$GITHUB_OUTPUT"
 
   build:
-    name: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload)) && 'Build and upload to TestFlight' || 'Build unsigned archive' }}
+    # A fixed name: GitHub shows a skipped job's name unevaluated.
+    name: Build for TestFlight
     needs: fingerprint
     # Manual and PR runs skip the fingerprint job and always build.
     if: ${{ !cancelled() && (needs.fingerprint.result == 'skipped' || needs.fingerprint.outputs.build == 'true') }}
