@@ -62,6 +62,14 @@ function createTerminal() {
     filterInAltScreen: false, agentSessionScrapeBuffer: '',
     // SAFETY: set when a test writes the launch command.
     launchCommandWrittenAt: undefined as number | undefined,
+    isPtyHost: false,
+    shellProcessName: 'zsh',
+    // SAFETY: bound by bindRelaunch when a test writes a relaunch's command.
+    relaunchApplying: undefined as TerminalRelaunch | undefined,
+    // SAFETY: set when the resolved command ran the old one instead.
+    relaunchRefused: undefined as string | undefined,
+    // SAFETY: set by bindRelaunch where the foreground process can't be seen.
+    relaunchExitNonce: undefined as string | undefined,
   };
   return { terminal, data: (data: string) => onData(data) };
 }
@@ -70,7 +78,9 @@ type Fixture = ReturnType<typeof createTerminal>;
 interface RelaunchAccess {
   terminals: Map<string, Fixture['terminal'] | { panelId: string; destroying?: Promise<void> }>;
   setupTerminalHandlers(terminal: Fixture['terminal']): void;
-  resolveCliLaunchCommand(panelId: string, initialCommand: string, customState: TerminalPanelState): { commandToRun: string };
+  resolveCliLaunchCommand(panelId: string, initialCommand: string, customState: TerminalPanelState): { commandToRun: string; relaunchRefused?: string };
+  relaunchLaunching: Map<string, unknown>;
+  bindRelaunch(terminal: Fixture['terminal'], resolution: { commandToRun: string; isCliCommand: boolean; customState: TerminalPanelState; relaunch?: TerminalRelaunch }, command: string): string;
   watchRelaunch(terminal: Fixture['terminal']): void;
   restartForRelaunch(panelId: string): Promise<void>;
 }
@@ -108,8 +118,32 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
     expect(access.resolveCliLaunchCommand('lead', OLD, { ...resumed, pendingRelaunch: relaunch({ initialCommand: OLD, resumeFlag: 'reload' }) }).commandToRun).toBe(`${OLD} --resume "launch-1" --reload`);
     // Once Agent Farm printed the new launch ID, that ID resumes without the flag.
     expect(access.resolveCliLaunchCommand('lead', NEW, { agentSessionId: 'launch-2', customResumeStarted: true }).commandToRun).toBe(`${NEW} --resume "launch-2"`);
-    // A lead with no conversation yet starts fresh: there is nothing to switch.
-    expect(access.resolveCliLaunchCommand('lead', NEW, { pendingRelaunch: relaunch() }).commandToRun).toBe(NEW);
+  });
+
+  // Review #1886: with no launch to resume, the new profile would start a new conversation and call it kept.
+  it('runs the old command, and says why, when there is no launch to resume', () => {
+    const resolved = access.resolveCliLaunchCommand('lead', NEW, { pendingRelaunch: relaunch() });
+    expect(resolved.commandToRun).toBe(OLD);
+    expect(resolved.relaunchRefused).toMatch(/no saved Agent Farm launch to resume/);
+  });
+
+  it('refuses a switch or Reload for a tab with no launch to resume, changing nothing', async () => {
+    const panel = leadPanel({ initialCommand: OLD });
+    const { previous: _previous, requestedAt: _requestedAt, ...request } = relaunch();
+    await expect(manager.relaunch('lead', request)).rejects.toMatchObject({ code: 'ERR_TERMINAL_RELAUNCH_NO_CONVERSATION' });
+    expect(stateOf(panel)).toEqual({ initialCommand: OLD });
+  });
+
+  // Review #1886: a change while a restart is launching would fold into a launch already under way.
+  it('refuses a new change while the last one is launching, and takes it once that settled', async () => {
+    const panel = leadPanel({ initialCommand: NEW, agentSessionId: 'launch-1', customResumeStarted: true, pendingRelaunch: relaunch() });
+    access.resolveCliLaunchCommand('lead', NEW, stateOf(panel));
+    const { previous: _previous, requestedAt: _requestedAt, ...request } = relaunch({ initialCommand: OLD, resumeFlag: 'reload' });
+    await expect(manager.relaunch('lead', request)).rejects.toMatchObject({ code: 'ERR_TERMINAL_RELAUNCH_BUSY' });
+    expect(stateOf(panel).pendingRelaunch?.initialCommand).toBe(NEW);
+    access.relaunchLaunching.delete('lead');
+    await manager.relaunch('lead', request);
+    expect(stateOf(panel).pendingRelaunch?.initialCommand).toBe(OLD);
   });
 
   it('saves the relaunch on the tab, so a lead that isn\'t running takes it at its next start', async () => {
@@ -124,6 +158,8 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
     expect(restart).not.toHaveBeenCalled();
     // After a quit, the start resolves through what was saved.
     expect(access.resolveCliLaunchCommand('lead', NEW, stateOf(panel)).commandToRun).toBe(`${NEW} --resume "launch-1" --switch-profile`);
+    // (That start never wrote its command here.)
+    access.relaunchLaunching.delete('lead');
     // A Reload before the switch applied stays a switch, and still goes back to what ran before both.
     await manager.relaunch('lead', { ...request, initialCommand: 'agent-farm run tyler/sales --snapshot /d3', resumeFlag: 'reload', rollback: { ...request.rollback!, failed: 'Reload of Tyler sales' } });
     expect(stateOf(panel).pendingRelaunch).toMatchObject({ resumeFlag: 'switch-profile', previous: { initialCommand: OLD }, rollback: { launchCommand: OLD, failed: 'Reload of Tyler sales' } });
@@ -156,6 +192,8 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
       access.terminals.set('lead', fixture.terminal);
       access.setupTerminalHandlers(fixture.terminal);
       fixture.terminal.launchCommandWrittenAt = Date.now();
+      // The command written applies the relaunch it was resolved with.
+      fixture.terminal.relaunchApplying = state.pendingRelaunch;
       return { panel, fixture };
     };
     const failures = () => {
@@ -173,6 +211,71 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
       await vi.waitFor(() => expect(stateOf(panel).pendingRelaunch).toBeUndefined());
       expect(stateOf(panel)).toMatchObject({ initialCommand: NEW, agentSessionId: 'launch-2' });
       expect(seen).toEqual([]);
+    });
+
+    // Review #1886: a quit right after the ID was saved must not replay --switch-profile on the new launch.
+    it('saves the new launch ID and settles the switch in one write', async () => {
+      const { panel, fixture } = attach({ initialCommand: NEW, agentSessionId: 'launch-1', customResumeStarted: true, pendingRelaunch: relaunch() });
+      fixture.data('AGENT_FARM_SESSION_ID=launch-2\r\n');
+      await vi.waitFor(() => expect(stateOf(panel).agentSessionId).toBe('launch-2'));
+      // SAFETY: the mocked updatePanel receives the panel update the manager writes, whose state is a terminal's.
+      const writes = panelManager.updatePanel.mock.calls.map(([, update]) => (update as Partial<ToolPanel>).state?.customState as TerminalPanelState | undefined);
+      const saved = writes.find(state => state?.agentSessionId === 'launch-2');
+      expect(saved?.pendingRelaunch).toBeUndefined();
+      // Reopened from that write alone: the new launch resumes without the flag.
+      expect(access.resolveCliLaunchCommand('lead', NEW, stateOf(panel)).commandToRun).toBe(`${NEW} --resume "launch-2"`);
+    });
+
+    it('settles a Reload, which resumes the same launch ID, in the write that sees it', async () => {
+      const { panel, fixture } = attach({ initialCommand: OLD, agentSessionId: 'launch-1', customResumeStarted: true, pendingRelaunch: relaunch({ initialCommand: OLD, resumeFlag: 'reload' }) });
+      fixture.data('AGENT_FARM_SESSION_ID=launch-1\r\n');
+      await vi.waitFor(() => expect(stateOf(panel).pendingRelaunch).toBeUndefined());
+      expect(stateOf(panel).agentSessionId).toBe('launch-1');
+    });
+
+    it('goes back without running the old command twice when there was nothing to resume', async () => {
+      const { panel, fixture } = attach({ initialCommand: NEW, pendingRelaunch: relaunch() });
+      const seen = failures();
+      const rerun = vi.spyOn(manager, 'relaunchInShell').mockResolvedValue();
+      fixture.terminal.relaunchRefused = 'there was no saved Agent Farm launch to resume';
+      access.watchRelaunch(fixture.terminal);
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      expect(stateOf(panel)).toMatchObject({ initialCommand: OLD });
+      expect(stateOf(panel).pendingRelaunch).toBeUndefined();
+      await new Promise(resolve => setTimeout(resolve, 1_700));
+      expect(rerun).not.toHaveBeenCalled();
+    });
+
+    // Review #1886: Windows, WSL and ptyHost can't see the foreground process, so the command says when it exited.
+    it('goes back when a restart exits early where Pane can\'t see the foreground process', async () => {
+      const { panel, fixture } = attach({ initialCommand: NEW, agentSessionId: 'launch-1', customResumeStarted: true, pendingRelaunch: relaunch() });
+      const seen = failures();
+      vi.spyOn(manager, 'relaunchInShell').mockResolvedValue();
+      vi.spyOn(manager, 'hasLaunchCommandExited').mockResolvedValue(false);
+      fixture.terminal.isPtyHost = true;
+      const pending = relaunch();
+      const written = access.bindRelaunch(fixture.terminal, { commandToRun: NEW, isCliCommand: true, customState: { shellType: 'zsh' }, relaunch: pending }, NEW);
+      const nonce = fixture.terminal.relaunchExitNonce;
+      expect(written).toBe(`${NEW}; echo PANE_RELAUNCH_EXIT=${nonce}:$?`);
+      access.watchRelaunch(fixture.terminal);
+      // The shell echoes the typed command, which carries `$?`, not a code.
+      fixture.data(`% ${written}\r\nzsh: command not found: agent-farm\r\n`);
+      await new Promise(resolve => setTimeout(resolve, 600));
+      expect(seen).toEqual([]);
+      fixture.data(`PANE_RELAUNCH_EXIT=${nonce}:127\r\n% `);
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      expect(seen[0]?.reason).toBe('zsh: command not found: agent-farm');
+      expect(stateOf(panel).initialCommand).toBe(OLD);
+    });
+
+    it('writes the exit line in each shell\'s own syntax, only where it is needed', () => {
+      const { fixture } = attach({ initialCommand: NEW, agentSessionId: 'launch-1', customResumeStarted: true, pendingRelaunch: relaunch() });
+      const resolution = (shellType: string) => ({ commandToRun: NEW, isCliCommand: true, customState: { shellType }, relaunch: relaunch() });
+      expect(access.bindRelaunch(fixture.terminal, resolution('zsh'), NEW)).toBe(NEW);
+      fixture.terminal.isPtyHost = true;
+      expect(access.bindRelaunch(fixture.terminal, resolution('cmd.exe'), NEW)).toBe(`${NEW} & echo PANE_RELAUNCH_EXIT=${fixture.terminal.relaunchExitNonce}:%ERRORLEVEL%`);
+      expect(access.bindRelaunch(fixture.terminal, resolution('powershell.exe'), NEW)).toBe(`${NEW}; echo "PANE_RELAUNCH_EXIT=${fixture.terminal.relaunchExitNonce}:$LASTEXITCODE"`);
+      expect(access.bindRelaunch(fixture.terminal, { ...resolution('zsh'), relaunch: undefined }, NEW)).toBe(NEW);
     });
 
     it('keeps resuming the new launch when Claude then reports the conversation it continues', async () => {

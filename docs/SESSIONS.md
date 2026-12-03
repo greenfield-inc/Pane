@@ -206,8 +206,16 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   printing its `AGENT_FARM_SESSION_ID` line (no launch record, no saved
   conversation), Pane puts the tab back on its old command and snapshot, runs it
   again in the same conversation, restores the Session's profile, and logs
-  "Switch to X failed: <reason>; back on Y". A change saved before a quit applies
-  at the next start. A switch that starts a new conversation (Claude to Codex, or
+  "Switch to X failed: <reason>; back on Y". Where Pane can't see the foreground
+  process (Windows, WSL, the pty host), the restart's command ends by printing
+  `PANE_RELAUNCH_EXIT=<nonce>:<code>`, so a shell failure counts as an exit too.
+  The command is written in the lead's own shell (cmd.exe and PowerShell quote
+  differently from zsh). A change saved before a quit applies at the next start;
+  the new launch ID and the end of the change are saved in one write, so a quit
+  right after never adds `--switch-profile` to the new launch. A lead with no
+  saved launch to resume refuses the change, since it couldn't keep the
+  conversation, and so does a lead that is restarting on its last change
+  (`SESSION_PROFILE_RELAUNCH`: try again once it has restarted). A switch that starts a new conversation (Claude to Codex, or
   between Codex profiles) stays refused for a terminal lead, as does any switch of
   a terminal that runs a wrapper, a custom resume command or WSL
   (`SESSION_PROFILE_TERMINAL`): switch the Session to chat first, or start a new
