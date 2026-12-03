@@ -11,6 +11,12 @@ struct QuestionPage: View {
   let total: Int
   let now: Date
   let look: WatchLook
+  /// Opens a list.
+  let go: (WatchRoute) -> Void
+
+  /// A reply that was dictated or written and not sent yet: it is shown to be
+  /// read first, because dictation mishears and an answer is final here.
+  @State private var draft: String?
 
   var body: some View {
     ScrollView {
@@ -26,7 +32,6 @@ struct QuestionPage: View {
         }
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(look.muted)
-        AnswerBanner(model: model, question: question.id, now: now, look: look)
         Text(question.question.isEmpty ? question.from : question.question)
           .font(.system(size: 16, weight: .medium))
           .foregroundStyle(look.text)
@@ -39,19 +44,20 @@ struct QuestionPage: View {
             .foregroundStyle(look.needs)
             .fixedSize(horizontal: false, vertical: true)
         }
+        // Beside the buttons, so it is in view where the tap was made.
+        AnswerBanner(model: model, question: question.id, now: now, look: look)
         answers
         HStack(spacing: 6) {
-          NavigationLink(value: WatchRoute.recents) { small("Recents") }
-          NavigationLink(value: WatchRoute.needs) { small("All \(total)") }
+          Button { go(.recents) } label: { small("Recents") }
+          Button { go(.needs) } label: { small("All \(total)") }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WatchPressStyle())
         .padding(.top, 4)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 4)
+      .padding(.bottom, WatchFlashLine.room)
     }
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("Question \(position) of \(total)")
   }
 
   /// Answers are offered under the card's rule: only from a snapshot under
@@ -73,53 +79,78 @@ struct QuestionPage: View {
           answer(option, color: option.recommended ? look.working : nil)
         }
       }
+    } else if canAnswer, question.reply, let draft {
+      VStack(alignment: .leading, spacing: 5) {
+        Text("Your reply").font(.system(size: 12, weight: .semibold)).foregroundStyle(look.muted)
+        Text(draft)
+          .font(.system(size: 15))
+          .foregroundStyle(look.text)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.vertical, 6)
+          .padding(.horizontal, 9)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.1)))
+          .privacySensitive()
+        HStack(spacing: 6) {
+          Button {
+            WatchLog.note("reply: cancelled before sending")
+            self.draft = nil
+            model.say("Reply not sent.", .plain)
+          } label: {
+            WatchPill(text: "Cancel", fill: nil, look: look)
+          }
+          Button {
+            self.draft = nil
+            model.send("text:\(draft)", to: question.id)
+          } label: {
+            WatchPill(text: "Send", fill: look.working, look: look)
+          }
+        }
+        .buttonStyle(WatchPressStyle())
+      }
     } else {
       VStack(spacing: 5) {
         if canAnswer, question.reply {
           // Opens the watch's own text entry: dictation, scribble or the keyboard.
           TextFieldLink(prompt: Text("Your answer")) {
-            pill("Reply", color: look.working)
+            WatchPill(text: "Reply", fill: look.working, look: look)
           } onSubmit: { text in
             let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !words.isEmpty { model.send("text:\(words)", for: question) }
+            if words.isEmpty {
+              WatchLog.note("reply: nothing was entered")
+              model.say("Nothing to send: the reply was empty.", .bad)
+            } else {
+              WatchLog.note("reply: entered, waiting for Send")
+              draft = words
+              model.say("Read your reply, then tap Send.", .plain)
+            }
           }
-          .buttonStyle(.plain)
-          .disabled(model.sending)
+          .buttonStyle(WatchPressStyle())
         }
         answer(WatchQuickAnswer(label: "Open on iPhone", value: "open"), color: nil)
       }
     }
   }
 
+  /// Never disabled: a tap while another answer is on its way says so
+  /// (`PaneWatchModel.send`), where a disabled button would do nothing.
   private func answer(_ option: WatchQuickAnswer, color: Color?) -> some View {
     Button {
-      model.send(option.value, for: question)
+      model.send(option.value, to: question.id)
     } label: {
-      pill(option.label, color: color)
+      WatchPill(text: option.label, fill: color, look: look)
+        .opacity(model.sending ? 0.5 : 1)
     }
-    .buttonStyle(.plain)
-    .disabled(model.sending)
+    .buttonStyle(WatchPressStyle())
     .accessibilityLabel(option.label)
-  }
-
-  /// A full-width button face; `color` fills the one to prefer.
-  private func pill(_ text: String, color: Color?) -> some View {
-    Text(text)
-      .font(.system(size: 15, weight: .semibold))
-      .lineLimit(1)
-      .minimumScaleFactor(0.7)
-      .foregroundStyle(color == nil ? look.text : Color.black)
-      .padding(.horizontal, 8)
-      .frame(maxWidth: .infinity, minHeight: 38)
-      .background(Capsule().fill(color ?? Color.white.opacity(0.16)))
-      .opacity(model.sending ? 0.5 : 1)
   }
 
   private func small(_ text: String) -> some View {
     Text(text)
       .font(.system(size: 13, weight: .medium))
       .foregroundStyle(look.muted)
-      .frame(maxWidth: .infinity, minHeight: 30)
+      .frame(maxWidth: .infinity, minHeight: 32)
       .background(Capsule().stroke(Color.white.opacity(0.22)))
+      .contentShape(Capsule())
   }
 }

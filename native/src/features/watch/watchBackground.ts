@@ -18,17 +18,17 @@ import { refreshWidgetsNow } from '@/features/widgets/widgetSync';
 
 import { finishWatchAnswer, onWatchAnswer, takeWatchAnswers } from '../../../modules/pane-widgets';
 
-import { commandForWatchAnswer, openTargetForWatch, WATCH_NOT_AN_ANSWER, WATCH_NOT_PAIRED, WATCH_OPEN, WATCH_OPENED, watchAnswerHandler, watchResult, type WatchAnswer, type WatchAnswerResult } from './watchAnswers';
+import { commandForWatchAnswer, openForWatch, WATCH_NOT_AN_ANSWER, WATCH_NOT_PAIRED, WATCH_OPEN, watchAnswerHandler, watchResult, type WatchAnswer, type WatchAnswerResult } from './watchAnswers';
 
 /** Posts the alert that opens the question (or the Pane) when tapped. It shows even while Pane is open. */
-async function openOnPhone(question: string): Promise<WatchAnswerResult> {
-  const target = openTargetForWatch(question);
-  if (!target) return WATCH_NOT_AN_ANSWER;
-  await Notifications.scheduleNotificationAsync({
-    content: { title: 'Pane', body: 'Tap to open what you were looking at on your Apple Watch.', data: { ...target, [LOUD_NOTICE]: '1' }, sound: 'default' },
-    trigger: null,
+function openOnPhone(question: string): Promise<WatchAnswerResult> {
+  return openForWatch(question, {
+    allowed: async () => (await Notifications.getPermissionsAsync()).granted,
+    post: target => Notifications.scheduleNotificationAsync({
+      content: { title: 'Pane', body: 'Tap to open what you were looking at on your Apple Watch.', data: { ...target, [LOUD_NOTICE]: '1' }, sound: 'default' },
+      trigger: null,
+    }),
   });
-  return WATCH_OPENED;
 }
 
 async function send(answer: WatchAnswer): Promise<WatchAnswerResult> {

@@ -66,6 +66,23 @@ export interface WatchAnswerResult {
 
 export const WATCH_OPENED: WatchAnswerResult = { status: 'opened', message: 'Look at your iPhone.' };
 
+/** "Open on iPhone" could not post its alert: nothing was answered, and nothing shows on the phone. */
+export const WATCH_NOT_OPENED: WatchAnswerResult = { status: 'retry', message: 'Not opened: your iPhone could not show the alert. Open Pane there.' };
+export const WATCH_ALERTS_OFF: WatchAnswerResult = { status: 'refused', message: 'Not opened: alerts are off for Pane on your iPhone. Open Pane there.' };
+
+/** Posts the alert that "Open on iPhone" asks for, and says so when it could not. */
+export async function openForWatch(question: string, deps: { allowed(): Promise<boolean>; post(target: { hostProfileId: string; notifyId?: string; paneId?: string }): Promise<unknown> }): Promise<WatchAnswerResult> {
+  const target = openTargetForWatch(question);
+  if (!target) return WATCH_NOT_AN_ANSWER;
+  try {
+    if (!(await deps.allowed())) return WATCH_ALERTS_OFF;
+    await deps.post(target);
+    return WATCH_OPENED;
+  } catch {
+    return WATCH_NOT_OPENED;
+  }
+}
+
 export const WATCH_NOT_PAIRED: WatchAnswerResult = { status: 'refused', message: 'Not sent: this iPhone is no longer paired with that computer.' };
 export const WATCH_NOT_AN_ANSWER: WatchAnswerResult = { status: 'refused', message: 'Not sent: open Pane on your iPhone to answer this one.' };
 

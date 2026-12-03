@@ -150,11 +150,25 @@ final class WatchLink: NSObject, WCSessionDelegate {
     cut["waiting"] = waiting
     // The watch app's Recents: a name and a time for the first few Panes of each kind.
     for key in ["working", "ready"] {
-      cut[key] = (root[key] as? [[String: Any]] ?? []).prefix(6).map { row in ["name": row["name"] ?? "", "at": row["at"] ?? 0] }
+      cut[key] = (root[key] as? [[String: Any]] ?? []).prefix(6).map { row in
+        ["name": row["name"] ?? "", "at": row["at"] ?? 0, "open": WatchLink.openValue(row["link"] as? String)]
+      }
     }
     guard let data = try? JSONSerialization.data(withJSONObject: cut), let text = String(data: data, encoding: .utf8) else { return nil }
     let face = ["needs", "working", "ready"].map { "\(counts[$0] ?? "-")" }.joined(separator: "/") + "/" + (waiting.first?["id"] as? String ?? "")
     return (text, face)
+  }
+
+  /// What the watch sends back to have this iPhone open a Pane: its link
+  /// `pane://pane/<id>?host=<computer>` as `<computer>:pane:<id>`, the form
+  /// `openTargetForWatch` reads. Empty for a row with no such link.
+  static func openValue(_ link: String?) -> String {
+    guard
+      let link, let parts = URLComponents(string: link), parts.host == "pane",
+      let host = parts.queryItems?.first(where: { $0.name == "host" })?.value, !host.isEmpty
+    else { return "" }
+    let id = parts.path.hasPrefix("/") ? String(parts.path.dropFirst()) : parts.path
+    return id.isEmpty ? "" : "\(host):pane:\(id)"
   }
 
   // MARK: Answers in
@@ -203,6 +217,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
   /// The watch sent an answer and waits for the result. The system launches
   /// Pane in the background for this when it is not running.
   func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+    // The watch app's Status screen checks the link: answered here, without
+    // JavaScript, so it tells a dead link from an app that is slow to start.
+    if message["ping"] != nil {
+      NSLog("[watch] The watch checked the link. JavaScript is %@.", onAnswer == nil ? "not listening yet" : "listening")
+      return replyHandler(["status": "pong", "listening": onAnswer != nil])
+    }
     guard
       let answer = message["answer"] as? [String: Any],
       let token = answer["token"] as? String, !token.isEmpty,
@@ -217,6 +237,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
     lock.unlock()
     // The same tap delivered twice is one tap: the first delivery's reply answers it.
     if known { return }
+    NSLog("[watch] A tap arrived from the watch (%@). JavaScript is %@.", value.hasPrefix("text:") ? "text" : value.hasPrefix("choice:") ? "choice" : value, onAnswer == nil ? "not listening yet" : "listening")
     onAnswer?()
     DispatchQueue.global().asyncAfter(deadline: .now() + WatchLink.tapTimeout) { [weak self] in self?.expire(token) }
   }

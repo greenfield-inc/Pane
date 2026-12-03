@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import UIKit
 import WidgetKit
 
 /// Hands the home-screen widgets their data. JavaScript builds one status
@@ -64,6 +65,17 @@ public class PaneWidgetsModule: Module {
         }
       }
     }
+  }
+}
+
+/// Starts the link to the watch as the app launches, before JavaScript runs.
+/// A tap on the watch can launch Pane in the background; the tap is held
+/// (WatchLink.swift) until JavaScript asks for it, so it must not depend on
+/// how soon this module is created.
+public class PaneWidgetsAppDelegate: ExpoAppDelegateSubscriber {
+  public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    WatchLink.shared.start()
+    return true
   }
 }
 
