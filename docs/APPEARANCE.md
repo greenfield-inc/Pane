@@ -19,6 +19,17 @@ The desktop draws the window's frame one of two ways, named by the theme's corne
 
 Neither draws a line between the sidebar and the content, under the title bar or under a tab bar; High contrast and High Legibility draw those borders back. The terminal stays a solid block in the theme's terminal colour on both. Four colour tokens shape the base, each derived from the theme's own colours and set per theme where the default reads badly: `--color-window-base` (behind the platforms), `--color-window-wash` (the accent tint of the wash), `--color-platform` (the sidebar's block) and `--color-platform-edge` (a platform's faint edge). `windowBase.test.ts` checks that neighbouring regions differ by a tone step in every theme, and `tests/glass-base.spec.ts` checks every theme draws the base its corners name. Switching theme, or the system flipping between a sharp light theme and a rounded dark one, swaps the base at once. A Custom theme takes its base theme's corners, and its CSS still wins over the frame's.
 
+## Inside the window
+
+The surfaces inside the frame follow the base, and none of them draws a dividing line: a neutral line on one side of a block (under a header or a tab row, between columns, between list rows) is not drawn anywhere in the window, and a resize handle's rule shows only while it is pointed at, dragged or focused. Full outlines (cards, chips), coloured lines (the selected tab, errors, focus) and the menus and dialogs over the window keep theirs. High contrast and High Legibility draw every line back.
+
+- **Approvals**: the sidebar and the open approval are platforms, and the list column between them has none of its own. On Layers its rows sit on the window base and its wash, between two rounded platforms; on the Hybrid it is a flat block in the base's tone. On black themes the open approval is told apart by its edge.
+- **Settings** takes the whole window: on Layers its list and its page are two rounded platforms; on the Hybrid the list is a side column.
+- **Side columns** (a Pane's details, a to-do's details) are a tone step from the content beside them. A Pane's details tabs are chips, with no line under the row.
+- **Text fields** are filled with a tint instead of outlined; focus draws their focus border, an error its red border.
+
+Four more colour tokens, derived from each theme's own colours: `--color-column` (a side column), `--color-field` (a field's tint), and `--color-text-secondary-on-base` and `--color-text-tertiary-on-base` (text straight on the window base, moved toward the main text colour so it keeps 4.5:1 over the wash). `windowBase.test.ts` checks the regions inside the window differ by a tone step, `themeContrast.test.ts` checks text on platforms, side columns and both ends of the wash, and `tests/glass-inside.spec.ts` finds any dividing line left in Approvals, Home, Settings, to-dos, a chat tab and a diff, in a sharp and a rounded theme, light and dark.
+
 ## First paint
 
 At startup the persisted config selects Electron's `nativeTheme` source. Main passes the four-field appearance snapshot through an argv argument and selects a cached, theme-specific BrowserWindow background colour. The preload decodes the snapshot synchronously; the HTML bootstrap resolves System against `prefers-color-scheme` and stamps the full class chain and the window base before React mounts. The provider then owns live OS updates, persistence, rollback, window controls, terminal, and editor updates. A versioned local cache and legacy `localStorage.theme` are fallback-only.

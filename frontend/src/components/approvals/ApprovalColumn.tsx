@@ -620,6 +620,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
               onChange={(event) => setText(event.target.value)}
               rows={2}
               aria-label="Reply"
+              data-pane-part="input"
               placeholder="Reply: pick above, add a note, answer in your own words, or ask about it…"
               className="w-full resize-none overflow-y-auto rounded-lg border border-border-primary bg-surface-primary px-3 py-2 text-[14px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
               data-testid={APPROVAL_REPLY_BOX_ID}

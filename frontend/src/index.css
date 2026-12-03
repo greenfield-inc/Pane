@@ -499,6 +499,125 @@ body.understory {
   border-color: var(--color-border-primary);
 }
 
+/* Inside the window (glass plan, D2): the surfaces inside the frame follow the
+   base. Selectors keep the window-base section's rule: a Custom theme's CSS,
+   which loads after this sheet, still wins. */
+
+/* No dividing lines. A neutral line on one side of a block (under a header or a
+   tab row, between columns, between list rows) is not drawn anywhere in the
+   window, on either base: regions differ by tone or space. Its width stays, so
+   nothing moves. Full outlines (cards, fields, chips), coloured lines (the
+   selected tab, errors, focus) and the overlays outside the window (menus,
+   dialogs) are untouched. High contrast and High Legibility draw them all. */
+:where(:root:not(.high-contrast):not(.high-legibility)) [data-pane-part="app"] :is(.border-t, .border-b, .border-l, .border-r, .border-x, .border-y):is(.border-border-primary, .border-border-secondary) {
+  border-color: transparent;
+}
+
+:where(:root:not(.high-contrast):not(.high-legibility)) [data-pane-part="app"] :is(.divide-border-primary, .divide-border-secondary) > :not([hidden]) ~ :not([hidden]) {
+  border-color: transparent;
+}
+
+/* Text fields are filled with a tint instead of outlined. Focus still draws
+   their focus border and ring, an error its red border, and High contrast
+   every border. */
+[data-pane-part="input"]:not([aria-invalid="true"]) {
+  background-color: var(--color-field);
+}
+
+:where(:root:not(.high-contrast):not(.high-legibility)) [data-pane-part="input"]:not([aria-invalid="true"]):not(:focus) {
+  border-color: transparent;
+}
+
+/* A panel hosted in a side column (the Changes list) takes the column's tone. */
+[data-focus-region="right-panel"] .diff-panel {
+  background-color: transparent;
+}
+
+/* A resize handle's rule shows only while it is pointed at, dragged or focused. */
+:where(:root:not(.high-contrast):not(.high-legibility)) .pane-outer-resize-separator-rule {
+  background: transparent;
+}
+
+/* A field drawn by hand (a label around a bare input, bg-field): its outline only under High contrast. */
+:where(:root:is(.high-contrast, .high-legibility)) .pane-field-edge {
+  border-color: var(--color-border-primary);
+}
+
+/* Approvals: the sidebar and the open approval are platforms; the list column
+   between them has none of its own. On Layers its rows sit on the window base
+   (and its wash), edge to edge between the two rounded platforms. */
+/* Its text sits on the base, so it takes the base's text colours on both bases. */
+.pane-approvals-list {
+  --color-text-secondary: var(--color-text-secondary-on-base);
+  --color-text-tertiary: var(--color-text-tertiary-on-base);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-content-platform:has(.pane-approvals-screen) {
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: 0;
+  overflow: visible;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-approvals-screen {
+  background-color: transparent;
+  gap: var(--app-frame-gap);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-approvals-list {
+  background-color: transparent;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-approvals-beside {
+  background-color: var(--color-bg-primary);
+  border: var(--border-hairline) solid var(--color-platform-edge);
+  border-radius: var(--panel-shell-radius);
+  overflow: hidden;
+}
+
+/* On the Hybrid the list is a flat block in the base's tone, beside the sidebar
+   and the open approval. Black themes keep a black base, so the approval's edge
+   tells it apart there, as their content platform's does on Layers. */
+:where(:root[data-pane-base="hybrid"]) .pane-approvals-list {
+  background-color: var(--color-window-base);
+}
+
+:where(:root[data-pane-base="hybrid"]:is(.oled, .night-owl-oled)) .pane-approvals-beside {
+  box-shadow: inset var(--border-hairline) 0 0 var(--color-platform-edge);
+}
+
+/* Settings takes the whole window. On Layers its list and its page are two
+   rounded platforms under the title bar's strip, like the sidebar and the
+   content; on the Hybrid the list is a side column. */
+:where(:root[data-pane-base="layers"]) [data-pane-part="settings"] {
+  background-color: transparent;
+}
+
+.pane-settings-drag {
+  background-color: transparent;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-settings-layout {
+  gap: var(--app-frame-gap);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-settings-nav {
+  background-color: var(--color-platform);
+}
+
+:where(:root[data-pane-base="layers"]) :is(.pane-settings-nav, .pane-settings-content) {
+  border: var(--border-hairline) solid var(--color-platform-edge);
+  border-radius: var(--panel-shell-radius);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-settings-content {
+  background-color: var(--color-bg-primary);
+}
+
+:where(:root[data-pane-base="layers"]:is(.high-contrast, .high-legibility)) :is(.pane-approvals-beside, .pane-settings-nav, .pane-settings-content) {
+  border-color: var(--color-border-primary);
+}
+
 .pane-drag-area {
   -webkit-app-region: drag;
 }

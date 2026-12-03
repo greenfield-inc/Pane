@@ -37,9 +37,10 @@ describe('generated theme palettes', () => {
       '$1#123456;',
     );
     expect(edited).not.toBe(COLORS_CSS);
-    expect(staleThemePalettes(THEME_PALETTES, resolveThemePalettes(edited))).toEqual([
+    // Tokens mixed from it (a side column's tone) go stale with it.
+    expect(staleThemePalettes(THEME_PALETTES, resolveThemePalettes(edited))).toContain(
       `folio --color-bg-primary: generated file has ${THEME_PALETTES.folio['--color-bg-primary']}, colors.css gives #123456`,
-    ]);
+    );
   });
 
   it('holds every shipped theme and every Custom-settable token as a plain colour', () => {

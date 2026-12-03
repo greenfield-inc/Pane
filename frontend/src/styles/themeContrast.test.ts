@@ -3,6 +3,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { THEME_CLASSES } from '../contexts/themeContextValue';
+import { THEME_PALETTES } from '../../../shared/theme/generatedThemePalettes';
+import type { ThemeColorToken } from '../../../shared/theme/resolveThemePalettes';
 
 /**
  * Static WCAG contrast gate over the theme tokens in tokens/colors.css.
@@ -256,5 +258,45 @@ describe('theme contrast (tokens/colors.css)', () => {
       const missing = [...expected].filter((name) => !own.has(name));
       expect(missing, `${theme} is missing: ${missing.join(', ')}`).toEqual([]);
     });
+  });
+});
+
+/**
+ * Inside the window (glass plan, D2), over every theme's generated palette:
+ * text on a platform, on a side column, and straight on the window base (the
+ * Approvals list), where the wash runs from the base to the wash colour, so
+ * both ends are checked.
+ */
+describe('text on the glass surfaces (D2)', () => {
+  const luminance = (hex: string): number => {
+    const [r, g, b] = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255)
+      .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a: string, b: string): number => {
+    const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (light + 0.05) / (dark + 0.05);
+  };
+  const opaque = (theme: ThemeId, token: ThemeColorToken): string => {
+    const value = THEME_PALETTES[theme][token];
+    if (!value || !/^#[0-9a-f]{6}$/.test(value)) throw new Error(`${theme} ${token} is ${value}, not an opaque colour`);
+    return value;
+  };
+  const SURFACES: Array<[string, readonly ThemeColorToken[], readonly ThemeColorToken[]]> = [
+    ['platform', ['--color-bg-primary', '--color-platform', '--color-column'], ['--color-text-primary', '--color-text-secondary', '--color-text-tertiary']],
+    ['window base and wash', ['--color-window-base', '--color-window-wash'], ['--color-text-primary', '--color-text-secondary-on-base', '--color-text-tertiary-on-base']],
+  ];
+
+  it.each(ALL_THEMES)('%s: text reads at 4.5:1 on platforms, side columns and the base', (theme) => {
+    const failures: string[] = [];
+    for (const [, backgrounds, texts] of SURFACES) {
+      for (const bg of backgrounds) {
+        for (const fg of texts) {
+          const value = ratio(opaque(theme, fg), opaque(theme, bg));
+          if (value < AA_TEXT) failures.push(`${fg} on ${bg}: ${value.toFixed(2)}`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
   });
 });
