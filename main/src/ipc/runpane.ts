@@ -5025,7 +5025,12 @@ const profileSwitchRequestSchema = boundary.object({
 });
 
 /** `sessions switch-profile` (T-171): `variant` is sugar for `profile:variant`, refused when the profile names another. */
-function parseOrchestrationSessionProfileSwitchRequest(value: PaneCommandValue): { selector: RunpaneSessionSelector; command: OrchestrationSessionProfileSwitchCommand } {
+interface OrchestrationSessionProfileSwitchDaemonRequest {
+  selector: RunpaneSessionSelector;
+  command: OrchestrationSessionProfileSwitchCommand;
+}
+
+function parseOrchestrationSessionProfileSwitchRequest(value: PaneCommandValue): OrchestrationSessionProfileSwitchDaemonRequest {
   if (!isRecord(value)) throw new Error('Session switch-profile request must be an object');
   const selector = parseOrchestrationSessionSelector(value.selector);
   const request = decodeBoundary({ profile: value.profile, variant: value.variant, agent: value.agent, newConversation: value.newConversation, expectedRevision: value.expectedRevision }, profileSwitchRequestSchema);

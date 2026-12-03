@@ -120,6 +120,16 @@ interface SessionSelectorValue {
   sessionId: string;
 }
 
+/** What `sessions switch-profile` sends the daemon (T-171). */
+interface SessionProfileSwitchRequest {
+  selector: SessionSelectorValue;
+  profile: string;
+  variant?: string;
+  agent?: RunpaneAgent;
+  newConversation: boolean;
+  expectedRevision?: number;
+}
+
 /** `sessions switch-profile` (T-171). */
 interface RunpaneSessionProfileSwitchResult {
   ok: true;
@@ -2658,16 +2668,16 @@ export async function runSessionsSetAgent(parsed: ParsedArgs): Promise<number> {
 }
 
 /** When a Switch or Reload takes effect, in words (T-171). */
-const PROFILE_APPLIED: Record<'now' | 'after-turn' | 'snapshot-only', string> = {
+const PROFILE_APPLIED = {
   now: 'its agent restarts on it now',
   'after-turn': 'its agent restarts on it when it finishes the reply it is in',
   'snapshot-only': 'its lead runs in a terminal and keeps running as it is; tabs opened from now on take the new snapshot',
-};
+} as const satisfies Record<RunpaneSessionProfileReloadResult['applied'], string>;
 
 export async function runSessionsSwitchProfile(parsed: ParsedArgs): Promise<number> {
   const selector = sessionSelectorFromParsed(parsed);
   if (!parsed.switchProfile) throw new Error('runpane sessions switch-profile requires --profile <ref>, such as --profile greenfield/orchestrator.');
-  const request: Record<string, string | number | boolean | SessionSelectorValue> = { selector, profile: parsed.switchProfile, newConversation: parsed.newConversation === true };
+  const request: SessionProfileSwitchRequest = { selector, profile: parsed.switchProfile, newConversation: parsed.newConversation === true };
   if (parsed.switchVariant) request.variant = parsed.switchVariant;
   if (parsed.agent) request.agent = parsed.agent;
   if (parsed.expectedRevision !== undefined) request.expectedRevision = parsed.expectedRevision;
