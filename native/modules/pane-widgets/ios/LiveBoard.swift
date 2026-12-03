@@ -100,6 +100,12 @@ final class LiveBoard {
       // The board went while Pane was not watching; `takeEnd` says how.
       return
     }
+    // An ended board's card can linger on the Lock Screen (15 minutes after
+    // "All clear", hours after iOS's 8-hour end). Take it down first, so the
+    // new board never shows beside an old card: there is only ever one.
+    for old in Activity<PaneBoardAttributes>.activities where !Self.isUp(old) {
+      await end(old, content: nil, policy: .immediate)
+    }
     let activity: Activity<PaneBoardAttributes>
     do {
       activity = try Activity<PaneBoardAttributes>.request(attributes: PaneBoardAttributes(), content: content, pushType: .token)
@@ -140,7 +146,14 @@ final class LiveBoard {
     lock.unlock()
     let defaults = UserDefaults.standard
     if let id = defaults.string(forKey: Saved.id), !Activity<PaneBoardAttributes>.activities.contains(where: { $0.id == id && Self.isUp($0) }) {
-      if end == nil {
+      lock.lock()
+      let endedHere = endedByApp.contains(id)
+      lock.unlock()
+      if end == nil, endedHere {
+        // This process ended it (a renewal whose new board then failed to
+        // start): not a swipe. "system" lets the next run start a fresh one.
+        end = "system"
+      } else if end == nil {
         let startedAt = defaults.double(forKey: Saved.startedAt)
         let old = startedAt > 0 && Date().timeIntervalSince1970 - startedAt >= Self.systemLimit
         end = Self.blockedBy != nil || old ? "system" : "dismissed"

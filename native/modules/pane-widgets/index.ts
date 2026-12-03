@@ -26,7 +26,7 @@ declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () =
   takeLiveBoardEnd?(): Promise<LiveBoardEnd | null>;
   /** Why the system will not show a board, or null when it will. */
   liveBoardBlockedBy?(): Promise<LiveBoardBlock | null>;
-  /** iPhone, runtime 1.18 and later: the board's push tokens as hex, each absent until iOS hands it over. */
+  /** iPhone, runtime 1.20 and later: the board's push tokens as hex, each absent until iOS hands it over. */
   liveBoardTokens?(): Promise<LiveBoardTokens>;
 }
 
@@ -163,7 +163,7 @@ export async function setWidgetSnapshot(json: string): Promise<void> {
   await native?.setSnapshot(json);
 }
 
-/** iPhone: the board's push tokens collected so far; empty on Android and on builds before runtime 1.18. */
+/** iPhone: the board's push tokens collected so far; empty on Android and on builds before runtime 1.20. */
 export async function liveBoardTokens(): Promise<LiveBoardTokens> {
   return (await native?.liveBoardTokens?.()) ?? {};
 }
