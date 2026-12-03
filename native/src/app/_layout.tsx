@@ -26,6 +26,7 @@ import { NotificationTapRouter, NotifyAlertCleanup } from '@/features/notificati
 import { PushRegistrationSync } from '@/features/notifications/usePushSetup';
 import { ShareIntake } from '@/features/receive/ShareIntake';
 import { TerminalPrewarm } from '@/features/terminal/TerminalPrewarm';
+import { HoldMenuRouter } from '@/features/widgets/HoldMenuRouter';
 import { WidgetSnapshotSync } from '@/features/widgets/widgetSync';
 import { useTheme } from '@/theme';
 import { ActionMenuHost, ToastHost } from '@/ui';
@@ -111,6 +112,7 @@ export default function RootLayout() {
             <ControllerInput />
             <CheatSheet />
             <NotificationTapRouter />
+            <HoldMenuRouter />
             <AfterLaunch>
               <WidgetSnapshotSync />
             </AfterLaunch>

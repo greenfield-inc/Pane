@@ -3,7 +3,7 @@
     "name": "Pane",
     "slug": "pane",
     "version": "1.3",
-    "runtimeVersion": "1.14",
+    "runtimeVersion": "1.15",
     "updates": {
       "url": "https://pane-native-updates-297294606300.us-central1.run.app/manifest",
       "checkAutomatically": "ON_LOAD",

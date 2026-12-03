@@ -8,18 +8,26 @@ import WidgetKit
 /// reads it, asks iOS to redraw the widgets, and sends it to Pane on a paired
 /// Apple Watch (WatchLink.swift). The snapshot holds names and counts only: no
 /// token ever goes into the shared folder or to the watch. Answers tapped on
-/// the watch come back through here for JavaScript to send.
+/// the watch come back through here for JavaScript to send. The snapshot's
+/// `menu` becomes the hold menu on Pane's icon (HoldMenu.swift), and a tapped
+/// item's link comes back the same way.
 public class PaneWidgetsModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PaneWidgets")
 
     // An answer arrived from the watch. It carries nothing: JavaScript asks
     // for the taps, so one that arrived before anything listened is not lost.
-    Events("onWatchAnswer")
+    Events("onWatchAnswer", "onMenuLink")
 
     OnCreate {
       WatchLink.shared.onAnswer = { [weak self] in self?.sendEvent("onWatchAnswer", [:]) }
       WatchLink.shared.start()
+      // Like a watch answer, the event carries nothing: JavaScript takes the link.
+      HoldMenu.onLink = { [weak self] in self?.sendEvent("onMenuLink", [:]) }
+    }
+
+    AsyncFunction("takeMenuLink") { () -> String? in
+      HoldMenu.take()
     }
 
     AsyncFunction("takeWatchAnswers") { () -> [[String: String]] in
@@ -34,6 +42,7 @@ public class PaneWidgetsModule: Module {
       try PaneWidgetSnapshotFile.write(json)
       WidgetCenter.shared.reloadAllTimelines()
       WatchLink.shared.send(json)
+      HoldMenu.apply(snapshotJSON: json)
     }
 
     // Whether anything draws from the snapshot: a Pane widget on the home
