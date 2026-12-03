@@ -1,4 +1,5 @@
-import { Alert, Linking, Platform, StyleSheet, Switch, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Alert, AppState, Linking, Platform, StyleSheet, Switch, View } from 'react-native';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
@@ -6,9 +7,12 @@ import { isReadOnlyProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
 import { isDemoProfile } from '@/features/demo/demoHost';
 import { useLiveBoardSetting } from '@/features/liveBoard/liveBoardSetting';
+import { stopLiveBoard } from '@/features/liveBoard/liveBoardSync';
 import { refreshWidgetsNow } from '@/features/widgets/widgetSync';
 import { useTheme, type ThemeColors } from '@/theme';
 import { ListRow, ListSection } from '@/ui';
+
+import { liveBoardBlockedBy, type LiveBoardBlock } from '../../../modules/pane-widgets';
 
 import type { PushSetupResult } from './registration';
 import { requestPushRegistration, usePushStore } from './usePushSetup';
@@ -26,6 +30,7 @@ export function NotificationSettings() {
   const results = usePushStore(state => state.results);
   const setPreference = usePushStore(state => state.setPreference);
   const board = useLiveBoardSetting();
+  const blocked = useBoardBlock(board.supported);
 
   if (profiles.length === 0) return null;
 
@@ -48,7 +53,9 @@ export function NotificationSettings() {
       {board.supported && (
         <ListRow
           title={BOARD_NAME}
-          subtitle="Your agents at a glance on the Lock Screen while they work or wait"
+          subtitle={blocked ? BLOCKED[blocked] : 'Your agents at a glance on the Lock Screen while they work or wait'}
+          subtitleLines={2}
+          onPress={blocked ? () => void Linking.openSettings() : undefined}
           trailing={<Switch testID="notifications-live-board" trackColor={trackColor} value={board.on} onValueChange={value => setBoard(board.setOn, value)} />}
         />
       )}
@@ -57,9 +64,38 @@ export function NotificationSettings() {
   );
 }
 
+/** Where to turn the board back on when the phone won't show it (the plan's "turned off" row). */
+const BLOCKED: Record<LiveBoardBlock, string> = {
+  notifications: `Off: Pane's notifications are off in ${SYSTEM_SETTINGS}`,
+  channel: `Off: turn on Live progress in Pane's notifications in ${SYSTEM_SETTINGS}`,
+  system: `Off in ${SYSTEM_SETTINGS}`,
+};
+
+/** Whether the phone itself keeps the board from showing, read again each time Pane comes back to the front. */
+function useBoardBlock(supported: boolean): LiveBoardBlock | null {
+  const [blocked, setBlocked] = useState<LiveBoardBlock | null>(null);
+  useEffect(() => {
+    if (!supported) return undefined;
+    let live = true;
+    const read = () => void liveBoardBlockedBy().then(next => {
+      if (live) setBlocked(next);
+    });
+    read();
+    const subscription = AppState.addEventListener('change', status => {
+      if (status === 'active') read();
+    });
+    return () => {
+      live = false;
+      subscription.remove();
+    };
+  }, [supported]);
+  return blocked;
+}
+
 /** Turning the board on or off changes whether the computers wake this phone, and whether it refreshes in the background. */
 function setBoard(setOn: (on: boolean) => void, on: boolean): void {
   setOn(on);
+  if (!on) void stopLiveBoard();
   requestPushRegistration();
   void refreshWidgetsNow();
 }
