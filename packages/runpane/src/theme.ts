@@ -100,7 +100,7 @@ export async function runThemeSet(parsed: ParsedArgs): Promise<number> {
   }
   const result = await invokeDaemon('runpane:theme:set', [request], setResultSchema, { paneDir: parsed.paneDir });
   if (parsed.json) console.log(JSON.stringify(result, null, 2));
-  else if (result.selected === 'custom' && result.custom) console.log(`Pane now shows the Custom theme, based on ${result.custom.base}.`);
+  else if (result.selected === 'custom' && result.custom) console.log(`Pane now shows the Custom theme, based on ${result.custom.base}${result.custom.corners ? `, with ${result.custom.corners} corners` : ''}.`);
   else console.log(`Pane now shows ${result.selected}.`);
   return 0;
 }
