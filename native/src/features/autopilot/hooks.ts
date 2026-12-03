@@ -32,8 +32,9 @@ const OTHER_MACHINES_REFRESH_MS = 15_000;
 /**
  * Autopilot on saved computers the phone isn't connected to, for Home's bars on All: one timed read
  * each while `enabled`, without connecting. The key is the live hook's, so switching to that
- * computer paints its last snapshot. A computer older than Autopilot, or one that doesn't answer,
- * has no snapshot and so no bar.
+ * computer paints its last snapshot. A computer older than Autopilot has no snapshot and so no
+ * bar. One that stops answering keeps its last snapshot in the cache, so it is marked `unanswered`
+ * and `autopilotEntries` leaves its bar out until a read succeeds again.
  */
 export function useOtherAutopilots(profiles: readonly RemotePaneConnectionProfile[], enabled: boolean) {
   const results = useQueries({
@@ -50,6 +51,7 @@ export function useOtherAutopilots(profiles: readonly RemotePaneConnectionProfil
   return profiles.map((profile, index) => ({
     key: profile.id,
     snapshot: results[index]?.data,
+    unanswered: results[index]?.isError ?? false,
     refetch: () => results[index]?.refetch() ?? Promise.resolve(),
   }));
 }
