@@ -93,7 +93,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
 
   const waiting: WidgetQuestion[] = [
     ...asking.map(row => question(row, answering.has(row.machineKey) && !byKey.get(row.machineKey)?.readOnly)),
-    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: TERMINAL_WAIT, at: row.pane.activeAt, choices: [], quick: [], options: [], reply: false, headline: TERMINAL_WAIT, subhead: null, revision: 1, answerable: false, link: paneLink(row.machineKey, row.pane.id) })),
+    ...waitingInTerminal.map(row => terminalQuestion({ id: row.key, from: row.pane.name, asked: TERMINAL_WAIT, at: row.pane.activeAt, link: paneLink(row.machineKey, row.pane.id) })),
   ];
 
   // Home's counts, and Ready for the widgets on builds from before Pinned replaced it.
@@ -203,8 +203,7 @@ export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
 function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
   if (row.type === 'permission') {
     // A permission request is answered on the Pane's own sheet, so it opens the Pane.
-    const asked = `Allow ${row.request.toolName}?`;
-    return { id: row.key, kind: 'terminal', from: row.paneName, question: asked, at: row.at, choices: [], quick: [], options: [], reply: false, headline: asked, subhead: null, revision: 1, answerable: false, link: paneLink(row.machineKey, row.request.sessionId) };
+    return terminalQuestion({ id: row.key, from: row.paneName, asked: `Allow ${row.request.toolName}?`, at: row.at, link: paneLink(row.machineKey, row.request.sessionId) });
   }
   const { item } = row;
   // The small text (D-28): the agent's own, else cut down by the rules the desktop uses too. An
@@ -216,22 +215,33 @@ function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
     const short = at >= 0 ? words[at] : undefined;
     return short && short !== answer.label ? { ...answer, short } : answer;
   });
+  const headline = cutAtWord(small.headline.text, COMPACT_HEADLINE_MAX);
   return {
     id: row.key,
     kind: 'approval',
     from: item.source.session?.name ?? item.source.name,
-    question: item.title,
+    // The headline where builds on phones draw the question (S-5): widgets, the hold menu and the
+    // Watch show it over the air. The whole title moves beside it.
+    question: headline,
+    title: item.title,
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
     quick,
     options: oneTapAnswers(item),
     reply: item.ui === 'ask',
-    headline: cutAtWord(small.headline.text, COMPACT_HEADLINE_MAX),
+    headline,
     subhead: small.subhead ? cutAtWord(small.subhead.text, COMPACT_SUBHEAD_MAX) : null,
+    words,
+    open: small.open,
     revision: item.version ?? 1,
     answerable: reachable && quick.length === 2,
     link: `pane://approval/${encodeURIComponent(item.id)}?host=${encodeURIComponent(row.machineKey)}`,
   };
+}
+
+/** A Pane waiting at a prompt in its terminal, or a permission request: it opens the Pane, and has no short text of its own. */
+function terminalQuestion({ id, from, asked, at, link }: { id: string; from: string; asked: string; at: number; link: string }): WidgetQuestion {
+  return { id, kind: 'terminal', from, question: asked, title: asked, at, choices: [], quick: [], options: [], reply: false, headline: asked, subhead: null, words: [], open: null, revision: 1, answerable: false, link };
 }
 
 function machineLine(computer: WidgetComputer, { lost, needs, working, now, clock }: { lost: boolean; needs: number; working: number; now: number; clock(at: number): string }): WidgetMachine {

@@ -16,9 +16,9 @@ const color = { light: '#000', dark: '#fff' };
 
 const pane = (name: string, at: number): WidgetPaneRow => ({ id: `box:pane:${name}`, name, status: 'working', paused: false, faded: false, at, detail: null, machineName: 'studio-mac', machineColor: color, link: `pane://pane/${name}?host=box` });
 const approval = (id: string, at: number, over: Partial<WidgetQuestion> = {}): WidgetQuestion => ({
-  id, kind: 'approval', from: 'rate-limit-retries', question: 'Run migration 0042?', at, choices: [], options: [], reply: false,
+  id, kind: 'approval', from: 'rate-limit-retries', question: 'Run migration 0042?', title: 'Run migration 0042 on staging?', at, choices: [], options: [], reply: false,
   quick: [{ label: 'Deny', value: 'deny' }, { label: 'Approve', value: 'approve', recommended: true }],
-  headline: 'Run migration 0042?', subhead: 'Adds one column', revision: 2, answerable: true, link: `pane://approval/${id}?host=box`, ...over,
+  headline: 'Run migration 0042?', subhead: 'Adds one column', words: [], open: null, revision: 2, answerable: true, link: `pane://approval/${id}?host=box`, ...over,
 });
 
 /** A ready snapshot with one reachable computer; `live` and the rest as given. */

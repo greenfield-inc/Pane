@@ -84,6 +84,8 @@ export interface NotifyPush {
   choices: string[];
   /** Android data-only messages: the alert the app draws, and its tag. */
   title?: string;
+  /** Who asked (S-6): Android draws it in the alert's header. Desktops from before the short text send none. */
+  subtitle?: string;
   body?: string;
   tag?: string;
   /** A silent update: the question stopped waiting, so its alert should go. */
@@ -116,6 +118,7 @@ export function parseNotifyPush(value: unknown): NotifyPush | null {
       panelId: stringField(data, 'panelId'),
       ui: NOTIFY_UIS.find(candidate => candidate === ui),
       title: stringField(data, 'notifyTitle'),
+      subtitle: stringField(data, 'notifySubtitle'),
       body: stringField(data, 'notifyBody'),
       tag: stringField(data, 'notifyTag'),
     }),
