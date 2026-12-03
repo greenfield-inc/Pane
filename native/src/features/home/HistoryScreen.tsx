@@ -176,7 +176,7 @@ function HistoryRow({ id, title, detail, time, spoken, done, dimmed, machine, on
       {...accessibility}
       {...menu}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, { opacity: dimmed ? STALE_OPACITY : 1, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+      style={({ pressed }) => [styles.row, { opacity: dimmed ? STALE_OPACITY : 1, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
     >
       <View style={scaleBox(styles.icon, theme.uiScale)}>
         {done

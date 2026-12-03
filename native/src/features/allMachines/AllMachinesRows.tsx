@@ -172,7 +172,7 @@ export function AllMachinesNotes({ feeds, machines, currentKey }: { feeds: reado
     <>
       {/* Home's connection bar already says why the machine the phone is on can't be reached. */}
       {allOffline(feeds) ? (
-        <View testID="all-machines-unreachable" style={[styles.unreachable, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.surfaceRaised }]}>
+        <View testID="all-machines-unreachable" style={[styles.unreachable, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.card }]}>
           <Text variant="headline">Can’t reach your machines</Text>
           <Text variant="subhead" tone="secondary">
             {`None of your ${feeds.length} machines answered. Is Tailscale on on this phone? Pane keeps trying.`}
@@ -215,7 +215,7 @@ function OfflineNote({ machine, since, hasRows, onRetry }: { machine: Machine | 
     <View
       testID={`all-machines-offline-${name}`}
       accessibilityLiveRegion="polite"
-      style={[styles.offline, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.surfaceRaised }]}
+      style={[styles.offline, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.card }]}
     >
       {machine ? <MachineMark os={machine.os} slot={machine.slot} state="dimmed" size={16} /> : null}
       <Text variant="subhead" tone="secondary" style={styles.fill}>

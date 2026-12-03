@@ -39,14 +39,14 @@ export function ApprovalGroups<T extends ApprovalEntry>({ entries, offline = [],
         <View testID="approvals-with-agent" style={styles.group}>
           <ListLabel testID="approvals-with-agent-label" title={`With the agent · ${withAgent.length}`} />
           {groupApprovals(withAgent, sort).map(group => (
-            <GroupCard key={group.key} group={group} machineOf={machineOf} tint={theme.colors.surfaceRaised} render={entry => renderEntry(entry, 'agent')} />
+            <GroupCard key={group.key} group={group} machineOf={machineOf} tint={theme.colors.card} render={entry => renderEntry(entry, 'agent')} />
           ))}
         </View>
       ) : null}
       {offline.map(machine => {
         const mark = machineOf(machine.key);
         return (
-          <View key={machine.key} testID={`approvals-offline-${machine.key}`} accessible style={[styles.offline, { borderRadius: theme.radius.card, backgroundColor: theme.colors.surfaceRaised }]}>
+          <View key={machine.key} testID={`approvals-offline-${machine.key}`} accessible style={[styles.offline, { borderRadius: theme.radius.card, backgroundColor: theme.colors.card }]}>
             {mark ? <MachineMark os={mark.os} slot={mark.slot} state="dimmed" size={12} /> : null}
             <Text variant="footnote" tone="secondary" style={styles.offlineText}>{machineOfflineLine(machine.name, machine.waiting)}</Text>
           </View>

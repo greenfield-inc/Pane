@@ -46,7 +46,8 @@ const UI_TOKENS = {
   skeleton: '--color-surface-tertiary',
   scrim: '--color-modal-overlay',
   selected: '--color-surface-navigation-selected',
-  // Grouped screens (Settings): the page behind the cards, and the cards on it. Set by base below.
+  // Grouped screens (Settings): the page behind the cards. `card` is a platform on any page (Home's
+  // cards, tiles and grouped rows too), white in light themes, raised in dark ones. Set by base below.
   grouped: '--color-bg-secondary',
   card: '--color-card-bg',
   // Layers (muted): the faint wash behind the platforms, made only of the page's colour and the
@@ -54,7 +55,7 @@ const UI_TOKENS = {
   // `washGrouped` over `grouped`); black themes and High Legibility stay plain (set below).
   wash: '--color-bg-primary',
   washGrouped: '--color-bg-secondary',
-  // A card of what waits on you: a raised platform with a little of the theme's amber (set below).
+  // A card of what waits on you: a platform (`card`) with a little of the theme's amber (set below).
   waitingCard: '--color-status-warning',
   cardBorder: '--color-card-border',
   // Autopilot's violet: its row, its own items, the walk's current Session.
@@ -151,8 +152,8 @@ const PLAIN_PAGE_THEMES: ReadonlySet<Theme> = new Set(['high-legibility']);
 
 /** How strongly a row is washed in its computer's colour (machineTint.ts): enough to tell two apart. */
 export const MACHINE_WASH = { light: 0.05, dark: 0.09 } as const;
-/** The surfaces a washed row rests on: the page (a swiping row) and a card (Recent). */
-const WASHED_SURFACES = ['background', 'surfaceRaised'] as const satisfies ReadonlyArray<(typeof TEXT_SURFACES)[number]>;
+/** The surfaces a washed row rests on: the page, a raised surface and a platform (Home's grouped rows). */
+const WASHED_SURFACES = ['background', 'surfaceRaised', 'card'] as const satisfies ReadonlyArray<(typeof TEXT_SURFACES)[number]>;
 
 const built = new Map<Theme, PhoneTheme>();
 
@@ -182,7 +183,7 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
     colors.cardBorder = 'transparent';
   }
   const washOver = (page: string) => (isBlack(page) || PLAIN_PAGE_THEMES.has(theme) ? page : flatten(withOpacity(colors.accent, WASH_ACCENT[scheme]), page));
-  colors.waitingCard = flatten(withOpacity(colors.warning, WAITING_TINT), colors.surfaceRaised);
+  colors.waitingCard = flatten(withOpacity(colors.warning, WAITING_TINT), flatten(colors.card, colors.background));
   colors.wash = washOver(colors.background);
   colors.washGrouped = washOver(colors.grouped);
   const machine = MACHINE_TOKENS.map(name => token(palette, theme, name));

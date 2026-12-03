@@ -183,7 +183,7 @@ function Tile({ id, label, color, count, fresh, on, onLayout, onRelease, onSelec
     });
   const pressStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 1 - press.value * 0.035 }],
-    backgroundColor: press.value > 0.5 ? theme.colors.surfacePressed : theme.colors.surfaceRaised,
+    backgroundColor: press.value > 0.5 ? theme.colors.surfacePressed : theme.colors.card,
   }));
 
   return (

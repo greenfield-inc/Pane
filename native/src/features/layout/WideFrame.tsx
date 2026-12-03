@@ -105,7 +105,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
   const frameWidth = width - insets.left - insets.right;
   return (
     <ArchiveHoldProvider>
-      <View style={[styles.row, { paddingLeft: insets.left, paddingRight: insets.right }, pageStyle(theme.colors)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+      <View style={[styles.row, { paddingLeft: insets.left, paddingRight: insets.right }, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
         {wide ? (
           <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>
             <Animated.View style={[{ width: target, flex: 1 }, contentStyle]}>
@@ -120,7 +120,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
         <Animated.View
           key="stack"
           style={wide
-            ? [styles.stack, { width: Math.max(0, frameWidth - basis), borderTopLeftRadius: theme.radius.hero, borderBottomLeftRadius: theme.radius.hero, backgroundColor: theme.colors.background, shadowColor: theme.colors.shadow }, stackStyle]
+            ? [styles.stack, { width: Math.max(0, frameWidth - basis), borderTopLeftRadius: theme.radius.hero, borderBottomLeftRadius: theme.radius.hero, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, stackStyle]
             : [styles.fill, stackStyle]}
         >
           <LandingWidth value={wide ? Math.max(0, frameWidth - target) : null}>{children}</LandingWidth>

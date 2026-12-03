@@ -123,7 +123,7 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
             {/* A Session is round, a Pane square-cornered, as in Home's list. */}
             <View style={[styles.avatar, { borderRadius: row.kind === 'session' ? 18 : theme.radius.md, backgroundColor: theme.colors.surfaceRaised, borderColor: theme.colors.border }]}>
               <Text variant="caption" maxScale={MAX_TEXT_SCALE} style={[styles.initials, { color: theme.colors.text }]}>{initials(row.name)}</Text>
-              <View style={[styles.statusDot, { backgroundColor: statusColor(row.status), borderColor: theme.colors.background }]} />
+              <View style={[styles.statusDot, { backgroundColor: statusColor(row.status), borderColor: theme.colors.grouped }]} />
             </View>
             {row.waiting > 0 && row.onOpenWaiting ? (
               <Pressable

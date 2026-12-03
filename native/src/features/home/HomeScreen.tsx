@@ -205,10 +205,10 @@ export function HomeScreen() {
   })();
 
   // A Pane in a grouped list: Working, Pinned, or waiting in its terminal.
-  const activityRow = (row: PaneRecentRow, index: number, count: number, tint = theme.colors.surfaceRaised) => {
+  const activityRow = (row: PaneRecentRow, index: number, count: number, tint = theme.colors.card) => {
     const swipes = row.machineKey === profile.id && !row.stale;
     return (
-      <GroupedRow key={row.key} index={index} count={count} background={tint} style={styles.cardRow}>
+      <GroupedRow key={row.key} index={index} count={count} background={tint} inList style={styles.cardRow}>
         <OpenMark open={isOpen('/pane/[paneId]', row.pane.id, row.machineKey)}>
           <ActivityRow
             row={row}
@@ -233,9 +233,9 @@ export function HomeScreen() {
         return activityRow(item.row, item.index, item.count);
       case 'recent':
         return (
-          <GroupedRow index={item.index} count={item.count} background={theme.colors.surfaceRaised} style={styles.cardRow}>
+          <GroupedRow index={item.index} count={item.count} background={theme.colors.card} inList style={styles.cardRow}>
             <OpenMark open={item.row.type === 'pane' ? isOpen('/pane/[paneId]', item.row.pane.id, item.row.machineKey) : isOpen('/session/[sessionId]', item.row.session.id, item.row.machineKey)}>
-              <RecentRowView row={item.row} waiting={item.row.type === 'session' ? waitingBySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : 0} fresh={item.row.type === 'session' ? fresh.bySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : freshPane(item.row.machineKey, item.row.pane.id)} machine={machineOf(item.row.machineKey)} currentKey={profile.id} actions={actions} background={theme.colors.surfaceRaised} onOpen={() => openRecentRow(item.row, profile.id, actions, sayOffline)} onOpenWaiting={openWaiting} />
+              <RecentRowView row={item.row} waiting={item.row.type === 'session' ? waitingBySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : 0} fresh={item.row.type === 'session' ? fresh.bySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : freshPane(item.row.machineKey, item.row.pane.id)} machine={machineOf(item.row.machineKey)} currentKey={profile.id} actions={actions} background={theme.colors.card} onOpen={() => openRecentRow(item.row, profile.id, actions, sayOffline)} onOpenWaiting={openWaiting} />
             </OpenMark>
           </GroupedRow>
         );
@@ -311,7 +311,7 @@ export function HomeScreen() {
             accessibilityLabel="Sort approvals"
             hitSlop={8}
             onPress={() => router.push('/sort-approvals')}
-            style={({ pressed }) => [styles.sortButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+            style={({ pressed }) => [styles.sortButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
           >
             <Icon ios="arrow.up.arrow.down" android="swap_vert" size={14} color={theme.colors.textSecondary} />
           </Pressable>
@@ -446,13 +446,13 @@ export function HomeScreen() {
                     label={item.pane.name}
                     detail={item.pane.projectName}
                     fresh={freshPane(profile.id, item.pane.id)}
-                    background={theme.colors.surfaceRaised}
+                    background={theme.colors.card}
                     onOpen={() => actions.openPane(item.pane.id)}
                     onTogglePinned={() => actions.togglePanePinned(item.pane.id)}
                     onArchive={() => actions.archivePane(item.pane)}
                     onTogglePaused={() => actions.setPanePaused(item.pane.id, !item.pane.paused)}
                   />
-                ) : <SidebarItemView item={item} previous={undefined} first={false} context={sidebarContext(theme.colors.surfaceRaised)} />}
+                ) : <SidebarItemView item={item} previous={undefined} first={false} context={sidebarContext(theme.colors.card)} />}
               </OpenMark>
             </GroupedRow>
           )) : null}
@@ -481,7 +481,7 @@ export function HomeScreen() {
             {items.map((item, index) => (
               <GroupedRow key={item.key} index={index + 1} count={items.length + 1}>
                 <OpenMark open={itemOpen(item)}>
-                  <SidebarItemView item={item} previous={items[index - 1]} first={index === 0} context={sidebarContext(theme.colors.surfaceRaised)} />
+                  <SidebarItemView item={item} previous={items[index - 1]} first={index === 0} context={sidebarContext(theme.colors.card)} />
                 </OpenMark>
               </GroupedRow>
             ))}
@@ -582,7 +582,7 @@ export function HomeScreen() {
   }
 
   return (
-    <View style={[styles.fill, pageStyle(theme.colors)]}>
+    <View style={[styles.fill, pageStyle(theme.colors, true)]}>
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
         <View
           // Flows wait on the connection through this id.
@@ -605,7 +605,7 @@ export function HomeScreen() {
             accessibilityLabel="Collapse Home"
             hitSlop={4}
             onPress={() => setCollapsed(true)}
-            style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+            style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
           >
             <Icon ios="sidebar.left" android="left_panel_close" size={17} color={theme.colors.text} />
           </Pressable>
@@ -616,7 +616,7 @@ export function HomeScreen() {
           accessibilityLabel="Settings"
           hitSlop={4}
           onPress={() => router.push('/settings')}
-          style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+          style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
         >
           <Icon ios="gearshape" android="settings" size={17} color={theme.colors.text} />
         </Pressable>

@@ -170,7 +170,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
           styles.add,
           {
             borderRadius: theme.radius.md,
-            backgroundColor: pressed ? colors.surfacePressed : colors.surfaceRaised,
+            backgroundColor: pressed ? colors.surfacePressed : colors.card,
           },
         ]}
       >
@@ -230,7 +230,7 @@ function StripTab({ id, title, icon, accessibilityLabel, accessibilityHint, sele
             styles.tab,
             {
               borderRadius: theme.radius.md,
-              backgroundColor: selected ? colors.surfaceRaised : pressed ? colors.surfacePressed : 'transparent',
+              backgroundColor: selected ? colors.card : pressed ? colors.surfacePressed : 'transparent',
             },
           ]}
         >

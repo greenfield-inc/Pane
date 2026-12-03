@@ -38,7 +38,7 @@ export function BoardHeader({ title, count, right, testID }: { title: string; co
 export function Card({ children, tint, testID, style }: { children: ReactNode; tint?: string; testID?: string; style?: object }) {
   const theme = useTheme();
   return (
-    <View testID={testID} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: tint ?? theme.colors.surfaceRaised }, style]}>
+    <View testID={testID} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: tint ?? theme.colors.card }, style]}>
       {children}
     </View>
   );
@@ -134,7 +134,7 @@ export function ActivityRow({ row, machine, onPress, swipe, background, fresh = 
       {...menu}
       accessibilityHint={row.stale ? `${machine?.name ?? 'Its machine'} is offline` : menu.accessibilityHint}
       onPress={onPress}
-      style={({ pressed }) => [styles.activity, { opacity: row.stale ? STALE_OPACITY : 1, backgroundColor: pressed ? theme.colors.surfacePressed : background ?? theme.colors.surfaceRaised }]}
+      style={({ pressed }) => [styles.activity, { opacity: row.stale ? STALE_OPACITY : 1, backgroundColor: pressed ? theme.colors.surfacePressed : background ?? theme.colors.card }]}
     >
       <View style={styles.approvalDot}>{pane.paused ? <PausedBadge /> : <StatusBadge status={pane.status} />}</View>
       <View style={styles.fill}>

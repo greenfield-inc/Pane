@@ -92,8 +92,8 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
       <Svg key={`${width}:${insets.bottom}`} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Defs>
           <LinearGradient id="home-bar-fade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={theme.colors.background} stopOpacity={0} />
-            <Stop offset="0.3" stopColor={theme.colors.background} stopOpacity={1} />
+            <Stop offset="0" stopColor={theme.colors.grouped} stopOpacity={0} />
+            <Stop offset="0.3" stopColor={theme.colors.grouped} stopOpacity={1} />
           </LinearGradient>
         </Defs>
         <Rect width="100%" height="100%" fill="url(#home-bar-fade)" />
@@ -101,7 +101,7 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <DictationSheets sheets={dictation} voice={voice} />
       {voice.phase === 'idle' ? null : <View style={styles.listening}><ListeningBar phase={voice.phase} preview={voice.preview} /></View>}
-      <View style={[styles.search, { backgroundColor: theme.colors.surfaceRaised }]}>
+      <View style={[styles.search, { backgroundColor: theme.colors.card }]}>
         <Icon ios="magnifyingglass" android="search" size={16} />
         <TextInput
           ref={input}
