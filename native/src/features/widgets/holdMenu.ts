@@ -89,7 +89,7 @@ function pinItem(row: WidgetPaneRow): WidgetMenuItem {
 function newPane(on: HoldMenuInput['newOn']): WidgetMenuItem | null {
   if (!on) return null;
   const link = `pane://new?host=${encodeURIComponent(on.key)}`;
-  return { id: link, icon: 'new', status: null, title: 'New Pane', subtitle: `On ${on.name}`, label: 'New Pane', link };
+  return { id: link, icon: 'new', status: null, title: 'New Pane', subtitle: `On ${on.name}`, label: androidLabel(`New Pane on ${on.name}`), link };
 }
 
 /** Paired with no list read yet and no computer to create on: still one way in. */

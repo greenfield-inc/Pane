@@ -1,6 +1,6 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
-declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () => void }> {
+declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () => void; onMenuLink: () => void }> {
   /** Saves the snapshot where the widgets read it, then asks the system to redraw them. */
   setSnapshot(json: string): Promise<void>;
   /** Whether any Pane widget is placed, or (iPhone) Pane is on a paired Apple Watch. */
@@ -11,6 +11,8 @@ declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () =
   takeWatchAnswers?(): Promise<WatchAnswerTap[]>;
   /** iPhone only: tells the watch what became of one tap. */
   finishWatchAnswer?(token: string, status: string, message: string): Promise<void>;
+  /** Runtime 1.15 and later: the link of the hold-menu item last tapped and not yet taken (iPhone; Android always has null). */
+  takeMenuLink?(): Promise<string | null>;
 }
 
 /** One answer tapped on the Apple Watch (src/features/watch/watchAnswers.ts). */
@@ -62,6 +64,27 @@ export async function takeWatchAnswers(): Promise<WatchAnswerTap[]> {
 /** iPhone: sends one tap's result back to the watch, which shows it. */
 export async function finishWatchAnswer(token: string, result: { status: string; message: string }): Promise<void> {
   await native?.finishWatchAnswer?.(token, result.status, result.message);
+}
+
+/**
+ * Runtime 1.15 and later: `setSnapshot` also hands the snapshot's `menu` to the system as the hold
+ * menu on Pane's icon (iPhone quick actions, Android shortcuts). The app writes the snapshot for it
+ * while open even with no widget placed (widgetSync.ts).
+ */
+export const holdMenuAvailable = typeof native?.takeMenuLink === 'function';
+
+/**
+ * Calls `listener` when a hold-menu item is tapped on the iPhone. Android's items open their link
+ * as an intent, which Expo Router reads, so there it never calls.
+ */
+export function onMenuLink(listener: () => void): { remove(): void } {
+  if (!native?.takeMenuLink) return { remove: () => undefined };
+  return native.addListener('onMenuLink', listener);
+}
+
+/** iPhone: the link of the hold-menu item tapped last, once; the tap that launched Pane included. */
+export async function takeMenuLink(): Promise<string | null> {
+  return (await native?.takeMenuLink?.()) ?? null;
 }
 
 export async function setWidgetSnapshot(json: string): Promise<void> {
