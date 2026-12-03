@@ -28406,7 +28406,7 @@
       "sessions get": {
         "name": "sessions get",
         "summary": "Read one durable named orchestration Session.",
-        "details": "Read one durable named orchestration Session. `session.effectiveProfile` ({ref, source}) is the Agent Farm profile its agent really starts with: its profile (`agentProfile`), else what its lead tab starts (`lead-tab`), else the agent on its own (`agent`). `session.launchCommandIgnored` ({ref, next}) appears when the record's launchCommand names another profile, which nothing starts; `next` is the switch-profile command that runs it.",
+        "details": "Read one durable named orchestration Session. `session.effectiveProfile` ({ref, source}) is the Agent Farm profile its agent really starts with: its profile (`agentProfile`), else what its lead tab starts (`lead-tab`), else the agent on its own (`agent`). `session.launchCommandIgnored` ({ref, next}) appears when the record's launchCommand names another profile, which nothing starts; `next` is the switch-profile command that runs it. `session.terminalLead` appears when the lead runs in a terminal: `{}` when switch-profile and reload-profile restart it, or `{refused}` saying why its profile can't change (a wrapper, a custom resume, WSL, no Agent Farm).",
         "requiresPaneDaemon": true,
         "mutates": false,
         "arguments": [

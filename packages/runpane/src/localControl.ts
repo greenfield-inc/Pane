@@ -77,6 +77,8 @@ interface OrchestrationSessionRecord {
   effectiveProfile?: { ref: string; source: 'agentProfile' | 'lead-tab' | 'agent' };
   /** The launch command names another profile than `effectiveProfile`, which nothing starts; `next` switches to it. */
   launchCommandIgnored?: { ref: string; next: string };
+  /** The lead runs in a terminal; `refused` says why it can't change profile (T-171 PR B). */
+  terminalLead?: { refused?: string };
   internalSessionId: string;
   /** Each agent's Session panel id, keyed by agent id; older Pane versions send fewer agents. */
   panelIds: JsonObject;
@@ -1616,6 +1618,7 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   agentProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, hash: boundary.string })),
   effectiveProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, source: boundary.enumeration('agentProfile', 'lead-tab', 'agent') })),
   launchCommandIgnored: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, next: boundary.nonEmptyString })),
+  terminalLead: boundary.optional(boundary.object({ refused: boundary.optional(boundary.nonEmptyString) })),
   internalSessionId: boundary.nonEmptyString,
   panelIds: boundary.jsonObject,
   launchCommand: boundary.optional(boundary.string),
