@@ -65,18 +65,23 @@ describe('the New dialog machine picker', () => {
     ]);
   });
 
-  it('starts on the machine the app is on the first time, then on the last machine used', () => {
+  it('under All machines, starts on the machine the app is on the first time, then on the last machine used', () => {
     const machines = newMachines(states, entries, 'local');
-    expect(startingNewMachineId(machines)).toBe('local');
+    expect(startingNewMachineId(machines, { allMachines: true })).toBe('local');
 
     rememberNewMachine('build-box');
     expect(storage.get('pane.new.lastMachine')).toBe('build-box');
-    expect(startingNewMachineId(machines)).toBe('build-box');
+    expect(startingNewMachineId(machines, { allMachines: true })).toBe('build-box');
   });
 
-  it('starts on the machine the app is on when the last machine used is offline', () => {
+  it('under All machines, starts on the machine the app is on when the last machine used is offline', () => {
     rememberNewMachine('travel-laptop');
-    expect(startingNewMachineId(newMachines(states, entries, 'local'))).toBe('local');
+    expect(startingNewMachineId(newMachines(states, entries, 'local'), { allMachines: true })).toBe('local');
+  });
+
+  it('starts on the machine picked in the sidebar over the last machine used', () => {
+    rememberNewMachine('build-box');
+    expect(startingNewMachineId(newMachines(states, entries, 'local'), { allMachines: false })).toBe('local');
   });
 });
 

@@ -78,9 +78,13 @@ export function rememberNewMachine(machineId: string): void {
   }
 }
 
-/** The machine New last created on when it can take a create now; otherwise the machine the app is on. */
-export function startingNewMachineId(machines: readonly NewMachine[]): string | undefined {
-  const last = lastNewMachineId();
+/**
+ * The machine New starts on. With one machine picked in the sidebar, New was pressed on that
+ * machine, so it starts there. Under All machines it starts on the machine New last created on
+ * when that one can take a create now; otherwise on the machine the app is on.
+ */
+export function startingNewMachineId(machines: readonly NewMachine[], { allMachines }: { allMachines: boolean }): string | undefined {
+  const last = allMachines ? lastNewMachineId() : null;
   return machines.find((machine) => machine.id === last && machine.status === 'online')?.id
     ?? machines.find((machine) => machine.current)?.id
     ?? machines[0]?.id;

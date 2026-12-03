@@ -6,6 +6,7 @@ import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStor
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useErrorStore } from '../stores/errorStore';
+import { isAllMachinesOn, useAllMachinesStore } from '../stores/allMachinesStore';
 import { nextHostRestored } from '../hooks/useIPCEvents';
 import type { MachineSelectOutcome } from '../hooks/useMachines';
 import { nextOrchestrationSessionName } from '../../../shared/types/orchestrationSession';
@@ -161,10 +162,12 @@ export function NewDialog({ projects, defaultProjectId, machines: entries, onSwi
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastUsedId] = useState(lastNewMachineId);
   const states = useMachineStates();
+  // New starts on the sidebar's machine; only under All machines does the last machine used decide.
+  const allMachines = useAllMachinesStore(isAllMachinesOn);
   const currentId = entries.find(entry => entry.active)?.id ?? LOCAL_MACHINE_ID;
   const machines = useMemo(() => states ? newMachines(states, entries, currentId) : [], [states, entries, currentId]);
   const machine = machines.find(candidate => candidate.id === pickedId && candidate.status === 'online')
-    ?? machines.find(candidate => candidate.id === startingNewMachineId(machines));
+    ?? machines.find(candidate => candidate.id === startingNewMachineId(machines, { allMachines }));
   const machineId = machine?.id;
   const machineName = machine?.name;
   const onOtherMachine = machine !== undefined && !machine.current;
