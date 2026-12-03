@@ -9,9 +9,11 @@ import Foundation
 /// first come, first served, so one computer with very long lists could use
 /// it up and the others, however small, were drawn as offline.
 ///
-/// Within a computer's share, each of its replies takes room as it arrives. A
-/// reply that would go past the share is given up and the room it had taken is
-/// given back, so the computer's other, smaller replies still fit. What a
+/// Within a computer's share, each of its replies takes room: all of it at
+/// once when the reply says how long it is, otherwise as it arrives
+/// (`WidgetRefresh.body`). A reply that would go past the share is given up and
+/// the room it had taken is given back, so the computer's other, smaller
+/// replies still fit. What a
 /// computer is then missing is for the builder to say (machineSnapshotRead.ts):
 /// without its list of Panes it is drawn from its last answer, and without its
 /// statuses or approvals its line reads "Not up to date" and those lists are

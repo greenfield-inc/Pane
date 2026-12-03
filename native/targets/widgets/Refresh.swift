@@ -220,7 +220,7 @@ enum WidgetRefresh {
             guard let (bytes, response) = try? await session.bytes(for: request),
                   let http = response as? HTTPURLResponse else { return nil }
             guard http.expectedContentLength <= Int64(largestReply),
-                  let data = await body(of: bytes, computer: id, budget: budget),
+                  let data = await body(of: bytes, expected: http.expectedContentLength, computer: id, budget: budget),
                   let body = String(data: data, encoding: .utf8) else {
               bytes.task.cancel()
               return nil
@@ -239,35 +239,54 @@ enum WidgetRefresh {
   }
 
   /// One reply's bytes, or nil once it passes `largestReply` or what is left of
-  /// its computer's share. The share is asked for in steps, not per byte, and a
-  /// reply that is given up, or fails partway, hands back what it had taken.
-  private static func body(of bytes: URLSession.AsyncBytes, computer: String, budget: RunBudget) async -> Data? {
+  /// its computer's share.
+  ///
+  /// A reply that says how long it is (`expected`, from Content-Length; zero or
+  /// less when it does not say) takes that much of the share before any of it
+  /// is read. So one too long to fit is given up without being held in memory,
+  /// and of a computer's replies it is the long one that is left out, never a
+  /// short one that happened to arrive while the long one was using the share.
+  /// Bytes beyond what a reply said, and a reply that said nothing, take room
+  /// in steps as they arrive. A reply that is given up, or fails partway,
+  /// hands back all it had taken.
+  private static func body(of bytes: URLSession.AsyncBytes, expected: Int64, computer: String, budget: RunBudget) async -> Data? {
     let step = 16 * 1024
     var data = Data()
-    var unasked = 0
+    /// How much of the computer's share this reply holds.
     var taken = 0
+    if expected > 0 {
+      guard expected <= Int64(largestReply), await budget.take(Int(expected), for: computer) else { return nil }
+      taken = Int(expected)
+      data.reserveCapacity(taken)
+    }
     var fits = true
     do {
       for try await byte in bytes {
         data.append(byte)
-        unasked += 1
         if data.count > largestReply {
           fits = false
           break
         }
-        if unasked == step {
-          guard await budget.take(unasked, for: computer) else {
+        if data.count - taken == step {
+          guard await budget.take(step, for: computer) else {
             fits = false
             break
           }
-          taken += unasked
-          unasked = 0
+          taken += step
         }
       }
     } catch {
       fits = false
     }
-    if fits, await budget.take(unasked, for: computer) { return data }
+    if fits {
+      let beyond = data.count - taken
+      if beyond <= 0 {
+        // Shorter than it said: the rest goes back to the computer's share.
+        await budget.giveBack(-beyond, for: computer)
+        return data
+      }
+      if await budget.take(beyond, for: computer) { return data }
+    }
     await budget.giveBack(taken, for: computer)
     return nil
   }
