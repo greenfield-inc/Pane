@@ -78,12 +78,26 @@ internal object LiveUpdate {
     File(File(context.noBackupFilesDir, DIRECTORY), FILE).delete()
   }
 
-  /** How the board went since last asked, once: `dismissed` (swiped away) or `system` (it timed out). */
+  /**
+   * How the board went since last asked, once: `dismissed` (swiped away) or `system` (it timed out,
+   * or it went with no delete intent: a reboot, a force stop, the channel turned off and on). A
+   * board saved but not on screen while the phone can show one is that last case, so the app
+   * starts a fresh one instead of trusting what it last sent.
+   */
   fun takeEnded(context: Context): String? {
     val prefs = prefs(context)
     val ended = prefs.getString(ENDED, null)
-    if (ended != null) prefs.edit().remove(ENDED).apply()
-    return ended
+    if (ended != null) {
+      prefs.edit().remove(ENDED).apply()
+      return ended
+    }
+    val saved = File(File(context.noBackupFilesDir, DIRECTORY), FILE)
+    if (!supported || !saved.exists() || blockedBy(context) != null) return null
+    val manager = manager(context) ?: return null
+    if (manager.activeNotifications.any { it.id == ID }) return null
+    saved.delete()
+    WorkManager.getInstance(context).cancelUniqueWork(STALE_WORK)
+    return "system"
   }
 
   /** Why the phone won't show a board: Pane's notifications off, or its "Live progress" channel off. */
