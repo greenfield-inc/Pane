@@ -1,3 +1,4 @@
+import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { confirmMutation } from './daemonActions';
 import { invokeDaemon, routedOtherMachine } from './daemonClient';
@@ -17,6 +18,7 @@ import {
   panelScreenResultSchema,
   panelSubmitResultSchema,
   printPromptNotes,
+  readNamedSession,
   workspaceStateResultSchema,
 } from './localControl';
 
@@ -191,7 +193,7 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   if (parsed.attachments?.length) {
     throw new RunpaneError('ERR_ATTACH_UNSUPPORTED', '--attach is not supported by runpane agents send. Nothing was sent.', 'Use runpane panels submit --panel <panel-id> --as-file-pointer --attach <file>.');
   }
-  const { paneId, panelId } = await resolveAgentPanel(parsed);
+  const { paneId, panelId } = await identifyRecipient(parsed);
   await confirmMutation(parsed);
   const request = buildPanelInputRequest({ ...parsed, panelId }, 'submit');
   const sent = await invokeDaemon('runpane:panels:submit', [request], panelSubmitResultSchema, { paneDir: parsed.paneDir });
@@ -206,7 +208,7 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
     promptFile: sent.promptFile,
     warnings: sent.warnings,
     next: delivered
-      ? `Check on it with \`runpane agents status --pane ${paneId}\`.`
+      ? `Check on it with \`runpane agents status --panel ${panelId}\`.`
       : sent.nextCommand
         ? `The message is still in the composer. Run \`${sent.nextCommand}\`, then \`runpane agents status --panel ${panelId}\` to verify delivery.`
         : `The message may still be in the composer. Run \`runpane agents status --panel ${panelId}\` to see the screen.`,
@@ -215,6 +217,23 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   print(parsed, result, delivered ? `Delivered to ${panelId}${how}.` : `Not confirmed${how}: ${result.blocked ?? result.next}`);
   if (!parsed.json) printPromptNotes(result);
   return delivered ? 0 : 1;
+}
+
+async function identifyRecipient(parsed: ParsedArgs): Promise<{ paneId: string; panelId: string }> {
+  if (parsed.sessionId === undefined) return resolveAgentPanel(parsed);
+  if (parsed.paneId || parsed.panelId) {
+    throw new RunpaneError('ERR_AGENT_RECIPIENT', 'agents send takes exactly one of --session, --pane, or --panel. Nothing was sent.', 'Choose one recipient and try again.');
+  }
+  const { session } = await readNamedSession(parsed);
+  if (session.archived || session.move) {
+    throw new RunpaneError('ERR_SESSION_UNAVAILABLE', `Session “${session.name}” is archived or is moving. Nothing was sent.`, 'Restore the Session or use its destination machine, then try again.');
+  }
+  try {
+    const panelId = decodeBoundary(session.panelIds[session.agent], boundary.nonEmptyString);
+    return { paneId: session.internalSessionId, panelId };
+  } catch {
+    throw new RunpaneError('ERR_SESSION_ORCHESTRATOR', `Session “${session.name}” has no orchestrator tab. Nothing was sent.`, 'Open the Session in Pane and try again.');
+  }
 }
 
 /** A panel id as given, or the agent panel of a Pane (its CLI agent tab, else its first tab). */

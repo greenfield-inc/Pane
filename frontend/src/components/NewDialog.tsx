@@ -157,6 +157,7 @@ export function NewDialog({ projects, defaultProjectId, machines: entries, onSwi
   const [readAttempt, setReadAttempt] = useState(0);
   const [chosenRepository, setChosenRepository] = useState<{ machineId: string; id: number; name: string } | null>(null);
   const [otherRepositories, setOtherRepositories] = useState<{ machineId: string; list?: RepositoryOption[]; error?: string } | null>(null);
+  const [mentionMenuOpen, setMentionMenuOpen] = useState(false);
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastUsedId] = useState(lastNewMachineId);
@@ -232,10 +233,10 @@ export function NewDialog({ projects, defaultProjectId, machines: entries, onSwi
     <ModalFooter><Button variant="secondary" className="focus-visible:ring-interactive" onClick={onClose}>Close</Button></ModalFooter>
   </>;
 
-  return <Modal isOpen onClose={() => { if (!isSubmitting) onClose(); }} size="md" closeOnOverlayClick={false} closeOnEscape={!branchDropdownOpen && !isSubmitting}>
+  return <Modal isOpen onClose={() => { if (!isSubmitting) onClose(); }} size="md" closeOnOverlayClick={false} closeOnEscape={!branchDropdownOpen && !mentionMenuOpen && !isSubmitting}>
     {!machine ? <>{header}<ModalBody>{null}</ModalBody></>
       : kind === 'session' ? <OrchestrationSessionForm key={machine.id} isOpen header={header} onClose={onClose} onSubmittingChange={setIsSubmitting}
-        machineName={formMachineName} environment={environment} readRuntimes={otherRuntimes}
+        machineName={formMachineName} machineId={machine.id} onMentionMenuChange={setMentionMenuOpen} environment={environment} readRuntimes={otherRuntimes}
         onCreate={async ({ name: requestedName, ...input }) => {
           if (onOtherMachine) {
             const name = requestedName || nextOrchestrationSessionName(await readSessionNames(machine));

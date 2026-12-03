@@ -1,10 +1,18 @@
 import { useId, useState, type KeyboardEvent, type RefObject } from 'react';
 import { applyPick, COMPOSER_MENU_TEXT, commandRows, commandText, fileReference, isMidMessageSlash, matchedParts, messageReferences, moveMarks, type ComposerMark, type ComposerTrigger } from '../../../../shared/composerMentions';
+import { sessionMentionPrompt, type SessionMention } from '../../../../shared/sessionMentions';
 import type { ChatTabClient, ChatTabView } from '../../../../shared/types/chatTab';
 import type { ChatMenuCommand } from './chatCommands';
 import { rowId, type ComposerMenu, type ComposerRow } from './composerRows';
 import { useComposerTrigger } from './useComposerTrigger';
 import { useFileSearch, type FileSearch } from './useFileSearch';
+
+import { useSessionMentionRows } from './useSessionMentionRows';
+
+type PickedMark = ComposerMark & { session?: SessionMention };
+type PickedReferences = { text: string; marks: PickedMark[] };
+const savedPicks = new WeakMap<object, PickedReferences>();
+const NO_SKILLS = new Set<string>();
 
 function fileMenu(trigger: ComposerTrigger, search: FileSearch): ComposerMenu {
   const status = search.status === 'searching' || search.query !== trigger.query ? COMPOSER_MENU_TEXT.searchingFiles : search.status === 'failed' ? COMPOSER_MENU_TEXT.filesFailed : COMPOSER_MENU_TEXT.noFiles;
@@ -23,18 +31,27 @@ function commandMenu(trigger: ComposerTrigger, commands: readonly ChatMenuComman
 }
 
 /** The message box's @, $ and / menu and its highlighted references. */
-export function useComposerMenu({ client, panelId, view, draft, commands, skills, input, setText, runPaneCommand }: {
-  client: ChatTabClient; panelId: string; view: ChatTabView | undefined; draft: string;
-  commands: readonly ChatMenuCommand[]; skills: ReadonlySet<string>; input: RefObject<HTMLTextAreaElement | null>;
+export function useComposerMenu({ client, panelId, view, draft, commands = [], skills = NO_SKILLS, input, setText, runPaneCommand, sessions, hostId, draftOwner }: {
+  client?: ChatTabClient; panelId?: string; view?: ChatTabView; draft: string;
+  sessions?: boolean; hostId?: string;
+  /** The chat viewer keeps its draft when the panel unmounts. Keep its picks with it. */
+  draftOwner?: object;
+  commands?: readonly ChatMenuCommand[]; skills?: ReadonlySet<string>; input: RefObject<HTMLTextAreaElement | null>;
   setText: (text: string) => void;
   /** Runs one of Pane's own commands, picked as a row. */
-  runPaneCommand: (command: ChatMenuCommand) => void;
+  runPaneCommand?: (command: ChatMenuCommand) => void;
 }) {
   const id = useId();
   const state = useComposerTrigger(draft);
   const { trigger } = state;
   const search = useFileSearch(client, panelId, trigger?.kind === 'file' && view?.mentions?.files ? trigger.query : undefined);
-  const menu = !trigger ? undefined : trigger.kind !== 'file' ? commandMenu(trigger, commands, view) : view?.mentions?.files ? fileMenu(trigger, search) : undefined;
+  const { rows: sessionRows, activeMachineId } = useSessionMentionRows(trigger?.kind === 'file' && sessions ? trigger.query : undefined);
+  const mentionMenu = (at: ComposerTrigger): ComposerMenu | undefined => {
+    const files = view?.mentions?.files ? fileMenu(at, search) : undefined;
+    if (!sessionRows.length && !sessions) return files;
+    return { trigger: at, rows: [...sessionRows, ...(files?.rows ?? [])], status: files?.status ?? 'No matching Sessions.' };
+  };
+  const menu = !trigger ? undefined : trigger.kind === 'file' ? mentionMenu(trigger) : commandMenu(trigger, commands, view);
   /** The row chosen by key or pointer, for as long as the same word is searched. */
   const [chosen, setChosen] = useState<{ search: string; id: string }>();
   const searchKey = trigger ? `${trigger.kind}:${trigger.rangeStart}:${trigger.query}` : '';
@@ -44,17 +61,30 @@ export function useComposerMenu({ client, panelId, view, draft, commands, skills
   const choose = (row: ComposerRow) => setChosen({ search: searchKey, id: row.id });
 
   /** Picked references, for the text they are in; text from elsewhere (a restored draft) marks what reads as one. */
-  const [picked, setPicked] = useState<{ text: string; marks: ComposerMark[] }>({ text: '', marks: [] });
-  const marksOf = (text: string) => picked.text === text ? picked.marks : messageReferences(text, skills);
+  const emptyPicks: PickedReferences = { text: '', marks: [] };
+  const [localPicks, setPicked] = useState(emptyPicks);
+  const picked = draftOwner ? savedPicks.get(draftOwner) ?? emptyPicks : localPicks;
+  const rememberPicks = (next: PickedReferences) => {
+    if (draftOwner) savedPicks.set(draftOwner, next);
+    setPicked(next);
+  };
+  const marksOf = (text: string): PickedMark[] => {
+    if (picked.text === text) return picked.marks;
+    const sessions = moveMarks(picked.marks.filter(mark => mark.session), picked.text, text);
+    return [...sessions, ...messageReferences(text, skills).filter(mark => (
+      !sessions.some(session => session.start < mark.end && session.end > mark.start)
+    ))].sort((a, b) => a.start - b.start);
+  };
 
   const pick = (row: ComposerRow) => {
     if (!trigger) return;
-    if ('command' in row && row.command.source === 'pane') { runPaneCommand(row.command); return; }
-    const reference = 'file' in row ? fileReference(row.file) : commandText(row.command);
+    if ('command' in row && row.command.source === 'pane') { runPaneCommand?.(row.command); return; }
+    const session = 'session' in row ? row.session : undefined;
+    const reference = 'file' in row ? fileReference(row.file) : 'command' in row ? commandText(row.command) : `@${row.session.name.replace(/[\r\n]+/g, ' ')}`;
     const next = applyPick(draft, trigger, reference);
-    const isReference = 'file' in row || !!row.command.skill;
-    const marks = [...moveMarks(marksOf(draft), draft, next.text), ...(isReference ? [next.mark] : [])].sort((a, b) => a.start - b.start);
-    setPicked({ text: next.text, marks });
+    const isReference = !('command' in row) || !!row.command.skill;
+    const marks = [...moveMarks(marksOf(draft), draft, next.text), ...(isReference ? [{ ...next.mark, session }] : [])].sort((a, b) => a.start - b.start);
+    rememberPicks({ text: next.text, marks });
     setText(next.text);
     const box = input.current;
     if (!box) return;
@@ -65,9 +95,13 @@ export function useComposerMenu({ client, panelId, view, draft, commands, skills
   };
 
   return {
-    menu, active, pick,
+    menu, active, pick, dismiss: state.dismiss,
+    clearPicks: () => rememberPicks({ text: '', marks: [] }),
     hover: (row: ComposerRow) => { if (!midMessage && row !== active) choose(row); },
     marks: marksOf(draft),
+    prompt: (text: string) => sessionMentionPrompt(text, marksOf(draft).flatMap(mark => (
+      mark.session && text.slice(mark.start, mark.end) === draft.slice(mark.start, mark.end) ? [mark.session] : []
+    )), hostId ?? activeMachineId),
     listId: id,
     /** Names the list and the chosen row to a screen reader. */
     inputProps: {
@@ -77,7 +111,7 @@ export function useComposerMenu({ client, panelId, view, draft, commands, skills
       'aria-activedescendant': menu && active ? rowId(id, active, menu.rows) : undefined,
     },
     changed: (box: HTMLTextAreaElement, pasted: boolean) => {
-      setPicked({ text: box.value, marks: moveMarks(marksOf(draft), draft, box.value) });
+      rememberPicks({ text: box.value, marks: moveMarks(marksOf(draft), draft, box.value) });
       state.edited(box.value, box.selectionStart, pasted);
     },
     caretMoved: (box: HTMLTextAreaElement) => {

@@ -372,3 +372,19 @@ a.chat-status-item:hover,button.chat-status-item:hover:not(:disabled),.chat-stat
 .chat-status-agents button:hover:not(:disabled) { background:var(--color-surface-hover); }
 .chat-status-agent-name { font-weight:500; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chat-status-agents .chat-status-panel-muted { flex-shrink:0; margin-left:auto; font-size:12px; }
+
+.chat-commands li.chat-command-group { display:block; padding:0; cursor:default; }
+.chat-command-heading { padding:4px 10px; color:var(--chat-muted-foreground); font-size:12px; font-weight:600; }
+.chat-command-machine { display:flex; align-items:center; gap:5px; margin-left:auto; color:var(--chat-muted-foreground); font-size:11px; }
+.session-goal .chat-commands { top:calc(100% + 4px); bottom:auto; }
+.session-goal .session-goal-text { margin:0; vertical-align:top; }
+.session-goal .chat-input-highlight { position:absolute; inset:0 auto auto 0; border-color:transparent; overflow:hidden; white-space:pre-wrap; overflow-wrap:break-word; pointer-events:none; background:transparent; color:transparent; }
+.session-goal:has(.chat-input-highlight) textarea { position:relative; background:transparent; }
+.session-goal {
+  --chat-background:var(--color-bg-primary);
+  --chat-foreground:var(--color-text-primary);
+  --chat-muted:var(--color-surface-hover);
+  --chat-muted-foreground:var(--color-text-secondary);
+  --chat-border:var(--color-border-primary);
+}
+.session-goal:has(.chat-input-highlight) { background:var(--color-bg-primary); border-radius:var(--radius-input); }

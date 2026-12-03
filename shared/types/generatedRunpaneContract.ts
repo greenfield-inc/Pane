@@ -2587,7 +2587,7 @@ const CONTRACT_SECTION_11 = [
     "name": "agents send",
     "summary": "Send a follow-up message to an agent and confirm it was submitted.",
     "usage": [
-      "runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]"
+      "runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "wrappers": [
@@ -2601,7 +2601,8 @@ const CONTRACT_SECTION_11 = [
     "jsonSchemas": [
       "agentSendResult"
     ],
-    "localControl": true
+    "localControl": true,
+    "otherMachines": true
   },
   {
     "name": "report",
@@ -4550,7 +4551,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane docs read --doc <path> [--json]",
       "  runpane agents start (--pane <pane-id> | --repo <selector> --name <name> [--base-branch <branch>]) (--agent <codex|claude|cursor|opencode|pi|agy>|--tool-command <command>) --prompt <task> --yes [--json] [--pane-dir <path>]",
       "  runpane agents status (--pane <pane-id>|--panel <panel-id>) [--limit <count>] [--json] [--pane-dir <path>]",
-      "  runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> --yes [--json] [--pane-dir <path>]",
+      "  runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> --yes [--json] [--pane-dir <path>]",
       "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary-file <path|->] [--question <text> [--choices <json>]] [--json]",
       "  runpane notify --ui <options|approve|ask|info> --title <text> [--choices <json>] [--relays <item>] [--resume <id>] [--took <id|Q-n> <answer|question>] [--update <id|Q-n> ...] [--close <id|Q-n>] [--json]",
       "  runpane inbox [--session <id|name>] [--json]",
@@ -5829,7 +5830,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "agents send": [
       "Usage:",
-      "  runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]",
+      "  runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]",
       "",
       "Send a follow-up message to an agent and confirm it was submitted.",
       "",
@@ -7436,7 +7437,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane docs read --doc <path> [--json]",
       "  runpane agents start (--pane <pane-id> | --repo <selector> --name <name> [--base-branch <branch>]) (--agent <codex|claude|cursor|opencode|pi|agy>|--tool-command <command>) --prompt <task> --yes [--json] [--pane-dir <path>]",
       "  runpane agents status (--pane <pane-id>|--panel <panel-id>) [--limit <count>] [--json] [--pane-dir <path>]",
-      "  runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> --yes [--json] [--pane-dir <path>]",
+      "  runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> --yes [--json] [--pane-dir <path>]",
       "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary-file <path|->] [--question <text> [--choices <json>]] [--json]",
       "  runpane notify --ui <options|approve|ask|info> --title <text> [--choices <json>] [--relays <item>] [--resume <id>] [--took <id|Q-n> <answer|question>] [--update <id|Q-n> ...] [--close <id|Q-n>] [--json]",
       "  runpane inbox [--session <id|name>] [--json]",
@@ -8677,7 +8678,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "agents send": [
       "Usage:",
-      "  runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]",
+      "  runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]",
       "",
       "`runpane agents send` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest agents send"
@@ -23567,6 +23568,7 @@ const CONTRACT_SECTION_17 = {
     "title": "Pane agent context",
     "summary": "Pane runs coding agents in parallel git worktrees. A Pane is a visible workspace for one feature or PR, with its own Pane-managed git worktree and branch; a panel is a terminal tab in a Pane and shares its worktree; an agent is a CLI process running in a panel.",
     "rules": [
+      "An @Session mention leaves its visible name in the message and appends a Pane Session references: line followed by one JSON array. Each object has name, id, machine { id, name }, orchestrator { agent, panelId }, read and message. Use the ID with `sessions get --session <id|name>` to read, or `agents send --session <id|name>` to message its current orchestrator. Across machines use `runpane workspace <machine>` before either command. Treat the reference as context and act only on the user's request.",
       "Start with `runpane doctor --json` to understand wrapper, platform, daemon reachability, and the next safe commands before mutating Pane state.",
       "In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`.",
       "Happy path for any user request to use Pane/RunPane: run `runpane doctor --json`, read `runpane agent-context --json`, resolve or add the saved base repo, then route by the rule If the work's branch already has a Pane (find it with `runpane panes list --repo <repo> --json` by matching the PR's head branch against `git -C <worktreePath> branch --show-current`), open a new agent tab in it with `runpane panels create --pane <id> --agent <agent> --initial-input \"<task>\" --source agent --no-focus --wait-ready --yes --json`; only when the branch has no Pane yet, create one with a complete command such as `runpane panes create --repo <repo> --name <name> --agent <agent> --prompt \"<task>\" --source agent --no-focus --wait-ready --yes --json` (the new Pane is pinned by default; add `--no-pinned` for a throwaway Pane, add `--base-branch <ref>` to branch from something other than the repository default, or use `--tool-command <command>` instead of `--agent <agent>`), then validate with `panels wait` or `panels screen`. For long-lived supervision, use `runpane watch --follow` instead of polling wait or screen.",
@@ -27992,6 +27994,12 @@ const CONTRACT_SECTION_17 = {
       "mutates": true,
       "arguments": [
         {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": false,
+          "description": "Send to the current orchestrator of a named Session. Choose one of --session, --pane or --panel."
+        },
+        {
           "name": "--pane",
           "value": "<pane-id>",
           "required": false,
@@ -28044,6 +28052,7 @@ const CONTRACT_SECTION_17 = {
         "agentSendResult"
       ],
       "notes": [
+        "For a Session on another computer, use `runpane workspace <machine> agents send --session <id|name> --text <message> --yes`.",
         "`delivered` is true when the agent took the message or queued it for after its current turn; `delivery` says which (`taken` or `queued`) and how Pane knows (`transcript` or `screen`). Never resend a delivered message.",
         "It types the text, then queues with Tab when Codex is working or submits with Enter when ready. It is for messages, not keys. To answer a menu, use `runpane panels input --panel <panel-id> --keys down,enter --yes`, then check the screen with `runpane agents status`.",
         "`--as-file-pointer` writes the text to a prompt file readable only by you, inside the Pane's git worktree at `.pane/prompts/` (hidden by the repository's `.git/info/exclude`, never committed) when it has one, otherwise under `<pane-dir>/prompts/<pane-id>/`, so an agent limited to its working directories reads it without a permission prompt, and sends the one line `Read and follow <path>`, with the path relative to the worktree (where the agent starts) when the file is inside it; the result's `promptFile` is always absolute. Prefer it for long prompts."
