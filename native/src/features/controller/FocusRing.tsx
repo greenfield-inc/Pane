@@ -26,7 +26,7 @@ export function FocusRing({ scope }: { scope: string }) {
   const focusedId = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.focused()?.id ?? null);
   const active = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.activeScope() === scope);
   // A grouped row's ring takes the row's shape: square in a group's middle, rounded on its outer corners.
-  const corners = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.focused()?.corners ?? null);
+  const corners = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.focused()?.corners?.() ?? null);
   const visible = shown && active && focusedId !== null;
   const frame = useRef<View>(null);
   const x = useSharedValue(0);

@@ -26,8 +26,6 @@ export function GroupedRow({ index, count, background, inList = false, style, te
   children: ReactNode;
 }) {
   const theme = useTheme();
-  // Kept the same object while the row keeps its place (the compiler memoizes it), so a focusable
-  // inside registers once.
   const corners = groupCorners(index, count, theme.radius.card);
   return (
     <RowShape value={corners}>

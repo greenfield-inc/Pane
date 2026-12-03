@@ -36,7 +36,12 @@ export function useFocusable({ onActivate, preferred, context, enabled: wanted =
   const ref = useRef<View>(null);
   const scope = useContext(FocusScopeKey);
   const list = useContext(FocusListContext);
+  // Read through a ref, so a row moving within its group (its corners change) keeps its registration and focus.
   const corners = use(RowShape);
+  const shape = useRef(corners);
+  useEffect(() => {
+    shape.current = corners;
+  });
   const activate = useEffectEvent(onActivate);
   useEffect(() => {
     if (!enabled) return;
@@ -56,7 +61,7 @@ export function useFocusable({ onActivate, preferred, context, enabled: wanted =
       },
       reveal: list?.reveal,
       onEdge: list?.onEdge,
-      corners,
+      corners: () => shape.current,
     });
     // A screen or sheet opening while the controller is in use lands on its preferred control:
     // the first one to mount in a commit wins, so a list of recommended options starts at the top.
@@ -65,7 +70,7 @@ export function useFocusable({ onActivate, preferred, context, enabled: wanted =
       controllerFocus.focus(id);
     }
     return remove;
-  }, [id, scope, preferred, context, list, enabled, corners]);
+  }, [id, scope, preferred, context, list, enabled]);
   const focused = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.focused()?.id === id);
   return { ref, focused };
 }

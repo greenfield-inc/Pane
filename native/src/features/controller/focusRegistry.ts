@@ -27,8 +27,8 @@ interface FocusItem {
   onEdge?(direction: Direction): boolean;
   /** Scrolls the control's list so `rect` is in view. */
   reveal?(rect: Rect): void;
-  /** A grouped row's corners: the ring takes the row's shape. */
-  corners?: RowCorners | null;
+  /** A grouped row's corners now: the ring takes the row's shape. */
+  corners?(): RowCorners | null;
 }
 
 interface FocusScope {
