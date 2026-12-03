@@ -55,6 +55,10 @@ describe('buildHoldMenu', () => {
     ]);
   });
 
+  it("names the computer in New Pane's Android label, as Android has no second line", () => {
+    expect(menu({ counts: { all: 0, needs: 0, working: 0, ready: 0, pinned: 0 } }).at(-1)).toMatchObject({ title: 'New Pane', label: 'New Pane on build-box' });
+  });
+
   it('fills free slots with more pins, then Panes opened lately, and keeps New Pane out when the menu is full', () => {
     const pins = ['p1', 'p2', 'p3'].map(name => pane(name));
     expect(titles({ pinned: pins, opened: [{ row: pane('o1'), at: 1 }] })).toEqual(['2 need you', 'p1', 'p2', 'p3']);

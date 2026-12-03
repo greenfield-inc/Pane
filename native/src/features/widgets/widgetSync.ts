@@ -21,7 +21,7 @@ import { useMachinePrefs } from '@/features/machines/machinePrefs';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import { machineColors } from '@/theme/tokens';
 
-import { phoneWidgetsPlaced, setWidgetSnapshot, widgetsAvailable, widgetsPlaced } from '../../../modules/pane-widgets';
+import { holdMenuAvailable, phoneWidgetsPlaced, setWidgetSnapshot, widgetsAvailable, widgetsPlaced } from '../../../modules/pane-widgets';
 
 import widgetScript from './extension/widgetScript.generated.json';
 import { HANDOFF_GROUP, HANDOFF_SERVICE, handoffFor, widgetHandoffSaver } from './extensionHandoff';
@@ -75,28 +75,45 @@ const refreshOneAtATime = oneAtATime(async () => {
   }
 });
 
+/** Set by the open app's own refreshes: the hold menu wants a snapshot even with no widget placed. */
+let forMenu = false;
+
 /**
  * Reads every saved computer and hands the home-screen widgets a new snapshot. Runs while Pane is
  * open, from the periodic background task (widgetBackground.ts) and when a push wakes the app. One
  * run at a time; a call during a run is followed by one more run. Does nothing in a build without
- * the widgets, or while the person has placed none and has no Apple Watch with Pane.
+ * the widgets. In the background it also does nothing while the person has placed no widget and
+ * has no Apple Watch with Pane: the hold menu alone is not worth waking the phone for (plan S-3).
  */
 export function refreshWidgetsNow(): Promise<void> {
   if (!widgetsAvailable) return Promise.resolve();
   return refreshOneAtATime();
 }
 
+/**
+ * The open app's refresh (`WidgetSnapshotSync`): at launch, when the saved computers change, every
+ * two minutes and as Pane leaves the foreground. In a build with the hold menu it writes the
+ * snapshot whether or not a widget is placed, so the menu on Pane's icon is filled for everyone.
+ */
+function refreshFromApp(): Promise<void> {
+  if (holdMenuAvailable) forMenu = true;
+  return refreshWidgetsNow();
+}
+
 // Loaded from the app entry (index.ts), so a background launch has the task before the system runs it.
 defineWidgetBackgroundTask(refreshWidgetsNow);
 
 async function refresh(): Promise<void> {
+  const menu = forMenu;
+  forMenu = false;
   const placed = await widgetsPlaced();
   // The background task exists only while there is a widget to keep current.
   await syncWidgetBackgroundTask(placed);
   if (!placed) {
     // No widget and no watch: the extension keeps no copy of any computer's token.
     await handOffToExtension(null);
-    return;
+    // Only the open app writes a snapshot for the hold menu alone.
+    if (!menu) return;
   }
   const { profiles } = await loadHosts(secureStore);
   // The same colours Home gives its machines, from their names (features/machines/machines.ts).
@@ -111,7 +128,7 @@ async function refresh(): Promise<void> {
   if (Object.keys(opened.opened).length === 0 && saved.length > 0) opened.restore(saved.map(profile => profile.id));
   // Pane on an Apple Watch alone gets here too. The extension is given the computers only when
   // a widget is placed on the phone; otherwise it keeps no copy of any computer's token.
-  await handOffToExtension(Platform.OS === 'ios' && (await phoneWidgetsPlaced()) ? saved : null);
+  if (placed) await handOffToExtension(Platform.OS === 'ios' && (await phoneWidgetsPlaced()) ? saved : null);
   widgetPhoneFiles?.write('opened.json', JSON.stringify(useOpenedOnPhone.getState().opened));
   await refreshWidgets({
     profiles: saved,
@@ -155,20 +172,21 @@ function withLiveStatuses(profileId: string, previous: MachineSnapshot | undefin
 }
 
 /**
- * Keeps the widgets' snapshot current while Pane is open: at launch, when the saved computers
- * change (pairing, signing out), every two minutes in the foreground, and as the app leaves it.
+ * Keeps the widgets' snapshot and the hold menu current while Pane is open: at launch, when the
+ * saved computers change (pairing, signing out), every two minutes in the foreground, and as the
+ * app leaves it.
  */
 export function WidgetSnapshotSync(): null {
   const profiles = useHostsStore(state => state.profiles);
   useEffect(() => {
-    void refreshWidgetsNow();
+    void refreshFromApp();
   }, [profiles]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', status => {
-      if (status !== 'inactive') void refreshWidgetsNow();
+      if (status !== 'inactive') void refreshFromApp();
     });
     const timer = setInterval(() => {
-      if (AppState.currentState === 'active') void refreshWidgetsNow();
+      if (AppState.currentState === 'active') void refreshFromApp();
     }, REFRESH_MS);
     return () => {
       subscription.remove();

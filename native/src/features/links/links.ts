@@ -262,6 +262,16 @@ export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' 
   return link.tile ? `/?tile=${link.tile}` : '/';
 }
 
+/**
+ * The route a recognised link opens (what `+native-intent` rewrites it to, and where an iPhone
+ * hold-menu tap goes), or null for one Expo Router should match itself.
+ */
+export function linkHref(link: IncomingLink): string | null {
+  if (link.type === 'glasses') return '/settings/glasses';
+  if (link.type === 'home' || link.type === 'recent' || link.type === 'new') return placeHref(link);
+  return link.type === 'open' ? openHref(link.target) : null;
+}
+
 /** Where `/open` goes once it is on the target's host. */
 export type OpenRoute =
   | { pathname: '/approval/[notifyId]'; params: { notifyId: string; paneId?: string } }

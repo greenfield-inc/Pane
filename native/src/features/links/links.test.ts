@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
-import { isComputerPush, isPushForPane, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
+import { isComputerPush, isPushForPane, linkHref, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
 
 const work: RemotePaneConnectionProfile = { id: 'Work Mac:http://127.0.0.1:42157:abcd1234', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157', token: 't', transport: 'http+sse' };
 const home: RemotePaneConnectionProfile = { id: 'Home:https://home.tail.ts.net:efgh5678', label: 'Home', baseUrl: 'https://home.tail.ts.net', token: 't', transport: 'http+sse' };
@@ -281,5 +281,21 @@ describe('placeHref', () => {
 
   it('marks a computer link so Home shows that computer alone', () => {
     expect(openHref({ host: 'devbox', only: true })).toBe('/open?host=devbox&only=1');
+  });
+});
+
+describe('linkHref', () => {
+  it('turns every link a hold-menu item carries into the route it opens', () => {
+    const href = (link: string) => linkHref(parseIncomingLink(link));
+    expect(href('pane://home?tile=needs')).toBe('/?tile=needs');
+    expect(href('pane://home')).toBe('/');
+    expect(href('pane://approval/q%201?host=box')).toBe('/open?host=box&notifyId=q%201');
+    expect(href('pane://pane/p1?host=box')).toBe('/open?host=box&paneId=p1');
+    expect(href('pane://new?host=box')).toBe('/?sheet=new&host=box');
+    expect(href('pane://glasses')).toBe('/settings/glasses');
+  });
+
+  it('leaves a link it does not know to Expo Router', () => {
+    expect(linkHref(parseIncomingLink('pane://somewhere-else'))).toBeNull();
   });
 });
