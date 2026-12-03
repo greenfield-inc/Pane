@@ -3,49 +3,203 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { oneTapAnswers, quickAnswers } from '@/features/widgets/buildSnapshot';
-import { WIDGET_SNAPSHOT_VERSION } from '@/features/widgets/widgetSnapshot';
+import type { NotifyItem } from '@shared/types/notify';
 
-import { commandForWatchAnswer, openTargetForWatch } from './watchAnswers';
+import type { MachineFeed, MachineSnapshot } from '@/features/allMachines/allMachinesList';
+import { buildWidgetSnapshot, oneTapAnswers, quickAnswers } from '@/features/widgets/buildSnapshot';
+import { WIDGET_SNAPSHOT_VERSION, type WidgetSnapshot } from '@/features/widgets/widgetSnapshot';
 
-// The watch targets and the phone's WatchLink have no test target, and a field name that drifts
-// leaves every watch on "Open Pane on iPhone" with nothing failing. So the Swift files are read
-// as text: they must name every field of the snapshot the watch draws from.
+import { commandForWatchAnswer, openTargetForWatch, WATCH_OPEN } from './watchAnswers';
+
+// The watch targets and the phone's side of the link have no test target, and a field that drifts
+// leaves every watch on "Open Pane on iPhone" with nothing failing. So the Swift files are read as
+// text, and checked against a snapshot the phone really builds: what the phone's cut forwards
+// (WatchPayload.swift) must be in that snapshot, and every field the watch reads
+// (WatchSnapshot.swift) must arrive where it reads it, as the JSON type it reads it as.
 const native = path.join(__dirname, '..', '..', '..');
 const reader = readFileSync(path.join(native, 'targets', '_shared', 'WatchSnapshot.swift'), 'utf8');
 const card = readFileSync(path.join(native, 'targets', '_shared', 'WatchComplicationViews.swift'), 'utf8');
 const link = readFileSync(path.join(native, 'modules', 'pane-widgets', 'ios', 'WatchLink.swift'), 'utf8');
+const payload = readFileSync(path.join(native, 'modules', 'pane-widgets', 'ios', 'WatchPayload.swift'), 'utf8');
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type JsonObject = { [key: string]: Json };
+
+/** The one match of `pattern` in a Swift file, or a failure that names what is missing. */
+function found(source: string, pattern: RegExp, what: string): RegExpMatchArray {
+  const matches = [...source.matchAll(new RegExp(pattern.source, 'g'))];
+  if (matches.length !== 1 || !matches[0]) throw new Error(`Expected one ${what} in the Swift file, found ${matches.length}.`);
+  return matches[0];
+}
+
+const names = (list: string) => [...list.matchAll(/"(\w+)"/g)].map(match => match[1] ?? '');
+
+/** What WatchPayload.swift forwards, read from its own lines: the key lists it loops over. */
+const forwards = {
+  top: names(found(payload, /for key in \[([^\]]+)\] \{ cut\[key\] = root\[key\] \}/, 'list of top-level fields')[1] ?? ''),
+  question: names(found(payload, /for key in \[([^\]]+)\] \{ kept\[key\] = question\[key\] \}/, 'list of question fields')[1] ?? ''),
+  lists: names(found(payload, /for key in \[([^\]]+)\] \{\n\s+cut\[key\] = \(root\[key\]/, 'list of Pane lists')[1] ?? ''),
+  counts: [...(found(payload, /cut\["counts"\] = \[(.+)\]\n/, 'counts line')[1] ?? '').matchAll(/"(\w+)": counts\["(\w+)"\]/g)].map(match => match[1] ?? ''),
+  rows: Number(found(payload, /static let rowsOfAKind = (\d+)/, 'rowsOfAKind')[1]),
+  budget: Number(found(payload, /static let largestPayload = (\d+) \* 1024/, 'largestPayload')[1]) * 1024,
+};
+
+/** `pane://pane/<id>?host=<computer>` as `<computer>:pane:<id>`, as `WatchPayload.openValue` writes it. */
+function openValue(link: string): string {
+  const url = new URL(link);
+  const host = url.searchParams.get('host') ?? '';
+  const id = url.pathname.replace(/^\/+/, '');
+  return url.hostname === 'pane' && host && id ? `${host}:pane:${id}` : '';
+}
+
+/** A snapshot as WatchPayload.swift cuts it, driven by the key lists read from that file. */
+function cutForWatch(snapshot: WidgetSnapshot): JsonObject {
+  // SAFETY: a WidgetSnapshot is plain JSON; it is read here by key, as Swift reads it.
+  const root = JSON.parse(JSON.stringify(snapshot)) as JsonObject;
+  const object = (value: Json | undefined): JsonObject => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {});
+  const list = (value: Json | undefined): JsonObject[] => (Array.isArray(value) ? value.map(object) : []);
+  const cut: JsonObject = { seq: 1 };
+  for (const key of forwards.top) cut[key] = root[key] ?? null;
+  if (root.unreachable) cut.unreachable = { since: object(root.unreachable).since ?? '' };
+  cut.counts = Object.fromEntries(forwards.counts.map(key => [key, object(root.counts)[key] ?? null]));
+  cut.waiting = list(root.waiting).map(question => Object.fromEntries(forwards.question.flatMap(key => (key in question ? [[key, question[key] ?? null]] : []))));
+  for (const key of forwards.lists) {
+    cut[key] = list(root[key]).slice(0, forwards.rows).map(row => ({ name: row.name ?? '', at: row.at ?? 0, open: openValue(String(row.link ?? '')) }));
+  }
+  return cut;
+}
+
+const NOW = Date.parse('2026-12-03T10:24:00Z');
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
+
+interface Asked { id: string; title: string; ui?: NotifyItem['ui']; choices?: { label: string; recommended?: boolean }[]; from?: string }
+
+/** One computer with `working` Panes at work, `ready` ones finished and unseen, and what it asks. */
+function computer(key: string, { working, ready, asked, name = (index: number) => `pane-${index}`, offlineSince }: { working: number; ready: number; asked: Asked[]; name?(index: number): string; offlineSince?: number }): MachineFeed {
+  const ids = Array.from({ length: working + ready }, (_, index) => `p${index}`);
+  const snapshot = {
+    projects: [{ id: 1, name: 'Pane', sessions: ids.map((id, index) => ({ id, name: name(index), createdAt: ago(600), lastActivity: ago(index + 1), lastViewedAt: ago(300) })) }],
+    statuses: {
+      agentStatus: Object.fromEntries(ids.map((id, index) => [`tab-${id}`, index < working ? 'working' : 'idle'])),
+      agentStatusSession: Object.fromEntries(ids.map(id => [`tab-${id}`, id])),
+      agentType: {},
+      unseen: Object.fromEntries(ids.slice(working).map(id => [id, true])),
+    },
+    notify: {
+      machine: key, epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [],
+      items: asked.map(({ from = 'checkout', ...item }, index) => ({ ui: 'options', ...item, state: 'waiting', createdAt: NOW - (index + 1) * 60_000, source: { name: from, agent: 'Claude' } })),
+    },
+    sessions: [],
+  // SAFETY: a fixture with the fields the snapshot builder reads; the lists' other fields are not needed.
+  } as unknown as MachineSnapshot;
+  return { key, name: 'Studio Mac', snapshot, ...(offlineSince === undefined ? {} : { offlineSince }) };
+}
+
+const build = (feed: MachineFeed) => buildWidgetSnapshot({ computers: [{ feed, color: { light: '#2563eb', dark: '#60a5fa' }, history: null }], updatedAt: NOW, now: NOW, clock });
+
+const everyKind: Asked[] = [
+  { id: 'q-approve', title: 'Q-41: Approve plan v2?', ui: 'approve' },
+  { id: 'q-two', title: 'Q-40: Merge now?', choices: [{ label: 'Merge', recommended: true }, { label: 'Wait' }] },
+  { id: 'q-three', title: 'Q-38: Which cache?', choices: [{ label: 'Redis' }, { label: 'In-memory' }, { label: 'Skip caching' }] },
+  { id: 'q-ask', title: 'Q-36: What should the title be?', ui: 'ask' },
+];
+/** A snapshot with every kind of question and both lists, and one from a computer that stopped answering. */
+const samples = [cutForWatch(build(computer('devbox', { working: 8, ready: 2, asked: everyKind }))), cutForWatch(build(computer('devbox', { working: 1, ready: 0, asked: [], offlineSince: NOW - 44 * 60_000 })))];
 
 describe('the watch reads the snapshot the phone builds', () => {
   it('accepts the version the phone writes', () => {
     expect(reader).toContain(`static let supportedVersion = ${WIDGET_SNAPSHOT_VERSION}`);
   });
 
-  it('is sent, and reads, the same fields', () => {
-    for (const field of ['version', 'updatedAt', 'state']) {
-      expect(link).toContain(`"${field}"`);
-      expect(reader).toContain(`root["${field}"]`);
+  it('is sent only fields the phone\'s snapshot has', () => {
+    const snapshot = build(computer('devbox', { working: 8, ready: 2, asked: everyKind }));
+    for (const key of forwards.top) expect(snapshot).toHaveProperty(key);
+    for (const key of forwards.counts) expect(snapshot.counts).toHaveProperty(key);
+    for (const question of snapshot.waiting) for (const key of forwards.question) expect(question).toHaveProperty(key);
+    expect(forwards.lists).toEqual(['working', 'ready']);
+    for (const key of forwards.lists) expect(snapshot).toHaveProperty(key);
+    expect(snapshot.working[0]).toMatchObject({ name: expect.any(String), at: expect.any(Number), link: expect.stringMatching(/^pane:\/\/pane\//) });
+    // The phone keeps more rows than the watch lists, so the watch can say how many more there are.
+    expect(snapshot.working.length).toBeGreaterThan(forwards.rows);
+    expect(samples[0]?.working).toHaveLength(forwards.rows);
+  });
+
+  it('reads every field where the phone puts it, as the type the phone writes', () => {
+    // Where each of the reader's dictionaries comes from in the payload.
+    const questions = samples.flatMap(sample => sample.waiting as JsonObject[]);
+    const containers: Record<string, JsonObject[]> = {
+      root: samples,
+      counts: samples.map(sample => sample.counts as JsonObject),
+      unreachable: samples.flatMap(sample => (sample.unreachable ? [sample.unreachable as JsonObject] : [])),
+      row: samples.flatMap(sample => [...(sample.working as JsonObject[]), ...(sample.ready as JsonObject[])]),
+      question: questions,
+      answer: questions.flatMap(question => [...(question.quick as JsonObject[]), ...(question.options as JsonObject[])]),
+    };
+    // `fields` is a question in `question(_:)` and one answer in `answers(_:)`.
+    const inQuestion = reader.slice(reader.indexOf('private static func question('), reader.indexOf('private static func quick('));
+    const inAnswers = reader.slice(reader.indexOf('private static func answers('), reader.indexOf('private static func wholeNumber('));
+    const sourceOf = (name: string, at: number): string => {
+      if (name !== 'fields') return name;
+      const line = reader.slice(reader.lastIndexOf('\n', at), reader.indexOf('\n', at));
+      return inAnswers.includes(line) && !inQuestion.includes(line) ? 'answer' : 'question';
+    };
+    const jsonType: Record<string, string> = { String: 'string', Bool: 'boolean', NSNumber: 'number', time: 'number', wholeNumber: 'number', '[String: Any]': 'object', '[Any]': 'array', rows: 'array', quick: 'array', answers: 'array' };
+    const typeOf = (value: Json) => (Array.isArray(value) ? 'array' : typeof value);
+
+    const reads = [
+      ...[...reader.matchAll(/(\w+)\??\["(\w+)"\] as\? (String|Bool|NSNumber|\[String: Any\]|\[Any\])/g)].map(match => ({ from: sourceOf(match[1] ?? '', match.index), field: match[2] ?? '', as: match[3] ?? '' })),
+      ...[...reader.matchAll(/\b(time|wholeNumber|rows|quick|answers)\((\w+)\["(\w+)"\]\)/g)].map(match => ({ from: sourceOf(match[2] ?? '', match.index), field: match[3] ?? '', as: match[1] ?? '' })),
+    ];
+    // Every dictionary access in the reader is one of those two shapes: none goes unchecked.
+    expect(reads).toHaveLength([...reader.slice(0, reader.indexOf('// MARK: - What the views say')).matchAll(/\w\??\["\w+"\]/g)].length);
+    expect(reads.length).toBeGreaterThan(20);
+
+    for (const read of reads) {
+      const holders = (containers[read.from] ?? []).filter(holder => holder[read.field] !== undefined && holder[read.field] !== null);
+      // Sent by the phone at least once, in the place the watch looks for it...
+      expect(holders.length, `the watch reads ${read.from}["${read.field}"], which the phone never sends`).toBeGreaterThan(0);
+      // ...and always as the type the watch reads, or it would fall back without a word.
+      for (const holder of holders) expect(typeOf(holder[read.field] ?? null), `${read.from}["${read.field}"]`).toBe(jsonType[read.as]);
     }
-    expect(link).toContain('root["unreachable"]');
-    expect(reader).toContain('root["unreachable"]');
-    for (const count of ['needs', 'working', 'ready']) {
-      expect(link).toContain(`counts["${count}"]`);
-      expect(reader).toContain(`counts["${count}"]`);
-    }
-    expect(link).toContain('["id", "kind", "from", "question", "at", "quick", "options", "reply"]');
-    for (const field of ['id', 'kind', 'from', 'question', 'at', 'quick', 'options', 'reply']) expect(reader).toContain(`fields["${field}"]`);
-    // The Panes under Working and Ready in the watch app's Recents: a name and a time each.
-    expect(link).toContain('for key in ["working", "ready"]');
-    for (const list of ['working', 'ready']) expect(reader).toContain(`root["${list}"]`);
-    // What a tap on such a row sends back, so the iPhone can open the Pane.
-    expect(link).toContain('"open": WatchLink.openValue(row["link"] as? String)');
-    expect(reader).toContain('row["open"]');
-    for (const field of ['name', 'at']) {
-      expect(link).toContain(`"${field}": row["${field}"]`);
-      expect(reader).toContain(`row["${field}"]`);
-    }
-    expect(reader).toContain('root["seq"]');
-    expect(link).toContain('"seq"');
+  });
+
+  it('gets a send number with every snapshot', () => {
+    expect(payload).toContain('["seq": NSNumber(value: number)]');
+    expect(link).toContain('WatchPayload.cut(json, number: WatchLink.nextNumber())');
+  });
+});
+
+describe('the size of what the watch is sent', () => {
+  const bytes = (cut: JsonObject) => new TextEncoder().encode(JSON.stringify(cut)).length;
+  const long = (length: number, word: string) => word.repeat(Math.ceil(length / word.length)).slice(0, length);
+
+  it('stays under the budget for the worst snapshot Pane\'s own limits allow', () => {
+    // Pane refuses a title over 160 characters and warns past four choices; the phone keeps six
+    // questions and twelve Panes of a kind. Names and choices here are far longer than any real one.
+    const asked: Asked[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `q-${index}-${long(48, 'id')}`,
+      title: long(160, `Q-${index}: which of these should the agent do next? `),
+      from: long(80, 'a-session-with-a-very-long-name-'),
+      choices: Array.from({ length: 4 }, (_unused, choice) => ({ label: long(80, `choice ${choice} with many words `), recommended: choice === 0 })),
+    }));
+    const worst = build(computer('a-computer-with-a-long-saved-id', { working: 20, ready: 20, asked, name: index => long(100, `pane-${index}-with-a-very-long-branch-name-`) }));
+    expect(worst.waiting).toHaveLength(6);
+    expect(worst.working).toHaveLength(12);
+    const size = bytes(cutForWatch(worst));
+    expect(size).toBeGreaterThan(6_000);
+    // A third of the budget, so a later field has room without anyone noticing too late.
+    expect(size).toBeLessThan(forwards.budget / 2);
+    expect(forwards.budget).toBe(32 * 1024);
+  });
+
+  it('is cut down on the phone when choices are longer than any limit, since none is enforced', () => {
+    const asked: Asked[] = Array.from({ length: 6 }, (_, index) => ({ id: `q-${index}`, title: `Q-${index}: pick one`, choices: [{ label: long(4_000, 'a ') }, { label: long(4_000, 'b ') }] }));
+    expect(bytes(cutForWatch(build(computer('devbox', { working: 1, ready: 0, asked }))))).toBeGreaterThan(forwards.budget);
+    // So WatchPayload.swift drops Recents, then questions from the end, and says what it dropped.
+    expect(payload).toContain('if text.utf8.count > largestPayload {');
+    expect(payload).toContain('waiting.removeLast()');
+    expect(link).toContain('if let dropped = cut.dropped {');
   });
 });
 
@@ -118,8 +272,23 @@ describe('a tap in the watch app', () => {
   });
 
   it('opens a Pane row on the iPhone in the form the phone reads', () => {
-    expect(screens).toContain('model.send("open", to: open)');
-    expect(openTargetForWatch('devbox:pane:apk')).toEqual({ hostProfileId: 'devbox', paneId: 'apk' });
+    expect(screens).toContain(`model.send("${WATCH_OPEN}", to: open)`);
+    // The value the phone's cut writes for a real row is one `openTargetForWatch` takes apart again.
+    expect(payload).toContain('"open": WatchPayload.openValue(row["link"] as? String)');
+    expect(payload).toContain('"\\(host):pane:\\(id)"');
+    const row = (samples[0]?.working as JsonObject[])[0];
+    expect(row?.open).toBe('devbox:pane:p0');
+    expect(openTargetForWatch(String(row?.open))).toEqual({ hostProfileId: 'devbox', paneId: 'p0' });
+  });
+
+  it('opens a question on the iPhone by the id the phone gave it', () => {
+    // "Open on iPhone" sends the question's own id with the value the phone treats as "open".
+    expect(screens).toContain(`WatchQuickAnswer(label: "Open on iPhone", value: "${WATCH_OPEN}")`);
+    const question = (samples[0]?.waiting as JsonObject[]).find(asked => String(asked.id).endsWith('q-approve'));
+    expect(question?.id).toBe('devbox:question:q-approve');
+    expect(openTargetForWatch(String(question?.id))).toEqual({ hostProfileId: 'devbox', notifyId: 'q-approve' });
+    // An id that names neither a question nor a Pane opens nothing.
+    expect(openTargetForWatch('devbox')).toBeNull();
   });
 
   it('checks the link with a message the iPhone answers without JavaScript', () => {

@@ -51,6 +51,25 @@ private struct ListParts {
     .accessibilityHint("Opens this Pane on your iPhone")
   }
 
+  /// "3 more on iPhone", under a list the iPhone sent only the first rows of
+  /// (WatchPayload.swift keeps six of a kind, and none in a snapshot cut for
+  /// size). `count` is how many there are; nil is a count the iPhone can't
+  /// vouch for, and then nothing is said.
+  @ViewBuilder func more(_ count: Int?, shown: Int) -> some View {
+    if let count, count > shown {
+      Text(shown == 0 ? "\(count) on iPhone" : "\(count - shown) more on iPhone")
+        .font(.system(size: 13))
+        .foregroundStyle(look.muted)
+        .padding(.horizontal, 9)
+        .accessibilityLabel(shown == 0 ? "\(count) on your iPhone" : "\(count - shown) more on your iPhone")
+    }
+  }
+
+  /// Whether a kind of Pane gets its header: it has rows, or the count says there are some the iPhone sent no rows for.
+  func lists(_ rows: [WatchPaneRow], count: Int?) -> Bool {
+    !rows.isEmpty || (count ?? 0) > 0
+  }
+
   /// "Updated 3 min ago", amber once the data is old.
   @ViewBuilder func footer(_ snapshot: WatchSnapshot, now: Date) -> some View {
     if let age = snapshot.ageText(now: now) {
@@ -84,11 +103,12 @@ struct NeedsListView: View {
           }
           .buttonStyle(WatchPressStyle())
         }
-        if !model.snapshot.workingRows.isEmpty {
+        if parts.lists(model.snapshot.workingRows, count: model.snapshot.working) {
           parts.header("Working")
           ForEach(Array(model.snapshot.workingRows.enumerated()), id: \.offset) { _, row in
             parts.paneRow(.working, row, now: now, model: model)
           }
+          parts.more(model.snapshot.working, shown: model.snapshot.workingRows.count)
         }
         parts.footer(model.snapshot, now: now)
       }
@@ -141,19 +161,23 @@ struct RecentsView: View {
             .buttonStyle(WatchPressStyle())
           }
         }
-        if !snapshot.workingRows.isEmpty {
+        let working = parts.lists(snapshot.workingRows, count: snapshot.working)
+        let ready = parts.lists(snapshot.readyRows, count: snapshot.ready)
+        if working {
           parts.header("Working")
           ForEach(Array(snapshot.workingRows.enumerated()), id: \.offset) { _, row in
             parts.paneRow(.working, row, now: now, model: model)
           }
+          parts.more(snapshot.working, shown: snapshot.workingRows.count)
         }
-        if !snapshot.readyRows.isEmpty {
+        if ready {
           parts.header("Ready")
           ForEach(Array(snapshot.readyRows.enumerated()), id: \.offset) { _, row in
             parts.paneRow(.ready, row, now: now, model: model)
           }
+          parts.more(snapshot.ready, shown: snapshot.readyRows.count)
         }
-        if asking.isEmpty && snapshot.workingRows.isEmpty && snapshot.readyRows.isEmpty {
+        if asking.isEmpty && !working && !ready {
           Text("Nothing running").font(.system(size: 14)).foregroundStyle(look.muted)
         }
         parts.footer(snapshot, now: now)
