@@ -194,7 +194,14 @@ function approvalsFrame(page: Page) {
     probe.remove();
     const listBox = list.getBoundingClientRect();
     const besideBox = beside.getBoundingClientRect();
+    // The list's resize handle: both halves of its strip reach the pointer (nothing clips it).
+    const handle = document.querySelector<HTMLElement>('[role="separator"][aria-label="Resize approvals list"]');
+    const handleBox = handle?.getBoundingClientRect();
+    const handleWhole = handleBox
+      ? [handleBox.left + 1, handleBox.right - 1].every((x) => handle?.contains(document.elementFromPoint(x, handleBox.top + handleBox.height / 2)))
+      : null;
     return {
+      handleWhole,
       windowBase,
       listBackground: getComputedStyle(list).backgroundColor,
       besideBackground: getComputedStyle(beside).backgroundColor,
@@ -241,6 +248,7 @@ for (const theme of THEMES) {
       expect(frame.besideRadius).toBe(0);
     }
     expect(frame.besideBackground).not.toBe(frame.listBackground);
+    expect(frame.handleWhole, 'the list resize handle is not clipped').toBe(true);
     // The reply box is a tinted field, not an outline.
     expect(frame.replyBackground).not.toBe(TRANSPARENT);
     expect(frame.replyBorder).toBe(TRANSPARENT);
