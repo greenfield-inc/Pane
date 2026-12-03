@@ -1,0 +1,164 @@
+// node --test scripts/ci-asc-testflight-external.test.mjs
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  AscError, builtFromCommit, changeTitles, chooseGroups, explainRefusal, release, waitForBuild, whatsNewText,
+} from './ci-asc-testflight-external.mjs';
+
+const SHA = 'a'.repeat(40);
+const PREV = 'b'.repeat(40);
+const group = (id, name, isInternalGroup) => ({ id, attributes: { name, isInternalGroup } });
+const GROUPS = [group('1', 'Team', true), group('2', 'Friends', false), group('3', 'Public', false)];
+
+test('every external group gets the build when no names are set', () => {
+  assert.deepEqual(chooseGroups(GROUPS, undefined).groups.map((g) => g.id), ['2', '3']);
+  assert.deepEqual(chooseGroups(GROUPS, ' , ').groups.map((g) => g.id), ['2', '3']);
+});
+
+test('TESTFLIGHT_EXTERNAL_GROUPS picks groups by name and names the missing ones', () => {
+  const { groups, missing } = chooseGroups(GROUPS, 'Public, Nobody');
+  assert.deepEqual(groups.map((g) => g.id), ['3']);
+  assert.deepEqual(missing, ['Nobody']);
+});
+
+test('change titles come from squash subjects and merge-commit bodies, pull requests only', () => {
+  assert.deepEqual(changeTitles([
+    { subject: 'Widgets: pinned (#1888)', body: '' },
+    { subject: 'Merge pull request #12 from org/branch', body: '\nFix the thing\n\nMore text' },
+    { subject: 'Merge pull request #13 from org/other', body: '' },
+    { subject: 'release: v2.4.270', body: '' },
+  ]), ['Widgets: pinned (#1888)', 'Fix the thing (#12)']);
+});
+
+test('What to Test lists the changes and ends with the commit, which reads back', () => {
+  const text = whatsNewText({ titles: ['One (#1)', 'Two (#2)'], sha: SHA });
+  assert.equal(text, `Changes since the previous TestFlight build:\n• One (#1)\n• Two (#2)\n\nBuilt from ${SHA}.`);
+  assert.equal(builtFromCommit(text), SHA);
+  assert.equal(builtFromCommit('Hand-typed notes'), null);
+});
+
+test('What to Test says when the previous commit is unknown or nothing merged', () => {
+  assert.match(whatsNewText({ titles: null, sha: SHA }), /^The previous TestFlight build has no commit on record/);
+  assert.match(whatsNewText({ titles: [], sha: SHA }), /^No pull requests merged/);
+});
+
+test('What to Test stays within 4000 characters and says how many were left out', () => {
+  const titles = Array.from({ length: 200 }, (_, i) => `A long pull request title number ${i} that takes room (#${i})`);
+  const text = whatsNewText({ titles, sha: SHA });
+  assert.ok(text.length <= 4000, `length ${text.length}`);
+  const kept = text.split('\n').filter((line) => line.startsWith('• ')).length;
+  assert.match(text, new RegExp(`…and ${200 - kept} more\\.`));
+  assert.equal(builtFromCommit(text), SHA);
+});
+
+const err = (status, detail, code = 'ENTITY_ERROR') => new AscError(status, { errors: [{ code, title: 'Refused', detail }] });
+const SUBMIT = { name: 'submit', what: 'submit build 30 for Beta App Review', manual: 'submit build 30 for review by hand.' };
+const GROUPS_STEP = { name: 'groups', what: 'add build 30 to the external groups', manual: 'add it by hand.' };
+
+test('an already submitted or approved build counts as submitted', () => {
+  assert.deepEqual(explainRefusal(SUBMIT, err(409, 'This build has already been submitted.'), '30'), { done: true });
+  assert.deepEqual(explainRefusal(SUBMIT, err(409, 'The build is already approved.'), '30'), { done: true });
+  assert.deepEqual(explainRefusal(GROUPS_STEP, err(409, 'The build is already in the group.'), '30'), { done: true });
+});
+
+test('refusals name what to do in App Store Connect', () => {
+  assert.match(explainRefusal(SUBMIT, err(403, 'You must accept the latest agreement.', 'FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED'), '30').warning, /Account Holder must accept/);
+  assert.match(explainRefusal(SUBMIT, err(409, 'Beta contact email is missing.'), '30').warning, /Fill in Test Information/);
+  assert.match(explainRefusal(SUBMIT, err(422, 'Missing export compliance.'), '30').warning, /export compliance answer/);
+  assert.match(explainRefusal(SUBMIT, err(409, 'Another build is already in review for this version.'), '30').warning, /another build of this version/);
+  assert.match(explainRefusal(SUBMIT, err(401, 'Bad token', 'NOT_AUTHORIZED'), '30').warning, /did not accept the API key/);
+  assert.match(explainRefusal(GROUPS_STEP, err(403, 'Nope', 'FORBIDDEN_ERROR'), '30').warning, /Admin or App Manager/);
+  assert.match(explainRefusal(GROUPS_STEP, err(500, 'Oops'), '30').warning, /^App Store Connect refused .*Add it by hand\.$/);
+});
+
+/** `routes` are [prefix, answer] pairs; an answer is a function of the request body. */
+function fakeApi(routes) {
+  const calls = [];
+  const request = async (method, path, body) => {
+    calls.push({ method, path, body });
+    for (const [match, answer] of routes) {
+      if (`${method} ${path}`.startsWith(match)) return answer(body);
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  };
+  return { request, calls };
+}
+
+test('waiting polls until the build is VALID and gives up at the deadline', async () => {
+  let clock = 0;
+  const states = ['PROCESSING', 'VALID'];
+  const { request } = fakeApi([['GET /builds?', () => ({ data: [{ id: 'b1', attributes: { processingState: states.shift() } }] })]]);
+  const sleep = async (ms) => { clock += ms; };
+  const ok = await waitForBuild({ request, appId: 'app', number: '30', timeoutMs: 10_000, intervalMs: 1000, sleep, now: () => clock });
+  assert.equal(ok.build.id, 'b1');
+  assert.equal(clock, 1000);
+
+  const missing = fakeApi([['GET /builds?', () => ({ data: [] })]]);
+  const late = await waitForBuild({ request: missing.request, appId: 'app', number: '30', timeoutMs: 5000, intervalMs: 1000, sleep, now: () => clock });
+  assert.equal(late.timedOut, true);
+});
+
+test('a processed build gets What to Test, the external groups and a review submission', async () => {
+  const { request, calls } = fakeApi([
+    ['GET /apps?', () => ({ data: [{ id: 'app' }] })],
+    ['GET /builds?filter[app]=app&filter[version]=30', () => ({ data: [{ id: 'b30', attributes: { processingState: 'VALID' } }] })],
+    ['GET /builds?filter[app]=app&sort', () => ({ data: [{ id: 'b30' }, { id: 'b29' }] })],
+    ['GET /builds/b29/betaBuildLocalizations', () => ({ data: [{ id: 'l29', attributes: { locale: 'en-US', whatsNew: `x\n\nBuilt from ${PREV}.` } }] })],
+    ['GET /builds/b30/betaBuildLocalizations', () => ({ data: [] })],
+    ['POST /betaBuildLocalizations', () => null],
+    ['GET /betaGroups?', () => ({ data: GROUPS })],
+    ['POST /builds/b30/relationships/betaGroups', () => null],
+    ['POST /betaAppReviewSubmissions', () => { throw err(409, 'The build has already been submitted for review.'); }],
+  ]);
+  const seen = [];
+  const result = await release({
+    request, bundleId: 'com.example', number: '30', sha: SHA, wantedGroups: '',
+    changes: (from, to) => { seen.push([from, to]); return ['Thing (#5)']; },
+    sleep: async () => {}, log: () => {},
+  });
+  assert.deepEqual(seen, [[PREV, SHA]]);
+  assert.deepEqual(result.warnings, []);
+  const loc = calls.find((c) => c.method === 'POST' && c.path === '/betaBuildLocalizations');
+  assert.equal(loc.body.data.attributes.locale, 'en-US');
+  assert.match(loc.body.data.attributes.whatsNew, /• Thing \(#5\)/);
+  const add = calls.find((c) => c.path === '/builds/b30/relationships/betaGroups');
+  assert.deepEqual(add.body.data.map((g) => g.id), ['2', '3']);
+  assert.ok(result.done.some((line) => /already done/.test(line)));
+  assert.ok(!calls.some((c) => /appStoreVersion|reviewSubmissions/.test(c.path)), 'never touches the App Store version or App Store review');
+});
+
+test('a refused step warns and the later steps still run', async () => {
+  const { request, calls } = fakeApi([
+    ['GET /apps?', () => ({ data: [{ id: 'app' }] })],
+    ['GET /builds?filter[app]=app&filter[version]=30', () => ({ data: [{ id: 'b30', attributes: { processingState: 'VALID' } }] })],
+    ['GET /builds?filter[app]=app&sort', () => ({ data: [] })],
+    ['GET /builds/b30/betaBuildLocalizations', () => ({ data: [{ id: 'l30', attributes: { locale: 'en-US' } }] })],
+    ['PATCH /betaBuildLocalizations/l30', () => null],
+    ['GET /betaGroups?', () => { throw err(403, 'You must accept the latest agreement.', 'FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED'); }],
+    ['POST /betaAppReviewSubmissions', () => null],
+  ]);
+  const result = await release({
+    request, bundleId: 'com.example', number: '30', sha: SHA, wantedGroups: undefined,
+    changes: () => assert.fail('no previous commit, so no git log'), sleep: async () => {}, log: () => {},
+  });
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /Account Holder must accept/);
+  assert.ok(calls.some((c) => c.method === 'PATCH'));
+  assert.ok(calls.some((c) => c.path === '/betaAppReviewSubmissions'));
+});
+
+test('a build that never finishes processing warns and changes nothing', async () => {
+  let clock = 0;
+  const { request, calls } = fakeApi([
+    ['GET /apps?', () => ({ data: [{ id: 'app' }] })],
+    ['GET /builds?', () => ({ data: [{ id: 'b30', attributes: { processingState: 'PROCESSING' } }] })],
+  ]);
+  const result = await release({
+    request, bundleId: 'com.example', number: '30', sha: SHA, changes: () => [],
+    timeoutMs: 30 * 60_000, intervalMs: 60_000, sleep: async (ms) => { clock += ms; }, now: () => clock, log: () => {},
+  });
+  assert.match(result.warnings[0], /still processing after 30 minutes/);
+  assert.equal(clock, 30 * 60_000);
+  assert.ok(calls.every((c) => c.method === 'GET'));
+});
