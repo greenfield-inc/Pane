@@ -4,7 +4,18 @@
 # Allowed: plan, init, fmt, validate, output, show, state list, state show, providers, graph, console, version
 # Blocked: destroy, apply, taint, untaint, state rm, state mv, force-unlock, workspace delete, import
 
-INPUT=$(cat)
+# Fast path: this hook runs before every Bash call, and on Windows each
+# subprocess (cat, jq, sed, grep) costs tens of milliseconds or more. Read
+# stdin and rule out non-Terraform input with shell builtins only; the case
+# match is case-insensitive, like the grep -i checks below.
+IFS= read -r -d '' INPUT || true
+shopt -s nocasematch
+case "$INPUT" in
+  *terraform*|*tofu*|*terragrunt*) ;;
+  *) exit 0 ;;
+esac
+shopt -u nocasematch
+
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 
 # Exit early if no command or not a terraform command
