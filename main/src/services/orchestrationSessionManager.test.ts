@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { quoteToken } from './chatTabs/launch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from './configManager';
 import { PaneChatManager } from './paneChatManager';
@@ -987,7 +988,7 @@ describe('OrchestrationSessionManager', () => {
           port.midTurn.mockReturnValue(true);
           const switched = await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent');
           const snapshot = snapshotFolder(lead.id, switched.session.agentFarmSnapshot);
-          const command = `agent-farm run tyler/sales --snapshot ${snapshot}`;
+          const command = `agent-farm run tyler/sales --snapshot ${quoteToken(snapshot)}`;
           expect(switched).toMatchObject({ effect: 'kept', applied: 'after-turn', previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, session: { agent: 'claude', agentProfile: { ref: 'tyler/sales' }, launchCommand: command } });
           expect(switched.session.agentFarmSnapshot).not.toBe(lead.snapshot);
           // D4-A: the new profile resolves before anything stops.
