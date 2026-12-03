@@ -6,6 +6,7 @@ import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { Kbd } from './Kbd';
 import { initialActiveIndex } from './dropdownNavigation';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
+import { useGlassExit } from '../../hooks/useGlassExit';
 import { Tooltip } from './Tooltip';
 import { Check } from 'lucide-react';
 
@@ -134,6 +135,7 @@ export function Dropdown({
   const triggerRef = useRef<HTMLElement>(null);
   const contextFocus = useRef<HTMLElement | null>(null);
   const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const menu = useGlassExit(isOpen, contentRef);
 
   /** `focusBefore`: what had focus before the trigger took it, when the caller moved focus first. */
   const openContextMenu = (focusBefore: Element | null = document.activeElement) => {
@@ -171,6 +173,8 @@ export function Dropdown({
     item.onClick?.();
 
     if (item.closeOnSelect ?? closeOnSelect) {
+      // A chosen item hands over to what it opens: the menu goes at once, not fading.
+      menu.skipFade();
       handleClose();
     }
   };
@@ -238,7 +242,9 @@ export function Dropdown({
       case 'Tab':
         // Deliberately not preventDefault: close, and let Tab continue from the trigger
         // that handleClose refocuses. Otherwise focus escapes the portal (which sits at
-        // the end of <body>) while the menu stays open.
+        // the end of <body>) while the menu stays open. It goes at once, not fading:
+        // a closing menu left in the DOM would move where Tab continues from.
+        menu.skipFade();
         handleClose();
         break;
       // Escape is handled by the document listener below.
@@ -405,11 +411,15 @@ export function Dropdown({
       </Slot>
 
       {/* Dropdown Menu - rendered via portal to escape overflow clipping */}
-      {isOpen && createPortal(
+      {menu.shown && createPortal(
         <div
-          id={menuId}
+          id={menu.closing ? undefined : menuId}
           ref={contentRef}
-          role={formLabel ? 'dialog' : 'menu'}
+          // Closed, it stays while its glass fades out, out of reach.
+          data-state={menu.closing ? 'closed' : 'open'}
+          aria-hidden={menu.closing || undefined}
+          inert={menu.closing}
+          role={menu.closing ? undefined : formLabel ? 'dialog' : 'menu'}
           aria-label={formLabel ?? menuLabel}
           aria-orientation={formLabel ? undefined : 'vertical'}
           onKeyDown={handleMenuKeyDown}

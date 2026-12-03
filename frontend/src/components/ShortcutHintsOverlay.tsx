@@ -18,7 +18,7 @@ export function ShortcutHintsOverlay({ isVisible, shortcuts }: ShortcutHintsOver
   return (
     // pointer-events-none: overlay is informational only, does not intercept clicks or keys
     <div className="fixed inset-0 z-popover flex items-center justify-center pointer-events-none">
-      <div className="pane-glass pane-glass-dialog p-6 max-w-md w-full animate-fade-in">
+      <div className="pane-glass pane-glass-dialog p-6 max-w-md w-full">
         <div className="text-center mb-4">
           <h3 className="text-sm font-medium text-text-secondary">Terminal Shortcuts</h3>
           <p className="text-xs text-text-tertiary mt-1">Release to dismiss</p>

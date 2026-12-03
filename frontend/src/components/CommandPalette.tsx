@@ -415,17 +415,21 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
     ? [...buildMachineSearchItems(machineViews), ...localItems.filter(item => item.kind === 'command')]
     : localItems,
   [isOpen, allMachines, machineViews, localItems]);
+  // Closing, the palette fades out over what it last showed, not "No results".
+  const [lastOpenItems, setLastOpenItems] = useState(items);
+  if (isOpen && lastOpenItems !== items) setLastOpenItems(items);
+  const shownItems = isOpen ? items : lastOpenItems;
 
   // Actions read their item from the current sources: a rename or pin shows at once, and a removed item leaves Actions.
-  const itemByKey = useMemo(() => new Map(items.map(item => [item.key, item])), [items]);
+  const itemByKey = useMemo(() => new Map(shownItems.map(item => [item.key, item])), [shownItems]);
   const actionsItem = actionsKey ? itemByKey.get(actionsKey) ?? null : null;
 
   const results = useMemo(() => {
     const start = performance.now();
-    const ranked = searchItems(items, { query, filter: chosenFilter });
+    const ranked = searchItems(shownItems, { query, filter: chosenFilter });
     performance.measure('pane:search', { start, end: performance.now() });
     return ranked;
-  }, [items, query, chosenFilter]);
+  }, [shownItems, query, chosenFilter]);
 
   const actions = useMemo(() => {
     if (!actionsItem) return [];
@@ -598,10 +602,9 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       isOpen={isOpen}
       onClose={onClose}
       initialFocusRef={inputRef}
-      // Cmd+Shift+P is a hundred-times-a-day reflex. Anything between the
-      // keystroke and a focused input reads as the app being slow, not as
-      // polish, so the launcher does not animate in.
-      instant
+      // Cmd+Shift+P is a hundred-times-a-day reflex: it fades in with its glass
+      // but is already showing on the frame after the key, and the input has
+      // focus at once (index.css, "Floating glass motion").
       closeOnEscape={!actionsItem}
       showCloseButton={false}
       size="xl"

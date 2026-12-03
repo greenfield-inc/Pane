@@ -707,6 +707,72 @@ body.understory {
   border-color: var(--color-border-primary);
 }
 
+/* Floating glass motion (glass plan, D4). Glass fades in and out as one piece
+   with its blur: the opacity sits on the element that blurs, since an ancestor
+   below 1 would cut the blur off from what is behind it. The first frame is
+   already one frame in (the negative delay), so the frame after the key press
+   shows the palette. Closing is shorter than opening. A Radix dialog stays
+   mounted while the hold animation on its content runs, which is how its
+   glass gets to fade out; Dropdown keeps a closing menu for the same time.
+   `data-motion="instant"` (Modal's `instant`) opts out. Reduce Motion makes
+   both a 120 ms crossfade. A background window keeps them running (the pause at
+   the top of this file would hold one half-faded); a hidden one skips them. */
+@keyframes pane-glass-in {
+  from { opacity: 0; }
+}
+
+@keyframes pane-glass-out {
+  to { opacity: 0; }
+}
+
+@keyframes pane-glass-hold {
+  to { visibility: visible; }
+}
+
+.pane-glass,
+.pane-glass-scrim {
+  animation: pane-glass-in var(--duration-glass-in) var(--ease-out-strong) -16ms both;
+}
+
+:is(.pane-glass, .pane-glass-scrim)[data-state='closed'],
+[data-pane-part='dialog'][data-state='closed'] > .pane-glass {
+  animation: pane-glass-out var(--duration-glass-out) var(--ease-out-strong) both;
+  pointer-events: none;
+}
+
+[data-pane-part='dialog'][data-state='closed'] {
+  animation: pane-glass-hold var(--duration-glass-out) linear;
+  pointer-events: none;
+}
+
+.pane-glass-scrim[data-motion='instant'],
+[data-pane-part='dialog'][data-motion='instant'],
+[data-pane-part='dialog'][data-motion='instant'] > .pane-glass {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-glass-in: var(--duration-crossfade);
+    --duration-glass-out: var(--duration-crossfade);
+  }
+}
+
+html.window-blurred :is(.pane-glass, .pane-glass-scrim, [data-pane-part='dialog']) {
+  animation-play-state: running !important;
+}
+
+html.window-hidden :is(.pane-glass, .pane-glass-scrim, [data-pane-part='dialog']) {
+  animation: none !important;
+}
+
+/* Reduce Motion: the sidebar's dock is a crossfade of the whole window
+   (utils/sidebarDock.ts, changeSidebarDock). */
+html[data-dock-crossfade]::view-transition-old(root),
+html[data-dock-crossfade]::view-transition-new(root) {
+  animation-duration: var(--duration-crossfade, 120ms);
+}
+
 .pane-drag-area {
   -webkit-app-region: drag;
 }
@@ -799,12 +865,6 @@ body.understory {
   transform: scale(0.97);
   transition-duration: var(--duration-press);
 }
-
-/* `.pane-reveal` marks a width/height reveal — the sidebar slot, the terminal
-   rail, the terminal dock. It carries no styles of its own: the transition lives
-   on the element as Tailwind utilities, and this is the handle reduced motion
-   uses to collapse all three at once. Deliberately not `will-change`, which
-   cannot promote a layout property and would only cost. */
 
 /* Press feedback for touch. `.pane-press` assumes a pointer that can hover, so
    its colour half does the confirming and the scale is a bonus. A finger has no
@@ -1620,9 +1680,12 @@ html.window-hidden .skeleton-fade-out {
 }
 
 /* ---------------------------------------------------------------------------
-   No chrome motion. Layout reveals, hover colour fades, menu/dialog entrances
-   and exits all happen instantly. The only motion left is information:
-   spinners, pulses, progress sweeps and status rings that say "busy".
+   No chrome motion. Layout reveals, hover colour fades and the old menu/dialog
+   entrance classes all happen instantly. The exceptions are the glass plan's
+   (D4): floating glass fades in and out ("Floating glass motion") and the
+   sidebar docks (useSidebarDock, which animates outside these rules). Other
+   motion left is information: spinners, pulses, progress sweeps and status
+   rings that say "busy".
    --------------------------------------------------------------------------- */
 *, *::before, *::after {
   transition-duration: 0s !important;

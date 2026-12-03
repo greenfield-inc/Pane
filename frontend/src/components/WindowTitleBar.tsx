@@ -7,6 +7,7 @@ import { isAllMachinesOn, useAllMachinesStore } from '../stores/allMachinesStore
 import type { Project } from '../types/project';
 import { APP_WINDOW_TITLE, formatPaneTitle, formatSessionPaneTitle, resolvePaneStatusPills, resolvePaneTitle } from '../utils/paneTitle';
 import { isMac } from '../utils/platformUtils';
+import { SIDEBAR_RAIL_WIDTH } from '../utils/sidebarDock';
 import { isWindowControlsOverlayEnabled } from '../utils/titleBarOverlay';
 import { useApprovalsBackStore } from './approvals/approvalsNavigation';
 import { Kbd } from './ui/Kbd';
@@ -210,8 +211,9 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
           the bar is the window base and this segment hides (index.css). */}
       <div
         aria-hidden="true"
-        className="pane-window-title-bar-sidebar pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-reveal ease-out-strong"
-        style={{ width: sidebarCollapsed ? 48 : sidebarWidth }}
+        data-sidebar-dock=""
+        className="pane-window-title-bar-sidebar pointer-events-none absolute inset-y-0 left-0"
+        style={{ width: sidebarCollapsed ? SIDEBAR_RAIL_WIDTH : sidebarWidth }}
         data-testid="window-title-bar-sidebar-segment"
       />
       <div
