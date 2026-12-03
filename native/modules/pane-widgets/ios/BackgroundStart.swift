@@ -6,7 +6,8 @@ import UIKit
 /// the watch. Expo starts it only when a window's scene connects
 /// (`ExpoAppSceneDelegate`), and a background launch gets no scene: without
 /// this the tap arrives, no JavaScript runs to send it, and the watch is told
-/// "Not sent" 25 seconds later. Main thread only.
+/// "Not sent" 25 seconds later.
+@MainActor
 enum PaneBackgroundStart {
   /// The window React Native draws into while there is none on screen.
   private static var window: UIWindow?
@@ -30,10 +31,12 @@ enum PaneBackgroundStart {
     // When the person opens Pane, the scene starts the app in its own window
     // on the same JavaScript; this copy would be a second app beside it.
     NotificationCenter.default.addObserver(forName: UIScene.willConnectNotification, object: nil, queue: .main) { _ in
-      guard let old = PaneBackgroundStart.window else { return }
-      PaneBackgroundStart.window = nil
-      old.isHidden = true
-      old.rootViewController = nil
+      Task { @MainActor in
+        guard let old = PaneBackgroundStart.window else { return }
+        PaneBackgroundStart.window = nil
+        old.isHidden = true
+        old.rootViewController = nil
+      }
     }
   }
 }
