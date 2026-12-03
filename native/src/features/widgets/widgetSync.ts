@@ -17,6 +17,7 @@ import { widgetFeedFiles, widgetPhoneFiles, widgetScriptFiles } from '@/daemon/s
 import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import { readMachineSnapshot } from '@/features/allMachines/useOtherMachines';
 import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
+import { useMachinePrefs } from '@/features/machines/machinePrefs';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import { machineColors } from '@/theme/tokens';
 
@@ -103,7 +104,7 @@ async function refresh(): Promise<void> {
   const slots = assignMachineColorSlots(profiles.map(colorName));
   const saved: SavedProfile[] = profiles.map(profile => {
     const slot = (slots.get(colorName(profile)) ?? 0) % machineColors.light.length;
-    return { id: profile.id, name: profile.label, color: { light: machineColors.light[slot] ?? machineColors.light[0], dark: machineColors.dark[slot] ?? machineColors.dark[0] }, profile };
+    return { id: profile.id, name: profile.label, color: { light: machineColors.light[slot] ?? machineColors.light[0], dark: machineColors.dark[slot] ?? machineColors.dark[0] }, readOnly: isReadOnlyProfile(profile), profile };
   });
   // A background launch starts with nothing restored.
   const opened = useOpenedOnPhone.getState();
@@ -124,6 +125,7 @@ async function refresh(): Promise<void> {
     },
     files: widgetFeedFiles,
     onPhone: useOpenedOnPhone.getState().opened,
+    lastNew: useMachinePrefs.getState().lastNew,
     now: Date.now,
     clock: widgetClock,
     write: async json => {

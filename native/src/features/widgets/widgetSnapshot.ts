@@ -1,16 +1,20 @@
 /**
  * The one status snapshot the three home-screen widgets draw from (Recent Panes, Needs you, Status
- * board). The app writes it as JSON through `modules/pane-widgets`; the Android widgets
+ * board), and the hold menu on Pane's icon. The app writes it as JSON through `modules/pane-widgets`; the Android widgets
  * (modules/pane-widgets/android) and the iPhone widgets (targets/widgets) read it and never talk to
  * a computer themselves. Everything that needs the app's rules (which Panes count, their order,
  * what a tap opens, clock times in the phone's locale) is settled here, so the native side only
  * lays out what it is given and works out ages ("3 min ago") when it draws.
  *
  * Changing a field's meaning needs a new `version`: the widgets ignore a file with another one.
+ * New fields are added beside the old ones and the version stays, so builds already on phones
+ * keep drawing what they draw (the Pinned count, the menu, `lastOpened` and `topPin` were added
+ * this way; `counts.ready` is still filled for them).
  *
  * Two things the native side holds itself: the fixed links its headers and counts open
- * (`pane://home`, `pane://home?tile=all|needs|working|ready`, `pane://recent`, which
- * features/links/links.ts reads), and that data is out of date an hour after `updatedAt`.
+ * (`pane://home`, `pane://home?tile=all|needs|working|pinned`, `pane://recent`, which
+ * features/links/links.ts reads; `tile=ready` from older widgets opens All panes), and that data
+ * is out of date an hour after `updatedAt`.
  */
 export const WIDGET_SNAPSHOT_VERSION = 1;
 
@@ -84,6 +88,29 @@ export interface WidgetQuestion {
   link: string;
 }
 
+/** What a hold-menu item's icon draws. The iPhone draws one colour, so the shape says it; Android tints it with `status`. */
+type WidgetMenuIcon = 'counts' | 'offline' | 'approval' | 'terminal' | 'pane' | 'pin' | 'new' | 'pair';
+
+/** One item of the menu a long press on Pane's icon shows, worked out here so the native side only hands it to the system. */
+export interface WidgetMenuItem {
+  /**
+   * The item's link, so it is stable for what it opens, computer included (`pane://home?tile=needs`,
+   * `pane://approval/<id>?host=<computer>`, `pane://pane/<id>?host=<computer>`, `pane://new?host=<computer>`,
+   * `pane://home` to pair). Android keeps a shortcut dragged to the Home Screen by it.
+   */
+  id: string;
+  icon: WidgetMenuIcon;
+  /** The colour Android tints the icon: a Pane's status, `needs` for what waits; null for neutral. */
+  status: WidgetStatus | null;
+  /** iPhone's first line: "2 need you", the question, a Pane's name, "New Pane". */
+  title: string;
+  /** iPhone's second line: "4 working · 3 pinned · 12 all", "rate-limit-retries · 9:41", "Last opened 9:50". Clock times, never ages: the menu does not redraw by itself. */
+  subtitle: string | null;
+  /** Android's one line, cut at a word to fit a launcher's label. */
+  label: string;
+  link: string;
+}
+
 /** One computer's line on the Status board. */
 export interface WidgetMachine {
   key: string;
@@ -122,8 +149,11 @@ export interface WidgetSnapshot {
    * reads `since` ("from 9:40"), `note` goes under the rows, and the counts are null.
    */
   unreachable: { name: string; since: string; note: string } | null;
-  /** Home's four counts; null draws a dash (a count the phone can't vouch for). */
-  counts: { all: number | null; needs: number | null; working: number | null; ready: number | null };
+  /**
+   * Home's four counts (All panes, Needs you, Working, Pinned), and Ready, which builds from
+   * before Pinned still draw; null draws a dash (a count the phone can't vouch for).
+   */
+  counts: { all: number | null; needs: number | null; working: number | null; ready: number | null; pinned: number | null };
   /** Saved computers in saved order. */
   machines: WidgetMachine[];
   /** Recent Panes: Pinned, then the Panes last opened. */
@@ -133,4 +163,10 @@ export interface WidgetSnapshot {
   waiting: WidgetQuestion[];
   working: WidgetPaneRow[];
   ready: WidgetPaneRow[];
+  /** The hold menu: at most four items in order, never none. */
+  menu: WidgetMenuItem[];
+  /** The Pane this phone opened last, pinned or not. */
+  lastOpened: WidgetPaneRow | null;
+  /** The first pinned Pane: the Lock Screen's rectangular Recent Panes shows it. */
+  topPin: WidgetPaneRow | null;
 }

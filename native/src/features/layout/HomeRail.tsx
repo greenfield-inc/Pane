@@ -19,7 +19,7 @@ const COUNTS: ReadonlyArray<{ tile: BoardTile; spoken: string; color: keyof Them
   { tile: 'all', spoken: 'All panes', color: 'allPanes' },
   { tile: 'needs', spoken: 'Needs you', color: 'warning' },
   { tile: 'working', spoken: 'Working', color: 'accent' },
-  { tile: 'ready', spoken: 'Ready', color: 'success' },
+  { tile: 'pinned', spoken: 'Pinned', color: 'pinned' },
 ];
 
 /** One Pane or Session the rail can open in a tap. */
@@ -75,7 +75,12 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
                 onPress={() => onSelectTile(tile)}
                 style={({ pressed }) => [styles.count, { borderRadius: theme.radius.md, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
               >
-                <View style={[styles.countDot, { backgroundColor: theme.colors[color] }]} />
+                {/* Pinned's mark is a pin, the others' a dot, in one box so the numbers line up. */}
+                <View style={styles.countMark}>
+                  {tile === 'pinned'
+                    ? <Icon ios="pin.fill" android="push_pin" size={9} color={theme.colors[color]} />
+                    : <View style={[styles.countDot, { backgroundColor: theme.colors[color] }]} />}
+                </View>
                 <Text variant="subhead" maxScale={MAX_TEXT_SCALE} style={[styles.countNum, { color: theme.colors.text }]}>{count === undefined ? '–' : String(count)}</Text>
                 <NewBadge count={fresher} testID="home-rail-needs-new" style={styles.fresh} />
               </Pressable>
@@ -174,6 +179,7 @@ const styles = StyleSheet.create({
   counts: { gap: 4, alignItems: 'center' },
   count: { width: 52, height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
   autopilot: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  countMark: { width: 9, height: 9, alignItems: 'center', justifyContent: 'center' },
   countDot: { width: 7, height: 7, borderRadius: 4 },
   countNum: { fontWeight: '700', fontVariant: ['tabular-nums'] },
   fresh: { position: 'absolute', top: -4, right: -4 },

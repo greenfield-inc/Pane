@@ -19,14 +19,19 @@ export interface OpenTarget {
   only?: boolean;
 }
 
-/** Home's four counts, as a link names them. */
-type HomeTile = 'all' | 'needs' | 'working' | 'ready';
-const HOME_TILES: readonly HomeTile[] = ['all', 'needs', 'working', 'ready'];
+/** Home's four counts, as a link names them (D-17). */
+type HomeTile = 'all' | 'needs' | 'working' | 'pinned';
+const HOME_TILES: readonly HomeTile[] = ['all', 'needs', 'working', 'pinned'];
 
 export type IncomingLink =
   | { type: 'open'; target: OpenTarget }
-  /** `pane://home`, or `pane://home?tile=needs` for Home on one of its four counts (a widget's header and counts). */
+  /**
+   * `pane://home`, or `pane://home?tile=needs` for Home on one of its four counts (a widget's
+   * header and counts). `tile=ready`, from a widget on a build before Pinned replaced Ready, reads as All panes.
+   */
   | { type: 'home'; tile?: HomeTile }
+  /** `pane://new?host=<computer>`: New, on Pane, with that computer picked (the hold menu's New Pane). */
+  | { type: 'new'; host?: string }
   /** `pane://recent`: the Recent list (the Recent Panes widget's header). */
   | { type: 'recent' }
   /** `https://<domain>/glasses` (the desktop's Wearables QR code) or `pane://glasses`: Settings › Glasses. */
@@ -163,23 +168,31 @@ const GLASSES_LINK = /^(?:https:\/\/[^/?#\s]+|pane:\/)\/glasses\/?(?:[?#].*)?$/u
  * - `pane://pane/<paneId>?host=<profile id or base URL>&panel=<panelId>`: a pane on a given host
  * - `pane://approval/<notifyId>?host=<computer>`: an approval on its own screen
  * - `pane://machine/<computer>`: Home on that computer
- * - `pane://home` and `pane://home?tile=all|needs|working|ready`: Home, on one of its counts
+ * - `pane://home` and `pane://home?tile=all|needs|working|pinned`: Home, on one of its counts
+ *   (`tile=ready`, from older widgets: All panes)
  * - `pane://recent`: the Recent list
+ * - `pane://new?host=<computer>`: New Pane, on that computer when it can take one
  *
  * `pane-remote://` pairing links are handled in features/pairing.
  */
 export function parseIncomingLink(url: string): IncomingLink {
   const trimmed = url.trim();
   if (GLASSES_LINK.test(trimmed)) return { type: 'glasses' };
-  const match = /^pane:\/\/(pane|approval|machine|home|recent)(?:\/([^/?#]*))?\/?(?:\?([^#]*))?(?:#.*)?$/.exec(trimmed);
+  const match = /^pane:\/\/(pane|approval|machine|home|recent|new)(?:\/([^/?#]*))?\/?(?:\?([^#]*))?(?:#.*)?$/.exec(trimmed);
   if (!match) return { type: 'route' };
   const [, kind, rawId = '', query = ''] = match;
   const params = new URLSearchParams(query);
   if (kind === 'recent') return rawId ? { type: 'route' } : { type: 'recent' };
   if (kind === 'home') {
     if (rawId) return { type: 'route' };
-    const tile = HOME_TILES.find(candidate => candidate === params.get('tile'));
+    const wanted = params.get('tile');
+    const tile = wanted === 'ready' ? 'all' : HOME_TILES.find(candidate => candidate === wanted);
     return tile ? { type: 'home', tile } : { type: 'home' };
+  }
+  if (kind === 'new') {
+    if (rawId) return { type: 'route' };
+    const host = params.get('host');
+    return host ? { type: 'new', host } : { type: 'new' };
   }
   let id: string;
   try {
@@ -238,12 +251,14 @@ export function openHref(target: OpenTarget): string {
 }
 
 /**
- * The route a link to Home or Recent opens. Home takes the count to select as `tile`. Recent is a
- * sheet over Home, so its link goes to Home too, which opens the sheet (`sheet=recent`): opened as
- * the first route it would have nothing under it.
+ * The route a link to Home, Recent or New opens. Home takes the count to select as `tile`. Recent
+ * and New are sheets over Home, so their links go to Home too, which opens the sheet
+ * (`sheet=recent`, `sheet=new` with the computer as `host`): opened as the first route a sheet
+ * would have nothing under it.
  */
-export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' }>): string {
+export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' | 'new' }>): string {
   if (link.type === 'recent') return '/?sheet=recent';
+  if (link.type === 'new') return link.host ? `/?sheet=new&host=${encodeURIComponent(link.host)}` : '/?sheet=new';
   return link.tile ? `/?tile=${link.tile}` : '/';
 }
 
