@@ -602,6 +602,18 @@ describe('Notify question alerts', () => {
     expect(requests[0]?.payload.aps).toMatchObject({ alert: expect.not.objectContaining({ body: expect.anything() }) });
   });
 
+  it('says which version of the question each alert was raised for, at the end of its event id', async () => {
+    const { sender, requests } = await iosSender();
+    await sender.observeQuestion({ item: question(), open: true });
+    await sender.observeQuestion({ item: question({ state: 'sent' }), open: false });
+    // Undone, then updated by its asker: the next alert is for the second version.
+    await sender.observeQuestion({ item: question({ version: 2 }), open: true });
+
+    expect(requests.map(request => request.payload.eventId)).toEqual(['notify:question-1:ask:1:v1', 'notify:question-1:clear', 'notify:question-1:ask:2:v2']);
+    // Only fields the relay passes (relay/src/alerts.rs): the version adds none.
+    expect(Object.keys(requests[0]?.payload ?? {}).sort()).toEqual(['aps', 'eventId', 'hostProfileId', 'notifyChoices', 'notifyId', 'notifyUi', 'paneId', 'panelId', 'sessionPaneId']);
+  });
+
   it('gives approve and ask their fixed buttons, a secret and more than three choices none, and an update no alert', async () => {
     const { sender, requests } = await iosSender();
     await sender.observeQuestion({ item: question({ id: 'approve', ui: 'approve', choices: undefined }), open: true });

@@ -6,7 +6,7 @@ import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePar
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 
 import { buildHoldMenu, type OpenedPane } from './holdMenu';
-import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetLive, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
+import { versionedValue, WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetLive, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
 
 /** One saved computer as the widgets need it: its feed (features/allMachines), colour and history. */
 export interface WidgetComputer {
@@ -210,10 +210,13 @@ function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
   // agent's part is checked on the desktop; the cut here only guards a computer that didn't.
   const small = compactText(item);
   const words = small.words.map(word => cutAtWord(word.text, COMPACT_SHORT_MAX));
+  const revision = item.version ?? 1;
+  // Each button names the version it was drawn for, so a tap on an older card is refused.
+  const versioned = (answer: WidgetQuickAnswer): WidgetQuickAnswer => ({ ...answer, value: versionedValue(revision, answer.value) });
   const quick = quickAnswers(item).map(answer => {
     const at = (item.choices ?? []).findIndex(choice => answer.value === `choice:${choice.label}`);
     const short = at >= 0 ? words[at] : undefined;
-    return short && short !== answer.label ? { ...answer, short } : answer;
+    return versioned(short && short !== answer.label ? { ...answer, short } : answer);
   });
   const headline = cutAtWord(small.headline.text, COMPACT_HEADLINE_MAX);
   return {
@@ -227,13 +230,13 @@ function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
     quick,
-    options: oneTapAnswers(item),
+    options: oneTapAnswers(item).map(versioned),
     reply: item.ui === 'ask',
     headline,
     subhead: small.subhead ? cutAtWord(small.subhead.text, COMPACT_SUBHEAD_MAX) : null,
     words,
     open: small.open,
-    revision: item.version ?? 1,
+    revision,
     answerable: reachable && quick.length === 2,
     link: `pane://approval/${encodeURIComponent(item.id)}?host=${encodeURIComponent(row.machineKey)}`,
   };

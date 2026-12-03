@@ -366,7 +366,10 @@ export class MobilePushSender {
     const buttons = notifyButtons(item);
     const text = notifyAlertText(item, buttons);
     const collapseId = createHash('sha256').update(`notify:${item.id}`).digest('hex');
-    const routing: JsonObject = { eventId, hostProfileId: registration.hostProfileId, notifyId: item.id };
+    // An alert's buttons answer the version it was raised for: the phone reads it from the end of
+    // `eventId` and sends it back, so the queue refuses a press on an alert the asker has since
+    // updated. It rides in `eventId` because the relay passes only the fields it knows.
+    const routing: JsonObject = { eventId: open ? `${eventId}:v${item.version ?? 1}` : eventId, hostProfileId: registration.hostProfileId, notifyId: item.id };
     const threadId = item.source.paneId ? this.options.resolveSubject?.(item.source.paneId).groupPaneId ?? item.source.paneId : item.id;
     if (item.source.paneId) {
       routing.paneId = item.source.paneId;

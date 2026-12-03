@@ -104,7 +104,7 @@ describe('buildWidgetSnapshot', () => {
 
   it('lists what waits: approvals with up to three choices and their own link, then Panes waiting in a terminal', () => {
     expect(build().waiting).toEqual([
-      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge now that CI result is green?', title: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}` })), reply: false, headline: 'Merge now that CI result is green?', subhead: null, words: ['Merge', 'Wait', 'Ask', 'Later'], open: 'Open · 4 choices', revision: 1, answerable: false, link: 'pane://approval/q-1?host=devbox' },
+      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge now that CI result is green?', title: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}::v1` })), reply: false, headline: 'Merge now that CI result is green?', subhead: null, words: ['Merge', 'Wait', 'Ask', 'Later'], open: 'Open · 4 choices', revision: 1, answerable: false, link: 'pane://approval/q-1?host=devbox' },
       { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', title: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, words: [], open: null, revision: 1, answerable: false, link: 'pane://pane/apk?host=devbox' },
     ]);
   });
@@ -303,6 +303,9 @@ describe('the Live Activity\'s part of the snapshot', () => {
   it('marks an Approve/Deny approval on a reachable computer as answerable, with its version and small text', () => {
     const [question] = build({ computers: [withNotify(approve({ version: 3 }))] }).waiting;
     expect(question).toMatchObject({ answerable: true, revision: 3, headline: 'Run migration 0042 on the staging…', subhead: 'It adds a column.' });
+    // The watch is sent the buttons but not `revision`, so each button's value names the version.
+    expect(question?.quick.map(answer => answer.value)).toEqual(['deny::v3', 'approve::v3']);
+    expect(question?.options.map(answer => answer.value)).toEqual(['approve::v3', 'deny::v3']);
     expect([...(question?.headline ?? '')].length).toBeLessThanOrEqual(40);
   });
 
@@ -330,8 +333,8 @@ describe('button words for two-button surfaces', () => {
     };
     const [question] = build({ computers: [{ feed: { ...devbox, snapshot: { ...devboxSnapshot, notify: state } }, color: violet, history: null }] }).waiting;
     expect(question?.quick).toEqual([
-      { label: 'Hold the release, until Monday', value: 'choice:Hold the release, until Monday', short: 'Hold the' },
-      { label: 'Ship it to production now', value: 'choice:Ship it to production now', recommended: true, short: 'Ship' },
+      { label: 'Hold the release, until Monday', value: 'choice:Hold the release, until Monday::v1', short: 'Hold the' },
+      { label: 'Ship it to production now', value: 'choice:Ship it to production now::v1', recommended: true, short: 'Ship' },
     ]);
   });
 });

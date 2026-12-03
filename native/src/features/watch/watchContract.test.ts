@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { oneTapAnswers, quickAnswers } from '@/features/widgets/buildSnapshot';
-import { WIDGET_SNAPSHOT_VERSION } from '@/features/widgets/widgetSnapshot';
+import { versionedValue, WIDGET_SNAPSHOT_VERSION } from '@/features/widgets/widgetSnapshot';
 
 import { commandForWatchAnswer, openTargetForWatch } from './watchAnswers';
 
@@ -98,6 +98,14 @@ describe('the buttons the watch offers', () => {
   it('each send back a value the phone turns into an answer', () => {
     const offered = [...quickAnswers({ ui: 'approve' }), ...quickAnswers({ ui: 'options', choices: [{ label: 'Merge' }, { label: 'Wait' }] })];
     for (const { value } of offered) expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value })).not.toBeNull();
+    // In the snapshot each value names the question's version, which the watch sends back untouched.
+    for (const { value } of offered) expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: versionedValue(4, value) })?.command).toMatchObject({ type: 'answer', version: 4 });
+  });
+
+  it('are passed through by the watch as they came, version and all', () => {
+    // The watch itself only ever writes these two values; every other one is a button's, sent back whole.
+    expect(card).toContain('PaneAnswerIntent(question: top.id, value: quick.value)');
+    expect(readFileSync(path.join(native, 'targets', 'watch', 'QuestionPage.swift'), 'utf8')).toContain('model.send(option.value, to: question.id)');
   });
 });
 

@@ -1,4 +1,4 @@
-import type { NotifyRemoteCommand } from '@shared/types/notify';
+import type { NotifyAnswer, NotifyAnswerCommand, NotifyRemoteCommand } from '@shared/types/notify';
 
 import type { NotifySendResult } from '@/features/notify/notifyActions';
 
@@ -9,13 +9,21 @@ export interface WatchAnswer {
   /** The question's id in the widget snapshot: `<computer>:question:<notify id>`. */
   question: string;
   /**
-   * What was tapped: a button's `value` from the snapshot (`approve`, `deny`, `choice:<label>`),
-   * `text:<words>` for a dictated reply, or `open` to open the question on this iPhone.
+   * What was tapped: a button's `value` from the snapshot (`approve`, `deny`, `choice:<label>`,
+   * each ending `::v<version>`), `text:<words>` for a dictated reply, or `open` to open the
+   * question on this iPhone.
    */
   value: string;
 }
 
 const MARK = ':question:';
+
+/** A tapped value and the version it names (`versionedValue` in widgetSnapshot.ts); none for a reply the watch dictated or a card drawn before values named one. */
+function readValue(value: string): { value: string; version?: number } {
+  // The watch writes a dictated reply itself, so words that end like a version are only words.
+  const versioned = value.startsWith('text:') ? null : /^([\s\S]*)::v(\d+)$/.exec(value);
+  return versioned ? { value: versioned[1] ?? '', version: Number(versioned[2]) } : { value };
+}
 
 /**
  * The computer to send to and the command to send, or null when the tap can't be an answer: the
@@ -27,15 +35,21 @@ export function commandForWatchAnswer(answer: Pick<WatchAnswer, 'question' | 'va
   const host = answer.question.slice(0, at);
   const id = answer.question.slice(at + MARK.length);
   if (!id) return null;
-  if (answer.value === 'approve') return { host, command: { type: 'answer', id, answer: { approved: true } } };
-  if (answer.value === 'deny') return { host, command: { type: 'answer', id, answer: { approved: false } } };
-  if (answer.value.startsWith('choice:')) {
-    const choice = answer.value.slice('choice:'.length);
-    return choice ? { host, command: { type: 'answer', id, answer: { choice } } } : null;
+  const { value, version } = readValue(answer.value);
+  const send = (given: NotifyAnswer) => {
+    const command: NotifyAnswerCommand = { type: 'answer', id, answer: given };
+    if (version !== undefined) command.version = version;
+    return { host, command };
+  };
+  if (value === 'approve') return send({ approved: true });
+  if (value === 'deny') return send({ approved: false });
+  if (value.startsWith('choice:')) {
+    const choice = value.slice('choice:'.length);
+    return choice ? send({ choice }) : null;
   }
-  if (answer.value.startsWith('text:')) {
-    const text = answer.value.slice('text:'.length).trim();
-    return text ? { host, command: { type: 'answer', id, answer: { text } } } : null;
+  if (value.startsWith('text:')) {
+    const text = value.slice('text:'.length).trim();
+    return text ? send({ text }) : null;
   }
   return null;
 }

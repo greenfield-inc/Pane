@@ -628,7 +628,7 @@ export interface NotifySharedState {
 
 /** Commands a connected screen or phone sends the host (`notify:remote-command`). */
 export type NotifyRemoteCommand =
-  | { type: 'answer'; id: string; answer: NotifyAnswer }
+  | NotifyAnswerCommand
   | { type: 'undo' | 'dismiss' | 'skip'; id: string }
   | { type: 'remind'; id: string; after: Exclude<NotifyRemindAfter, 'pane'> }
   /** A phone opens an item's link `index` beside its card, with the host's fallbacks (`paneId` is the Pane shown there). */
@@ -686,8 +686,28 @@ export type NotifyAnswer =
   | { approved: boolean; note?: string; lease?: NotifyLeaseGranted }
   | { text: string };
 
+/**
+ * The person's answer to a waiting item. `version` is the item's version on the screen that sent
+ * it: the machine holding the item refuses the answer when the asker has updated the item since
+ * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not checked.
+ */
+export interface NotifyAnswerCommand {
+  type: 'answer';
+  id: string;
+  answer: NotifyAnswer;
+  version?: number;
+}
+
+/** The error code of an answer refused because it was given to an earlier version of its item. */
+export const NOTIFY_CHANGED_CODE = 'ERR_NOTIFY_CHANGED';
+
+/** The answer command for `item` as a screen shows it: it names the version shown. */
+export function notifyAnswerCommand(item: Pick<NotifyItem, 'id' | 'version'>, answer: NotifyAnswer): NotifyAnswerCommand {
+  return { type: 'answer', id: item.id, answer, version: item.version ?? 1 };
+}
+
 export type NotifyCommand =
-  | { type: 'answer'; id: string; answer: NotifyAnswer }
+  | NotifyAnswerCommand
   | { type: 'undo'; id: string }
   /** ✕: hide from the strip; it keeps waiting in the inbox. */
   | { type: 'dismiss'; id: string }

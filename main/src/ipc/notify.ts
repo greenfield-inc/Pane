@@ -134,9 +134,11 @@ const answerSchema = boundary.union(
   }),
   boundary.object({ text: boundary.string }),
 );
+/** `version`: the item's version on the screen that answered; absent from a sender that predates it. */
+const answerCommandSchema = boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema, version: boundary.optional(boundary.number) });
 const idCommand = <const T extends string>(type: T) => boundary.object({ type: boundary.literal(type), id: boundary.nonEmptyString });
 const notifyCommandSchema = boundary.union(
-  boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema }),
+  answerCommandSchema,
   idCommand('undo'),
   idCommand('dismiss'),
   idCommand('skip'),
@@ -172,7 +174,7 @@ const rewriteQuestionSchema = boundary.object({
   compact: boundary.optional(compactSchema),
 });
 const notifyRemoteCommandSchema = boundary.union(
-  boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema }),
+  answerCommandSchema,
   boundary.object({ type: boundary.literal('open-link'), id: boundary.nonEmptyString, index: boundary.number, paneId: boundary.optional(boundary.nonEmptyString) }),
   idCommand('undo'),
   idCommand('dismiss'),

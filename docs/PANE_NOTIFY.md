@@ -562,6 +562,19 @@ question asked, What changed, who changed it and when. An item keeps at most 10
 versions; older ones fold into the oldest. They live in the item's saved JSON,
 so older items simply have none.
 
+**An answer names the version it was given to.** Every screen that answers (the
+desktop's cards, the web app, the phone, its alert buttons, the Apple Watch, the
+glasses) sends the item's `version` as it showed it (`notifyAnswerCommand` in
+`shared/types/notify.ts`; 1 until the first `--update`). The machine that holds
+the item refuses an answer for any other version with `ERR_NOTIFY_CHANGED`:
+"This question changed: <who> updated it after the version you answered (you
+saw version 1, it is now version 2). Nothing was sent. Review the new version,
+then answer again." So a card that was still showing the old words can't
+approve the new ones. The item keeps waiting, and the screen reads it again. An
+answer with no version is taken as before: that is a phone or computer from
+before versions were sent, and `runpane autopilot answer`, which is recorded as
+Autopilot's and can be overridden.
+
 **What the approval shows:**
 
 | State | Shows |
