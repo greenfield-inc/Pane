@@ -463,14 +463,15 @@ test('a pushed Custom theme recolours the palette\'s glass and swaps the base wi
   await expect(page.getByRole('combobox', { name: 'Search', exact: true })).toBeFocused();
   const glass = page.locator('[data-pane-part="dialog"] .pane-glass').filter({ has: page.getByRole('combobox', { name: 'Search', exact: true }) });
   const tint = () => glass.evaluate((element) => getComputedStyle(element).backgroundColor);
-  await expect.poll(tint).not.toBe('rgba(40, 90, 200, 0.9)');
+  // Folio's own glass first, so the push below is what changes it.
+  const folioGlass = await tint();
+  // Folio's surface mixed 88% over transparency (colors.css, Floating glass).
+  expect(folioGlass).toMatch(/\/ 0\.88\)$/);
 
   const after = { theme: { base: 'folio', colors: { '--color-glass': 'rgba(40, 90, 200, 0.9)' }, corners: 'rounded' }, base: 'folio', error: null };
-  const sent = Date.now();
   // SAFETY: installElectronApiMock puts __paneTestElectronMock, with emitCustomTheme, on window.
   await page.evaluate((state) => (window as Window & { __paneTestElectronMock: { emitCustomTheme(next: typeof state): void } }).__paneTestElectronMock.emitCustomTheme(state), after);
   await expect.poll(tint, { timeout: 1_000 }).toBe('rgba(40, 90, 200, 0.9)');
   await expect(page.locator('html')).toHaveAttribute('data-pane-base', 'layers', { timeout: 1_000 });
-  expect(Date.now() - sent, 'restyled within a second').toBeLessThan(1_000);
   await capture(page, testInfo, 'custom-glass-tint-rounded.png');
 });

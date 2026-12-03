@@ -99,6 +99,10 @@ export async function runThemeSet(parsed: ParsedArgs): Promise<number> {
     throw new RunpaneError('THEME_INVALID', 'runpane theme set needs --theme, or at least one of --base, --colors, --css, --corners and --name. Nothing was changed.', 'Run `runpane theme read` for the tokens and selectors, then pass the change.');
   }
   const result = await invokeDaemon('runpane:theme:set', [request], setResultSchema, { paneDir: parsed.paneDir });
+  // A Pane from before Custom theme corners drops the field it doesn't know and still saves the rest.
+  if (request.corners !== undefined && result.custom?.corners !== request.corners) {
+    throw new RunpaneError('THEME_PANE_TOO_OLD', `Pane is too old for --corners: it saved and selected the Custom theme, but its corners are still ${result.custom?.corners ?? "its base theme's"}.`, 'Update Pane, then run `runpane theme set --corners` again.');
+  }
   if (parsed.json) console.log(JSON.stringify(result, null, 2));
   else if (result.selected === 'custom' && result.custom) console.log(`Pane now shows the Custom theme, based on ${result.custom.base}${result.custom.corners ? `, with ${result.custom.corners} corners` : ''}.`);
   else console.log(`Pane now shows ${result.selected}.`);
