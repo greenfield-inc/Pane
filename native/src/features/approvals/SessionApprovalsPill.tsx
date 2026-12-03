@@ -7,6 +7,7 @@ import { Icon, Text } from '@/ui';
 
 import type { QnTarget } from './sessionApprovals';
 import { sessionApprovalsLabel, sessionApprovalToOpen, sessionPillShowsLabel, sessionWaitingApprovals } from './sessionApprovals';
+import { useSessionTodoScope } from './useSessionTodoScope';
 
 /** The pill's text stops growing here, so a large text size never makes it crowd the Session's name. */
 const MAX_TEXT_SCALE = 1.3;
@@ -25,8 +26,8 @@ export function openSessionApproval(sessionId: string, target: QnTarget): void {
 
 /**
  * The Session header's "Approvals 3", as on the desktop's Session header: it shows while approvals
- * of this Session wait on you, and opens the newest ready-again one (else the newest), with the
- * pager stepping through this Session's alone. On a bar too narrow for the word (a 360 dp phone,
+ * of this Session, or of the to-dos it requested, wait on you, and opens the newest ready-again
+ * one (else the newest), with the pager stepping through those alone. On a bar too narrow for the word (a 360 dp phone,
  * or larger text) it is the icon and the count; it never wraps and never takes the title's room.
  * `barWidth` is the top bar's width, null until it is laid out.
  */
@@ -35,11 +36,12 @@ export function SessionApprovalsPill({ sessionId, barWidth }: { sessionId: strin
   const { colors } = theme;
   const { fontScale } = useWindowDimensions();
   const shared = useNotifyShared();
-  const count = sessionWaitingApprovals(shared.data, sessionId).length;
+  const todos = useSessionTodoScope(sessionId);
+  const count = sessionWaitingApprovals(shared.data, sessionId, todos).length;
   if (count === 0) return null;
   const labelled = sessionPillShowsLabel({ barWidth, textScale: Math.min(theme.uiScale * fontScale, MAX_TEXT_SCALE) });
   const open = () => {
-    const id = sessionApprovalToOpen(shared.data, sessionId);
+    const id = sessionApprovalToOpen(shared.data, sessionId, todos);
     if (id) openSessionApproval(sessionId, { id, list: 'waiting' });
   };
   return (

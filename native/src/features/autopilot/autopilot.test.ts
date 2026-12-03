@@ -88,6 +88,14 @@ describe('home\'s Autopilot row', () => {
     expect(autopilotEntries(machines, 'linux').map(entry => [entry.machineKey, entry.here])).toEqual([['studio', false], ['mac', false]]);
   });
 
+  it('drops another computer\'s bar once that computer stops answering', () => {
+    // Its last good snapshot said Running; the read after it failed, so nothing vouches for that now.
+    const machines = [{ key: 'mac', snapshot: snapshot() }, { key: 'studio', snapshot: snapshot(), unanswered: true }];
+    expect(autopilotEntries(machines, 'mac').map(entry => entry.machineKey)).toEqual(['mac']);
+    // It answers again: the bar is back.
+    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot() }, { key: 'studio', snapshot: snapshot(), unanswered: false }], 'mac').map(entry => entry.machineKey)).toEqual(['mac', 'studio']);
+  });
+
   it('says why Start can\'t run and what to do', () => {
     expect(startBlocked(snapshot({ chatTabsEnabled: false }))).toMatch(/Turn on Chat tabs/);
     expect(startBlocked(snapshot({ entitlement: { entitled: false, reason: 'Autopilot is a paid feature.', next: 'Upgrade.' } }))).toBe('Autopilot is a paid feature. Upgrade.');

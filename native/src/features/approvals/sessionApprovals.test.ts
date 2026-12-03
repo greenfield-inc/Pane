@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
+import type { TodoListRow, TodoRecord, TodosSnapshot } from '@shared/types/todos';
 
 import { approvalPager } from './approvals';
-import { qnSegments, sessionApprovalOrder, sessionApprovalToOpen, sessionApprovalsLabel, sessionPillShowsLabel, sessionQnTargets, sessionWaitingApprovals } from './sessionApprovals';
+import { qnSegments, sessionApprovalOrder, sessionApprovalToOpen, sessionApprovalsLabel, sessionPillShowsLabel, sessionQnTargets, sessionTodoScope, sessionWaitingApprovals } from './sessionApprovals';
 
 const japlan = { id: 'sess-japlan', name: 'Japlan', paneId: 'ws-japlan' };
 const fixes = { id: 'sess-fixes', name: 'Pane Fixes', paneId: 'ws-fixes' };
@@ -58,6 +59,58 @@ describe('sessionWaitingApprovals', () => {
   it('counts what waits on the person, not an answer held for Undo', () => {
     const held = item('held', 9_000, 'Q-5: Held', { state: 'sent', answerSummary: 'Yes' });
     expect(sessionWaitingApprovals(at(q2, q3, q4, held, otherQ2), japlan.id).map(waiting => waiting.id)).toEqual(['merge', 'ryokan', 'kyoto']);
+  });
+});
+
+describe('approvals of the to-dos a Session requested', () => {
+  // Japlan's orchestrator requested T-10 (with a sub-to-do, T-11) and T-12, which is done. Each
+  // top-level to-do works in a hidden Session of its own, so its cards name that Session, not Japlan.
+  const todoRow = (number: number, opts: { own?: string; requestedBy?: string; parent?: number; state?: TodoRecord['state'] } = {}): TodoListRow => ({
+    todo: {
+      number, ref: `T-${number}`, sessionId: opts.own ?? null, parentNumber: opts.parent ?? null, title: `To-do ${number}`, summary: '', doneWhen: [],
+      state: opts.state ?? 'in_progress', requester: opts.requestedBy ? { kind: 'orchestrator', name: 'Japlan', sessionId: opts.requestedBy, panelId: 'p' } : { kind: 'person', name: 'you' },
+      projectId: null, agent: null, assignee: null, createdBy: 'you', createdAt: 0, startedAt: null, updatedAt: number, acceptedAt: null, closedAt: null, lastProgressAt: null, stuckSince: null,
+      episodeReminders: 0, episodeRestarts: 0, stallsToday: 0, stallsDay: null, attachRemindedAt: null, workMs: 0, loadHold: null, loadHoldSince: null, loadOverride: null, stuckCardId: null,
+    },
+    status: { status: 'working', reason: '' },
+    machine: 'This Mac',
+  });
+  const todos = (...rows: TodoListRow[]): TodosSnapshot => ({ rows, gate: {} as TodosSnapshot['gate'], machine: 'This Mac', ownSessionIds: [] });
+  const snapshot = todos(
+    todoRow(10, { own: 'hidden-10', requestedBy: japlan.id }),
+    todoRow(11, { parent: 10, requestedBy: japlan.id }),
+    todoRow(12, { own: 'hidden-12', requestedBy: japlan.id, state: 'done' }),
+    todoRow(13, { own: 'hidden-13', requestedBy: fixes.id }),
+  );
+  const hidden = (id: string) => ({ name: 'T', agent: 'Claude', session: { id, name: 'T', paneId: 'h' } });
+  const permission = item('perm', 6_000, 'Allow the build?', { source: hidden('hidden-10') });
+  const linked = item('review', 7_000, 'Review T-10', { source: { name: 'Pane', agent: 'Pane' }, todo: { number: 10, title: 'To-do 10' } });
+  const sub = item('sub', 8_000, 'Review T-11', { source: { name: 'Pane', agent: 'Pane' }, todo: { number: 11, title: 'To-do 11' } });
+  const closed = item('closed', 9_000, 'From a finished to-do', { source: hidden('hidden-12') });
+  const theirs = item('theirs', 9_100, 'Another Session\'s to-do', { source: hidden('hidden-13') });
+  const all = at(q2, permission, linked, sub, closed, theirs);
+
+  it('are in the Session\'s count and pager with its own, as on the desktop', () => {
+    const scope = sessionTodoScope(snapshot, japlan.id);
+    expect(sessionWaitingApprovals(all, japlan.id, scope).map(waiting => waiting.id)).toEqual(['sub', 'review', 'perm', 'kyoto']);
+    expect(sessionApprovalOrder(all, japlan.id, scope)).toEqual(['sub', 'review', 'perm', 'kyoto']);
+    expect(sessionApprovalToOpen(all, japlan.id, scope)).toBe('sub');
+    expect(sessionApprovalOrder(all, fixes.id, sessionTodoScope(snapshot, fixes.id))).toEqual(['theirs']);
+  });
+
+  it('are left out until the computer\'s to-dos are read, and on a computer with To-dos off', () => {
+    expect(sessionApprovalOrder(all, japlan.id)).toEqual(['kyoto']);
+    expect(sessionApprovalOrder(all, japlan.id, sessionTodoScope(undefined, japlan.id))).toEqual(['kyoto']);
+  });
+
+  it('never take a card from another saved computer, whose T-10 is a different to-do', () => {
+    const elsewhere = item('macbook:review', 9_500, 'Review T-10', { machineId: 'macbook', machine: 'tylers-macbook-pro', source: { name: 'Pane', agent: 'Pane' }, todo: { number: 10, title: 'Other' } });
+    expect(sessionApprovalOrder(at(q2, elsewhere), japlan.id, sessionTodoScope(snapshot, japlan.id))).toEqual(['kyoto']);
+  });
+
+  it('do not make a Q-n in the chat open a to-do\'s card: each Session numbers its own', () => {
+    const numbered = item('todo-q2', 9_900, 'Q-2: From the to-do', { source: hidden('hidden-10') });
+    expect(sessionQnTargets(at(q2, numbered), japlan.id).get('Q-2')).toEqual({ id: 'kyoto', list: 'waiting' });
   });
 });
 
