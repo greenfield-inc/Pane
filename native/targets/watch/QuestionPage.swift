@@ -34,7 +34,7 @@ struct QuestionPage: View {
           .privacySensitive()
         if !model.snapshot.canAnswer(now: now), let age = model.snapshot.ageText(now: now) {
           // The question may have changed or gone since: no answer is offered from here.
-          Text("Updated \(age). Answer on your iPhone.")
+          Text(model.snapshot.unreachableSince.map { "Can't reach your computer since \($0). Answer on your iPhone." } ?? "Updated \(age). Answer on your iPhone.")
             .font(.system(size: 13))
             .foregroundStyle(look.needs)
             .fixedSize(horizontal: false, vertical: true)

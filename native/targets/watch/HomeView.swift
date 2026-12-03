@@ -21,7 +21,8 @@ struct HomeView: View {
   var body: some View {
     NavigationStack(path: $path) {
       // Each screen redraws every minute so ages keep counting. The clock sits
-      // inside the stack: a stack rebuilt by a clock never draws its first screen.
+      // inside the stack: with the stack inside the clock, the first screen
+      // stayed on the launch image in the simulator.
       TimelineView(.periodic(from: .now, by: 60)) { context in
         root(now: context.date)
       }

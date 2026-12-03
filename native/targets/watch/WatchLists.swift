@@ -20,7 +20,7 @@ private struct ListParts {
   func row(_ kind: WatchGlyph.Kind, _ title: String, _ detail: String?) -> some View {
     HStack(spacing: 7) {
       WatchGlyph(kind: kind, size: 9, look: look)
-      Text(title).font(.system(size: 15)).foregroundStyle(look.text).lineLimit(1).privacySensitive()
+      Text(title).font(.system(size: 15)).foregroundStyle(look.text).lineLimit(1).minimumScaleFactor(0.8).privacySensitive()
       Spacer(minLength: 4)
       if let detail {
         Text(detail).font(.system(size: 13)).foregroundStyle(look.muted).lineLimit(1).layoutPriority(1)
