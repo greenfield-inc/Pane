@@ -79,9 +79,10 @@ export default function SettingsScreen() {
       </ListSection>
 
       {/* Sizes that suit this screen: each phone keeps its own, and the desktop keeps its own. */}
-      <ListSection title="Display" footer="Kept on this phone only. The desktop's themes; with Follow system on, the phone's light or dark setting picks between two. UI scale sizes text and icons across the app.">
+      <ListSection title="Display" footer="Kept on this phone only. The desktop's themes; with Follow system on, the phone's light or dark setting picks between two. UI scale sizes text and icons across the app. Reduce transparency draws the island, the pager and sheets solid.">
         <AppearanceRows />
         <DisplayRows />
+        <ReduceTransparencyRow />
       </ListSection>
 
       {/* A machine this phone only watches keeps its settings to itself. */}
@@ -286,6 +287,32 @@ function AppearanceRows() {
         />
       )}
     </>
+  );
+}
+
+/**
+ * Kept on this phone: what floats over content (the bottom island, the approval pager, sheets) draws
+ * solid instead of as glass. Android has no system setting for it; on iOS the system's also counts.
+ */
+function ReduceTransparencyRow() {
+  const theme = useTheme();
+  const enabled = useDisplayPreferences(state => state.reduceTransparency);
+  const setEnabled = useDisplayPreferences(state => state.setReduceTransparency);
+  return (
+    <ListRow
+      title="Reduce transparency"
+      titleLines={2}
+      leading={<RowIcon ios="square.on.square" android="opacity" />}
+      trailing={(
+        <Switch
+          testID="settings-reduce-transparency"
+          accessibilityLabel="Reduce transparency"
+          trackColor={{ true: theme.colors.accent, false: undefined }}
+          value={enabled}
+          onValueChange={setEnabled}
+        />
+      )}
+    />
   );
 }
 

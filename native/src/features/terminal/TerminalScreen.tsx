@@ -441,13 +441,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             style={leadingTab ? [styles.fill, ownSplit && styles.beside] : styles.hidden}
           >
             <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} />
-            {/* In its own column the footer (an approval's pager) stays under the card, and the chat's box reaches the bottom. */}
-            {leadingTab && ownSplit ? leading.footer : null}
+            {/* In its own column the footer (an approval's pager) floats over the card, and the chat's box reaches the bottom. */}
+            {leadingTab && ownSplit && leading.footer ? <View pointerEvents="box-none" style={styles.footer}>{leading.footer}</View> : null}
           </View>
         ) : null}
       </View>
+      {/* The footer (an approval's pager) floats over the bottom of the tab's body: the card scrolls on under its glass. */}
+      {leadingTab && !ownSplit && leading?.footer ? <View pointerEvents="box-none" style={styles.footer}>{leading.footer}</View> : null}
       </View>
-      {leadingTab && !ownSplit ? leading?.footer : null}
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
     </KeyboardAvoider>
@@ -466,7 +467,7 @@ function MentionsOf({ sessionId, children }: { sessionId: string | undefined; ch
 export interface LeadingTabs {
   tabs: readonly LeadingTab[];
   render: (id: string) => ReactNode;
-  /** Sits under these tabs' bodies, above the bottom safe area (an approval's pager bar). */
+  /** Floats over the bottom of these tabs' bodies, above the bottom safe area (an approval's pager island). */
   footer?: ReactNode;
   /** These tabs take sideways drags themselves, so the iPhone's swipe-back starts from the left edge only while one shows. */
   edgeBack?: boolean;
@@ -896,4 +897,5 @@ const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 8, paddingTop: 8 },
   inputArea: { paddingHorizontal: 12, paddingTop: 6, gap: 6 },
   beside: { marginLeft: 4 },
+  footer: { position: 'absolute', left: 0, right: 0, bottom: 0 },
 });

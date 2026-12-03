@@ -1,3 +1,4 @@
+import { useIsFocused } from 'expo-router';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { WebView, WebViewMessageEvent } from 'react-native-webview';
@@ -7,6 +8,7 @@ import type { MissionControlSnapshotResult } from '@shared/types/missionControl'
 
 import { isReadOnlyProfile } from '@/auth/access';
 import { invokeChannel, useDaemon, useDaemonEvent, useReadOnlyHost } from '@/daemon';
+import { useWideLayout } from '@/features/layout/wideLayout';
 import { useDisplayPreferences, useTheme } from '@/theme';
 
 import { connectionMark, perfMark } from '../perf/perfMarks';
@@ -24,6 +26,8 @@ const RESIZE_SETTLE_MS = 150;
 const OWNER_SIZE_CHECK_MS = 10_000;
 /** After a fold or a turn reaches the computer, how long the screen stays covered for its redraw. */
 const REDRAW_WAIT_MS = 400;
+/** Output held while the terminal is covered is drawn anyway past this many characters, so the hold stays small. */
+const COVERED_HOLD_LIMIT = 256_000;
 /** The computer says an agent is ready when it first draws, or after 10 s regardless. */
 const AGENT_READY_LIMIT_MS = 12_000;
 
@@ -71,6 +75,12 @@ export function useTerminal(panelId: string, sessionId: string) {
   const pending = useRef('');
   const connectionWait = useRef<Promise<void> | null>(null);
   const frame = useRef<number | null>(null);
+  // Covered by a sheet, a screen over it, or Home over the Pane: output waits and is drawn once in
+  // view, so a covered terminal never repaints (and never forces glass over it to redraw).
+  const focused = useIsFocused();
+  const homeOver = useWideLayout(state => state.homeOver);
+  const covered = !focused || homeOver;
+  const coveredNow = useRef(covered);
 
   const send = (command: TerminalCommand) => {
     if (!pageReady.current) return;
@@ -122,7 +132,7 @@ export function useTerminal(panelId: string, sessionId: string) {
       },
       write: data => {
         pending.current += data;
-        frame.current ??= requestAnimationFrame(flush);
+        if (!coveredNow.current || pending.current.length > COVERED_HOLD_LIMIT) frame.current ??= requestAnimationFrame(flush);
       },
     },
     // The output only lines up at the owner's size, which a phone that only watches never changes.
@@ -161,6 +171,12 @@ export function useTerminal(panelId: string, sessionId: string) {
     const timer = setTimeout(() => setAgentReady(true), AGENT_READY_LIMIT_MS);
     return () => clearTimeout(timer);
   }, [startedAt]);
+
+  // Uncovered: what arrived meanwhile is drawn on the next frame.
+  useEffect(() => {
+    coveredNow.current = covered;
+    if (!covered && pending.current) frame.current ??= requestAnimationFrame(flush);
+  }, [covered]);
 
   const restore = useEffectEvent(() => {
     if (size) void session.restore(size);

@@ -6,3 +6,4 @@ export { useAppearancePreferences } from './appearancePreferences';
 export { useDisplayPreferences } from './displayPreferences';
 export { useTheme } from './useTheme';
 export { withAlpha } from './withAlpha';
+export { useReducedTransparency } from './useReducedTransparency';

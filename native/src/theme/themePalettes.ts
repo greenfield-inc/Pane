@@ -58,6 +58,13 @@ const UI_TOKENS = {
   // A card of what waits on you: a platform (`card`) with a little of the theme's amber (set below).
   waitingCard: '--color-status-warning',
   cardBorder: '--color-card-border',
+  // Glass (Layers, muted): what floats over content (Home's bottom island, the approval pager, sheets).
+  // A platform's colour, translucent just enough that text on it reads over anything that scrolls
+  // under it (set below); `glassEdge` is its faint edge, made of the theme's text colour.
+  glass: '--color-card-bg',
+  glassEdge: '--color-text-primary',
+  // Reduce transparency: the scrim over a screen that steps back, at 92% of the page.
+  scrimSolid: '--color-bg-primary',
   // Autopilot's violet: its row, its own items, the walk's current Session.
   autopilot: '--color-autopilot',
   autopilotText: '--color-autopilot-on-tint',
@@ -150,6 +157,13 @@ export const WASH_ACCENT = { light: 0.06, dark: 0.1 } as const;
 /** Themes whose page stays one plain colour: a theme for reading at the highest contrast. */
 const PLAIN_PAGE_THEMES: ReadonlySet<Theme> = new Set(['high-legibility']);
 
+/** Glass starts this translucent and turns more opaque, a step at a time, until its text reads (glassAlpha). */
+export const GLASS_ALPHA = { light: 0.78, dark: 0.76 } as const;
+/** How strongly the theme's text colour draws the glass's own faint edge. */
+const GLASS_EDGE = { light: 0.08, dark: 0.12 } as const;
+/** Reduce transparency: a receding screen's scrim, at this share of the page colour. */
+export const SOLID_SCRIM = 0.92;
+
 /** How strongly a row is washed in its computer's colour (machineTint.ts): enough to tell two apart. */
 export const MACHINE_WASH = { light: 0.05, dark: 0.09 } as const;
 /** The surfaces a washed row rests on: the page, a raised surface and a platform (Home's grouped rows). */
@@ -200,6 +214,12 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   colors.accentText = readableOn(colors.accentText, colors.text, surfaces);
   colors.accent = fillUnder(colors.accent, colors.onAccent);
   colors.warning = fillUnder(colors.warning, colors.onWarning);
+  // After the text colours are final: glass is checked with the text that sits on it.
+  const glassBase = flatten(colors.card, colors.background);
+  const alpha = PLAIN_PAGE_THEMES.has(theme) ? 1 : glassAlpha(glassBase, [colors.text, colors.textSecondary], glassBackdrops(colors), GLASS_ALPHA[scheme]);
+  colors.glass = withOpacity(glassBase, alpha);
+  colors.glassEdge = PLAIN_PAGE_THEMES.has(theme) ? colors.border : withOpacity(colors.text, GLASS_EDGE[scheme]);
+  colors.scrimSolid = withOpacity(colors.background, SOLID_SCRIM);
   const codeSurfaces = [colors.background, flatten(colors.surfaceRaised, colors.background)];
   const syntax = Object.fromEntries(Object.entries(syntaxColors[scheme]).map(([scope, color]) => [scope, readableOn(color, colors.text, codeSurfaces)]));
 
@@ -217,6 +237,27 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   chat.primary = fillUnder(chat.primary, chat.onPrimary);
 
   return { theme, scheme, colors, terminal, chat, machine, syntax };
+}
+
+/**
+ * The busiest things that can sit under glass: text in every colour a row draws it, the accent (a
+ * button, a selected tile), the status colours, and the page and platforms themselves.
+ */
+export function glassBackdrops(colors: ThemeColors): string[] {
+  const under = [colors.text, colors.textSecondary, colors.textMuted, colors.accent, colors.accentText, colors.warning, colors.success, colors.danger, colors.info, colors.allPanes, colors.background, colors.grouped, colors.card, colors.surfaceRaised, colors.waitingCard];
+  return under.map(color => flatten(color, colors.background));
+}
+
+/**
+ * The least opacity, from `start` in steps of 0.02, at which every text colour reads at
+ * MIN_TEXT_CONTRAST on `glass` laid over every one of `backdrops`. Opaque when nothing less does.
+ */
+export function glassAlpha(glass: string, texts: readonly string[], backdrops: readonly string[], start: number): number {
+  for (let alpha = start; alpha < 1; alpha = Math.round((alpha + 0.02) * 100) / 100) {
+    const tint = withOpacity(glass, alpha);
+    if (backdrops.every(backdrop => texts.every(text => contrast(text, tint, backdrop) >= MIN_TEXT_CONTRAST))) return alpha;
+  }
+  return 1;
 }
 
 function token(palette: ThemePalette, theme: Theme, name: ThemeColorToken): string {

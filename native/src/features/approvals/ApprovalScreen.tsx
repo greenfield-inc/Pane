@@ -33,7 +33,7 @@ import { ApprovalActions, ConnectedRow, QuestionActions } from './ApprovalAction
 import { useApprovalSort } from './approvalSortPreference';
 import { ApprovalDeck, useApprovalDeck, type ApprovalDeckHandle } from './ApprovalDeck';
 import { useShownApproval } from './approvalDeckStore';
-import { ApprovalPagerBar } from './ApprovalPager';
+import { ApprovalPagerBar, PAGER_ISLAND_SPACE } from './ApprovalPager';
 import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalNeighbours, approvalPager, approvalParams, approvalWorkspace, connectedLink, isResolved, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { sessionApprovalOrder } from './sessionApprovals';
 import { SummaryTab } from './SummaryTab';
@@ -506,7 +506,8 @@ const styles = StyleSheet.create({
   bar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 2 },
   barTitle: { flex: 1, minWidth: 0 },
   square: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  cardContent: { padding: 16, gap: 8 },
+  // The pager's island floats over the card's end: the last line scrolls clear of it.
+  cardContent: { padding: 16, paddingBottom: 16 + PAGER_ISLAND_SPACE, gap: 8 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 4 },
   action: { flex: 1, maxWidth: 200 },
