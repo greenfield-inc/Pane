@@ -217,6 +217,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
   /// The watch sent an answer and waits for the result. The system launches
   /// Pane in the background for this when it is not running.
   func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+    // Launched in the background for this message: nothing has started JavaScript yet.
+    DispatchQueue.main.async { PaneBackgroundStart.startIfNeeded() }
     // The watch app's Status screen checks the link: answered here, without
     // JavaScript, so it tells a dead link from an app that is slow to start.
     if message["ping"] != nil {

@@ -154,6 +154,7 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
   /// because one delivered hours later could approve something the person
   /// has since thought better of.
   static func answer(question: String, value: String) async -> WatchAnswerOutcome {
+    WatchLog.note("send: checking the link")
     guard await linkReady() else { return .unreachable }
     let session = WCSession.default
     let message: [String: Any] = ["answer": ["token": UUID().uuidString, "question": question, "value": value]]
