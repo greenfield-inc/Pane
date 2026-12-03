@@ -1,5 +1,5 @@
 import { PaneError } from '../../../../shared/paneError';
-import { NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
+import { NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
 
 /**
  * The approval card contract (D-342.2, D-347): a title of about 80 to 100 characters on one line,
@@ -25,6 +25,8 @@ export interface CardFields {
   choices?: NotifyChoice[];
   questions?: NotifySubQuestion[];
   links?: NotifyLink[];
+  /** The agent's small text; checked by compactCheck.ts. */
+  compact?: NotifyCompact;
 }
 
 interface CardRefusal {
