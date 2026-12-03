@@ -375,7 +375,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `browser evaluate`: Pane's browser, shared with the person, signed in as them. Run JavaScript in the page and return its value.
 - `browser upload`: Pane's browser, shared with the person, signed in as them. Put files from your worktree into a file input, or into the file picker the page opened.
 - `theme read`: Show Pane's own theme: what is selected, the Custom theme, every colour token with its current value, the stable selectors, and the guide for restyling Pane.
-- `theme set`: Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens and CSS) and select it, or switch to another theme. Pane restyles within a second.
+- `theme set`: Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens, CSS and its shape) and select it, or switch to another theme. Pane restyles within a second.
 - `theme reset`: Delete the Custom theme and go back to the theme it was built on.
 - `panes list`: List Pane sessions in a saved repository.
 - `panes cost`: Report estimated token cost per Pane, with per-model breakdown and cache efficiency.
@@ -548,7 +548,7 @@ runpane browser dialog [--tab <tab-id>] (--accept|--dismiss) [--text <text>] [--
 runpane browser evaluate [--tab <tab-id>] --expression <js> [--ref <ref>] [--json] [--pane-dir <path>]
 runpane browser upload [--tab <tab-id>] [--ref <ref>] --paths <paths> [--json] [--pane-dir <path>]
 runpane theme read [--json] [--pane-dir <path>]
-runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json] [--pane-dir <path>]
+runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json] [--pane-dir <path>]
 runpane theme set --theme <id> [--json] [--pane-dir <path>]
 runpane theme reset [--json] [--pane-dir <path>]
 runpane panes list [--repo <selector>] [--json] [--pane-dir <path>]
@@ -899,6 +899,7 @@ These flags are consumed by local daemon-control commands:
 --because <why>
 --colors <json>
 --css <text>
+--corners <sharp|rounded>
 --theme <id>
 --search <text>
 --platform <ios|android>

@@ -17,7 +17,7 @@ The desktop draws the window's frame one of two ways, named by the theme's corne
 - **Layers** (`layers`, rounded themes): the sidebar and the content area are rounded platforms on the window base, with a faint wash of the theme's accent from two corners. On black themes (OLED, Dusk (OLED), Night Owl (OLED)) the base is plain black, with no wash.
 - **Hybrid** (`hybrid`, sharp themes): flat blocks edge to edge, told apart by tone.
 
-Neither draws a line between the sidebar and the content, under the title bar or under a tab bar; High contrast and High Legibility draw those borders back. The terminal stays a solid block in the theme's terminal colour on both. Four colour tokens shape the base, each derived from the theme's own colours and set per theme where the default reads badly: `--color-window-base` (behind the platforms), `--color-window-wash` (the accent tint of the wash), `--color-platform` (the sidebar's block) and `--color-platform-edge` (a platform's faint edge). `windowBase.test.ts` checks that neighbouring regions differ by a tone step in every theme, and `tests/glass-base.spec.ts` checks every theme draws the base its corners name. Switching theme, or the system flipping between a sharp light theme and a rounded dark one, swaps the base at once. A Custom theme takes its base theme's corners, and its CSS still wins over the frame's.
+Neither draws a line between the sidebar and the content, under the title bar or under a tab bar; High contrast and High Legibility draw those borders back. This is the only look: there is no switch back to the bordered one, and an upgraded install opens in it in the theme it had. The terminal stays a solid block in the theme's terminal colour on both. Four colour tokens shape the base, each derived from the theme's own colours and set per theme where the default reads badly: `--color-window-base` (behind the platforms), `--color-window-wash` (the accent tint of the wash), `--color-platform` (the sidebar's block) and `--color-platform-edge` (a platform's faint edge). `windowBase.test.ts` checks that neighbouring regions differ by a tone step in every theme, and `tests/glass-base.spec.ts` checks every theme draws the base its corners name. Switching theme, or the system flipping between a sharp light theme and a rounded dark one, swaps the base at once. A Custom theme takes its base theme's corners unless it sets its own (`corners` below), and its CSS still wins over the frame's. The first frame after launch already carries the right base: `frontend/index.html` stamps it from the same snapshot as the theme classes (First paint).
 
 ## Inside the window
 
@@ -55,7 +55,8 @@ An agent can restyle Pane when the person asks ("Tone down Pane's borders"). It 
   "base": "dusk",
   "name": "Quiet Dusk",
   "colors": { "--color-border-primary": "#262b33" },
-  "css": "[data-pane-part=\"tab\"] { border-radius: 8px !important; }"
+  "css": "[data-pane-part=\"tab\"] { border-radius: 8px !important; }",
+  "corners": "rounded"
 }
 ```
 
@@ -63,8 +64,11 @@ An agent can restyle Pane when the person asks ("Tone down Pane's borders"). It 
 - `colors` sets `--color-*` tokens to hex, `rgb()` or `rgba()` values. `runpane theme read` lists every token with its current value.
 - `css` is up to 20,000 characters (the file up to 32 KB), applied after Pane's own styles.
 - `name` is optional and shows in Settings.
+- `corners` is optional: `sharp` draws the Hybrid window base, `rounded` draws Layers. Without it the Custom theme takes its base theme's. `runpane theme read` reports the shape on screen as `corners`.
 
-`runpane theme set` merges colours into the current Custom theme (`null` removes one), replaces the CSS when `--css` is given, and selects Custom where the person sees it now: as the Fixed theme, or in the System slot of the base's family. `runpane theme set --theme <id>` switches to another theme and keeps the file. High contrast still wins over Custom colours for the tokens it sets.
+`runpane theme set` merges colours into the current Custom theme (`null` removes one), replaces the CSS when `--css` is given, sets the shape with `--corners sharp|rounded` (kept until set again), and selects Custom where the person sees it now: as the Fixed theme, or in the System slot of the base's family. `runpane theme set --theme <id>` switches to another theme and keeps the file. High contrast still wins over Custom colours for the tokens it sets.
+
+`runpane theme read` lists every colour token with its value, the new look's included: the base's (`--color-window-base`, `--color-window-wash`, `--color-platform`, `--color-platform-edge`, `--color-column`, `--color-field`, `--color-text-secondary-on-base`, `--color-text-tertiary-on-base`) and the glass's (`--color-glass`, `--color-glass-edge`). Its guide (`shared/types/themeGuide.ts`) tells an agent what each is for and to keep `--color-glass` mostly opaque. Setting `--color-glass` restyles the palette, menus and dialogs within a second; setting `--corners` swaps the base.
 
 **Stable selectors.** CSS should target only `[data-pane-part="<name>"]`: `app`, `sidebar`, `sidebar-pane`, `main`, `tab-bar`, `tab`, `panel`, `terminal`, `chat-message`, `chat-composer`, `button`, `input`, `dialog`, `settings`, `notify-card`. These stay across releases (a test keeps them). Tailwind classes, DOM shape and `data-testid` may change in any release. Terminal text is drawn on a canvas, so it takes colour tokens only.
 

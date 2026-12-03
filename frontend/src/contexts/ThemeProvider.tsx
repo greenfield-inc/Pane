@@ -8,8 +8,7 @@ import {
   type AppearanceConfig,
   type ThemeChoice,
 } from '../../../shared/types/appearance';
-import { windowBaseFor } from '../../../shared/theme/themeCatalog';
-import { CUSTOM_THEME_CLASS, CUSTOM_THEME_ID, paletteForChoice, themeChoiceClasses } from '../../../shared/types/customTheme';
+import { CUSTOM_THEME_CLASS, CUSTOM_THEME_ID, paletteForChoice, shownWindowBase, themeChoiceClasses } from '../../../shared/types/customTheme';
 import { applyCustomThemeStyles, useCustomThemeState } from '../utils/customTheme';
 import { useConfigStore } from '../stores/configStore';
 import { readAppearanceCache, readLegacyThemeAsFixed, writeAppearanceCache } from '../utils/appearanceCache';
@@ -115,7 +114,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     body.classList.add(...themeClasses.split(' '));
     root.style.colorScheme = themeBase(resolvedTheme);
     // In the same effect as the classes, so no frame pairs one theme with the other's base.
-    root.setAttribute('data-pane-base', windowBaseFor(resolvedTheme));
+    root.setAttribute('data-pane-base', shownWindowBase(resolvedTheme, shownCustomTheme));
     root.classList.toggle('high-contrast', highContrast);
     body.classList.toggle('high-contrast', highContrast);
     // Floating glass turns solid (index.css, "Floating glass"); the system setting does the same through a media query.
