@@ -684,8 +684,14 @@ the agent:
   first tab, before its references and its Session's tabs and chat. A question still waiting after
   about 90 seconds sends one alert to every phone signed
   in to the host in the Pane app with notifications allowed and **Needs
-  Input** on. The alert is titled with the Pane's name and says only "<Pane>
-  has a question" (the folder name for a call from outside Pane); updates
+  Input** on. The alert reads the card's headline, who asked (the Pane's
+  name, or the folder name for a call from outside Pane; on iPhone the line
+  under the title), then its subhead, with up to three buttons carrying the
+  choices' button words; a card with more choices or several questions has no
+  buttons and its text ends with "Open · 4 choices" or "Open · 4 questions".
+  The headline, subhead and words are the agent's (`--headline`, `--subhead`,
+  `short`) or cut down from the card, and a button word answers for its
+  choice. Every card's headline is sent, a secret's included; updates
   (`info`) send none. When the question is answered elsewhere or its agent
   stops waiting, the host sends a silent update so the phone can remove the
   alert, and an Undo makes it alert again. The host needs its usual phone

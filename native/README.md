@@ -223,7 +223,7 @@ The machine, approval, Pane, Home and Recent links are what the [home-screen wid
 
 ### Notify questions
 
-When an agent asks through Notify ([Pane Notify](../docs/PANE_NOTIFY.md)), the host sends every phone with "Needs Input" on one alert per question, about 90 seconds after it arrives and only if it is still waiting; answering it, closing it or turning Approvals off first cancels the alert ([Alerts](../docs/PANE_NOTIFY.md#alerts)). The title is the Pane's name (the folder's, for an agent outside Pane) and the body says only "<name> has a question". It replaces that Pane's "is blocked" alert. The app registers with `notifyButtons: true` (Pane app 1.1+), which tells the host this build draws the buttons.
+When an agent asks through Notify ([Pane Notify](../docs/PANE_NOTIFY.md)), the host sends every phone with "Needs Input" on one alert per question, about 90 seconds after it arrives and only if it is still waiting; answering it, closing it or turning Approvals off first cancels the alert ([Alerts](../docs/PANE_NOTIFY.md#alerts)). The title is the card's headline, the subtitle (iPhone) is who asked (the Pane's name, or the folder's for an agent outside Pane), and the body is the card's subhead; the host works these out with `compactText` (`shared/approvalCompact.ts`), so installed builds show them without an update. Android data messages carry who asked as `notifySubtitle`, which builds before short-text C4 ignore. It replaces that Pane's "is blocked" alert. The app registers with `notifyButtons: true` (Pane app 1.1+), which tells the host this build draws the buttons.
 
 **The sheet.** Tapping the alert, or the question's row under home's **Needs you**, opens `pane/[paneId]/notify?notifyId=…`, or `notify/[notifyId]` for a question from outside any Pane (`src/features/notify/NotifySheet.tsx`). It reads `notify:remote-snapshot`, refetches on `notify:shared-changed`, and answers, notes and Undo go through `notify:remote-command`. A Pane with a waiting question shows the "Needs input" dot. While the host holds an answer for Undo (3 s), the sheet shows it with Undo, like every other screen: "Sent to <agent>" when this phone answered, from the moment the host accepts it, and "Answered on <device>" otherwise. An Undo on any screen brings the question back. When the host passes this phone's answer on, the sheet closes; a question answered elsewhere then shows "Already answered on <device>", and one whose agent gave up shows "<agent> stopped waiting". The phone's name (`expo-constants` `deviceName`) is sent as the device label, so desktops show "Answered on <phone>". iOS 16+ reports only "iPhone" without Apple's user-assigned-device-name entitlement.
 
@@ -232,9 +232,9 @@ When an agent asks through Notify ([Pane Notify](../docs/PANE_NOTIFY.md)), the h
 | Question | Buttons |
 | --- | --- |
 | `approve` | Approve, Deny (destructive) |
-| `options` with 1 to 3 choices | One per choice, labelled with it, recommended first |
+| `options` with 1 to 3 choices | One per choice, labelled with its button word, recommended first; the host takes a word as its choice |
 | `ask` | Reply, with a text field |
-| `options` with 4 or more choices | None; a tap opens the sheet |
+| `options` with 4 or more choices, or several questions | None; the text ends with "Open · 4 choices" or "Open · 4 questions", and a tap opens the sheet |
 
 Buttons work on a locked phone: no action asks for Face ID or the passcode. A press reads the saved host from secure storage and posts `notify:remote-command` straight to `/invoke`, without opening the event stream. Nothing shows when it works. When it fails, the phone posts a short alert: "Not sent: can't reach <host>. Try again when it reconnects." (the question's alert stays, so the button can be pressed again), or the host's refusal, such as "Already answered on <device>. Nothing was sent.". When the host's reply is lost or takes over 15 s, the answer may have arrived, so the alert says "Your answer may have reached <host>. Open the question to check before answering again." and tapping it opens the sheet. A press is never retried automatically. `IOS_BUTTONS_OPEN_APP` in `src/features/notify/notifyActions.ts` is the D-13 switch: set it to `true` and every iPhone button opens Pane and sends from there. Android always answers in the background.
 
@@ -262,7 +262,7 @@ PANE_SESSION_ID=<session id> RUNPANE_NOTIFY_RETURN_AFTER_MS=1000 node packages/r
 node packages/runpane/dist/cli.js notify --pane-dir $D --resume <question id>                                   # waits for the answer
 cat > /tmp/pane-notify.apns <<'JSON'
 { "Simulator Target Bundle": "com.dcouple.pane.mobile",
-  "aps": { "alert": { "title": "api-fix", "body": "api-fix has a question" }, "sound": "default", "thread-id": "<session id>",
+  "aps": { "alert": { "title": "Which store?", "subtitle": "api-fix" }, "sound": "default", "thread-id": "<session id>",
            "category": "pane.notify.options", "mutable-content": 1 },
   "eventId": "notify:<question id>:ask:1", "hostProfileId": "<profile id>", "notifyId": "<question id>",
   "paneId": "<session id>", "sessionPaneId": "<session id>", "notifyUi": "options", "notifyChoices": ["SQLite", "Postgres"] }
