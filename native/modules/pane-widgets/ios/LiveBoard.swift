@@ -41,9 +41,13 @@ final class LiveBoard {
   /// iOS ends an activity by itself after 8 hours.
   private static let systemLimit: TimeInterval = 8 * 60 * 60
 
-  /// Whether this phone can show a board at all: iPhone only (iPad has no
-  /// Live Activities), on the build that has this code.
-  static var supported: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+  /// Whether this phone can show a board at all: an iPhone (iPad has no
+  /// Live Activities) on iOS 17 or later, where the widget extension that
+  /// draws the board runs (native/targets/widgets, deploymentTarget 17.0).
+  static var supported: Bool {
+    guard #available(iOS 17.0, *) else { return false }
+    return UIDevice.current.userInterfaceIdiom == .phone
+  }
 
   /// Why iOS will not show a board now: "system" when Live Activities are
   /// turned off for Pane in iOS Settings, nil when it will.
