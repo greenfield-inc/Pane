@@ -29,7 +29,7 @@ export function profileSwitchChoices(session: Pick<OrchestrationSessionSummary, 
   const agents = plainProfileAgents();
   const terminal = session.terminalLead;
   // The agents whose profiles share one conversation store, so a terminal can resume it under another profile.
-  const keepers = agents.filter(agent => profileSwitchEffect({ agent, ref: `${agent}:a` }, { agent, ref: `${agent}:b` }) === 'kept').map(agentLabel).join(' or ');
+  const keepers = agents.flatMap(agent => (profileSwitchEffect({ agent, ref: `${agent}:a` }, { agent, ref: `${agent}:b` }) === 'kept' ? [agentLabel(agent)] : [])).join(' or ');
   const choice = (key: string, group: ProfileSwitchChoice['group'], label: string, detail: string, agent: string, ref: string, avatarRef?: string): ProfileSwitchChoice => {
     const effect = profileSwitchEffect(from, { agent, ref });
     const made: ProfileSwitchChoice = { key, group, label, detail: effect === 'new-conversation' ? `${detail} · new conversation${terminal ? ', needs chat' : ''}` : detail, agent, ref, avatarRef, effect };
