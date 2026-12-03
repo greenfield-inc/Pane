@@ -40,6 +40,7 @@ import org.json.JSONObject
  * public version shows there (counts, no Pane name, question or button). With Android's default,
  * which shows all content, the Lock Screen shows the board as it shows the question's own alert:
  * an app can't override that setting (a channel's Lock Screen visibility is the person's to set).
+ * Decision D-39 accepts this: the phone's own sensitive-content setting governs.
  * It takes itself down at the board's `removeAt` and redraws as "No update since 9:40" at its
  * `staleAt`, with Pane not running to do either.
  */
