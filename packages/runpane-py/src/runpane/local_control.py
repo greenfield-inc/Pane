@@ -302,8 +302,13 @@ def run_sessions_switch_profile(parsed: Any) -> int:
     print(f"Switched {session.get('name')} ({session.get('id')}) to {ref}: {conversation}, and {PROFILE_APPLIED.get(result.get('applied'), 'its agent restarts on it')}.")
     previous = result.get("previous") or {}
     if previous.get("ref"):
-        extra = f" --agent {previous.get('agent')} --new-conversation" if previous.get("agent") != session.get("agent") else ""
-        print(f"  to switch back: runpane sessions switch-profile --session {session.get('id')} --profile {previous.get('ref')}{extra}")
+        # Going back has the same effect as coming here: a new conversation needs the caller's word again (review #1863).
+        agent = f" --agent {previous.get('agent')}" if previous.get("agent") != session.get("agent") else ""
+        back = f"runpane sessions switch-profile --session {session.get('id')} --profile {previous.get('ref')}{agent}"
+        if result.get("effect") == "new-conversation":
+            print(f"  to switch back (another new conversation; pass --new-conversation only with the person's OK): {back} --new-conversation")
+        else:
+            print(f"  to switch back: {back}")
     return 0
 
 

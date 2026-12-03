@@ -597,6 +597,37 @@ async function checkStartLinkParity() {
   }
 }
 
+// Review #1863: the printed switch-back command must work, so a switch back that starts a new
+// conversation says so and carries --new-conversation, as switch-profile then requires.
+async function checkSwitchProfileGuidance() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-switch-back-'));
+  const at = '2026-12-03T00:00:00.000Z';
+  const session = (agent, ref) => ({
+    id: 'orch-1', name: 'Sales', agent, agentProfile: { ref, hash: 'h' }, internalSessionId: 'internal-1', panelIds: {},
+    goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], associations: [], activity: [],
+    revision: 3, createdAt: at, updatedAt: at,
+  });
+  const cases = [
+    { result: { ok: true, session: session('claude', 'tyler/sales'), previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect: 'kept', applied: 'now' },
+      back: '  to switch back: runpane sessions switch-profile --session orch-1 --profile greenfield/orchestrator\n' },
+    { result: { ok: true, session: session('codex', 'greenfield/product-researcher'), previous: { agent: 'codex', ref: 'greenfield/codex-reviewer' }, effect: 'new-conversation', applied: 'now' },
+      back: '  to switch back (another new conversation; pass --new-conversation only with the person\'s OK): runpane sessions switch-profile --session orch-1 --profile greenfield/codex-reviewer --new-conversation\n' },
+    { result: { ok: true, session: session('codex', 'greenfield/product-researcher'), previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect: 'new-conversation', applied: 'now' },
+      back: '  to switch back (another new conversation; pass --new-conversation only with the person\'s OK): runpane sessions switch-profile --session orch-1 --profile greenfield/orchestrator --agent claude --new-conversation\n' },
+  ];
+  try {
+    for (const runtime of ['npm', 'pip']) {
+      for (const { result, back } of cases) {
+        const run = await withFakeDaemon(paneDir, () => ({ result }), () => runCliOnce(runtime, ['sessions', 'switch-profile', '--session', 'orch-1', '--profile', result.session.agentProfile.ref], paneDir));
+        assert.strictEqual(run.code, 0, `${runtime} switch-profile exited ${run.code}. stdout=${run.stdout} stderr=${run.stderr}`);
+        assertIncludes(run.stdout.replace(/\r\n/g, '\n'), back);
+      }
+    }
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
 async function checkPanesCreateBaseNotice() {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-create-base-'));
   const notice = 'Could not refresh origin/main before creating this Pane (git fetch timed out after 10s). '
@@ -7728,6 +7759,7 @@ const checks = [
   checkSessionPinCommands,
   checkHelpOutput,
   checkPanesCreateBaseNotice,
+  checkSwitchProfileGuidance,
   checkStartLinkParity,
   checkReportParity,
   checkReportTodoParity,

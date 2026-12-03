@@ -2693,7 +2693,13 @@ export async function runSessionsSwitchProfile(parsed: ParsedArgs): Promise<numb
   }
   const conversation = result.effect === 'kept' ? 'the conversation is kept' : 'a new conversation starts, given the old transcript';
   console.log(`Switched ${result.session.name} (${result.session.id}) to ${ref}: ${conversation}, and ${PROFILE_APPLIED[result.applied]}.`);
-  if (result.previous.ref) console.log(`  to switch back: runpane sessions switch-profile --session ${result.session.id} --profile ${result.previous.ref}${result.previous.agent !== result.session.agent ? ` --agent ${result.previous.agent} --new-conversation` : ''}`);
+  if (result.previous.ref) {
+    // Going back has the same effect as coming here: a new conversation needs the caller's word again (review #1863).
+    const back = `runpane sessions switch-profile --session ${result.session.id} --profile ${result.previous.ref}${result.previous.agent !== result.session.agent ? ` --agent ${result.previous.agent}` : ''}`;
+    console.log(result.effect === 'new-conversation'
+      ? `  to switch back (another new conversation; pass --new-conversation only with the person's OK): ${back} --new-conversation`
+      : `  to switch back: ${back}`);
+  }
   return 0;
 }
 
