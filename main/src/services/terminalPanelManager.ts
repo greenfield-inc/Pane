@@ -227,7 +227,8 @@ function relaunchRefusal(output: string): string | undefined {
 /**
  * What a restart's command prints once it exits, where Pane can't see the foreground process (Windows,
  * WSL, ptyHost): `PANE_RELAUNCH_EXIT=<nonce>:<code>`. The code is printed by the shell, so the typed
- * command (which shows `$?` or `%ERRORLEVEL%` there) never matches it (review #1886).
+ * command (which shows `$?` or `%ERRORLEVEL%` there) never matches it (review #1886). Only the line's
+ * arrival counts: cmd expands `%ERRORLEVEL%` when it reads the line, so its code is the one before.
  */
 function relaunchExitSuffix(nonce: string, shellType: string | undefined): string {
   const shell = normalizeProcessName(shellType ?? '');
