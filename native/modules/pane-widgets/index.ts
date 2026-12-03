@@ -1,12 +1,23 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
-declare class PaneWidgetsNativeModule extends NativeModule {
+declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () => void }> {
   /** Saves the snapshot where the widgets read it, then asks the system to redraw them. */
   setSnapshot(json: string): Promise<void>;
   /** Whether any Pane widget is placed, or (iPhone) Pane is on a paired Apple Watch. */
   hasWidgets(): Promise<boolean>;
   /** iPhone only: whether a Pane widget is placed on the phone itself, leaving the watch out. */
   hasPhoneWidgets?(): Promise<boolean>;
+  /** iPhone only: the answers tapped on the Apple Watch that are still waiting for a result. */
+  takeWatchAnswers?(): Promise<WatchAnswerTap[]>;
+  /** iPhone only: tells the watch what became of one tap. */
+  finishWatchAnswer?(token: string, status: string, message: string): Promise<void>;
+}
+
+/** One answer tapped on the Apple Watch (src/features/watch/watchAnswers.ts). */
+export interface WatchAnswerTap {
+  token: string;
+  question: string;
+  value: string;
 }
 
 const native = requireOptionalNativeModule<PaneWidgetsNativeModule>('PaneWidgets');
@@ -35,6 +46,22 @@ export async function widgetsPlaced(): Promise<boolean> {
  */
 export async function phoneWidgetsPlaced(): Promise<boolean> {
   return (await native?.hasPhoneWidgets?.()) ?? false;
+}
+
+/** iPhone: calls `listener` when the Apple Watch sends an answer. Builds before runtime 1.13 never do. */
+export function onWatchAnswer(listener: () => void): { remove(): void } {
+  if (!native?.takeWatchAnswers) return { remove: () => undefined };
+  return native.addListener('onWatchAnswer', listener);
+}
+
+/** iPhone: the watch's answers still waiting for a result. A tap stays listed until it is finished. */
+export async function takeWatchAnswers(): Promise<WatchAnswerTap[]> {
+  return (await native?.takeWatchAnswers?.()) ?? [];
+}
+
+/** iPhone: sends one tap's result back to the watch, which shows it. */
+export async function finishWatchAnswer(token: string, result: { status: string; message: string }): Promise<void> {
+  await native?.finishWatchAnswer?.(token, result.status, result.message);
 }
 
 export async function setWidgetSnapshot(json: string): Promise<void> {

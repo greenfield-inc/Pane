@@ -7,13 +7,27 @@ import WidgetKit
 /// as JSON; this saves it where the widget extension (native/targets/widgets)
 /// reads it, asks iOS to redraw the widgets, and sends it to Pane on a paired
 /// Apple Watch (WatchLink.swift). The snapshot holds names and counts only: no
-/// token ever goes into the shared folder or to the watch.
+/// token ever goes into the shared folder or to the watch. Answers tapped on
+/// the watch come back through here for JavaScript to send.
 public class PaneWidgetsModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PaneWidgets")
 
+    // An answer arrived from the watch. It carries nothing: JavaScript asks
+    // for the taps, so one that arrived before anything listened is not lost.
+    Events("onWatchAnswer")
+
     OnCreate {
+      WatchLink.shared.onAnswer = { [weak self] in self?.sendEvent("onWatchAnswer", [:]) }
       WatchLink.shared.start()
+    }
+
+    AsyncFunction("takeWatchAnswers") { () -> [[String: String]] in
+      WatchLink.shared.takeAnswers()
+    }
+
+    AsyncFunction("finishWatchAnswer") { (token: String, status: String, message: String) in
+      WatchLink.shared.finish(token, status: status, message: message)
     }
 
     AsyncFunction("setSnapshot") { (json: String) in

@@ -255,7 +255,7 @@ export interface RemoteMobilePushRegistration {
   completedEnabled: boolean;
   /** The app build draws Notify's answer buttons from a data-only Android message (Pane app 1.1+). */
   notifyButtons?: boolean;
-  /** The phone has a Pane widget placed, so it is told, silently, when this computer's agents change state. */
+  /** The phone has a Pane widget placed, or Pane on its Apple Watch, so it is told, silently, when this computer's agents change state. */
   widgets?: boolean;
   /** The APNs endpoint that accepted this token after the key's own environment refused it. */
   apnsEnvironment?: 'sandbox' | 'production';

@@ -43,6 +43,17 @@ export interface WidgetPaneRow {
   link: string;
 }
 
+/**
+ * One of the two answers a question can take with a single tap. `value` is what the tap sends
+ * back: `approve`, `deny`, or `choice:<label>` (features/watch/watchAnswers.ts reads it).
+ */
+export interface WidgetQuickAnswer {
+  label: string;
+  value: string;
+  /** Drawn filled: Approve, or the choice the asker marked as recommended. */
+  recommended?: boolean;
+}
+
 /** Something waiting on the person: an approval, or a Pane waiting at a prompt in its terminal. */
 export interface WidgetQuestion {
   id: string;
@@ -52,8 +63,15 @@ export interface WidgetQuestion {
   question: string;
   /** Epoch ms it started waiting. */
   at: number;
-  /** An approval's choice labels, recommended first, three at most. The widgets don't answer yet, so they draw none. */
+  /** An approval's choice labels, recommended first, three at most. The phone's widgets draw none. */
   choices: string[];
+  /**
+   * The two buttons the Apple Watch card offers, in the order drawn (the recommended or approving
+   * one last, so it sits on the right; with no recommended choice, in the order given and neither
+   * filled). Empty when one tap can't answer: a typed reply, more or fewer than two choices,
+   * several questions, a lease, or an agent's own prompt (its command is too long for the card).
+   */
+  quick: WidgetQuickAnswer[];
   /** `pane://approval/<notifyId>?host=<computer>` for an approval, the Pane's link for a terminal prompt. */
   link: string;
 }

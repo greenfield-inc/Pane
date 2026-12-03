@@ -63,7 +63,7 @@ export async function registerForPush(deps: PushDeps, hostProfileId: string, pre
 
   try {
     // notifyButtons: this build draws Notify's answer buttons (Pane app 1.1+).
-    // widgets: the computer wakes this phone silently when its agents change state, only while a widget is placed.
+    // widgets: the computer wakes this phone silently when its agents change state, only while a widget is placed or Pane is on its Apple Watch.
     const widgets = await deps.widgetsPlaced().catch(() => false);
     const status = await deps.invoke<RemoteMobilePushStatus>('mobile:push-register', [
       { platform: deps.platform, token, installationId, hostProfileId, notifyButtons: true, ...(widgets ? { widgets: true } : {}), ...(preferences ?? {}) },
