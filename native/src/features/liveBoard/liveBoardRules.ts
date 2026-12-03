@@ -79,7 +79,12 @@ export function decideBoard({ snapshot, memory, enabled, canStart, now, clock }:
   // Only a read a computer answered is news. With none answering the snapshot's own time can be
   // the time of this failed read, so the board's age is measured from the newest answer it had.
   const heardAt = known ? Math.max(built.updatedAt, memory.heardAt ?? 0) : memory.heardAt ?? memory.startedAt ?? now;
-  const board: LiveBoard = { ...built, staleAt: Math.min(built.staleAt, heardAt + LIVE_BOARD_STALE_MS), removeAt: heardAt + LIVE_BOARD_REMOVE_MS };
+  const heardRemoveAt = heardAt + LIVE_BOARD_REMOVE_MS;
+  const quietSince = !up || !known || busy ? null : memory.quietSince ?? now;
+  // A quiet board carries its ten-minute end, so Android takes it down on time with Pane in the
+  // background, when no second run comes to end it.
+  const removeAt = quietSince === null ? heardRemoveAt : Math.min(heardRemoveAt, quietSince + BOARD_IDLE_END_MS);
+  const board: LiveBoard = { ...built, staleAt: Math.min(built.staleAt, heardAt + LIVE_BOARD_STALE_MS), removeAt };
 
   if (!up) {
     // Going quiet ends a dismissal: the next work brings the board back.
@@ -90,8 +95,7 @@ export function decideBoard({ snapshot, memory, enabled, canStart, now, clock }:
 
   // Nothing fresh for an hour (the phone offline, every computer asleep): the board goes, and
   // Android's copy takes itself down at the same time with Pane not running (D-37).
-  if (now >= board.removeAt) return { step: { kind: 'end', lingerMs: 0 }, memory: { ...NO_BOARD } };
-  const quietSince = !known || busy ? null : memory.quietSince ?? now;
+  if (now >= heardRemoveAt) return { step: { kind: 'end', lingerMs: 0 }, memory: { ...NO_BOARD } };
   if (quietSince !== null && now - quietSince >= BOARD_IDLE_END_MS) {
     return { step: { kind: 'end', lingerMs: BOARD_LINGER_MS }, memory: { ...NO_BOARD } };
   }

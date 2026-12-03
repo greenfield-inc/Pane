@@ -122,6 +122,13 @@ describe('when the board ends', () => {
     expect(end.memory).toEqual(NO_BOARD);
   });
 
+  it('the All clear board carries its own ten-minute end, so Android removes it with Pane in the background', () => {
+    const clear = run(run(NO_BOARD, 'working', T0).memory, 'clear', T0 + 5 * MIN);
+    expect(clear.step).toMatchObject({ kind: 'update', board: { removeAt: T0 + 5 * MIN + BOARD_IDLE_END_MS } });
+    // A board that works sends the D-37 hour.
+    expect(run(NO_BOARD, 'working', T0).step).toMatchObject({ kind: 'start', board: { removeAt: T0 + LIVE_BOARD_REMOVE_MS } });
+  });
+
   it('work starting again before the ten minutes keeps the board', () => {
     const quiet = run(run(NO_BOARD, 'working', T0).memory, 'clear', T0 + MIN).memory;
     const back = run(quiet, 'working', T0 + 8 * MIN);
