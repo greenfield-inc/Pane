@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useWideLayout } from '@/features/layout/wideLayout';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
-import { Button, Icon, Text } from '@/ui';
+import { Button, Icon, Text, useGlass } from '@/ui';
 
 import { DeckStepTouch, type ApprovalDeckHandle } from './ApprovalDeck';
 import { pagerShowsLabels } from './pagerLayout';
@@ -26,7 +26,8 @@ export interface ApprovalPagerBarProps {
 /**
  * Previous, the count and Next under the approval (D-36): within a thumb's reach, and nothing at
  * the top flips cards. Both stop at the ends. The count is a button that leaves Approvals, like
- * Back (D-38). Hidden while the keyboard is up. On a phone Previous and Next are arrows alone, two
+ * Back (D-38). Hidden while the keyboard is up. It floats over the card as a glass island
+ * (`PAGER_ISLAND_SPACE` is the room the card leaves under its end). On a phone Previous and Next are arrows alone, two
  * equal boxes either side of the count; in a wide window with room for the words they are spelled
  * out and the three gather at the right (`pagerShowsLabels`).
  */
@@ -35,6 +36,7 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, 
   const { colors } = theme;
   const wide = useWideLayout(state => state.wide);
   const keyboardVisible = useKeyboardVisible();
+  const glass = useGlass();
   const { fontScale } = useWindowDimensions();
   const [barWidth, setBarWidth] = useState<number | null>(null);
   if (keyboardVisible) return null;
@@ -92,8 +94,8 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, 
     <View
       testID="approval-pager"
       onLayout={({ nativeEvent: { layout } }) => setBarWidth(layout.width)}
-      // On the page's wash, with no line above it.
-      style={[styles.bar, labels ? styles.barLabels : styles.barArrows]}
+      // The glass island (Layers, muted): it floats over the card, which scrolls on under it.
+      style={[styles.bar, labels ? styles.barLabels : styles.barArrows, glass.style, { borderRadius: theme.radius.hero }]}
     >
       {labels ? (
         <>
@@ -112,8 +114,11 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, 
   );
 }
 
+/** How much of the card's end the island covers: the card pads its end by this. */
+export const PAGER_ISLAND_SPACE = 76;
+
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingVertical: 6, marginHorizontal: 12, marginBottom: 8 },
   barLabels: { justifyContent: 'flex-end' },
   barArrows: { justifyContent: 'center' },
   // Wider for larger text, never narrower: a label keeps its one line.

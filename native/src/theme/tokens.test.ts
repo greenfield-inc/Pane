@@ -4,7 +4,7 @@ import { THEME_PALETTES } from '@shared/theme/generatedThemePalettes';
 import { ALL_THEME_OPTIONS } from '@shared/theme/themeCatalog';
 import { THEME_CLASSES, themeBase, type Theme } from '@shared/types/appearance';
 
-import { contrast, desktopTokenFor, flatten, MIN_TEXT_CONTRAST, phoneTheme, TEXT_SURFACES, WASH_ACCENT, withOpacity, type ThemeColors } from './themePalettes';
+import { contrast, desktopTokenFor, flatten, GLASS_ALPHA, glassAlpha, glassBackdrops, MIN_TEXT_CONTRAST, phoneTheme, SOLID_SCRIM, TEXT_SURFACES, WASH_ACCENT, withOpacity, type ThemeColors } from './themePalettes';
 
 /** A token every shipped theme sets. */
 function desktopToken(palette: (typeof THEME_PALETTES)[Theme], token: '--color-interactive-primary' | '--color-status-warning' | '--color-status-error' | '--color-interactive-text' | '--color-surface-hover'): string {
@@ -125,5 +125,39 @@ describe('the wash behind the platforms (Layers, muted)', () => {
     const { colors } = phoneTheme('high-legibility');
     expect(colors.wash).toBe(colors.background);
     expect(colors.washGrouped).toBe(colors.grouped);
+  });
+});
+
+describe('glass (Layers, muted): the island, the pager and sheets', () => {
+  it.each(THEMES)(`keeps text, secondary and muted text (a placeholder) at ${MIN_TEXT_CONTRAST}:1 on glass over the busiest content in %s`, theme => {
+    const { colors } = phoneTheme(theme);
+    for (const backdrop of glassBackdrops(colors)) {
+      for (const text of ['text', 'textSecondary', 'textMuted'] as const) {
+        expect.soft(contrast(colors[text], colors.glass, backdrop), `${text} on glass over ${backdrop}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      }
+    }
+  });
+
+  it.each(THEMES.filter(theme => theme !== 'high-legibility'))('lets content show through in %s', theme => {
+    const { colors } = phoneTheme(theme);
+    const alpha = Number(/,\s*([\d.]+)\)$/.exec(colors.glass)?.[1]);
+    expect(alpha).toBeGreaterThanOrEqual(GLASS_ALPHA[phoneTheme(theme).scheme]);
+    expect(alpha).toBeLessThan(1);
+  });
+
+  it('is opaque in High Legibility, with its border drawn', () => {
+    const { colors } = phoneTheme('high-legibility');
+    expect(colors.glass).toMatch(/, 1\)$/);
+    expect(colors.glassEdge).toBe(colors.border);
+  });
+
+  it('turns opaque when nothing translucent reads', () => {
+    expect(glassAlpha('#ffffff', ['#777777'], ['#000000'], 0.5)).toBe(1);
+    expect(glassAlpha('#ffffff', ['#000000'], ['#ffffff'], 0.5)).toBe(0.5);
+  });
+
+  it.each(THEMES)('dims a receding screen with a 92%% scrim of the page under Reduce transparency in %s', theme => {
+    const { colors } = phoneTheme(theme);
+    expect(colors.scrimSolid).toBe(withOpacity(colors.background, SOLID_SCRIM));
   });
 });

@@ -67,7 +67,6 @@ function NewSheet() {
   return (
     <ScrollView
       testID="new-sheet"
-      style={{ backgroundColor: theme.colors.surface }}
       contentContainerStyle={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 20) }]}
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
