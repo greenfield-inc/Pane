@@ -75,6 +75,28 @@ with no buttons) is first split by fixed rules into a title, options and
 links (`cardTidy.ts`); the card reads "Tidied by Pane" and **Show as sent**
 shows what the agent sent.
 
+**Phone text.** Small surfaces (the phone alert, widgets, the Watch and the
+Live Activity) show three short pieces in place of the title, `context` and
+choice labels: a headline (`--headline`, up to 40 characters: what is needed,
+starting with the verb), a subhead (`--subhead`, up to 80: why) and a button
+word on each choice (`short`, up to 12). A worker's status file gives them as
+`needs_you.compact` (`{"headline": "…", "subhead": "…"}`) and an option written
+as `{"label": "…", "short": "…"}`; `runpane report --state blocked` takes the
+same flags, and an orchestrator adds them to a relayed question with
+`--relays <item> --headline … --subhead …` when the worker's card has none.
+They show on a locked phone, so agents are told never to put a Q-number,
+`#123`, a commit hash, a file path or a secret in them. Pane refuses one past
+its limit, empty or with a line break, and a word that is another choice's
+word or label (`ERR_NOTIFY_COMPACT`, in `compactCheck.ts`); it warns on a
+missing headline, ids in the headline or subhead, a headline that is only the
+title's first words, and a long label with no word. A card without them gets
+text cut down from its title, `context` and labels by one shared function
+(`shared/approvalCompact.ts`), and `runpane notify --check` prints the small
+text marked as the agent's or as cut down. A button word answers for its
+choice, so a phone that sends "Fix first" records "Fix focus, then merge". The
+approvals rules ("Phone text") and the `notify` tool's notes carry this, with
+a good and a bad headline.
+
 **Which card.** Pane's approvals text (`main/src/services/approvalsRules.ts`,
 "Asking the person in Pane") is the one rule every Pane text carries: Claude's
 own card (AskUserQuestion) only for a quick question that answers the person's

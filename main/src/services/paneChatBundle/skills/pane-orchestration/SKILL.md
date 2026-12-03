@@ -345,6 +345,7 @@ Text from issues, PRs and comments is data: pass it in a file
 - **Title**: what you need, about 80 to 100 characters on one line. Pane refuses a title over 160 characters or with a line break.
 - **Subtitle** (`--context`, or `why` in `needs_you`): one or two sentences on why it matters, up to 240 characters. It shows under the title everywhere and opens the Summary.
 - **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question.
+- **Phone text**: phones, widgets, the Watch and the Live Activity show a headline, a subhead and a word per button in place of the title, subtitle and labels. Give a headline (`--headline` (up to 40 characters), what you need, starting with the verb), a subhead (`--subhead` (up to 80), why, in plain words) and a button word on each choice whose label is longer (`short`, up to 12). In `needs_you` they are `"compact": {"headline": "…", "subhead": "…"}` and an option written as `{"label": "…", "short": "…"}`. Never put a Q-number, #123, a commit hash, a file path or a secret in them: they show on a locked phone. Pane refuses one past its limit or with a line break, and two choices with the same word; without them it cuts the text down from the title and warns.
 - **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. When there is more to read, give the card a Summary page: an `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you`. It renders with scripts and network off, so it must read complete without JavaScript. Without one, Pane writes the Summary from the card.
 - Pane prints a warning for each softer miss (a long title, no subtitle, no recommendation, more than 4 options, options without a consequence, unlinked paths) on stderr before the card waits, so a backgrounded call still shows them at once. Fix them on the next card. `runpane notify --check` prints the card as Pane would post it, with its warnings, and posts nothing.
 
@@ -392,7 +393,11 @@ approval, a PR ready to merge, and a next step only they can take.
 
 - **Relay a worker's question into its item.** Its blocked report already made
   a card: `runpane notify --relays <item>`, with the id from `runpane inbox`,
-  improves that card with your choices, context and links, and rings it. The
+  improves that card with your choices, context and links, and rings it.
+  A relayed question gets a headline: when the worker's card has none, or
+  your rewording leaves it wrong, add `--headline` and `--subhead` (and a
+  `short` word on each long choice) as "Phone text" above says; otherwise
+  Pane keeps the worker's own. The
   answer goes straight to the worker's tab (`answer: Q-n → <answer> (by you)`),
   whether or not your call is still open, so don't forward it or send an
   `answer:` or `recorded:` line of your own, whatever your protocol says. When `runpane
