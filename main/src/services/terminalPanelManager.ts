@@ -1188,10 +1188,15 @@ export class TerminalPanelManager extends EventEmitter {
     const previous = customState.agentSessionId;
     const report: TerminalConversationReport = { id, launchId: terminal.launchId, reportedAt: new Date().toISOString() };
     if (source) report.source = source;
-    terminal.capturedAgentSessionId = id;
-    panel.state.customState = { ...customState, agentSessionId: id, conversationReport: report };
+    // Agent Farm resumes its own launch ID, which it printed before the agent started. After
+    // --switch-profile that is a new launch over the same Claude conversation, so the report names
+    // the old launch and must not replace it (T-171 PR B); Switch to chat reads the report itself.
+    const launchLine = terminal.reportedSessionIdLocked && effectiveCustomResume(customState)?.source === 'agent-farm' ? terminal.capturedAgentSessionId : undefined;
+    terminal.capturedAgentSessionId = launchLine ?? id;
+    panel.state.customState = { ...customState, agentSessionId: launchLine ?? id, conversationReport: report };
     await panelManager.updatePanel(panelId, { state: panel.state });
-    console.log(`[TerminalPanelManager] Panel ${panelId} reported conversation ${id} (${source ?? 'no source'})${previous && previous !== id ? `, replacing ${previous}` : ''}.`);
+    const replaced = !launchLine && previous && previous !== id ? `, replacing ${previous}` : '';
+    console.log(`[TerminalPanelManager] Panel ${panelId} reported conversation ${id} (${source ?? 'no source'})${launchLine && launchLine !== id ? `; it resumes Agent Farm launch ${launchLine}` : replaced}.`);
     return true;
   }
 

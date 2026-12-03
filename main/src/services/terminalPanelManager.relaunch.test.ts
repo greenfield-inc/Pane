@@ -175,6 +175,18 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
       expect(seen).toEqual([]);
     });
 
+    it('keeps resuming the new launch when Claude then reports the conversation it continues', async () => {
+      const { panel, fixture } = attach({ initialCommand: NEW, agentSessionId: 'launch-1', customResumeStarted: true, pendingRelaunch: relaunch() });
+      vi.spyOn(manager, 'hasLaunchCommandExited').mockResolvedValue(false);
+      access.watchRelaunch(fixture.terminal);
+      fixture.data('AGENT_FARM_SESSION_ID=launch-2\r\n');
+      await vi.waitFor(() => expect(stateOf(panel).pendingRelaunch).toBeUndefined());
+      // --switch-profile writes a new launch over the same Claude conversation, which the first launch also named.
+      expect(await manager.recordConversationReport('lead', 'launch-1', 'resume')).toBe(true);
+      expect(stateOf(panel)).toMatchObject({ agentSessionId: 'launch-2', conversationReport: { id: 'launch-1', source: 'resume' } });
+      expect(manager.getLaunchSessionId('lead')).toBe('launch-2');
+    });
+
     it('goes back to the old command and conversation when Agent Farm refuses the switch (D4-A)', async () => {
       const { panel, fixture } = attach({ initialCommand: NEW, agentFarmSnapshot: '/sessions/s/.agent-farm/snapshots/d2', agentSessionId: 'launch-1', customResumeStarted: true, pendingRelaunch: relaunch() });
       const seen = failures();
