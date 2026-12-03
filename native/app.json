@@ -28,6 +28,7 @@
           "NSAllowsLocalNetworking": true
         },
         "ITSAppUsesNonExemptEncryption": false,
+        "NSSupportsLiveActivities": true,
         "NSLocalNetworkUsageDescription": "Pane connects to Pane on computers on your local network."
       },
       "buildNumber": "29",

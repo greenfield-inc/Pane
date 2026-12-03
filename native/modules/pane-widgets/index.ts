@@ -1,6 +1,6 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
-declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () => void; onMenuLink: () => void }> {
+declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () => void; onMenuLink: () => void; onLiveBoardToken: () => void }> {
   /** Saves the snapshot where the widgets read it, then asks the system to redraw them. */
   setSnapshot(json: string): Promise<void>;
   /** Whether any Pane widget is placed, or (iPhone) Pane is on a paired Apple Watch. */
@@ -26,6 +26,18 @@ declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () =
   takeLiveBoardEnd?(): Promise<LiveBoardEnd | null>;
   /** Why the system will not show a board, or null when it will. */
   liveBoardBlockedBy?(): Promise<LiveBoardBlock | null>;
+  /** iPhone, runtime 1.18 and later: the board's push tokens as hex, each absent until iOS hands it over. */
+  liveBoardTokens?(): Promise<LiveBoardTokens>;
+}
+
+/**
+ * The Live Activity's push tokens (iPhone). `activity` lets a computer update the board that is up
+ * (live-activity plan L4); `start` lets one start a board with Pane closed (L5, iOS 17.2 and
+ * later). Whoever holds one, with Pane's push key, can draw on this phone's board: never log them.
+ */
+export interface LiveBoardTokens {
+  activity?: string;
+  start?: string;
 }
 
 export type LiveBoardShowKind = 'start' | 'update' | 'renew';
@@ -149,4 +161,15 @@ export async function liveBoardBlockedBy(): Promise<LiveBoardBlock | null> {
 
 export async function setWidgetSnapshot(json: string): Promise<void> {
   await native?.setSnapshot(json);
+}
+
+/** iPhone: the board's push tokens collected so far; empty on Android and on builds before runtime 1.18. */
+export async function liveBoardTokens(): Promise<LiveBoardTokens> {
+  return (await native?.liveBoardTokens?.()) ?? {};
+}
+
+/** iPhone: calls `listener` when a board push token arrives or changes; read them with `liveBoardTokens`. */
+export function onLiveBoardToken(listener: () => void): { remove(): void } {
+  if (!native?.liveBoardTokens) return { remove: () => undefined };
+  return native.addListener('onLiveBoardToken', listener);
 }
