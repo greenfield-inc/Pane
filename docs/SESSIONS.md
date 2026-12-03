@@ -207,7 +207,7 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   conversation), Pane puts the tab back on its old command and snapshot, runs it
   again in the same conversation, restores the Session's profile, and logs
   "Switch to X failed: <reason>; back on Y". Where Pane can't see the foreground
-  process (Windows, WSL, the pty host), the restart's command ends by printing
+  process (Windows and the pty host), the restart's command ends by printing
   `PANE_RELAUNCH_EXIT=<nonce>:<code>`, so a shell failure counts as an exit too.
   The command is written in the lead's own shell (cmd.exe and PowerShell quote
   differently from zsh). A change saved before a quit applies at the next start;
