@@ -271,7 +271,7 @@ for (const theme of ['light-rounded', 'dusk', 'ember', 'teletype', 'dusk-oled', 
       probe.remove();
       return {
         // SAFETY: the mock installed by openWindow exposes this test hook.
-        writes: (window as unknown as { __paneTestElectronMock: { getTitleBarOverlayWrites(): Array<{ color?: string }> } }).__paneTestElectronMock.getTitleBarOverlayWrites(),
+        writes: (window as typeof window & { __paneTestElectronMock?: { getTitleBarOverlayWrites: () => Array<{ color?: string }> } }).__paneTestElectronMock?.getTitleBarOverlayWrites() ?? [],
         expected: Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3)),
       };
     });
