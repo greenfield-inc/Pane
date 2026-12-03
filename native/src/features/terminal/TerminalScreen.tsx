@@ -346,6 +346,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     onOpenShortcuts: () => void affordances.refetch(),
   };
 
+  // The footer floats over the one tab that leaves room for it (the approval's card scrolls on under
+  // its glass); under any other (a Summary, a file, a page) it sits below the body, in flow.
+  const floats = leadingTab !== undefined && leadingTab.id === leading?.footerFloatsOver;
+  const footerOver = floats && leading?.footer ? <View pointerEvents="box-none" style={styles.footer}>{leading.footer}</View> : null;
+  const footerUnder = !floats && leading?.footer ? leading.footer : null;
+  const footerInColumn = floats ? footerOver : footerUnder;
+
   return (
     <ColumnActive value={focused}>
     <ShareDestination value={session?.session.id ?? paneId}>
@@ -441,14 +448,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             style={leadingTab ? [styles.fill, ownSplit && styles.beside] : styles.hidden}
           >
             <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} />
-            {/* In its own column the footer (an approval's pager) floats over the card, and the chat's box reaches the bottom. */}
-            {leadingTab && ownSplit && leading.footer ? <View pointerEvents="box-none" style={styles.footer}>{leading.footer}</View> : null}
+            {/* In its own column the footer (an approval's pager) stays under the tab, and the chat's box reaches the bottom. */}
+            {leadingTab && ownSplit ? footerInColumn : null}
           </View>
         ) : null}
       </View>
-      {/* The footer (an approval's pager) floats over the bottom of the tab's body: the card scrolls on under its glass. */}
-      {leadingTab && !ownSplit && leading?.footer ? <View pointerEvents="box-none" style={styles.footer}>{leading.footer}</View> : null}
+      {leadingTab && !ownSplit ? footerOver : null}
       </View>
+      {leadingTab && !ownSplit ? footerUnder : null}
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
     </KeyboardAvoider>
@@ -467,8 +474,10 @@ function MentionsOf({ sessionId, children }: { sessionId: string | undefined; ch
 export interface LeadingTabs {
   tabs: readonly LeadingTab[];
   render: (id: string) => ReactNode;
-  /** Floats over the bottom of these tabs' bodies, above the bottom safe area (an approval's pager island). */
+  /** Sits under these tabs' bodies, above the bottom safe area (an approval's pager island). */
   footer?: ReactNode;
+  /** The tab whose body leaves room at its end for the footer, which floats over it there (the approval's card). */
+  footerFloatsOver?: string;
   /** These tabs take sideways drags themselves, so the iPhone's swipe-back starts from the left edge only while one shows. */
   edgeBack?: boolean;
 }

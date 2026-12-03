@@ -216,7 +216,7 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   colors.warning = fillUnder(colors.warning, colors.onWarning);
   // After the text colours are final: glass is checked with the text that sits on it.
   const glassBase = flatten(colors.card, colors.background);
-  const alpha = PLAIN_PAGE_THEMES.has(theme) ? 1 : glassAlpha(glassBase, [colors.text, colors.textSecondary], glassBackdrops(colors), GLASS_ALPHA[scheme]);
+  const alpha = PLAIN_PAGE_THEMES.has(theme) ? 1 : glassAlpha(glassBase, [colors.text, colors.textSecondary, colors.textMuted], glassBackdrops(colors), GLASS_ALPHA[scheme]);
   colors.glass = withOpacity(glassBase, alpha);
   colors.glassEdge = PLAIN_PAGE_THEMES.has(theme) ? colors.border : withOpacity(colors.text, GLASS_EDGE[scheme]);
   colors.scrimSolid = withOpacity(colors.background, SOLID_SCRIM);

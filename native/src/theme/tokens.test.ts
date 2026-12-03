@@ -129,10 +129,10 @@ describe('the wash behind the platforms (Layers, muted)', () => {
 });
 
 describe('glass (Layers, muted): the island, the pager and sheets', () => {
-  it.each(THEMES)(`keeps text and secondary text at ${MIN_TEXT_CONTRAST}:1 on glass over the busiest content in %s`, theme => {
+  it.each(THEMES)(`keeps text, secondary and muted text (a placeholder) at ${MIN_TEXT_CONTRAST}:1 on glass over the busiest content in %s`, theme => {
     const { colors } = phoneTheme(theme);
     for (const backdrop of glassBackdrops(colors)) {
-      for (const text of ['text', 'textSecondary'] as const) {
+      for (const text of ['text', 'textSecondary', 'textMuted'] as const) {
         expect.soft(contrast(colors[text], colors.glass, backdrop), `${text} on glass over ${backdrop}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
       }
     }

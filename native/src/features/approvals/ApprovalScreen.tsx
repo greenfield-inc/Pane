@@ -152,6 +152,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       return item && reference ? <ReferenceBody item={item} reference={reference} /> : card;
     },
     footer: pager && item ? <LivePagerBar deck={deck} routeId={item.id} order={order} list={list} scope={scope} items={shared.data?.items ?? []} /> : null,
+    footerFloatsOver: APPROVAL_TAB,
     edgeBack: true,
   };
 

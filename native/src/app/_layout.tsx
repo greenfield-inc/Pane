@@ -143,7 +143,7 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
   const grouped = { headerStyle: { backgroundColor: theme.colors.grouped }, headerShadowVisible: false, contentStyle: { backgroundColor: theme.colors.grouped } };
   // Sheets are glass (Layers, muted): the screen behind shows through, stepped back (ScreenMotion).
   const glass = useGlass();
-  const sheet = { presentation: 'formSheet', sheetGrabberVisible: true, headerShown: false, contentStyle: { backgroundColor: glass.style.backgroundColor } } as const;
+  const sheet = { presentation: 'formSheet', sheetGrabberVisible: true, sheetCornerRadius: theme.radius.hero, headerShown: false, contentStyle: { backgroundColor: glass.style.backgroundColor } } as const;
   // Beside the docked Home, a screen that replaces another fades the old one out while the new one slides in (ScreenMotion).
   const wide = useWideLayout(state => state.wide);
   return (
