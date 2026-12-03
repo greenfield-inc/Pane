@@ -116,7 +116,7 @@ function ClippedRightFade() {
  * the maths is what keeps a tile from changing scale under the pointer the
  * moment it goes live.
  */
-function SnapshotSurface({ text, height, fontFamily, ptyCols, isLive }: {
+export function SnapshotSurface({ text, height, fontFamily, ptyCols, isLive }: {
   text: string;
   height: number;
   fontFamily: string;
@@ -175,7 +175,7 @@ function SnapshotSurface({ text, height, fontFamily, ptyCols, isLive }: {
   );
 }
 
-function LiveTerminalSurface({
+export function LiveTerminalSurface({
   panelId,
   cols,
   rows,
