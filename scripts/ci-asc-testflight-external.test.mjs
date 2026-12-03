@@ -16,10 +16,11 @@ test('every external group gets the build when no names are set', () => {
   assert.deepEqual(chooseGroups(GROUPS, ' , ').groups.map((g) => g.id), ['2', '3']);
 });
 
-test('TESTFLIGHT_EXTERNAL_GROUPS picks groups by name and names the missing ones', () => {
-  const { groups, missing } = chooseGroups(GROUPS, 'Public, Nobody');
+test('TESTFLIGHT_EXTERNAL_GROUPS picks external groups by name and names the missing and internal ones', () => {
+  const { groups, missing, internal } = chooseGroups(GROUPS, 'Public, Nobody, Team');
   assert.deepEqual(groups.map((g) => g.id), ['3']);
   assert.deepEqual(missing, ['Nobody']);
+  assert.deepEqual(internal, ['Team']);
 });
 
 test('change titles come from squash subjects and merge-commit bodies, pull requests only', () => {
@@ -56,10 +57,15 @@ const err = (status, detail, code = 'ENTITY_ERROR') => new AscError(status, { er
 const SUBMIT = { name: 'submit', what: 'submit build 30 for Beta App Review', manual: 'submit build 30 for review by hand.' };
 const GROUPS_STEP = { name: 'groups', what: 'add build 30 to the external groups', manual: 'add it by hand.' };
 
-test('an already submitted or approved build counts as submitted', () => {
-  assert.deepEqual(explainRefusal(SUBMIT, err(409, 'This build has already been submitted.'), '30'), { done: true });
-  assert.deepEqual(explainRefusal(SUBMIT, err(409, 'The build is already approved.'), '30'), { done: true });
-  assert.deepEqual(explainRefusal(GROUPS_STEP, err(409, 'The build is already in the group.'), '30'), { done: true });
+test('"already submitted", "approved" or "already in the group" only proposes done', () => {
+  assert.equal(explainRefusal(SUBMIT, err(409, 'This build has already been submitted.'), '30').maybeDone, true);
+  assert.equal(explainRefusal(SUBMIT, err(409, 'The build is already approved.'), '30').maybeDone, true);
+  assert.equal(explainRefusal(GROUPS_STEP, err(409, 'The build is already in the group.'), '30').maybeDone, true);
+  assert.equal(explainRefusal(SUBMIT, err(409, 'Another build is already in review.'), '30').maybeDone, false);
+});
+
+test('a 5xx is never read as an account problem', () => {
+  assert.match(explainRefusal(SUBMIT, err(500, 'Please contact support.'), '30').warning, /^App Store Connect refused .*\(500 /);
 });
 
 test('refusals name what to do in App Store Connect', () => {
@@ -110,6 +116,7 @@ test('a processed build gets What to Test, the external groups and a review subm
     ['GET /betaGroups?', () => ({ data: GROUPS })],
     ['POST /builds/b30/relationships/betaGroups', () => null],
     ['POST /betaAppReviewSubmissions', () => { throw err(409, 'The build has already been submitted for review.'); }],
+    ['GET /builds/b30/betaAppReviewSubmission', () => ({ data: { id: 's30', attributes: { betaReviewState: 'WAITING_FOR_REVIEW' } } })],
   ]);
   const seen = [];
   const result = await release({
@@ -161,4 +168,68 @@ test('a build that never finishes processing warns and changes nothing', async (
   assert.match(result.warnings[0], /still processing after 30 minutes/);
   assert.equal(clock, 30 * 60_000);
   assert.ok(calls.every((c) => c.method === 'GET'));
+});
+
+const VALID_ROUTES = [
+  ['GET /apps?', () => ({ data: [{ id: 'app' }] })],
+  ['GET /builds?filter[app]=app&filter[version]=30', () => ({ data: [{ id: 'b30', attributes: { processingState: 'VALID' } }] })],
+  ['GET /builds?filter[app]=app&sort', () => ({ data: [] })],
+  ['GET /builds/b30/betaBuildLocalizations', () => ({ data: [{ id: 'l30', attributes: { locale: 'en-US' } }] })],
+  ['PATCH /betaBuildLocalizations/l30', () => null],
+  ['GET /betaGroups?', () => ({ data: GROUPS })],
+];
+const run = (routes) => release({
+  request: fakeApi([...routes, ...VALID_ROUTES]).request, bundleId: 'com.example', number: '30', sha: SHA,
+  changes: () => [], sleep: async () => {}, log: () => {},
+});
+
+test('"already submitted" that the build does not bear out stays a warning', async () => {
+  const result = await run([
+    ['POST /builds/b30/relationships/betaGroups', () => null],
+    ['POST /betaAppReviewSubmissions', () => { throw err(409, 'The build must be approved before it can be submitted.'); }],
+    ['GET /builds/b30/betaAppReviewSubmission', () => ({ data: null })],
+    ['GET /builds/b30/buildBetaDetail', () => ({ data: { attributes: { externalBuildState: 'READY_FOR_BETA_SUBMISSION' } } })],
+  ]);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /already done .* but its review state is READY_FOR_BETA_SUBMISSION\. Submit build 30/);
+  assert.ok(!result.done.some((line) => /already done/.test(line)));
+});
+
+test('an approved build with no submission record counts as submitted', async () => {
+  const result = await run([
+    ['POST /builds/b30/relationships/betaGroups', () => null],
+    ['POST /betaAppReviewSubmissions', () => { throw err(409, 'The build is already approved.'); }],
+    ['GET /builds/b30/betaAppReviewSubmission', () => ({ data: null })],
+    ['GET /builds/b30/buildBetaDetail', () => ({ data: { attributes: { externalBuildState: 'BETA_APPROVED' } } })],
+  ]);
+  assert.deepEqual(result.warnings, []);
+  assert.ok(result.done.includes('Submit build 30 for Beta App Review: already done.'));
+});
+
+test('"already in a group" names the groups the build is still missing from', async () => {
+  const result = await run([
+    ['POST /builds/b30/relationships/betaGroups', () => { throw err(409, 'The build is already in group Friends.'); }],
+    ['GET /builds/b30/betaGroups', () => ({ data: [{ id: '2' }] })],
+    ['POST /betaAppReviewSubmissions', () => null],
+  ]);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /but it is not in Public\. Add build 30/);
+});
+
+test('the wait tries again after 429, 401 and 5xx answers, backing off', async () => {
+  let clock = 0;
+  const sleeps = [];
+  const answers = [err(429, 'Too many'), err(401, 'Not authorized'), err(503, 'Down'), { data: [{ id: 'b1', attributes: { processingState: 'VALID' } }] }];
+  const request = async () => { const next = answers.shift(); if (next instanceof Error) throw next; return next; };
+  const result = await waitForBuild({ request, appId: 'app', number: '30', timeoutMs: 60 * 60_000, intervalMs: 1000, sleep: async (ms) => { sleeps.push(ms); clock += ms; }, now: () => clock });
+  assert.equal(result.build.id, 'b1');
+  assert.deepEqual(sleeps, [1000, 2000, 4000]);
+});
+
+test('the wait ends on another 4xx, or on five failures in a row', async () => {
+  const sleep = async () => {};
+  await assert.rejects(waitForBuild({ request: async () => { throw err(404, 'Gone'); }, appId: 'app', number: '30', timeoutMs: 60_000, intervalMs: 1, sleep }), /404/);
+  let calls = 0;
+  await assert.rejects(waitForBuild({ request: async () => { calls += 1; throw err(401, 'Not authorized'); }, appId: 'app', number: '30', timeoutMs: 60 * 60_000, intervalMs: 1, sleep }), /401/);
+  assert.equal(calls, 5);
 });
