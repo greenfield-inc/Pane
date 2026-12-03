@@ -12,6 +12,7 @@ import { ConfigManager } from '../services/configManager';
 import type { NotifyItem } from '../../../shared/types/notify';
 import type { ApnsCredentialConfig } from '../../../shared/types/sharedCredentials';
 import { FIXTURES, withAgentText, type Fixture } from '../test/compactFixtures';
+import { choiceForButton } from '../../../shared/approvalCompact';
 
 const originalEnvironment = {
   team: process.env.PANE_APNS_TEAM_ID,
@@ -748,6 +749,18 @@ describe('Notify alerts over the six real cards (V-N6)', () => {
       });
     }
   }
+
+  it('sends only words the desktop takes back as their own choice (V-N2: an installed phone answers with the button text)', async () => {
+    for (const fixture of Object.values(FIXTURES)) {
+      for (const agent of [true, false]) {
+        const { sender, sent } = await relaySender('ios');
+        const card = item(fixture, agent);
+        await sender.observeQuestion({ item: card, open: true });
+        const words = iosAlert(sent[0]).notifyChoices ?? [];
+        expect(words.map(word => choiceForButton(card, word))).toEqual((card.choices ?? []).slice(0, words.length).map(choice => choice.label));
+      }
+    }
+  });
 
   it('puts the recommended choice\'s word first', async () => {
     const { sender, sent } = await relaySender('ios');
