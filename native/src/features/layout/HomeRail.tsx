@@ -25,6 +25,8 @@ const COUNTS: ReadonlyArray<{ tile: BoardTile; spoken: string; color: keyof Them
 /** One Pane or Session the rail can open in a tap. */
 export interface RailRecent extends RailRecentItem {
   onOpen(): void;
+  /** A tap on a Session's waiting badge: opens the Session on its newest approval. */
+  onOpenWaiting?(): void;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface RailRecent extends RailRecentItem {
  * the four counts as compact numbers (each expands Home on that list), Autopilot when a computer
  * here has it on, then what you were last in,
  * Panes and Sessions as initials with a status dot, one tap each, so you can move between them without
- * opening Home. Search, + (when a machine here takes new work) and Settings stay in reach below; on a
+ * opening Home. A Session's amber badge is a button of its own: it opens the Session on its newest approval. Search, + (when a machine here takes new work) and Settings stay in reach below; on a
  * short window the upper part scrolls.
  */
 export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, onSearch, onAutopilot, canCreate }: {
@@ -124,7 +126,19 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
               <Text variant="caption" maxScale={MAX_TEXT_SCALE} style={[styles.initials, { color: theme.colors.text }]}>{initials(row.name)}</Text>
               <View style={[styles.statusDot, { backgroundColor: statusColor(row.status), borderColor: theme.colors.background }]} />
             </View>
-            {row.waiting > 0 ? (
+            {row.waiting > 0 && row.onOpenWaiting ? (
+              <Pressable
+                testID={`home-rail-waiting-${row.key}`}
+                accessibilityRole="button"
+                accessibilityLabel={`${row.waiting} waiting in ${row.name}`}
+                accessibilityHint="Opens the Session on its newest approval"
+                hitSlop={8}
+                onPress={row.onOpenWaiting}
+                style={({ pressed }) => [styles.waiting, { backgroundColor: theme.colors.warning, opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Text variant="caption" maxScale={1} style={[styles.waitingText, { color: theme.colors.onWarning }]}>{row.waiting}</Text>
+              </Pressable>
+            ) : row.waiting > 0 ? (
               <View style={[styles.waiting, { backgroundColor: theme.colors.warning }]}>
                 <Text variant="caption" maxScale={1} style={[styles.waitingText, { color: theme.colors.onWarning }]}>{row.waiting}</Text>
               </View>

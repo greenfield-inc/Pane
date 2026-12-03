@@ -59,6 +59,16 @@ export function homeColumn(view: TabView): Column {
 }
 
 /**
+ * The tab that keeps the left column while a screen's own tab (an approval) shows on the right,
+ * where Home is docked: the Session's chat, else the Pane's first chat or terminal. Null when the
+ * Pane has neither, and the screen's own tab then shows alone.
+ */
+export function besideOwnTab(tabs: ReadonlyArray<{ id: string; view: TabView }>, chatId?: string): string | null {
+  const left = tabs.filter(tab => homeColumn(tab.view) === 'left');
+  return (left.find(tab => tab.id === chatId) ?? left[0])?.id ?? null;
+}
+
+/**
  * Showing a tab. One already in a column focuses that column, wherever the person put it. Another
  * replaces the tab in `column` (its `homeColumn` where Home is docked) and takes focus; with no
  * column, on a phone, it replaces the focused column's tab. With no left tab (an approval showing

@@ -91,7 +91,7 @@ export function waitingRowText(row: WaitingRow): { title: string; detail: string
 }
 
 /** One row of All machines' every Pane and Session, newest first, tinted in its machine's colour. */
-export function RecentRowView({ row, waiting, fresh = 0, machine, named, currentKey, actions, onOpen, at, idPrefix = 'all', card }: {
+export function RecentRowView({ row, waiting, fresh = 0, machine, named, currentKey, actions, onOpen, onOpenWaiting, at, idPrefix = 'all', card }: {
   row: RecentRow;
   /** The time its detail shows: its last activity unless given. */
   at?: number;
@@ -109,6 +109,8 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, named, current
   currentKey: string;
   actions: CurrentMachineActions;
   onOpen: () => void;
+  /** A tap on a Session row's waiting count, on the machine the phone is on: opens the Session on its newest approval. */
+  onOpenWaiting?: (sessionId: string) => void;
 }) {
   const time = sinceLabel(at ?? (row.type === 'pane' ? row.pane.activeAt : row.activeAt), Date.now());
   const swipes = !card && row.machineKey === currentKey && !row.stale;
@@ -144,7 +146,7 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, named, current
       label={[row.session.name || 'Untitled', 'Session', waiting > 0 ? `${waiting} waiting` : undefined, fresh > 0 ? `${fresh} new` : undefined, machine?.name].filter(Boolean).join(', ')}
       paused={Boolean(row.session.paused)}
       leading={row.session.paused ? <PausedBadge /> : <Icon ios="bubble.left" android="chat_bubble" size={12} />}
-      trailing={<WaitingCount testID={`${idPrefix}-session-waiting-${row.key}`} count={waiting} fresh={fresh} />}
+      trailing={<WaitingCount testID={`${idPrefix}-session-waiting-${row.key}`} count={waiting} fresh={fresh} onPress={onOpenWaiting && row.machineKey === currentKey && !row.stale ? () => onOpenWaiting(row.session.id) : undefined} />}
       divided={divided}
       onPress={onOpen}
       swipe={swipes ? {
