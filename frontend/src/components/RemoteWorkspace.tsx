@@ -40,7 +40,7 @@ export function RemoteWorkspace({ dimmed, covered = false, dockOverhang = 0, chi
       ref={ref}
       data-pane-part="main"
       data-focus-region="main"
-      data-sidebar-dock=""
+      data-sidebar-dock="content"
       style={dockOverhang > 0 ? { marginRight: -dockOverhang } : undefined}
       inert={dimmed || covered}
       aria-busy={dimmed || undefined}

@@ -62,9 +62,13 @@ interface DockRecord {
   overlaps: number[];
   moving: number;
   ms: number;
+  duration: number;
+  crossfade: boolean;
   reflowAt: 'start' | 'end' | 'none';
   widthChanged: boolean;
 }
+
+type DockResult = Pick<DockRecord, 'overlaps' | 'moving' | 'ms' | 'duration' | 'crossfade' | 'reflowAt'>;
 
 declare global {
   interface Window {
@@ -75,36 +79,47 @@ declare global {
 /**
  * Clicks the sidebar toggle and records every frame until the dock settles:
  * frames where the sidebar's right edge passed the content's left edge, how
- * many frames moved, how long it took, and whether the terminal reflow was
- * announced before (start) or after (end) the content's width changed.
+ * many frames moved and for how long (from the first moving frame, so the
+ * click's own latency is not counted), the slide's own duration, whether the
+ * Reduce Motion crossfade ran, and whether the terminal reflow was announced
+ * before (start) or after (end) the content's width changed.
  */
-async function recordDock(page: Page, toggle: string): Promise<Pick<DockRecord, 'overlaps' | 'moving' | 'ms' | 'reflowAt'>> {
+async function recordDock(page: Page, toggle: string): Promise<DockResult> {
   await page.evaluate(() => {
     const sidebar = document.querySelector<HTMLElement>('.pane-sidebar-slot');
     const main = document.querySelector<HTMLElement>('[data-pane-part="main"]');
     if (!sidebar || !main) throw new Error('No sidebar or main area');
     const startWidth = main.getBoundingClientRect().width;
-    const record: DockRecord = { done: false, overlaps: [], moving: 0, ms: 0, reflowAt: 'none', widthChanged: false };
+    const record: DockRecord = { done: false, overlaps: [], moving: 0, ms: 0, duration: 0, crossfade: false, reflowAt: 'none', widthChanged: false };
     window.paneMotionDock = record;
     window.addEventListener('pane:terminal-layout-reflow', () => {
-      if (record.reflowAt === 'none') record.reflowAt = record.widthChanged ? 'end' : record.moving > 2 ? 'end' : 'start';
+      if (record.reflowAt === 'none') record.reflowAt = record.widthChanged || record.moving > 2 ? 'end' : 'start';
     }, { once: true });
     const started = performance.now();
-    let lastMove = started;
+    let firstMove = 0;
+    let lastMove = 0;
     let frame = 0;
     const tick = () => {
       frame += 1;
+      const now = performance.now();
       const side = sidebar.getBoundingClientRect();
       const content = main.getBoundingClientRect();
       if (side.right > content.left + 1) record.overlaps.push(frame);
       if (Math.abs(content.width - startWidth) > 1) record.widthChanged = true;
-      if (sidebar.getAnimations().length > 0) {
+      if (document.documentElement.hasAttribute('data-dock-crossfade')) record.crossfade = true;
+      const [animation] = sidebar.getAnimations();
+      if (animation) {
+        if (!firstMove) {
+          firstMove = now;
+          record.duration = Number(animation.effect?.getTiming().duration ?? 0);
+        }
         record.moving += 1;
-        lastMove = performance.now();
+        lastMove = now;
       }
-      if (performance.now() - lastMove < 200 && performance.now() - started < 2000) requestAnimationFrame(tick);
+      const quietSince = firstMove ? lastMove : started;
+      if (now - quietSince < (firstMove ? 200 : 1000)) requestAnimationFrame(tick);
       else {
-        record.ms = lastMove - started;
+        record.ms = lastMove - firstMove;
         record.done = true;
       }
     };
@@ -115,7 +130,7 @@ async function recordDock(page: Page, toggle: string): Promise<Pick<DockRecord, 
   return page.evaluate(() => {
     const record = window.paneMotionDock;
     if (!record) throw new Error('No dock record');
-    return { overlaps: record.overlaps, moving: record.moving, ms: record.ms, reflowAt: record.reflowAt };
+    return { overlaps: record.overlaps, moving: record.moving, ms: record.ms, duration: record.duration, crossfade: record.crossfade, reflowAt: record.reflowAt };
   });
 }
 
@@ -189,18 +204,19 @@ test.describe('motion', () => {
 
     const closing = await recordDock(page, 'Collapse sidebar');
     expect(closing.overlaps).toEqual([]);
+    expect(closing.duration).toBe(170);
     expect(closing.moving).toBeGreaterThan(4);
-    expect(closing.ms).toBeGreaterThan(120);
-    expect(closing.ms).toBeLessThan(400);
+    // Wall clock, from the first moving frame; loose, for slow CI runners.
+    expect(closing.ms).toBeLessThan(800);
     // The content widened as the close started, behind the terminal's overlay.
     expect(closing.reflowAt).toBe('start');
     await expect(sidebar).toHaveCSS('width', '48px');
 
     const opening = await recordDock(page, 'Expand sidebar');
     expect(opening.overlaps).toEqual([]);
+    expect(opening.duration).toBe(220);
     expect(opening.moving).toBeGreaterThan(4);
-    expect(opening.ms).toBeGreaterThan(closing.ms);
-    expect(opening.ms).toBeLessThan(450);
+    expect(opening.ms).toBeLessThan(800);
     // It narrows once, at the end, behind the terminal's overlay.
     expect(opening.reflowAt).toBe('end');
     expect((await main.boundingBox())?.width).toBeCloseTo(openWidth, 0);
@@ -295,6 +311,7 @@ test.describe('motion', () => {
 
     const dock = await recordDock(page, 'Collapse sidebar');
     expect(dock.moving).toBe(0);
+    expect(dock.crossfade).toBe(true);
     expect(dock.overlaps).toEqual([]);
     await expect(page.locator('.pane-sidebar-slot')).toHaveCSS('width', '48px');
     const crossfade = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--duration-crossfade').trim());

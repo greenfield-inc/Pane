@@ -715,7 +715,8 @@ body.understory {
    mounted while the hold animation on its content runs, which is how its
    glass gets to fade out; Dropdown keeps a closing menu for the same time.
    `data-motion="instant"` (Modal's `instant`) opts out. Reduce Motion makes
-   both a 120 ms crossfade; a background window shows and hides them at once. */
+   both a 120 ms crossfade. A background window keeps them running (the pause at
+   the top of this file would hold one half-faded); a hidden one skips them. */
 @keyframes pane-glass-in {
   from { opacity: 0; }
 }
@@ -757,7 +758,11 @@ body.understory {
   }
 }
 
-html:is(.window-blurred, .window-hidden) :is(.pane-glass, .pane-glass-scrim, [data-pane-part='dialog']) {
+html.window-blurred :is(.pane-glass, .pane-glass-scrim, [data-pane-part='dialog']) {
+  animation-play-state: running !important;
+}
+
+html.window-hidden :is(.pane-glass, .pane-glass-scrim, [data-pane-part='dialog']) {
   animation: none !important;
 }
 

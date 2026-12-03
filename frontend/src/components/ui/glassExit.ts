@@ -11,6 +11,9 @@ export function leaveClosingCopies(nodes: ReadonlyArray<HTMLElement | null>): vo
     // SAFETY: cloneNode of an HTMLElement returns an HTMLElement.
     const copy = node.cloneNode(true) as HTMLElement;
     copy.removeAttribute('id');
+    // No longer a dialog to anything that asks (shortcuts, focus, assistive tech).
+    copy.removeAttribute('aria-modal');
+    copy.removeAttribute('role');
     copy.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'));
     copy.dataset.state = 'closed';
     copy.setAttribute('aria-hidden', 'true');

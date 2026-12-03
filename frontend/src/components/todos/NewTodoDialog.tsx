@@ -263,7 +263,7 @@ export function NewTodoDialog({ onClose, onCreated }: NewTodoDialogProps) {
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-modal-backdrop bg-modal-overlay animate-modal-overlay-enter" />
+        <Dialog.Overlay className="pane-glass-scrim fixed inset-0 z-modal-backdrop bg-modal-overlay" />
         <Dialog.Content
           aria-modal="true"
           aria-describedby={undefined}

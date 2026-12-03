@@ -173,6 +173,8 @@ export function Dropdown({
     item.onClick?.();
 
     if (item.closeOnSelect ?? closeOnSelect) {
+      // A chosen item hands over to what it opens: the menu goes at once, not fading.
+      menu.skipFade();
       handleClose();
     }
   };
@@ -417,7 +419,7 @@ export function Dropdown({
           data-state={menu.closing ? 'closed' : 'open'}
           aria-hidden={menu.closing || undefined}
           inert={menu.closing}
-          role={formLabel ? 'dialog' : 'menu'}
+          role={menu.closing ? undefined : formLabel ? 'dialog' : 'menu'}
           aria-label={formLabel ?? menuLabel}
           aria-orientation={formLabel ? undefined : 'vertical'}
           onKeyDown={handleMenuKeyDown}

@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { cn } from '../../utils/cn';
 import { X } from 'lucide-react';
@@ -60,8 +60,12 @@ export const Modal: React.FC<ModalProps> = ({
   const restoreOpener = () => {
     if (didRestoreRef.current || !restoreFocusRef.current) return;
 
-    const activeModal = document.activeElement?.closest('[aria-modal="true"]');
+    const active = document.activeElement;
+    const activeModal = active?.closest('[aria-modal="true"]');
     if (activeModal && activeModal !== contentRef.current) return;
+    // While the dialog faded out, what it ran may have moved focus on (a command
+    // focusing a terminal): leave it there.
+    if (active && active !== document.body && active.isConnected && !contentRef.current?.contains(active)) return;
 
     const opener = openerRef.current;
     if (canReceiveFocus(opener)) {
@@ -74,6 +78,12 @@ export const Modal: React.FC<ModalProps> = ({
   useLayoutEffect(() => () => {
     if (fadesOnUnmountRef.current) leaveClosingCopies([overlayRef.current, contentRef.current]);
   }, [fadesOnUnmountRef]);
+
+  // Focus goes back as the close starts, not when the fade ends. A passive
+  // effect, so Radix's focus trap (released in its own effect) has let go.
+  useEffect(() => {
+    if (!isOpen && openerRef.current) restoreOpener();
+  });
 
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -107,8 +117,10 @@ export const Modal: React.FC<ModalProps> = ({
           ref={contentRef}
           data-pane-part="dialog"
           data-motion={instant ? 'instant' : undefined}
-          aria-modal="true"
-          // Closing, it stays a moment while its glass fades: out of reach of assistive tech by then.
+          // Closing, it stays a moment while its glass fades. By then it is no
+          // longer a dialog to anything that asks (shortcuts, focus, assistive tech).
+          role={isOpen ? 'dialog' : 'presentation'}
+          aria-modal={isOpen ? 'true' : undefined}
           aria-hidden={isOpen ? undefined : true}
           aria-describedby={undefined}
           className={cn(

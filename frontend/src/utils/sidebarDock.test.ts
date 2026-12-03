@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DOCK_EASING, DOCK_IN_MS, DOCK_OUT_MS, changeSidebarDock, dockTravel, springSamples, translateXOf } from './sidebarDock';
+import { DOCK_EASING, DOCK_IN_MS, DOCK_OUT_MS, changeSidebarDock, dockTravel, translateXOf } from './sidebarDock';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -12,7 +12,7 @@ describe('sidebar dock timing', () => {
   });
 
   it('eases as a spring that starts at rest, never overshoots and lands on 1', () => {
-    const samples = springSamples(20);
+    const samples = /^linear\((.*)\)$/.exec(DOCK_EASING)?.[1].split(', ').map(Number) ?? [];
     expect(samples[0]).toBe(0);
     expect(samples.at(-1)).toBe(1);
     for (let i = 1; i < samples.length; i++) {
@@ -20,8 +20,7 @@ describe('sidebar dock timing', () => {
       expect(samples[i]).toBeLessThanOrEqual(1);
     }
     // Most of the travel lands in the first half, so it reads as a quick response.
-    expect(samples[10]).toBeGreaterThan(0.8);
-    expect(DOCK_EASING).toMatch(/^linear\(0, [\d., ]+, 1\)$/);
+    expect(samples[Math.floor(samples.length / 2)]).toBeGreaterThan(0.8);
   });
 });
 

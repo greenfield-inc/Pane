@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom';
+import { springEasing } from '../components/approvals/approvalMotion';
 
 /**
  * The sidebar docks (glass plan, D4): opening, it slides in from the window's
@@ -14,17 +15,11 @@ export const DOCK_IN_MS = 220;
 export const DOCK_OUT_MS = 170;
 
 /**
- * A critically damped spring (round 2's motion), sampled as CSS `linear()` so
- * the compositor runs it: 1 - (1 + wt)e^(-wt) with w = 2π / duration, scaled to
- * land on 1 at the end.
+ * The Deck's critically damped spring (round 2's motion) as CSS `linear()`, so
+ * the compositor runs it. Its shape is the same at any response; the in and
+ * out durations above stretch it.
  */
-export const DOCK_EASING = `linear(${springSamples(20).join(', ')})`;
-
-export function springSamples(steps: number): number[] {
-  const spring = (x: number) => 1 - (1 + 2 * Math.PI * x) * Math.exp(-2 * Math.PI * x);
-  const end = spring(1);
-  return Array.from({ length: steps + 1 }, (_, i) => Math.round((spring(i / steps) / end) * 1000) / 1000);
-}
+export const DOCK_EASING = springEasing(0.15).easing;
 
 export type DockPhase = 'rest' | 'opening' | 'closing';
 
