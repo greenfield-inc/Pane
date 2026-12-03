@@ -99,6 +99,7 @@ const BROWSER_SPECS = [
   'terminal-keyboard-input.spec.ts',
   'terminal-selection-popover.spec.ts',
   'terminal-upload-button.spec.ts',
+  'theme-palettes.spec.ts',
   'theme-screenshots.spec.ts',
   'todo-machine-keys.spec.ts',
   'todo-page-machine-key.spec.ts',

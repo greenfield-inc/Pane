@@ -16,7 +16,7 @@ import type { SettingsPersistence } from '../useSettingsPersistence';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { isThemeChoice, type AppearanceMode, type ThemeChoice } from '../../../../../shared/types/appearance';
 import { CUSTOM_THEME_ID, type CustomThemeState } from '../../../../../shared/types/customTheme';
-import { getThemeLabel, THEME_OPTION_GROUPS } from '../../../utils/themeOptions';
+import { getThemeLabel, THEME_OPTION_GROUPS } from '../../../../../shared/theme/themeCatalog';
 
 const EXAMPLE_PROMPT = 'Tone down Pane\'s borders.';
 

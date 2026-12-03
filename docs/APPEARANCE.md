@@ -6,6 +6,10 @@ New installations default to System with Folio for the light slot and Dusk (OLED
 
 Either System slot accepts any palette: each picker lists every theme, so a dark palette can follow a light OS and the reverse. Slots are named for the OS appearance they follow, not for the palette's own base. Palettes are validated at load, renderer, IPC, and persistence boundaries; invalid stored fields are repaired independently and reported by the main process.
 
+## Theme list and palettes
+
+The shipped themes, their picker order, labels, families and corners (sharp or rounded) live in `shared/theme/themeCatalog.ts`, for every picker on every platform. A theme is sharp when its card corners (`--card-radius` in `frontend/src/styles/tokens/effects.css`) are 6 px or less, and `themeCorners.test.ts` fails, naming the theme, when the two disagree. Nothing draws from corners yet. Colours are written in `colors.css`; `pnpm generate-theme-palettes` resolves them into `shared/theme/generatedThemePalettes.ts` ([scripts/README.md](../scripts/README.md#generate-theme-palettesmjs)).
+
 ## First paint
 
 At startup the persisted config selects Electron's `nativeTheme` source. Main passes the four-field appearance snapshot through an argv argument and selects a cached, theme-specific BrowserWindow background colour. The preload decodes the snapshot synchronously; the HTML bootstrap resolves System against `prefers-color-scheme` and stamps the full class chain before React mounts. The provider then owns live OS updates, persistence, rollback, window controls, terminal, and editor updates. A versioned local cache and legacy `localStorage.theme` are fallback-only.
