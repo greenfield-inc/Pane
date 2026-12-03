@@ -17,7 +17,7 @@ const referencesSchema = boundary.array(boundary.object({
 }));
 
 function shellWord(value: string): string {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
+  return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
 /** A prompt keeps the person's words first, followed by a single JSON array of picked Sessions. */
@@ -36,7 +36,7 @@ export function sessionMentionPrompt(text: string, mentions: readonly SessionMen
       message: `${run} agents send ${selector} --text '<message>' --yes`,
     };
   });
-  return text + REFERENCES + JSON.stringify(references).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
+  return text + REFERENCES + JSON.stringify(references).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
 /** Display the person's words in the transcript. The host still delivers the full prompt. */

@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useId, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { applyPick, COMPOSER_MENU_TEXT, commandRows, commandText, fileReference, isMidMessageSlash, matchedParts, messageReferences, moveMarks, type ComposerMark, type ComposerTrigger } from '../../../../shared/composerMentions';
 import { sessionMentionPrompt, type SessionMention } from '../../../../shared/sessionMentions';
 import type { ChatTabClient, ChatTabView } from '../../../../shared/types/chatTab';
@@ -13,6 +13,12 @@ type PickedMark = ComposerMark & { session?: SessionMention };
 type PickedReferences = { text: string; marks: PickedMark[] };
 const savedPicks = new WeakMap<object, PickedReferences>();
 const NO_SKILLS = new Set<string>();
+const EMPTY_PICKS: PickedReferences = { text: '', marks: [] };
+
+/** Dialogs give the open composer's menu first use of Escape. */
+export function preventComposerMenuEscape(event: KeyboardEvent): void {
+  if (event.target instanceof HTMLTextAreaElement && event.target.hasAttribute('data-composer-menu-open')) event.preventDefault();
+}
 
 function fileMenu(trigger: ComposerTrigger, search: FileSearch): ComposerMenu {
   const status = search.status === 'searching' || search.query !== trigger.query ? COMPOSER_MENU_TEXT.searchingFiles : search.status === 'failed' ? COMPOSER_MENU_TEXT.filesFailed : COMPOSER_MENU_TEXT.noFiles;
@@ -61,9 +67,8 @@ export function useComposerMenu({ client, panelId, view, draft, commands = [], s
   const choose = (row: ComposerRow) => setChosen({ search: searchKey, id: row.id });
 
   /** Picked references, for the text they are in; text from elsewhere (a restored draft) marks what reads as one. */
-  const emptyPicks: PickedReferences = { text: '', marks: [] };
-  const [localPicks, setPicked] = useState(emptyPicks);
-  const picked = draftOwner ? savedPicks.get(draftOwner) ?? emptyPicks : localPicks;
+  const [localPicks, setPicked] = useState(EMPTY_PICKS);
+  const picked = draftOwner ? savedPicks.get(draftOwner) ?? EMPTY_PICKS : localPicks;
   const rememberPicks = (next: PickedReferences) => {
     if (draftOwner) savedPicks.set(draftOwner, next);
     setPicked(next);
@@ -96,7 +101,7 @@ export function useComposerMenu({ client, panelId, view, draft, commands = [], s
 
   return {
     menu, active, pick, dismiss: state.dismiss,
-    clearPicks: () => rememberPicks({ text: '', marks: [] }),
+    clearPicks: () => rememberPicks(EMPTY_PICKS),
     hover: (row: ComposerRow) => { if (!midMessage && row !== active) choose(row); },
     marks: marksOf(draft),
     prompt: (text: string) => sessionMentionPrompt(text, marksOf(draft).flatMap(mark => (
@@ -105,6 +110,7 @@ export function useComposerMenu({ client, panelId, view, draft, commands = [], s
     listId: id,
     /** Names the list and the chosen row to a screen reader. */
     inputProps: {
+      'data-composer-menu-open': menu ? '' : undefined,
       'aria-autocomplete': 'list' as const,
       'aria-haspopup': 'listbox' as const,
       'aria-controls': menu?.rows.length ? id : undefined,
@@ -118,7 +124,7 @@ export function useComposerMenu({ client, panelId, view, draft, commands = [], s
       if (box.value === draft) state.caretMoved(box.value, box.selectionStart, box.selectionEnd);
     },
     /** Handles a key the open menu takes; true when it did. */
-    keyDown: (event: KeyboardEvent): boolean => {
+    keyDown: (event: ReactKeyboardEvent): boolean => {
       if (!menu) return false;
       if (event.key === 'Escape') { event.preventDefault(); state.dismiss(); return true; }
       if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || !menu.rows.length) return false;

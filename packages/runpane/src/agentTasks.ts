@@ -198,6 +198,7 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   const request = buildPanelInputRequest({ ...parsed, panelId }, 'submit');
   const sent = await invokeDaemon('runpane:panels:submit', [request], panelSubmitResultSchema, { paneDir: parsed.paneDir });
   const delivered = sent.ok && sent.verifiedSubmitted;
+  const statusTarget = parsed.sessionId ? `--panel ${panelId}` : `--pane ${paneId}`;
   const result = {
     ok: delivered,
     paneId,
@@ -208,7 +209,7 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
     promptFile: sent.promptFile,
     warnings: sent.warnings,
     next: delivered
-      ? `Check on it with \`runpane agents status --panel ${panelId}\`.`
+      ? `Check on it with \`runpane agents status ${statusTarget}\`.`
       : sent.nextCommand
         ? `The message is still in the composer. Run \`${sent.nextCommand}\`, then \`runpane agents status --panel ${panelId}\` to verify delivery.`
         : `The message may still be in the composer. Run \`runpane agents status --panel ${panelId}\` to see the screen.`,
