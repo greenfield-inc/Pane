@@ -1055,7 +1055,9 @@ describe('OrchestrationSessionManager', () => {
 
         it('reads a terminal lead\'s profile from its Agent Farm launch record before its command (review #1863)', async () => withSales(async fixture => {
           const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-launch-record-'));
+          // os.homedir(), which Agent Farm also uses, reads HOME on macOS and Linux and USERPROFILE on Windows.
           vi.stubEnv('HOME', home);
+          vi.stubEnv('USERPROFILE', home);
           try {
             const terminal = await fixture.manager.create({ name: 'Terminal', agent: 'claude', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' });
             const id = terminal.session.id;
