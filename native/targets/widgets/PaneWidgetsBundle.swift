@@ -11,10 +11,6 @@ struct PaneWidgetsBundle: WidgetBundle {
     RecentWidget()
     NeedsYouWidget()
     StatusBoardWidget()
-    if #available(iOS 18.0, *) {
-      LiveBoardWatchWidget()
-    } else {
-      LiveBoardWidget()
-    }
+    LiveBoardWidget()
   }
 }

@@ -11,19 +11,23 @@ import WidgetKit
 // one waits (S-1). Names and questions are marked private, so a locked phone
 // shows counts and clocks only; the Dynamic Island is never shown locked.
 
-/// iOS 17: the Lock Screen card, StandBy and the Dynamic Island.
+/// The Lock Screen card, StandBy and the Dynamic Island; from iOS 18 also
+/// the small card the Apple Watch's Smart Stack (and CarPlay) draws.
 struct LiveBoardWidget: Widget {
   var body: some WidgetConfiguration {
-    LiveBoardConfiguration.make()
+    LiveBoardConfiguration.make().withWatchCard()
   }
 }
 
-/// iOS 18 and later: the same, plus the small card the Apple Watch's Smart
-/// Stack (and CarPlay) draws.
-@available(iOS 18.0, *)
-struct LiveBoardWatchWidget: Widget {
-  var body: some WidgetConfiguration {
-    LiveBoardConfiguration.make().supplementalActivityFamilies([.small])
+extension WidgetConfiguration {
+  /// The extension still runs on iOS 17, where the small family doesn't exist.
+  /// An opaque result may differ under `if #available` (SE-0360).
+  fileprivate func withWatchCard() -> some WidgetConfiguration {
+    if #available(iOS 18.0, *) {
+      return supplementalActivityFamilies([.small])
+    } else {
+      return self
+    }
   }
 }
 
