@@ -97,3 +97,16 @@ export const THEME_OPTION_GROUPS: ReadonlyArray<{ family: ThemeFamily; options: 
   return groups;
 })();
 
+
+/**
+ * The window base the desktop draws for a theme, stamped as data-pane-base on
+ * <html> (frontend/index.html for the first frame, ThemeProvider after that):
+ * `layers` for rounded themes, `hybrid` for sharp ones. A Custom theme takes
+ * its base palette's.
+ */
+export type WindowBase = 'layers' | 'hybrid';
+
+export const windowBaseFor = (theme: Theme): WindowBase => (getThemeCorners(theme) === 'sharp' ? 'hybrid' : 'layers');
+
+/** The sharp themes, in picker order: the ones that draw the Hybrid. */
+export const SHARP_THEMES: readonly Theme[] = THEME_OPTIONS.filter((option) => option.corners === 'sharp').map((option) => option.id);

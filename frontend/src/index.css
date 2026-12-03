@@ -352,11 +352,11 @@ body.understory {
   box-shadow: 0 0 0 2px var(--color-focus-ring-subtle);
 }
 
-/* Flat chrome. Every theme shares one edge-to-edge layout: surfaces are
-   separated by a single hairline and a tonal step, never by cards, radii or
-   shadows. Theme personality lives in colour tokens, not in the frame. */
+/* The sidebar's block takes the window base's platform colour, so everything
+   inside it that paints the sidebar's surface (sticky headers, the footer)
+   matches the block. See "Window base" below. */
 .pane-sidebar-shell {
-  border-right: var(--border-hairline) solid var(--color-border-primary);
+  --color-surface-secondary: var(--color-platform);
   user-select: none;
 }
 
@@ -418,8 +418,87 @@ body.understory {
   background-color: color-mix(in srgb, var(--color-focus-ring) 22%, var(--color-surface-selected));
 }
 
-.panel-tab-bar {
+/* Window base (glass plan, D1). <html> carries data-pane-base, named by the
+   theme's corners (shared/theme/themeCatalog.ts): `layers` on rounded themes,
+   `hybrid` on sharp ones. Neither draws a line between the sidebar and the
+   content, under the title bar or under a tab bar: regions differ by tone
+   (colors.css, "Window base"; windowBase.test.ts). High contrast and High
+   Legibility draw borders back. Every selector sits in :where() so it beats a
+   Tailwind utility only by coming later, and a Custom theme's CSS, which loads
+   after this sheet, still wins over it. */
+
+/* Layers: the sidebar and the content are rounded platforms on the window base,
+   with a faint wash of the theme's accent from two corners. */
+:root {
+  /* The plate Windows and Linux draw behind the window controls (utils/titleBarOverlay.ts). */
+  --window-controls-plate: var(--color-surface-primary);
+}
+
+:root[data-pane-base="layers"] {
+  --app-frame-padding: var(--space-2);
+  --app-frame-gap: var(--space-2);
+  --panel-shell-radius: var(--radius-xl);
+  --window-controls-plate: var(--color-window-base);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-app-shell {
+  background-color: var(--color-window-base);
+  background-image:
+    radial-gradient(90% 70% at 0% 0%, var(--color-window-wash), transparent 70%),
+    radial-gradient(70% 60% at 100% 100%, var(--color-window-wash), transparent 70%);
+}
+
+/* Black themes are black: no wash behind the platforms. */
+:where(:root[data-pane-base="layers"]:is(.oled, .dusk-oled, .night-owl-oled)) .pane-app-shell {
+  background-image: none;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-content-platform {
+  background-color: var(--color-bg-primary);
+}
+
+:where(:root[data-pane-base="layers"]) :is(.pane-sidebar-shell, .pane-content-platform) {
+  border: var(--border-hairline) solid var(--color-platform-edge);
+  border-radius: var(--panel-shell-radius);
+  overflow: hidden;
+}
+
+/* The title bar is part of the base: the platforms start under it. */
+:where(:root[data-pane-base="layers"]) .pane-window-title-bar {
+  background-color: transparent;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-window-title-bar-sidebar {
+  display: none;
+}
+
+/* A maximized sidebar spreads over the content inside the frame, not over its margin. */
+:where(:root[data-pane-base="layers"]) .pane-main-layout > .pane-sidebar-slot.absolute {
+  inset: var(--app-frame-padding);
+}
+
+/* Hybrid: flat blocks edge to edge, told apart by tone. Over the sidebar the
+   title bar takes the sidebar's colour, so the block runs to the top. */
+.pane-window-title-bar-sidebar {
+  background-color: var(--color-platform);
+}
+
+/* High contrast and High Legibility: borders are drawn, and the platforms are
+   already opaque. */
+:where(:root:is(.high-contrast, .high-legibility)) .panel-tab-bar {
   border-bottom: var(--border-hairline) solid var(--color-border-primary);
+}
+
+:where(:root:is(.high-contrast, .high-legibility)) .pane-window-title-bar {
+  box-shadow: inset 0 calc(-1 * var(--border-hairline)) 0 var(--color-border-primary);
+}
+
+:where(:root[data-pane-base="hybrid"]:is(.high-contrast, .high-legibility)) :is(.pane-sidebar-shell, .pane-window-title-bar-sidebar) {
+  border-right: var(--border-hairline) solid var(--color-border-primary);
+}
+
+:where(:root[data-pane-base="layers"]:is(.high-contrast, .high-legibility)) :is(.pane-sidebar-shell, .pane-content-platform) {
+  border-color: var(--color-border-primary);
 }
 
 .pane-drag-area {
