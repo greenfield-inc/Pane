@@ -20,6 +20,15 @@ import kotlinx.coroutines.launch
 class WidgetAppearanceActivity : Activity() {
   private var dialog: AlertDialog? = null
 
+  companion object {
+    /**
+     * Whether the settings may open for this id: only when it names a widget whose provider is
+     * this app. `providerPackage` is null when the system reports no widget for the id.
+     */
+    fun isOwnWidget(widgetId: Int, providerPackage: String?, ownPackage: String): Boolean =
+      widgetId != AppWidgetManager.INVALID_APPWIDGET_ID && providerPackage != null && providerPackage == ownPackage
+  }
+
   override fun onDestroy() {
     // A rotation or a theme change rebuilds the activity: the old dialog goes with it.
     dialog?.setOnDismissListener(null)
@@ -33,10 +42,14 @@ class WidgetAppearanceActivity : Activity() {
     val widgetId = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
       ?: AppWidgetManager.INVALID_APPWIDGET_ID
     val answer = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-    // The launcher must be able to start this, so any app can, with any id: one that belongs to
-    // another app's widget is refused. An id not yet bound to a widget is one being added.
+    // The launcher must be able to start this, so any app can, with any id. It goes on only for
+    // an id the system says is one of Pane's own widgets. Android answers `getAppWidgetInfo`
+    // only for the widgets of the app that asks, so another app's widget, like an id that names
+    // no widget, comes back as null: a check that looked for a foreign provider could never
+    // find one. A launcher binds the id to Pane's provider before it opens this, as a widget is
+    // added too, so a real request always has one.
     val provider = AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId)?.provider
-    if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID || (provider != null && provider.packageName != packageName)) {
+    if (!isOwnWidget(widgetId, provider?.packageName, packageName)) {
       setResult(RESULT_CANCELED, answer)
       finish()
       return
