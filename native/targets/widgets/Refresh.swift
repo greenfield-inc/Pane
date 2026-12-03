@@ -20,7 +20,9 @@ import os
 /// A run never makes the widgets worse: with no handoff it does nothing, and a
 /// run that fails anywhere (no network, a script error, output the widgets
 /// can't decode) leaves the saved snapshot as it was. A computer that doesn't
-/// answer is drawn from its last answer as offline, by the builder's own rule.
+/// answer is drawn from its last answer as offline, by the builder's own rule,
+/// and one that answers with more than its share of a run's memory keeps the
+/// replies that fit; the builder says what is missing (`RunBudget`).
 /// A run that iOS ends partway (for memory, say) wrote nothing, and is not
 /// tried again at once: see `Marker`.
 /// Nothing here logs a computer's name, address or token.
@@ -34,8 +36,9 @@ enum WidgetRefresh {
   /// A reply larger than this is dropped as if the read had failed: the
   /// extension has little memory, and no list the widgets draw comes near it.
   static let largestReply = 2 * 1024 * 1024
-  /// All the replies of one run together may not pass this. A computer whose
-  /// replies would is treated as one that did not answer.
+  /// All the replies of one run together may not pass this. It is split evenly
+  /// between the computers, so each has its own share (`RunBudget`): a reply
+  /// that would take its computer past its share is treated as a read that failed.
   static let largestRun = 4 * 1024 * 1024
   /// After a run that did not finish, the next is not tried for this long,
   /// doubled for each unfinished run in a row, up to `longestWait`.
@@ -100,9 +103,9 @@ enum WidgetRefresh {
       return
     }
     let feed = folder.appendingPathComponent("feed", isDirectory: true)
-    guard let (input, answered, tooLarge) = await input(handoff: handoff, reads: package.reads, folder: folder, feed: feed) else { return }
-    if tooLarge > 0 {
-      log.notice("\(tooLarge, privacy: .public) computer(s) answered with more than a run may hold and are shown from their last answer.")
+    guard let (input, answered, short) = await input(handoff: handoff, reads: package.reads, folder: folder, feed: feed) else { return }
+    if short.computers > 0 {
+      log.notice("\(short.computers, privacy: .public) computer(s) answered with more than their share of a run (\(short.share / 1024, privacy: .public) KB each). The replies that did not fit were left out, and the widgets say what is missing; the other computers are not affected.")
     }
 
     let result = Builder.refresh(script: package.source, input: input)
@@ -126,10 +129,10 @@ enum WidgetRefresh {
   }
 
   /// Reads the computers and returns the builder's input as JSON text, with how
-  /// many computers answered and how many were dropped for size. The replies
-  /// are let go when this returns, so the builder does not run on top of them.
-  private static func input(handoff: Handoff, reads: Builder.Reads, folder: URL, feed: URL) async -> (String, Int, Int)? {
-    let (replies, tooLarge) = await fetch(handoff: handoff, reads: reads)
+  /// many computers answered and how many had a reply left out for size. The
+  /// replies are let go when this returns, so the builder does not run on top of them.
+  private static func input(handoff: Handoff, reads: Builder.Reads, folder: URL, feed: URL) async -> (String, Int, Short)? {
+    let (replies, short) = await fetch(handoff: handoff, reads: reads)
     let input: [String: Any] = [
       "computers": handoff.computers.map { ["id": $0.id, "name": $0.name, "color": ["light": $0.light, "dark": $0.dark], "readOnly": $0.readOnly] },
       "answers": Dictionary(grouping: replies, by: \.computer).mapValues { group in
@@ -140,7 +143,7 @@ enum WidgetRefresh {
       "now": Int(Date().timeIntervalSince1970 * 1000),
     ]
     guard let data = try? JSONSerialization.data(withJSONObject: input), let text = String(data: data, encoding: .utf8) else { return nil }
-    return (text, Set(replies.map(\.computer)).count, tooLarge)
+    return (text, Set(replies.map(\.computer)).count, short)
   }
 
   /// Saves each computer's changed answer, then the snapshot. False when a write failed.
@@ -176,13 +179,19 @@ enum WidgetRefresh {
     let body: String
   }
 
+  /// How many computers had a reply left out for room, and the share each computer had, in bytes.
+  private struct Short {
+    let computers: Int
+    let share: Int
+  }
+
   /// Sends every computer its reads at once, each with its own deadline, so a
   /// slow or offline computer never holds up another. A read that fails has no
   /// reply; the builder decides what that means. A reply is read as it arrives
-  /// and given up once it passes `largestReply`, and a computer whose replies
-  /// would take the run past `largestRun` loses all of them: the second value
-  /// counts those computers.
-  private static func fetch(handoff: Handoff, reads: Builder.Reads) async -> ([Reply], Int) {
+  /// and given up once it passes `largestReply` or its computer's share of
+  /// `largestRun`. Only that reply is lost: the computer's replies that fit
+  /// are kept, and no other computer's are touched.
+  private static func fetch(handoff: Handoff, reads: Builder.Reads) async -> ([Reply], Short) {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = readTimeout
     configuration.timeoutIntervalForResource = readTimeout
@@ -191,7 +200,7 @@ enum WidgetRefresh {
     configuration.urlCache = nil
     let session = URLSession(configuration: configuration)
     defer { session.finishTasksAndInvalidate() }
-    let budget = Budget(largestRun)
+    let budget = RunBudget(total: largestRun, computers: handoff.computers.map(\.id))
 
     let replies = await withTaskGroup(of: Reply?.self) { group in
       for computer in handoff.computers {
@@ -226,49 +235,41 @@ enum WidgetRefresh {
       }
       return replies
     }
-    let over = await budget.over
-    return (replies.filter { !over.contains($0.computer) }, over.count)
+    return (replies, Short(computers: await budget.short.count, share: budget.share))
   }
 
-  /// One reply's bytes, or nil once it passes `largestReply` or its computer has
-  /// used up the run's budget. The budget is asked for in steps, not per byte.
-  private static func body(of bytes: URLSession.AsyncBytes, computer: String, budget: Budget) async -> Data? {
+  /// One reply's bytes, or nil once it passes `largestReply` or what is left of
+  /// its computer's share. The share is asked for in steps, not per byte, and a
+  /// reply that is given up, or fails partway, hands back what it had taken.
+  private static func body(of bytes: URLSession.AsyncBytes, computer: String, budget: RunBudget) async -> Data? {
     let step = 16 * 1024
     var data = Data()
     var unasked = 0
+    var taken = 0
+    var fits = true
     do {
       for try await byte in bytes {
         data.append(byte)
         unasked += 1
-        if data.count > largestReply { return nil }
+        if data.count > largestReply {
+          fits = false
+          break
+        }
         if unasked == step {
-          guard await budget.take(unasked, for: computer) else { return nil }
+          guard await budget.take(unasked, for: computer) else {
+            fits = false
+            break
+          }
+          taken += unasked
           unasked = 0
         }
       }
     } catch {
-      return nil
+      fits = false
     }
-    return await budget.take(unasked, for: computer) ? data : nil
-  }
-
-  /// How many bytes of replies the run may still hold, and the computers that
-  /// asked for more than was left.
-  private actor Budget {
-    private var left: Int
-    private(set) var over: Set<String> = []
-
-    init(_ bytes: Int) { left = bytes }
-
-    func take(_ bytes: Int, for computer: String) -> Bool {
-      if over.contains(computer) { return false }
-      if bytes > left {
-        over.insert(computer)
-        return false
-      }
-      left -= bytes
-      return true
-    }
+    if fits, await budget.take(unasked, for: computer) { return data }
+    await budget.giveBack(taken, for: computer)
+    return nil
   }
 
   // MARK: - Files
