@@ -85,7 +85,7 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
           <PopoverButton role="menuitem" onClick={() => setPicking(false)}>
             <span className="flex items-center gap-2"><ChevronLeft className="h-4 w-4" />Back</span>
           </PopoverButton>
-          <div className="my-1 border-t border-border-primary" />
+          <div className="pane-glass-divider my-1 border-t border-border-primary" />
           {addableTo.map(session => (
             <PopoverButton key={session.id} role="menuitem" onClick={() => void changeMembership(session.id, 'add')}>
               <span className="block max-w-64 truncate">{session.name}</span>
@@ -118,7 +118,7 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
         <PopoverButton role="menuitem" onClick={() => { if (menu) setRenaming(menu.session); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename Pane…</span>
         </PopoverButton>
-        {(addableTo.length > 0 || memberOf.length > 0) && <div className="my-1 border-t border-border-primary" />}
+        {(addableTo.length > 0 || memberOf.length > 0) && <div className="pane-glass-divider my-1 border-t border-border-primary" />}
         {addableTo.length > 0 && (
           <PopoverButton role="menuitem" aria-haspopup="menu" onClick={() => setPicking(true)}>
             <span className="flex items-center gap-2"><FolderPlus className="h-4 w-4" />Add to Session<ChevronRight className="ml-auto h-4 w-4" /></span>
@@ -131,7 +131,7 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
         ))}
         {/* Archive sits last, past the divider: the menu opens under the cursor,
             so the top slot is the one clicked by reflex. */}
-        <div className="my-1 border-t border-border-primary" />
+        <div className="pane-glass-divider my-1 border-t border-border-primary" />
         <PopoverButton role="menuitem" variant="danger" onClick={onArchive}>
           <span className="flex items-center gap-2">
             <Archive className="h-4 w-4" />

@@ -69,7 +69,7 @@ const AGENT_PRESET_KEYS = [
 ] as const satisfies readonly (keyof SetupAgentPresets)[];
 
 const APPEARANCE_KEYS = [
-  'appearanceMode', 'theme', 'systemLightTheme', 'systemDarkTheme', 'highContrast', 'uiScale',
+  'appearanceMode', 'theme', 'systemLightTheme', 'systemDarkTheme', 'highContrast', 'reduceTransparency', 'uiScale',
   'terminalFontFamily', 'terminalFontSize',
 ] as const satisfies readonly (keyof SetupAppearance)[];
 
@@ -114,6 +114,7 @@ const FIELD_LABELS = {
   systemLightTheme: 'Light theme',
   systemDarkTheme: 'Dark theme',
   highContrast: 'High contrast',
+  reduceTransparency: 'Reduce transparency',
   uiScale: 'UI scale',
   terminalFontFamily: 'Terminal font',
   terminalFontSize: 'Terminal font size',
@@ -484,6 +485,7 @@ const sectionSchemas = {
     systemLightTheme: themeField,
     systemDarkTheme: themeField,
     highContrast: booleanField,
+    reduceTransparency: booleanField,
     // The range Appearance offers; Electron's zoom throws on zero or less.
     uiScale: boundary.optional(boundary.refine(boundary.number, scale => scale >= 0.8 && scale <= 1.5, 'expected a UI scale from 0.8 to 1.5')),
     terminalFontFamily: stringField,

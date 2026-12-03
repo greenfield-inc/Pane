@@ -21,7 +21,7 @@ Neither draws a line between the sidebar and the content, under the title bar or
 
 ## Inside the window
 
-The surfaces inside the frame follow the base, and none of them draws a dividing line: a neutral line on one side of a block (under a header or a tab row, between columns, between list rows) is not drawn anywhere in the window, and a resize handle's rule shows only while it is pointed at, dragged or focused. Full outlines (cards, chips), coloured lines (the selected tab, errors, focus) and the menus and dialogs over the window keep theirs. High contrast and High Legibility draw every line back.
+The surfaces inside the frame follow the base, and none of them draws a dividing line: a neutral line on one side of a block (under a header or a tab row, between columns, between list rows) is not drawn anywhere in the window, and a resize handle's rule shows only while it is pointed at, dragged or focused. Full outlines (cards, chips) and coloured lines (the selected tab, errors, focus) keep theirs; the menus and dialogs over the window follow Floating glass below. High contrast and High Legibility draw every line back.
 
 - **Approvals**: the sidebar and the open approval are platforms, and the list column between them has none of its own. On Layers its rows sit on the window base and its wash, between two rounded platforms; on the Hybrid it is a flat block in the base's tone. On black themes the open approval is told apart by its edge.
 - **Settings** takes the whole window: on Layers its list and its page are two rounded platforms; on the Hybrid the list is a side column.
@@ -29,6 +29,12 @@ The surfaces inside the frame follow the base, and none of them draws a dividing
 - **Text fields** are filled with a tint instead of outlined; focus draws their focus border, an error its red border.
 
 Four more colour tokens, derived from each theme's own colours: `--color-column` (a side column), `--color-field` (a field's tint), and `--color-text-secondary-on-base` and `--color-text-tertiary-on-base` (text straight on the window base, moved toward the main text colour so it keeps 4.5:1 over the wash). `windowBase.test.ts` checks the regions inside the window differ by a tone step, `themeContrast.test.ts` checks text on platforms, side columns and both ends of the wash, and `tests/glass-inside.spec.ts` finds any dividing line left in Approvals, Home, Settings, to-dos, a chat tab and a diff, in a sharp and a rounded theme, light and dark.
+
+## Floating glass
+
+The command palette, menus, dropdowns, context menus, popovers, dialogs and toasts float over the window as glass on both bases: a blur of what is behind them under a tint of the theme's raised surface, with a faint edge of their own and no lines inside (groups are told apart by space). On Layers they take its rounded corners; on the Hybrid, the theme's own. Two colour tokens shape it: `--color-glass` (the tint, mostly opaque so primary, secondary and tertiary text keep 4.5:1 over the lightest and the darkest region that can sit behind it; `glassContrast.test.ts` checks every theme; muted text such as placeholders takes the tertiary colour on glass) and `--color-glass-edge`. Only an open overlay blurs, so nothing blurred sits over a terminal at rest. Notify cards stay solid.
+
+**Reduce transparency** (Settings > Appearance, or the system's own setting where Chromium reports it as `prefers-reduced-transparency`) draws every floating surface in the solid raised colour, and a dialog's scrim at 92%. High contrast and High Legibility do the same, and draw the edge and inner lines back. `tests/glass-overlays.spec.ts` sweeps every theme with the palette, a menu and a dialog open.
 
 ## First paint
 

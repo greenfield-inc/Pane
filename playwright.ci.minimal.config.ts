@@ -42,6 +42,7 @@ const BROWSER_SPECS = [
   'find-in-tab.spec.ts',
   'glass-base.spec.ts',
   'glass-inside.spec.ts',
+  'glass-overlays.spec.ts',
   'home-usage-card.spec.ts',
   'html-editable-source.spec.ts',
   'html-explorer-open.spec.ts',

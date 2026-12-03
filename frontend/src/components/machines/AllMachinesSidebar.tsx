@@ -156,7 +156,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
             <PopoverButton role="menuitem" onClick={() => act(() => runOnMachine(machineId, { type: 'answer-permission', requestId: permission.id, response: { behavior: 'deny' } }, `Could not deny ${permission.toolName}`))}>
               <span className="flex items-center gap-2"><X className="h-4 w-4" />Deny {permission.toolName}</span>
             </PopoverButton>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
           </>
         )}
         <PopoverButton role="menuitem" onClick={() => act(() => runOnMachine(machineId, { type: 'pin', target: ref, pinned: !pinned }, `Could not pin or unpin the ${noun}`))}>
@@ -187,7 +187,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
             <span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4" />Move to machine…</span>
           </PopoverButton>
         )}
-        <div className="my-1 border-t border-border-primary" />
+        <div className="pane-glass-divider my-1 border-t border-border-primary" />
         <PopoverButton role="menuitem" variant="danger" onClick={() => {
           if (!menu) return;
           const archive = () => runOnMachine(machineId, { type: 'archive', target: ref }, `Could not archive the ${noun}`);

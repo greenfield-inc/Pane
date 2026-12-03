@@ -83,6 +83,8 @@ export const THEME_COLOR_TOKENS = [
   '--color-field',
   '--color-text-secondary-on-base',
   '--color-text-tertiary-on-base',
+  '--color-glass',
+  '--color-glass-edge',
   '--color-text-primary',
   '--color-text-secondary',
   '--color-text-tertiary',

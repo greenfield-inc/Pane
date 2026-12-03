@@ -4617,6 +4617,22 @@
 }
 
 /* ==========================================================================
+   Floating glass (glass plan, D3). The command palette, menus, popovers,
+   context menus, dialogs and toasts are glass on both window bases: a blur of
+   what is behind them under a tint of the theme's raised surface, with a faint
+   edge of its own (index.css, "Floating glass"). The tint is mostly opaque so
+   text keeps 4.5:1 over the lightest and the darkest thing that can sit behind
+   it; glassContrast.test.ts checks every theme, and a theme that fails gets its
+   own value here. Reduce transparency and High contrast draw the surface solid.
+     --color-glass        the tint over the blur
+     --color-glass-edge   the glass's own faint edge
+   ========================================================================== */
+:root {
+  --color-glass: color-mix(in srgb, var(--color-surface-primary) 88%, transparent);
+  --color-glass-edge: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+}
+
+/* ==========================================================================
    High Contrast — opt-in AAA overrides (Settings → Appearance → High contrast)
    Stamped as an additive `high-contrast` class on <html>/<body> alongside the
    theme classes. Each block raises the muted text family to ~7:1 against that

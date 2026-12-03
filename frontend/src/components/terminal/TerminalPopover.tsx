@@ -109,7 +109,7 @@ export const TerminalPopover: React.FC<TerminalPopoverProps> = ({
     <div
       ref={ref}
       data-terminal-popover
-      className={cn('fixed z-[10001] w-56 max-w-[calc(100vw-20px)] max-h-[calc(100vh-20px)] overflow-y-auto bg-surface-primary border border-border-primary rounded-lg shadow-dropdown-elevated p-1', className)}
+      className={cn('fixed z-[10001] w-56 max-w-[calc(100vw-20px)] max-h-[calc(100vh-20px)] overflow-y-auto pane-glass p-1', className)}
       style={{ left: position.left, top: position.top }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

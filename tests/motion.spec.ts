@@ -57,7 +57,7 @@ test.describe('motion', () => {
     // A hundred-times-a-day keyboard surface: any entrance reads as lag, so the
     // panel and its backdrop both have to come up on the frame the key fires.
     const panelAnimation = await page.evaluate(() => {
-      const panel = document.querySelector('[aria-modal="true"] .rounded-modal');
+      const panel = document.querySelector('[aria-modal="true"] .pane-glass');
       return panel ? getComputedStyle(panel).animationName : null;
     });
     expect(panelAnimation).toBe('none');
@@ -78,7 +78,7 @@ test.describe('motion', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
 
     const panel = await page.evaluate(() => {
-      const element = document.querySelector('[aria-modal="true"] .rounded-modal');
+      const element = document.querySelector('[aria-modal="true"] .pane-glass');
       if (!element) return null;
       const style = getComputedStyle(element);
       return { name: style.animationName, transition: style.transitionDuration };

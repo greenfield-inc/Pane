@@ -435,7 +435,7 @@ export function CreatePaneForm({
             <SkeletonSwap loading={isLoadingBranches && branches.length === 0} skeleton={
               <>
                 <LoadingStatus label="Loading branches" />
-                <Skeleton className="px-6 pt-6 pb-5 border-b border-border-primary">
+                <Skeleton className="pane-glass-divider px-6 pt-6 pb-5 border-b border-border-primary">
                   <div className="flex items-center gap-2 mb-2 text-sm font-medium leading-5">
                     <Bone className="w-4 h-4" />
                     <TextBone text="Base Branch" />
@@ -449,7 +449,7 @@ export function CreatePaneForm({
               </>
             }>
               {branches.length > 0 && (
-                <div className="px-6 pt-6 pb-5 border-b border-border-primary">
+                <div className="pane-glass-divider px-6 pt-6 pb-5 border-b border-border-primary">
                   <div className="flex items-center gap-2 mb-2">
                     <GitBranch className="w-4 h-4 text-text-tertiary" />
                     <label htmlFor="baseBranch" className="text-sm font-medium text-text-primary">
@@ -519,7 +519,7 @@ export function CreatePaneForm({
                         ref={branchListRef}
                         role="listbox"
                         aria-label="Branches"
-                        className="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-md border border-border-primary bg-surface-secondary shadow-lg"
+                        className="pane-glass absolute z-50 mt-1 w-full max-h-60 overflow-y-auto"
                       >
                         {flatFilteredBranches.length === 0 ? (
                           <div className="px-3 py-2 text-sm text-text-tertiary">
@@ -621,7 +621,7 @@ export function CreatePaneForm({
             </SkeletonSwap>
 
             {/* 2. Pane Name (empty uses the name suggested from the branch) */}
-            <div className="px-6 pt-6 pb-5 border-b border-border-primary">
+            <div className="pane-glass-divider px-6 pt-6 pb-5 border-b border-border-primary">
               <label htmlFor="worktreeTemplate" className="block text-sm font-medium text-text-primary mb-2">
                 Pane Name
               </label>
