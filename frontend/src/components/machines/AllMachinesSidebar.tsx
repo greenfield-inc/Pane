@@ -374,6 +374,9 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
 }
 
 /** Row keys split into pinned and the rest, in one pass, each in the order shown. */
+/** Panes listed one under the other start, join and end runs of their machine's tint. */
+const paneRuns = (rows: readonly AllMachinesPane[]) => machineRunsByKey(rows.map((row) => ({ key: row.key, machineId: row.machine.id })));
+
 function splitPinned<Row extends { key: string }>(rows: readonly Row[], isPinned: (row: Row) => boolean) {
   const pinned: string[] = [];
   const rest: string[] = [];
@@ -454,7 +457,6 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
     machineId: row.machine.id,
     breakAfter: isOpen(`session:${row.key}`) && row.panes.length > 0,
   })));
-  const paneRuns = (rows: readonly AllMachinesPane[]) => machineRunsByKey(rows.map((row) => ({ key: row.key, machineId: row.machine.id })));
 
   const isActiveSession = (row: AllMachinesSession) => row.machine.id === activeMachineId && activeView === 'pane-chat' && row.session.id === selectedSessionId;
   // A machine away for 15 minutes folds its Sessions into one line, but for the one on screen and any with a question waiting.
