@@ -115,7 +115,7 @@ export function ApprovalRow({ title, detail, below, spoken = [], at, machine, st
   );
 }
 
-/** A Working or Ready Pane: its name over agent, time and repository, with a chevron. */
+/** A Working or Pinned Pane: its name over agent, time and repository, with a chevron. */
 export function ActivityRow({ row, machine, divided, onPress, swipe, background, fresh = false }: {
   row: PaneRecentRow;
   /** New since you last looked at Needs you: "New" at its end. */

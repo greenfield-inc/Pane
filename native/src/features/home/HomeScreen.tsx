@@ -58,7 +58,7 @@ import { StatusTiles } from './StatusTiles';
 import { useHomeFeeds } from './useHomeData';
 import { useOpenedOnPhone } from './useOpenedOnPhone';
 
-/** A row of home's list: a Working or Ready Pane, one of All machines' rows, or a search result. */
+/** A row of home's list: a Working or Pinned Pane, one of All machines' rows, or a search result. */
 type HomeRow =
   | { kind: 'activity'; key: string; row: PaneRecentRow; first: boolean; last: boolean }
   | { kind: 'recent'; key: string; row: RecentRow }

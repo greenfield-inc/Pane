@@ -93,7 +93,11 @@ type WidgetMenuIcon = 'counts' | 'offline' | 'approval' | 'terminal' | 'pane' | 
 
 /** One item of the menu a long press on Pane's icon shows, worked out here so the native side only hands it to the system. */
 export interface WidgetMenuItem {
-  /** Stable for what it opens (`counts`, `approval:<key>`, `pane:<key>`, `new`, `pair`): Android keeps a shortcut dragged to the Home Screen by it. */
+  /**
+   * The item's link, so it is stable for what it opens, computer included (`pane://home?tile=needs`,
+   * `pane://approval/<id>?host=<computer>`, `pane://pane/<id>?host=<computer>`, `pane://new?host=<computer>`,
+   * `pane://home` to pair). Android keeps a shortcut dragged to the Home Screen by it.
+   */
   id: string;
   icon: WidgetMenuIcon;
   /** The colour Android tints the icon: a Pane's status, `needs` for what waits; null for neutral. */
