@@ -18,6 +18,7 @@ import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import { readMachineSnapshot } from '@/features/allMachines/useOtherMachines';
 import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import { silentUpdatesWanted } from '@/features/liveBoard/liveBoardSetting';
+import { syncLiveBoard } from '@/features/liveBoard/liveBoardSync';
 import { useMachinePrefs } from '@/features/machines/machinePrefs';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import { machineColors } from '@/theme/tokens';
@@ -132,7 +133,7 @@ async function refresh(): Promise<void> {
   // a widget is placed on the phone; otherwise it keeps no copy of any computer's token.
   if (placed) await handOffToExtension(Platform.OS === 'ios' && (await phoneWidgetsPlaced()) ? saved : null);
   widgetPhoneFiles?.write('opened.json', JSON.stringify(useOpenedOnPhone.getState().opened));
-  await refreshWidgets({
+  const snapshot = await refreshWidgets({
     profiles: saved,
     read: async ({ profile }, previous) => {
       const [snapshot, history] = await Promise.all([
@@ -161,6 +162,8 @@ async function refresh(): Promise<void> {
     onPartMissed: (_profile, parts) => console.warn(`[widgets] A computer answered without its ${parts.join(', ')}. Its line on the Status board reads "Not up to date" until they are read.`),
     onReadFailed: error => console.warn(`[widgets] A computer did not answer (${errorKind(error)}). The widgets show its last answer.`),
   });
+  // The Live Activity or Live Update board follows the same read (features/liveBoard).
+  await syncLiveBoard(snapshot);
 }
 
 /**

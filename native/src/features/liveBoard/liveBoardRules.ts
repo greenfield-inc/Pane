@@ -1,6 +1,6 @@
 import type { WidgetSnapshot } from '@/features/widgets/widgetSnapshot';
 
-import { boardIsBusy, buildLiveBoard, type LiveBoard } from './liveBoard';
+import { boardIsBusy, buildLiveBoard, LIVE_BOARD_REMOVE_MS, LIVE_BOARD_STALE_MS, type LiveBoard } from './liveBoard';
 
 /**
  * When the board starts, updates and ends (the live-activity plan's "Start, end and the 8-hour
@@ -30,17 +30,25 @@ export interface BoardMemory {
   sentKey: string | null;
   /** The `staleAt` last sent. */
   sentStaleAt: number | null;
+  /** The question the board last showed: a different one leading is the loud needs-you moment (S-5). */
+  questionId: string | null;
+  /** Epoch ms of the newest read a computer answered while the board is up: it goes `LIVE_BOARD_REMOVE_MS` after. */
+  heardAt: number | null;
 }
 
-export const NO_BOARD: BoardMemory = { since: null, startedAt: null, quietSince: null, dismissed: false, sentKey: null, sentStaleAt: null };
+export const NO_BOARD: BoardMemory = { since: null, startedAt: null, quietSince: null, dismissed: false, sentKey: null, sentStaleAt: null, questionId: null, heardAt: null };
 
 export type BoardStep =
   | { kind: 'none' }
   /** Put a board up. iPhone: only while Pane is on screen. */
-  | { kind: 'start'; board: LiveBoard }
-  | { kind: 'update'; board: LiveBoard }
+  /**
+   * `alert`: a question leads that the board did not show before, so this one is loud: the iPhone
+   * opens the Dynamic Island and lights the Lock Screen (S-5). Every other start or update is quiet.
+   */
+  | { kind: 'start'; board: LiveBoard; alert: boolean }
+  | { kind: 'update'; board: LiveBoard; alert: boolean }
   /** End the board on screen and start a fresh one with the same `since` (the 8-hour limit). */
-  | { kind: 'renew'; board: LiveBoard }
+  | { kind: 'renew'; board: LiveBoard; alert: boolean }
   /** Take the board down; the iPhone leaves its last card up for `lingerMs`. */
   | { kind: 'end'; lingerMs: number };
 
@@ -62,32 +70,43 @@ export function decideBoard({ snapshot, memory, enabled, canStart, now, clock }:
   if (!enabled || snapshot.state === 'unpaired') {
     return { step: up ? { kind: 'end', lingerMs: 0 } : { kind: 'none' }, memory: { ...NO_BOARD } };
   }
-  const board = buildLiveBoard(snapshot, { since: memory.since ?? now, clock });
+  const built = buildLiveBoard(snapshot, { since: memory.since ?? now, clock });
   // Nothing read yet: nothing to say.
-  if (!board) return { step: { kind: 'none' }, memory };
-  const busy = boardIsBusy(board);
+  if (!built) return { step: { kind: 'none' }, memory };
+  const busy = boardIsBusy(built);
   // With no computer answering, nothing is known: the board neither starts nor counts as quiet.
-  const known = board.state !== 'offline';
+  const known = built.state !== 'offline';
+  // Only a read a computer answered is news. With none answering the snapshot's own time can be
+  // the time of this failed read, so the board's age is measured from the newest answer it had.
+  const heardAt = known ? Math.max(built.updatedAt, memory.heardAt ?? 0) : memory.heardAt ?? memory.startedAt ?? now;
+  const heardRemoveAt = heardAt + LIVE_BOARD_REMOVE_MS;
+  const quietSince = !up || !known || busy ? null : memory.quietSince ?? now;
+  // A quiet board carries its ten-minute end, so Android takes it down on time with Pane in the
+  // background, when no second run comes to end it.
+  const removeAt = quietSince === null ? heardRemoveAt : Math.min(heardRemoveAt, quietSince + BOARD_IDLE_END_MS);
+  const board: LiveBoard = { ...built, staleAt: Math.min(built.staleAt, heardAt + LIVE_BOARD_STALE_MS), removeAt };
 
   if (!up) {
     // Going quiet ends a dismissal: the next work brings the board back.
     const dismissed = memory.dismissed && (busy || !known);
     if (!busy || dismissed || !canStart) return { step: { kind: 'none' }, memory: { ...memory, dismissed } };
-    return { step: { kind: 'start', board }, memory: sent({ ...NO_BOARD, since: now, startedAt: now }, board) };
+    return { step: { kind: 'start', board, alert: loud(memory, board) }, memory: sent({ ...NO_BOARD, since: now, startedAt: now, heardAt }, board) };
   }
 
-  const quietSince = !known || busy ? null : memory.quietSince ?? now;
+  // Nothing fresh for an hour (the phone offline, every computer asleep): the board goes, and
+  // Android's copy takes itself down at the same time with Pane not running (D-37).
+  if (now >= heardRemoveAt) return { step: { kind: 'end', lingerMs: 0 }, memory: { ...NO_BOARD } };
   if (quietSince !== null && now - quietSince >= BOARD_IDLE_END_MS) {
     return { step: { kind: 'end', lingerMs: BOARD_LINGER_MS }, memory: { ...NO_BOARD } };
   }
-  const next = { ...memory, quietSince };
+  const next = { ...memory, quietSince, heardAt };
   if (canStart && memory.startedAt !== null && now - memory.startedAt >= BOARD_RENEW_AFTER_MS) {
-    return { step: { kind: 'renew', board }, memory: sent({ ...next, startedAt: now }, board) };
+    return { step: { kind: 'renew', board, alert: loud(memory, board) }, memory: sent({ ...next, startedAt: now }, board) };
   }
   const changed = keyOf(board) !== memory.sentKey;
   const ageing = memory.sentStaleAt !== null && board.staleAt > memory.sentStaleAt && memory.sentStaleAt - now <= BOARD_RESEND_BEFORE_STALE_MS;
   if (!changed && !ageing) return { step: { kind: 'none' }, memory: next };
-  return { step: { kind: 'update', board }, memory: sent(next, board) };
+  return { step: { kind: 'update', board, alert: loud(memory, board) }, memory: sent(next, board) };
 }
 
 /** The person swiped the board away (S-12): it stays down until agents go quiet and work again. */
@@ -104,10 +123,30 @@ export function boardEndedBySystem(memory: BoardMemory): BoardMemory {
 }
 
 function sent(memory: BoardMemory, board: LiveBoard): BoardMemory {
-  return { ...memory, sentKey: keyOf(board), sentStaleAt: board.staleAt };
+  return { ...memory, sentKey: keyOf(board), sentStaleAt: board.staleAt, questionId: board.question?.id ?? null };
+}
+
+/** A question leads that the board did not show before. */
+function loud(memory: BoardMemory, board: LiveBoard): boolean {
+  return board.question !== null && board.question.id !== memory.questionId;
+}
+
+/** The memory as saved by any build, with what an older one lacks filled in; anything unreadable is no board. */
+export function parseBoardMemory(text: string | null): BoardMemory {
+  if (!text) return { ...NO_BOARD };
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== 'object' || value === null) return { ...NO_BOARD };
+    const saved = value as Record<string, unknown>;
+    const num = (key: string) => (typeof saved[key] === 'number' ? saved[key] : null);
+    const str = (key: string) => (typeof saved[key] === 'string' ? saved[key] : null);
+    return { since: num('since'), startedAt: num('startedAt'), quietSince: num('quietSince'), dismissed: saved.dismissed === true, sentKey: str('sentKey'), sentStaleAt: num('sentStaleAt'), questionId: str('questionId'), heardAt: num('heardAt') };
+  } catch {
+    return { ...NO_BOARD };
+  }
 }
 
 /** The board without the times that move on every read: what decides whether it changed. */
 function keyOf(board: LiveBoard): string {
-  return JSON.stringify({ ...board, updatedAt: 0, staleAt: 0, updatedClock: '' });
+  return JSON.stringify({ ...board, updatedAt: 0, staleAt: 0, removeAt: 0, updatedClock: '' });
 }

@@ -18,7 +18,21 @@ declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () =
    * Builds before the board's native package have no such method.
    */
   liveBoardSupported?(): Promise<boolean>;
+  /** Puts the board up (`start`), redraws it (`update`), or replaces it with a fresh one (`renew`). `alert`: the loud needs-you moment. */
+  showLiveBoard?(json: string, kind: LiveBoardShowKind, alert: boolean): Promise<void>;
+  /** Takes the board down; the iPhone leaves its last card up for `lingerMs`. */
+  endLiveBoard?(lingerMs: number): Promise<void>;
+  /** How the board on screen went since last asked, once: swiped away, or ended by the system. */
+  takeLiveBoardEnd?(): Promise<LiveBoardEnd | null>;
+  /** Why the system will not show a board, or null when it will. */
+  liveBoardBlockedBy?(): Promise<LiveBoardBlock | null>;
 }
+
+export type LiveBoardShowKind = 'start' | 'update' | 'renew';
+/** `dismissed`: the person swiped it away (S-12). `system`: the system ended it (iOS's 8-hour limit, the board turned off in the system's settings). */
+export type LiveBoardEnd = 'dismissed' | 'system';
+/** `notifications`: Pane's notifications are off (Android). `channel`: its "Live progress" channel is off (Android). `system`: Live Activities are off in iOS Settings. */
+export type LiveBoardBlock = 'notifications' | 'channel' | 'system';
 
 /** One answer tapped on the Apple Watch (src/features/watch/watchAnswers.ts). */
 export interface WatchAnswerTap {
@@ -102,6 +116,34 @@ export async function liveBoardSupported(): Promise<boolean> {
     return (await native?.liveBoardSupported?.()) ?? false;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Puts the board up or redraws it (src/features/liveBoard/liveBoardSync.ts hands it the board as
+ * JSON): Android's Live Update notification, the iPhone's Live Activity. Does nothing on a build
+ * that can't show one.
+ */
+export async function showLiveBoard(json: string, kind: LiveBoardShowKind, alert: boolean): Promise<void> {
+  await native?.showLiveBoard?.(json, kind, alert);
+}
+
+/** Takes the board down. */
+export async function endLiveBoard(lingerMs: number): Promise<void> {
+  await native?.endLiveBoard?.(lingerMs);
+}
+
+/** How the board went since the app last asked (`null`: it is still up, or never was). */
+export async function takeLiveBoardEnd(): Promise<LiveBoardEnd | null> {
+  return (await native?.takeLiveBoardEnd?.()) ?? null;
+}
+
+/** Why the phone won't show a board (for the Settings row), or null when it will or the build can't tell. */
+export async function liveBoardBlockedBy(): Promise<LiveBoardBlock | null> {
+  try {
+    return (await native?.liveBoardBlockedBy?.()) ?? null;
+  } catch {
+    return null;
   }
 }
 

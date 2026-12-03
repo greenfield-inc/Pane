@@ -16,6 +16,13 @@ const LIVE_BOARD_VERSION = 1;
 export const LIVE_BOARD_STALE_MS = 45 * 60_000;
 
 /**
+ * The board is taken down this long after the phone's last fresh read, even with Pane not running
+ * to do it (decision D-37: one hour after the last update). Without it a
+ * board whose computers stopped answering, or a phone that went offline, would stay up for good.
+ */
+export const LIVE_BOARD_REMOVE_MS = 60 * 60_000;
+
+/**
  * `working`: agents work and nothing waits. `needs`: something waits on the person, the one
  * moment the Dynamic Island opens for (S-5). `clear`: nothing works or waits. `offline`: no
  * computer answered, so there is nothing to count.
@@ -61,6 +68,8 @@ export interface LiveBoard {
   updatedAt: number;
   /** Epoch ms after which the card redraws itself as "No update since 9:40", dimmed and without buttons. */
   staleAt: number;
+  /** Epoch ms after which the board takes itself down (`LIVE_BOARD_REMOVE_MS`). */
+  removeAt: number;
   /** The phone's clock time of `updatedAt` ("9:40"), for "No update since". */
   updatedClock: string;
   /** All panes, Needs you, Working, Pinned over the computers that answered. Null with none (state `offline`): dashes. */
@@ -114,6 +123,7 @@ export function buildLiveBoard(snapshot: WidgetSnapshot, { since, clock }: { sin
     since,
     updatedAt: snapshot.updatedAt,
     staleAt: snapshot.updatedAt + LIVE_BOARD_STALE_MS,
+    removeAt: snapshot.updatedAt + LIVE_BOARD_REMOVE_MS,
     updatedClock: clock(snapshot.updatedAt),
     counts,
     line,
