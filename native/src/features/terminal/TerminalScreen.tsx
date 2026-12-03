@@ -17,7 +17,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -354,7 +354,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       testID="pane-detail-screen"
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
-      style={[styles.fill, { backgroundColor: theme.colors.surface }]}
+      // The page and its wash: the header and the tabs sit on it, the terminal is a solid block.
+      style={[styles.fill, pageStyle(theme.colors)]}
     >
       {/* A watched terminal pans sideways, and a screen's own tabs can take a sideways flick (an approval's card), so swipe-back there starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) && !(leadingTab && leading?.edgeBack) }} />
@@ -437,7 +438,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
           <View
             key="own"
             testID={ownSplit ? 'split-own-column' : undefined}
-            style={leadingTab ? [styles.fill, ownSplit && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border }] : styles.hidden}
+            style={leadingTab ? [styles.fill, ownSplit && styles.beside] : styles.hidden}
           >
             <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} />
             {/* In its own column the footer (an approval's pager) stays under the card, and the chat's box reaches the bottom. */}
@@ -541,7 +542,8 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   return (
     <View
       testID={beside ? 'split-right-column' : 'split-left-column'}
-      style={[styles.fill, beside && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border }]}
+      // The right side of a split stands apart by a strip of the page, not a line.
+      style={[styles.fill, beside && styles.beside]}
       // A touch anywhere in a column (finger or mouse) makes it the focused side; it doesn't take the touch.
       onTouchStart={onFocus}
     >
@@ -554,7 +556,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
         // Reserve the composer while the Pane loads, so the terminal doesn't jump up when it arrives.
         <View style={styles.fill}>
           <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" style={styles.fill} />
-          <View style={[styles.inputArea, { height: composerHeight, backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border }]} />
+          <View style={[styles.inputArea, { height: composerHeight, backgroundColor: theme.colors.surfaceRaised, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} />
         </View>
       ) : <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" />} style={styles.fill}>
       {panel && tabView(panel) !== 'terminal' ? (
@@ -827,7 +829,8 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         ) : null}
       </View>
       {readOnly ? null : <>
-      <View style={[styles.inputArea, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
+      {/* The composer: a platform docked under the terminal. */}
+      <View style={[styles.inputArea, { backgroundColor: theme.colors.surfaceRaised, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
@@ -891,5 +894,6 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   // The web app insets xterm 8 pt from the sides and top.
   screen: { flex: 1, paddingHorizontal: 8, paddingTop: 8 },
-  inputArea: { borderTopWidth: 1, paddingHorizontal: 12, paddingTop: 6, gap: 6 },
+  inputArea: { paddingHorizontal: 12, paddingTop: 6, gap: 6 },
+  beside: { marginLeft: 4 },
 });

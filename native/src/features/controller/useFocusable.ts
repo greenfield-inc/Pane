@@ -4,6 +4,7 @@ import { Dimensions, type View } from 'react-native';
 import type { ControllerContext } from '@shared/controller/bindings';
 
 import { ScreenFocus } from '@/daemon/screenFocus';
+import { RowShape } from '@/ui/RowShape';
 
 import { useControllerState } from './controllerState';
 import { ColumnActive, FocusListContext, FocusScopeKey } from './focusContext';
@@ -35,6 +36,7 @@ export function useFocusable({ onActivate, preferred, context, enabled: wanted =
   const ref = useRef<View>(null);
   const scope = useContext(FocusScopeKey);
   const list = useContext(FocusListContext);
+  const corners = use(RowShape);
   const activate = useEffectEvent(onActivate);
   useEffect(() => {
     if (!enabled) return;
@@ -54,6 +56,7 @@ export function useFocusable({ onActivate, preferred, context, enabled: wanted =
       },
       reveal: list?.reveal,
       onEdge: list?.onEdge,
+      corners,
     });
     // A screen or sheet opening while the controller is in use lands on its preferred control:
     // the first one to mount in a commit wins, so a list of recommended options starts at the top.
@@ -62,7 +65,7 @@ export function useFocusable({ onActivate, preferred, context, enabled: wanted =
       controllerFocus.focus(id);
     }
     return remove;
-  }, [id, scope, preferred, context, list, enabled]);
+  }, [id, scope, preferred, context, list, enabled, corners]);
   const focused = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.focused()?.id === id);
   return { ref, focused };
 }

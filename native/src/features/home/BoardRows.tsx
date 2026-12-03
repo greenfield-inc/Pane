@@ -34,7 +34,7 @@ export function BoardHeader({ title, count, right, testID }: { title: string; co
   );
 }
 
-/** A rounded card that holds rows, divided by hairlines. */
+/** A rounded platform that holds a group of rows: they touch, with no line between them. */
 export function Card({ children, tint, testID, style }: { children: ReactNode; tint?: string; testID?: string; style?: object }) {
   const theme = useTheme();
   return (
@@ -44,14 +44,8 @@ export function Card({ children, tint, testID, style }: { children: ReactNode; t
   );
 }
 
-/** The hairline above a card's second and later rows, inset past their leading dot or icon. */
-export function RowDivider({ inset = 33 }: { inset?: number }) {
-  const theme = useTheme();
-  return <View style={[styles.divider, { left: inset, backgroundColor: theme.colors.border }]} />;
-}
-
 /** A question or permission request: its status dot, who asks, what, how long ago, and what's under it. One that can be archived swipes left for it, and offers it on a long press. */
-export function ApprovalRow({ title, detail, below, spoken = [], at, machine, stale = false, done = false, fresh = false, divided, onPress, onArchive, background, testID }: {
+export function ApprovalRow({ title, detail, below, spoken = [], at, machine, stale = false, done = false, fresh = false, onPress, onArchive, background, testID }: {
   title: string;
   detail: string;
   /** A question's subtitle and reply status. */
@@ -67,7 +61,6 @@ export function ApprovalRow({ title, detail, below, spoken = [], at, machine, st
   done?: boolean;
   /** New since you last looked at Needs you: "New" before its time. */
   fresh?: boolean;
-  divided: boolean;
   onPress: () => void;
   /** Swipe left (or the screen reader's Archive) to archive it; `swipeId` names its swipe action. */
   onArchive?: { swipeId: string; archive: () => void };
@@ -90,7 +83,6 @@ export function ApprovalRow({ title, detail, below, spoken = [], at, machine, st
       onPress={onPress}
       style={({ pressed }) => [styles.approval, { opacity: stale ? STALE_OPACITY : 1 }, onArchive && { backgroundColor: background }, pressed && { backgroundColor: theme.colors.surfacePressed }]}
     >
-      {divided ? <RowDivider /> : null}
       <View style={styles.approvalDot}><StatusBadge status={done ? 'idle' : 'blocked'} /></View>
       <View style={styles.fill}>
         <View style={styles.titleLine}>
@@ -116,14 +108,13 @@ export function ApprovalRow({ title, detail, below, spoken = [], at, machine, st
 }
 
 /** A Working or Pinned Pane: its name over agent, time and repository, with a chevron. */
-export function ActivityRow({ row, machine, divided, onPress, swipe, background, fresh = false }: {
+export function ActivityRow({ row, machine, onPress, swipe, background, fresh = false }: {
   row: PaneRecentRow;
   /** New since you last looked at Needs you: "New" at its end. */
   fresh?: boolean;
   /** The card's colour, over the page's own so its swipe actions stay hidden behind a tint. */
   background?: string;
   machine?: MarkedMachine;
-  divided: boolean;
   onPress: () => void;
   swipe?: { onTogglePinned: () => void; onArchive: () => void; onTogglePaused: () => void };
 }) {
@@ -145,7 +136,6 @@ export function ActivityRow({ row, machine, divided, onPress, swipe, background,
       onPress={onPress}
       style={({ pressed }) => [styles.activity, { opacity: row.stale ? STALE_OPACITY : 1, backgroundColor: pressed ? theme.colors.surfacePressed : background ?? theme.colors.surfaceRaised }]}
     >
-      {divided ? <RowDivider /> : null}
       <View style={styles.approvalDot}>{pane.paused ? <PausedBadge /> : <StatusBadge status={pane.status} />}</View>
       <View style={styles.fill}>
         <View style={styles.titleLine}>
@@ -252,9 +242,8 @@ export function CardSkeleton({ testID, label }: { testID: string; label: string 
   return (
     <View testID={testID} accessible accessibilityLabel={label}>
       <Card>
-        {[0.5, 0.65, 0.4].map((width, index) => (
+        {[0.5, 0.65, 0.4].map(width => (
           <View key={width} style={styles.activity}>
-            {index > 0 ? <RowDivider /> : null}
             <View style={styles.approvalDot}><Skeleton width={8} height={8} radius={4} /></View>
             <View style={[styles.fill, styles.boneLines, lines]}>
               <Skeleton width={`${width * 100}%`} height={14} />
@@ -302,7 +291,6 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32, paddingHorizontal: 8, marginTop: 18, marginBottom: 6 },
   headerTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
   card: { overflow: 'hidden' },
-  divider: { position: 'absolute', top: 0, right: 0, height: StyleSheet.hairlineWidth },
   approval: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingHorizontal: 14, paddingVertical: 11 },
   // Centres the dot on the title's first line.
   approvalDot: { height: 20, width: 8, justifyContent: 'center' },

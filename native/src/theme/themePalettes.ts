@@ -49,6 +49,13 @@ const UI_TOKENS = {
   // Grouped screens (Settings): the page behind the cards, and the cards on it. Set by base below.
   grouped: '--color-bg-secondary',
   card: '--color-card-bg',
+  // Layers (muted): the faint wash behind the platforms, made only of the page's colour and the
+  // theme's accent. It runs from this colour at the top to the page (`wash` over `background`,
+  // `washGrouped` over `grouped`); black themes and High Legibility stay plain (set below).
+  wash: '--color-bg-primary',
+  washGrouped: '--color-bg-secondary',
+  // A card of what waits on you: a raised platform with a little of the theme's amber (set below).
+  waitingCard: '--color-status-warning',
   cardBorder: '--color-card-border',
   // Autopilot's violet: its row, its own items, the walk's current Session.
   autopilot: '--color-autopilot',
@@ -130,10 +137,17 @@ export interface PhoneTheme {
 /** Secondary and muted text keep this contrast on every surface they sit on. */
 export const MIN_TEXT_CONTRAST = 4.5;
 /** The surfaces small text sits on: pages, cards, grouped pages (Settings) and a pressed row. */
-export const TEXT_SURFACES = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'grouped', 'card'] as const;
+export const TEXT_SURFACES = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'grouped', 'card', 'wash', 'washGrouped', 'waitingCard'] as const;
 
 /** How strongly a danger tint (an error banner) shows the theme's error colour. */
 const DANGER_SOFT_ALPHA = 0.12;
+
+/** How much of the theme's amber tints a card of what waits on you. */
+const WAITING_TINT = 0.09;
+/** How much of the theme's accent tints the top of the wash behind the platforms. */
+export const WASH_ACCENT = { light: 0.06, dark: 0.1 } as const;
+/** Themes whose page stays one plain colour: a theme for reading at the highest contrast. */
+const PLAIN_PAGE_THEMES: ReadonlySet<Theme> = new Set(['high-legibility']);
 
 /** How strongly a row is washed in its computer's colour (machineTint.ts): enough to tell two apart. */
 export const MACHINE_WASH = { light: 0.05, dark: 0.09 } as const;
@@ -167,6 +181,10 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
     colors.card = colors.surfaceRaised;
     colors.cardBorder = 'transparent';
   }
+  const washOver = (page: string) => (isBlack(page) || PLAIN_PAGE_THEMES.has(theme) ? page : flatten(withOpacity(colors.accent, WASH_ACCENT[scheme]), page));
+  colors.waitingCard = flatten(withOpacity(colors.warning, WAITING_TINT), colors.surfaceRaised);
+  colors.wash = washOver(colors.background);
+  colors.washGrouped = washOver(colors.grouped);
   const machine = MACHINE_TOKENS.map(name => token(palette, theme, name));
   // Text sits on the plain surfaces, and on a row washed in its computer's colour (machineTint.ts).
   const surfaces = TEXT_SURFACES.map(name => flatten(colors[name], colors.background));
@@ -261,6 +279,12 @@ function stepToward(color: string, toward: string, reads: (candidate: string) =>
     if (reads(mixed)) return mixed;
   }
   return toward;
+}
+
+/** A pure black page (OLED, Dusk OLED, Night Owl OLED): what sits behind its platforms stays black. */
+function isBlack(color: string): boolean {
+  const [red, green, blue, alpha] = parseColor(color);
+  return red === 0 && green === 0 && blue === 0 && alpha === 1;
 }
 
 /** `top` drawn over `under`, as one opaque colour. */

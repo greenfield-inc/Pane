@@ -3,8 +3,8 @@ import { StyleSheet, View } from 'react-native';
 
 import type { Machine } from '@/features/machines/machines';
 import { MachineMark } from '@/features/machines/MachineMark';
-import { useTheme, withAlpha } from '@/theme';
-import { Text } from '@/ui';
+import { useTheme } from '@/theme';
+import { GroupedRow, Text } from '@/ui';
 
 import { useApprovalSort } from './approvalSortPreference';
 import { groupApprovals, machineOfflineLine, type ApprovalEntry, type ApprovalGroup, type ApprovalList, type OfflineMachine } from './approvals';
@@ -21,8 +21,8 @@ export function ApprovalGroups<T extends ApprovalEntry>({ entries, offline = [],
   entries: readonly T[];
   offline?: readonly OfflineMachine[];
   machineOf: MachineOf;
-  /** `divided`: a hairline above every row but a card's first. `list`: the list it is opened from. */
-  renderEntry: (entry: T, divided: boolean, list: ApprovalList) => ReactNode;
+  /** `list`: the list it is opened from. */
+  renderEntry: (entry: T, list: ApprovalList) => ReactNode;
 }) {
   const theme = useTheme();
   const sort = useApprovalSort(state => state.sort);
@@ -33,13 +33,13 @@ export function ApprovalGroups<T extends ApprovalEntry>({ entries, offline = [],
     <View testID="approvals-section" style={styles.section}>
       {withAgent.length > 0 && onYou.length > 0 ? <ListLabel testID="approvals-waiting-label" title={`Waiting on you · ${onYou.length}`} /> : null}
       {groupApprovals(onYou, sort).map(group => (
-        <GroupCard key={group.key} group={group} machineOf={machineOf} tint={withAlpha(theme.colors.warning, 0.09)} render={(entry, divided) => renderEntry(entry, divided, 'waiting')} />
+        <GroupCard key={group.key} group={group} machineOf={machineOf} tint={theme.colors.waitingCard} render={entry => renderEntry(entry, 'waiting')} />
       ))}
       {withAgent.length > 0 ? (
         <View testID="approvals-with-agent" style={styles.group}>
           <ListLabel testID="approvals-with-agent-label" title={`With the agent · ${withAgent.length}`} />
           {groupApprovals(withAgent, sort).map(group => (
-            <GroupCard key={group.key} group={group} machineOf={machineOf} tint={theme.colors.surfaceRaised} render={(entry, divided) => renderEntry(entry, divided, 'agent')} />
+            <GroupCard key={group.key} group={group} machineOf={machineOf} tint={theme.colors.surfaceRaised} render={entry => renderEntry(entry, 'agent')} />
           ))}
         </View>
       ) : null}
@@ -65,8 +65,8 @@ function ListLabel({ title, testID }: { title: string; testID: string }) {
   );
 }
 
-/** One group's card, with its header unless it's a flat list's. */
-function GroupCard<T extends ApprovalEntry>({ group, machineOf, tint, render }: { group: ApprovalGroup<T>; machineOf: MachineOf; tint: string; render: (entry: T, divided: boolean) => ReactNode }) {
+/** One group's card, with its header unless it's a flat list's: its rows touch, with no line between them. */
+function GroupCard<T extends ApprovalEntry>({ group, machineOf, tint, render }: { group: ApprovalGroup<T>; machineOf: MachineOf; tint: string; render: (entry: T) => ReactNode }) {
   const theme = useTheme();
   const machine = group.machineKey ? machineOf(group.machineKey) : undefined;
   return (
@@ -79,7 +79,7 @@ function GroupCard<T extends ApprovalEntry>({ group, machineOf, tint, render }: 
         </View>
       ) : null}
       <View style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: tint }]}>
-        {group.entries.map((entry, index) => <View key={entry.key}>{render(entry, index > 0)}</View>)}
+        {group.entries.map((entry, index) => <GroupedRow key={entry.key} index={index} count={group.entries.length}>{render(entry)}</GroupedRow>)}
       </View>
     </View>
   );

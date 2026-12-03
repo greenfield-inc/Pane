@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme';
+import { cornersAround } from '@/ui/groupShape';
 
 import { useControllerState } from './controllerState';
 import { controllerFocus } from './runtime';
@@ -24,6 +25,8 @@ export function FocusRing({ scope }: { scope: string }) {
   const shown = useControllerState(state => state.ringShown);
   const focusedId = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.focused()?.id ?? null);
   const active = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.activeScope() === scope);
+  // A grouped row's ring takes the row's shape: square in a group's middle, rounded on its outer corners.
+  const corners = useSyncExternalStore(controllerFocus.subscribe, () => controllerFocus.focused()?.corners ?? null);
   const visible = shown && active && focusedId !== null;
   const frame = useRef<View>(null);
   const x = useSharedValue(0);
@@ -69,7 +72,7 @@ export function FocusRing({ scope }: { scope: string }) {
     <View ref={frame} pointerEvents="none" style={StyleSheet.absoluteFill}>
       <Animated.View
         testID={visible ? 'controller-focus-ring' : undefined}
-        style={[styles.ring, { borderColor: theme.colors.accent }, ring]}
+        style={[styles.ring, { borderColor: theme.colors.accent }, corners ? cornersAround(corners, PAD) : null, ring]}
       />
     </View>
   );

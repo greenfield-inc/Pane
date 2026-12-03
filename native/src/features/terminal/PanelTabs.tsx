@@ -106,7 +106,8 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
     if (id === selectedId) revealSelected();
   };
   return (
-    <View style={[styles.bar, { borderBottomColor: colors.border, backgroundColor: colors.surfaceRaised }]}>
+    // On the page's wash, with no line under it: the open tab is a raised chip.
+    <View style={styles.bar}>
       <ScrollView
         ref={strip}
         onLayout={event => {
@@ -169,8 +170,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
           styles.add,
           {
             borderRadius: theme.radius.md,
-            borderColor: colors.border,
-            backgroundColor: pressed ? colors.surfacePressed : colors.surface,
+            backgroundColor: pressed ? colors.surfacePressed : colors.surfaceRaised,
           },
         ]}
       >
@@ -229,10 +229,8 @@ function StripTab({ id, title, icon, accessibilityLabel, accessibilityHint, sele
           style={[
             styles.tab,
             {
-              borderTopLeftRadius: theme.radius.md,
-              borderTopRightRadius: theme.radius.md,
-              borderColor: colors.border,
-              backgroundColor: selected ? colors.background : pressed ? colors.surfacePressed : colors.surface,
+              borderRadius: theme.radius.md,
+              backgroundColor: selected ? colors.surfaceRaised : pressed ? colors.surfacePressed : 'transparent',
             },
           ]}
         >
@@ -258,22 +256,20 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     gap: 8,
     paddingHorizontal: 8,
-    borderBottomWidth: 1,
   },
   scroll: { flex: 1 },
   tabs: { alignItems: 'flex-end', gap: 4 },
   target: { height: TAB_TARGET, maxWidth: 192, justifyContent: 'flex-end' },
-  // Open at the bottom, so the tab reads as attached to the terminal below it.
+  // A chip, 6 above the terminal.
   tab: {
     height: 36,
+    marginBottom: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    borderWidth: 1,
-    borderBottomWidth: 0,
   },
   label: { flexShrink: 1 },
   dimmed: { fontWeight: '400' },
-  add: { width: 30, height: 30, marginBottom: 3, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  add: { width: 30, height: 30, marginBottom: 9, alignItems: 'center', justifyContent: 'center' },
 });
