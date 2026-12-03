@@ -72,6 +72,50 @@ export interface TerminalAgentReport {
   reportedAt: string;
 }
 
+/**
+ * What a Session puts back when its terminal lead's restart fails (T-171, D4-A). The terminal only
+ * carries it, so a restart applied after a quit can still be undone.
+ */
+export interface TerminalRelaunchRollback {
+  agentProfile?: { ref: string; hash: string };
+  agentFarmSnapshot?: string;
+  launchCommand?: string;
+  /** What failed, for the activity line: "Switch to Tyler sales", "Reload of Greenfield orchestrator". */
+  failed: string;
+  /** What the lead runs again: "Greenfield orchestrator". */
+  backOn: string;
+}
+
+/**
+ * A restart of a Session's terminal lead on a new launch command, at the end of its turn (T-171): a
+ * profile switch or Reload. The first restart adds `resumeFlag` to the resume; later ones don't.
+ */
+export interface TerminalRelaunch {
+  /** The tab's command from now on. */
+  initialCommand: string;
+  /** `--switch-profile` or `--reload`, added to the first resume only (Agent Farm 0.3.2). */
+  resumeFlag?: 'switch-profile' | 'reload';
+  /** The snapshot the tab exports as AGENT_FARM_SNAPSHOT from now on. */
+  agentFarmSnapshot?: string;
+  /** The activity line that says what changed. */
+  divider: string;
+  /** What the tab ran before, restored when the restart fails. */
+  previous: { initialCommand?: string; agentFarmSnapshot?: string };
+  rollback?: TerminalRelaunchRollback;
+  requestedAt: string;
+}
+
+/** What a Session asks of a terminal relaunch; the terminal adds what the tab ran before and when. */
+export type TerminalRelaunchRequest = Omit<TerminalRelaunch, 'previous' | 'requestedAt'>;
+
+/** A terminal relaunch whose restarted agent exited before Agent Farm printed its ID line (D4-A). */
+export interface TerminalRelaunchFailure {
+  panelId: string;
+  relaunch: TerminalRelaunch;
+  /** Agent Farm's own words when it printed an `error:` line, else what the terminal saw. */
+  reason: string;
+}
+
 /** A SessionStart hook's report of the conversation a terminal tab's Claude is on. */
 export interface TerminalConversationReport {
   id: string;
@@ -205,6 +249,11 @@ export interface TerminalPanelState {
    * profile: a tab already open keeps the version it started with (D-2).
    */
   agentFarmSnapshot?: string;
+  /**
+   * A restart of a Session's terminal lead that waits for the end of its turn (T-171): a profile switch
+   * or Reload. Saved here, so a quit before it applies applies it at the next start.
+   */
+  pendingRelaunch?: TerminalRelaunch;
   /** Wrapper/custom commands own their flags and resume behavior. */
   preserveLaunchCommand?: boolean;
   customResume?: CustomCommandResume | null;
