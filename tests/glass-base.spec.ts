@@ -74,7 +74,7 @@ const scrollback = [
   `  ${ESC}32m✓${ESC}0m pnpm test — 412 passed (6.1s)`,
 ].join('\r\n');
 
-async function openWindow(page: Page, theme: Theme, opts: { highContrast?: boolean; followSystem?: boolean } = {}): Promise<void> {
+async function openWindow(page: Page, theme: Theme, opts: { highContrast?: boolean; followSystem?: boolean; windowControlsOverlay?: boolean } = {}): Promise<void> {
   const highContrast = opts.highContrast === true;
   await page.addInitScript(({ themeId, hc, system }) => {
     if (!system) window.localStorage.setItem('theme', themeId);
@@ -90,6 +90,7 @@ async function openWindow(page: Page, theme: Theme, opts: { highContrast?: boole
     initialTerminalStates: { 'glass-terminal': { scrollbackBuffer: scrollback } },
     initialUiState: { expandedProjects: [project.id] },
     activeProjectId: project.id,
+    windowControlsOverlayEnabled: opts.windowControlsOverlay === true,
   });
   await gotoApp(page);
   await expect(page.locator('[data-testid="sidebar"]').first()).toBeVisible({ timeout: 15_000 });
@@ -247,6 +248,38 @@ for (const theme of ['folio', 'dusk-oled', 'light-rounded'] as const satisfies r
     expect(seen.sidebarBg, 'the sidebar platform is opaque').toMatch(/^(rgb\(|color\(srgb [\d.]+ [\d.]+ [\d.]+\)$)/);
     expect(seen.sidebarRight).toBe(`1px solid ${seen.borderPrimary}`);
     expect(seen.tabBarBottom).toBe(`1px solid ${seen.borderPrimary}`);
+  });
+}
+
+// Windows and Linux: the min/max/close plate is painted by Electron, which only
+// takes hex. Most rounded themes write the plate (the window base) as a
+// color-mix(), which computes to color(srgb ...); the plate must still follow.
+for (const theme of ['light-rounded', 'dusk', 'ember', 'teletype', 'dusk-oled', 'folio'] as const satisfies readonly Theme[]) {
+  test(`${theme}: the window-controls plate takes the colour behind it`, async ({ page }) => {
+    await openWindow(page, theme, { windowControlsOverlay: true });
+    const { writes, expected } = await page.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.style.backgroundColor = 'var(--window-controls-plate)';
+      document.body.append(probe);
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('no 2d context');
+      context.fillStyle = getComputedStyle(probe).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      probe.remove();
+      return {
+        // SAFETY: the mock installed by openWindow exposes this test hook.
+        writes: (window as unknown as { __paneTestElectronMock: { getTitleBarOverlayWrites(): Array<{ color?: string }> } }).__paneTestElectronMock.getTitleBarOverlayWrites(),
+        expected: Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3)),
+      };
+    });
+    const color = writes.at(-1)?.color;
+    expect(color, 'a plate colour was sent to the main process').toMatch(/^#[0-9a-f]{6}$/);
+    const sent = [1, 3, 5].map((offset) => parseInt(String(color).slice(offset, offset + 2), 16));
+    // The canvas and the converter may round a channel differently by one step.
+    sent.forEach((channel, index) => expect(Math.abs(channel - expected[index])).toBeLessThanOrEqual(1));
   });
 }
 
