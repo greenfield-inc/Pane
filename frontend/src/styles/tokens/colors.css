@@ -4590,9 +4590,9 @@
   --color-platform: var(--color-surface-secondary);
 }
 
-/* Forge's sidebar shares the editor's graphite; on the Hybrid it sits a step between the editor and the tab bar. */
+/* Forge's sidebar shares the editor's graphite; on the Hybrid it sits halfway between the editor and the tab bar. */
 :root.forge {
-  --color-platform: #252629;
+  --color-platform: color-mix(in srgb, var(--color-surface-secondary) 50%, var(--color-bg-chrome));
 }
 
 /* Black themes are black: the base behind the platforms is plain black, with no wash. */
