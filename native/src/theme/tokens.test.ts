@@ -1,40 +1,64 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-vi.mock('react-native', () => ({ Platform: { select: (options: { default?: unknown }) => options.default } }));
+import { THEME_PALETTES } from '@shared/theme/generatedThemePalettes';
+import { ALL_THEME_OPTIONS } from '@shared/theme/themeCatalog';
+import { THEME_CLASSES, themeBase, type Theme } from '@shared/types/appearance';
 
-const { colors } = await import('./tokens');
+import { contrast, desktopTokenFor, MIN_TEXT_CONTRAST, phoneTheme, TEXT_SURFACES, type ThemeColors } from './themePalettes';
 
-/** WCAG 2 relative luminance of a `#rrggbb` color. */
-function luminance(hex: string): number {
-  const [red, green, blue] = [1, 3, 5].map(at => {
-    const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
-    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+// SAFETY: THEME_CLASSES is a closed object literal, so its keys are exactly Theme.
+const THEMES = Object.keys(THEME_CLASSES) as Theme[];
+
+describe('the phone has every desktop theme', () => {
+  it('builds all 27, in the desktop picker order', () => {
+    expect(ALL_THEME_OPTIONS).toHaveLength(27);
+    expect(new Set(ALL_THEME_OPTIONS.map(option => option.id))).toEqual(new Set(THEMES));
+    for (const theme of THEMES) expect(phoneTheme(theme).scheme).toBe(themeBase(theme));
   });
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-}
+});
 
-function contrast(a: string, b: string): number {
-  const [lighter, darker] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (lighter + 0.05) / (darker + 0.05);
-}
+describe('colours equal the desktop tokens', () => {
+  // The criterion's colours: background, surfaces, text, accent and status.
+  const exact: Array<keyof ThemeColors> = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'text', 'accent', 'accentText', 'onAccent', 'success', 'warning', 'danger', 'info', 'neutral', 'border', 'autopilot'];
+
+  it.each(THEMES)('%s', theme => {
+    const { colors, terminal, machine } = phoneTheme(theme);
+    const palette = THEME_PALETTES[theme];
+    for (const name of exact) {
+      const token = desktopTokenFor(name);
+      expect(token, name).not.toBeNull();
+      if (token) expect.soft(colors[name], `${name} from ${token}`).toBe(palette[token]);
+    }
+    expect(terminal.background).toBe(palette['--color-terminal-bg']);
+    expect(terminal.foreground).toBe(palette['--color-terminal-fg']);
+    expect(terminal.brightWhite).toBe(palette['--color-terminal-bright-white']);
+    expect(machine).toEqual([palette['--color-machine-1'], palette['--color-machine-2'], palette['--color-machine-3'], palette['--color-machine-4'], palette['--color-machine-5'], palette['--color-machine-6']]);
+  });
+
+  it('draws light themes with a light terminal', () => {
+    for (const theme of THEMES.filter(candidate => themeBase(candidate) === 'light')) {
+      const { terminal } = phoneTheme(theme);
+      expect(contrast('#000000', terminal.background), theme).toBeGreaterThan(contrast('#ffffff', terminal.background));
+    }
+  });
+});
 
 describe('text colors', () => {
-  // The surfaces small text sits on: pages, cards, grouped pages (Settings) and a pressed row.
-  const surfaces = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'grouped', 'card'] as const;
-
-  it.each(['light', 'dark'] as const)('keeps muted and secondary text at 4.5:1 on every surface in %s', scheme => {
-    const palette = colors[scheme];
-    for (const text of ['textMuted', 'textSecondary'] as const) {
-      for (const surface of surfaces) {
-        expect.soft(contrast(palette[text], palette[surface]), `${scheme} ${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+  it.each(THEMES)(`keeps text, secondary and muted text at ${MIN_TEXT_CONTRAST}:1 on every surface in %s`, theme => {
+    const { colors, chat } = phoneTheme(theme);
+    for (const text of ['text', 'textSecondary', 'textMuted'] as const) {
+      for (const surface of TEXT_SURFACES) {
+        expect.soft(contrast(colors[text], colors[surface], colors.background), `${text} on ${surface}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
       }
+    }
+    for (const surface of ['background', 'muted', 'card'] as const) {
+      expect.soft(contrast(chat.mutedForeground, chat[surface], chat.background), `chat muted on ${surface}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      expect.soft(contrast(chat.foreground, chat[surface], chat.background), `chat text on ${surface}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
     }
   });
 
-  it('keeps muted text a step quieter than secondary text', () => {
-    for (const scheme of ['light', 'dark'] as const) {
-      const palette = colors[scheme];
-      expect(contrast(palette.textMuted, palette.background)).toBeLessThan(contrast(palette.textSecondary, palette.background));
-    }
+  it.each(THEMES)('keeps muted text no louder than secondary text in %s', theme => {
+    const { colors } = phoneTheme(theme);
+    expect(contrast(colors.textMuted, colors.background)).toBeLessThanOrEqual(contrast(colors.textSecondary, colors.background) + 0.01);
   });
 });

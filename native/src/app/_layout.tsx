@@ -79,8 +79,9 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }} onStartShouldSetResponderCapture={hideRingOnTouch}>
-      {/* Light icons over the launch's dark (the cover, Launch D) in either theme; then the theme's. */}
-      <StatusBar style={launchDark ? 'light' : 'auto'} />
+      {/* Light icons over the launch's dark (the cover, Launch D) in any theme; then the theme's own
+          base decides, not the system's: Folio stays light with the phone in dark. */}
+      <StatusBar style={launchDark || theme.scheme === 'dark' ? 'light' : 'dark'} />
       {hydrated ? (
         <QueryClientProvider client={queryClient}>
           <ThemeProvider value={navigationTheme}>
@@ -146,6 +147,7 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
         {/* The pane list is home, like the PWA's pane drawer; it draws its own header. */}
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="settings" options={{ title: 'Settings', headerLargeTitle: true, ...grouped }} />
+        <Stack.Screen name="settings/theme" options={{ title: 'Theme', ...grouped }} />
         <Stack.Screen name="settings/notifications" options={{ title: 'Notifications', ...grouped }} />
         <Stack.Screen name="settings/shortcuts" options={{ title: 'Shortcuts', ...grouped }} />
         <Stack.Screen name="settings/shortcut" options={{ presentation: 'modal', title: 'Edit shortcut' }} />
