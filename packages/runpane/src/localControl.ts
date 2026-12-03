@@ -2671,7 +2671,7 @@ export async function runSessionsSetAgent(parsed: ParsedArgs): Promise<number> {
 const PROFILE_APPLIED = {
   now: 'its agent restarts on it now',
   'after-turn': 'its agent restarts on it when it finishes the reply it is in',
-  'snapshot-only': 'its lead runs in a terminal and keeps running as it is; tabs opened from now on take the new snapshot',
+  'snapshot-only': 'its lead runs in a terminal that doesn\'t run through Agent Farm and keeps running as it is; tabs opened from now on take the new snapshot',
 } as const satisfies Record<RunpaneSessionProfileReloadResult['applied'], string>;
 
 export async function runSessionsSwitchProfile(parsed: ParsedArgs): Promise<number> {

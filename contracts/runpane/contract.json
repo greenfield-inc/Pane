@@ -23709,7 +23709,7 @@
             "after-turn",
             "snapshot-only"
           ],
-          "description": "snapshot-only: the lead runs in a terminal and keeps running; tabs opened from now on use the new snapshot."
+          "description": "after-turn: the lead restarts when its current turn ends. snapshot-only: the lead runs in a terminal that does not run through Agent Farm and keeps running; tabs opened from now on use the new snapshot."
         },
         "generation": {
           "type": "integer"
@@ -28483,7 +28483,7 @@
       "sessions switch-profile": {
         "name": "sessions switch-profile",
         "summary": "Switch the Agent Farm profile a Session's agent runs, as the Session's Switch profile menu does.",
-        "details": "Switches a Session's agent to another Agent Farm profile through the same checks and messages as the Session's right-click Switch profile, and logs it as the agent's doing. Between Claude profiles the conversation is kept. A switch to another agent, or between Codex profiles, starts a new conversation given the old transcript, and is refused with SESSION_PROFILE_NEEDS_CONFIRM unless you pass --new-conversation; it is also refused while the agent is replying. The agent restarts on the new profile when it finishes the reply it is in, so the Session's own lead can run this command: `applied` is `now` or `after-turn`. `previous` names what the Session ran before (for a Session without a profile, what its lead really started); switch back to it to undo. --variant <name> is short for --profile <ref>:<name>. --expect-revision refuses the switch if the Session changed since you read it. Only Pane on the computer the Session runs on changes its profile (SESSION_PROFILE_LOCAL_ONLY otherwise). A Session whose lead runs in a terminal is refused (SESSION_PROFILE_TERMINAL), as in the menu. Needs Profiles on (Settings > Advanced > Experimental).",
+        "details": "Switches a Session's agent to another Agent Farm profile through the same checks and messages as the Session's right-click Switch profile, and logs it as the agent's doing. Between Claude profiles the conversation is kept. A switch to another agent, or between Codex profiles, starts a new conversation given the old transcript, and is refused with SESSION_PROFILE_NEEDS_CONFIRM unless you pass --new-conversation; it is also refused while the agent is replying. The agent restarts on the new profile when it finishes the reply it is in, so the Session's own lead can run this command: `applied` is `now` or `after-turn`. `previous` names what the Session ran before (for a Session without a profile, what its lead really started); switch back to it to undo. --variant <name> is short for --profile <ref>:<name>. --expect-revision refuses the switch if the Session changed since you read it. Only Pane on the computer the Session runs on changes its profile (SESSION_PROFILE_LOCAL_ONLY otherwise). A terminal lead that runs `agent-farm run` switches too: between Claude profiles it restarts at the end of its turn as `agent-farm run <profile> --snapshot <new>` resuming the same conversation (`--switch-profile`, Agent Farm 0.3.2), after `--explain` checked the profile starts (SESSION_PROFILE_UNSTARTABLE otherwise), and a restart that fails is put back on the old profile with the reason in the Session's activity. A switch that would start a new conversation on a terminal lead, and any switch of a terminal lead that runs a wrapper, a custom resume or WSL, is refused (SESSION_PROFILE_TERMINAL): switch the Session to chat first, or start a new Session. Needs Profiles on (Settings > Advanced > Experimental).",
         "requiresPaneDaemon": true,
         "mutates": true,
         "arguments": [
@@ -28552,7 +28552,7 @@
       "sessions reload-profile": {
         "name": "sessions reload-profile",
         "summary": "Reload a Session's profile: its agent takes the profile's current files and keeps its conversation.",
-        "details": "Reloads a Session's profile as the Session's right-click Reload profile does: Pane takes a new Agent Farm snapshot and its chat lead restarts on the profile's current files, keeping its conversation, when it finishes the reply it is in (`applied`: `now` or `after-turn`). For a Session whose lead runs in a terminal only the snapshot is renewed (`applied`: `snapshot-only`): the lead keeps running as it is and tabs opened afterwards use the new one. Logged as the agent's doing; local callers only (SESSION_PROFILE_LOCAL_ONLY otherwise).",
+        "details": "Reloads a Session's profile as the Session's right-click Reload profile does: Pane takes a new Agent Farm snapshot and its chat lead restarts on the profile's current files, keeping its conversation, when it finishes the reply it is in (`applied`: `now` or `after-turn`). A terminal lead that runs `agent-farm run` restarts at the end of its turn with `--resume <id> --reload`, in the same conversation; if the restart fails Pane puts it back on its old command and says why in the Session's activity. Any other terminal lead keeps running as it is and only the snapshot is renewed (`applied`: `snapshot-only`), for tabs opened afterwards. Logged as the agent's doing; local callers only (SESSION_PROFILE_LOCAL_ONLY otherwise).",
         "requiresPaneDaemon": true,
         "mutates": true,
         "arguments": [
