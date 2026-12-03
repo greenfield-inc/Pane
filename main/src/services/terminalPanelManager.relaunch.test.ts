@@ -271,7 +271,10 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
     it('writes the exit line in each shell\'s own syntax, only where it is needed', () => {
       const { fixture } = attach({ initialCommand: NEW, agentSessionId: 'launch-1', customResumeStarted: true, pendingRelaunch: relaunch() });
       const resolution = (shellType: string) => ({ commandToRun: NEW, isCliCommand: true, customState: { shellType }, relaunch: relaunch() });
-      expect(access.bindRelaunch(fixture.terminal, resolution('zsh'), NEW)).toBe(NEW);
+      // A local PTY shows its foreground process, except on Windows, which always needs the line.
+      const local = access.bindRelaunch(fixture.terminal, resolution('zsh'), NEW);
+      if (process.platform === 'win32') expect(local).toBe(`${NEW}; echo PANE_RELAUNCH_EXIT=${fixture.terminal.relaunchExitNonce}:$?`);
+      else expect(local).toBe(NEW);
       fixture.terminal.isPtyHost = true;
       expect(access.bindRelaunch(fixture.terminal, resolution('cmd.exe'), NEW)).toBe(`${NEW} & echo PANE_RELAUNCH_EXIT=${fixture.terminal.relaunchExitNonce}:%ERRORLEVEL%`);
       expect(access.bindRelaunch(fixture.terminal, resolution('powershell.exe'), NEW)).toBe(`${NEW}; echo "PANE_RELAUNCH_EXIT=${fixture.terminal.relaunchExitNonce}:$LASTEXITCODE"`);
