@@ -13,7 +13,7 @@ import { withLock } from '../utils/mutex';
 import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
 import { getChatTabManager } from './chatTabs';
-import { agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
+import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
 import { decodeChatPanelState } from './chatTabs/state';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
@@ -618,7 +618,10 @@ export class OrchestrationSessionManager extends EventEmitter {
       };
       if (input.name !== undefined) delete nextRecord.nameIsDefault;
       // A Session that runs through Agent Farm keeps doing so with its new agent or launch command.
-      if (current.agentProfile && (agentChanging || input.launchCommand !== undefined || input.customResume !== undefined)) {
+      // An unchanged command echoed back by a get, edit, update round trip changes nothing (review #1863).
+      const commandChanging = input.launchCommand !== undefined && input.launchCommand.trim() !== (current.launchCommand ?? '').trim();
+      const resumeChanging = input.customResume !== undefined && JSON.stringify(input.customResume) !== JSON.stringify(current.customResume);
+      if (current.agentProfile && (agentChanging || commandChanging || resumeChanging)) {
         let agentProfile = await this.implicitAgentProfile(nextRecord);
         // A named profile stays while the agent does: a new launch command for the same agent doesn't drop it,
         // but one that runs another agent does (review F-2), as an explicit agent change already did.
@@ -788,11 +791,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * back to it undoes the switch.
    */
   async switchProfileByCommand(selector: OrchestrationSessionSelector, command: OrchestrationSessionProfileSwitchCommand, source: 'user' | 'agent'): Promise<OrchestrationSessionProfileSwitch> {
-    const before = await this.get(selector);
-    const result = await this.switchProfile(selector, command, source);
-    const ran = before.effectiveProfile?.ref;
-    if (result.previous.ref || !ran || before.agent !== result.previous.agent) return result;
-    return { ...result, previous: { ...result.previous, ref: ran } };
+    return this.switchProfile(selector, command, source);
   }
 
   /** What a Switch to `ref` does to `current`, or why it is refused, before anything is written. */
@@ -801,13 +800,16 @@ export class OrchestrationSessionManager extends EventEmitter {
       throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed: expected revision ${request.expectedRevision}, found ${current.revision}. ${outcome}`, `Read it again with runpane sessions get --session ${current.id}, then switch again.`);
     }
     const fromPanel = this.profileChatPanel(current, 'switched');
-    const previous = { agent: current.agent, ref: current.agentProfile?.ref };
+    // The menu checks against what the person saw (the Session's profile); the CLI against what the lead
+    // really runs, so a legacy lead choosing its saved profile is no switch (review #1863).
+    const fromCli = !('expect' in request);
+    const previous = { agent: current.agent, ref: current.agentProfile?.ref ?? (fromCli ? this.effectiveProfile(current)?.ref : undefined) };
     const effect = profileSwitchEffect(previous, { agent: target.agent, ref });
     const agentChanging = target.agent !== current.agent;
     const toPanel = agentChanging ? panelManager.getPanel(current.panelIds[target.agent]) : fromPanel;
     if (effect !== 'current') {
       // From the CLI the host reads the switch's effect itself; a new conversation still needs the caller's word (T-171).
-      if (!('expect' in request) && effect === 'new-conversation' && request.newConversation !== true) {
+      if (fromCli && effect === 'new-conversation' && request.newConversation !== true) {
         throw new PaneError('SESSION_PROFILE_NEEDS_CONFIRM', `Switching ${current.name} to ${profileDisplayName(ref)} starts a new ${configuredAgent(target.agent).title} conversation, given the old one's transcript. ${outcome}`, `${switchProfileCommand(current.id, ref)} --new-conversation`);
       }
       const expect = 'expect' in request ? request.expect : { agent: previous.agent, ref: previous.ref, effect };
@@ -1487,8 +1489,10 @@ export class OrchestrationSessionManager extends EventEmitter {
     const lead = panelManager.getPanel(record.panelIds[record.agent]);
     const chat = lead?.type === 'chat' ? decodeChatPanelState(lead.state.customState) : undefined;
     // SAFETY: a Session's terminal lead keeps its launch in TerminalPanelState (buildTerminalState).
-    const terminalCommand = lead?.type === 'terminal' ? (lead.state.customState as TerminalPanelState | undefined)?.initialCommand : undefined;
-    const fromLead = chat ? launchProfileRef(chat.agent, withoutPaneProfile(chat).launch) : agentFarmRunProfile(terminalCommand);
+    const terminal = lead?.type === 'terminal' ? lead.state.customState as TerminalPanelState | undefined : undefined;
+    // A terminal resumes the launch it saved, whose profile Agent Farm recorded; its command can have changed since (plan §3.4).
+    const fromLead = chat ? launchProfileRef(chat.agent, withoutPaneProfile(chat).launch)
+      : agentFarmLaunchProfile(terminal?.agentSessionId) ?? agentFarmRunProfile(terminal?.initialCommand);
     if (fromLead) return { ref: fromLead, source: 'lead-tab' };
     const plain = plainProfileRef(record.agent);
     return plain ? { ref: plain, source: 'agent' } : undefined;

@@ -1,3 +1,5 @@
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { ChatAgent, ChatPanelState, ChatTabLaunch } from '../../../../shared/types/chatTab';
@@ -18,7 +20,7 @@ import { hostCommand, npmShimScript } from '../agentChat/hostCommand';
 import { agentConfig, agentLabel, type AgentConfig, type AgentChatConfig } from '../../../../shared/agents';
 import { panePortFor } from '../panePort';
 import type { ChatTabLauncher, ResolvedLaunch } from './manager';
-import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
 import type { ResolvedProjectEnv } from '../projectEnvVars';
 import { clearSessionProfile, sessionGitCeiling } from '../sessionWorkspace';
@@ -248,6 +250,23 @@ export function agentFarmRunProfile(command: string | undefined): string | undef
   const cli = tokens[0] ?? '';
   const named = cli === 'agent-farm' || (profilesOn() && path.isAbsolute(cli) && isAgentFarmShimPath(cli, path.join(getAppDirectory(), 'bin')));
   return named ? tokens[2] : undefined;
+}
+
+const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary.nonEmptyString) });
+
+/**
+ * The profile Agent Farm recorded for a launch (`~/.local/state/agent-farm/launches/<id>.json`): what a
+ * terminal resuming that launch runs, whatever its command says now (T-171, plan §3.4). Undefined when
+ * there is no readable record.
+ */
+export function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
+  if (!launchId || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(launchId)) return undefined;
+  try {
+    const record: unknown = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.local', 'state', 'agent-farm', 'launches', `${launchId}.json`), 'utf8'));
+    return decodeBoundary(record, launchRecordSchema).profile;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
