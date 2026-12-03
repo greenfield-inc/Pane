@@ -87,6 +87,7 @@
     "setup": "pnpm install && node scripts/install-git-hooks.mjs && pnpm run electron:rebuild && pnpm run build:main",
     "generate-notices": "node scripts/generate-notices.js",
     "generate-icons": "node tools/generate-icons.js",
+    "generate-theme-palettes": "node scripts/generate-theme-palettes.mjs",
     "test": "playwright test",
     "test:ci": "playwright test --config=playwright.ci.config.ts",
     "test:ci:minimal": "playwright test --config=playwright.ci.minimal.config.ts",
