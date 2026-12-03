@@ -239,6 +239,18 @@ function agentFarmRunLaunch(tokens: readonly string[], on: boolean = profilesOn(
 }
 
 /**
+ * The Agent Farm profile a launch command runs (`agent-farm run <profile> ...`, or Pane's own shim
+ * with Profiles on), whatever its other flags; undefined for any other command (T-171).
+ */
+export function agentFarmRunProfile(command: string | undefined): string | undefined {
+  const tokens = command?.trim() ? tokenizeShellCommand(command.trim(), process.platform) : undefined;
+  if (!tokens || tokens[1] !== 'run' || !tokens[2] || tokens[2].startsWith('-')) return undefined;
+  const cli = tokens[0] ?? '';
+  const named = cli === 'agent-farm' || (profilesOn() && path.isAbsolute(cli) && isAgentFarmShimPath(cli, path.join(getAppDirectory(), 'bin')));
+  return named ? tokens[2] : undefined;
+}
+
+/**
  * A terminal launch command a chat tab can run instead: the plain agent (its full-access
  * flags become the chat's full access) or `agent-farm run <profile> [--arg k=v]` (agentFarmRunLaunch).
  * Anything else (wrappers, other flags) keeps its terminal, where it runs unchanged.
