@@ -42,6 +42,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const deferConfigAppearanceSyncRef = useRef(false);
   const [prefersDark, setPrefersDark] = useState(() => mediaQuery().matches);
   const [highContrast, setHighContrast] = useState(() => localStorage.getItem('high-contrast') === 'true');
+  const [reduceTransparency, setReduceTransparency] = useState(() => localStorage.getItem('reduce-transparency') === 'true');
   const customTheme = useCustomThemeState();
   const themeChoice = resolveAppearanceTheme(appearance, prefersDark);
   const slotDefault = appearance.appearanceMode === 'system' && prefersDark ? DEFAULT_APPEARANCE.systemDarkTheme : DEFAULT_APPEARANCE.systemLightTheme;
@@ -94,6 +95,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [config?.highContrast]);
 
+  useEffect(() => {
+    if (config?.reduceTransparency !== undefined) {
+      setReduceTransparency(config.reduceTransparency);
+      localStorage.setItem('reduce-transparency', String(config.reduceTransparency));
+    }
+  }, [config?.reduceTransparency]);
+
   // Layout effect (not passive): descendants read the stamped classes and color-scheme via
   // getComputedStyle in their own effects (terminal palette, log ANSI colours), while the
   // passive background-colour and overlay-colour readers need current tokens; a passive
@@ -110,8 +118,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.setAttribute('data-pane-base', windowBaseFor(resolvedTheme));
     root.classList.toggle('high-contrast', highContrast);
     body.classList.toggle('high-contrast', highContrast);
+    // Floating glass turns solid (index.css, "Floating glass"); the system setting does the same through a media query.
+    root.classList.toggle('reduce-transparency', reduceTransparency);
     applyCustomThemeStyles(shownCustomTheme);
-  }, [themeClasses, resolvedTheme, shownCustomTheme, highContrast]);
+  }, [themeClasses, resolvedTheme, shownCustomTheme, highContrast, reduceTransparency]);
 
   useEffect(() => {
     const color = readThemeTokenHex('--color-bg-primary');

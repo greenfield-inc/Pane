@@ -618,6 +618,95 @@ body.understory {
   border-color: var(--color-border-primary);
 }
 
+/* Floating glass (glass plan, D3). The command palette, menus, popovers,
+   context menus, dialogs and toasts are glass on both window bases: a blur of
+   what is behind them under --color-glass, a tint of the theme's raised surface
+   (colors.css, "Floating glass"; glassContrast.test.ts), with a faint edge of
+   their own and no lines inside. On Layers they take its rounded corners; on
+   the Hybrid the theme's own. Only open overlays blur, so nothing blurred sits
+   over a terminal at rest. Reduce transparency (Pane's switch or the system's),
+   High contrast and High Legibility draw them solid; the last two draw borders
+   and inner lines back. */
+:root {
+  --glass-blur: 20px;
+  --glass-radius: var(--card-radius);
+  --glass-dialog-radius: var(--modal-radius);
+  --glass-palette-radius: var(--modal-radius);
+}
+
+:root[data-pane-base="layers"] {
+  --glass-radius: var(--radius-xl);
+  --glass-dialog-radius: var(--radius-2xl);
+  --glass-palette-radius: 22px;
+}
+
+.pane-glass {
+  background-color: var(--color-glass);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: var(--border-hairline) solid var(--color-glass-edge);
+  border-radius: var(--glass-radius);
+  box-shadow: var(--shadow-dropdown-elevated);
+}
+
+.pane-glass-dialog {
+  border-radius: var(--glass-dialog-radius);
+  box-shadow: var(--modal-shadow);
+}
+
+.pane-glass-palette {
+  border-radius: var(--glass-palette-radius);
+}
+
+/* Groups inside glass are told apart by space, not a line. */
+.pane-glass .pane-glass-divider {
+  border-color: transparent;
+}
+
+:root {
+  /* Solid glass (Reduce transparency, High contrast, High Legibility): the
+     raised colour with no blur, over a 92% scrim. One set of values, read by
+     the class rule and the system media query below. */
+  --glass-solid-fill: var(--color-surface-primary);
+  --glass-solid-scrim: color-mix(in srgb, var(--color-bg-primary) 92%, transparent);
+}
+
+/* Muted text sits close to AA even on the solid surface, so on glass it takes
+   the tertiary colour, which keeps 4.5:1 over any backdrop (glassContrast.test.ts). */
+:root:not(.high-contrast, .high-legibility) .pane-glass {
+  --color-text-muted: var(--color-text-tertiary);
+}
+
+:root:is(.reduce-transparency, .high-contrast, .high-legibility) .pane-glass {
+  background-color: var(--glass-solid-fill);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root:is(.reduce-transparency, .high-contrast, .high-legibility) .pane-glass-scrim {
+  background-color: var(--glass-solid-scrim);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .pane-glass {
+    background-color: var(--glass-solid-fill);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .pane-glass-scrim {
+    background-color: var(--glass-solid-scrim);
+  }
+}
+
+:root:is(.high-contrast, .high-legibility) .pane-glass {
+  border-color: var(--color-border-primary);
+}
+
+:root:is(.high-contrast, .high-legibility) .pane-glass .pane-glass-divider {
+  border-color: var(--color-border-primary);
+}
+
 .pane-drag-area {
   -webkit-app-region: drag;
 }

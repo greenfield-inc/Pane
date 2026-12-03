@@ -415,9 +415,7 @@ export function Dropdown({
           onKeyDown={handleMenuKeyDown}
           className={cn(
             'z-[10000] pointer-events-auto',
-            'bg-surface-primary rounded-lg shadow-dropdown',
-            'border border-border-primary',
-            'overflow-hidden',
+            'pane-glass overflow-hidden',
             width !== 'full' && widthClasses[width],
             menuClassName
           )}
@@ -490,7 +488,7 @@ export function Dropdown({
                 return (
                   <React.Fragment key={item.id}>
                     {item.separatorBefore && index > 0 ? (
-                      <hr className="my-1 border-0 border-t border-border-primary" />
+                      <hr className="pane-glass-divider my-1 border-0 border-t border-border-primary" />
                     ) : separateVariants && index > 0 && items[index - 1].variant !== item.variant && (
                       <div className="h-2" />
                     )}
@@ -511,7 +509,7 @@ export function Dropdown({
 
               {footer && (
                 <>
-                  {items.length > 0 && <div className="border-t border-border-secondary my-1.5" />}
+                  {items.length > 0 && <div className="pane-glass-divider border-t border-border-secondary my-1.5" />}
                   {footer instanceof Function ? footer({ close: handleClose }) : footer}
                 </>
               )}

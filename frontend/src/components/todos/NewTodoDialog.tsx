@@ -276,7 +276,7 @@ export function NewTodoDialog({ onClose, onCreated }: NewTodoDialogProps) {
         >
           <Dialog.Title className="sr-only">New to-do</Dialog.Title>
           <PortalContainerProvider value={portalContainer}>
-            <div className="flex flex-col rounded-[14px] border border-border-primary bg-surface-primary text-[13px] text-text-primary shadow-modal animate-modal-enter">
+            <div className="pane-glass pane-glass-dialog flex flex-col text-[13px] text-text-primary animate-modal-enter">
             <div className="flex items-center gap-2 px-3.5 pt-3 text-[12.5px] text-text-tertiary">
               <span className={cn(TODOS_DIALOG_CHIP, 'cursor-default hover:border-border-primary')}>
                 <b className="font-medium text-text-primary">New Session for this to-do</b>
@@ -401,7 +401,7 @@ export function NewTodoDialog({ onClose, onCreated }: NewTodoDialogProps) {
                 <Plus className="h-3 w-3" aria-hidden="true" />Sub-to-do
               </button>
             </div>
-            <div className="flex items-center gap-2.5 border-t border-border-primary px-3.5 py-2.5 text-[12.5px]">
+            <div className="pane-glass-divider flex items-center gap-2.5 border-t border-border-primary px-3.5 py-2.5 text-[12.5px]">
               <button
                 type="button"
                 role="switch"

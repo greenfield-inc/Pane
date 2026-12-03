@@ -134,6 +134,18 @@ export function AppearanceSettings({ persistence }: { persistence: SettingsPersi
           />
         </SettingRow>
         <SettingRow
+          settingId="reduce-transparency"
+          label="Reduce transparency"
+          description="Draw the command palette, menus, dialogs and toasts solid, with no blur. Your system's Reduce transparency setting does this too."
+          saveState={persistence.saveStates['reduce-transparency']}
+        >
+          <ImmediateToggle
+            label="Reduce transparency"
+            value={config.reduceTransparency === true}
+            onSave={(value) => persistence.saveConfig('reduce-transparency', { reduceTransparency: value })}
+          />
+        </SettingRow>
+        <SettingRow
           settingId="ui-scale"
           label="UI scale"
           description="Adjust all application UI between 0.8x and 1.5x."

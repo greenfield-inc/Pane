@@ -592,7 +592,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               return (el: HTMLButtonElement | null) => { dropdownItemsRef.current[index] = el; };
             };
             const menuItemClass = "flex items-center gap-2 w-full h-7 px-2.5 rounded text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary focus:bg-bg-hover focus:text-text-primary focus:outline-none text-left";
-            const separator = <hr className="my-1 border-t border-border-primary" />;
+            const separator = <hr className="pane-glass-divider my-1 border-t border-border-primary" />;
             const otherPanelTypes = availablePanelTypes.filter(t => t !== 'terminal' && t !== 'chat' && t !== 'explorer' && t !== 'browser');
             const groupLabel = (label: string) => (
               <div role="presentation" className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-text-muted">{label}</div>
@@ -602,7 +602,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
             return createPortal(
             <div
               ref={dropdownMenuRef}
-              className="min-w-[228px] p-1 bg-surface-primary border border-border-primary rounded-lg shadow-dropdown z-50"
+              className="pane-glass min-w-[228px] p-1 z-50"
               style={dropdownStyle}
               role="menu"
               onKeyDown={handleDropdownKeyDown}

@@ -130,6 +130,9 @@ export interface AppConfig {
   // Opt-in high contrast mode: raises muted chrome text to AAA and the terminal's
   // minimumContrastRatio so dim CLI output stays legible
   highContrast?: boolean;
+  // Floating glass (palette, menus, dialogs, toasts) draws solid; the system's
+  // Reduce transparency setting does the same where Chromium reports it
+  reduceTransparency?: boolean;
   // UI scale factor (0.75 to 1.5, default 1.0)
   uiScale?: number;
   // Notification settings
@@ -276,6 +279,7 @@ export interface UpdateConfigRequest {
   systemLightTheme?: ThemeChoice;
   systemDarkTheme?: ThemeChoice;
   highContrast?: boolean;
+  reduceTransparency?: boolean;
   uiScale?: number;
   notifications?: AppConfig['notifications'];
   notify?: Partial<NotifySettings>;

@@ -86,10 +86,7 @@ const SelectContent = forwardRef<
         ref={ref}
         className={cn(
           'relative z-50 max-h-96 min-w-[8rem] overflow-hidden',
-          'rounded-md',
-          'bg-surface-primary',
-          'border border-border-primary',
-          'shadow-lg',
+          'pane-glass',
           'data-[state=open]:animate-fade-in data-[state=open]:animate-zoom-in-95',
           'transition-all duration-200',
           position === 'popper' &&

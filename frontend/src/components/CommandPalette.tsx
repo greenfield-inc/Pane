@@ -606,7 +606,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       showCloseButton={false}
       size="xl"
       // Borderless, with twice the theme's modal radius: square themes stay square.
-      className="!max-w-[720px] !border-transparent !rounded-[calc(var(--modal-radius)*2)]"
+      className="pane-glass-palette !max-w-[720px]"
     >
       <div className="flex flex-shrink-0 items-center gap-3 pl-6 pr-4 pt-4">
         <input
@@ -638,7 +638,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       </div>
 
       {/* Actions keep the tab row's height, so the list never moves when ⌘K opens. */}
-      <div className="flex h-11 flex-shrink-0 items-center gap-1 border-b border-border-primary px-5 pb-2 pt-1" role="group" aria-label="Filter">
+      <div className="pane-glass-divider flex h-11 flex-shrink-0 items-center gap-1 border-b border-border-primary px-5 pb-2 pt-1" role="group" aria-label="Filter">
         {actionsItem ? (
           <span className="px-1.5 text-[13px] text-text-tertiary">Actions for {actionsItem.title}</span>
         ) : keyStatus && !recordingKey ? (
@@ -703,7 +703,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
         ) : rows.map(renderRow)}
       </div>
 
-      <div className="flex h-11 flex-shrink-0 items-center gap-5 border-t border-border-primary px-6 text-[13px] text-text-tertiary">
+      <div className="pane-glass-divider flex h-11 flex-shrink-0 items-center gap-5 border-t border-border-primary px-6 text-[13px] text-text-tertiary">
         {actionsItem ? (
           <span className="flex items-center gap-1.5">Back <Kbd size="xs">esc</Kbd></span>
         ) : (

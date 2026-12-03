@@ -92,7 +92,8 @@ export const Modal: React.FC<ModalProps> = ({
       <Dialog.Portal>
         <Dialog.Overlay
           className={cn(
-            'fixed inset-0 z-modal-backdrop bg-modal-overlay backdrop-blur-sm',
+            // One blur per overlay: the dialog's own glass, not the scrim (index.css, "Floating glass").
+            'pane-glass-scrim fixed inset-0 z-modal-backdrop bg-modal-overlay',
             !instant && 'animate-modal-overlay-enter',
           )}
         />
@@ -129,7 +130,7 @@ export const Modal: React.FC<ModalProps> = ({
           <PortalContainerProvider value={portalContainer}>
             <div
               className={cn(
-                'relative bg-surface-primary border border-border-primary rounded-modal shadow-modal w-full overflow-hidden flex flex-col',
+                'pane-glass pane-glass-dialog relative w-full overflow-hidden flex flex-col',
                 // mx-auto keeps a panel that a caller narrows with className centered in the positioned box.
                 placement === 'right' ? 'h-full' : 'mx-auto max-h-[calc(100vh-2rem)]',
                 !instant && 'animate-modal-enter',
@@ -175,7 +176,7 @@ export const ModalHeader = React.forwardRef<HTMLDivElement, ModalHeaderProps>(
       <div
         ref={ref}
         className={cn(
-          'flex items-center justify-between px-6 py-4 border-b border-border-primary',
+          'pane-glass-divider flex items-center justify-between px-6 py-4 border-b border-border-primary',
           className
         )}
         {...props}
@@ -258,7 +259,7 @@ export const ModalFooter = React.forwardRef<HTMLDivElement, ModalFooterProps>(
       <div
         ref={ref}
         className={cn(
-          'px-6 py-4 border-t border-border-primary flex items-center justify-end gap-3',
+          'pane-glass-divider px-6 py-4 border-t border-border-primary flex items-center justify-end gap-3',
           className
         )}
         {...props}
