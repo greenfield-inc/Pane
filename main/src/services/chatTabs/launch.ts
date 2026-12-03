@@ -356,7 +356,8 @@ function firstUnsupported(tokens: string[], agent: ChatAgent): string {
   return tokens[0] ?? agent;
 }
 
-function quoteToken(token: string): string { return /^[\w@%+=:,./-]+$/.test(token) ? token : `'${token.replace(/'/g, `'\\''`)}'`; }
+/** A shell word as typed: bare when it is safe, else single-quoted for a POSIX shell. */
+export function quoteToken(token: string): string { return /^[\w@%+=:,./-]+$/.test(token) ? token : `'${token.replace(/'/g, `'\\''`)}'`; }
 
 /**
  * The chat-tab form of the Session folder access Pane gives an agent in a Session's Pane
