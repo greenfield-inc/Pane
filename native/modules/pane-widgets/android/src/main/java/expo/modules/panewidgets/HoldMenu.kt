@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.annotation.DrawableRes
+import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -59,8 +60,7 @@ internal object HoldMenu {
   }
 
   private fun write(context: Context, manager: ShortcutManager, menu: JSONArray, night: Boolean) {
-    // The icons follow the phone's theme, so a change of theme is a change of list.
-    val signature = "$night|$menu"
+    val signature = signature(menu, night)
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     if (prefs.getString(LAST, null) == signature) return
     if (manager.isRateLimitingActive) return
@@ -72,6 +72,18 @@ internal object HoldMenu {
       .take(limit)
       .mapIndexed { rank, (_, builder) -> builder.setRank(rank).build() }
     if (manager.setDynamicShortcuts(shortcuts)) prefs.edit().putString(LAST, signature).apply()
+  }
+
+  /**
+   * What the launcher draws, as a hash: each item's link, label, icon and status, and the theme the
+   * icons follow. A change Android doesn't draw (an iPhone subtitle) spends none of its rewrite
+   * limit, and the kept value holds no question or name (the preferences are backed up).
+   */
+  private fun signature(menu: JSONArray, night: Boolean): String {
+    val drawn = (0 until menu.length()).mapNotNull { menu.optJSONObject(it) }
+      .joinToString("\n") { item -> listOf("link", "label", "icon", "status").joinToString("\t") { item.opt(it)?.toString() ?: "" } }
+    val digest = MessageDigest.getInstance("SHA-256").digest("$night\n$drawn".toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
   }
 
   /** One item as its id (its link) and the shortcut being built. */

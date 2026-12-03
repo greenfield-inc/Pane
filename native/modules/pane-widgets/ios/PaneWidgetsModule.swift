@@ -93,6 +93,14 @@ enum PaneWidgetSnapshotFile {
     let directory = container.appendingPathComponent(folder, isDirectory: true)
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      // It holds Pane names, approval questions and each computer's last
+      // answer: kept out of iCloud and computer backups, as Android keeps
+      // its copy in the no-backup folder. Set on every write, so a folder
+      // made by an older build is covered too.
+      var excluded = URLResourceValues()
+      excluded.isExcludedFromBackup = true
+      var folder = directory
+      try folder.setResourceValues(excluded)
       // Readable after the first unlock, so lock-screen widgets can draw
       // while the phone is locked.
       try Data(json.utf8).write(
