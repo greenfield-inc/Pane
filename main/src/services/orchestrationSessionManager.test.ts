@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { quoteToken } from './chatTabs/launch';
+import { shellCommandLine } from './agents/shellWord';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from './configManager';
 import { PaneChatManager } from './paneChatManager';
@@ -964,6 +964,7 @@ describe('OrchestrationSessionManager', () => {
             midTurn: vi.fn((_panelId: string) => false),
             onRelaunchFailed: (listener: (event: { panelId: string; relaunch: TerminalRelaunch; reason: string }) => void) => { failed = listener; return () => { failed = undefined; }; },
             fail: (event: { panelId: string; relaunch: TerminalRelaunch; reason: string }) => failed?.(event),
+            shellType: vi.fn((_panelId: string): string | undefined => 'zsh'),
           };
         };
         type Lead = { id: string; panelId: string; snapshot?: string };
@@ -984,11 +985,31 @@ describe('OrchestrationSessionManager', () => {
         // SAFETY: withTerminalLead's lead is a terminal (asserted there), whose state is TerminalPanelState.
         const leadState = (panelId: string) => panelManager.getPanel(panelId)?.state.customState as TerminalPanelState | undefined;
 
+        // Review #1886: cmd.exe and PowerShell don't read POSIX quotes, so the command is written in the lead's own shell.
+        it('writes the switch command for the lead\'s own shell', async () => withTerminalLead(async (fixture, _farm, port, lead) => {
+          port.shellType.mockReturnValue('cmd.exe');
+          const switched = await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent');
+          const snapshot = snapshotFolder(lead.id, switched.session.agentFarmSnapshot);
+          expect(switched.session.launchCommand).toBe(shellCommandLine(['agent-farm', 'run', 'tyler/sales', '--snapshot', snapshot], 'cmd.exe'));
+          expect(port.shellType).toHaveBeenCalledWith(lead.panelId);
+        }));
+
+        it('changes nothing when the lead can\'t take the restart, passing on why and what to do', async () => withTerminalLead(async (fixture, _farm, port, lead) => {
+          const before = await fixture.manager.get({ sessionId: lead.id });
+          port.relaunch.mockRejectedValueOnce(new PaneError('ERR_TERMINAL_RELAUNCH_BUSY', `Tab ${lead.panelId} is restarting on its last change right now. Nothing changed.`, 'Try again in a few seconds, once it has restarted.'));
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent')).rejects.toMatchObject({
+            code: 'SESSION_PROFILE_RELAUNCH', message: expect.stringMatching(/is restarting on its last change right now\. Nothing changed\.$/), next: 'Try again in a few seconds, once it has restarted.',
+          });
+          const after = await fixture.manager.get({ sessionId: lead.id });
+          expect(after.revision).toBe(before.revision);
+          expect(after.launchCommand).toBe(before.launchCommand);
+        }));
+
         it('switches between Claude profiles at the end of the lead\'s turn, keeping its conversation (D1-A, D3-A)', async () => withTerminalLead(async (fixture, farm, port, lead) => {
           port.midTurn.mockReturnValue(true);
           const switched = await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent');
           const snapshot = snapshotFolder(lead.id, switched.session.agentFarmSnapshot);
-          const command = `agent-farm run tyler/sales --snapshot ${quoteToken(snapshot)}`;
+          const command = shellCommandLine(['agent-farm', 'run', 'tyler/sales', '--snapshot', snapshot], 'zsh');
           expect(switched).toMatchObject({ effect: 'kept', applied: 'after-turn', previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, session: { agent: 'claude', agentProfile: { ref: 'tyler/sales' }, launchCommand: command } });
           expect(switched.session.agentFarmSnapshot).not.toBe(lead.snapshot);
           // D4-A: the new profile resolves before anything stops.

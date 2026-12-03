@@ -3,6 +3,7 @@ import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
 import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand, tokenizeShellCommand } from './agents/agentIdentity';
+import { shellCommandLine } from './agents/shellWord';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { assertDirectOpenCodeLaunchCommand } from './agents/opencodeLaunch';
 import { prepareSessionWorkspace, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
@@ -13,7 +14,7 @@ import { withLock } from '../utils/mutex';
 import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
 import { getChatTabManager } from './chatTabs';
-import { agentFarmLaunchProfile, agentFarmRunProfile, quoteToken, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
+import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
 import { decodeChatPanelState } from './chatTabs/state';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
@@ -74,6 +75,8 @@ export interface SessionTerminals {
   midTurn(panelId: string): boolean;
   /** Calls `listener` when a restart's agent exits before Agent Farm printed its ID line; returns the unsubscribe. */
   onRelaunchFailed(listener: (event: TerminalRelaunchFailure) => void): () => void;
+  /** The shell the tab's launch command is typed into (`zsh`, `cmd.exe`, `powershell.exe`), so its words are quoted for it. */
+  shellType(panelId: string): string | undefined;
 }
 import { terminalPanelManager } from './terminalPanelManager';
 import { databaseService } from './database';
@@ -1058,9 +1061,12 @@ export class OrchestrationSessionManager extends EventEmitter {
     // A Reload while a switch waits stays a switch, on the new snapshot: the launch it resumes still has the old profile.
     const resumeFlag = state.pendingRelaunch?.resumeFlag === 'switch-profile' ? 'switch-profile' : change.resumeFlag;
     // Agent Farm takes --reload or --snapshot, not both; a resume keeps the snapshot its launch recorded.
-    next.launchCommand = resumeFlag === 'switch-profile'
-      ? terminalLaunch(change.ref, folder, state.initialCommand)
-      : withoutSnapshot(state.initialCommand?.trim() || current.launchCommand || '');
+    const shellType = this.terminals().shellType(panel.id);
+    const switched = resumeFlag === 'switch-profile' ? terminalLaunch(change.ref, folder, state.initialCommand, shellType) : undefined;
+    if (resumeFlag === 'switch-profile' && !switched) {
+      throw new PaneError('SESSION_PROFILE_TERMINAL', `${current.name}'s lead runs in ${shellType ?? 'a shell'}, which can't pass its snapshot folder (${folder ?? ''}) to Agent Farm literally. Nothing changed.`, 'Switch the Session to chat first (right-click its tab, then Switch to chat), or move the Session to a folder without % or ! in its path.');
+    }
+    next.launchCommand = switched ?? withoutSnapshot(state.initialCommand?.trim() || current.launchCommand || '');
     next.activity.push(this.activity('updated', `${change.divider}.`, change.source));
     this.trimActivity(next);
     this.store.write(replaceSession(data, next));
@@ -1076,7 +1082,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.terminals().relaunch(panel.id, request);
     } catch (error) {
       this.store.write(data);
-      throw new PaneError('SESSION_PROFILE_RELAUNCH', `${current.name}'s lead couldn't be set to restart (${reasonOf(error).replace(/\.$/, '')}). Nothing changed.`, 'Try again.');
+      const next = error instanceof PaneError && error.next ? error.next : 'Try again.';
+      throw new PaneError('SESSION_PROFILE_RELAUNCH', `${current.name}'s lead couldn't be set to restart: ${reasonOf(error).replace(/\s*Nothing changed\.?$/, '').replace(/\.$/, '')}. Nothing changed.`, next);
     }
     if (change.profile) this.pluginHashes.set(profilePlugin(change.ref), change.profile.hash);
     if (change.snapshot) this.snapshotChanged.delete(next.id);
@@ -2568,6 +2575,7 @@ export function hostSessionTerminals(): SessionTerminals {
       terminalPanelManager.on('relaunch-failed', listener);
       return () => { terminalPanelManager.off('relaunch-failed', listener); };
     },
+    shellType: panelId => terminalPanelManager.launchShellType(panelId),
   };
 }
 
@@ -2576,7 +2584,7 @@ export function hostSessionTerminals(): SessionTerminals {
  * same `agent-farm` its command ran (Pane's shim in its terminals). A plain profile keeps the full access
  * the agent's own command gave it, as a chat's does.
  */
-function terminalLaunch(ref: string, snapshot: string | undefined, current: string | undefined): string {
+function terminalLaunch(ref: string, snapshot: string | undefined, current: string | undefined, shellType: string | undefined): string | undefined {
   const words = current?.trim() ? tokenizeShellCommand(current.trim(), process.platform) ?? [] : [];
   const at = words.findIndex(word => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
   const cli = at >= 0 && words[at]?.split(/[\\/]/).pop()?.replace(/\.cmd$/i, '') === 'agent-farm' ? words.slice(0, at + 1) : ['agent-farm'];
@@ -2584,7 +2592,8 @@ function terminalLaunch(ref: string, snapshot: string | undefined, current: stri
   if (snapshot) args.push('--snapshot', snapshot);
   const plain = plainProfileAgent(ref.split(':')[0]);
   if (plain) for (const flag of configuredAgent(plain).terminal.fullAccessArgs) args.push(`--native-arg=${flag}`);
-  return [...cli, ...args].map(quoteToken).join(' ');
+  // Quoted for the lead's own shell: cmd and PowerShell don't read POSIX quotes (review #1886).
+  return shellCommandLine([...cli, ...args], shellType);
 }
 
 /** A launch command without its `--snapshot <folder>`, for a resume that takes `--reload` (Agent Farm takes one or the other). */
