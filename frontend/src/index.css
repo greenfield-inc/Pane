@@ -1798,6 +1798,83 @@ html.window-hidden .skeleton-fade-out {
   .pane-machine-mark[data-presence='pulsing'] .pane-machine-letters { animation: none; }
 }
 
+/* A row's machine in the All machines sidebar, the way the phone shows it
+   (native/src/features/machines/machineTint.ts): a wash of the machine's tint
+   (--color-machine-N-tint, a light one on light themes and a deeper one on dark)
+   and its colour in a short bar on the leading edge. Rows of one machine next to
+   each other join into one band: the wash is square, and only a run's first row
+   rounds its top corners and its last row its bottom ones (data-machine-run,
+   machineRunEdges in components/machines/machineTint.ts), at the hover's radius.
+   The row's hover and selected colours stay rounded inside the band and are
+   see-through steps toward the text colour, so they show through the wash: the
+   wash paints over the row's own background and under its text, since the row is
+   its own stacking context and the wash sits at z-index -1 in it. The bar is shorter than the row
+   so it never reads as a selection mark, and it pulses or dims, as the mark
+   did, while its machine reconnects or is offline. Text on the wash moves toward
+   the main text colour, as on the window base, so it keeps 4.5:1
+   (themeContrast.test.ts). */
+.pane-machine-tint {
+  isolation: isolate;
+  --color-text-secondary: var(--color-text-secondary-on-base);
+  --color-text-tertiary: var(--color-text-tertiary-on-base);
+}
+
+.pane-machine-tint:hover {
+  background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+}
+
+.pane-machine-tint[data-sidebar-selected] {
+  /* A selected row is a step further from the page, so its faintest text steps up too. */
+  --color-text-tertiary: var(--color-text-secondary-on-base);
+  background-color: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
+}
+
+.pane-sidebar-shell:focus-within .pane-machine-tint[data-sidebar-selected] {
+  background-color: color-mix(in srgb, var(--color-focus-ring) 22%, transparent);
+}
+
+.pane-machine-tint::before,
+.pane-machine-tint::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.pane-machine-tint::before {
+  inset: 0;
+  background-color: var(--pane-machine-wash);
+}
+
+.pane-machine-tint:is([data-machine-run='first'], [data-machine-run='only'])::before {
+  border-top-left-radius: 0.375rem;
+  border-top-right-radius: 0.375rem;
+}
+
+.pane-machine-tint:is([data-machine-run='last'], [data-machine-run='only'])::before {
+  border-bottom-left-radius: 0.375rem;
+  border-bottom-right-radius: 0.375rem;
+}
+
+.pane-machine-tint::after {
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background-color: var(--pane-machine-tint);
+}
+
+.pane-machine-tint[data-machine-presence='pulsing']::after {
+  animation: pane-machine-pulse 1.6s ease-in-out infinite;
+}
+
+.pane-machine-tint[data-machine-presence='dimmed']::after { opacity: 0.45; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-machine-tint[data-machine-presence='pulsing']::after { animation: none; opacity: 0.45; }
+}
+
 /* Pane find (Cmd/Ctrl+F) in file previews and other page text. Drawn with the
    CSS Custom Highlight API, so the page's own elements are never rewritten. */
 ::highlight(pane-find-match) {

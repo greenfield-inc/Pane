@@ -300,3 +300,52 @@ describe('text on the glass surfaces (D2)', () => {
     expect(failures).toEqual([]);
   });
 });
+
+/**
+ * A row in the All machines sidebar is washed in its machine's tint
+ * (--color-machine-N-tint), with a bar of its colour on the leading edge
+ * (index.css, `.pane-machine-tint`); text on it takes the -on-base colours.
+ * Over every theme's generated palette and every machine, that text keeps
+ * 4.5:1 on the washed sidebar, the bar keeps 3:1 against it, and the six
+ * washes stay apart from each other.
+ */
+describe('machine tint on sidebar rows (D-41, D-42)', () => {
+  const MACHINE_SLOTS = [1, 2, 3, 4, 5, 6] as const;
+  const color = (theme: ThemeId, token: string): Rgba => {
+    // SAFETY: the machine and text tokens are part of every generated palette.
+    const value = THEME_PALETTES[theme][token as ThemeColorToken];
+    if (!value) throw new Error(`${theme} has no ${token}`);
+    return parseColor(value);
+  };
+  const solid = ([r, g, b]: Rgb): Rgba => [r, g, b, 1];
+
+  it.each(ALL_THEMES)('%s: text and the edge bar read on a washed row', (theme) => {
+    const failures: string[] = [];
+    for (const surface of ['--color-platform', '--color-surface-secondary'] as const) {
+      const under = color(theme, surface);
+      if (under[3] !== 1) throw new Error(`${theme} ${surface} is not opaque`);
+      // The row at rest, hovered, selected, and selected while the sidebar has focus (index.css).
+      const states: Array<[string, Rgb]> = [['rest', [under[0], under[1], under[2]]]];
+      for (const [state, token, share] of [['hover', '--color-text-primary', 0.05], ['selected', '--color-text-primary', 0.14], ['focused', '--color-focus-ring', 0.22]] as const) {
+        const [r, g, b] = color(theme, token);
+        states.push([state, composite([r, g, b, share], [under[0], under[1], under[2]])]);
+      }
+      for (const slot of MACHINE_SLOTS) {
+        for (const [state, row] of states) {
+          const washed = composite(color(theme, `--color-machine-${slot}-tint`), row);
+          // A selected row's faintest text is the secondary colour (index.css).
+          const texts = state === 'rest' || state === 'hover'
+            ? ['--color-text-primary', '--color-text-secondary-on-base', '--color-text-tertiary-on-base']
+            : ['--color-text-primary', '--color-text-secondary-on-base'];
+          for (const text of texts) {
+            const value = contrast(color(theme, text), solid(washed));
+            if (value < AA_TEXT) failures.push(`${text} on ${surface} (${state}) washed by machine ${slot}: ${value.toFixed(2)}`);
+          }
+          const bar = contrast(color(theme, `--color-machine-${slot}`), solid(washed));
+          if (bar < AA_UI) failures.push(`machine ${slot} bar on ${surface} (${state}): ${bar.toFixed(2)}`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+});

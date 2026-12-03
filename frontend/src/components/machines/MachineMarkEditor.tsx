@@ -2,29 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { Pencil } from 'lucide-react';
 import { MACHINE_COLOR_NAMES } from '../../../../shared/utils/machineColor';
 import { normalizeMarkLetters, type MachineColorName } from '../../../../shared/utils/machineMarks';
-import { useConfigStore } from '../../stores/configStore';
-import { showActionError } from '../../stores/errorStore';
 import { machineColorVar } from './MachineMark';
-import { createMarkSaver, type MarkChange } from './machineMarkSaves';
+import { saveMark } from './saveMachineMark';
 import type { MachineEntry } from '../../utils/machineList';
 
 const POPOVER_WIDTH = 268;
 const GAP = 8;
-
-// One queue for every editor: they all write the same machineMarks map.
-const queueMarkSave = createMarkSaver({
-  read: () => useConfigStore.getState().config?.machineMarks,
-  write: async (machineMarks) => { await useConfigStore.getState().updateConfig({ machineMarks }); },
-});
-
-/** Saves one machine's mark on this computer, after any save still in flight; an empty override goes back to automatic. */
-async function saveMark(key: string, change: MarkChange): Promise<void> {
-  try {
-    await queueMarkSave(key, change);
-  } catch (cause) {
-    showActionError('Could not save the machine mark', cause instanceof Error ? cause.message : 'The config file could not be written. Nothing changed; try again.');
-  }
-}
 
 /**
  * The switcher's pencil for one machine: a small popover that sets its letters and colour,

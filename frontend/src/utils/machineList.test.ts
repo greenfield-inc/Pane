@@ -250,13 +250,24 @@ describe('buildMachineList', () => {
   });
 
   it('applies marks saved on this computer: this computer by `local`, others by name', () => {
-    const plain = buildMachineList(input());
     const list = buildMachineList(input({
       marks: { local: { letters: 'me', color: 'Lime' }, 'travel-laptop': { color: 'Violet' } },
     }));
     expect(byName(list, 'studio-mac')).toMatchObject({ letters: 'ME', slot: 3, customMark: true, markKey: 'local' });
     expect(byName(list, 'travel-laptop')).toMatchObject({ letters: 'T', slot: 0, customMark: true, markKey: 'travel-laptop' });
-    expect(byName(list, 'build-box')).toMatchObject({ letters: 'B', slot: byName(plain, 'build-box').slot, customMark: false });
+    expect(byName(list, 'build-box')).toMatchObject({ letters: 'B', customMark: false });
+    // No two machines share a colour: one whose automatic colour was picked for another moves (D-42).
+    const slots = list.map((machine) => machine.slot);
+    expect(new Set(slots).size).toBe(slots.length);
+    expect(list.some((machine) => machine.repairedColor)).toBe(false);
+  });
+
+  it('moves the later of two machines given one colour by hand to a free one, to be saved there', () => {
+    const list = buildMachineList(input({ marks: { 'build-box': { color: 'Pink' }, 'travel-laptop': { color: 'Pink' } } }));
+    expect(byName(list, 'build-box')).toMatchObject({ slot: 2 });
+    expect(byName(list, 'build-box').repairedColor).toBeUndefined();
+    expect(byName(list, 'travel-laptop').slot).not.toBe(2);
+    expect(byName(list, 'travel-laptop').repairedColor).toBe(['Violet', 'Cyan', 'Pink', 'Lime', 'Orange', 'Rose'][byName(list, 'travel-laptop').slot]);
   });
 });
 

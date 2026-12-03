@@ -1,5 +1,5 @@
-import { assignMachineColorSlots, preferredMachineColorSlot } from '../../../shared/utils/machineColor';
-import { assignMachineLetters, machineMarkKey, resolveMachineMark, type MachineMarkOverrides } from '../../../shared/utils/machineMarks';
+import { MACHINE_COLOR_NAMES, assignMachineColorSlots, preferredMachineColorSlot, settleMachineColorSlots } from '../../../shared/utils/machineColor';
+import { assignMachineLetters, machineMarkKey, resolveMachineMark, type MachineColorName, type MachineMarkOverrides } from '../../../shared/utils/machineMarks';
 import { formatDistanceToNow } from './timestampUtils';
 import {
   COMPUTER_ROUTE_LABELS,
@@ -56,6 +56,8 @@ export interface MachineEntry {
   markKey: string;
   /** A mark saved on this computer changed its letters or colour. */
   customMark: boolean;
+  /** Its hand-picked colour was another machine's, so it moved to this free one; saving it keeps it there. */
+  repairedColor?: MachineColorName;
   active: boolean;
   /** This computer only watches it: it gave read-only access. */
   readOnly?: boolean;
@@ -148,14 +150,30 @@ function subtitle(os: MachineOs | null, ...parts: Array<string | false | null | 
 export function buildMachineList(input: MachineListInput): MachineEntry[] {
   const machines = listMachines(input);
   const letters = assignMachineLetters(machines.map((machine) => machine.name));
-  return machines.map((machine) => {
+  const marked = machines.map((machine) => {
     const markKey = machineMarkKey(machine);
-    const mark = resolveMachineMark({ letters: letters.get(machine.name) ?? '?', slot: machine.slot }, input.marks?.[markKey]);
-    return { ...machine, slot: mark.slot, letters: mark.letters, markKey, customMark: mark.custom };
+    const override = input.marks?.[markKey];
+    const mark = resolveMachineMark({ letters: letters.get(machine.name) ?? '?', slot: machine.slot }, override);
+    return { machine, markKey, mark, picked: override?.color ? mark.slot : null };
+  });
+  // No two machines share a colour (D-42): one on another's colour moves to a free one.
+  const settled = settleMachineColorSlots(marked.map(({ machine, picked }) => ({
+    id: machine.id, name: machine.name, auto: machine.slot, picked, own: machine.kind !== 'tailnet',
+  })));
+  return marked.map(({ machine, markKey, mark }) => {
+    const color = settled.get(machine.id) ?? { slot: mark.slot, repaired: false };
+    return {
+      ...machine,
+      slot: color.slot,
+      letters: mark.letters,
+      markKey,
+      customMark: mark.custom,
+      ...(color.repaired && { repairedColor: MACHINE_COLOR_NAMES[color.slot] }),
+    };
   });
 }
 
-type ListedMachine = Omit<MachineEntry, 'letters' | 'markKey' | 'customMark'>;
+type ListedMachine = Omit<MachineEntry, 'letters' | 'markKey' | 'customMark' | 'repairedColor'>;
 
 /** The listed Tailscale machine each saved computer is, keyed by computer id; the rest are not saved. */
 function joinTailnet(computers: readonly RemoteComputer[], listed: readonly TailnetMachine[]) {

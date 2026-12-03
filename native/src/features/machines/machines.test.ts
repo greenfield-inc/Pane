@@ -135,7 +135,8 @@ describe('listMachines', () => {
   });
 
   it('colours from every machine the listing names, as desktop does, so a hidden offline machine still settles a clash', () => {
-    // build-box and studio-mac both hash to slot 3; build-box sorts first, so it keeps it.
+    // build-box and studio-mac both hash to slot 3 (Lime); build-box sorts first, so it keeps it, and
+    // studio-mac takes the next colour clear of Lime's neighbours, Rose (shared/utils/machineColor.ts).
     const [current] = listMachines({
       profiles: [studio],
       current: studio,
@@ -143,7 +144,7 @@ describe('listMachines', () => {
       presence: 'connected',
       tailnet: list([tailnet('studio-mac', 'macOS', 'available'), tailnet('build-box', 'Linux', 'offline')]),
     });
-    expect(current).toMatchObject({ name: 'studio-mac', slot: 4 });
+    expect(current).toMatchObject({ name: 'studio-mac', slot: 5 });
   });
 
   it('gives each machine its color slot from the names on the list', () => {
@@ -154,6 +155,6 @@ describe('listMachines', () => {
       presence: 'connected',
       tailnet: list([tailnet('build-box', 'Linux', 'available')]),
     });
-    expect(machines.map(machine => [machine.name, machine.slot])).toEqual([['studio-mac', 4], ['build-box', 3]]);
+    expect(machines.map(machine => [machine.name, machine.slot])).toEqual([['studio-mac', 5], ['build-box', 3]]);
   });
 });

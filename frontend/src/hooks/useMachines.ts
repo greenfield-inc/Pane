@@ -4,6 +4,7 @@ import { API } from '../utils/api';
 import { useConfigStore } from '../stores/configStore';
 import { buildMachineList, machineOsFromPlatform, type MachineEntry, type MachineOs } from '../utils/machineList';
 import { useConnectionPresence } from './useConnectionPresence';
+import { saveMark } from '../components/machines/saveMachineMark';
 import { createLatestSwitch } from '../utils/latestSwitch';
 import type { TailnetMachineList } from '../../../shared/types/workspaceAccess';
 import type { RemotePaneConnectionState } from '../../../shared/types/remoteDaemon';
@@ -118,6 +119,16 @@ export function useMachines({ connectionState, refreshMs, wrapConnect }: UseMach
     () => buildMachineList({ connectionState, computers: computers ?? [], tailnet, localName, localOs, connectionPresence, marks, machineStates }),
     [connectionState, computers, tailnet, localName, localOs, connectionPresence, marks, machineStates],
   );
+
+  // A colour picked by hand that another machine's pick already had moves to a free one (D-42):
+  // save where it moved, so it stays there whichever machines are listed next time. Once saved,
+  // the list has nothing left to repair; a repeat while the save is in flight writes the same.
+  useEffect(() => {
+    for (const machine of machines) {
+      const color = machine.repairedColor;
+      if (color) void saveMark(machine.markKey, (current) => ({ ...current, color }));
+    }
+  }, [machines]);
 
   const switchTo = useCallback(async (machine: MachineEntry, password?: string): Promise<MachineSelectOutcome> => {
     const connect = wrapConnect ?? (<T,>(run: () => Promise<T>) => run());
