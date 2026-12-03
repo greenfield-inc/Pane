@@ -10,7 +10,7 @@ const pane = (name: string, status: WidgetPaneRow['status'] = 'idle'): WidgetPan
   machineName: 'build-box', machineColor: { light: '#000', dark: '#fff' }, link: `pane://pane/${name}?host=box`,
 });
 
-const approval = (question: string, at: number): WidgetQuestion => ({ id: `box:question:${at}`, kind: 'approval', from: 'rate-limit-retries', question, at, choices: [], link: `pane://approval/${at}?host=box`, quick: [] });
+const approval = (question: string, at: number): WidgetQuestion => ({ id: `box:question:${at}`, kind: 'approval', from: 'rate-limit-retries', question, at, choices: [], link: `pane://approval/${at}?host=box`, quick: [], options: [], reply: false });
 
 const menu = (over: Partial<HoldMenuInput>) => buildHoldMenu({
   state: 'ready', counts: { all: 12, needs: 2, working: 4, ready: 1, pinned: 3 }, lost: null, waiting: [], lastOpened: null,
@@ -41,7 +41,7 @@ describe('buildHoldMenu', () => {
 
   it('gives the slot to a Pane waiting in its terminal when no approval waits, and lists that Pane once', () => {
     const stuck = pane('codex-run', 'needs');
-    const waiting: WidgetQuestion = { id: stuck.id, kind: 'terminal', from: 'codex-run', question: 'Waiting in its terminal', at: 600, choices: [], link: stuck.link, quick: [] };
+    const waiting: WidgetQuestion = { id: stuck.id, kind: 'terminal', from: 'codex-run', question: 'Waiting in its terminal', at: 600, choices: [], link: stuck.link, quick: [], options: [], reply: false };
     expect(titles({ waiting: [waiting], lastOpened: { row: stuck, at: 601 }, pinned: [stuck] })).toEqual(['2 need you', 'codex-run', 'New Pane']);
     expect(menu({ waiting: [waiting] })[1]).toMatchObject({ icon: 'terminal', subtitle: 'Waiting in its terminal · 10:00' });
   });
