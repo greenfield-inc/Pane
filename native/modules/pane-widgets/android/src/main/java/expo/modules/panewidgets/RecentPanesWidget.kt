@@ -26,7 +26,8 @@ import androidx.glance.text.Text
 
 /**
  * Recent Panes: the pinned Panes, then the ones last opened, each with its status glyph. A tap on
- * a row opens that Pane.
+ * a row opens that Pane. Set to Show Pinned ([RecentShow]) it lists only the pins, and the large
+ * sizes add what waits on the person outside them.
  */
 class RecentPanesWidget : GlanceAppWidget() {
   override val sizeMode = SizeMode.Responsive(WidgetSizes.all)
@@ -42,6 +43,7 @@ class RecentPanesWidgetReceiver : GlanceAppWidgetReceiver() {
   override fun onDeleted(context: Context, appWidgetIds: IntArray) {
     super.onDeleted(context, appWidgetIds)
     AppearanceStore.forget(context, appWidgetIds)
+    RecentShowStore.forget(context, appWidgetIds)
   }
 }
 
@@ -50,6 +52,7 @@ private fun RecentPanes(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayou
   when {
     snapshot.state == SnapshotState.Unpaired -> UnpairedWidget(layout, "to see your Panes here.")
     snapshot.state == SnapshotState.Loading -> RecentLoading(layout)
+    LocalRecentShow.current == RecentShow.Pinned -> PinnedPanes(snapshot, now, layout)
     layout == WidgetLayout.Small -> RecentSmall(snapshot, now)
     layout == WidgetLayout.Large -> RecentLarge(snapshot, now, layout)
     // Two columns need something in each; with nothing pinned the wide widget is one list.
@@ -61,23 +64,24 @@ private fun RecentPanes(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayou
 
 private fun needsCount(snapshot: WidgetSnapshot): Int = snapshot.counts.needs ?: 0
 
-/** "Pane, Recent Panes. 2 need you. Updated 3 minutes ago." */
-private fun headerSpoken(snapshot: WidgetSnapshot, freshness: Freshness): String {
+/** "Pane, Recent Panes. 2 need you. Updated 3 minutes ago.", or "Pane, Pinned. ..." */
+private fun headerSpoken(snapshot: WidgetSnapshot, freshness: Freshness, title: String = "Recent Panes"): String {
   val needs = needsCount(snapshot)
   val middle = if (needs > 0) " ${needsPhrase(needs)}." else ""
-  return "Pane, Recent Panes.$middle ${freshness.spoken}"
+  return "Pane, $title.$middle ${freshness.spoken}"
 }
 
 private fun needsPhrase(count: Int): String = if (count == 1) "1 needs you" else "$count need you"
 
+/** The header: "Recent", which opens Recent, or with [pinned] "Pinned", which opens Home on Pinned. */
 @Composable
-private fun RecentHeader(snapshot: WidgetSnapshot, now: Long, short: Boolean) {
+private fun RecentHeader(snapshot: WidgetSnapshot, now: Long, short: Boolean, pinned: Boolean = false) {
   val freshness = freshnessOf(snapshot, now, short)
   val needs = needsCount(snapshot)
   WidgetHeader(
-    title = "Recent",
-    link = Links.RECENT,
-    spoken = headerSpoken(snapshot, freshness),
+    title = if (pinned) "Pinned" else "Recent",
+    link = if (pinned) Links.PINNED else Links.RECENT,
+    spoken = headerSpoken(snapshot, freshness, if (pinned) "Pinned" else "Recent Panes"),
     freshness = freshness,
     chip = if (needs > 0) {
       { NeedsChip(needsPhrase(needs), "${needsPhrase(needs)}. Opens Needs you.") }
@@ -233,6 +237,147 @@ private fun RecentCard(row: PaneRow, now: Long) {
         if (row.faded) R.drawable.pw_glyph_machine_faded else R.drawable.pw_glyph_machine,
         Palette.machine(row.machineColor),
       )
+    }
+  }
+}
+
+// MARK: Show = Pinned
+
+/**
+ * What waits on the person outside the pins, for the large sizes' Needs you section. A pinned
+ * Pane's own terminal prompt is left out: its pinned row already says "Needs you".
+ */
+private fun waitingOutsidePins(snapshot: WidgetSnapshot): List<Question> {
+  val pinnedLinks = snapshot.pinned.map { it.link }.toSet()
+  return snapshot.waiting.filter { it.link !in pinnedLinks }
+}
+
+@Composable
+private fun PinnedEmpty(modifier: GlanceModifier, short: Boolean) {
+  CenteredMessage(modifier, "Pin a Pane to keep it here", if (short) null else "Long-press a Pane in Pane and pick Pin.")
+}
+
+/** Recent Panes set to Show Pinned, at every size. */
+@Composable
+private fun PinnedPanes(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayout) {
+  when (layout) {
+    WidgetLayout.Small -> PinnedSmall(snapshot, now)
+    WidgetLayout.Large -> PinnedLarge(snapshot, now)
+    WidgetLayout.Wide -> if (waitingOutsidePins(snapshot).isEmpty()) PinnedLarge(snapshot, now, WidgetLayout.Wide) else PinnedWide(snapshot, now)
+    else -> PinnedMedium(snapshot, now, layout)
+  }
+}
+
+/** 2x2: up to three pins by name, and how many need you. One tap target, opens Home on Pinned. */
+@Composable
+private fun PinnedSmall(snapshot: WidgetSnapshot, now: Long) {
+  val freshness = freshnessOf(snapshot, now, short = true)
+  val rows = snapshot.pinned.take(3)
+  val needs = needsCount(snapshot)
+  val names = rows.joinToString(" ") { "${it.name}, ${statusWord(it)}." }
+  WidgetFrame(WidgetLayout.Small, Links.PINNED, "${headerSpoken(snapshot, freshness, "Pinned")} $names Opens Pinned.") {
+    Column(modifier = GlanceModifier.fillMaxSize()) {
+      TitleMark("Pinned", link = null, spoken = "")
+      Spacer(GlanceModifier.height(4.dp))
+      if (rows.isEmpty()) {
+        PinnedEmpty(GlanceModifier.defaultWeight().fillMaxWidth(), short = true)
+      } else {
+        rows.forEach { row ->
+          PaneLine(row, now, GlanceModifier.defaultWeight().fillMaxWidth(), rightText = false, tappable = false)
+        }
+        repeat(3 - rows.size) { Spacer(GlanceModifier.defaultWeight()) }
+      }
+      Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (needs > 0) Footnote("${needsPhrase(needs)} · ")
+        Footnote(freshness.text, amber = freshness.stale)
+      }
+    }
+  }
+}
+
+/** 4x2 and the cover screen: three pins with their age or an amber "Needs you"; each opens its Pane. */
+@Composable
+private fun PinnedMedium(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayout) {
+  val note = snapshot.unreachable?.note
+  val slots = if (note != null) 2 else 3
+  val rows = snapshot.pinned.take(slots)
+  WidgetFrame(layout) {
+    Column(modifier = GlanceModifier.fillMaxSize()) {
+      RecentHeader(snapshot, now, short = layout == WidgetLayout.Cover, pinned = true)
+      Spacer(GlanceModifier.height(4.dp))
+      if (rows.isEmpty()) {
+        PinnedEmpty(GlanceModifier.defaultWeight().fillMaxWidth(), short = false)
+      } else {
+        rows.forEachIndexed { index, row ->
+          if (index > 0) Hairline()
+          PaneLine(row, now, GlanceModifier.defaultWeight().fillMaxWidth(), needsWord = true, withMachine = true)
+        }
+        repeat(slots - rows.size) { Spacer(GlanceModifier.defaultWeight()) }
+      }
+      if (note != null) NoteBar(note)
+    }
+  }
+}
+
+/** 4x4: the pins, then "Needs you" with what waits outside them, as one scrolling list. */
+@Composable
+private fun PinnedLarge(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayout = WidgetLayout.Large) {
+  val note = snapshot.unreachable?.note
+  val waiting = waitingOutsidePins(snapshot)
+  WidgetFrame(layout) {
+    Column(modifier = GlanceModifier.fillMaxSize()) {
+      RecentHeader(snapshot, now, short = false, pinned = true)
+      Spacer(GlanceModifier.height(4.dp))
+      if (snapshot.pinned.isEmpty() && waiting.isEmpty()) {
+        PinnedEmpty(GlanceModifier.defaultWeight().fillMaxWidth(), short = false)
+      } else {
+        LazyColumn(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
+          if (snapshot.pinned.isEmpty()) {
+            item { PinnedEmpty(GlanceModifier.fillMaxWidth().height(64.dp), short = true) }
+          } else {
+            items(snapshot.pinned.size) { index -> RecentCard(snapshot.pinned[index], now) }
+          }
+          if (waiting.isNotEmpty()) {
+            item { SectionLabel("Needs you") }
+            items(waiting.size) { index -> QuestionRow(waiting[index], now) }
+          }
+        }
+      }
+      if (note != null) {
+        Spacer(GlanceModifier.height(4.dp))
+        NoteBar(note)
+      }
+    }
+  }
+}
+
+/** Unfolded: the pins in the left column, what waits outside them in the right. */
+@Composable
+private fun PinnedWide(snapshot: WidgetSnapshot, now: Long) {
+  val note = snapshot.unreachable?.note
+  val waiting = waitingOutsidePins(snapshot)
+  WidgetFrame(WidgetLayout.Wide) {
+    Column(modifier = GlanceModifier.fillMaxSize()) {
+      RecentHeader(snapshot, now, short = false, pinned = true)
+      Spacer(GlanceModifier.height(4.dp))
+      Row(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
+        if (snapshot.pinned.isEmpty()) {
+          PinnedEmpty(GlanceModifier.defaultWeight().fillMaxHeight(), short = false)
+        } else {
+          LazyColumn(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+            items(snapshot.pinned.size) { index -> RecentCard(snapshot.pinned[index], now) }
+          }
+        }
+        Spacer(GlanceModifier.width(20.dp))
+        LazyColumn(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+          item { SectionLabel("Needs you") }
+          items(waiting.size) { index -> QuestionRow(waiting[index], now) }
+        }
+      }
+      if (note != null) {
+        Spacer(GlanceModifier.height(4.dp))
+        NoteBar(note)
+      }
     }
   }
 }

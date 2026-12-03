@@ -2,12 +2,13 @@ import SwiftUI
 import WidgetKit
 
 /// Recent Panes: the pinned and recently opened Panes with a status mark each.
-/// A tap on a row opens that Pane.
+/// A tap on a row opens that Pane. Set to Show Pinned (RecentIntent) it lists
+/// only the pins, and the large size adds what waits outside them.
 struct RecentWidget: Widget {
   let kind = "PaneRecentWidget"
 
   var body: some WidgetConfiguration {
-    AppIntentConfiguration(kind: kind, intent: AppearanceIntent.self, provider: PaneTimelineProvider()) { entry in
+    AppIntentConfiguration(kind: kind, intent: RecentIntent.self, provider: RecentTimelineProvider()) { entry in
       RecentWidgetView(entry: entry)
         .environment(\.appearance, entry.appearance)
     }
@@ -21,9 +22,28 @@ struct RecentWidget: Widget {
 private struct RecentContent {
   let snapshot: WidgetSnapshot
   let now: Date
+  let show: RecentShow
 
-  var rows: [PaneRow] { snapshot.pinned + snapshot.recent }
+  var pinnedOnly: Bool { show == .pinned }
+  var rows: [PaneRow] { pinnedOnly ? snapshot.pinned : snapshot.pinned + snapshot.recent }
   var needs: Int { snapshot.counts.needs ?? 0 }
+  /// The header's word, and where it and the small widget go.
+  var title: String { pinnedOnly ? "Pinned" : "Recent" }
+  var titleURL: URL {
+    guard snapshot.state == .ready else { return PaneLinks.home }
+    return pinnedOnly ? PaneLinks.pinned : PaneLinks.recent
+  }
+
+  /// What waits on the person outside the pins, for the large Pinned list. A
+  /// pinned Pane's own terminal prompt is left out: its row already says "Needs you".
+  var waitingOutsidePins: [WaitingQuestion] {
+    let pinned = Set(snapshot.pinned.map(\.link))
+    return snapshot.waiting.filter { !pinned.contains($0.link) }
+  }
+
+  /// The empty list's message, which differs by what the widget lists.
+  var emptyTitle: String { pinnedOnly ? "Pin a Pane to keep it here" : "No recent Panes" }
+  var emptyDetail: String { pinnedOnly ? "Long-press a Pane in Pane and pick Pin." : "Panes and Sessions you open show here." }
   var working: Int { snapshot.counts.working ?? snapshot.working.count }
   var freshness: Freshness? { snapshot.freshness(now: now) }
 
@@ -38,9 +58,9 @@ private struct RecentContent {
     needs > 0 ? needYouText(needs) : nil
   }
 
-  /// "Pane, Recent Panes. 2 need you. Updated 3 minutes ago."
+  /// "Pane, Recent Panes. 2 need you. Updated 3 minutes ago.", or "Pane, Pinned. ..."
   var headerSpoken: String {
-    var parts = ["Pane, Recent Panes."]
+    var parts = [pinnedOnly ? "Pane, Pinned." : "Pane, Recent Panes."]
     if let needText { parts.append(needText + ".") }
     if let freshness { parts.append(freshness.spoken) }
     return parts.joined(separator: " ")
@@ -58,9 +78,9 @@ struct RecentWidgetView: View {
   let entry: PaneEntry
 
   var body: some View {
-    let content = RecentContent(snapshot: entry.snapshot, now: entry.now)
+    let content = RecentContent(snapshot: entry.snapshot, now: entry.now, show: entry.show)
     // Before there is a list, the whole widget opens Home (to pair, or to wait).
-    WidgetFrame(url: entry.snapshot.state == .ready ? PaneLinks.recent : PaneLinks.home) { family in
+    WidgetFrame(url: content.titleURL) { family in
       switch family {
       case .inline: RecentInline(content: content)
       case .rectangular: RecentRectangular(content: content)
@@ -77,6 +97,8 @@ private struct RecentHome: View {
   let content: RecentContent
   let family: PaneFamily
 
+  @Environment(\.look) private var look
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       switch content.snapshot.state {
@@ -88,8 +110,8 @@ private struct RecentHome: View {
         Filler()
       case .ready:
         header(chip: family != .small)
-        if content.rows.isEmpty {
-          CenterMessage(title: "No recent Panes", detail: "Panes and Sessions you open show here.")
+        if content.rows.isEmpty && (family != .large || content.waitingOutsidePins.isEmpty || !content.pinnedOnly) {
+          CenterMessage(title: content.emptyTitle, detail: family == .small ? nil : content.emptyDetail)
         } else {
           list
           Filler()
@@ -118,8 +140,8 @@ private struct RecentHome: View {
 
   private func header(chip: Bool) -> some View {
     WidgetHeader(
-      title: "Recent",
-      titleURL: content.snapshot.state == .ready ? PaneLinks.recent : PaneLinks.home,
+      title: content.title,
+      titleURL: content.titleURL,
       titleSpoken: content.headerSpoken,
       chip: chip ? content.needText : nil,
       chipSpoken: "\(content.needText ?? ""). Opens Needs you.",
@@ -128,7 +150,27 @@ private struct RecentHome: View {
   }
 
   @ViewBuilder private var list: some View {
-    if family == .large {
+    if family == .large && content.pinnedOnly {
+      // The pins, then what waits outside them; a question row is a little
+      // taller than a pin's, so the questions get what room is left.
+      let pinned = Array(content.snapshot.pinned.prefix(capacity))
+      let waiting = Array(content.waitingOutsidePins.prefix(max(0, capacity - pinned.count)))
+      if pinned.isEmpty {
+        SectionLabel(text: "Pinned")
+        Text("Pin a Pane to keep it here")
+          .font(look.font(.detail))
+          .foregroundStyle(look.muted)
+          .flexibleHeight(Metrics.lineHeight, alignment: .leading)
+      } else {
+        detailRows(pinned)
+      }
+      if !waiting.isEmpty {
+        SectionLabel(text: "Needs you")
+        ForEach(Array(waiting.enumerated()), id: \.offset) { item in
+          QuestionRow(question: item.element, now: content.now)
+        }
+      }
+    } else if family == .large {
       let pinned = Array(content.snapshot.pinned.prefix(capacity))
       let recent = Array(content.snapshot.recent.prefix(capacity - pinned.count))
       if !pinned.isEmpty {
@@ -176,11 +218,11 @@ private struct RecentHome: View {
     case .ready:
       var parts = [content.headerSpoken]
       if content.rows.isEmpty {
-        parts.append("No recent Panes.")
+        parts.append("\(content.emptyTitle).")
       }
       parts += content.rows.prefix(capacity).map { "\($0.name), \($0.statusWord)." }
       if let note = content.note { parts.append(note) }
-      parts.append("Opens Recent.")
+      parts.append("Opens \(content.title).")
       return parts.joined(separator: " ")
     }
   }
@@ -200,24 +242,40 @@ struct SpokenWhenSmall: ViewModifier {
 }
 
 // MARK: - Lock screen
-// Counts only: the lock screen is read by anyone near the phone, so no Pane
-// name is drawn there.
+// The lock screen is read by anyone near the phone. Only the rectangular size
+// names a Pane, the top pin, and marks it private so iOS hides it while the
+// phone is locked; the other sizes draw counts.
 
-/// Beside the date: "3 working · 2 need you".
-private struct RecentInline: View {
-  let content: RecentContent
+/// Beside the date: "2 need you · 4 working · 3 pinned". The Status board's
+/// inline size draws the same line.
+struct LockInline: View {
+  let state: WidgetSnapshot.State
+  let counts: PaneCounts
 
   var body: some View {
-    switch content.snapshot.state {
+    switch state {
     case .unpaired: Text("Pair a computer")
     case .loading: Text("Pane")
     case .ready:
-      Text(dotted(["\(content.working) working", content.needText]))
+      Text(dotted([
+        counts.needs.map(needYouText) ?? "– need you",
+        "\(counts.working.map(String.init) ?? "–") working",
+        "\(counts.pinned.map(String.init) ?? "–") pinned",
+      ]))
     }
   }
 }
 
-/// How many Panes work and need the person, over how many there are.
+private struct RecentInline: View {
+  let content: RecentContent
+
+  var body: some View {
+    LockInline(state: content.snapshot.state, counts: content.snapshot.counts)
+  }
+}
+
+/// The top pin's name and status over "+2 pinned · 2 need you". With no pin
+/// it draws the counts, as before.
 private struct RecentRectangular: View {
   let content: RecentContent
 
@@ -231,7 +289,9 @@ private struct RecentRectangular: View {
         Text("Pane").font(.headline).widgetAccentable()
         Text("Loading").font(.caption)
       case .ready:
-        if !content.rows.isEmpty {
+        if let pin = content.snapshot.topPin {
+          TopPinLines(pin: pin, content: content)
+        } else if !content.rows.isEmpty || !content.snapshot.recent.isEmpty {
           Text("\(content.working) working").font(.headline).lineLimit(1).widgetAccentable()
           if let needText = content.needText {
             Text(needText).font(.caption).lineLimit(1)
@@ -249,15 +309,43 @@ private struct RecentRectangular: View {
   }
 }
 
-/// The number of Panes over "panes".
+/// The top pin on the lock screen. Its name and status are private: while the
+/// phone is locked iOS hides them, and when it says so (`redactionReasons`)
+/// the counts take their place. The counts line is never private.
+private struct TopPinLines: View {
+  let pin: PaneRow
+  let content: RecentContent
+
+  @Environment(\.redactionReasons) private var redaction
+
+  var body: some View {
+    if redaction.contains(.privacy) {
+      Text(content.needText ?? "\(content.working) working").font(.headline).lineLimit(1).widgetAccentable()
+    } else {
+      Text(pin.name).font(.headline).lineLimit(1).widgetAccentable().privacySensitive()
+      Text(pin.detailLine(now: content.now)).font(.caption).lineLimit(1).privacySensitive()
+    }
+    Text(countsLine).font(.caption).lineLimit(1)
+  }
+
+  /// "+2 pinned · 2 need you", or "3 working" when neither has anything to say.
+  private var countsLine: String {
+    let pinned = content.snapshot.counts.pinned ?? content.snapshot.pinned.count
+    let line = dotted([pinned > 1 ? "+\(pinned - 1) pinned" : nil, content.needText])
+    return line.isEmpty ? "\(content.working) working" : line
+  }
+}
+
+/// The number that needs the person, over "need you".
 private struct RecentCircular: View {
   let content: RecentContent
 
   var body: some View {
+    let ready = content.snapshot.state == .ready
     CircularCount(
-      value: content.snapshot.state == .ready ? content.snapshot.counts.all.map(String.init) : nil,
-      caption: "panes",
-      spoken: content.snapshot.counts.all.map { "\(Ages.plural($0, "Pane"))." } ?? "Pane."
+      value: ready ? content.snapshot.counts.needs.map(String.init) ?? "–" : nil,
+      caption: "need you",
+      spoken: ready ? "\(content.needText ?? "None need you")." : "Pane."
     )
   }
 }
