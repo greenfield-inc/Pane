@@ -66,7 +66,15 @@ export interface WidgetQuestion {
   kind: 'approval' | 'terminal';
   /** Who asks: the Pane's or Session's name. */
   from: string;
+  /**
+   * What the widgets, the hold menu and the Watch draw as the question: an approval's headline
+   * (the same as `headline`, D-28), "Allow Bash?" for a permission request, or "Waiting in its
+   * terminal". It held an approval's whole title before the short text; builds already on phones
+   * draw this field, so they show the headline with no store build. The whole title is `title`.
+   */
   question: string;
+  /** The whole title, for a surface with room for it (the Watch's confirm step). The same as `question` for a terminal prompt. */
+  title: string;
   /** Epoch ms it started waiting. */
   at: number;
   /** An approval's choice labels, recommended first, three at most. The phone's widgets draw none. */
@@ -94,6 +102,13 @@ export interface WidgetQuestion {
   headline: string;
   /** The agent's `compact.subhead`, else the subtitle's first sentence cut down, at most 80; null without either. */
   subhead: string | null;
+  /**
+   * One button word per choice, in the order of the approval's choices (a choice's `short`, else cut
+   * down, at most 12): what a button shows. Empty without choices, with several questions, and for a terminal prompt.
+   */
+  words: string[];
+  /** "Open · 3 choices" or "Open · 4 questions": what a two-button surface shows for an approval it can't answer; null otherwise. */
+  open: string | null;
   /** The approval's version (1 until the asker updates it): an answer from a small surface is sent only for the version it showed. */
   revision: number;
   /**
