@@ -89,7 +89,7 @@ export function decideBoard({ snapshot, memory, enabled, canStart, now, clock }:
   }
 
   // Nothing fresh for an hour (the phone offline, every computer asleep): the board goes, and
-  // Android's copy takes itself down at the same time with Pane not running (Q-21's default).
+  // Android's copy takes itself down at the same time with Pane not running (D-37).
   if (now >= board.removeAt) return { step: { kind: 'end', lingerMs: 0 }, memory: { ...NO_BOARD } };
   const quietSince = !known || busy ? null : memory.quietSince ?? now;
   if (quietSince !== null && now - quietSince >= BOARD_IDLE_END_MS) {

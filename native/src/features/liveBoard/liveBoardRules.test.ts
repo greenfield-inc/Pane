@@ -136,7 +136,7 @@ describe('when the board ends', () => {
     expect(run(lost.memory, 'offline', T0 + 30 * MIN).step.kind).not.toBe('end');
   });
 
-  it('with nothing fresh read for an hour (no computer answering, Q-21), the board goes', () => {
+  it('with nothing fresh read for an hour (no computer answering, D-37), the board goes', () => {
     const up = run(NO_BOARD, 'working', T0).memory;
     // Reads keep failing: the snapshot's updatedAt stays at the last answer.
     const lost = decideBoard({ snapshot: snapshot('offline', T0), memory: up, enabled: true, canStart: true, now: T0 + LIVE_BOARD_REMOVE_MS - 1, clock });

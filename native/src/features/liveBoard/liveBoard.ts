@@ -17,7 +17,7 @@ export const LIVE_BOARD_STALE_MS = 45 * 60_000;
 
 /**
  * The board is taken down this long after the phone's last fresh read, even with Pane not running
- * to do it (the person's open question Q-21; until it is answered, this default). Without it a
+ * to do it (decision D-37: one hour after the last update). Without it a
  * board whose computers stopped answering, or a phone that went offline, would stay up for good.
  */
 export const LIVE_BOARD_REMOVE_MS = 60 * 60_000;
