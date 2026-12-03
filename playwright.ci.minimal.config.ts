@@ -40,6 +40,7 @@ const BROWSER_SPECS = [
   'file-tree-selection.spec.ts',
   'file-tree-shortcuts.spec.ts',
   'find-in-tab.spec.ts',
+  'glass-base.spec.ts',
   'home-usage-card.spec.ts',
   'html-editable-source.spec.ts',
   'html-explorer-open.spec.ts',

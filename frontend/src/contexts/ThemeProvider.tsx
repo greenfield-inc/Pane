@@ -8,6 +8,7 @@ import {
   type AppearanceConfig,
   type ThemeChoice,
 } from '../../../shared/types/appearance';
+import { windowBaseFor } from '../../../shared/theme/themeCatalog';
 import { CUSTOM_THEME_CLASS, CUSTOM_THEME_ID, paletteForChoice, themeChoiceClasses } from '../../../shared/types/customTheme';
 import { applyCustomThemeStyles, useCustomThemeState } from '../utils/customTheme';
 import { useConfigStore } from '../stores/configStore';
@@ -105,6 +106,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.classList.add(...themeClasses.split(' '));
     body.classList.add(...themeClasses.split(' '));
     root.style.colorScheme = themeBase(resolvedTheme);
+    // In the same effect as the classes, so no frame pairs one theme with the other's base.
+    root.setAttribute('data-pane-base', windowBaseFor(resolvedTheme));
     root.classList.toggle('high-contrast', highContrast);
     body.classList.toggle('high-contrast', highContrast);
     applyCustomThemeStyles(shownCustomTheme);

@@ -15,14 +15,12 @@ import { shortcutLabel } from './notify/notifyFormat';
 import { Badge } from './ui/Badge';
 
 const GUTTER = 8;
-const SIDEBAR_EDGE = 'var(--border-hairline) solid var(--color-border-primary)';
 // SAFETY: Electron supports WebkitAppRegion although React's CSSProperties omits it.
-// The bottom hairline is an inset shadow rather than a border so it does not
-// take a pixel from the 38px row: controls stay centered on whole pixels.
+// No bottom line (the window base, index.css); where High contrast draws one it is an
+// inset shadow, so it takes no pixel from the 38px row and controls stay on whole pixels.
 const TITLE_BAR_STYLE = {
   height: 38,
   WebkitAppRegion: 'drag',
-  boxShadow: 'inset 0 calc(-1 * var(--border-hairline)) 0 var(--color-border-primary)',
 } as CSSProperties;
 // Traffic lights sit at x=10 with ~70px of width (see `trafficLightPosition` in
 // main/src/index.ts); equal padding on both sides clears them and keeps the
@@ -207,13 +205,13 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
       style={{ ...TITLE_BAR_STYLE, ...(clearanceStyle ?? insetStyle) }}
       data-testid="window-title-bar"
     >
-      {/* Over the sidebar the bar takes the sidebar's own colour and edge and
-          drops its bottom hairline, so the sidebar runs to the top of the
-          window, as in VS Code. */}
+      {/* On the Hybrid base the bar takes the sidebar's colour over the sidebar,
+          so the sidebar runs to the top of the window, as in VS Code. On Layers
+          the bar is the window base and this segment hides (index.css). */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 bg-surface-secondary transition-[width] duration-reveal ease-out-strong"
-        style={{ width: sidebarCollapsed ? 48 : sidebarWidth, borderRight: SIDEBAR_EDGE }}
+        className="pane-window-title-bar-sidebar pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-reveal ease-out-strong"
+        style={{ width: sidebarCollapsed ? 48 : sidebarWidth }}
         data-testid="window-title-bar-sidebar-segment"
       />
       <div

@@ -37,6 +37,8 @@
         'low-fatigue': ['dark', 'low-fatigue'],
         'high-legibility': ['light', 'high-legibility'],
       };
+      // Sharp themes draw the Hybrid window base, the rest Layers (shared/theme/themeCatalog.ts SHARP_THEMES).
+      const sharpThemes = ['light', 'forge', 'night-owl', 'night-owl-oled', 'terracotta', 'dark', 'oled', 'acid', 'folio', 'newsprint', 'dot-matrix'];
       try {
         const defaults = { appearanceMode: 'system', theme: 'folio', systemLightTheme: 'folio', systemDarkTheme: 'dusk-oled' };
         const snapshot = window.electronAPI?.appearanceSnapshot;
@@ -76,11 +78,13 @@
         window.__paneBootstrapThemeClasses = [...themeClasses[resolved], ...custom];
         document.documentElement.classList.add(...window.__paneBootstrapThemeClasses);
         document.documentElement.style.colorScheme = themeClasses[resolved][0];
+        document.documentElement.setAttribute('data-pane-base', sharpThemes.includes(resolved) ? 'hybrid' : 'layers');
         if (localStorage.getItem('high-contrast') === 'true') document.documentElement.classList.add('high-contrast');
       } catch {
         window.__paneBootstrapThemeClasses = ['light', 'folio'];
         document.documentElement.classList.add(...window.__paneBootstrapThemeClasses);
         document.documentElement.style.colorScheme = 'light';
+        document.documentElement.setAttribute('data-pane-base', 'hybrid');
         if (localStorage.getItem('high-contrast') === 'true') document.documentElement.classList.add('high-contrast');
       }
     </script>

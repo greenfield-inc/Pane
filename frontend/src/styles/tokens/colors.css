@@ -4550,6 +4550,60 @@
 }
 
 /* ==========================================================================
+   Window base (glass plan, D1). The desktop draws one of two bases, named by
+   the theme's corners in shared/theme/themeCatalog.ts (data-pane-base on
+   <html>, see index.css): rounded themes put the sidebar and the content on
+   rounded platforms over the window base and a faint wash of the theme's
+   accent (Layers); sharp themes draw flat blocks told apart by tone (Hybrid).
+   Neither draws a dividing line, so neighbouring regions must differ in tone:
+   windowBase.test.ts checks every theme, and a theme that fails gets its own
+   value here, never a line.
+     --color-window-base    behind the platforms (Layers)
+     --color-window-wash    the accent tint the wash fades in from (Layers)
+     --color-platform       the sidebar's block, on both bases
+     --color-platform-edge  a platform's own faint edge (Layers)
+   ========================================================================== */
+:root {
+  /* A step from the sidebar's surface toward the text: lighter than the platforms
+     in dark themes, darker in light ones. The platform takes a smaller step, so
+     the sidebar still reads beside a terminal of nearly its own colour. */
+  --color-window-base: color-mix(in srgb, var(--color-surface-secondary) 94%, var(--color-text-primary));
+  --color-window-wash: color-mix(in srgb, var(--color-interactive-primary) 12%, var(--color-window-base));
+  --color-platform: color-mix(in srgb, var(--color-surface-secondary) 98%, var(--color-text-primary));
+  --color-platform-edge: color-mix(in srgb, var(--color-text-primary) 7%, transparent);
+}
+
+/* Their raised surface is lighter than the sidebar's, so the frame steps up from that one. */
+:root.ember,
+:root.aurora {
+  --color-window-base: color-mix(in srgb, var(--color-surface-primary) 94%, var(--color-text-primary));
+}
+
+/* Teletype's tab bar sits below its sidebar's surface, so the frame steps down from the tab bar. */
+:root.teletype {
+  --color-window-base: color-mix(in srgb, var(--color-bg-secondary) 93%, var(--color-text-primary));
+}
+
+/* Their tab bar is darker than the sidebar and the editor lighter, so the sidebar's own surface already sits between. */
+:root.folio,
+:root.newsprint {
+  --color-platform: var(--color-surface-secondary);
+}
+
+/* Forge's sidebar shares the editor's graphite; on the Hybrid it sits a step between the editor and the tab bar. */
+:root.forge {
+  --color-platform: #252629;
+}
+
+/* Black themes are black: the base behind the platforms is plain black, with no wash. */
+:root.oled,
+:root.dusk-oled,
+:root.night-owl-oled {
+  --color-window-base: #000000;
+  --color-window-wash: #000000;
+}
+
+/* ==========================================================================
    High Contrast — opt-in AAA overrides (Settings → Appearance → High contrast)
    Stamped as an additive `high-contrast` class on <html>/<body> alongside the
    theme classes. Each block raises the muted text family to ~7:1 against that

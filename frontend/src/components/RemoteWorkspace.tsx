@@ -40,7 +40,7 @@ export function RemoteWorkspace({ dimmed, covered = false, children }: {
       data-focus-region="main"
       inert={dimmed || covered}
       aria-busy={dimmed || undefined}
-      className={cn('relative flex min-h-0 min-w-0 flex-1 transition-opacity duration-normal', dimmed && 'opacity-50')}
+      className={cn('pane-content-platform relative flex min-h-0 min-w-0 flex-1 transition-opacity duration-normal', dimmed && 'opacity-50')}
     >
       {children}
     </div>
