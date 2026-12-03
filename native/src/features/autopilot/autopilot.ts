@@ -35,6 +35,32 @@ export function startBlocked(snapshot: AutopilotSnapshot): string | undefined {
   return undefined;
 }
 
+/** A computer Home lists, with the last Autopilot snapshot read from it (none yet, or its Pane has no Autopilot). */
+export interface AutopilotMachine {
+  key: string;
+  snapshot: AutopilotSnapshot | undefined;
+}
+
+/** One Autopilot bar on Home: a computer whose Autopilot is on. */
+export interface AutopilotEntry {
+  machineKey: string;
+  snapshot: AutopilotSnapshot;
+  /** The computer the phone is connected to: its bar starts Autopilot and opens it without switching. */
+  here: boolean;
+}
+
+/**
+ * Home's Autopilot bars, whichever tile is selected: one per computer Home lists whose Autopilot
+ * switch is on, the connected computer's first. A computer with it off, not read yet, paired Read
+ * only or older than Autopilot gets none, as the desktop hides its sidebar row while the switch is off.
+ */
+export function autopilotEntries(machines: readonly AutopilotMachine[], currentKey: string): AutopilotEntry[] {
+  const entries = machines.flatMap(machine => (machine.snapshot?.enabled
+    ? [{ machineKey: machine.key, snapshot: machine.snapshot, here: machine.key === currentKey }]
+    : []));
+  return [...entries.filter(entry => entry.here), ...entries.filter(entry => !entry.here)];
+}
+
 export interface WalkChip {
   id: string;
   name: string;
