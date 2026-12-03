@@ -5,6 +5,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import { applyChatTabEvent, CHAT_FULL_ACCESS_CONTROL, type ChatPanelState, type ChatTabEvent, type ChatTabView } from '../../../../shared/types/chatTab';
+import { sessionMentionPrompt } from '../../../../shared/sessionMentions';
 import { PaneError } from '../../../../shared/paneError';
 import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
 import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type ChatTabStore } from './manager';
@@ -207,6 +208,29 @@ describe('chat tab manager', () => {
     expect(replyText(view)).toBe('You said: hello');
     const followed = events().filter(event => event.generation === viewer.generation).reduce((current, event) => applyChatTabEvent(current, event).transcript, viewer);
     expect(followed.messages).toEqual(view.transcript!.messages);
+  });
+
+  it('passes a picked Session reference to the agent alongside the visible message', async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const typed = 'Summarize @Omni Chat + MMS';
+    manager.send('p1', { operationId: 'plain-mention', text: typed });
+    await expect.poll(() => manager.receipt('p1', 'plain-mention')?.state).toBe('completed');
+    const before = replyText(manager.view('p1'));
+    expect(before).toBe(`You said: ${typed}`);
+
+    const text = sessionMentionPrompt(typed, [{
+      id: 'omni', name: 'Omni Chat + MMS', machine: { id: 'local', name: 'This computer' },
+      orchestrator: { agent: 'claude', panelId: 'omni-chat' },
+    }], 'local');
+    manager.send('p1', { operationId: 'mention', text });
+    await expect.poll(() => manager.receipt('p1', 'mention')?.state).toBe('completed');
+    const received = replyText(manager.view('p1')).slice(before.length + 1);
+    expect(received).toBe(`You said: ${typed}\n\nPane Session references:\n[{"id":"omni","name":"Omni Chat + MMS","machine":{"id":"local","name":"This computer"},"orchestrator":{"agent":"claude","panelId":"omni-chat"},"read":"runpane sessions get --session 'omni' --json","message":"runpane agents send --session 'omni' --text '<message>' --yes"}]`);
+    if (process.env.PANE_VERIFY_DIR) {
+      writeFileSync(path.join(process.env.PANE_VERIFY_DIR, 'scripted-agent-receipt.json'), JSON.stringify({ before, after: received }));
+    }
   });
 
   it('tells viewers when it has finished starting, so they fetch the replayed history', async () => {

@@ -66,6 +66,7 @@ interface OrchestrationSessionRecord {
   name: string;
   /** The name is still the default `New chat`; the Session agent renames it once. */
   nameIsDefault?: boolean;
+  move?: { state: 'arriving' | 'moving' | 'moved'; machine: string; moveId: string; at: string };
   archived?: boolean;
   isPinned?: boolean;
   /** Set while the Session's chat and every Pane in it are paused. */
@@ -1574,6 +1575,12 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   id: boundary.nonEmptyString,
   name: boundary.nonEmptyString,
   nameIsDefault: boundary.optional(boundary.boolean),
+  move: boundary.optional(boundary.object({
+    state: boundary.enumeration('arriving', 'moving', 'moved'),
+    machine: boundary.nonEmptyString,
+    moveId: boundary.nonEmptyString,
+    at: boundary.nonEmptyString,
+  })),
   archived: boundary.optional(boundary.boolean),
   isPinned: boundary.optional(boundary.boolean),
   paused: boundary.optional(pausedMarkSchema),
@@ -2582,12 +2589,14 @@ export async function runSessionsCreate(parsed: ParsedArgs): Promise<number> {
   return printSessionResult(result, parsed.json, 'Created');
 }
 
-export async function runSessionsGet(parsed: ParsedArgs): Promise<number> {
-  const selector = sessionSelectorFromParsed(parsed);
-  const result = await invokeDaemon('runpane:sessions:get', [selector], runpaneSessionResultSchema, {
+export function readNamedSession(parsed: ParsedArgs): Promise<RunpaneSessionResult> {
+  return invokeDaemon('runpane:sessions:get', [sessionSelectorFromParsed(parsed)], runpaneSessionResultSchema, {
     paneDir: parsed.paneDir,
   });
-  return printSessionResult(result, parsed.json, '');
+}
+
+export async function runSessionsGet(parsed: ParsedArgs): Promise<number> {
+  return printSessionResult(await readNamedSession(parsed), parsed.json, '');
 }
 
 export async function runSessionsUpdate(parsed: ParsedArgs): Promise<number> {

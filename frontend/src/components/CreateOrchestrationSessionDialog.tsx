@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { Pin } from 'lucide-react';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
 import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
-import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, type PaneChatAgent } from '../../../shared/types/paneChat';
+import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, PANE_ONE_TIME_PROMPT_OPENING, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
@@ -15,6 +15,11 @@ import { Button } from './ui/Button';
 import { Input, Textarea } from './ui/Input';
 import { Toggle } from './ui/Toggle';
 import { SessionLaunchFields } from './SessionLaunchFields';
+
+import { ChatComposerMenu } from './chatTab/ChatComposerMenu';
+import { ComposerHighlight } from './chatTab/ComposerHighlight';
+import { preventComposerMenuEscape, useComposerMenu } from './chatTab/useComposerMenu';
+import './chatTab/chatTab.css';
 
 const SESSION_AGENT_OPTIONS: ReadonlyArray<{ id: PaneChatAgent; label: string }> = CONFIGURED_AGENT_IDS.map(id => ({ id, label: PANE_CHAT_AGENT_LABELS[id] }));
 
@@ -54,6 +59,7 @@ interface CreateOrchestrationSessionDialogProps {
   onCreate: (request: SessionCreateRequest) => Promise<void>;
   /** The machine the Session is created on, named on the Create button when New offers several. */
   machineName?: string;
+  machineId?: string;
   /** That machine's OS, which decides the agents offered; this computer's when left out. */
   environment?: ProjectEnvironment;
   /** Reads that machine's WSL distributions; the active host's when left out. */
@@ -93,12 +99,12 @@ function sessionCreationReducer(state: SessionCreationForm, action: SessionCreat
 }
 
 export function CreateOrchestrationSessionDialog(props: CreateOrchestrationSessionDialogProps) {
-  return <Modal isOpen={props.isOpen} onClose={props.onClose} size="md" ariaLabel="Create Session">
+  return <Modal isOpen={props.isOpen} onClose={props.onClose} size="md" ariaLabel="Create Session" onEscapeKeyDown={preventComposerMenuEscape}>
     <OrchestrationSessionForm {...props} />
   </Modal>;
 }
 
-export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, onSubmittingChange, machineName, environment, readRuntimes }: CreateOrchestrationSessionDialogProps) {
+export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, onSubmittingChange, machineName, machineId, environment, readRuntimes }: CreateOrchestrationSessionDialogProps) {
   const [distributions, setDistributions] = useState<string[]>([]);
   const [wslDistribution, setWslDistribution] = useState('');
   useEffect(() => {
@@ -113,6 +119,9 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
     return () => { cancelled = true; };
   }, [isOpen, readRuntimes]);
   const [{ agent, name, goal, launchCommand, customResume, profile, startPinned, error }, dispatch] = useReducer(sessionCreationReducer, null, config => initialSessionCreationForm(config, environment));
+  const goalInput = useRef<HTMLTextAreaElement>(null);
+  const setGoal = (text: string) => dispatch({ type: 'update', values: { goal: text } });
+  const composer = useComposerMenu({ draft: goal, input: goalInput, setText: setGoal, sessions: isOpen, hostId: machineId });
   const userEditedLaunch = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const config = useConfigStore(state => state.config);
@@ -167,10 +176,13 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
       // Launch fields the person left alone are the defaults (filtered for OpenCode), not new ones.
       if (userEditedLaunch.current && (config?.defaultSessionCommand ?? '') !== launchCommand) defaults.defaultSessionCommand = launchCommand;
       if (userEditedLaunch.current && JSON.stringify(config?.defaultSessionResume ?? null) !== JSON.stringify(customResume)) defaults.defaultSessionResume = customResume;
+      const prompt = composer.prompt(goal).trim();
+      const hasMentions = prompt !== goal.trim();
       await onCreate({
         agent,
         name: name.trim() || undefined,
         goal: goal.trim() || undefined,
+        ...(hasMentions && (customResume ? { context: prompt } : { openingPrompt: `${PANE_ONE_TIME_PROMPT_OPENING} when this Session was created. The user entered:\n\n${prompt}` })),
         launchCommand,
         profile,
         customResume,
@@ -193,7 +205,18 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
         {header ?? <ModalHeader title="Create Session" />}
         <ModalBody className="min-h-0 space-y-4">
           <Input label="Session name (optional)" value={name} onChange={event => dispatch({ type: 'update', values: { name: event.target.value } })} placeholder="Named from your first message" autoFocus fullWidth />
-          <Textarea label="What is this Session for? (optional)" value={goal} onChange={event => dispatch({ type: 'update', values: { goal: event.target.value } })} rows={2} fullWidth />
+          <div>
+            <label htmlFor="new-session-goal" className="mb-1 block text-label font-medium text-text-primary">What is this Session for? (optional)</label>
+            <div className="session-goal relative">
+              <ComposerHighlight input={goalInput} text={goal} marks={composer.marks} className="session-goal-text w-full rounded-input border px-input-x py-input-y" />
+              <Textarea ref={goalInput} id="new-session-goal" className="session-goal-text" {...composer.inputProps} value={goal} rows={2} fullWidth
+                onChange={event => { composer.changed(event.currentTarget, 'inputType' in event.nativeEvent && event.nativeEvent.inputType === 'insertFromPaste'); setGoal(event.currentTarget.value); }}
+                onSelect={event => composer.caretMoved(event.currentTarget)}
+                onBlur={() => composer.dismiss()}
+                onKeyDown={event => { if (!event.nativeEvent.isComposing) composer.keyDown(event); }} />
+              {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
+            </div>
+          </div>
           <fieldset className="space-y-2">
             <legend className="text-label font-medium text-text-primary">Choose an agent</legend>
             <div className="grid gap-2" role="radiogroup" aria-label="Session agent">

@@ -236,7 +236,25 @@ const EMPTY_SNAPSHOT: MachineSnapshot = { projects: [], sessions: [], statuses: 
  * arrive. A resync re-reads that machine whole. Each list has at most one read in flight;
  * events that arrive meanwhile read it once more when it settles. Returns the stop function.
  */
+let feedUsers = 0;
+let stopFeed: (() => void) | undefined;
+
+/** The sidebar and open @ menus share the same machine subscriptions. */
 export function startAllMachinesFeed(): () => void {
+  stopFeed ??= connectAllMachinesFeed();
+  feedUsers += 1;
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    feedUsers -= 1;
+    if (feedUsers !== 0) return;
+    stopFeed?.();
+    stopFeed = undefined;
+  };
+}
+
+function connectAllMachinesFeed(): () => void {
   const pending = new Map<string, { keys: Set<ReadKey>; timer: ReturnType<typeof setTimeout> }>();
   /** `<machine id>\n<list>` of each read in flight, and of each one asked for again meanwhile. */
   const inFlight = new Set<string>();

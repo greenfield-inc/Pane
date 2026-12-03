@@ -210,3 +210,35 @@ parse_args(['doctor', '--repo', 'isolated'])
     assert.match(result.stderr, /Unknown option for doctor: --repo/);
   });
 }
+
+test('npm: agents send resolves a Session by name or ID and submits to its current orchestrator', () => {
+  const result = run('npm', `
+    const assert = require('node:assert/strict');
+    const daemon = require('./packages/runpane/dist/daemonClient');
+    const session = { id: 'omni', name: 'Omni Chat + MMS', internalSessionId: 'omni-pane',
+      agent: 'claude', panelIds: { claude: 'orchestrator', codex: 'previous-orchestrator' } };
+    const calls = [];
+    daemon.invokeDaemon = async (channel, args) => {
+      calls.push([channel, args[0]]);
+      if (channel === 'runpane:sessions:get') return { ok: true, session };
+      if (channel === 'runpane:panels:submit') return { ok: true, verifiedSubmitted: true };
+      throw new Error('Unexpected daemon call: ' + channel);
+    };
+    const { main } = require('./packages/runpane/dist/cli');
+    (async () => {
+      for (const selector of [session.name, session.id]) {
+        assert.equal(await main(['agents', 'send', '--session', selector, '--text', 'Hello', '--yes', '--json']), 0);
+      }
+      assert.deepEqual(calls.map(([channel, request]) => [channel, request.sessionId ?? request.panelId]), [
+        ['runpane:sessions:get', session.name], ['runpane:panels:submit', 'orchestrator'],
+        ['runpane:sessions:get', session.id], ['runpane:panels:submit', 'orchestrator'],
+      ]);
+      await assert.rejects(
+        async () => main(['agents', 'send', '--session', session.id, '--panel', 'different', '--text', 'Hello', '--yes']),
+        /exactly one/
+      );
+      assert.equal(calls.length, 4);
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
