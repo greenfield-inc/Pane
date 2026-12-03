@@ -249,7 +249,8 @@ private struct LiveBoardLine: View {
         }
       }
     } else if board.state == "offline" {
-      Text(board.offline ?? "Can't reach your computers")
+      // Which computer is offline is in the header, hidden while locked; never a name here.
+      Text("Can't reach your computers")
         .font(look.font(.body))
         .foregroundStyle(look.muted)
         .lineLimit(1)
@@ -283,12 +284,14 @@ private struct LiveBoardSmall: View {
         }
         PrivateText(text: question.headline, font: look.font(.detail), color: look.text, lines: 2)
       } else {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
           small(board.counts?.working, .working)
           small(board.counts?.needs, .needs)
           small(board.counts?.all, .allPanes)
+          small(board.counts?.pinned, nil)
         }
-        Text(stale ? "No update since \(board.updatedClock)" : board.state == "clear" ? "All clear" : board.offline ?? "Working")
+        // No computer's name: the watch shows this card while locked too.
+        Text(stale ? "No update since \(board.updatedClock)" : board.state == "clear" ? "All clear" : board.offline != nil ? "A computer is offline" : "Working")
           .font(look.font(.label))
           .foregroundStyle(stale ? look.needs : look.muted)
           .lineLimit(1)
@@ -297,9 +300,14 @@ private struct LiveBoardSmall: View {
     .padding(8)
   }
 
-  private func small(_ value: Int?, _ glyph: Glyph) -> some View {
+  /// A count with its mark; nil marks Pinned with a pin.
+  private func small(_ value: Int?, _ glyph: Glyph?) -> some View {
     HStack(spacing: 3) {
-      GlyphView(glyph: glyph, size: 7)
+      if let glyph {
+        GlyphView(glyph: glyph, size: 7)
+      } else {
+        Image(systemName: "pin.fill").font(.system(size: 7, weight: .semibold)).foregroundStyle(look.muted)
+      }
       Text(value.map(String.init) ?? "–").font(look.font(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(look.text)
     }
     .opacity(stale ? 0.5 : 1)
@@ -334,8 +342,19 @@ enum LiveBoardIsland {
         .environment(\.colorScheme, .dark)
       }
     } compactLeading: {
-      if asking != nil {
-        GlyphView(glyph: .needs, size: 12).boardLook().environment(\.colorScheme, .dark)
+      if let asking {
+        HStack(spacing: 4) {
+          GlyphView(glyph: .needs, size: 12)
+          // "1 of 3" as "1/3": the compact island has room for little more.
+          if let position = asking.position {
+            Text(position.replacingOccurrences(of: " of ", with: "/"))
+              .font(.system(size: 13, weight: .semibold))
+              .monospacedDigit()
+              .foregroundStyle(Look.islandNeeds)
+          }
+        }
+        .boardLook()
+        .environment(\.colorScheme, .dark)
       }
     } compactTrailing: {
       if let asking {

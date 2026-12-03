@@ -27,7 +27,8 @@ final class LiveBoard {
   private var endedByApp = Set<String>()
   /// Boards whose state and token updates are being followed.
   private var watched = Set<String>()
-  private var activityToken: String?
+  /// Each board's update token by its id: only the board that is up has a live one.
+  private var activityTokens: [String: String] = [:]
   private var startToken: String?
   private var started = false
 
@@ -70,7 +71,7 @@ final class LiveBoard {
     if #available(iOS 17.2, *) {
       Task { [weak self] in
         for await data in Activity<PaneBoardAttributes>.pushToStartTokenUpdates {
-          self?.setToken(start: true, data)
+          self?.setToken(start: true, data, board: nil)
         }
       }
     }
@@ -155,7 +156,7 @@ final class LiveBoard {
     lock.lock()
     defer { lock.unlock() }
     var tokens: [String: String] = [:]
-    tokens["activity"] = activityToken
+    if let id = UserDefaults.standard.string(forKey: Saved.id) { tokens["activity"] = activityTokens[id] }
     tokens["start"] = startToken
     return tokens
   }
@@ -200,6 +201,7 @@ final class LiveBoard {
   private func end(_ activity: Activity<PaneBoardAttributes>, content: ActivityContent<PaneBoardContent>?, policy: ActivityUIDismissalPolicy) async {
     lock.lock()
     endedByApp.insert(activity.id)
+    activityTokens[activity.id] = nil
     lock.unlock()
     await activity.end(content, dismissalPolicy: policy)
   }
@@ -216,7 +218,7 @@ final class LiveBoard {
     }
     Task { [weak self] in
       for await data in activity.pushTokenUpdates {
-        self?.setToken(start: false, data)
+        self?.setToken(start: false, data, board: activity.id)
       }
     }
   }
@@ -229,25 +231,38 @@ final class LiveBoard {
     default: news = nil
     }
     guard let news else { return }
+    // Only the board this phone shows is news: an older card lingering from
+    // an earlier launch, or a second board, ending says nothing about the
+    // board that is up, and reporting it would make the app forget that one.
+    let current = UserDefaults.standard.string(forKey: Saved.id) == id
     lock.lock()
     // An end the app asked for is not news; nor is the dismissal that
     // follows an end iOS already reported.
     let known = endedByApp.contains(id)
     if !known {
-      pendingEnd = news
+      if current { pendingEnd = news }
       endedByApp.insert(id)
     }
+    activityTokens[id] = nil
     lock.unlock()
-    guard !known, UserDefaults.standard.string(forKey: Saved.id) == id else { return }
+    guard !known, current else { return }
     UserDefaults.standard.removeObject(forKey: Saved.id)
     UserDefaults.standard.removeObject(forKey: Saved.startedAt)
   }
 
-  private func setToken(start: Bool, _ data: Data) {
+  private func setToken(start: Bool, _ data: Data, board id: String?) {
     let hex = data.map { String(format: "%02x", $0) }.joined()
     lock.lock()
-    let changed = start ? startToken != hex : activityToken != hex
-    if start { startToken = hex } else { activityToken = hex }
+    let changed: Bool
+    if start {
+      changed = startToken != hex
+      startToken = hex
+    } else if let id, !endedByApp.contains(id) {
+      changed = activityTokens[id] != hex
+      activityTokens[id] = hex
+    } else {
+      changed = false
+    }
     lock.unlock()
     guard changed else { return }
     // Never the value: it lets anyone with Pane's push key draw on this board.
