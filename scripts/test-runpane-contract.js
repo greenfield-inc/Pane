@@ -1550,7 +1550,7 @@ const PARSER_DEFAULT_DIFFERENCES = {
   quiet: false, readOnly: false, launch: false, chat: false, launchArgs: {},
   all: false, inboxIds: [], waitForResult: false, paused: false, stackTabs: [], stackNext: false,
   todoArgs: [], noStart: false, escalate: false, remindMe: false,
-  answerApprove: false, answerDeny: false, hook: false, web: false, yaml: false,
+  answerApprove: false, answerDeny: false, hook: false, web: false, yaml: false, newConversation: false,
 };
 
 function normalizeParsedArgs(value) {

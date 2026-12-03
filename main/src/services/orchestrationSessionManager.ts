@@ -688,6 +688,8 @@ export class OrchestrationSessionManager extends EventEmitter {
     const ref = agentFarmRunProfile(launchCommand);
     const effective = this.effectiveProfile(current);
     if (!ref || !effective || ref === effective.ref) return;
+    // A terminal lead that doesn't run through Agent Farm starts the new command as given, as before.
+    if (effective.source === 'agent' && panelManager.getPanel(current.panelIds[current.agent])?.type === 'terminal') return;
     const outcome = `${current.name} wasn't changed: launchCommand can't change a Session's profile (it runs ${effective.ref}).`;
     const next = switchProfileCommand(current.id, ref);
     throw new PaneError('SESSION_PROFILE_USE_SWITCH', `${outcome} Switch its profile instead.`, this.profilesOn() ? next : `Turn on Profiles in Settings > Advanced > Experimental, then run ${next}`);

@@ -691,7 +691,9 @@ discussion-only, coordinate one Pane, or coordinate several. Tabs share their
 parent Pane's worktree.
 
 RunPane Sessions commands are \`list\`, \`create\`, \`get\`, \`update\`,
-\`set-agent\`, \`associate\`, \`detach\`, and \`overview\`. Selectors accept
+\`set-agent\`, \`switch-profile\`, \`reload-profile\`, \`associate\`, \`detach\`,
+and \`overview\`. Change a Session's profile only when the person asks, and only
+with \`switch-profile\` (\`update\` refuses a profile-changing \`launchCommand\`). Selectors accept
 the stable Session ID or an exact name. Use \`--from-json <path|->\` for
 structured \`create\` and \`update\` input. The IPC counterparts are
 \`orchestration-sessions:list/select/create/get/update/set-agent/associate/detach/overview\`.
