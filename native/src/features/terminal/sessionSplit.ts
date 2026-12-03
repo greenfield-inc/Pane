@@ -1,5 +1,7 @@
 import type { PanelLayoutNode, PanelOpenPlacement, SessionPanelLayout } from '@shared/types/panels';
 
+import type { TabView } from './panels';
+
 /**
  * Two tabs side by side in a wide Pane or Session: `left` is the route's tab, `right` the one
  * beside it, and `focus` the side the tab strip picks into. The phone keeps its own; it reads
@@ -46,11 +48,26 @@ export function focusedTab(state: SplitState): string | null {
   return state.focus === 'right' && state.right ? state.right : state.left;
 }
 
-/** Picking a tab in the strip: a tab already in a column focuses that column; another replaces the focused column's tab. */
-export function selectTab(state: SplitState, id: string): SplitState {
+export type Column = 'left' | 'right';
+
+/**
+ * The column a tab opens in where Home is docked, as on the desktop: agents and terminals on the
+ * left, and pages, files, Explorer, Diff and every other tab beside them on the right.
+ */
+export function homeColumn(view: TabView): Column {
+  return view === 'chat' || view === 'terminal' ? 'left' : 'right';
+}
+
+/**
+ * Showing a tab. One already in a column focuses that column, wherever the person put it. Another
+ * replaces the tab in `column` (its `homeColumn` where Home is docked) and takes focus; with no
+ * column, on a phone, it replaces the focused column's tab.
+ */
+export function selectTab(state: SplitState, id: string, column?: Column): SplitState {
   if (id === state.left) return { ...state, focus: 'left' };
   if (id === state.right) return { ...state, focus: 'right' };
-  return state.focus === 'right' && state.right ? { ...state, right: id } : { ...state, left: id, focus: 'left' };
+  const side = column ?? (state.focus === 'right' && state.right ? 'right' : 'left');
+  return side === 'right' ? { ...state, right: id, focus: 'right' } : { ...state, left: id, focus: 'left' };
 }
 
 /** Opens a tab in the right column; focus stays where it is. The left tab opened beside itself swaps places with the right one. */
@@ -61,11 +78,12 @@ export function openBeside(state: SplitState, id: string): SplitState {
 }
 
 /**
- * The host or an agent brought a tab forward. Where two columns fit, a split open goes beside
- * the left tab, which keeps its draft and keyboard; otherwise the tab shows as before.
+ * The host or an agent brought a tab forward. Where Home is docked (`column` is the tab's), a split
+ * open goes beside the left tab, which keeps its draft and keyboard, and any other goes to its
+ * column; on a phone the tab shows as before.
  */
-export function followOpen(state: SplitState, id: string, placement: PanelOpenPlacement | undefined, wide: boolean): SplitState {
-  return wide && placement === 'split' ? openBeside(state, id) : selectTab(state, id);
+export function followOpen(state: SplitState, id: string, placement: PanelOpenPlacement | undefined, column: Column | undefined): SplitState {
+  return column && placement === 'split' ? openBeside(state, id) : selectTab(state, id, column);
 }
 
 export function closeBeside(state: SplitState): SplitState {
