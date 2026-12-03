@@ -514,7 +514,7 @@
   /* Semantic Tokens - Text */
   --color-text-primary: rgb(230 237 243);        /* GitHub #e6edf3 */
   --color-text-secondary: rgb(200 208 217);       /* Brighter secondary */
-  --color-text-tertiary: rgb(125 133 144);        /* GitHub #7d8590 */
+  --color-text-tertiary: rgb(130 138 149);        /* GitHub #7d8590, a step lighter: 4.5:1 on the sidebar platform */
   --color-text-muted: rgb(114 122 133);  /* #727a85 — 4.7:1 on bg-primary (AA) */
   --color-text-disabled: rgb(72 79 88);
 
@@ -4571,6 +4571,17 @@
   --color-window-wash: color-mix(in srgb, var(--color-interactive-primary) 12%, var(--color-window-base));
   --color-platform: color-mix(in srgb, var(--color-surface-secondary) 98%, var(--color-text-primary));
   --color-platform-edge: color-mix(in srgb, var(--color-text-primary) 7%, transparent);
+  /* Inside the window (D2): a side column beside the content (a Pane's details,
+     a to-do's details, Settings' list on the Hybrid, the Approvals list on the
+     Hybrid) is a tone step from the content, never a line. A text field is filled
+     with a faint tint of the text colour instead of outlined. */
+  --color-column: color-mix(in srgb, var(--color-bg-primary) 95%, var(--color-text-primary));
+  --color-field: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+  /* Text that sits straight on the window base and its wash (the Approvals list)
+     moves toward the main text colour, so it keeps 4.5:1 over the base's lightest
+     and darkest point (themeContrast.test.ts). */
+  --color-text-secondary-on-base: color-mix(in srgb, var(--color-text-secondary) 75%, var(--color-text-primary));
+  --color-text-tertiary-on-base: color-mix(in srgb, var(--color-text-tertiary) 60%, var(--color-text-primary));
 }
 
 /* Their raised surface is lighter than the sidebar's, so the frame steps up from that one. */
@@ -4590,9 +4601,11 @@
   --color-platform: var(--color-surface-secondary);
 }
 
-/* Forge's sidebar shares the editor's graphite; on the Hybrid it sits halfway between the editor and the tab bar. */
+/* Forge's sidebar shares the editor's graphite; on the Hybrid it sits halfway between the editor and the tab bar.
+   Its base (the Approvals list on the Hybrid) steps below both. */
 :root.forge {
   --color-platform: color-mix(in srgb, var(--color-surface-secondary) 50%, var(--color-bg-chrome));
+  --color-window-base: var(--color-surface-secondary);
 }
 
 /* Black themes are black: the base behind the platforms is plain black, with no wash. */

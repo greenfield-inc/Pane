@@ -53,6 +53,21 @@ function neighbours(theme: Theme): Array<[string, ThemeColorToken, ThemeColorTok
   return pairs;
 }
 
+/**
+ * Inside the window (glass plan, D2): Approvals' list column sits on the base
+ * between the sidebar and the open approval, and a side column (a Pane's or a
+ * to-do's details, Settings' list on the Hybrid) sits beside the content, with
+ * no line between them either.
+ */
+function insideNeighbours(theme: Theme): Array<[string, ThemeColorToken, ThemeColorToken]> {
+  const pairs: Array<[string, ThemeColorToken, ThemeColorToken]> = [['content | side column', '--color-bg-primary', '--color-column']];
+  const black = color(theme, '--color-window-base') === '#000000';
+  if (windowBaseFor(theme) === 'hybrid') pairs.push(['sidebar | approvals list', '--color-platform', '--color-window-base']);
+  // On a black theme the open approval is black on black: its edge tells it apart, on both bases.
+  if (!black) pairs.push(['approvals list | open approval', '--color-window-base', '--color-bg-primary']);
+  return pairs;
+}
+
 describe('window base tones', () => {
   it.each(THEMES)('%s: neighbouring regions differ by a tone step', (theme) => {
     const failures = neighbours(theme)
@@ -60,6 +75,14 @@ describe('window base tones', () => {
       .filter(({ step }) => step < MIN_TONE_STEP)
       .map(({ label, step }) => `${label}: ${step.toFixed(3)}`);
     expect(failures, `${theme} needs its own --color-window-base or --color-platform in colors.css`).toEqual([]);
+  });
+
+  it.each(THEMES)('%s: regions inside the window differ by a tone step', (theme) => {
+    const failures = insideNeighbours(theme)
+      .map(([label, a, b]) => ({ label, step: toneStep(color(theme, a), color(theme, b)) }))
+      .filter(({ step }) => step < MIN_TONE_STEP)
+      .map(({ label, step }) => `${label}: ${step.toFixed(3)}`);
+    expect(failures, `${theme} needs its own --color-column or --color-window-base in colors.css`).toEqual([]);
   });
 
   it('draws plain black behind the platforms on black themes, with no wash', () => {
@@ -73,7 +96,7 @@ describe('window base tones', () => {
 
   it('gives every theme an opaque base and platform (only the edge is translucent)', () => {
     for (const theme of THEMES) {
-      for (const token of ['--color-window-base', '--color-window-wash', '--color-platform'] as const) color(theme, token);
+      for (const token of ['--color-window-base', '--color-window-wash', '--color-platform', '--color-column'] as const) color(theme, token);
     }
   });
 });
