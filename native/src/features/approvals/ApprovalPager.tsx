@@ -92,7 +92,8 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, 
     <View
       testID="approval-pager"
       onLayout={({ nativeEvent: { layout } }) => setBarWidth(layout.width)}
-      style={[styles.bar, labels ? styles.barLabels : styles.barArrows, { backgroundColor: colors.surface, borderTopColor: colors.border }]}
+      // On the page's wash, with no line above it.
+      style={[styles.bar, labels ? styles.barLabels : styles.barArrows]}
     >
       {labels ? (
         <>
@@ -112,7 +113,7 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, 
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   barLabels: { justifyContent: 'flex-end' },
   barArrows: { justifyContent: 'center' },
   // Wider for larger text, never narrower: a label keeps its one line.

@@ -43,8 +43,8 @@ import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/f
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
-import { useTheme, withAlpha } from '@/theme';
-import { Icon, SkeletonSwap, Text } from '@/ui';
+import { useTheme } from '@/theme';
+import { GroupedRow, Icon, pageStyle, SkeletonSwap, Text } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
 import { ActivityRow, ApprovalRow, BoardHeader, BoardSkeleton, Card, CardSkeleton, EmptyCard, GroupRow, HistoryLine } from './BoardRows';
@@ -60,8 +60,8 @@ import { useOpenedOnPhone } from './useOpenedOnPhone';
 
 /** A row of home's list: a Working or Pinned Pane, one of All machines' rows, or a search result. */
 type HomeRow =
-  | { kind: 'activity'; key: string; row: PaneRecentRow; first: boolean; last: boolean }
-  | { kind: 'recent'; key: string; row: RecentRow }
+  | { kind: 'activity'; key: string; row: PaneRecentRow; index: number; count: number }
+  | { kind: 'recent'; key: string; row: RecentRow; index: number; count: number }
   | { kind: 'sidebar'; key: string; item: SidebarItem; previous: SidebarItem | undefined; first: boolean };
 
 const CLOSED: Record<SidebarSection, boolean> = { pinned: false, sessions: false, repositories: false, archived: false };
@@ -191,38 +191,28 @@ export function HomeScreen() {
   // What the list holds below its header.
   const rows: HomeRow[] = (() => {
     if (searching) {
-      if (all) return buildAllMachinesList(feeds, query).recent.map(row => ({ kind: 'recent', key: row.key, row }));
+      if (all) return buildAllMachinesList(feeds, query).recent.map((row, index, found) => ({ kind: 'recent', key: row.key, row, index, count: found.length }));
       // Every section, whatever the person last folded, so a match never hides under a header.
       const items = sidebar(query, { pinned: true, sessions: true, repositories: true, archived: true });
       return items.map((item, index) => ({ kind: 'sidebar', key: item.key, item, previous: items[index - 1], first: index === 0 }));
     }
     if (tile === 'working' || tile === 'pinned') {
       const panes = tile === 'working' ? tilePanes(board.recent, tile) : pinnedPanes(board.recent);
-      return panes.map((row, index) => ({ kind: 'activity', key: row.key, row, first: index === 0, last: index === panes.length - 1 }));
+      return panes.map((row, index) => ({ kind: 'activity', key: row.key, row, index, count: panes.length }));
     }
-    if (tile === 'all' && all) return board.recent.map(row => ({ kind: 'recent', key: row.key, row }));
+    if (tile === 'all' && all) return board.recent.map((row, index) => ({ kind: 'recent', key: row.key, row, index, count: board.recent.length }));
     return [];
   })();
 
-  // A Pane in a card: Working, Pinned, or waiting in its terminal.
-  const activityRow = (row: PaneRecentRow, first: boolean, last: boolean, tint = theme.colors.surfaceRaised) => {
+  // A Pane in a grouped list: Working, Pinned, or waiting in its terminal.
+  const activityRow = (row: PaneRecentRow, index: number, count: number, tint = theme.colors.card) => {
     const swipes = row.machineKey === profile.id && !row.stale;
-    const radius = theme.radius.card;
     return (
-      <View
-        key={row.key}
-        style={[
-          styles.cardRow,
-          { backgroundColor: tint },
-          first && { borderTopLeftRadius: radius, borderTopRightRadius: radius },
-          last && { borderBottomLeftRadius: radius, borderBottomRightRadius: radius },
-        ]}
-      >
+      <GroupedRow key={row.key} index={index} count={count} background={tint} inList style={styles.cardRow}>
         <OpenMark open={isOpen('/pane/[paneId]', row.pane.id, row.machineKey)}>
           <ActivityRow
             row={row}
             machine={markOf(row.machineKey)}
-            divided={!first}
             background={tint}
             fresh={justSeen.has(row.key)}
             onPress={() => openRecentRow(row, profile.id, actions, sayOffline)}
@@ -233,21 +223,21 @@ export function HomeScreen() {
             } : undefined}
           />
         </OpenMark>
-      </View>
+      </GroupedRow>
     );
   };
 
   const renderRow = ({ item }: { item: HomeRow }) => {
     switch (item.kind) {
       case 'activity':
-        return activityRow(item.row, item.first, item.last);
+        return activityRow(item.row, item.index, item.count);
       case 'recent':
         return (
-          <View style={styles.below}>
+          <GroupedRow index={item.index} count={item.count} background={theme.colors.card} inList style={styles.cardRow}>
             <OpenMark open={item.row.type === 'pane' ? isOpen('/pane/[paneId]', item.row.pane.id, item.row.machineKey) : isOpen('/session/[sessionId]', item.row.session.id, item.row.machineKey)}>
-              <RecentRowView row={item.row} waiting={item.row.type === 'session' ? waitingBySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : 0} fresh={item.row.type === 'session' ? fresh.bySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : freshPane(item.row.machineKey, item.row.pane.id)} machine={machineOf(item.row.machineKey)} currentKey={profile.id} actions={actions} onOpen={() => openRecentRow(item.row, profile.id, actions, sayOffline)} onOpenWaiting={openWaiting} />
+              <RecentRowView row={item.row} waiting={item.row.type === 'session' ? waitingBySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : 0} fresh={item.row.type === 'session' ? fresh.bySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : freshPane(item.row.machineKey, item.row.pane.id)} machine={machineOf(item.row.machineKey)} currentKey={profile.id} actions={actions} background={theme.colors.card} onOpen={() => openRecentRow(item.row, profile.id, actions, sayOffline)} onOpenWaiting={openWaiting} />
             </OpenMark>
-          </View>
+          </GroupedRow>
         );
       case 'sidebar':
         return (
@@ -297,7 +287,7 @@ export function HomeScreen() {
   }, 'always');
   const nothingWaiting = board.waiting.length + board.offline.length + inTerminal.length === 0;
   // The approvals card's amber: both lists wait on you.
-  const needsTint = withAlpha(theme.colors.warning, 0.09);
+  const needsTint = theme.colors.waitingCard;
   // Autopilot's bars sit under the tiles on every one of them: Home opens on All panes, so a bar
   // kept to Needs you is one most people never see.
   const autopilots = autopilotEntries([{ key: profile.id, snapshot: autopilot.data }, ...otherAutopilots], profile.id);
@@ -321,7 +311,7 @@ export function HomeScreen() {
             accessibilityLabel="Sort approvals"
             hitSlop={8}
             onPress={() => router.push('/sort-approvals')}
-            style={({ pressed }) => [styles.sortButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+            style={({ pressed }) => [styles.sortButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
           >
             <Icon ios="arrow.up.arrow.down" android="swap_vert" size={14} color={theme.colors.textSecondary} />
           </Pressable>
@@ -334,7 +324,7 @@ export function HomeScreen() {
             entries={board.waiting}
             offline={board.offline}
             machineOf={machineOf}
-            renderEntry={(row, divided, list) => {
+            renderEntry={(row, list) => {
               const { title, detail } = waitingRowText(row);
               const id = row.type === 'question' ? `notify-row-${row.item.id}` : `permission-row-${row.request.sessionId}`;
               const machine = machineOf(row.machineKey);
@@ -352,7 +342,6 @@ export function HomeScreen() {
                       stale={row.stale}
                       done={list === 'agent' || !row.waiting}
                       fresh={justSeen.has(row.key)}
-                      divided={divided}
                       onPress={() => openWaitingRow(row, list, profile.id, open)}
                       // The card's Close with no reason, for this machine's questions it can close.
                       onArchive={row.type === 'question' && list === 'waiting' && row.machineKey === profile.id && !row.stale && canClose(row.item) ? {
@@ -377,7 +366,7 @@ export function HomeScreen() {
           <View testID="needs-terminal" style={styles.terminalGroup}>
             <Text variant="footnote" tone="secondary" style={styles.groupLabel} accessibilityRole="header">{`Waiting in the terminal · ${inTerminal.length}`}</Text>
             {/* The board's own padding already insets the column; the rows bring the card. */}
-            <View style={styles.flush}>{inTerminal.map((row, index) => activityRow(row, index === 0, index === inTerminal.length - 1, needsTint))}</View>
+            <View style={styles.flush}>{inTerminal.map((row, index) => activityRow(row, index, inTerminal.length, needsTint))}</View>
           </View>
         ) : null}
         {nothingWaiting ? (
@@ -390,11 +379,15 @@ export function HomeScreen() {
 
   // What was last opened on any device, above Pinned: three rows, Show more lists up to ten.
   const recentRows = recentlyOpened(board.recent, openedOnPhone);
+  const shownRecent = recentExpanded ? recentRows : recentRows.slice(0, RECENT_PREVIEW);
+  const recentMore = recentRows.length > RECENT_PREVIEW;
+  // The card's rows, one group: its heading, the rows, and Show more.
   const recentRow = (row: RecentRow, index: number) => (
-    <OpenMark key={row.key} open={row.type === 'pane' ? isOpen('/pane/[paneId]', row.pane.id, row.machineKey) : isOpen('/session/[sessionId]', row.session.id, row.machineKey)}>
+    <GroupedRow key={row.key} index={index + 1} count={shownRecent.length + (recentMore ? 2 : 1)}>
+    <OpenMark open={row.type === 'pane' ? isOpen('/pane/[paneId]', row.pane.id, row.machineKey) : isOpen('/session/[sessionId]', row.session.id, row.machineKey)}>
       <RecentRowView
         idPrefix="recent"
-        card={{ divided: index > 0 }}
+        inCard
         row={row}
         at={row.openedAt}
         waiting={row.type === 'session' ? waitingBySession.get(sessionKey(row.machineKey, row.session.id)) ?? 0 : 0}
@@ -406,13 +399,13 @@ export function HomeScreen() {
         onOpenWaiting={openWaiting}
       />
     </OpenMark>
+    </GroupedRow>
   );
   const recent = recentRows.length > 0 ? (
     <Card testID="home-recent" style={styles.cardGap}>
       <GroupRow testID="home-recent-header" icon={{ ios: 'clock', android: 'schedule' }} title="Recent" />
-      <View style={[styles.hairline, { backgroundColor: theme.colors.border }]} />
-      {(recentExpanded ? recentRows : recentRows.slice(0, RECENT_PREVIEW)).map(recentRow)}
-      {recentRows.length > RECENT_PREVIEW ? (
+      {shownRecent.map(recentRow)}
+      {recentMore ? (
         <Focusable onActivate={() => setRecentExpanded(!recentExpanded)}>
           <Pressable testID="home-recent-more" accessibilityRole="button" hitSlop={4} onPress={() => setRecentExpanded(!recentExpanded)} style={styles.more}>
             <Text variant="subhead" tone="accent">{recentExpanded ? 'Show less' : `Show ${recentRows.length - RECENT_PREVIEW} more`}</Text>
@@ -445,8 +438,7 @@ export function HomeScreen() {
         <Card testID="home-pinned" style={styles.cardGap}>
           <GroupRow testID="sidebar-section-pinned" icon={{ ios: 'pin', android: 'push_pin' }} title="Pinned" count={pinnedCount} open={expanded.pinned} onPress={() => toggleSection('pinned')} />
           {expanded.pinned ? shownPinned.map((item, index) => (
-            <View key={item.key}>
-              {index === 0 ? <View style={[styles.hairline, { backgroundColor: theme.colors.border }]} /> : null}
+            <GroupedRow key={item.key} index={index + 1} count={shownPinned.length + (pinnedCount > PINNED_PREVIEW ? 2 : 1)}>
               <OpenMark open={itemOpen(item)}>
                 {item.type === 'pane' && !item.nested ? (
                   <PaneRow
@@ -454,15 +446,15 @@ export function HomeScreen() {
                     label={item.pane.name}
                     detail={item.pane.projectName}
                     fresh={freshPane(profile.id, item.pane.id)}
-                    background={theme.colors.surfaceRaised}
+                    background={theme.colors.card}
                     onOpen={() => actions.openPane(item.pane.id)}
                     onTogglePinned={() => actions.togglePanePinned(item.pane.id)}
                     onArchive={() => actions.archivePane(item.pane)}
                     onTogglePaused={() => actions.setPanePaused(item.pane.id, !item.pane.paused)}
                   />
-                ) : <SidebarItemView item={item} previous={undefined} first={false} context={sidebarContext(theme.colors.surfaceRaised)} />}
+                ) : <SidebarItemView item={item} previous={undefined} first={false} context={sidebarContext(theme.colors.card)} />}
               </OpenMark>
-            </View>
+            </GroupedRow>
           )) : null}
           {expanded.pinned && pinnedCount > PINNED_PREVIEW ? (
             <Focusable onActivate={togglePinnedExpanded}>
@@ -487,12 +479,11 @@ export function HomeScreen() {
               onPress={() => (inColumn ? toggleSection(row.section) : router.push({ pathname: '/panes/[section]', params: { section: row.section } }))}
             />
             {items.map((item, index) => (
-              <View key={item.key}>
-                {index === 0 ? <View style={[styles.hairline, { backgroundColor: theme.colors.border }]} /> : null}
+              <GroupedRow key={item.key} index={index + 1} count={items.length + 1}>
                 <OpenMark open={itemOpen(item)}>
-                  <SidebarItemView item={item} previous={items[index - 1]} first={index === 0} context={sidebarContext(theme.colors.surfaceRaised)} />
+                  <SidebarItemView item={item} previous={items[index - 1]} first={index === 0} context={sidebarContext(theme.colors.card)} />
                 </OpenMark>
-              </View>
+              </GroupedRow>
             ))}
           </Card>
         );
@@ -591,7 +582,7 @@ export function HomeScreen() {
   }
 
   return (
-    <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+    <View style={[styles.fill, pageStyle(theme.colors, true)]}>
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
         <View
           // Flows wait on the connection through this id.
@@ -614,7 +605,7 @@ export function HomeScreen() {
             accessibilityLabel="Collapse Home"
             hitSlop={4}
             onPress={() => setCollapsed(true)}
-            style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+            style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
           >
             <Icon ios="sidebar.left" android="left_panel_close" size={17} color={theme.colors.text} />
           </Pressable>
@@ -625,7 +616,7 @@ export function HomeScreen() {
           accessibilityLabel="Settings"
           hitSlop={4}
           onPress={() => router.push('/settings')}
-          style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+          style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
         >
           <Icon ios="gearshape" android="settings" size={17} color={theme.colors.text} />
         </Pressable>
@@ -673,6 +664,5 @@ const styles = StyleSheet.create({
   groupLabel: { fontWeight: '600', paddingHorizontal: 4, minHeight: 22, textAlignVertical: 'center' },
   flush: { marginHorizontal: -12 },
   note: { marginHorizontal: 16, marginBottom: 8 },
-  hairline: { height: StyleSheet.hairlineWidth },
   more: { minHeight: 40, justifyContent: 'center', paddingLeft: 36 },
 });

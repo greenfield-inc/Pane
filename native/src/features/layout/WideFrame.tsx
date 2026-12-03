@@ -10,7 +10,7 @@ import { closedAny } from '@/features/app/reopenScreen';
 import { ArchiveHoldProvider } from '@/features/approvals/ArchiveUndo';
 import { HomeScreen } from '@/features/home/HomeScreen';
 import { useTheme } from '@/theme';
-import { SPRING } from '@/ui';
+import { pageStyle, SPRING } from '@/ui';
 
 import { ColumnHandle } from './ColumnHandle';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
@@ -105,9 +105,9 @@ export function WideFrame({ children }: { children: ReactNode }) {
   const frameWidth = width - insets.left - insets.right;
   return (
     <ArchiveHoldProvider>
-      <View style={[styles.row, { paddingLeft: insets.left, paddingRight: insets.right, backgroundColor: theme.colors.background }]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+      <View style={[styles.row, { paddingLeft: insets.left, paddingRight: insets.right }, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
         {wide ? (
-          <View key="home" testID="home-column" style={[styles.column, { width: columnBox, backgroundColor: theme.colors.background, borderRightColor: theme.colors.border }]}>
+          <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>
             <Animated.View style={[{ width: target, flex: 1 }, contentStyle]}>
               <InColumn value>
                 <ScreenFocus value>
@@ -120,7 +120,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
         <Animated.View
           key="stack"
           style={wide
-            ? [styles.stack, { width: Math.max(0, frameWidth - basis), backgroundColor: theme.colors.background, shadowColor: theme.colors.shadow }, stackStyle]
+            ? [styles.stack, { width: Math.max(0, frameWidth - basis), borderTopLeftRadius: theme.radius.hero, borderBottomLeftRadius: theme.radius.hero, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, stackStyle]
             : [styles.fill, stackStyle]}
         >
           <LandingWidth value={wide ? Math.max(0, frameWidth - target) : null}>{children}</LandingWidth>
@@ -148,8 +148,8 @@ export function WideFrame({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create({
   row: { flex: 1, flexDirection: 'row', overflow: 'hidden' },
   column: { overflow: 'hidden' },
-  // Depth: the open screen sits a layer above Home, so it casts a soft shadow onto the column
-  // instead of meeting it at a flat hairline.
+  // Depth: the open screen is a platform a layer above Home, rounded on the side that meets the
+  // column, with a soft shadow onto it instead of a line between them.
   stack: {
     // Clip to its own bounds: Android's native push slides the outgoing screen left past this edge,
     // which would draw it over Home's column for the length of every open.

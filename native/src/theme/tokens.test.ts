@@ -4,7 +4,7 @@ import { THEME_PALETTES } from '@shared/theme/generatedThemePalettes';
 import { ALL_THEME_OPTIONS } from '@shared/theme/themeCatalog';
 import { THEME_CLASSES, themeBase, type Theme } from '@shared/types/appearance';
 
-import { contrast, desktopTokenFor, flatten, MIN_TEXT_CONTRAST, phoneTheme, TEXT_SURFACES, type ThemeColors } from './themePalettes';
+import { contrast, desktopTokenFor, flatten, MIN_TEXT_CONTRAST, phoneTheme, TEXT_SURFACES, WASH_ACCENT, withOpacity, type ThemeColors } from './themePalettes';
 
 /** A token every shipped theme sets. */
 function desktopToken(palette: (typeof THEME_PALETTES)[Theme], token: '--color-interactive-primary' | '--color-status-warning' | '--color-status-error' | '--color-interactive-text' | '--color-surface-hover'): string {
@@ -103,5 +103,27 @@ describe('text colors', () => {
   it.each(THEMES)('keeps muted text no louder than secondary text in %s', theme => {
     const { colors } = phoneTheme(theme);
     expect(contrast(colors.textMuted, colors.background)).toBeLessThanOrEqual(contrast(colors.textSecondary, colors.background) + 0.01);
+  });
+});
+
+describe('the wash behind the platforms (Layers, muted)', () => {
+  const BLACK_THEMES: Theme[] = ['oled', 'dusk-oled', 'night-owl-oled'];
+
+  it.each(BLACK_THEMES)('stays pure black behind the platforms in %s', theme => {
+    const { colors } = phoneTheme(theme);
+    for (const name of ['background', 'grouped', 'wash', 'washGrouped'] as const) expect.soft(colors[name], name).toBe('#000000');
+  });
+
+  it.each(THEMES.filter(theme => !BLACK_THEMES.includes(theme) && theme !== 'high-legibility'))('is made only of the page and the theme’s accent in %s', theme => {
+    const { colors, scheme } = phoneTheme(theme);
+    const accent = desktopToken(THEME_PALETTES[theme], '--color-interactive-primary');
+    expect(colors.wash).toBe(flatten(withOpacity(accent, WASH_ACCENT[scheme]), colors.background));
+    expect(colors.washGrouped).toBe(flatten(withOpacity(accent, WASH_ACCENT[scheme]), colors.grouped));
+  });
+
+  it('leaves High Legibility’s page plain', () => {
+    const { colors } = phoneTheme('high-legibility');
+    expect(colors.wash).toBe(colors.background);
+    expect(colors.washGrouped).toBe(colors.grouped);
   });
 });

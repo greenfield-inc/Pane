@@ -99,7 +99,6 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
         ) : null}
 
         {recent.length > 0 ? <>
-          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
           <Text variant="caption" tone="muted" maxScale={MAX_TEXT_SCALE} style={styles.section}>Recent</Text>
         </> : null}
 
@@ -124,7 +123,7 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
             {/* A Session is round, a Pane square-cornered, as in Home's list. */}
             <View style={[styles.avatar, { borderRadius: row.kind === 'session' ? 18 : theme.radius.md, backgroundColor: theme.colors.surfaceRaised, borderColor: theme.colors.border }]}>
               <Text variant="caption" maxScale={MAX_TEXT_SCALE} style={[styles.initials, { color: theme.colors.text }]}>{initials(row.name)}</Text>
-              <View style={[styles.statusDot, { backgroundColor: statusColor(row.status), borderColor: theme.colors.background }]} />
+              <View style={[styles.statusDot, { backgroundColor: statusColor(row.status), borderColor: theme.colors.grouped }]} />
             </View>
             {row.waiting > 0 && row.onOpenWaiting ? (
               <Pressable
@@ -197,8 +196,8 @@ const styles = StyleSheet.create({
   countDot: { width: 7, height: 7, borderRadius: 4 },
   countNum: { fontWeight: '700', fontVariant: ['tabular-nums'] },
   fresh: { position: 'absolute', top: -4, right: -4 },
-  divider: { width: 32, height: StyleSheet.hairlineWidth, marginTop: 6, alignSelf: 'center' },
-  section: { alignSelf: 'center', fontWeight: '600', marginBottom: 2 },
+  // Space above it, not a line, sets Recent apart.
+  section: { alignSelf: 'center', fontWeight: '600', marginTop: 12, marginBottom: 2 },
   badge: { width: 56, height: 52, alignItems: 'center', justifyContent: 'center' },
   openEdge: { position: 'absolute', left: 0, top: 8, bottom: 8, width: 3, borderRadius: 2 },
   avatar: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },

@@ -279,7 +279,8 @@ function ApprovalTopBar({ title }: { title: string }) {
   const showsBack = useShowsBack();
   return (
     <>
-      <View style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: 1 }}>
+      {/* On the page's wash, with no line under it. */}
+      <View style={{ paddingTop: insets.top }}>
         <View style={styles.bar}>
           {showsBack ? (
           <Pressable
@@ -307,14 +308,14 @@ function ApprovalTopBar({ title }: { title: string }) {
 /** The approval tab's page, for the card or what stands in for it. */
 function TabFrame({ children, testID }: { children: ReactNode; testID: string }) {
   const theme = useTheme();
-  return <View testID={testID} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, styles.cardContent, { backgroundColor: theme.colors.background }]}>{children}</View>;
+  return <View testID={testID} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, styles.cardContent]}>{children}</View>;
 }
 
 /** The card's footprint before the first snapshot: its kind line, origin, question, context and two answer buttons. */
 function CardSkeleton() {
   const theme = useTheme();
   return (
-    <View testID="approval-skeleton" accessible accessibilityLabel="Loading the approval" style={[styles.fill, styles.cardContent, { backgroundColor: theme.colors.background }]}>
+    <View testID="approval-skeleton" accessible accessibilityLabel="Loading the approval" style={[styles.fill, styles.cardContent]}>
       <View style={styles.metaRow}>
         <Skeleton width={15} height={15} radius={8} />
         <Skeleton width="35%" height={12} />
@@ -413,7 +414,7 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
   }
 
   return (
-    <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, { backgroundColor: theme.colors.background }]} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled"
+    <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={styles.fill} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.textMuted} colors={[theme.colors.accent]} progressBackgroundColor={theme.colors.surfaceRaised} />}>
       <View style={styles.metaRow}>
         <Icon ios="checkmark.circle" android="check_circle" size={15} color={finished ? theme.colors.textMuted : theme.colors.warning} />

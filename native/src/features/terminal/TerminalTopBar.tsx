@@ -41,7 +41,8 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
 
   return (
     <>
-      <View style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: 1 }}>
+      {/* On the page's wash, with no line under it. */}
+      <View style={{ paddingTop: insets.top }}>
         <View style={styles.row} onLayout={trailing ? ({ nativeEvent: { layout } }) => setBarWidth(layout.width) : undefined}>
           <View style={styles.leading}>
             {showsBack ? (
