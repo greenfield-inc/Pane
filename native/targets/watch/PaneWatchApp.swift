@@ -137,16 +137,13 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
     WCSession.default.activate()
     #if DEBUG
     // `-paneAnswer <value>` taps the top question's button with that value at
-    // launch, to check the hop to the iPhone without a finger.
+    // launch, and `-paneCheck` taps "Check my iPhone", to check the hop to
+    // the iPhone without a finger. Both make the call their button makes.
     let arguments = ProcessInfo.processInfo.arguments
     if let flag = arguments.firstIndex(of: "-paneAnswer"), arguments.indices.contains(flag + 1), let top = WatchSnapshotStore.load().waiting.first {
-      let value = arguments[flag + 1]
-      Task {
-        await PaneAnswerIntent.run(question: top.id, value: value)
-        let record = WatchAnswerStore.load()
-        NSLog("[pane-watch] -paneAnswer %@: %@ %@", value, record?.outcome.status ?? "no record", record?.outcome.message ?? "")
-      }
+      model.send(arguments[flag + 1], to: top.id)
     }
+    if arguments.contains("-paneCheck") { model.checkLink() }
     #endif
   }
 
