@@ -98,6 +98,7 @@ export interface ParsedArgs {
   themeId?: string;
   themeColors?: string;
   themeCss?: string;
+  themeCorners?: string;
   /** `runpane machine cleanup --kind`: checked against the contract's reclaim kinds when it runs. */
   kind?: string;
   timeoutMs?: number;
@@ -351,6 +352,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--theme', ['theme set']],
   ['--colors', ['theme set']],
   ['--css', ['theme set']],
+  ['--corners', ['theme set']],
   ['--kind', ['machine cleanup', 'todos attach']],
   ['--done-when', ['todos create', 'todos update']],
   ['--parent', ['todos create']],
@@ -1400,6 +1402,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--css') {
     parsed.themeCss = value;
+    return;
+  }
+  if (flag === '--corners') {
+    parsed.themeCorners = value;
     return;
   }
   if (flag === '--kind') {

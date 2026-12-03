@@ -1454,9 +1454,9 @@ const CONTRACT_SECTION_11 = [
   },
   {
     "name": "theme set",
-    "summary": "Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens and CSS) and select it, or switch to another theme. Pane restyles within a second.",
+    "summary": "Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens, CSS and its shape) and select it, or switch to another theme. Pane restyles within a second.",
     "usage": [
-      "runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json] [--pane-dir <path>]",
+      "runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json] [--pane-dir <path>]",
       "runpane theme set --theme <id> [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
@@ -4183,6 +4183,11 @@ const CONTRACT_SECTION_12 = {
       "description": "CSS for the Custom theme; replaces the current CSS, and empty text removes it."
     },
     {
+      "name": "--corners",
+      "value": "<sharp|rounded>",
+      "description": "The Custom theme's shape: sharp draws the Hybrid window base, rounded draws Layers."
+    },
+    {
       "name": "--theme",
       "value": "<id>",
       "description": "A theme id to select: custom or one of the shipped themes."
@@ -4497,7 +4502,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane browser evaluate [--tab <tab-id>] --expression <js> [--ref <ref>] [--json] [--pane-dir <path>]",
       "  runpane browser upload [--tab <tab-id>] [--ref <ref>] --paths <paths> [--json] [--pane-dir <path>]",
       "  runpane theme read [--json]",
-      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  runpane theme set --theme <id> [--json]",
       "  runpane theme reset [--json]",
       "  runpane sessions list [--json] [--pane-dir <path>]",
@@ -4895,7 +4900,7 @@ const CONTRACT_SECTION_13 = {
       "Restyles Pane itself: one Custom theme, built on a shipped theme, with colour tokens and CSS. Pane restyles within a second.",
       "Use it only when the person asks to change how Pane looks.",
       "  runpane theme read [--json]",
-      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  runpane theme set --theme <id> [--json]",
       "  runpane theme reset [--json]"
     ],
@@ -4904,12 +4909,13 @@ const CONTRACT_SECTION_13 = {
       "Shows the selected theme, the Custom theme, each colour token and its current value, the stable selectors for CSS, and the guide."
     ],
     "theme set": [
-      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  runpane theme set --theme <id> [--json]",
-      "Writes the Custom theme and selects it. Colours merge (null removes one); --css replaces the CSS. Nothing is written when a value is refused.",
+      "Writes the Custom theme and selects it. Colours merge (null removes one); --css replaces the CSS; --corners swaps the window base. Nothing is written when a value is refused.",
       "  --base <theme>                 Shipped theme to build on",
       "  --colors <json>                {\"--color-border-primary\": \"#262b33\"}",
       "  --css <text>                   CSS for [data-pane-part] selectors; no remote files",
+      "  --corners <sharp|rounded>      Shape: sharp draws the Hybrid base, rounded draws Layers",
       "  --theme <id>                   Switch to this theme instead"
     ],
     "theme reset": [
@@ -7798,7 +7804,7 @@ const CONTRACT_SECTION_13 = {
       "Restyles Pane itself: one Custom theme, built on a shipped theme, with colour tokens and CSS. Pane restyles within a second.",
       "Use it only when the person asks to change how Pane looks.",
       "  python -m runpane theme read [--json]",
-      "  python -m runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  python -m runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  python -m runpane theme set --theme <id> [--json]",
       "  python -m runpane theme reset [--json]"
     ],
@@ -7807,12 +7813,13 @@ const CONTRACT_SECTION_13 = {
       "Shows the selected theme, the Custom theme, each colour token and its current value, the stable selectors for CSS, and the guide."
     ],
     "theme set": [
-      "  python -m runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  python -m runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  python -m runpane theme set --theme <id> [--json]",
-      "Writes the Custom theme and selects it. Colours merge (null removes one); --css replaces the CSS. Nothing is written when a value is refused.",
+      "Writes the Custom theme and selects it. Colours merge (null removes one); --css replaces the CSS; --corners swaps the window base. Nothing is written when a value is refused.",
       "  --base <theme>                 Shipped theme to build on",
       "  --colors <json>                {\"--color-border-primary\": \"#262b33\"}",
       "  --css <text>                   CSS for [data-pane-part] selectors; no remote files",
+      "  --corners <sharp|rounded>      Shape: sharp draws the Hybrid base, rounded draws Layers",
       "  --theme <id>                   Switch to this theme instead"
     ],
     "theme reset": [
@@ -21460,6 +21467,13 @@ const CONTRACT_SECTION_16 = {
       },
       "css": {
         "type": "string"
+      },
+      "corners": {
+        "enum": [
+          "sharp",
+          "rounded"
+        ],
+        "description": "The shape the window base follows; the base theme's when unset."
       }
     },
     "additionalProperties": false
@@ -21518,6 +21532,13 @@ const CONTRACT_SECTION_16 = {
       "showingPalette": {
         "type": "string",
         "description": "The shipped theme on screen, or the Custom theme's base."
+      },
+      "corners": {
+        "enum": [
+          "sharp",
+          "rounded"
+        ],
+        "description": "The shape on screen: sharp draws the Hybrid window base, rounded draws Layers. A Custom theme's own corners win over its base's."
       },
       "custom": {
         "anyOf": [
@@ -30419,8 +30440,8 @@ const CONTRACT_SECTION_17 = {
     },
     "theme set": {
       "name": "theme set",
-      "summary": "Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens and CSS) and select it, or switch to another theme. Pane restyles within a second.",
-      "details": "Writes custom-theme.json in Pane's data folder and selects Custom where the person sees it now; every Pane window restyles within a second with no restart. Colours merge into the current Custom theme (null removes one), --css replaces its CSS, and the base defaults to the theme on screen. Nothing is written when a value is refused. --theme switches to another theme and leaves the Custom theme on disk. You cannot see the result: make small changes, then ask the person how it looks.",
+      "summary": "Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens, CSS and its shape) and select it, or switch to another theme. Pane restyles within a second.",
+      "details": "Writes custom-theme.json in Pane's data folder and selects Custom where the person sees it now; every Pane window restyles within a second with no restart. Colours merge into the current Custom theme (null removes one), --css replaces its CSS, --corners sets its shape (sharp draws the Hybrid window base, rounded draws Layers; the base theme's shape until set), and the base defaults to the theme on screen. Nothing is written when a value is refused. --theme switches to another theme and leaves the Custom theme on disk. You cannot see the result: make small changes, then ask the person how it looks.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -30450,6 +30471,18 @@ const CONTRACT_SECTION_17 = {
           "value": "<text>",
           "required": false,
           "description": "CSS that targets the stable [data-pane-part] selectors, up to 20,000 characters. No @import, src(), image-set() or remote url(). Replaces the current CSS; empty text removes it."
+        },
+        {
+          "name": "--corners",
+          "value": "<sharp|rounded>",
+          "required": false,
+          "description": "The Custom theme's shape, which picks the window base: sharp draws flat blocks told apart by tone (the Hybrid), rounded draws rounded platforms over the theme's wash (Layers). Defaults to the base theme's shape; kept until set again.",
+          "schema": {
+            "enum": [
+              "sharp",
+              "rounded"
+            ]
+          }
         },
         {
           "name": "--name",

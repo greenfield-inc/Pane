@@ -57,12 +57,14 @@
         const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
         let resolved = mode === 'fixed' ? fixedTheme : (prefersDark ? darkTheme : lightTheme);
         let custom = [];
+        let customCorners;
         if (resolved === 'custom') {
           // The Custom theme shows as its base with its cached colours; its CSS follows from src/utils/customTheme.ts,
           // which also replaces these colours with its own checked sheet.
           let cachedCustom;
           try { cachedCustom = JSON.parse(localStorage.getItem('pane.custom-theme.v1') || 'null'); } catch { cachedCustom = undefined; }
           const base = cachedCustom?.base;
+          customCorners = cachedCustom?.theme?.corners;
           custom = Object.prototype.hasOwnProperty.call(themeClasses, base) ? ['pane-custom-theme'] : [];
           resolved = custom.length ? base : (mode === 'system' && prefersDark ? defaults.systemDarkTheme : defaults.theme);
           // Only colour tokens with plain hex or rgb() values, which cannot load anything.
@@ -78,7 +80,9 @@
         window.__paneBootstrapThemeClasses = [...themeClasses[resolved], ...custom];
         document.documentElement.classList.add(...window.__paneBootstrapThemeClasses);
         document.documentElement.style.colorScheme = themeClasses[resolved][0];
-        document.documentElement.setAttribute('data-pane-base', sharpThemes.includes(resolved) ? 'hybrid' : 'layers');
+        // A Custom theme's own corners name its base; otherwise its palette's do (shared/types/customTheme.ts shownWindowBase).
+        const corners = custom.length && ['sharp', 'rounded'].includes(customCorners) ? customCorners : (sharpThemes.includes(resolved) ? 'sharp' : 'rounded');
+        document.documentElement.setAttribute('data-pane-base', corners === 'sharp' ? 'hybrid' : 'layers');
         if (localStorage.getItem('high-contrast') === 'true') document.documentElement.classList.add('high-contrast');
       } catch {
         window.__paneBootstrapThemeClasses = ['light', 'folio'];

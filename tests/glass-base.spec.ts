@@ -408,3 +408,69 @@ test('on Layers the sidebar edge stays under the pointer while resizing', async 
   const after = await sidebar.boundingBox();
   expect(Math.abs((after?.x ?? 0) + (after?.width ?? 0) - (before.x + before.width + 60))).toBeLessThanOrEqual(1);
 });
+
+// A Custom theme's own corners name its base (glass plan, D5): from the first frame, before React mounts.
+for (const [base, corners] of [['dusk', 'sharp'], ['folio', 'rounded']] as const satisfies ReadonlyArray<readonly [Theme, 'sharp' | 'rounded']>) {
+  test(`a Custom theme on ${base} with ${corners} corners draws ${corners === 'sharp' ? 'the Hybrid' : 'Layers'} from the first frame`, async ({ page }, testInfo) => {
+    await page.addInitScript(([baseTheme, ownCorners]) => {
+      window.localStorage.setItem('pane.custom-theme.v1', JSON.stringify({ theme: { base: baseTheme, colors: {}, corners: ownCorners }, base: baseTheme }));
+      // Every base the window draws, from the bootstrap's first stamp on.
+      const seen: string[] = [];
+      Object.assign(window, { __paneBasesSeen: seen });
+      new MutationObserver(() => {
+        const value = document.documentElement.getAttribute('data-pane-base');
+        if (value && seen.at(-1) !== value) seen.push(value);
+      // On the document: <html> does not exist yet when an init script runs.
+      }).observe(document, { attributes: true, subtree: true, attributeFilter: ['data-pane-base'] });
+    }, [base, corners] as const);
+    await installElectronApiMock(page, {
+      initialConfig: { theme: 'custom', appearanceMode: 'fixed' },
+      initialProjects: [project],
+      initialSessions: [session, otherSession],
+      initialPanels: panels,
+      initialUiState: { expandedProjects: [project.id] },
+      activeProjectId: project.id,
+    });
+    await gotoApp(page);
+    const expected = corners === 'sharp' ? 'hybrid' : 'layers';
+    expect(expected, 'the override differs from the base theme').not.toBe(windowBaseFor(base));
+    await expect(page.locator('html')).toHaveClass(/\bpane-custom-theme\b/);
+    await expect(page.locator('html')).toHaveAttribute('data-pane-base', expected);
+    await page.waitForTimeout(300);
+    // SAFETY: the init script above put __paneBasesSeen on window as a string array.
+    expect(await page.evaluate(() => (window as Window & { __paneBasesSeen?: string[] }).__paneBasesSeen)).toEqual([expected]);
+    await capture(page, testInfo, `custom-${base}-${corners}.png`);
+  });
+}
+
+// What `runpane theme set --colors '{"--color-glass": …}' --corners …` does to an open window: main pushes the new
+// Custom theme, and the palette's glass and the base change within a second, with no reload.
+test('a pushed Custom theme recolours the palette\'s glass and swaps the base within a second', async ({ page }, testInfo) => {
+  const before = { theme: { base: 'folio', colors: {} }, base: 'folio', error: null };
+  await page.addInitScript((state) => window.localStorage.setItem('pane.custom-theme.v1', JSON.stringify({ theme: state.theme, base: state.base })), before);
+  await installElectronApiMock(page, {
+    initialConfig: { theme: 'custom', appearanceMode: 'fixed' },
+    customTheme: before,
+    initialProjects: [project],
+    initialSessions: [session, otherSession],
+    initialPanels: panels,
+    initialUiState: { expandedProjects: [project.id] },
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  await expect(page.locator('html')).toHaveAttribute('data-pane-base', 'hybrid');
+  await page.keyboard.press('ControlOrMeta+Shift+P');
+  await expect(page.getByRole('combobox', { name: 'Search', exact: true })).toBeFocused();
+  const glass = page.locator('[data-pane-part="dialog"] .pane-glass').filter({ has: page.getByRole('combobox', { name: 'Search', exact: true }) });
+  const tint = () => glass.evaluate((element) => getComputedStyle(element).backgroundColor);
+  await expect.poll(tint).not.toBe('rgba(40, 90, 200, 0.9)');
+
+  const after = { theme: { base: 'folio', colors: { '--color-glass': 'rgba(40, 90, 200, 0.9)' }, corners: 'rounded' }, base: 'folio', error: null };
+  const sent = Date.now();
+  // SAFETY: installElectronApiMock puts __paneTestElectronMock, with emitCustomTheme, on window.
+  await page.evaluate((state) => (window as Window & { __paneTestElectronMock: { emitCustomTheme(next: typeof state): void } }).__paneTestElectronMock.emitCustomTheme(state), after);
+  await expect.poll(tint, { timeout: 1_000 }).toBe('rgba(40, 90, 200, 0.9)');
+  await expect(page.locator('html')).toHaveAttribute('data-pane-base', 'layers', { timeout: 1_000 });
+  expect(Date.now() - sent, 'restyled within a second').toBeLessThan(1_000);
+  await capture(page, testInfo, 'custom-glass-tint-rounded.png');
+});
