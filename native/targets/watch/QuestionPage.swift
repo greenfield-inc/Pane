@@ -44,8 +44,12 @@ struct QuestionPage: View {
             .foregroundStyle(look.needs)
             .fixedSize(horizontal: false, vertical: true)
         }
-        // Beside the buttons, so it is in view where the tap was made.
-        AnswerBanner(model: model, question: question.id, now: now, look: look)
+        // Beside the buttons, so it is in view where the tap was made. The line
+        // at the bottom of the screen says the same first; this takes over
+        // when that line goes, and stays for two minutes.
+        if model.flash == nil {
+          AnswerBanner(model: model, question: question.id, now: now, look: look)
+        }
         answers
         HStack(spacing: 6) {
           Button { go(.recents) } label: { small("Recents") }
