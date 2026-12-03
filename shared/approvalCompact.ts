@@ -54,7 +54,8 @@ export function cutAtWord(text: string, max: number): string {
   let cut = chars.slice(0, max - 1).join('');
   const space = cut.lastIndexOf(' ');
   if (space > max * 0.5) cut = cut.slice(0, space);
-  return `${cut.replace(/[\s,;:·.–-]+$/u, '')}…`;
+  // Escapes, not the characters: the widget extension's script is built to ASCII, and a regex keeps its characters.
+  return `${cut.replace(/[\s,;:\u00b7.\u2013-]+$/u, '')}…`;
 }
 
 /** Without anything in brackets or #123, and with the spaces those left tidied. */
@@ -73,7 +74,7 @@ function tidy(text: string): string {
  * cut at a word to 40 characters.
  */
 export function cutHeadline(title: string): string {
-  let text = tidy(title.replace(/^\s*Q-\d+\s*[:·.–—-]?\s*/u, ''));
+  let text = tidy(title.replace(/^\s*Q-\d+\s*[:\u00b7.\u2013\u2014-]?\s*/u, ''));
   const question = text.indexOf('?');
   if (question >= 0) {
     text = text.slice(0, question + 1);

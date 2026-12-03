@@ -56,6 +56,8 @@ export interface WidgetQuickAnswer {
   value: string;
   /** Drawn filled: Approve, or the choice the asker marked as recommended. */
   recommended?: boolean;
+  /** The choice's button word when it differs from `label` (D-28, shared/approvalCompact.ts): what a two-button surface draws. */
+  short?: string;
 }
 
 /** Something waiting on the person: an approval, or a Pane waiting at a prompt in its terminal. */
@@ -84,6 +86,21 @@ export interface WidgetQuestion {
   options: WidgetQuickAnswer[];
   /** The question takes a typed answer, which the watch app can dictate. */
   reply: boolean;
+  /**
+   * The question in a few words for small surfaces (the Live Activity, D-28): the agent's
+   * `compact.headline` when its computer sends one, else cut down from `question`
+   * (shared/approvalCompact.ts), at most 40 characters.
+   */
+  headline: string;
+  /** The agent's `compact.subhead`, else the subtitle's first sentence cut down, at most 80; null without either. */
+  subhead: string | null;
+  /** The approval's version (1 until the asker updates it): an answer from a small surface is sent only for the version it showed. */
+  revision: number;
+  /**
+   * One tap from the phone may answer it (the live-activity plan's S-7): `quick` has two buttons,
+   * and its computer can be reached and is not paired read only.
+   */
+  answerable: boolean;
   /** `pane://approval/<notifyId>?host=<computer>` for an approval, the Pane's link for a terminal prompt. */
   link: string;
 }
@@ -169,4 +186,19 @@ export interface WidgetSnapshot {
   lastOpened: WidgetPaneRow | null;
   /** The first pinned Pane: the Lock Screen's rectangular Recent Panes shows it. */
   topPin: WidgetPaneRow | null;
+  /** What the Live Activity needs that the lists above can't give (features/liveBoard/liveBoard.ts). */
+  live: WidgetLive;
+}
+
+/** The Live Activity's part of the snapshot. Only computers the phone can reach count here. */
+export interface WidgetLive {
+  /** Home's four counts over the computers that answered this time; a computer that can't be reached is left out, not dashed. */
+  counts: { all: number; needs: number; working: number; pinned: number };
+  /**
+   * The working Pane longest without news, on a computer that answered: the board's one line.
+   * Computers report no "working since", so its last activity stands in for it.
+   */
+  longest: WidgetPaneRow | null;
+  /** Computers that can't be reached, in saved order, with the clock time they were last heard ("9:40"; empty when never). */
+  offline: { name: string; since: string }[];
 }

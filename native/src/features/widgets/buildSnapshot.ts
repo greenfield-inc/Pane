@@ -1,3 +1,4 @@
+import { COMPACT_HEADLINE_MAX, COMPACT_SHORT_MAX, COMPACT_SUBHEAD_MAX, compactText, cutAtWord } from '@shared/approvalCompact';
 import type { NotifyQuestion } from '@shared/types/notify';
 import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
@@ -5,7 +6,7 @@ import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePar
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 
 import { buildHoldMenu, type OpenedPane } from './holdMenu';
-import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
+import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetLive, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
 
 /** One saved computer as the widgets need it: its feed (features/allMachines), colour and history. */
 export interface WidgetComputer {
@@ -36,6 +37,7 @@ const ROWS = 12;
 const QUESTIONS = 6;
 
 const NO_COUNTS = { all: null, needs: null, working: null, ready: null, pinned: null };
+const NO_LIVE: WidgetLive = { counts: { all: 0, needs: 0, working: 0, pinned: 0 }, longest: null, offline: [] };
 
 /**
  * The snapshot the three widgets draw, from the same rows Home lists: Home's counts, Pinned and
@@ -50,7 +52,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
   const creator = (creators.find(computer => computer.feed.key === lastNew) ?? creators[0])?.feed;
   const newOn = creator ? { key: creator.key, name: creator.name } : null;
   const menuFor = (state: 'unpaired' | 'loading') => buildHoldMenu({ state, counts: NO_COUNTS, lost: null, waiting: [], lastOpened: null, pinned: [], opened: [], newOn, clock });
-  const empty: Omit<WidgetSnapshot, 'state' | 'menu'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [], lastOpened: null, topPin: null };
+  const empty: Omit<WidgetSnapshot, 'state' | 'menu'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [], lastOpened: null, topPin: null, live: NO_LIVE };
   if (computers.length === 0) return { ...empty, state: 'unpaired', menu: menuFor('unpaired') };
   const feeds = computers.map(computer => computer.feed);
   if (feeds.every(feed => feed.snapshot === undefined)) return { ...empty, state: 'loading', menu: menuFor('loading') };
@@ -60,6 +62,8 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
   const panes = list.recent.filter((row): row is PaneRecentRow => row.type === 'pane');
   const waitingInTerminal = terminalWaiting(list);
   const asking = list.waiting.filter(row => row.waiting);
+  // A computer the phone has a fresh answer from: only these count on the Live Activity.
+  const answering = new Set(computers.filter(computer => computer.feed.offlineSince === undefined && computer.feed.snapshot !== undefined).map(computer => computer.feed.key));
 
   const paneRow = (row: PaneRecentRow): WidgetPaneRow => {
     const computer = byKey.get(row.machineKey);
@@ -88,8 +92,8 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
   const opened = recentlyOpened(list.recent, onPhone).filter((row): row is PaneRecentRow => row.type === 'pane' && !pinnedKeys.has(row.key));
 
   const waiting: WidgetQuestion[] = [
-    ...asking.map(row => question(row)),
-    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], quick: [], options: [], reply: false, link: paneLink(row.machineKey, row.pane.id) })),
+    ...asking.map(row => question(row, answering.has(row.machineKey) && !byKey.get(row.machineKey)?.readOnly)),
+    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: TERMINAL_WAIT, at: row.pane.activeAt, choices: [], quick: [], options: [], reply: false, headline: TERMINAL_WAIT, subhead: null, revision: 1, answerable: false, link: paneLink(row.machineKey, row.pane.id) })),
   ];
 
   // Home's counts, and Ready for the widgets on builds from before Pinned replaced it.
@@ -119,6 +123,24 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
     menu: buildHoldMenu({ state: 'ready', counts, lost: unreachable, waiting, lastOpened, pinned: pinnedRows, opened: openedLately, newOn, clock }),
     lastOpened: lastOpened?.row ?? null,
     topPin: pinnedRows[0] ?? null,
+    live: liveOf(list, answering, computers, paneRow, clock),
+  };
+}
+
+const TERMINAL_WAIT = 'Waiting in its terminal';
+
+/**
+ * Home's counts and the longest-working Pane over the computers that answered, and the ones that
+ * didn't: the Live Activity leaves an unreachable computer out of its totals and names it instead.
+ */
+function liveOf(list: ReturnType<typeof buildAllMachinesList>, answering: ReadonlySet<string>, computers: readonly WidgetComputer[], paneRow: (row: PaneRecentRow) => WidgetPaneRow, clock: (at: number) => string): WidgetLive {
+  const reached = { waiting: list.waiting.filter(row => answering.has(row.machineKey)), recent: list.recent.filter(row => answering.has(row.machineKey)) };
+  const panes = reached.recent.filter((row): row is PaneRecentRow => row.type === 'pane');
+  const longest = tilePanes(panes, 'working').reduce<PaneRecentRow | undefined>((oldest, row) => (!oldest || row.pane.activeAt < oldest.pane.activeAt ? row : oldest), undefined);
+  return {
+    counts: boardCounts(reached),
+    longest: longest ? paneRow(longest) : null,
+    offline: computers.filter(computer => !answering.has(computer.feed.key)).map(({ feed }) => ({ name: feed.name, since: feed.offlineSince === undefined ? '' : clock(feed.offlineSince) })),
   };
 }
 
@@ -177,12 +199,23 @@ export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
   return [];
 }
 
-function question(row: WaitingRow): WidgetQuestion {
+/** What waits, as the widgets draw it. `reachable`: its computer answered and is not paired read only. */
+function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
   if (row.type === 'permission') {
     // A permission request is answered on the Pane's own sheet, so it opens the Pane.
-    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], quick: [], options: [], reply: false, link: paneLink(row.machineKey, row.request.sessionId) };
+    const asked = `Allow ${row.request.toolName}?`;
+    return { id: row.key, kind: 'terminal', from: row.paneName, question: asked, at: row.at, choices: [], quick: [], options: [], reply: false, headline: asked, subhead: null, revision: 1, answerable: false, link: paneLink(row.machineKey, row.request.sessionId) };
   }
   const { item } = row;
+  // The small text (D-28): the agent's own, else cut down by the rules the desktop uses too. An
+  // agent's part is checked on the desktop; the cut here only guards a computer that didn't.
+  const small = compactText(item);
+  const words = small.words.map(word => cutAtWord(word.text, COMPACT_SHORT_MAX));
+  const quick = quickAnswers(item).map(answer => {
+    const at = (item.choices ?? []).findIndex(choice => answer.value === `choice:${choice.label}`);
+    const short = at >= 0 ? words[at] : undefined;
+    return short && short !== answer.label ? { ...answer, short } : answer;
+  });
   return {
     id: row.key,
     kind: 'approval',
@@ -190,9 +223,13 @@ function question(row: WaitingRow): WidgetQuestion {
     question: item.title,
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
-    quick: quickAnswers(item),
+    quick,
     options: oneTapAnswers(item),
     reply: item.ui === 'ask',
+    headline: cutAtWord(small.headline.text, COMPACT_HEADLINE_MAX),
+    subhead: small.subhead ? cutAtWord(small.subhead.text, COMPACT_SUBHEAD_MAX) : null,
+    revision: item.version ?? 1,
+    answerable: reachable && quick.length === 2,
     link: `pane://approval/${encodeURIComponent(item.id)}?host=${encodeURIComponent(row.machineKey)}`,
   };
 }
