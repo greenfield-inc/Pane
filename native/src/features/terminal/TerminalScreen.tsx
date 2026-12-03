@@ -71,7 +71,7 @@ import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './Pa
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
-import { closeBeside, focusedTab, followOpen, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { closeBeside, focusedTab, followOpen, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
 import { TerminalTopBar } from './TerminalTopBar';
@@ -186,6 +186,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const landing = use(LandingWidth);
   const twoColumns = right !== undefined && splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
   const focusedPanel = right && focusedTab(split) === right.id ? right : panel;
+  // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
+  const columnOf = (tab: ToolPanel | undefined): Column | undefined => (wide && tab ? homeColumn(tabView(tab)) : undefined);
   // The left tab this screen last put in the route; any other `panelId` came from outside (a link, a new tab, View diff).
   const ownLeft = useRef(panelId);
   // The tab the route named when the screen opened (an alert or a link), which wins over the desktop's split.
@@ -200,9 +202,11 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     const previous = ownLeft.current;
     ownLeft.current = panelId;
     if (!panelId || !previous || panelId === previous || leading) return;
-    // A tab named from outside shows on the focused side, beside the other column.
+    // A tab named from outside shows in its column beside the docked Home, else on the focused side.
+    // One the list doesn't hold yet was just made here, so it is a terminal or a chat.
     const was = shownRoute.current;
-    const next = selectTab({ left: previous, right: was.beside || null, focus: was.focus === 'right' ? 'right' : 'left' }, panelId);
+    const named = panels.find(candidate => candidate.id === panelId);
+    const next = selectTab({ left: previous, right: was.beside || null, focus: was.focus === 'right' ? 'right' : 'left' }, panelId, named || !wide ? columnOf(named) : 'left');
     applySplit(next, was.mirrored === undefined ? undefined : { mirrored: was.mirrored });
   }, [panelId]);
   useEffect(() => {
@@ -226,7 +230,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (leading || mirrorKey === (mirrored || null)) return;
     const named = mirrored === undefined ? namedAtOpen.current : undefined;
     namedAtOpen.current = undefined;
-    if (mirror) applySplit(named ? selectTab(mirror, named) : mirror, { mirrored: mirrorKey ?? '' });
+    if (mirror) applySplit(named ? selectTab(mirror, named, columnOf(panels.find(candidate => candidate.id === named))) : mirror, { mirrored: mirrorKey ?? '' });
     else applySplit(closeBeside(split), { mirrored: '' });
   });
   useEffect(() => {
@@ -237,7 +241,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (!followed || !follow) return;
     // Reading the screen's own tab (an approval), the phone stays put.
     if (followsHost(followed) && !leadingTab) {
-      const next = followOpen(split, followed.id, follow.placement, wide);
+      const next = followOpen(split, followed.id, follow.placement, columnOf(followed));
       // The desktop saves this open with the new tab's side focused; that echo leaves the phone's focus on the left.
       const echo = next.right === followed.id && follow.placement === 'split' ? { mirrored: `${next.left}|${next.right}|right` } : undefined;
       applySplit(next, echo);
@@ -271,7 +275,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   });
 
   const selectPanel = (next: ToolPanel) => {
-    applySplit(selectTab(split, next.id));
+    applySplit(selectTab(split, next.id, columnOf(next)));
     // The phone shows the tab either way; only the computer's own refusal is worth an alert.
     setActive.mutate([paneId, next.id], {
       onError: error => { if (tabSwitchRefused(error, client.getState().status)) toastFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },

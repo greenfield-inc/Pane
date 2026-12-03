@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionPanelLayout } from '@shared/types/panels';
 
-import { followOpen, focusedTab, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { followOpen, focusedTab, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 
 const shown = new Set(['chat', 'term', 'page', 'file']);
 
@@ -68,12 +68,12 @@ describe('moving tabs', () => {
   const split: SplitState = { left: 'chat', right: 'page', focus: 'left' };
 
   it('an agent open goes beside the left tab without taking focus', () => {
-    expect(followOpen({ left: 'chat', right: null, focus: 'left' }, 'page', 'split', true)).toEqual(split);
-    expect(followOpen(split, 'file', 'split', true)).toEqual({ left: 'chat', right: 'file', focus: 'left' });
+    expect(followOpen({ left: 'chat', right: null, focus: 'left' }, 'page', 'split', 'right')).toEqual(split);
+    expect(followOpen(split, 'file', 'split', 'right')).toEqual({ left: 'chat', right: 'file', focus: 'left' });
   });
 
   it('folded, an agent open shows the tab, and the split comes back on unfold', () => {
-    const folded = followOpen(split, 'file', 'split', false);
+    const folded = followOpen(split, 'file', 'split', undefined);
     expect(focusedTab(folded)).toBe('file');
     expect(folded.right).toBe('page');
   });
@@ -96,5 +96,37 @@ describe('moving tabs', () => {
     const swapped = openBeside(split, 'chat');
     expect(swapped).toEqual({ left: 'page', right: 'chat', focus: 'right' });
     expect(focusedTab(swapped)).toBe('chat');
+  });
+});
+
+describe('where a tab opens when Home is docked', () => {
+  const alone: SplitState = { left: 'chat', right: null, focus: 'left' };
+  const split: SplitState = { left: 'chat', right: 'page', focus: 'left' };
+
+  it('agents and terminals belong on the left, every other tab on the right', () => {
+    expect((['chat', 'terminal'] as const).map(homeColumn)).toEqual(['left', 'left']);
+    expect((['browser', 'explorer', 'diff', 'editor', 'file-diff', 'logs', 'device', 'placeholder'] as const).map(homeColumn))
+      .toEqual(['right', 'right', 'right', 'right', 'right', 'right', 'right', 'right']);
+  });
+
+  it('a page picked while the chat has focus opens on the right, and the chat stays', () => {
+    expect(selectTab(alone, 'page', 'right')).toEqual({ left: 'chat', right: 'page', focus: 'right' });
+    expect(selectTab(split, 'file', 'right')).toEqual({ left: 'chat', right: 'file', focus: 'right' });
+  });
+
+  it('a terminal picked while the page has focus opens on the left, and the page stays', () => {
+    expect(selectTab({ ...split, focus: 'right' }, 'term', 'left')).toEqual({ left: 'term', right: 'page', focus: 'left' });
+  });
+
+  it('a tab the person moved keeps its column: picking it only focuses it', () => {
+    // A chat opened beside, and a page shown alone.
+    expect(selectTab({ left: 'term', right: 'chat', focus: 'left' }, 'chat', 'left')).toEqual({ left: 'term', right: 'chat', focus: 'right' });
+    expect(selectTab({ left: 'page', right: null, focus: 'left' }, 'page', 'right')).toEqual({ left: 'page', right: null, focus: 'left' });
+  });
+
+  it('a tab the host brings forward goes to its column too, unless it asked to open beside', () => {
+    expect(followOpen(split, 'term', 'tab', 'left')).toEqual({ left: 'term', right: 'page', focus: 'left' });
+    expect(followOpen(alone, 'page', undefined, 'right')).toEqual({ left: 'chat', right: 'page', focus: 'right' });
+    expect(followOpen(alone, 'term', 'split', 'left')).toEqual({ left: 'chat', right: 'term', focus: 'left' });
   });
 });
