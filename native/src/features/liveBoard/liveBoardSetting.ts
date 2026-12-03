@@ -44,7 +44,8 @@ export async function liveBoardOn(): Promise<boolean> {
  * the snapshot: a widget is placed, Pane is on its Apple Watch, or the board is on (F-3).
  */
 export async function silentUpdatesWanted(): Promise<boolean> {
-  const [widgets, board] = await Promise.all([widgetsPlaced().catch(() => false), liveBoardOn()]);
+  // A failed widget check rejects, as it did before the board: the callers keep what they had rather than read it as "no widget".
+  const [widgets, board] = await Promise.all([widgetsPlaced(), liveBoardOn()]);
   // A phone whose board is on counts as a phone with a widget, or the board freezes when Pane leaves the foreground.
   return widgets || board;
 }

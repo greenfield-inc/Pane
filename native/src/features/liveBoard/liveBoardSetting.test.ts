@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const phone = vi.hoisted(() => ({ widgets: false, supported: false, saved: null as string | null }));
+const phone = vi.hoisted(() => ({ widgets: false as boolean | 'fails', supported: false, saved: null as string | null }));
 
 vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: () => Promise.resolve(phone.saved), setItem: () => Promise.resolve() } }));
 vi.mock('../../../modules/pane-widgets', () => ({
-  widgetsPlaced: () => Promise.resolve(phone.widgets),
+  widgetsPlaced: () => (phone.widgets === 'fails' ? Promise.reject(new Error('WidgetListException')) : Promise.resolve(phone.widgets)),
   liveBoardSupported: () => Promise.resolve(phone.supported),
 }));
 
@@ -39,5 +39,10 @@ describe('the board\'s switch and the phone\'s registration (F-3)', () => {
     expect(useLiveBoardSetting.getState().supported).toBe(false);
     const withWidget = await launch({ supported: false, widgets: true });
     expect(await withWidget.silentUpdatesWanted()).toBe(true);
+  });
+
+  it('a failed widget check fails the question, so a refresh keeps the background task and the extension\'s computers', async () => {
+    const { silentUpdatesWanted } = await launch({ supported: true, widgets: 'fails' });
+    await expect(silentUpdatesWanted()).rejects.toThrow('WidgetListException');
   });
 });
