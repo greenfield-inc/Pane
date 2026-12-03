@@ -36,6 +36,7 @@ import { useShownApproval } from './approvalDeckStore';
 import { ApprovalPagerBar, PAGER_ISLAND_SPACE } from './ApprovalPager';
 import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalNeighbours, approvalPager, approvalParams, approvalWorkspace, connectedLink, isResolved, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { sessionApprovalOrder } from './sessionApprovals';
+import { useSessionTodoScope } from './useSessionTodoScope';
 import { SummaryTab } from './SummaryTab';
 import { ACTIVATE_GUARD_MS } from '@/features/controller/FocusScope';
 import { useControllerActions } from '@/features/controller/useControllerActions';
@@ -65,14 +66,16 @@ function leaveApprovals() {
  * last. `hintPaneId` is the Pane a push alert named, shown when the item can't be read. `list` is
  * the one of Approvals' lists it steps through: Waiting, Stale or Answered. Opened from a Session
  * (`sessionId`: its header's pill, its row's count or a Q-n in its chat), it steps through that
- * Session's waiting approvals alone, and Back returns to the Session.
+ * Session's waiting approvals alone (its to-dos' among them), and Back returns to the Session.
  */
 export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', sessionId }: { notifyId: string; hintPaneId?: string; list?: ApprovalList; sessionId?: string }) {
   useScreenJourney('approval', notifyId);
   const shared = useNotifyShared();
   const sort = useApprovalSort(state => state.sort);
   const scope = sessionId && list === 'waiting' ? 'session' as const : undefined;
-  const order = scope && sessionId ? sessionApprovalOrder(shared.data, sessionId) : approvalListOrder(shared.data, list, Date.now(), sort);
+  // Read on every approval screen (hooks can't be skipped), used only when one was opened from a Session.
+  const todos = useSessionTodoScope(sessionId ?? '');
+  const order = scope && sessionId ? sessionApprovalOrder(shared.data, sessionId, todos) : approvalListOrder(shared.data, list, Date.now(), sort);
   // The order this screen last showed, so an item that vanishes is followed by the one after it.
   const [shown, setShown] = useState<readonly string[]>([]);
   const selection = shared.data ? resolveSelection(order, notifyId, shown) : null;
