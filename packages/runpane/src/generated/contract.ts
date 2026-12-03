@@ -2607,7 +2607,7 @@ const CONTRACT_SECTION_11 = [
     "name": "report",
     "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
     "usage": [
-      "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
+      "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -2624,10 +2624,10 @@ const CONTRACT_SECTION_11 = [
     "name": "notify",
     "summary": "Ask the person a question, or tell them something, wherever they are, and get their answer back.",
     "usage": [
-      "runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
+      "runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
       "runpane notify --took <id|Q-n> <answer|question> [--status <text>] [--json] [--pane-dir <path>]",
       "runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]",
-      "runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
+      "runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
       "runpane notify --resume <id> [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
@@ -4048,9 +4048,19 @@ const CONTRACT_SECTION_12 = {
       "description": "notify: the card's subtitle: one or two sentences on why it matters (up to 240 characters)."
     },
     {
+      "name": "--headline",
+      "value": "<text>",
+      "description": "notify and report --state blocked: the card's headline on phones, widgets and the Watch, up to 40 characters on one line. Absent: Pane cuts one down from the title."
+    },
+    {
+      "name": "--subhead",
+      "value": "<text>",
+      "description": "notify and report --state blocked: the card's subhead there, up to 80 characters on one line. Absent: Pane cuts one down from the context."
+    },
+    {
       "name": "--choices",
       "value": "<json>",
-      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons."
+      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons."
     },
     {
       "name": "--detail",
@@ -5851,7 +5861,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "report": [
       "Usage:",
-      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
       "",
       "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
       "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -5876,6 +5886,8 @@ const CONTRACT_SECTION_13 = {
       "  --choices <json>               blocked: the question's buttons, as notify takes them: 1 to 9 of",
       "                                 [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
       "  --questions <json>             blocked, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
+      "  --headline <text>              blocked: the card on phones, widgets and the Watch, up to 40 characters",
+      "  --subhead <text>               blocked: why it matters there, up to 80 characters",
       "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
       "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -5888,10 +5900,10 @@ const CONTRACT_SECTION_13 = {
     ],
     "notify": [
       "Usage:",
-      "  runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
+      "  runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
       "  runpane notify --took <id|Q-n> <answer|question> [--status <text>] [--json] [--pane-dir <path>]",
       "  runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]",
-      "  runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
+      "  runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
       "  runpane notify --resume <id> [--json] [--pane-dir <path>]",
       "",
       "Asks the person a question, or tells them something, in Pane, and",
@@ -5907,7 +5919,9 @@ const CONTRACT_SECTION_13 = {
       "  --ui <ui>                      options, approve, ask, or info",
       "  --title <text>                 The question or update in one line, about 80 characters",
       "  --context <text>               Subtitle: why it matters, one or two sentences",
-      "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
+      "  --headline <text>              Phones, widgets and the Watch: what you need in up to 40 characters, one line",
+      "  --subhead <text>               With --headline: why it matters in up to 80 characters, one line",
+      "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true,\"short\":\"...\"}]",
       "  --questions <json>             options, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}], one pick each",
       "  --detail <text>                approve: the command or SQL to approve",
       "  --detail-label <text>          approve: label of the disclosure for --detail (default Show details)",
@@ -8690,7 +8704,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "report": [
       "Usage:",
-      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
       "",
       "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
       "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -8715,6 +8729,8 @@ const CONTRACT_SECTION_13 = {
       "  --choices <json>               blocked: the question's buttons, as notify takes them: 1 to 9 of",
       "                                 [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
       "  --questions <json>             blocked, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
+      "  --headline <text>              blocked: the card on phones, widgets and the Watch, up to 40 characters",
+      "  --subhead <text>               blocked: why it matters there, up to 80 characters",
       "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
       "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -8727,10 +8743,10 @@ const CONTRACT_SECTION_13 = {
     ],
     "notify": [
       "Usage:",
-      "  runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
+      "  runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
       "  runpane notify --took <id|Q-n> <answer|question> [--status <text>] [--json] [--pane-dir <path>]",
       "  runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]",
-      "  runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
+      "  runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
       "  runpane notify --resume <id> [--json] [--pane-dir <path>]",
       "",
       "Asks the person a question, or tells them something, in Pane, and",
@@ -8746,7 +8762,9 @@ const CONTRACT_SECTION_13 = {
       "  --ui <ui>                      options, approve, ask, or info",
       "  --title <text>                 The question or update in one line, about 80 characters",
       "  --context <text>               Subtitle: why it matters, one or two sentences",
-      "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
+      "  --headline <text>              Phones, widgets and the Watch: what you need in up to 40 characters, one line",
+      "  --subhead <text>               With --headline: why it matters in up to 80 characters, one line",
+      "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true,\"short\":\"...\"}]",
       "  --questions <json>             options, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}], one pick each",
       "  --detail <text>                approve: the command or SQL to approve",
       "  --detail-label <text>          approve: label of the disclosure for --detail (default Show details)",
@@ -15022,6 +15040,9 @@ const CONTRACT_SECTION_16 = {
             },
             "recommended": {
               "type": "boolean"
+            },
+            "short": {
+              "type": "string"
             }
           },
           "additionalProperties": false
@@ -15059,6 +15080,9 @@ const CONTRACT_SECTION_16 = {
                   },
                   "recommended": {
                     "type": "boolean"
+                  },
+                  "short": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": false
@@ -15068,6 +15092,9 @@ const CONTRACT_SECTION_16 = {
           "additionalProperties": false
         },
         "description": "A blocked report's several questions (--questions), each with its own buttons."
+      },
+      "compact": {
+        "$ref": "#/jsonSchemas/notifyCompact"
       },
       "todo": {
         "type": "string",
@@ -19504,6 +19531,12 @@ const CONTRACT_SECTION_16 = {
         "type": "boolean",
         "description": "Shade this choice as the one you recommend."
       },
+      "short": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 12,
+        "description": "The choice's button word on phones and the Watch, one line. Absent: Pane cuts one down from the label."
+      },
       "was": {
         "type": "string",
         "minLength": 1,
@@ -19691,6 +19724,9 @@ const CONTRACT_SECTION_16 = {
         "items": {
           "$ref": "#/jsonSchemas/notifyLink"
         }
+      },
+      "compact": {
+        "$ref": "#/jsonSchemas/notifyCompact"
       },
       "resume": {
         "type": "string",
@@ -23519,6 +23555,25 @@ const CONTRACT_SECTION_16 = {
       "queued": {
         "type": "boolean",
         "description": "The machine is busy: it starts when load comes down."
+      }
+    },
+    "additionalProperties": false
+  },
+  "notifyCompact": {
+    "description": "A card's small text for phones, widgets and the Watch, written once by the agent. A part left out is cut down from the card.",
+    "type": "object",
+    "properties": {
+      "headline": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40,
+        "description": "What you need, one line."
+      },
+      "subhead": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "Why it matters, one line."
       }
     },
     "additionalProperties": false
@@ -28105,6 +28160,28 @@ const CONTRACT_SECTION_17 = {
           "description": "With --state blocked, instead of --choices: 2 to 4 questions as `runpane notify --questions` takes them ({title, choices, why?}), each with its own buttons."
         },
         {
+          "name": "--headline",
+          "value": "<text>",
+          "required": false,
+          "description": "With --state blocked: the question card's headline on phones, widgets and the Watch, up to 40 characters.",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        {
+          "name": "--subhead",
+          "value": "<text>",
+          "required": false,
+          "description": "With --state blocked: its subhead there, up to 80 characters.",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
           "name": "--pane",
           "value": "<pane-id>",
           "required": false,
@@ -29698,6 +29775,28 @@ const CONTRACT_SECTION_17 = {
           "value": "<text>",
           "required": false,
           "description": "The card's subtitle: one or two sentences on why it matters, up to 240 characters."
+        },
+        {
+          "name": "--headline",
+          "value": "<text>",
+          "required": false,
+          "description": "Any ui but info: the card's headline on phones, widgets and the Watch, up to 40 characters on one line. Absent: Pane cuts one down from the title.",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        {
+          "name": "--subhead",
+          "value": "<text>",
+          "required": false,
+          "description": "Any ui but info: the card's subhead there, up to 80 characters on one line. Absent: Pane cuts one down from the context.",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
         },
         {
           "name": "--choices",
