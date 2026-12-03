@@ -41,6 +41,9 @@ struct WatchPaneRow: Equatable {
   var name: String
   /// Its last activity: the row's age counts from here.
   var at: Date
+  /// What to send the iPhone to have it open this Pane there
+  /// (`<computer>:pane:<id>`). Nil from an iPhone app that sends none.
+  var open: String?
 }
 
 struct WatchSnapshot: Equatable {
@@ -110,7 +113,8 @@ struct WatchSnapshot: Equatable {
   private static func rows(_ value: Any?) -> [WatchPaneRow] {
     (value as? [Any] ?? []).compactMap { item in
       guard let row = item as? [String: Any], let name = row["name"] as? String, !name.isEmpty else { return nil }
-      return WatchPaneRow(name: name, at: time(row["at"]))
+      let open = row["open"] as? String
+      return WatchPaneRow(name: name, at: time(row["at"]), open: open?.isEmpty == false ? open : nil)
     }
   }
 
@@ -291,7 +295,7 @@ enum WatchSample {
       #"{"id":"h1:question:n3","kind":"approval","from":"release-notes","question":"Q-36: What should the changelog title be?","at":\#(at - 2_460_000),"choices":[],"quick":[],"options":[],"reply":true}"#,
     ].prefix(needs).joined(separator: ",")
     let working = [("invoice-pdf", 120_000), ("login-rate-limit", 840_000), ("search-filters", 1_500_000), ("docs-site", 2_700_000)]
-      .map { #"{"name":"\#($0.0)","at":\#(at - $0.1)}"# }.joined(separator: ",")
+      .map { #"{"name":"\#($0.0)","at":\#(at - $0.1),"open":"h1:pane:\#($0.0)"}"# }.joined(separator: ",")
     let ready = #"{"name":"search-index","at":\#(at - 3_600_000)}"#
     return #"{"version":1,"updatedAt":\#(at),"state":"ready","unreachable":null,"counts":{"all":9,"needs":\#(needs),"working":4,"ready":1},"waiting":[\#(waiting)],"working":[\#(working)],"ready":[\#(ready)]}"#
   }

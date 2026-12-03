@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { oneTapAnswers, quickAnswers } from '@/features/widgets/buildSnapshot';
 import { WIDGET_SNAPSHOT_VERSION } from '@/features/widgets/widgetSnapshot';
 
-import { commandForWatchAnswer } from './watchAnswers';
+import { commandForWatchAnswer, openTargetForWatch } from './watchAnswers';
 
 // The watch targets and the phone's WatchLink have no test target, and a field name that drifts
 // leaves every watch on "Open Pane on iPhone" with nothing failing. So the Swift files are read
@@ -37,6 +37,9 @@ describe('the watch reads the snapshot the phone builds', () => {
     // The Panes under Working and Ready in the watch app's Recents: a name and a time each.
     expect(link).toContain('for key in ["working", "ready"]');
     for (const list of ['working', 'ready']) expect(reader).toContain(`root["${list}"]`);
+    // What a tap on such a row sends back, so the iPhone can open the Pane.
+    expect(link).toContain('"open": WatchLink.openValue(row["link"] as? String)');
+    expect(reader).toContain('row["open"]');
     for (const field of ['name', 'at']) {
       expect(link).toContain(`"${field}": row["${field}"]`);
       expect(reader).toContain(`row["${field}"]`);
@@ -95,5 +98,33 @@ describe('the buttons the watch offers', () => {
   it('each send back a value the phone turns into an answer', () => {
     const offered = [...quickAnswers({ ui: 'approve' }), ...quickAnswers({ ui: 'options', choices: [{ label: 'Merge' }, { label: 'Wait' }] })];
     for (const { value } of offered) expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value })).not.toBeNull();
+  });
+});
+
+describe('a tap in the watch app', () => {
+  const app = readFileSync(path.join(native, 'targets', 'watch', 'PaneWatchApp.swift'), 'utf8');
+  const screens = ['HomeView.swift', 'QuestionPage.swift', 'WatchLists.swift'].map(file => readFileSync(path.join(native, 'targets', 'watch', file), 'utf8')).join('\n');
+
+  it('never lands on a disabled control or a link with no destination', () => {
+    // A disabled button and a NavigationLink that finds no destination both do nothing, silently.
+    expect(screens).not.toContain('.disabled(');
+    expect(screens).not.toContain('NavigationLink');
+  });
+
+  it('says what it is doing before anything is sent', () => {
+    const send = app.slice(app.indexOf('func send(_ value: String, to id: String)'));
+    expect(send.indexOf('say(')).toBeGreaterThan(0);
+    expect(send.indexOf('say(')).toBeLessThan(send.indexOf('Task {'));
+  });
+
+  it('opens a Pane row on the iPhone in the form the phone reads', () => {
+    expect(screens).toContain('model.send("open", to: open)');
+    expect(openTargetForWatch('devbox:pane:apk')).toEqual({ hostProfileId: 'devbox', paneId: 'apk' });
+  });
+
+  it('checks the link with a message the iPhone answers without JavaScript', () => {
+    expect(app).toContain('["ping": true]');
+    expect(link).toContain('message["ping"] != nil');
+    expect(link).toContain('"status": "pong"');
   });
 });

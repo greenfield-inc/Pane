@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { commandForWatchAnswer, openTargetForWatch, watchAnswerHandler, watchResult, type WatchAnswer, type WatchAnswerResult } from './watchAnswers';
+import { commandForWatchAnswer, openForWatch, openTargetForWatch, watchAnswerHandler, watchResult, type WatchAnswer, type WatchAnswerResult } from './watchAnswers';
 
 describe('an answer tapped on the watch', () => {
   it('becomes the command an alert button sends, for the computer in the question id', () => {
@@ -19,6 +19,19 @@ describe('an answer tapped on the watch', () => {
     expect(openTargetForWatch('devbox:pane:apk')).toEqual({ hostProfileId: 'devbox', paneId: 'apk' });
     expect(openTargetForWatch('devbox')).toBeNull();
     expect(openTargetForWatch(':pane:apk')).toBeNull();
+  });
+
+  it('says so when Open on iPhone could not post its alert, and never that an answer may have been sent', async () => {
+    const post = vi.fn(async () => undefined);
+    expect(await openForWatch('devbox:question:q-1', { allowed: async () => true, post })).toMatchObject({ status: 'opened' });
+    expect(post).toHaveBeenCalledWith({ hostProfileId: 'devbox', notifyId: 'q-1' });
+    const failed = await openForWatch('devbox:pane:apk', { allowed: async () => true, post: async () => { throw new Error('boom'); } });
+    expect(failed.status).toBe('retry');
+    expect(failed.message).toMatch(/^Not opened/);
+    const off = vi.fn(async () => undefined);
+    expect((await openForWatch('devbox:pane:apk', { allowed: async () => false, post: off })).message).toMatch(/alerts are off/);
+    expect(off).not.toHaveBeenCalled();
+    expect((await openForWatch('devbox', { allowed: async () => true, post })).status).toBe('refused');
   });
 
   it('keeps a computer id and a notify id that hold colons', () => {
