@@ -7,10 +7,17 @@
 # Fast path: this hook runs before every Bash call, and on Windows each
 # subprocess (cat, jq, sed, grep) costs tens of milliseconds or more. Read
 # stdin and rule out non-Terraform input with shell builtins only; the case
-# match is case-insensitive, like the grep -i checks below.
+# match is case-insensitive, like the grep -i checks below. Quote characters
+# are removed from a probe copy first, so a keyword split by empty quotes
+# (terra''form, or terra""form, which the JSON carries as terra\"\"form) still matches, as it
+# did when the checks below stripped quoted text.
 IFS= read -r -d '' INPUT || true
+PROBE=${INPUT//\'/}
+PROBE=${PROBE//\\\"/}
 shopt -s nocasematch
-case "$INPUT" in
+# Keep these names the same as the (terraform|tofu|terragrunt) regexes below:
+# a name missing here is allowed without ever being checked.
+case "$PROBE" in
   *terraform*|*tofu*|*terragrunt*) ;;
   *) exit 0 ;;
 esac
