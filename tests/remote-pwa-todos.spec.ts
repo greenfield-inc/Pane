@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { NotifyItem, NotifySharedState } from '../shared/types/notify';
+import type { NotifyItem, NotifyRemoteCommand, NotifySharedState } from '../shared/types/notify';
 import type { TodoAction, TodoActivity, TodoAttachment, TodoCreateInput, TodoDetail, TodoListRow, TodoRecord, TodosSnapshot } from '../shared/types/todos';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 import { emitRemoteHostEvent, openConnectedRemotePwa } from './remotePwaMock';
@@ -110,8 +110,8 @@ class TodoHost {
   }
 
   /** Whether an answer command names the version Q-11 is at now; one that names none is taken, as from an older screen. */
-  takes(command: JsonValue | undefined): boolean {
-    const named = command && typeof command === 'object' && !Array.isArray(command) ? command.version : undefined;
+  takes(command: NotifyRemoteCommand): boolean {
+    const named = command.type === 'answer' ? command.version : undefined;
     return named === undefined || named === this.version;
   }
 
@@ -177,7 +177,8 @@ async function openTodos(page: Page): Promise<TodoHost> {
       case 'notify:remote-snapshot': result = todoHost.shared(); break;
       case 'notify:remote-command':
         todoHost.commands.push(args[0] ?? null);
-        if (!todoHost.takes(args[0])) {
+        // SAFETY: the PWA sends one NotifyRemoteCommand.
+        if (!todoHost.takes((JSON.parse(raw) as { args: [NotifyRemoteCommand] }).args[0])) {
           await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'ERR_NOTIFY_CHANGED', message: 'This question changed: invoice-pdfs updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent.', next: 'Review the new version, then answer again.' } }) });
           return;
         }
