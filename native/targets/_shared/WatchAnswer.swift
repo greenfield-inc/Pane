@@ -26,6 +26,7 @@ struct WatchAnswerOutcome: Equatable {
     if self == .unreachable { return "iPhone not reachable" }
     switch status {
     case "sent": return "Sent"
+    case "opened": return "Look at your iPhone"
     case "unconfirmed": return "Check your iPhone"
     // The computer's reason (already answered, withdrawn) is in the app, which a tap opens.
     case "refused": return "Not sent. Tap for why."
@@ -130,9 +131,12 @@ enum WatchAnswerRoute {
 struct PaneAnswerIntent: AppIntent {
   static let title: LocalizedStringResource = "Answer in Pane"
   static let isDiscoverable = false
-  // From watchOS 26 Apple prefers `supportedModes`; this is the spelling
-  // that also works on watchOS 11.
+  // The intent runs in the watch app, in front. `openAppWhenRun` is the
+  // spelling watchOS 11 to 25 reads; watchOS 26 deprecates it for
+  // `supportedModes`, so both are given.
   static let openAppWhenRun = true
+  @available(watchOS 26.0, *)
+  static var supportedModes: IntentModes { .foreground(.immediate) }
 
   /// The question's id in the snapshot.
   @Parameter(title: "Question") var question: String
