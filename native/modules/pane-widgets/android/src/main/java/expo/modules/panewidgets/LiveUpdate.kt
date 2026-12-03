@@ -192,15 +192,23 @@ internal object LiveUpdate {
       .setProgress(counts.all)
   }
 
-  /** "Live progress": silent, no badge. Turning it off in Android's settings leaves the question alerts on (V-D5). */
+  /**
+   * "Live progress": no sound, no vibration, no badge. Turning it off in Android's settings leaves
+   * the question alerts on (V-D5). Default importance, not low: Android leaves low ("silent")
+   * notifications off the Lock Screen, where the board's counts belong. The channel's own Lock
+   * Screen visibility is private, so Android draws the public version there (counts only) even
+   * when the person lets other apps show sensitive content on a locked phone (V-D3).
+   */
   @RequiresApi(Build.VERSION_CODES.O)
   private fun ensureChannel(context: Context, manager: NotificationManager) {
     if (manager.getNotificationChannel(CHANNEL) != null) return
-    val channel = NotificationChannel(CHANNEL, "Live progress", NotificationManager.IMPORTANCE_LOW).apply {
+    val channel = NotificationChannel(CHANNEL, "Live progress", NotificationManager.IMPORTANCE_DEFAULT).apply {
       description = context.getString(R.string.pw_live_channel_description)
       setShowBadge(false)
       setSound(null, null)
       enableVibration(false)
+      enableLights(false)
+      lockscreenVisibility = Notification.VISIBILITY_PRIVATE
     }
     manager.createNotificationChannel(channel)
   }
