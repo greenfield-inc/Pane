@@ -2,9 +2,31 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionPanelLayout } from '@shared/types/panels';
 
-import { followOpen, focusedTab, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { besideOwnTab, followOpen, focusedTab, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 
 const shown = new Set(['chat', 'term', 'page', 'file']);
+
+describe('besideOwnTab', () => {
+  const tabs = [
+    { id: 'page', view: 'browser' as const },
+    { id: 'term', view: 'terminal' as const },
+    { id: 'chat', view: 'chat' as const },
+  ];
+
+  it('keeps the Session\'s chat on the left while an approval shows on the right', () => {
+    expect(besideOwnTab(tabs, 'chat')).toBe('chat');
+  });
+
+  it('falls back to the Pane\'s first chat or terminal', () => {
+    expect(besideOwnTab(tabs)).toBe('term');
+    expect(besideOwnTab(tabs, 'gone')).toBe('term');
+  });
+
+  it('is null when the Pane has only tabs that open on the right, so the approval shows alone', () => {
+    expect(besideOwnTab([{ id: 'page', view: 'browser' }, { id: 'diff', view: 'diff' }], 'chat')).toBeNull();
+    expect(besideOwnTab([])).toBeNull();
+  });
+});
 
 /** The desktop's terminal on the left and a page on the right, as `panels:get-layout` returns it. */
 function desktopSplit(focusedGroupId: string, direction: 'row' | 'column' = 'row'): SessionPanelLayout {

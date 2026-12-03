@@ -1,5 +1,9 @@
 import { Alert } from 'react-native';
 
+import type { NotifySharedState } from '@shared/types/notify';
+
+import { sessionApprovalToOpen } from '@/features/approvals/sessionApprovals';
+import { openSessionApproval } from '@/features/approvals/SessionApprovalsPill';
 import { useOpenFromHome } from '@/features/layout/wideLayout';
 import { useSetSessionPaused, useUpdateSession } from '@/features/sessions/hooks';
 import { toastFailure } from '@/ui';
@@ -30,6 +34,16 @@ export function usePaneActions() {
     },
     openSession(sessionId: string) {
       open({ pathname: '/session/[sessionId]', params: { sessionId } });
+    },
+    /**
+     * A Session row's waiting count (Home's rows and the rail's badge): the Session, with its newest
+     * approval open over it, as the desktop's count opens both. Back from the approval lands in the
+     * Session. When what waits is no approval (a Pane at its terminal prompt), only the Session opens.
+     */
+    openSessionApprovals(sessionId: string, approvals: NotifySharedState | undefined) {
+      open({ pathname: '/session/[sessionId]', params: { sessionId } });
+      const id = sessionApprovalToOpen(approvals, sessionId);
+      if (id) openSessionApproval(sessionId, { id, list: 'waiting' });
     },
     togglePanePinned(paneId: string) {
       toggleFavorite(paneId).catch(fail('Couldn’t update pinned panes'));

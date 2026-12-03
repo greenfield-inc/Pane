@@ -21,6 +21,8 @@ import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
+import { SessionApprovalMentions } from '../approvals/ApprovalMentions';
+import { SessionApprovalsPill } from '../approvals/SessionApprovalsPill';
 import { BrowserTab } from '../browser/BrowserTab';
 import { DeviceTab } from '../device/DeviceTab';
 import { DiffEditorTab, DiffTab } from '../diff/DiffTab';
@@ -71,7 +73,7 @@ import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './Pa
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
-import { closeBeside, focusedTab, followOpen, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { besideOwnTab, closeBeside, focusedTab, followOpen, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
 import { TerminalTopBar } from './TerminalTopBar';
@@ -91,8 +93,10 @@ const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:
  * A pane's tabs, laid out like the web app on a phone: the host bar and tabs
  * on top, then the open tab. A terminal shows xterm with the composer box
  * below; other tabs get a view for their type. With a `session`, it shows
- * that Session's workspace pane, its agent chat first. The approval screen
- * passes its own `topBar` and its own tabs (`leading`), which open first.
+ * that Session's workspace pane, its agent chat first, with its waiting
+ * approvals a tap away in the top bar. The approval screen passes its own
+ * `topBar` and its own tabs (`leading`), which open first; beside the docked
+ * Home, where two columns fit, its tab shows on the right of the chat.
  */
 export function TerminalScreen({ paneId, session, topBar, leading }: {
   paneId: string;
@@ -184,7 +188,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const split: SplitState = { left: panel?.id ?? null, right: right?.id ?? null, focus: right && focus === 'right' ? 'right' : 'left' };
   // Decide the split from the width this screen lands at, not the wider one it is laid out at while Home's column moves.
   const landing = use(LandingWidth);
-  const twoColumns = right !== undefined && splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
+  const fitsTwo = splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
+  const twoColumns = right !== undefined && fitsTwo;
+  // Beside the docked Home a screen's own tab (an approval) takes the right column, and the Pane's
+  // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`homeColumn`).
+  const besideOwn = leadingTab && wide ? besideOwnTab(panels.map(candidate => ({ id: candidate.id, view: tabView(candidate) })), session?.panel.id) : null;
+  const ownBeside = panels.find(candidate => candidate.id === besideOwn) ?? null;
+  const ownSplit = ownBeside !== null && fitsTwo;
   const focusedPanel = right && focusedTab(split) === right.id ? right : panel;
   // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
   const columnOf = (tab: ToolPanel | undefined): Column | undefined => (wide && tab ? homeColumn(tabView(tab)) : undefined);
@@ -215,14 +225,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // Home folds to its rail when that makes room for both columns.
   const makeRoom = useEffectEvent(() => {
     const layout = useWideLayout.getState();
-    if (!layout.wide || layout.collapsed || twoColumns || contentWidth === 0) return;
+    if (!layout.wide || layout.collapsed || twoColumns || ownSplit || contentWidth === 0) return;
     if (splitFits(contentWidth + columnWidth(layout.window.width) - RAIL_WIDTH)) useWideLayout.setState({ collapsed: true });
   });
   // Also once the content's width is known: a reopened split can be set before the first layout.
   const widthKnown = contentWidth > 0;
   useEffect(() => {
-    if (right) makeRoom();
-  }, [right?.id, widthKnown]);
+    if (right || ownBeside) makeRoom();
+  }, [right?.id, ownBeside?.id, widthKnown]);
   // Opening a Session shows the desktop's split, and follows it while open; rearranging here stays here.
   const mirror = splitFromLayout(hostLayout.data, new Set(panels.map(candidate => candidate.id)));
   const mirrorKey = mirror ? `${mirror.left}|${mirror.right}|${mirror.focus}` : null;
@@ -339,6 +349,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   return (
     <ColumnActive value={focused}>
     <ShareDestination value={session?.session.id ?? paneId}>
+    <MentionsOf sessionId={session?.session.id}>
     <KeyboardAvoider
       testID="pane-detail-screen"
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
@@ -347,7 +358,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     >
       {/* A watched terminal pans sideways, and a screen's own tabs can take a sideways flick (an approval's card), so swipe-back there starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) && !(leadingTab && leading?.edgeBack) }} />
-      {topBar ?? <TerminalTopBar paneName={title} onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined} />}
+      {topBar ?? (
+        <TerminalTopBar
+          paneName={title}
+          onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
+          trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
+        />
+      )}
       {/* An approval's layout is final once the tabs and the tab body stop moving (perf marks). */}
       <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
         {/* Tab lists of recent Panes are kept on the phone, so this skeleton shows only for a Pane never opened here. */}
@@ -365,11 +382,21 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         </SkeletonSwap>
       </View>
       <View style={styles.fill} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `body=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
-      {leading ? <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} /> : null}
-      {leadingTab ? null : (
+      {/* One row whether or not the screen's own tab shares it, so its body keeps its state through a fold. */}
       <View style={styles.row}>
         {/* The left column keeps its place in the tree, so a tab opening beside it keeps its draft and keyboard. */}
-        {twoColumns || focusedPanel === panel ? (
+        {leadingTab ? (ownSplit ? (
+          <TabColumn
+            key="left"
+            {...columnProps}
+            panel={ownBeside}
+            actions={leftActions}
+            focused={false}
+            // The controller drives the screen's own tab (an approval's card), not the chat beside it.
+            controllerActive={false}
+            empty={null}
+          />
+        ) : null) : twoColumns || focusedPanel === panel ? (
           <TabColumn
             key="left"
             {...columnProps}
@@ -406,16 +433,32 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             empty={null}
           />
         ) : null}
+        {leading ? (
+          <View
+            key="own"
+            testID={ownSplit ? 'split-own-column' : undefined}
+            style={leadingTab ? [styles.fill, ownSplit && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border }] : styles.hidden}
+          >
+            <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} />
+            {/* In its own column the footer (an approval's pager) stays under the card, and the chat's box reaches the bottom. */}
+            {leadingTab && ownSplit ? leading.footer : null}
+          </View>
+        ) : null}
       </View>
-      )}
       </View>
-      {leadingTab ? leading?.footer : null}
+      {leadingTab && !ownSplit ? leading?.footer : null}
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
     </KeyboardAvoider>
+    </MentionsOf>
     </ShareDestination>
     </ColumnActive>
   );
+}
+
+/** In a Session, a "Q-n" in its tabs' Markdown opens that Session's open approval. */
+function MentionsOf({ sessionId, children }: { sessionId: string | undefined; children: ReactNode }) {
+  return sessionId ? <SessionApprovalMentions sessionId={sessionId}>{children}</SessionApprovalMentions> : children;
 }
 
 /** A screen's own tabs ahead of the Pane's, picked through the `panelId` route param like the rest; the first opens when none is picked. */

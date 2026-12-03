@@ -143,6 +143,8 @@ export function HomeScreen() {
   const markOf = (key: string) => (all ? machineOf(key) : undefined);
   const sayOffline = offlineAlert(feeds, chipMachines);
   const waitingBySession = sessionWaiting(board, held);
+  // A Session's count is a button of its own: the Session, on its newest approval.
+  const openWaiting = (sessionId: string) => actions.openSessionApprovals(sessionId, here.notify.data);
   // What waits on you that the phone hasn't shown you yet ("+N"). The machines here whose lists are
   // all in decide what is gone; Needs you on screen shows everything, and its rows say which were new.
   const things = waitingThings(board, held);
@@ -173,6 +175,7 @@ export function HomeScreen() {
     actions,
     background,
     waitingFor: sessionId => waitingBySession.get(sessionKey(profile.id, sessionId)) ?? 0,
+    onOpenWaiting: openWaiting,
     freshFor: row => ('sessionId' in row ? fresh.bySession.get(sessionKey(profile.id, row.sessionId)) ?? 0 : freshPane(profile.id, row.paneId)),
     onToggleSection: toggleSection,
     onToggleSession: sessionId => toggleSession(profile.id, sessionId),
@@ -242,7 +245,7 @@ export function HomeScreen() {
         return (
           <View style={styles.below}>
             <OpenMark open={item.row.type === 'pane' ? isOpen('/pane/[paneId]', item.row.pane.id, item.row.machineKey) : isOpen('/session/[sessionId]', item.row.session.id, item.row.machineKey)}>
-              <RecentRowView row={item.row} waiting={item.row.type === 'session' ? waitingBySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : 0} fresh={item.row.type === 'session' ? fresh.bySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : freshPane(item.row.machineKey, item.row.pane.id)} machine={machineOf(item.row.machineKey)} currentKey={profile.id} actions={actions} onOpen={() => openRecentRow(item.row, profile.id, actions, sayOffline)} />
+              <RecentRowView row={item.row} waiting={item.row.type === 'session' ? waitingBySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : 0} fresh={item.row.type === 'session' ? fresh.bySession.get(sessionKey(item.row.machineKey, item.row.session.id)) ?? 0 : freshPane(item.row.machineKey, item.row.pane.id)} machine={machineOf(item.row.machineKey)} currentKey={profile.id} actions={actions} onOpen={() => openRecentRow(item.row, profile.id, actions, sayOffline)} onOpenWaiting={openWaiting} />
             </OpenMark>
           </View>
         );
@@ -400,6 +403,7 @@ export function HomeScreen() {
         currentKey={profile.id}
         actions={actions}
         onOpen={() => openRecentRow(row, profile.id, actions, sayOffline)}
+        onOpenWaiting={openWaiting}
       />
     </OpenMark>
   );
@@ -567,7 +571,11 @@ export function HomeScreen() {
         recent={railRecents(recentRows, {
           waitingIn: row => waitingBySession.get(sessionKey(row.machineKey, row.session.id)) ?? 0,
           isOpen: row => row.type === 'pane' ? isOpen('/pane/[paneId]', row.pane.id, row.machineKey) : isOpen('/session/[sessionId]', row.session.id, row.machineKey),
-        }).map(({ row, ...item }) => ({ ...item, onOpen: () => openRecentRow(row, profile.id, actions, sayOffline) }))}
+        }).map(({ row, ...item }) => ({
+          ...item,
+          onOpen: () => openRecentRow(row, profile.id, actions, sayOffline),
+          onOpenWaiting: row.type === 'session' && row.machineKey === profile.id && !row.stale ? () => openWaiting(row.session.id) : undefined,
+        }))}
         onExpand={() => setCollapsed(false)}
         onSelectTile={next => {
           selectTile(next);
