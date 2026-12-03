@@ -180,7 +180,7 @@ are no tabs on the phone.
 - **Home** has an **Autopilot** bar under its four tiles, whichever tile is
   selected, while Autopilot is on for that computer; the collapsed rail of a
   wide window has Autopilot's mark. Before Start the bar carries **Start**,
-  which starts Autopilot and opens it, and reads "Walk these with Autopilot"
+  which starts Autopilot and opens it, and reads "Autopilot · Walk these"
   over Needs you; then it says Paused, or what it is walking, with how many
   items are open on the stack. With **All** selected, every saved computer
   with Autopilot on has its own bar, marked with that computer; tapping

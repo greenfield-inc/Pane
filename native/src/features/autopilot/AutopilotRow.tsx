@@ -15,7 +15,7 @@ import { useAutopilotControl } from './hooks';
 /**
  * Home's Autopilot bar (D-75), under the tiles whichever one is selected, for a computer whose
  * Autopilot is on (`autopilotEntries`). Before Start it carries Start (which starts it and opens
- * it) and reads "Walk these with Autopilot" over Needs you's list (`walkThese`), "Not started"
+ * it) and reads "Autopilot · Walk these" over Needs you's list (`walkThese`), its name alone
  * elsewhere; then it says Running, Paused or Sentinel, with how many items are open on its stack.
  * On All it wears its computer's mark, and another computer's bar (`otherMachineKey`) switches to
  * that computer and opens Autopilot there, where Start is.
@@ -57,17 +57,12 @@ export function AutopilotRow({ snapshot, walkThese = false, machine, otherMachin
       >
         <Icon ios="location" android="near_me" size={15} color={colors.autopilot} />
         {machine ? <MachineMark os={machine.os} slot={machine.slot} state={machine.state} size={12} /> : null}
-        {state.kind === 'start' && walkThese ? (
-          <Text testID="autopilot-row-state" variant="subhead" numberOfLines={1} style={styles.text}>
-            {'Walk these with '}
-            <Text variant="subhead" style={styles.bold}>Autopilot</Text>
-          </Text>
-        ) : (
-          <Text testID="autopilot-row-state" variant="subhead" tone="secondary" numberOfLines={1} style={styles.text}>
-            <Text variant="subhead" style={styles.bold}>Autopilot</Text>
-            {` · ${state.kind === 'start' ? 'Not started' : detail}`}
-          </Text>
-        )}
+        {/* Its name leads, so a narrow column cuts the words after it, never the name. */}
+        <Text testID="autopilot-row-state" variant="subhead" tone="secondary" numberOfLines={1} style={styles.text}>
+          <Text variant="subhead" style={styles.bold}>Autopilot</Text>
+          {/* Beside Start, "Not started" would only repeat it. */}
+          {state.kind !== 'start' ? ` · ${detail}` : walkThese ? ' · Walk these' : canStart ? '' : ' · Not started'}
+        </Text>
         {canStart ? (
           <Pressable
             testID="autopilot-row-start"
