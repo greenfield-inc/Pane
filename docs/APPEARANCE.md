@@ -36,6 +36,10 @@ The command palette, menus, dropdowns, context menus, popovers, dialogs and toas
 
 **Reduce transparency** (Settings > Appearance, or the system's own setting where Chromium reports it as `prefers-reduced-transparency`) draws every floating surface in the solid raised colour, and a dialog's scrim at 92%. High contrast and High Legibility do the same, and draw the edge and inner lines back. `tests/glass-overlays.spec.ts` sweeps every theme with the palette, a menu and a dialog open.
 
+## Motion
+
+Floating glass fades in and out with its blur, 160 ms in and 110 ms out (`--duration-glass-in`, `--duration-glass-out`). The fade starts one frame in, so the palette already shows on the frame after its shortcut, and its input has focus at once. A dialog its caller unmounts while open fades out as an inert copy (`components/ui/glassExit.ts`); `Modal`'s `instant` (the controller's sheets) skips the fade. The sidebar docks: opening, it slides in from the window's edge over 0.22 s and the content moves over beside it; closing takes 0.17 s. It never covers content. The content keeps its wide width while it moves and changes width once, so a terminal beside it refits once behind its loading overlay: at the end of an open, at the start of a close (`hooks/useSidebarDock.ts`). With Reduce Motion the fades take 120 ms (`--duration-crossfade`) and the sidebar crossfades the whole window in 120 ms instead of sliding. `tests/motion.spec.ts` checks the timings and that no frame of the dock puts the sidebar over the content.
+
 ## First paint
 
 At startup the persisted config selects Electron's `nativeTheme` source. Main passes the four-field appearance snapshot through an argv argument and selects a cached, theme-specific BrowserWindow background colour. The preload decodes the snapshot synchronously; the HTML bootstrap resolves System against `prefers-color-scheme` and stamps the full class chain and the window base before React mounts. The provider then owns live OS updates, persistence, rollback, window controls, terminal, and editor updates. A versioned local cache and legacy `localStorage.theme` are fallback-only.

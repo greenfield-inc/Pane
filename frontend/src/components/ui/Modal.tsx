@@ -5,6 +5,7 @@ import { X } from 'lucide-react';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
 import { useScrollSurface } from '../../hooks/useScrollSurface';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
+import { leaveClosingCopies } from './glassExit';
 
 export interface ModalProps {
   isOpen: boolean;
@@ -19,11 +20,8 @@ export interface ModalProps {
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   restoreFocusOnClose?: boolean;
   /**
-   * Opens with no entrance animation at all. Set it on a surface reached by
-   * keyboard dozens or hundreds of times a day — the command palette — where an
-   * entrance is not polish, it is the gap between pressing the shortcut and
-   * being able to type. Raycast's palette has no open animation for exactly
-   * this reason.
+   * Opens and closes with no fade at all (index.css, "Floating glass motion").
+   * The controller's sheets use it: a pad press expects the sheet at once.
    */
   instant?: boolean;
   /** `right` docks the dialog to the window's right edge at full height, as a side drawer. */
@@ -52,6 +50,8 @@ export const Modal: React.FC<ModalProps> = ({
   placement = 'center',
 }) => {
   const contentRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const fadesOnUnmountRef = useCommittedRef(isOpen && !instant);
   const openerRef = useRef<HTMLElement | null>(null);
   const didRestoreRef = useRef(false);
   const restoreFocusRef = useCommittedRef(restoreFocusOnClose);
@@ -69,6 +69,11 @@ export const Modal: React.FC<ModalProps> = ({
       opener.focus();
     }
   };
+
+  // Unmounted while open by its caller: fade out a copy, as a closing dialog does.
+  useLayoutEffect(() => () => {
+    if (fadesOnUnmountRef.current) leaveClosingCopies([overlayRef.current, contentRef.current]);
+  }, [fadesOnUnmountRef]);
 
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -91,16 +96,20 @@ export const Modal: React.FC<ModalProps> = ({
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay
+          ref={overlayRef}
           className={cn(
             // One blur per overlay: the dialog's own glass, not the scrim (index.css, "Floating glass").
             'pane-glass-scrim fixed inset-0 z-modal-backdrop bg-modal-overlay',
-            !instant && 'animate-modal-overlay-enter',
           )}
+          data-motion={instant ? 'instant' : undefined}
         />
         <Dialog.Content
           ref={contentRef}
           data-pane-part="dialog"
+          data-motion={instant ? 'instant' : undefined}
           aria-modal="true"
+          // Closing, it stays a moment while its glass fades: out of reach of assistive tech by then.
+          aria-hidden={isOpen ? undefined : true}
           aria-describedby={undefined}
           className={cn(
             'fixed z-modal outline-none',
@@ -133,7 +142,6 @@ export const Modal: React.FC<ModalProps> = ({
                 'pane-glass pane-glass-dialog relative w-full overflow-hidden flex flex-col',
                 // mx-auto keeps a panel that a caller narrows with className centered in the positioned box.
                 placement === 'right' ? 'h-full' : 'mx-auto max-h-[calc(100vh-2rem)]',
-                !instant && 'animate-modal-enter',
                 className,
               )}
             >

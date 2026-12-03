@@ -6,6 +6,7 @@ import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { Kbd } from './Kbd';
 import { initialActiveIndex } from './dropdownNavigation';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
+import { useGlassExit } from '../../hooks/useGlassExit';
 import { Tooltip } from './Tooltip';
 import { Check } from 'lucide-react';
 
@@ -134,6 +135,7 @@ export function Dropdown({
   const triggerRef = useRef<HTMLElement>(null);
   const contextFocus = useRef<HTMLElement | null>(null);
   const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const menu = useGlassExit(isOpen, contentRef);
 
   /** `focusBefore`: what had focus before the trigger took it, when the caller moved focus first. */
   const openContextMenu = (focusBefore: Element | null = document.activeElement) => {
@@ -405,10 +407,14 @@ export function Dropdown({
       </Slot>
 
       {/* Dropdown Menu - rendered via portal to escape overflow clipping */}
-      {isOpen && createPortal(
+      {menu.shown && createPortal(
         <div
-          id={menuId}
+          id={menu.closing ? undefined : menuId}
           ref={contentRef}
+          // Closed, it stays while its glass fades out, out of reach.
+          data-state={menu.closing ? 'closed' : 'open'}
+          aria-hidden={menu.closing || undefined}
+          inert={menu.closing}
           role={formLabel ? 'dialog' : 'menu'}
           aria-label={formLabel ?? menuLabel}
           aria-orientation={formLabel ? undefined : 'vertical'}

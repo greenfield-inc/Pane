@@ -598,10 +598,9 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       isOpen={isOpen}
       onClose={onClose}
       initialFocusRef={inputRef}
-      // Cmd+Shift+P is a hundred-times-a-day reflex. Anything between the
-      // keystroke and a focused input reads as the app being slow, not as
-      // polish, so the launcher does not animate in.
-      instant
+      // Cmd+Shift+P is a hundred-times-a-day reflex: it fades in with its glass
+      // but is already showing on the frame after the key, and the input has
+      // focus at once (index.css, "Floating glass motion").
       closeOnEscape={!actionsItem}
       showCloseButton={false}
       size="xl"

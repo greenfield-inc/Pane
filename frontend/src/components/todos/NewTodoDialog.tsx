@@ -276,7 +276,7 @@ export function NewTodoDialog({ onClose, onCreated }: NewTodoDialogProps) {
         >
           <Dialog.Title className="sr-only">New to-do</Dialog.Title>
           <PortalContainerProvider value={portalContainer}>
-            <div className="pane-glass pane-glass-dialog flex flex-col text-[13px] text-text-primary animate-modal-enter">
+            <div className="pane-glass pane-glass-dialog flex flex-col text-[13px] text-text-primary">
             <div className="flex items-center gap-2 px-3.5 pt-3 text-[12.5px] text-text-tertiary">
               <span className={cn(TODOS_DIALOG_CHIP, 'cursor-default hover:border-border-primary')}>
                 <b className="font-medium text-text-primary">New Session for this to-do</b>
