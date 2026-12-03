@@ -598,10 +598,16 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
       <section
         aria-label="Approvals"
         // Stacked (a narrow window), the list takes the height when nothing shows beside it.
-        className={cn('pane-approvals-list flex min-h-0 flex-col border-b border-border-primary bg-bg-secondary min-[1100px]:max-h-none min-[1100px]:w-[400px] min-[1100px]:flex-none min-[1100px]:shrink-0 min-[1100px]:border-b-0 min-[1100px]:border-r', !besideShown ? 'flex-1' : 'max-h-[45%] shrink-0')}
+        className={cn('pane-approvals-list relative flex min-h-0 flex-col border-b border-border-primary bg-bg-secondary min-[1100px]:max-h-none min-[1100px]:w-[400px] min-[1100px]:flex-none min-[1100px]:shrink-0 min-[1100px]:border-b-0 min-[1100px]:border-r', !besideShown ? 'flex-1' : 'max-h-[45%] shrink-0')}
         style={listSized ? { width: listResize.renderedPx } : undefined}
         data-testid="approvals-queue"
       >
+        {/* On the list's right edge, as Autopilot's chat does: the open approval beside it clips
+            on Layers (a rounded platform), so the handle and its focus ring live on this side. */}
+        {listSized && (
+          <OuterResizeSeparator label="Resize approvals list" orientation="vertical" value={listResize.effectivePx}
+            minimum={listResize.floor} maximum={listResize.cap} className="!left-auto -right-1" {...listResize.separatorHandlers} />
+        )}
         <header className="flex h-[50px] shrink-0 items-center gap-2.5 px-4">
           <h1 className="text-[15px] font-semibold text-text-primary">Approvals</h1>
           <div role="tablist" aria-label="Approvals" className="inline-flex gap-0.5 rounded-[9px] bg-surface-tertiary p-[3px] text-[12.5px]">
@@ -692,11 +698,6 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
       <section aria-label="Beside the approval" className={cn('pane-approvals-beside relative min-h-0 min-w-0 flex-1 flex-col', !besideShown ? 'hidden min-[1100px]:flex' : 'flex')} data-testid={APPROVALS_BESIDE_ID}>
         {/* Below the approval's header and tabs, as in a Session's column. */}
         <FindBar panelId={APPROVALS_SCREEN_FIND_ID} className={selected ? 'top-[5.5rem]' : undefined} />
-        {/* On the list's edge (this section's left), above the list's own border. */}
-        {listSized && (
-          <OuterResizeSeparator label="Resize approvals list" orientation="vertical" value={listResize.effectivePx}
-            minimum={listResize.floor} maximum={listResize.cap} {...listResize.separatorHandlers} />
-        )}
         {selected && (
           <ApprovalColumn
             surface="approvals"
