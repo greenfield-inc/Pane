@@ -36,7 +36,7 @@ enum WidgetAppearance: String, AppEnum {
 /// Light and Dark apply where iOS lets a widget keep its colours. In iOS's
 /// tinted and clear home-screen styles, in StandBy's night mode and on the lock
 /// screen the system draws every widget in one colour, whatever is picked here.
-struct AppearanceIntent: PaneWidgetIntent {
+struct AppearanceIntent: WidgetConfigurationIntent, PaneWidgetIntent {
   static let title: LocalizedStringResource = "Appearance"
   static let description = IntentDescription("How this widget looks.")
 
@@ -65,7 +65,7 @@ enum RecentShow: String, AppEnum {
 /// placed before this type existed was set up with `AppearanceIntent`; iOS
 /// may not carry its Appearance pick over, in which case it starts again
 /// from System (the plan's R-4).
-struct RecentIntent: PaneWidgetIntent {
+struct RecentIntent: WidgetConfigurationIntent, PaneWidgetIntent {
   static let title: LocalizedStringResource = "Recent Panes"
   static let description = IntentDescription("How this widget looks and which Panes it lists.")
 
@@ -76,8 +76,9 @@ struct RecentIntent: PaneWidgetIntent {
   var show: RecentShow
 }
 
-/// The settings a Pane widget's timeline reads.
-protocol PaneWidgetIntent: WidgetConfigurationIntent {
+/// The settings a Pane widget's timeline reads. Each intent also names
+/// `WidgetConfigurationIntent` itself, so the App Intents build step finds it.
+protocol PaneWidgetIntent {
   var appearance: WidgetAppearance { get }
   /// Recent Panes' Show; the other widgets have none and list as before.
   var show: RecentShow { get }
