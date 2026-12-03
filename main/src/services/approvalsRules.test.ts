@@ -96,11 +96,12 @@ describe('Pane approvals rules: one text everywhere an agent learns to ask (D-34
 
   it('teaches the phone text with the limits Pane enforces and the never list (compact-copy C2)', () => {
     for (const text of [
-      `--headline\` (up to ${COMPACT_HEADLINE_MAX} characters`,
-      `--subhead\` (up to ${COMPACT_SUBHEAD_MAX})`,
+      `--headline\`, up to ${COMPACT_HEADLINE_MAX} characters`,
+      `--subhead\`, up to ${COMPACT_SUBHEAD_MAX}:`,
       `\`short\`, up to ${COMPACT_SHORT_MAX}`,
       '"compact": {"headline": "…", "subhead": "…"}',
       '{"label": "…", "short": "…"}',
+      'not `ui info`',
       'Never put a Q-number, #123, a commit hash, a file path or a secret',
     ]) expect(APPROVALS_RULES).toContain(text);
   });
