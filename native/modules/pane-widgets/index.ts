@@ -13,6 +13,11 @@ declare class PaneWidgetsNativeModule extends NativeModule<{ onWatchAnswer: () =
   finishWatchAnswer?(token: string, status: string, message: string): Promise<void>;
   /** Runtime 1.15 and later: the link of the hold-menu item last tapped and not yet taken (iPhone; Android always has null). */
   takeMenuLink?(): Promise<string | null>;
+  /**
+   * Whether this build and phone can show the Live Activity (iPhone) or Live Update (Android).
+   * Builds before the board's native package have no such method.
+   */
+  liveBoardSupported?(): Promise<boolean>;
 }
 
 /** One answer tapped on the Apple Watch (src/features/watch/watchAnswers.ts). */
@@ -85,6 +90,19 @@ export function onMenuLink(listener: () => void): { remove(): void } {
 /** iPhone: the link of the hold-menu item tapped last, once; the tap that launched Pane included. */
 export async function takeMenuLink(): Promise<string | null> {
   return (await native?.takeMenuLink?.()) ?? null;
+}
+
+/**
+ * Whether this build and phone can show the Live Activity or Live Update board
+ * (src/features/liveBoard). False on every build before its native package: Pane's switch for it
+ * stays hidden there.
+ */
+export async function liveBoardSupported(): Promise<boolean> {
+  try {
+    return (await native?.liveBoardSupported?.()) ?? false;
+  } catch {
+    return false;
+  }
 }
 
 export async function setWidgetSnapshot(json: string): Promise<void> {

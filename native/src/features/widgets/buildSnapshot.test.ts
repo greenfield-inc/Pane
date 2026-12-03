@@ -101,8 +101,8 @@ describe('buildWidgetSnapshot', () => {
 
   it('lists what waits: approvals with up to three choices and their own link, then Panes waiting in a terminal', () => {
     expect(build().waiting).toEqual([
-      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}` })), reply: false, link: 'pane://approval/q-1?host=devbox' },
-      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, link: 'pane://pane/apk?host=devbox' },
+      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}` })), reply: false, headline: 'Merge now that CI result is green?', subhead: null, revision: 1, answerable: false, link: 'pane://approval/q-1?host=devbox' },
+      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, revision: 1, answerable: false, link: 'pane://pane/apk?host=devbox' },
     ]);
   });
 
@@ -276,5 +276,59 @@ describe('the hold menu and the fields added beside version 1', () => {
     expect(newOf({ computers: [quiet('a', 'A'), quiet('b', 'B')], lastNew: 'gone' })).toBe('pane://new?host=a');
     expect(newOf({ computers: [quiet('a', 'A', true), quiet('b', 'B')], lastNew: 'a' })).toBe('pane://new?host=b');
     expect(newOf({ computers: [quiet('a', 'A', true)] })).toBeUndefined();
+  });
+});
+
+describe('the Live Activity\'s part of the snapshot', () => {
+  const approve = (over: Partial<NotifyItem> & { compact?: unknown } = {}): NotifySharedState => ({
+    machine: 'host', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [],
+    items: [{ id: 'q-2', ui: 'approve', state: 'waiting', createdAt: NOW - 2 * 60_000, title: 'Run migration 0042 on the staging database before the deploy window closes?', context: 'It adds a column.\nSecond line.', source: { name: 'rate-limit-retries', agent: 'Claude' }, ...over }] as NotifyItem[],
+  });
+  const withNotify = (state: NotifySharedState, over: Partial<WidgetComputer> = {}): WidgetComputer => ({ feed: { ...devbox, snapshot: { ...devboxSnapshot, notify: state } }, color: violet, history: null, ...over });
+
+  it('counts only the computers that answered, and names the ones that did not', () => {
+    // The MacBook is offline: its relay-reconnect Pane is in Home's All panes, not in the board's.
+    expect(build().counts.all).toBe(7);
+    expect(build().live).toMatchObject({ counts: { all: 6, needs: 2, working: 2, pinned: 2 }, offline: [{ name: 'Parsas-MacBook-Pro', since: '09:40' }] });
+  });
+
+  it('gives the board the working Pane longest without news', () => {
+    // worktree-disk-savings (active now) and widget-mockups (a minute ago) work; release-notes is paused.
+    expect(build().live.longest).toMatchObject({ name: 'widget-mockups', at: NOW - 60_000, link: 'pane://pane/mockups?host=devbox' });
+  });
+
+  it('marks an Approve/Deny approval on a reachable computer as answerable, with its version and small text', () => {
+    const [question] = build({ computers: [withNotify(approve({ version: 3 }))] }).waiting;
+    expect(question).toMatchObject({ answerable: true, revision: 3, headline: 'Run migration 0042 on the staging…', subhead: 'It adds a column.' });
+    expect([...(question?.headline ?? '')].length).toBeLessThanOrEqual(40);
+  });
+
+  it('uses the agent\'s own small text when its computer sends it (D-28)', () => {
+    const [question] = build({ computers: [withNotify(approve({ compact: { headline: 'Run migration 0042?', subhead: 'Adds one column' } }))] }).waiting;
+    expect(question).toMatchObject({ headline: 'Run migration 0042?', subhead: 'Adds one column' });
+  });
+
+  it('is not answerable from a read-only or offline computer, or with anything but two one-tap answers', () => {
+    const one = (computer: WidgetComputer) => build({ computers: [computer] }).waiting[0]?.answerable;
+    expect(one(withNotify(approve(), { readOnly: true }))).toBe(false);
+    // An offline computer's questions are not listed at all, so none of them can be answered.
+    expect(one(withNotify(approve(), { feed: { ...devbox, offlineSince: NOW - 60_000, snapshot: { ...devboxSnapshot, notify: approve() } } }))).toBeFalsy();
+    expect(one(withNotify(approve({ ui: 'options', choices: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] })))).toBe(false);
+    expect(one(withNotify(approve({ ui: 'options', choices: [{ label: 'Ship' }, { label: 'Hold' }] })))).toBe(true);
+  });
+});
+
+describe('button words for two-button surfaces', () => {
+  it('gives a two-choice question\'s buttons the agent\'s short words, or the cut-down ones (D-28)', () => {
+    const state: NotifySharedState = {
+      machine: 'host', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [],
+      items: [{ id: 'q-3', ui: 'options', state: 'waiting', createdAt: NOW - 60_000, title: 'Which?', source: { name: 's', agent: 'Claude' },
+        choices: [{ label: 'Ship it to production now', short: 'Ship', recommended: true }, { label: 'Hold the release, until Monday' }] }] as NotifyItem[],
+    };
+    const [question] = build({ computers: [{ feed: { ...devbox, snapshot: { ...devboxSnapshot, notify: state } }, color: violet, history: null }] }).waiting;
+    expect(question?.quick).toEqual([
+      { label: 'Hold the release, until Monday', value: 'choice:Hold the release, until Monday', short: 'Hold the' },
+      { label: 'Ship it to production now', value: 'choice:Ship it to production now', recommended: true, short: 'Ship' },
+    ]);
   });
 });

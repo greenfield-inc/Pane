@@ -5,6 +5,8 @@ import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import { isReadOnlyProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
 import { isDemoProfile } from '@/features/demo/demoHost';
+import { useLiveBoardSetting } from '@/features/liveBoard/liveBoardSetting';
+import { refreshWidgetsNow } from '@/features/widgets/widgetSync';
 import { useTheme, type ThemeColors } from '@/theme';
 import { ListRow, ListSection } from '@/ui';
 
@@ -12,6 +14,8 @@ import type { PushSetupResult } from './registration';
 import { requestPushRegistration, usePushStore } from './usePushSetup';
 
 const SYSTEM_SETTINGS = Platform.OS === 'ios' ? 'iOS Settings' : 'Android Settings';
+/** What each system calls the board (the live-activity plan's S-10). */
+const BOARD_NAME = Platform.OS === 'ios' ? 'Live Activity' : 'Live Update';
 const PUSH_KEY = Platform.OS === 'ios' ? 'Apple push key' : 'Firebase push key';
 
 /** The phone-wide alert switches, then whether each saved computer can alert this phone. */
@@ -21,6 +25,7 @@ export function NotificationSettings() {
   const preferences = usePushStore(state => state.preferences);
   const results = usePushStore(state => state.results);
   const setPreference = usePushStore(state => state.setPreference);
+  const board = useLiveBoardSetting();
 
   if (profiles.length === 0) return null;
 
@@ -40,9 +45,23 @@ export function NotificationSettings() {
         subtitle="An agent completed its turn"
         trailing={<Switch testID="notifications-completed" trackColor={trackColor} value={preferences.completedEnabled} onValueChange={value => setPreference('completedEnabled', value)} />}
       />
+      {board.supported && (
+        <ListRow
+          title={BOARD_NAME}
+          subtitle="Your agents at a glance on the Lock Screen while they work or wait"
+          trailing={<Switch testID="notifications-live-board" trackColor={trackColor} value={board.on} onValueChange={value => setBoard(board.setOn, value)} />}
+        />
+      )}
       {profiles.map(profile => <ComputerRow key={profile.id} profile={profile} result={results[profile.id]} />)}
     </ListSection>
   );
+}
+
+/** Turning the board on or off changes whether the computers wake this phone, and whether it refreshes in the background. */
+function setBoard(setOn: (on: boolean) => void, on: boolean): void {
+  setOn(on);
+  requestPushRegistration();
+  void refreshWidgetsNow();
 }
 
 function ComputerRow({ profile, result }: { profile: RemotePaneConnectionProfile; result: PushSetupResult | undefined }) {

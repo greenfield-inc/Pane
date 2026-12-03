@@ -17,11 +17,12 @@ import { widgetFeedFiles, widgetPhoneFiles, widgetScriptFiles } from '@/daemon/s
 import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import { readMachineSnapshot } from '@/features/allMachines/useOtherMachines';
 import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
+import { silentUpdatesWanted } from '@/features/liveBoard/liveBoardSetting';
 import { useMachinePrefs } from '@/features/machines/machinePrefs';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import { machineColors } from '@/theme/tokens';
 
-import { holdMenuAvailable, phoneWidgetsPlaced, setWidgetSnapshot, widgetsAvailable, widgetsPlaced } from '../../../modules/pane-widgets';
+import { holdMenuAvailable, phoneWidgetsPlaced, setWidgetSnapshot, widgetsAvailable } from '../../../modules/pane-widgets';
 
 import widgetScript from './extension/widgetScript.generated.json';
 import { HANDOFF_GROUP, HANDOFF_SERVICE, handoffFor, widgetHandoffSaver } from './extensionHandoff';
@@ -82,8 +83,9 @@ let forMenu = false;
  * Reads every saved computer and hands the home-screen widgets a new snapshot. Runs while Pane is
  * open, from the periodic background task (widgetBackground.ts) and when a push wakes the app. One
  * run at a time; a call during a run is followed by one more run. Does nothing in a build without
- * the widgets. In the background it also does nothing while the person has placed no widget and
- * has no Apple Watch with Pane: the hold menu alone is not worth waking the phone for (plan S-3).
+ * the widgets. In the background it also does nothing while the person has placed no widget, has
+ * no Apple Watch with Pane and has the Live Activity board off (or a build that can't show one):
+ * the hold menu alone is not worth waking the phone for (plan S-3).
  */
 export function refreshWidgetsNow(): Promise<void> {
   if (!widgetsAvailable) return Promise.resolve();
@@ -106,8 +108,8 @@ defineWidgetBackgroundTask(refreshWidgetsNow);
 async function refresh(): Promise<void> {
   const menu = forMenu;
   forMenu = false;
-  const placed = await widgetsPlaced();
-  // The background task exists only while there is a widget to keep current.
+  const placed = await silentUpdatesWanted();
+  // The background task exists only while there is a widget, a watch or a board to keep current.
   await syncWidgetBackgroundTask(placed);
   if (!placed) {
     // No widget and no watch: the extension keeps no copy of any computer's token.
