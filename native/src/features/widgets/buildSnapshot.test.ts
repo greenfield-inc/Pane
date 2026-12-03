@@ -100,8 +100,8 @@ describe('buildWidgetSnapshot', () => {
 
   it('lists what waits: approvals with up to three choices and their own link, then Panes waiting in a terminal', () => {
     expect(build().waiting).toEqual([
-      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], link: 'pane://approval/q-1?host=devbox' },
-      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], link: 'pane://pane/apk?host=devbox' },
+      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}` })), reply: false, link: 'pane://approval/q-1?host=devbox' },
+      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, link: 'pane://pane/apk?host=devbox' },
     ]);
   });
 

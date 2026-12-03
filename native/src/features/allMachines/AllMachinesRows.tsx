@@ -9,7 +9,7 @@ import { NewBadge } from '@/features/approvals/NewBadge';
 import { WaitingCount } from '@/features/approvals/WaitingCount';
 import { MachineMark } from '@/features/machines/MachineMark';
 import type { Machine } from '@/features/machines/machines';
-import { machineDetailName, machineRowTint } from '@/features/machines/machineTint';
+import { machineDetailName, machineRowWash } from '@/features/machines/machineTint';
 import { Notice } from '@/features/panes/PaneKit';
 import { describePermission } from '@/features/panes/permissions';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
@@ -237,8 +237,8 @@ function OfflineNote({ machine, since, hasRows, onRetry }: { machine: Machine | 
 
 /**
  * A row of All machines: status, name and what it is. Its machine shows as a light wash of the
- * machine's colour and a short bar of it on the leading edge, so the title keeps the row's width;
- * the spoken label names the machine, and so does the screen the row opens.
+ * machine's colour, so the title keeps the row's width; the spoken label names the machine, and so
+ * does the screen the row opens.
  */
 function AllRow({ title, detail, below, spoken = [], label, machine, stale, paused = false, divided = false, leading, trailing, onPress, swipe, testID }: {
   title: string;
@@ -264,7 +264,7 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
   const theme = useTheme();
   const accessibility = useSwipeRowAccessibility(swipe);
   const menu = useRowMenu(title, onPress, swipe);
-  const tint = machine ? machineRowTint(theme.machine, machine.slot, theme.scheme) : null;
+  const wash = machine ? machineRowWash(theme.machine, machine.slot, theme.scheme) : null;
   const row = (
     <Pressable
       testID={testID}
@@ -280,11 +280,7 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
         swipe ? { backgroundColor: pressed ? theme.colors.selected : theme.colors.background } : pressed && { backgroundColor: theme.colors.surfacePressed },
       ]}
     >
-      {tint ? (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint.wash }]}>
-          <View style={[styles.machineEdge, { backgroundColor: tint.edge }]} />
-        </View>
-      ) : null}
+      {wash ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: wash }]} /> : null}
       {divided ? <View style={[styles.divider, { backgroundColor: theme.colors.border }]} /> : null}
       <View style={styles.leading}>{leading}</View>
       <View style={styles.fill}>
@@ -311,8 +307,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 12, paddingVertical: 8 },
   leading: { width: 12, alignItems: 'center' },
   divider: { position: 'absolute', top: 0, left: 36, right: 0, height: StyleSheet.hairlineWidth },
-  // Shorter than the row, so it never reads as the full-height bar that marks the open row (OpenMark).
-  machineEdge: { position: 'absolute', left: 0, top: 12, bottom: 12, width: 3, borderTopRightRadius: 2, borderBottomRightRadius: 2 },
   offline: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 14, paddingVertical: 10 },
   unreachable: { marginHorizontal: 16, marginBottom: 8, padding: 16, gap: 6 },
   note: { marginHorizontal: 16, marginBottom: 8 },

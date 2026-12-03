@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { select: (options: { default?: unknown }) => options.default } }));
 
 const { colors, machineColors } = await import('@/theme/tokens');
-const { machineDetailName, machineRowTint } = await import('./machineTint');
+const { machineDetailName, machineRowWash } = await import('./machineTint');
 
 type Rgb = [number, number, number];
 
@@ -32,14 +32,13 @@ function contrast(a: Rgb, b: Rgb): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-describe('machineRowTint', () => {
+describe('machineRowWash', () => {
   it('gives each machine slot its own colour, and wraps past the last', () => {
     const palette = machineColors.dark;
-    expect(machineRowTint(palette, 0, 'dark').edge).toBe('#c4b5fd');
-    expect(machineRowTint(palette, 1, 'dark').edge).toBe('#67e8f9');
-    expect(machineRowTint(palette, palette.length, 'dark').edge).toBe('#c4b5fd');
-    expect(machineRowTint(palette, 0, 'dark').wash).toBe('rgba(196, 181, 253, 0.09)');
-    expect(machineRowTint(machineColors.light, 0, 'light').wash).toBe('rgba(124, 58, 237, 0.05)');
+    expect(machineRowWash(palette, 0, 'dark')).toBe('rgba(196, 181, 253, 0.09)');
+    expect(machineRowWash(palette, 1, 'dark')).toBe('rgba(103, 232, 249, 0.09)');
+    expect(machineRowWash(palette, palette.length, 'dark')).toBe('rgba(196, 181, 253, 0.09)');
+    expect(machineRowWash(machineColors.light, 0, 'light')).toBe('rgba(124, 58, 237, 0.05)');
   });
 
   // A row rests on the page (a swiping row) or on a card (Recent), and is washed there.
@@ -48,22 +47,12 @@ describe('machineRowTint', () => {
   it.each(['light', 'dark'] as const)('keeps a washed row readable in %s: title and detail at 4.5:1', scheme => {
     const palette = colors[scheme];
     machineColors[scheme].forEach((_, slot) => {
-      const { wash } = machineRowTint(machineColors[scheme], slot, scheme);
+      const wash = machineRowWash(machineColors[scheme], slot, scheme);
       for (const surface of surfaces) {
         const washed = over(wash, palette[surface]);
         for (const text of ['text', 'textMuted'] as const) {
           expect.soft(contrast(parseHex(palette[text]), washed), `${scheme} ${text} on ${surface}, slot ${slot}`).toBeGreaterThanOrEqual(4.5);
         }
-      }
-    });
-  });
-
-  it.each(['light', 'dark'] as const)('draws the edge bar at 3:1 against the row in %s', scheme => {
-    const palette = colors[scheme];
-    machineColors[scheme].forEach((edge, slot) => {
-      const { wash } = machineRowTint(machineColors[scheme], slot, scheme);
-      for (const surface of surfaces) {
-        expect.soft(contrast(parseHex(edge), over(wash, palette[surface])), `${scheme} edge on ${surface}, slot ${slot}`).toBeGreaterThanOrEqual(3);
       }
     });
   });

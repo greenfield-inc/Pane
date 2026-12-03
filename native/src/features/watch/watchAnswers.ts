@@ -8,7 +8,10 @@ export interface WatchAnswer {
   token: string;
   /** The question's id in the widget snapshot: `<computer>:question:<notify id>`. */
   question: string;
-  /** The tapped button's `value` from the snapshot's `quick` list. */
+  /**
+   * What was tapped: a button's `value` from the snapshot (`approve`, `deny`, `choice:<label>`),
+   * `text:<words>` for a dictated reply, or `open` to open the question on this iPhone.
+   */
   value: string;
 }
 
@@ -30,14 +33,38 @@ export function commandForWatchAnswer(answer: Pick<WatchAnswer, 'question' | 'va
     const choice = answer.value.slice('choice:'.length);
     return choice ? { host, command: { type: 'answer', id, answer: { choice } } } : null;
   }
+  if (answer.value.startsWith('text:')) {
+    const text = answer.value.slice('text:'.length).trim();
+    return text ? { host, command: { type: 'answer', id, answer: { text } } } : null;
+  }
   return null;
 }
 
-/** What the watch is told. `sent` lets its card move on; anything else it shows, with `message`. */
+export const WATCH_OPEN = 'open';
+
+/**
+ * What "Open on iPhone" points at: the data an alert carries so that tapping it opens the question
+ * (`notifyId`) or the Pane (`paneId`) on its computer. Null for an id that names neither.
+ */
+export function openTargetForWatch(question: string): { hostProfileId: string; notifyId?: string; paneId?: string } | null {
+  for (const [mark, key] of [[MARK, 'notifyId'], [':pane:', 'paneId']] as const) {
+    const at = question.indexOf(mark);
+    const id = at > 0 ? question.slice(at + mark.length) : '';
+    if (id) return { hostProfileId: question.slice(0, at), [key]: id };
+  }
+  return null;
+}
+
+/**
+ * What the watch is told. `sent` lets its card move on; `opened` means the question now waits on
+ * this iPhone's screen; anything else it shows, with `message`.
+ */
 export interface WatchAnswerResult {
-  status: NotifySendResult['status'];
+  status: NotifySendResult['status'] | 'opened';
   message: string;
 }
+
+export const WATCH_OPENED: WatchAnswerResult = { status: 'opened', message: 'Look at your iPhone.' };
 
 export const WATCH_NOT_PAIRED: WatchAnswerResult = { status: 'refused', message: 'Not sent: this iPhone is no longer paired with that computer.' };
 export const WATCH_NOT_AN_ANSWER: WatchAnswerResult = { status: 'refused', message: 'Not sent: open Pane on your iPhone to answer this one.' };
