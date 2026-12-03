@@ -61,12 +61,13 @@ export function homeColumn(view: TabView): Column {
 /**
  * Showing a tab. One already in a column focuses that column, wherever the person put it. Another
  * replaces the tab in `column` (its `homeColumn` where Home is docked) and takes focus; with no
- * column, on a phone, it replaces the focused column's tab.
+ * column, on a phone, it replaces the focused column's tab. With no left tab (an approval showing
+ * its own card, which draws no right column) every tab opens on the left.
  */
 export function selectTab(state: SplitState, id: string, column?: Column): SplitState {
   if (id === state.left) return { ...state, focus: 'left' };
   if (id === state.right) return { ...state, focus: 'right' };
-  const side = column ?? (state.focus === 'right' && state.right ? 'right' : 'left');
+  const side = state.left === null ? 'left' : column ?? (state.focus === 'right' && state.right ? 'right' : 'left');
   return side === 'right' ? { ...state, right: id, focus: 'right' } : { ...state, left: id, focus: 'left' };
 }
 

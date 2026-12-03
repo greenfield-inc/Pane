@@ -124,6 +124,14 @@ describe('where a tab opens when Home is docked', () => {
     expect(selectTab({ left: 'page', right: null, focus: 'left' }, 'page', 'right')).toEqual({ left: 'page', right: null, focus: 'left' });
   });
 
+  it('with no left tab (an approval showing its own card), any tab opens on the left', () => {
+    // The approval screen draws no right column, so a Diff sent there would never show.
+    const card: SplitState = { left: null, right: null, focus: 'left' };
+    expect(selectTab(card, 'diff', 'right')).toEqual({ left: 'diff', right: null, focus: 'left' });
+    expect(selectTab(card, 'chat', 'left')).toEqual({ left: 'chat', right: null, focus: 'left' });
+    expect(followOpen(card, 'page', undefined, 'right')).toEqual({ left: 'page', right: null, focus: 'left' });
+  });
+
   it('a tab the host brings forward goes to its column too, unless it asked to open beside', () => {
     expect(followOpen(split, 'term', 'tab', 'left')).toEqual({ left: 'term', right: 'page', focus: 'left' });
     expect(followOpen(alone, 'page', undefined, 'right')).toEqual({ left: 'chat', right: 'page', focus: 'right' });
