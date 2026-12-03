@@ -50,9 +50,9 @@ beforeAll(async () => {
   await import('./notifyBackground');
 });
 
-async function alertFor(notifyUi: string) {
+async function alertFor(notifyUi: string, extra: Record<string, string> = {}) {
   native.schedule.mockClear();
-  await native.task?.({ data: { data: { hostProfileId: 'host-1', notifyId: `q-${notifyUi}`, notifyUi, notifyTitle: 'Claude asks', notifyBody: 'auth-refactor' } } });
+  await native.task?.({ data: { data: { hostProfileId: 'host-1', notifyId: `q-${notifyUi}`, notifyUi, notifyTitle: 'Claude asks', notifyBody: 'auth-refactor', ...extra } } });
   expect(native.schedule).toHaveBeenCalledTimes(1);
   return native.schedule.mock.calls[0][0].content;
 }
@@ -74,6 +74,18 @@ describe('Android question alerts', () => {
     await native.task?.({ data: { data: { eventId: 'notify:q-9:ask:1:v2', hostProfileId: 'host-1', notifyId: 'q-9', notifyUi: 'approve', notifyTitle: 'Claude asks', notifyBody: 'auth-refactor' } } });
     expect(native.schedule.mock.calls[0]?.[0].content).toMatchObject({ data: { notifyId: 'q-9', notifyVersion: '2' } });
     expect((await alertFor('approve')) as { data?: object }).not.toHaveProperty('data.notifyVersion');
+  });
+
+  it('put who asked in the header and the whole subhead in the body, which expands (S-6)', async () => {
+    const subhead = 'Checks pass. One small focus issue would ship as known.';
+    const content = await alertFor('options', { notifyTitle: 'Merge the desktop launch animation?', notifySubtitle: 'launch-d', notifyBody: subhead, notifyChoices: '["Merge","Fix first","Hold"]' });
+    expect(content).toMatchObject({ title: 'Merge the desktop launch animation?', subtitle: 'launch-d', body: subhead });
+  });
+
+  it('draw an older desktop\'s alert as before, with no header line', async () => {
+    const content = await alertFor('approve');
+    expect(content).toMatchObject({ title: 'Claude asks', body: 'auth-refactor' });
+    expect(content).not.toHaveProperty('subtitle');
   });
 
   it('give a secret request no buttons, so its value is never typed into a notification reply', async () => {

@@ -159,7 +159,8 @@ async function showAndroidAlert(push: NotifyPush): Promise<void> {
   await Notifications.scheduleNotificationAsync({
     // The host's tag, so a later alert for the same question replaces this one.
     identifier: push.tag ?? push.notifyId,
-    content: { title: push.title, body: push.body, data, categoryIdentifier, sound: 'default' },
+    // Who asked goes in the header (Android's sub-text); expanded, the alert shows the whole body.
+    content: { title: push.title, ...(push.subtitle ? { subtitle: push.subtitle } : {}), body: push.body, data, categoryIdentifier, sound: 'default' },
     trigger: { channelId: ANDROID_CHANNEL },
   });
 }

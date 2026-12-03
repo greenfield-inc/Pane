@@ -6,7 +6,10 @@ import { STATUS_HISTORY_SLOT_MS } from '@shared/types/statusHistory';
 import type { MachineFeed, MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 
+import { FIXTURES, withAgentText, type Fixture } from '../../../../main/src/test/compactFixtures';
+
 import { buildWidgetSnapshot, stripAt, type WidgetComputer } from './buildSnapshot';
+import type { WidgetSnapshot } from './widgetSnapshot';
 
 const NOW = Date.parse('2026-11-30T10:24:00Z');
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -101,8 +104,8 @@ describe('buildWidgetSnapshot', () => {
 
   it('lists what waits: approvals with up to three choices and their own link, then Panes waiting in a terminal', () => {
     expect(build().waiting).toEqual([
-      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}::v1` })), reply: false, headline: 'Merge now that CI result is green?', subhead: null, revision: 1, answerable: false, link: 'pane://approval/q-1?host=devbox' },
-      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, revision: 1, answerable: false, link: 'pane://pane/apk?host=devbox' },
+      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge now that CI result is green?', title: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}::v1` })), reply: false, headline: 'Merge now that CI result is green?', subhead: null, words: ['Merge', 'Wait', 'Ask', 'Later'], open: 'Open · 4 choices', revision: 1, answerable: false, link: 'pane://approval/q-1?host=devbox' },
+      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', title: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, words: [], open: null, revision: 1, answerable: false, link: 'pane://pane/apk?host=devbox' },
     ]);
   });
 
@@ -238,7 +241,7 @@ describe('the hold menu and the fields added beside version 1', () => {
   it('lists the counts, the oldest approval, then the pins', () => {
     expect(build().menu.map(({ title, subtitle, label, link }) => ({ title, subtitle, label, link }))).toEqual([
       { title: '2 need you', subtitle: '2 working · 2 pinned · 7 all', label: '2 need you · 2 working', link: 'pane://home?tile=needs' },
-      { title: 'Merge #1812 now that CI result is green?', subtitle: 'offline-collapse · 10:20', label: 'Merge #1812 now that CI…', link: 'pane://approval/q-1?host=devbox' },
+      { title: 'Merge now that CI result is green?', subtitle: 'offline-collapse · 10:20', label: 'Merge now that CI…', link: 'pane://approval/q-1?host=devbox' },
       { title: 'worktree-disk-savings', subtitle: 'Pinned · Parsa-DevBox', label: 'worktree-disk-savings', link: 'pane://pane/disk?host=devbox' },
       { title: 'offline-collapse', subtitle: 'Pinned · Parsa-DevBox', label: 'offline-collapse', link: 'pane://pane/collapse?host=devbox' },
     ]);
@@ -248,7 +251,7 @@ describe('the hold menu and the fields added beside version 1', () => {
     const menu = build({ onPhone: { devbox: { disk: NOW - 60_000 } } }).menu;
     expect(menu.map(item => [item.icon, item.title, item.subtitle])).toEqual([
       ['counts', '2 need you', '2 working · 2 pinned · 7 all'],
-      ['approval', 'Merge #1812 now that CI result is green?', 'offline-collapse · 10:20'],
+      ['approval', 'Merge now that CI result is green?', 'offline-collapse · 10:20'],
       ['pane', 'worktree-disk-savings', 'Last opened 10:23'],
       ['pin', 'offline-collapse', 'Pinned · Parsa-DevBox'],
     ]);
@@ -333,5 +336,47 @@ describe('button words for two-button surfaces', () => {
       { label: 'Hold the release, until Monday', value: 'choice:Hold the release, until Monday::v1', short: 'Hold the' },
       { label: 'Ship it to production now', value: 'choice:Ship it to production now::v1', recommended: true, short: 'Ship' },
     ]);
+  });
+});
+
+describe('the short text of the six real cards (C4, V-P3)', () => {
+  const asPosted = (fixture: Fixture, id: string): NotifyItem => ({
+    id, ui: 'options', state: 'waiting', createdAt: NOW - 60_000, source: { name: 'launch-d', agent: 'Claude' }, ...fixture.card,
+  }) as NotifyItem;
+  const snapshotOf = (items: NotifyItem[]) => build({ computers: [{ feed: { ...devbox, snapshot: { ...devboxSnapshot, notify: { machine: 'host', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [], items } } }, color: violet, history: null }] });
+  const approvalFor = (snapshot: WidgetSnapshot, id: string) => snapshot.waiting.find(row => row.id === `devbox:question:${id}`);
+
+  for (const [qn, fixture] of Object.entries(FIXTURES) as [string, Fixture][]) {
+    it(`${qn} as posted: the cut-down headline where the widgets draw the question, the whole title beside it`, () => {
+      const snapshot = snapshotOf([asPosted(fixture, qn)]);
+      expect(snapshot.version).toBe(1);
+      expect(approvalFor(snapshot, qn)).toMatchObject({
+        question: fixture.cut.headline, headline: fixture.cut.headline, title: fixture.card.title,
+        subhead: fixture.cut.subhead, words: fixture.cut.words, open: fixture.cut.open,
+      });
+    });
+
+    it(`${qn} with the agent's text: the agent's headline, subhead and words`, () => {
+      const row = approvalFor(snapshotOf([{ ...asPosted(fixture, qn), ...withAgentText(fixture) } as NotifyItem]), qn);
+      expect(row).toMatchObject({ question: fixture.agent.headline, title: fixture.card.title, subhead: fixture.agent.subhead, open: fixture.cut.open });
+      expect(row?.words).toEqual(fixture.agent.words ?? fixture.cut.words);
+    });
+  }
+
+  it('gives the Watch two words and two full labels for Q-3 and Q-2, and nothing to answer for Q-13', () => {
+    const snapshot = snapshotOf(['Q-3', 'Q-2', 'Q-13'].map(qn => ({ ...asPosted(FIXTURES[qn as keyof typeof FIXTURES], qn), ...withAgentText(FIXTURES[qn as keyof typeof FIXTURES]) } as NotifyItem)));
+    const buttons = (qn: string) => approvalFor(snapshot, qn)?.quick.map(answer => [answer.short ?? answer.label, answer.label]);
+    expect(buttons('Q-3')).toEqual([['Merge', 'Merge #1843'], ['Hold', 'Hold']]);
+    expect(buttons('Q-2')).toEqual([['Added', 'Added them'], ['Later', 'Later']]);
+    expect(buttons('Q-13')).toEqual([]);
+  });
+
+  it('gives the hold menu the headline, not the whole title', () => {
+    const snapshot = snapshotOf([{ ...asPosted(FIXTURES['Q-13'], 'Q-13'), ...withAgentText(FIXTURES['Q-13']) } as NotifyItem]);
+    expect(snapshot.menu.find(item => item.icon === 'approval')).toMatchObject({ title: 'Merge the desktop launch animation?', link: 'pane://approval/Q-13?host=devbox' });
+  });
+
+  it('keeps a Pane waiting in its terminal as it was, with no words or Open label', () => {
+    expect(build().waiting.find(row => row.kind === 'terminal')).toMatchObject({ question: 'Waiting in its terminal', title: 'Waiting in its terminal', words: [], open: null });
   });
 });

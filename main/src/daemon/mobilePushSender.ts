@@ -17,6 +17,7 @@ import {
 import type { ApnsCredentialConfig } from '../../../shared/types/sharedCredentials';
 import type { NotifyItem } from '../../../shared/types/notify';
 import { isProgramStatusReason } from '../../../shared/utils/agentStatus';
+import { compactText } from '../../../shared/approvalCompact';
 
 interface MobilePushConfigManager {
   getConfig(): { remoteDaemon?: RemoteDaemonConfig; apns?: ApnsCredentialConfig };
@@ -55,6 +56,8 @@ class ProviderDeliveryError extends Error {
 }
 /** The relay no longer accepts this registration's grant: the phone confirms again when it next registers. */
 class UnboundGrantError extends ProviderDeliveryError {}
+/** The relay refused an alert's fields (`bad-request`): an older relay that doesn't know one of them. */
+class RelayBadRequestError extends ProviderDeliveryError {}
 
 const MAX_RECENT_EVENTS = 64;
 /** A relay grant after this computer's id: `.<issue day since the Unix epoch>.<signature>`. */
@@ -94,10 +97,19 @@ const NOTIFY_CATEGORIES = { approve: 'pane.notify.approve', ask: 'pane.notify.as
 /** Android shows at most three action buttons; an options question with more gets none. */
 const NOTIFY_MAX_CHOICE_BUTTONS = 3;
 
-/** A Notify alert's buttons: the iPhone category, plus the choice labels for an options question. */
+/** A Notify alert's buttons: the iPhone category, plus the button words for an options question. */
 interface NotifyAlertButtons {
   category?: string;
   choices?: string[];
+}
+
+/** What a Notify alert reads (S-6): the headline, who asked on the line beneath, then the subhead. */
+interface NotifyAlertText {
+  title: string;
+  /** Who asked: the iPhone's subtitle line; Android builds that know it draw it in the header. */
+  subtitle: string;
+  /** The subhead, then the Open label when the alert has no buttons; empty when there is neither. */
+  body: string;
 }
 
 /** The name a Pane's alert is titled with, and the Pane whose alerts it stacks under. */
@@ -125,6 +137,8 @@ export class MobilePushSender {
   private readonly programAlertCooldown = new Set<string>();
   /** Each Notify question's waits so far, and whether it waits now: Undo makes it wait, and alert, again. */
   private readonly questionRounds = new Map<string, { round: number; open: boolean }>();
+  /** The relay refused an alert's "who asked" line once (an older relay): later alerts go without it until Pane restarts. */
+  private relayRefusesSubtitle = false;
   /** When each registration may next ask the relay for a grant, by `<registration id> <token>`. */
   private readonly grantRetryAt = new Map<string, number>();
   /** When each phone was last woken (a silent push was tried, or an alert reached it), by registration id. */
@@ -309,8 +323,9 @@ export class MobilePushSender {
 
   /**
    * A Notify question started waiting (`open`), or stopped: answered, expired, withdrawn. Each
-   * phone with Needs Input on gets one alert per wait, titled with the Pane and saying only that
-   * it has a question; when it stops, a silent update lets the app remove that alert.
+   * phone with Needs Input on gets one alert per wait, reading the card's small text (headline, who
+   * asked, subhead; D-28) with its button words; when it stops, a silent update lets the app remove
+   * that alert.
    */
   observeQuestion(event: { item: NotifyItem; open: boolean }): Promise<void> {
     if (event.item.ui === 'info') return Promise.resolve();
@@ -348,8 +363,8 @@ export class MobilePushSender {
   }
 
   private async deliverQuestion(registration: RemoteMobilePushRegistration, eventId: string, item: NotifyItem, open: boolean): Promise<void> {
-    const title = item.source.name.trim() || 'Pane';
-    const body = `${title} has a question`;
+    const buttons = notifyButtons(item);
+    const text = notifyAlertText(item, buttons);
     const collapseId = createHash('sha256').update(`notify:${item.id}`).digest('hex');
     // An alert's buttons answer the version it was raised for: the phone reads it from the end of
     // `eventId` and sends it back, so the queue refuses a press on an alert the asker has since
@@ -361,58 +376,48 @@ export class MobilePushSender {
       routing.sessionPaneId = threadId;
     }
     if (item.source.panelId) routing.panelId = item.source.panelId;
-    const buttons = notifyButtons(item);
+    const question: QuestionAlert = { routing, text, buttons, threadId, collapseId, ui: item.ui, open };
     if (registration.platform === 'ios') {
       const credentials = readApnsCredentials(this.configManager.getConfig().apns);
       const relay = credentials ? null : relayForPush();
       if (!credentials && !relay) throw new ProviderDeliveryError(503, '', 'APNs is not configured');
-      const payload: JsonObject = { ...routing };
-      if (open) {
-        const aps: JsonObject = { alert: { title, body }, sound: 'default', 'thread-id': threadId, 'content-available': 1 };
-        payload.notifyUi = item.ui;
-        if (buttons.category) aps.category = buttons.category;
-        if (buttons.choices) {
-          payload.notifyChoices = buttons.choices;
-          // The app's notification service extension registers this question's choice buttons.
-          aps['mutable-content'] = 1;
-        }
-        payload.aps = aps;
-      } else {
-        payload.notifyClear = true;
-        payload.aps = { 'content-available': 1 };
-      }
       const pushType = open ? 'alert' : 'background';
-      if (credentials) await this.sendApns(registration, credentials, { collapseId, payload, pushType });
-      else if (relay) await sendThroughRelay(relay, registration, { platform: 'ios', token: registration.token, pushType, collapseId, payload }, 'APNs alert');
+      const build = (subtitle: boolean): RelayAlertPayload => ({ platform: 'ios', token: registration.token, pushType, collapseId, payload: iosQuestionPayload(question, subtitle) });
+      if (credentials) await this.sendApns(registration, credentials, { collapseId, payload: iosQuestionPayload(question, true), pushType });
+      else if (relay) await this.sendAlertThroughRelay(relay, registration, build, open, 'APNs alert');
       return;
     }
     const credentials = readFcmCredentials();
     const relay = credentials ? null : relayForPush();
     if (!credentials && !relay) throw new ProviderDeliveryError(503, '', 'FCM is not configured');
-    // A build that draws buttons builds the alert itself, so it gets data only; older builds get the system alert.
-    let message: JsonObject;
-    if (!registration.notifyButtons) {
-      message = { token: registration.token, notification: { title, body }, android: { notification: { tag: collapseId } }, data: routing };
-    } else {
-      const data: JsonObject = { ...routing, notifyTag: collapseId };
-      if (open) {
-        data.notifyUi = item.ui;
-        data.notifyTitle = title;
-        data.notifyBody = body;
-        if (buttons.choices) data.notifyChoices = JSON.stringify(buttons.choices);
-      } else {
-        data.notifyClear = '1';
-      }
-      message = { token: registration.token, android: { priority: 'high' }, data };
-    }
+    const drawsButtons = Boolean(registration.notifyButtons);
     if (!credentials) {
-      if (relay) await sendThroughRelay(relay, registration, { platform: 'android', message }, 'FCM alert');
+      const build = (subtitle: boolean): RelayAlertPayload => ({ platform: 'android', message: androidQuestionMessage(registration.token, drawsButtons, question, subtitle) });
+      // Only a build that draws its own alert gets the "who asked" line.
+      if (relay) await this.sendAlertThroughRelay(relay, registration, build, open && drawsButtons, 'FCM alert');
       return;
     }
     const response = await this.transport.fcm({
-      token: registration.token, accessToken: await createFcmAccessToken(credentials), projectId: credentials.projectId, payload: { message },
+      token: registration.token, accessToken: await createFcmAccessToken(credentials), projectId: credentials.projectId, payload: { message: androidQuestionMessage(registration.token, drawsButtons, question, true) },
     });
     if (!isSuccess(response.status)) throw new ProviderDeliveryError(response.status, response.body, 'FCM rejected notification');
+  }
+
+  /**
+   * A Notify alert through the relay. A relay older than the "who asked" line refuses it as a bad
+   * request; the alert goes again without that line, and later ones skip it, so an older relay
+   * never loses an alert (S-6). `withSubtitle` says whether this alert carries the line at all.
+   */
+  private async sendAlertThroughRelay(relay: RelayPushChannel, registration: RemoteMobilePushRegistration, build: (subtitle: boolean) => RelayAlertPayload, withSubtitle: boolean, what: string): Promise<void> {
+    if (!withSubtitle || this.relayRefusesSubtitle) return sendThroughRelay(relay, registration, build(false), what);
+    try {
+      await sendThroughRelay(relay, registration, build(true), what);
+    } catch (error) {
+      if (!(error instanceof RelayBadRequestError)) throw error;
+      await sendThroughRelay(relay, registration, build(false), what);
+      this.relayRefusesSubtitle = true;
+      console.warn('[Pane mobile push] The relay refused the alert\'s "who asked" line, so this alert and later ones go without it until Pane restarts (an older relay)');
+    }
   }
 
   private async processStatus(event: PanelAgentStatusEvent): Promise<void> {
@@ -740,6 +745,7 @@ async function sendThroughRelay(relay: RelayPushChannel, registration: RemoteMob
     response = await relay.send({ ...alert, grant });
   } catch (error) {
     const code = error instanceof RelayRequestError ? error.code : 'provider';
+    if (code === 'bad-request') throw new RelayBadRequestError(400, '', `Pane's servers refused the ${what} as a bad request: ${error instanceof Error ? error.message : String(error)}`);
     if (code === 'unbound') throw new UnboundGrantError(503, '', `Pane's servers did not send the ${what}: the phone's confirmation for this computer is no longer valid`);
     throw new ProviderDeliveryError(code === 'throttled' ? 429 : 503, '', `Pane's servers did not send the ${what}: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -768,10 +774,86 @@ function providerReadiness(platform: RemoteMobilePlatform, apns: ApnsCredentialC
     : { provider: 'missing-config', code: 'ERR_FCM_NOT_CONFIGURED', message: 'This host has no valid FCM sender configuration.' };
 }
 
+/** Everything a question's alert is built from, on either platform. */
+interface QuestionAlert {
+  routing: JsonObject;
+  text: NotifyAlertText;
+  buttons: NotifyAlertButtons;
+  threadId: string;
+  collapseId: string;
+  ui: NotifyItem['ui'];
+  /** False for the silent clear sent when the question stops waiting. */
+  open: boolean;
+}
+
+/** An iPhone alert's payload, with the "who asked" line when `subtitle` (an older relay refuses it). */
+function iosQuestionPayload(question: QuestionAlert, subtitle: boolean): JsonObject {
+  const payload: JsonObject = { ...question.routing };
+  if (!question.open) {
+    payload.notifyClear = true;
+    payload.aps = { 'content-available': 1 };
+    return payload;
+  }
+  const alert: JsonObject = { title: question.text.title };
+  if (subtitle) alert.subtitle = question.text.subtitle;
+  if (question.text.body) alert.body = question.text.body;
+  const aps: JsonObject = { alert, sound: 'default', 'thread-id': question.threadId, 'content-available': 1 };
+  payload.notifyUi = question.ui;
+  if (question.buttons.category) aps.category = question.buttons.category;
+  if (question.buttons.choices) {
+    payload.notifyChoices = question.buttons.choices;
+    // The app's notification service extension registers this question's choice buttons.
+    aps['mutable-content'] = 1;
+  }
+  payload.aps = aps;
+  return payload;
+}
+
 /**
- * The buttons an alert offers, chosen so each makes sense without the question shown: Approve and
- * Deny, Reply, or up to three choices by label, recommended first. Anything else opens the sheet.
- * A secret gets none: the system's reply field isn't a secure field, so a tap opens the app's sheet.
+ * An Android message. A build that draws buttons builds the alert itself, so it gets data only, with
+ * who asked as `notifySubtitle` when `subtitle`; older builds get the system alert (title and text).
+ */
+function androidQuestionMessage(token: string, drawsButtons: boolean, question: QuestionAlert, subtitle: boolean): JsonObject {
+  const { text } = question;
+  if (!drawsButtons) {
+    const notification: JsonObject = { title: text.title };
+    if (text.body) notification.body = text.body;
+    return { token, notification, android: { notification: { tag: question.collapseId } }, data: question.routing };
+  }
+  const data: JsonObject = { ...question.routing, notifyTag: question.collapseId };
+  if (question.open) {
+    data.notifyUi = question.ui;
+    data.notifyTitle = text.title;
+    if (subtitle) data.notifySubtitle = text.subtitle;
+    if (text.body) data.notifyBody = text.body;
+    if (question.buttons.choices) data.notifyChoices = JSON.stringify(question.buttons.choices);
+  } else {
+    data.notifyClear = '1';
+  }
+  return { token, android: { priority: 'high' }, data };
+}
+
+/**
+ * What an alert reads (S-6, D-28): the card's headline as the title, who asked beneath it, then the
+ * subhead. An alert without buttons that the phone can't answer from ends with the Open label (S-7).
+ * Every card's headline travels, a secret's included: D-28 has no "sensitive" switch.
+ */
+function notifyAlertText(item: NotifyItem, buttons: NotifyAlertButtons): NotifyAlertText {
+  const compact = compactText(item);
+  const lines = [compact.subhead?.text];
+  if (!buttons.category && compact.open) lines.push(compact.open);
+  return {
+    title: compact.headline.text,
+    subtitle: item.source.name.trim() || 'Pane',
+    body: lines.filter(Boolean).join('\n'),
+  };
+}
+
+/**
+ * The buttons an alert offers: Approve and Deny, Reply, or up to three choices by their button
+ * words (D-28), recommended first. A word answers for its choice (S-4: `choiceForButton`), so an
+ * installed phone that sends back the text on its button answers correctly. Anything else opens the
+ * sheet. A secret gets none: the system's reply field isn't a secure field, so a tap opens the app's sheet.
  */
 function notifyButtons(item: NotifyItem): NotifyAlertButtons {
   if (item.ui === 'secret') return {};
@@ -780,9 +862,11 @@ function notifyButtons(item: NotifyItem): NotifyAlertButtons {
   // An agent's prompt offers the phone list's Yes and No; the rest of its choices need the card.
   if (item.agentPrompt) return { category: NOTIFY_CATEGORIES.options, choices: [item.agentPrompt.yes, item.agentPrompt.no] };
   const choices = item.choices ?? [];
-  if (item.ui !== 'options' || choices.length === 0 || choices.length > NOTIFY_MAX_CHOICE_BUTTONS) return {};
-  const ordered = [...choices.filter(choice => choice.recommended), ...choices.filter(choice => !choice.recommended)];
-  return { category: NOTIFY_CATEGORIES.options, choices: ordered.map(choice => choice.label) };
+  if (item.ui !== 'options' || item.questions?.length || choices.length === 0 || choices.length > NOTIFY_MAX_CHOICE_BUTTONS) return {};
+  const words = compactText(item).words.map(word => word.text);
+  const buttons = choices.map((choice, index) => ({ word: words[index] ?? choice.label, recommended: choice.recommended }));
+  const ordered = [...buttons.filter(button => button.recommended), ...buttons.filter(button => !button.recommended)];
+  return { category: NOTIFY_CATEGORIES.options, choices: ordered.map(button => button.word) };
 }
 
 /**

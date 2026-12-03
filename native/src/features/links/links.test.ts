@@ -100,6 +100,11 @@ describe('parseNotifyPush', () => {
     expect(push({ notifyVersion: '0' })).not.toHaveProperty('version');
   });
 
+  it('reads who asked from a desktop that sends it (S-6)', () => {
+    const data = { hostProfileId: home.id, notifyId: 'q2', notifyUi: 'approve', notifyTitle: 'Run migration 0042?', notifySubtitle: 'rate-limit-retries', notifyBody: 'Adds one column.' };
+    expect(parseNotifyPush({ data })).toMatchObject({ title: 'Run migration 0042?', subtitle: 'rate-limit-retries', body: 'Adds one column.' });
+  });
+
   it('reads both platforms\' silent clear', () => {
     const ios = { data: { eventId: 'notify:q1:clear', hostProfileId: work.id, notifyId: 'q1', notifyClear: true, dataString: null }, aps: { 'content-available': 1 } };
     const android = { data: { eventId: 'notify:q2:clear', hostProfileId: home.id, notifyId: 'q2', notifyClear: '1', notifyTag: 'abc123' } };
