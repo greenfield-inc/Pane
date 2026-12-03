@@ -81,6 +81,9 @@ struct PaneWatchTimeline: TimelineProvider {
     for minute in stride(from: 15, through: 120, by: 5) { offsets.insert(TimeInterval(minute * 60)) }
     let staleIn = snapshot.updatedAt.addingTimeInterval(WatchSnapshot.staleAfter).timeIntervalSince(now)
     if staleIn > 0 { offsets.insert(staleIn) }
+    // The moment the card stops offering answers.
+    let answersEndIn = snapshot.updatedAt.addingTimeInterval(WatchSnapshot.answerWithin).timeIntervalSince(now)
+    if answersEndIn > 0 { offsets.insert(answersEndIn) }
     return offsets.sorted().map { now.addingTimeInterval($0) }
   }
 }

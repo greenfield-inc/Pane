@@ -13,6 +13,7 @@ import { commandForWatchAnswer } from './watchAnswers';
 // as text: they must name every field of the snapshot the watch draws from.
 const native = path.join(__dirname, '..', '..', '..');
 const reader = readFileSync(path.join(native, 'targets', '_shared', 'WatchSnapshot.swift'), 'utf8');
+const card = readFileSync(path.join(native, 'targets', '_shared', 'WatchComplicationViews.swift'), 'utf8');
 const link = readFileSync(path.join(native, 'modules', 'pane-widgets', 'ios', 'WatchLink.swift'), 'utf8');
 
 describe('the watch reads the snapshot the phone builds', () => {
@@ -40,11 +41,7 @@ describe('the watch reads the snapshot the phone builds', () => {
 
 describe('the buttons the watch offers', () => {
   it('are Deny then Approve for a plain approval', () => {
-    expect(quickAnswers({ ui: 'approve' })).toEqual([{ label: 'Deny', value: 'deny' }, { label: 'Approve', value: 'approve' }]);
-  });
-
-  it('are the two choices, the recommended first one last', () => {
-    expect(quickAnswers({ ui: 'options', choices: [{ label: 'Merge' }, { label: 'Wait' }] })).toEqual([{ label: 'Wait', value: 'choice:Wait' }, { label: 'Merge', value: 'choice:Merge' }]);
+    expect(quickAnswers({ ui: 'approve' })).toEqual([{ label: 'Deny', value: 'deny' }, { label: 'Approve', value: 'approve', recommended: true }]);
   });
 
   it('are none when one tap can\'t answer', () => {
@@ -56,6 +53,26 @@ describe('the buttons the watch offers', () => {
     expect(quickAnswers({ ui: 'info' })).toEqual([]);
     expect(quickAnswers({ ui: 'approve', lease: {} as never })).toEqual([]);
     expect(quickAnswers({ ui: 'approve', agentPrompt: {} as never })).toEqual([]);
+  });
+
+  it('are never offered for an agent\'s own prompt, which arrives as two choices', () => {
+    // "Allow this command?" comes as Yes and No, and the command is not on the card.
+    expect(quickAnswers({ ui: 'options', choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: {} as never })).toEqual([]);
+    expect(quickAnswers({ ui: 'options', choices: [{ label: 'Yes', recommended: true }, { label: 'No' }], agentPrompt: { inTerminal: true } as never })).toEqual([]);
+  });
+
+  it('fill only the choice marked as recommended, and put it on the right', () => {
+    expect(quickAnswers({ ui: 'options', choices: [{ label: 'Close all' }, { label: 'Keep', recommended: true }] })).toEqual([{ label: 'Close all', value: 'choice:Close all' }, { label: 'Keep', value: 'choice:Keep', recommended: true }]);
+    expect(quickAnswers({ ui: 'options', choices: [{ label: 'Merge', recommended: true }, { label: 'Wait' }] })).toEqual([{ label: 'Wait', value: 'choice:Wait' }, { label: 'Merge', value: 'choice:Merge', recommended: true }]);
+    // No choice marked: the order given, and neither filled.
+    expect(quickAnswers({ ui: 'options', choices: [{ label: 'Merge' }, { label: 'Wait' }] })).toEqual([{ label: 'Merge', value: 'choice:Merge' }, { label: 'Wait', value: 'choice:Wait' }]);
+    expect(quickAnswers({ ui: 'options', choices: [{ label: 'A', recommended: true }, { label: 'B', recommended: true }] }).some(answer => answer.recommended)).toBe(false);
+  });
+
+  it('reach the watch with the mark that fills one, and only while the data is fresh', () => {
+    expect(reader).toContain('fields["recommended"]');
+    expect(card).toContain('snapshot.canAnswer(now: now)');
+    expect(card).toContain('prominent: top.quick[1].recommended');
   });
 
   it('each send back a value the phone turns into an answer', () => {

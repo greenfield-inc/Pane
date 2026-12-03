@@ -16,6 +16,8 @@ import Foundation
 struct WatchQuickAnswer: Equatable {
   var label: String
   var value: String
+  /// Drawn filled: Approve, or the choice the asker marked as recommended.
+  var recommended = false
 }
 
 /// Something waiting on the person: an approval, or a Pane at a terminal prompt.
@@ -38,6 +40,10 @@ struct WatchSnapshot: Equatable {
   /// After this long without a fresh snapshot the watch calls it out of date:
   /// the iPhone widgets' hour (`staleAfter` in targets/widgets/Freshness.swift).
   static let staleAfter: TimeInterval = 60 * 60
+  /// One-tap answers are offered only from a snapshot this new. A question
+  /// can be reworded on the computer under the same id, and an answer names
+  /// only the id: an older card could approve words the person never saw.
+  static let answerWithin: TimeInterval = 10 * 60
 
   /// The iPhone's send number: it rises with every snapshot sent
   /// (WatchLink.swift). Zero for one that carries none.
@@ -106,7 +112,7 @@ struct WatchSnapshot: Equatable {
         let label = fields["label"] as? String, !label.isEmpty,
         let value = fields["value"] as? String, !value.isEmpty
       else { return nil }
-      return WatchQuickAnswer(label: label, value: value)
+      return WatchQuickAnswer(label: label, value: value, recommended: fields["recommended"] as? Bool ?? false)
     }
     return answers.count == 2 ? answers : []
   }
@@ -132,6 +138,11 @@ extension WatchSnapshot {
   /// True from the hour mark on.
   func isStale(now: Date) -> Bool {
     state == .ready && now.timeIntervalSince(updatedAt) >= WatchSnapshot.staleAfter
+  }
+
+  /// Whether the card may offer one-tap answers: only from fresh data.
+  func canAnswer(now: Date) -> Bool {
+    state == .ready && unreachableSince == nil && now.timeIntervalSince(updatedAt) < WatchSnapshot.answerWithin
   }
 
   /// Drawn in amber: over an hour old, or from a computer the iPhone can't reach.
@@ -241,8 +252,8 @@ enum WatchSample {
   static func json(needs: Int = 3, updatedAt: Date = WatchSample.updatedAt) -> String {
     let at = Int(updatedAt.timeIntervalSince1970 * 1000)
     let waiting = [
-      #"{"id":"h1:question:n1","kind":"approval","from":"Checkout redesign","question":"Approve plan v2: retry queue with backoff","at":\#(at - 300_000),"choices":[],"quick":[{"label":"Deny","value":"deny"},{"label":"Approve","value":"approve"}],"link":"pane://approval/n1?host=h1"}"#,
-      #"{"id":"h1:question:n2","kind":"approval","from":"offline-collapse","question":"Merge #1812 now that CI result is green?","at":\#(at - 540_000),"choices":["Merge","Wait"],"quick":[{"label":"Wait","value":"choice:Wait"},{"label":"Merge","value":"choice:Merge"}],"link":"pane://approval/n2?host=h1"}"#,
+      #"{"id":"h1:question:n1","kind":"approval","from":"Checkout redesign","question":"Approve plan v2: retry queue with backoff","at":\#(at - 300_000),"choices":[],"quick":[{"label":"Deny","value":"deny"},{"label":"Approve","value":"approve","recommended":true}],"link":"pane://approval/n1?host=h1"}"#,
+      #"{"id":"h1:question:n2","kind":"approval","from":"offline-collapse","question":"Merge #1812 now that CI result is green?","at":\#(at - 540_000),"choices":["Merge","Wait"],"quick":[{"label":"Wait","value":"choice:Wait"},{"label":"Merge","value":"choice:Merge","recommended":true}],"link":"pane://approval/n2?host=h1"}"#,
       #"{"id":"h1:pane:p7","kind":"terminal","from":"apk-build-cache","question":"Waiting in its terminal","at":\#(at - 720_000),"choices":[],"link":"pane://pane/p7?host=h1"}"#,
     ].prefix(needs).joined(separator: ",")
     return #"{"version":1,"updatedAt":\#(at),"state":"ready","unreachable":null,"counts":{"all":9,"needs":\#(needs),"working":4,"ready":1},"waiting":[\#(waiting)]}"#

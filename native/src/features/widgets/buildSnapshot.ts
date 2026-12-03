@@ -108,13 +108,21 @@ function statusOf(row: PaneRecentRow): WidgetStatus {
 
 /** The two one-tap answers a question has, or none (`quick` in widgetSnapshot.ts says when). */
 export function quickAnswers(item: Pick<NotifyQuestion, 'ui' | 'choices' | 'questions' | 'lease' | 'agentPrompt'>): WidgetQuickAnswer[] {
-  if (item.ui === 'approve' && !item.lease && !item.agentPrompt) {
-    return [{ label: 'Deny', value: 'deny' }, { label: 'Approve', value: 'approve' }];
+  // An agent's own prompt (allow this command?) is never one tap: the card has one line, and
+  // what is being allowed is in the context the watch doesn't get.
+  if (item.agentPrompt) return [];
+  if (item.ui === 'approve' && !item.lease) {
+    return [{ label: 'Deny', value: 'deny' }, { label: 'Approve', value: 'approve', recommended: true }];
   }
   if (item.ui === 'options' && !item.questions && item.choices?.length === 2) {
     const [first, second] = item.choices;
-    // The first choice is the recommended one: it goes last, on the right.
-    if (first && second) return [second, first].map(choice => ({ label: choice.label, value: `choice:${choice.label}` }));
+    if (!first || !second) return [];
+    const button = (choice: { label: string }, recommended: boolean): WidgetQuickAnswer => ({ label: choice.label, value: `choice:${choice.label}`, ...(recommended ? { recommended } : {}) });
+    // Only a choice the asker marked is filled, and it goes last, on the right. Nothing says the
+    // first choice is the one to prefer.
+    if (first.recommended && !second.recommended) return [button(second, false), button(first, true)];
+    if (second.recommended && !first.recommended) return [button(first, false), button(second, true)];
+    return [button(first, false), button(second, false)];
   }
   return [];
 }

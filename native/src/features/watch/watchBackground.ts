@@ -29,7 +29,7 @@ const handle = watchAnswerHandler({
   take: takeWatchAnswers,
   send,
   finish: finishWatchAnswer,
-  sent: () => void refreshWidgetsNow(),
+  settled: () => void refreshWidgetsNow(),
 });
 
 onWatchAnswer(() => void handle());

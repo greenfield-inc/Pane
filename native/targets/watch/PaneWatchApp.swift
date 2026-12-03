@@ -212,11 +212,13 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
 
 #if DEBUG
 enum PaneWatchDemo {
-  /// `-paneDemo needs | clear | stale | loading | unpaired`.
+  /// `-paneDemo needs | aging | clear | stale | loading | unpaired`. `aging` is
+  /// twenty minutes old: still shown, but too old for one-tap answers.
   static func json(from arguments: [String]) -> String? {
     guard let flag = arguments.firstIndex(of: "-paneDemo"), arguments.indices.contains(flag + 1) else { return nil }
     switch arguments[flag + 1] {
     case "needs": return WatchSample.json(updatedAt: Date().addingTimeInterval(-60))
+    case "aging": return WatchSample.json(updatedAt: Date().addingTimeInterval(-20 * 60))
     case "clear": return WatchSample.json(needs: 0, updatedAt: Date())
     case "stale": return WatchSample.json(updatedAt: Date().addingTimeInterval(-2 * 3600))
     case "loading": return #"{"version":1,"state":"loading"}"#

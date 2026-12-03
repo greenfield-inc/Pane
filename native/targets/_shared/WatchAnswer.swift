@@ -27,7 +27,8 @@ struct WatchAnswerOutcome: Equatable {
     switch status {
     case "sent": return "Sent"
     case "unconfirmed": return "Check your iPhone"
-    case "refused": return "Not sent. Open Pane."
+    // The computer's reason (already answered, withdrawn) is in the app, which a tap opens.
+    case "refused": return "Not sent. Tap for why."
     default: return "Not sent. Try again."
     }
   }
@@ -55,6 +56,13 @@ struct WatchAnswerRecord: Equatable {
 
   func hides(_ id: String, now: Date) -> Bool {
     outcome.sent && question == id && now.timeIntervalSince(at) < WatchAnswerRecord.hidesFor
+  }
+
+  /// The computer refused the last tap on this question (already answered,
+  /// withdrawn, changed), so another tap would be refused too: the card drops
+  /// its buttons until the iPhone's next snapshot drops the question.
+  func refused(_ id: String, now: Date) -> Bool {
+    outcome.status == "refused" && question == id && now.timeIntervalSince(at) < WatchAnswerRecord.hidesFor
   }
 
   /// What went wrong with the last tap on this question, while it is news.

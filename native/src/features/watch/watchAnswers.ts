@@ -55,17 +55,20 @@ export function watchAnswerHandler(deps: {
   take(): Promise<WatchAnswer[]>;
   send(answer: WatchAnswer): Promise<WatchAnswerResult>;
   finish(token: string, result: WatchAnswerResult): Promise<void>;
-  /** Called after an answer was sent, to give the watch a snapshot without that question. */
-  sent(): void;
+  /**
+   * Called after an answer was sent or the computer refused it (already answered, withdrawn),
+   * to give the watch a snapshot without that question.
+   */
+  settled(): void;
 }): () => Promise<void> {
   const inHand = new Set<string>();
   return async () => {
     const answers = await deps.take().catch(() => []);
     await Promise.all(answers.filter(answer => !inHand.has(answer.token)).map(async answer => {
       inHand.add(answer.token);
-      const result = await deps.send(answer).catch((): WatchAnswerResult => ({ status: 'unconfirmed', message: 'Your answer may not have been sent. Check the question on your iPhone.' }));
+      const result = await deps.send(answer).catch((): WatchAnswerResult => ({ status: 'unconfirmed', message: 'Your answer may have been sent. Check the question on your iPhone.' }));
       await deps.finish(answer.token, result).catch(() => undefined);
-      if (result.status === 'sent') deps.sent();
+      if (result.status === 'sent' || result.status === 'refused') deps.settled();
     }));
   };
 }

@@ -34,8 +34,8 @@ describe('handling taps the native side hands over', () => {
     let release: (result: WatchAnswerResult) => void = () => undefined;
     const send = vi.fn(() => new Promise<WatchAnswerResult>(resolve => { release = resolve; }));
     const finish = vi.fn(async () => undefined);
-    const sent = vi.fn();
-    const handle = watchAnswerHandler({ take: async () => [tap], send, finish, sent });
+    const settled = vi.fn();
+    const handle = watchAnswerHandler({ take: async () => [tap], send, finish, settled });
     const first = handle();
     const second = handle();
     await second;
@@ -43,14 +43,24 @@ describe('handling taps the native side hands over', () => {
     await first;
     expect(send).toHaveBeenCalledTimes(1);
     expect(finish).toHaveBeenCalledWith('t1', { status: 'sent', message: '' });
-    expect(sent).toHaveBeenCalledTimes(1);
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for a new snapshot after a refusal too, so a question answered elsewhere leaves the watch', async () => {
+    const settled = vi.fn();
+    const refused: WatchAnswerResult = { status: 'refused', message: 'Already answered by you on MacBook. Nothing was sent.' };
+    await watchAnswerHandler({ take: async () => [tap], send: async () => refused, finish: async () => undefined, settled })();
+    expect(settled).toHaveBeenCalledTimes(1);
+    const retry = vi.fn();
+    await watchAnswerHandler({ take: async () => [tap], send: async () => ({ status: 'retry', message: 'Not sent.' }), finish: async () => undefined, settled: retry })();
+    expect(retry).not.toHaveBeenCalled();
   });
 
   it('reports a send that threw as unconfirmed, and asks for no new snapshot', async () => {
     const finish = vi.fn(async () => undefined);
-    const sent = vi.fn();
-    await watchAnswerHandler({ take: async () => [tap], send: async () => { throw new Error('boom'); }, finish, sent })();
+    const settled = vi.fn();
+    await watchAnswerHandler({ take: async () => [tap], send: async () => { throw new Error('boom'); }, finish, settled })();
     expect(finish).toHaveBeenCalledWith('t1', expect.objectContaining({ status: 'unconfirmed' }));
-    expect(sent).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
   });
 });

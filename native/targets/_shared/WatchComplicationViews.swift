@@ -292,7 +292,9 @@ struct WatchRectangular: View {
 /// answers. The rectangular complication on a watch face is the same widget
 /// in the same size, but a face is glanced at, not tapped, so it stays
 /// `WatchRectangular`. The card falls back to that too whenever there is
-/// nothing to answer, or the data is too old to answer from.
+/// nothing to answer or the data is over an hour old. The buttons are
+/// offered only from a snapshot under ten minutes old (`canAnswer`) and never
+/// after the computer refused an answer; otherwise the card says "Open".
 struct WatchCard: View {
   let snapshot: WatchSnapshot
   /// The last tap and what became of it.
@@ -345,7 +347,7 @@ struct WatchCard: View {
         }
       }
       if let failure {
-        // What went wrong takes the question's line; the buttons stay, to try again.
+        // What went wrong takes the question's line. The buttons stay to try again, unless the computer refused.
         Text(failure).font(.system(size: 14, weight: .medium)).foregroundStyle(look.needs).lineLimit(1).minimumScaleFactor(0.8)
       } else {
         Text(top.question.isEmpty ? top.from : top.question)
@@ -354,13 +356,14 @@ struct WatchCard: View {
           .lineLimit(1)
           .privacySensitive()
       }
-      if top.quick.count == 2 {
+      if top.quick.count == 2, snapshot.canAnswer(now: now), !(answer?.refused(top.id, now: now) ?? false) {
         HStack(spacing: 6) {
-          button(top, top.quick[0], prominent: false)
-          button(top, top.quick[1], prominent: true)
+          button(top, top.quick[0], prominent: top.quick[0].recommended)
+          button(top, top.quick[1], prominent: top.quick[1].recommended)
         }
       } else {
-        // A typed reply or more choices: the tap opens the question in the app.
+        // A typed reply, more choices, data too old to answer from, or an
+        // answer the computer refused: the tap opens the app.
         label("Open", prominent: false)
       }
     }

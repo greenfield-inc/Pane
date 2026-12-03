@@ -29,12 +29,15 @@ struct ComplicationGallery: View {
   }
 
   /// `-paneCard` draws the rectangular shape as the Smart Stack shows it, with
-  /// its answer buttons; `-paneCardFailed` adds a tap that could not be sent.
+  /// its answer buttons; `-paneCardFailed` adds a tap that could not be sent
+  /// and `-paneCardRefused` one the computer refused.
   @ViewBuilder private func rectangular(_ snapshot: WatchSnapshot, now: Date) -> some View {
     let arguments = ProcessInfo.processInfo.arguments
-    if arguments.contains("-paneCard") || arguments.contains("-paneCardFailed") {
-      let failed = snapshot.waiting.first.map { WatchAnswerRecord(question: $0.id, outcome: .unreachable, at: now) }
-      WatchCard(snapshot: snapshot, answer: arguments.contains("-paneCardFailed") ? failed : nil, now: now, look: look)
+    if arguments.contains("-paneCard") || arguments.contains("-paneCardFailed") || arguments.contains("-paneCardRefused") {
+      let refused = WatchAnswerOutcome(status: "refused", message: "Already answered by you on MacBook. Nothing was sent.")
+      let outcome: WatchAnswerOutcome? = arguments.contains("-paneCardFailed") ? .unreachable : arguments.contains("-paneCardRefused") ? refused : nil
+      let answer = snapshot.waiting.first.flatMap { top in outcome.map { WatchAnswerRecord(question: top.id, outcome: $0, at: now) } }
+      WatchCard(snapshot: snapshot, answer: answer, now: now, look: look)
     } else {
       WatchRectangular(snapshot: snapshot, now: now, look: look)
     }
