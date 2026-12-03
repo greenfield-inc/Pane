@@ -251,13 +251,16 @@ export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' 
 export type OpenRoute =
   | { pathname: '/approval/[notifyId]'; params: { notifyId: string; paneId?: string } }
   | { pathname: '/session/[sessionId]'; params: { sessionId: string } }
-  | { pathname: '/pane/[paneId]'; params: { paneId: string; panelId?: string } };
+  | { pathname: '/pane/[paneId]'; params: { paneId: string; panelId?: string } }
+  | { pathname: '/autopilot' };
 
 /**
  * A Notify alert opens its approval screen, with the Pane the alert names (its Session's
  * workspace for a worker, else its own) as the fallback under the card; then a Session, then a Pane.
+ * `autopilot` (another computer's Autopilot bar on All) opens Autopilot's screen.
  */
-export function openRoute(target: Omit<OpenTarget, 'host'>): OpenRoute | null {
+export function openRoute(target: Omit<OpenTarget, 'host'> & { autopilot?: string }): OpenRoute | null {
+  if (target.autopilot) return { pathname: '/autopilot' };
   if (target.notifyId) {
     const paneId = target.sessionPaneId ?? target.paneId;
     return { pathname: '/approval/[notifyId]', params: { notifyId: target.notifyId, ...(paneId ? { paneId } : {}), ...(target.list ? { list: target.list } : {}) } };

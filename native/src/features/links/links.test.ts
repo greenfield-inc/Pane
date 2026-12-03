@@ -242,6 +242,8 @@ describe('a push tap', () => {
     expect(openRoute({ notifyId: 'q1', paneId: 'worker' })).toEqual({ pathname: '/approval/[notifyId]', params: { notifyId: 'q1', paneId: 'worker' } });
     expect(openRoute({ notifyId: 'q1' })).toEqual({ pathname: '/approval/[notifyId]', params: { notifyId: 'q1' } });
     expect(openRoute({ notifyId: 'q1', list: 'stale' })).toEqual({ pathname: '/approval/[notifyId]', params: { notifyId: 'q1', list: 'stale' } });
+    // Another computer's Autopilot bar on All.
+    expect(openRoute({ autopilot: '1' })).toEqual({ pathname: '/autopilot' });
     expect(openRoute({ sessionId: 's1' })).toEqual({ pathname: '/session/[sessionId]', params: { sessionId: 's1' } });
     expect(openRoute({ paneId: 'p', panelId: 'x' })).toEqual({ pathname: '/pane/[paneId]', params: { paneId: 'p', panelId: 'x' } });
     expect(openRoute({})).toBeNull();

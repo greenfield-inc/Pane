@@ -7,6 +7,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import {
   answerBar,
+  autopilotEntries,
   autopilotRowState,
   autopilotUnsupported,
   cardState,
@@ -64,6 +65,27 @@ describe('home\'s Autopilot row', () => {
     expect(autopilotRowState(snapshot({ state: 'stopped' }))).toEqual({ kind: 'start' });
     expect(autopilotRowState(snapshot({ state: 'paused' }))).toEqual({ kind: 'paused' });
     expect(autopilotRowState(snapshot())).toEqual({ kind: 'open', count: 2 });
+  });
+
+  it('shows a bar for the connected computer only while its Autopilot is on', () => {
+    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot() }], 'mac')).toEqual([{ machineKey: 'mac', snapshot: snapshot(), here: true }]);
+    // Off (or a computer paired Read only, which answers as off), not read yet, or older than Autopilot.
+    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot({ enabled: false }) }], 'mac')).toEqual([]);
+    expect(autopilotEntries([{ key: 'mac', snapshot: undefined }], 'mac')).toEqual([]);
+    // On but never started still shows: the bar is where Start is.
+    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot({ state: 'stopped', panelId: null }) }], 'mac')).toHaveLength(1);
+  });
+
+  it('on All, shows a bar per computer with Autopilot on, the connected one first', () => {
+    const machines = [
+      { key: 'studio', snapshot: snapshot({ state: 'paused' }) },
+      { key: 'linux', snapshot: snapshot({ enabled: false }) },
+      { key: 'mac', snapshot: snapshot() },
+      { key: 'old', snapshot: undefined },
+    ];
+    expect(autopilotEntries(machines, 'mac').map(entry => [entry.machineKey, entry.here])).toEqual([['mac', true], ['studio', false]]);
+    // The connected computer has it off: another computer's bar still shows.
+    expect(autopilotEntries(machines, 'linux').map(entry => [entry.machineKey, entry.here])).toEqual([['studio', false], ['mac', false]]);
   });
 
   it('says why Start can\'t run and what to do', () => {

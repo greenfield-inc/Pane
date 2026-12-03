@@ -29,12 +29,13 @@ export interface RailRecent extends RailRecentItem {
 
 /**
  * Home collapsed beside an open screen, as a place to work from rather than only to leave: expand,
- * the four counts as compact numbers (each expands Home on that list), then what you were last in,
+ * the four counts as compact numbers (each expands Home on that list), Autopilot when a computer
+ * here has it on, then what you were last in,
  * Panes and Sessions as initials with a status dot, one tap each, so you can move between them without
  * opening Home. Search, + (when a machine here takes new work) and Settings stay in reach below; on a
  * short window the upper part scrolls.
  */
-export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, onSearch, canCreate }: {
+export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, onSearch, onAutopilot, canCreate }: {
   counts: Partial<Record<BoardTile, number>> | undefined;
   /** "+N" on Needs: what waits on you that the phone hasn't shown you yet. */
   fresh?: number;
@@ -43,6 +44,8 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
   onExpand: () => void;
   onSelectTile: (tile: BoardTile) => void;
   onSearch: () => void;
+  /** Opens Autopilot; absent while no computer here has it on. */
+  onAutopilot?: () => void;
   /** Some machine here takes new work (not one paired read-only). */
   canCreate: boolean;
 }) {
@@ -79,6 +82,14 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
             );
           })}
         </View>
+
+        {onAutopilot ? (
+          <RailButton testID="home-rail-autopilot" label="Autopilot" onPress={onAutopilot}>
+            <View style={[styles.autopilot, { borderRadius: theme.radius.md, backgroundColor: withAlpha(theme.colors.autopilot, 0.14) }]}>
+              <Icon ios="location" android="near_me" size={18} color={theme.colors.autopilot} />
+            </View>
+          </RailButton>
+        ) : null}
 
         {recent.length > 0 ? <>
           <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
@@ -162,6 +173,7 @@ const styles = StyleSheet.create({
   button: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   counts: { gap: 4, alignItems: 'center' },
   count: { width: 52, height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  autopilot: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   countDot: { width: 7, height: 7, borderRadius: 4 },
   countNum: { fontWeight: '700', fontVariant: ['tabular-nums'] },
   fresh: { position: 'absolute', top: -4, right: -4 },
