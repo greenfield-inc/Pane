@@ -5,7 +5,7 @@ import { useAppearancePreferences } from './appearancePreferences';
 import { scaleType } from './display';
 import { useDisplayPreferences } from './displayPreferences';
 import { phoneTheme } from './themePalettes';
-import { radius, spacing, syntaxColors, typography } from './tokens';
+import { radius, spacing, typography } from './tokens';
 
 type Typography = typeof typography;
 const scaledTypography = new Map<number, Typography>();
@@ -29,8 +29,8 @@ function typographyAt(scale: number): Typography {
 export function useTheme() {
   const system = useColorScheme() === 'light' ? 'light' : 'dark';
   const appearance = useAppearancePreferences(state => state.appearance);
-  const { theme, scheme, colors, terminal, chat, machine } = phoneTheme(activeTheme(appearance, system));
+  const { theme, scheme, colors, terminal, chat, machine, syntax } = phoneTheme(activeTheme(appearance, system));
   /** Settings › Display › UI scale: text and icons draw at this multiple. */
   const uiScale = useDisplayPreferences(state => state.uiScale);
-  return { theme, scheme, chat, colors, machine, terminal, syntax: syntaxColors[scheme] as Readonly<Record<string, string>>, spacing, radius, typography: typographyAt(uiScale), uiScale } as const;
+  return { theme, scheme, chat, colors, machine, terminal, syntax, spacing, radius, typography: typographyAt(uiScale), uiScale } as const;
 }

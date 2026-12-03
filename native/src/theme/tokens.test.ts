@@ -4,7 +4,14 @@ import { THEME_PALETTES } from '@shared/theme/generatedThemePalettes';
 import { ALL_THEME_OPTIONS } from '@shared/theme/themeCatalog';
 import { THEME_CLASSES, themeBase, type Theme } from '@shared/types/appearance';
 
-import { contrast, desktopTokenFor, MIN_TEXT_CONTRAST, phoneTheme, TEXT_SURFACES, type ThemeColors } from './themePalettes';
+import { contrast, desktopTokenFor, flatten, MIN_TEXT_CONTRAST, phoneTheme, TEXT_SURFACES, type ThemeColors } from './themePalettes';
+
+/** A token every shipped theme sets. */
+function desktopToken(palette: (typeof THEME_PALETTES)[Theme], token: '--color-interactive-primary' | '--color-status-warning' | '--color-status-error' | '--color-interactive-text' | '--color-surface-hover'): string {
+  const value = palette[token];
+  if (value === null) throw new Error(`${token} is not set`);
+  return value;
+}
 
 // SAFETY: THEME_CLASSES is a closed object literal, so its keys are exactly Theme.
 const THEMES = Object.keys(THEME_CLASSES) as Theme[];
@@ -18,8 +25,9 @@ describe('the phone has every desktop theme', () => {
 });
 
 describe('colours equal the desktop tokens', () => {
-  // The criterion's colours: background, surfaces, text, accent and status.
-  const exact: Array<keyof ThemeColors> = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'text', 'accent', 'accentText', 'onAccent', 'success', 'warning', 'danger', 'info', 'neutral', 'border', 'autopilot'];
+  // The criterion's colours: background, surfaces, text and status. The pressed surface, the
+  // accent, link text, warning and danger are checked below: each moves only where it must.
+  const exact: Array<keyof ThemeColors> = ['background', 'surface', 'surfaceRaised', 'text', 'onAccent', 'onWarning', 'success', 'info', 'neutral', 'border', 'autopilot'];
 
   it.each(THEMES)('%s', theme => {
     const { colors, terminal, machine } = phoneTheme(theme);
@@ -33,6 +41,24 @@ describe('colours equal the desktop tokens', () => {
     expect(terminal.foreground).toBe(palette['--color-terminal-fg']);
     expect(terminal.brightWhite).toBe(palette['--color-terminal-bright-white']);
     expect(machine).toEqual([palette['--color-machine-1'], palette['--color-machine-2'], palette['--color-machine-3'], palette['--color-machine-4'], palette['--color-machine-5'], palette['--color-machine-6']]);
+  });
+
+  it.each(THEMES)('keeps the accent, warning, link and error colours the desktop’s wherever those read, in %s', theme => {
+    const { colors } = phoneTheme(theme);
+    const palette = THEME_PALETTES[theme];
+    const desktop = (token: Parameters<typeof desktopToken>[1]) => desktopToken(palette, token);
+    if (contrast(colors.onAccent, desktop('--color-interactive-primary')) >= MIN_TEXT_CONTRAST) expect.soft(colors.accent, 'accent').toBe(desktop('--color-interactive-primary'));
+    if (contrast(colors.onWarning, desktop('--color-status-warning')) >= MIN_TEXT_CONTRAST) expect.soft(colors.warning, 'warning').toBe(desktop('--color-status-warning'));
+    const surfaces = TEXT_SURFACES.map(name => flatten(colors[name], colors.background));
+    const reads = (color: string) => surfaces.every(surface => contrast(color, surface) >= MIN_TEXT_CONTRAST);
+    if (reads(desktop('--color-status-error'))) expect.soft(colors.danger, 'danger').toBe(desktop('--color-status-error'));
+    if (reads(desktop('--color-interactive-text'))) expect.soft(colors.accentText, 'accentText').toBe(desktop('--color-interactive-text'));
+  });
+
+  it.each(THEMES)('draws the pressed surface opaque, as the desktop’s hover over a raised surface, in %s', theme => {
+    const { colors } = phoneTheme(theme);
+    expect(colors.surfacePressed).toMatch(/^#[0-9a-f]{6}$/);
+    expect(colors.surfacePressed).toBe(flatten(desktopToken(THEME_PALETTES[theme], '--color-surface-hover'), colors.surfaceRaised));
   });
 
   it('draws light themes with a light terminal', () => {
@@ -54,6 +80,23 @@ describe('text colors', () => {
     for (const surface of ['background', 'muted', 'card'] as const) {
       expect.soft(contrast(chat.mutedForeground, chat[surface], chat.background), `chat muted on ${surface}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
       expect.soft(contrast(chat.foreground, chat[surface], chat.background), `chat text on ${surface}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
+  });
+
+  it.each(THEMES)(`keeps every other text pair at ${MIN_TEXT_CONTRAST}:1 in %s`, theme => {
+    const { colors, chat, syntax } = phoneTheme(theme);
+    const check = (text: string, surface: string, name: string) => expect.soft(contrast(text, surface, colors.background), name).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    check(colors.onAccent, colors.accent, 'button label on accent');
+    check(colors.onWarning, colors.warning, 'badge count on warning');
+    check(chat.onPrimary, chat.primary, 'chat send label on primary');
+    for (const surface of TEXT_SURFACES) {
+      check(colors.danger, colors[surface], `danger on ${surface}`);
+      check(colors.accentText, colors[surface], `accentText on ${surface}`);
+    }
+    for (const surface of ['background', 'muted', 'card'] as const) check(chat.danger, flatten(chat[surface], chat.background), `chat danger on ${surface}`);
+    for (const [scope, color] of Object.entries(syntax)) {
+      check(color, colors.background, `code ${scope} on the page`);
+      check(color, colors.surfaceRaised, `code ${scope} in a code block`);
     }
   });
 

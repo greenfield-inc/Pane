@@ -2,6 +2,8 @@ import { THEME_PALETTES } from '@shared/theme/generatedThemePalettes';
 import type { ThemeColorToken, ThemePalette } from '@shared/theme/resolveThemePalettes';
 import { themeBase, type Theme } from '@shared/types/appearance';
 
+import { syntaxColors } from './syntaxColors';
+
 /**
  * The phone's colours for each of the desktop's 27 themes, read from the desktop's own tokens
  * (shared/theme/generatedThemePalettes.ts, generated from frontend/src/styles/tokens/colors.css).
@@ -20,6 +22,8 @@ const UI_TOKENS = {
   background: '--color-bg-primary',
   surface: '--color-surface-primary',
   surfaceRaised: '--color-surface-secondary',
+  // The desktop's hover overlay, drawn here over a raised surface so the phone gets an opaque
+  // colour: the toast card and pressed rows and tiles fill with it (set below).
   surfacePressed: '--color-surface-hover',
   border: '--color-border-primary',
   text: '--color-text-primary',
@@ -119,6 +123,8 @@ export interface PhoneTheme {
   terminal: TerminalColors;
   chat: ChatColors;
   machine: readonly string[];
+  /** Code colours by highlight.js scope, readable on the page and on a code block. */
+  syntax: Readonly<Record<string, string>>;
 }
 
 /** Secondary and muted text keep this contrast on every surface they sit on. */
@@ -153,7 +159,7 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
 
   // SAFETY: built from every key of UI_TOKENS, which is exactly ThemeColors' keys.
   const colors = Object.fromEntries(Object.entries(UI_TOKENS).map(([name, source]) => [name, read(source)])) as ThemeColors;
-  colors.dangerSoft = withOpacity(colors.danger, DANGER_SOFT_ALPHA);
+  colors.surfacePressed = flatten(colors.surfacePressed, colors.surfaceRaised);
   // Dark grouped pages sit on the page colour with raised cards; light ones on a tinted page with
   // white cards, as the phone drew them before. Dark cards draw no outline.
   if (scheme === 'dark') {
@@ -167,6 +173,16 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   const washed = WASHED_SURFACES.flatMap(name => machine.map(color => flatten(withOpacity(color, MACHINE_WASH[scheme]), flatten(colors[name], colors.background))));
   colors.textSecondary = readableOn(colors.textSecondary, colors.text, [...surfaces, ...washed]);
   colors.textMuted = readableOn(colors.textMuted, colors.text, [...surfaces, ...washed]);
+  // Error text (a failed row, diff counts) and link text read on every surface; button labels and a
+  // waiting count's badge read on their fills. Each moves from the desktop's colour only as far as
+  // that theme needs for 4.5:1 (Dusk's accent, for one, is a little darker than the desktop's).
+  colors.danger = readableOn(colors.danger, colors.text, surfaces);
+  colors.dangerSoft = withOpacity(colors.danger, DANGER_SOFT_ALPHA);
+  colors.accentText = readableOn(colors.accentText, colors.text, surfaces);
+  colors.accent = fillUnder(colors.accent, colors.onAccent);
+  colors.warning = fillUnder(colors.warning, colors.onWarning);
+  const codeSurfaces = [colors.background, flatten(colors.surfaceRaised, colors.background)];
+  const syntax = Object.fromEntries(Object.entries(syntaxColors[scheme]).map(([scope, color]) => [scope, readableOn(color, colors.text, codeSurfaces)]));
 
   // SAFETY: built from every key of TERMINAL_TOKENS.
   const terminalBase = Object.fromEntries(Object.entries(TERMINAL_TOKENS).map(([name, source]) => [name, token(palette, theme, source)])) as Omit<TerminalColors, 'selectionBackground'>;
@@ -175,10 +191,13 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
 
   // SAFETY: built from every key of CHAT_TOKENS, which is exactly ChatColors' keys.
   const chat = Object.fromEntries(Object.entries(CHAT_TOKENS).map(([name, source]) => [name, read(source)])) as ChatColors;
+  const chatSurfaces = [chat.background, flatten(chat.muted, chat.background), flatten(chat.card, chat.background)];
+  chat.mutedForeground = readableOn(chat.mutedForeground, chat.foreground, chatSurfaces);
+  chat.danger = readableOn(chat.danger, chat.foreground, chatSurfaces);
   chat.dangerSoft = withOpacity(chat.danger, DANGER_SOFT_ALPHA);
-  chat.mutedForeground = readableOn(chat.mutedForeground, chat.foreground, [chat.background, chat.muted, chat.card]);
+  chat.primary = fillUnder(chat.primary, chat.onPrimary);
 
-  return { theme, scheme, colors, terminal, chat, machine };
+  return { theme, scheme, colors, terminal, chat, machine, syntax };
 }
 
 function token(palette: ThemePalette, theme: Theme, name: ThemeColorToken): string {
@@ -222,7 +241,17 @@ export function contrast(text: string, surface: string, page = '#ffffff'): numbe
  */
 function readableOn(color: string, toward: string, surfaces: readonly string[]): string {
   const page = surfaces[0];
-  const reads = (candidate: string) => surfaces.every(surface => contrast(candidate, surface, page) >= MIN_TEXT_CONTRAST);
+  return stepToward(color, toward, candidate => surfaces.every(surface => contrast(candidate, surface, page) >= MIN_TEXT_CONTRAST));
+}
+
+/** A fill (a button, a badge) as it is, or darkened or lightened away from its label until the label reads on it. */
+function fillUnder(fill: string, label: string): string {
+  const away = contrast(label, '#000000') > contrast(label, '#ffffff') ? '#000000' : '#ffffff';
+  return stepToward(fill, away, candidate => contrast(label, candidate) >= MIN_TEXT_CONTRAST);
+}
+
+/** `color`, or the first of twenty steps from it toward `toward` that `reads`; `toward` itself when none does. */
+function stepToward(color: string, toward: string, reads: (candidate: string) => boolean): string {
   if (reads(color)) return color;
   const from = parseColor(color);
   const to = parseColor(toward);
