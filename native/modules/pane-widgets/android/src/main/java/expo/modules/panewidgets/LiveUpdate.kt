@@ -36,7 +36,10 @@ import org.json.JSONObject
  * own judgement) it stays an ordinary silent ongoing notification with the same words (S-11). It
  * makes no sound: the question's own alert does that, on its own channel (S-9).
  *
- * On a locked phone only its public version shows: counts, no Pane name, question or button.
+ * It is private: where the person has Android hide sensitive content on a locked phone, only its
+ * public version shows there (counts, no Pane name, question or button). With Android's default,
+ * which shows all content, the Lock Screen shows the board as it shows the question's own alert:
+ * an app can't override that setting (a channel's Lock Screen visibility is the person's to set).
  * It takes itself down at the board's `removeAt` and redraws as "No update since 9:40" at its
  * `staleAt`, with Pane not running to do either.
  */
@@ -195,9 +198,7 @@ internal object LiveUpdate {
   /**
    * "Live progress": no sound, no vibration, no badge. Turning it off in Android's settings leaves
    * the question alerts on (V-D5). Default importance, not low: Android leaves low ("silent")
-   * notifications off the Lock Screen, where the board's counts belong. The channel's own Lock
-   * Screen visibility is private, so Android draws the public version there (counts only) even
-   * when the person lets other apps show sensitive content on a locked phone (V-D3).
+   * notifications off the Lock Screen, where the board's counts belong.
    */
   @RequiresApi(Build.VERSION_CODES.O)
   private fun ensureChannel(context: Context, manager: NotificationManager) {
@@ -208,7 +209,6 @@ internal object LiveUpdate {
       setSound(null, null)
       enableVibration(false)
       enableLights(false)
-      lockscreenVisibility = Notification.VISIBILITY_PRIVATE
     }
     manager.createNotificationChannel(channel)
   }
