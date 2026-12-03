@@ -5,6 +5,8 @@ export interface GlassExit {
   shown: boolean;
   /** Closed, and fading out: mark it `data-state="closed"` and keep it out of reach. */
   closing: boolean;
+  /** Close without the fade, as part of the same update as `open` turning false: Tab moving focus on. */
+  skipFade: () => void;
 }
 
 /**
@@ -37,5 +39,5 @@ export function useGlassExit(open: boolean, surfaceRef: RefObject<HTMLElement | 
     };
   }, [closing, surfaceRef]);
 
-  return { shown: open || mounted, closing };
+  return { shown: open || mounted, closing, skipFade: () => setMounted(false) };
 }

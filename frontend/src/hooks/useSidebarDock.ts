@@ -12,7 +12,7 @@ import {
 } from '../utils/sidebarDock';
 
 /** Marks the parts that move together while the sidebar docks: the sidebar, its title-bar segment and the content. */
-export const DOCK_PART_ATTRIBUTE = 'data-sidebar-dock';
+const DOCK_PART_ATTRIBUTE = 'data-sidebar-dock';
 
 export interface SidebarDock {
   phase: DockPhase;

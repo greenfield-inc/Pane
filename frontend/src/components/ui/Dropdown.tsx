@@ -240,7 +240,9 @@ export function Dropdown({
       case 'Tab':
         // Deliberately not preventDefault: close, and let Tab continue from the trigger
         // that handleClose refocuses. Otherwise focus escapes the portal (which sits at
-        // the end of <body>) while the menu stays open.
+        // the end of <body>) while the menu stays open. It goes at once, not fading:
+        // a closing menu left in the DOM would move where Tab continues from.
+        menu.skipFade();
         handleClose();
         break;
       // Escape is handled by the document listener below.
