@@ -1,90 +1,5 @@
 import { Platform } from 'react-native';
 
-/**
- * Light comes from the Remote Pane PWA's fixed `light-rounded` theme, with values resolved from
- * frontend/src/styles/tokens/colors.css (tmp/assets/mobile/reference/tokens.json).
- * The PWA has no dark mode; dark uses the desktop's default dark theme. Home and Settings now
- * follow the phone's own design rather than the PWA's.
- */
-const dark = {
-  background: '#010409',
-  surface: '#0d1117',
-  surfaceRaised: '#161b22',
-  surfacePressed: '#21262d',
-  border: 'rgba(240, 246, 252, 0.10)',
-  text: '#e6edf3',
-  textSecondary: '#c8d0d9',
-  // 4.5:1 or better on every surface, a pressed row included (tokens.test.ts).
-  textMuted: '#8b949e',
-  accent: '#1f6feb',
-  accentText: '#58a6ff',
-  onAccent: '#ffffff',
-  success: '#3fb950',
-  warning: '#d29922',
-  // Text on a warning fill (a waiting count's badge).
-  onWarning: '#010409',
-  danger: '#f85149',
-  dangerSoft: 'rgba(248, 81, 73, 0.12)',
-  info: '#58a6ff',
-  neutral: '#6e7681',
-  skeleton: '#161b22',
-  scrim: 'rgba(1, 4, 9, 0.6)',
-  selected: 'rgba(31, 111, 235, 0.15)',
-  // Grouped screens (Settings): the page behind the cards, and the cards on it.
-  grouped: '#010409',
-  card: '#161b22',
-  cardBorder: 'transparent',
-  // Autopilot's violet (--color-autopilot on the desktop): its row, its own items, the walk's current Session.
-  autopilot: '#a78bfa',
-  // A phone's bezel and dark screen in a device tab: black hardware in both themes (--color-device-*).
-  deviceBezel: '#0c0c0d',
-  deviceScreen: '#000000',
-  // What a raised surface's shadow is cast in (the open screen over Home's column), in both themes.
-  shadow: '#000000',
-  autopilotText: '#c4b5fd',
-  // Home's All panes tile. Purple, clear of machine slot 0's violet in both themes (machineColors).
-  allPanes: '#c084fc',  // Home's Pinned tile: its pin mark and its ring, a quiet silver beside the status colours.
-  pinned: '#c8d0d9',
-};
-
-type ColorTokens = { [Key in keyof typeof dark]: string };
-
-const light: ColorTokens = {
-  background: '#ffffff', // --color-bg-primary
-  surface: '#ffffff', // --color-surface-primary
-  surfaceRaised: '#f6f8fa', // --color-surface-secondary
-  surfacePressed: '#eaeef2', // --color-surface-hover
-  border: 'rgba(31, 35, 40, 0.12)', // --color-border-primary
-  text: '#1f2328', // --color-text-primary
-  textSecondary: '#5d656e', // --color-text-secondary
-  textMuted: '#636c76', // --color-text-muted, darkened to 4.5:1 on grouped pages and pressed rows
-  accent: '#2563eb', // --color-interactive
-  accentText: '#1d4ed8', // --color-interactive-text
-  onAccent: '#ffffff', // --color-text-on-interactive
-  success: '#1a7f37',
-  warning: '#9a6700',
-  onWarning: '#ffffff',
-  danger: '#cf222e',
-  dangerSoft: '#ffebe9',
-  info: '#2563eb',
-  neutral: '#6b7280',
-  skeleton: '#eaeef2',
-  scrim: 'rgba(31, 35, 40, 0.4)',
-  selected: '#dbeafe', // --color-surface-navigation-selected
-  grouped: '#f2f4f7',
-  card: '#ffffff',
-  cardBorder: 'rgba(31, 35, 40, 0.12)',
-  autopilot: '#7c3aed',
-  deviceBezel: '#0c0c0d',
-  deviceScreen: '#000000',
-  shadow: '#000000',
-  autopilotText: '#6d28d9',
-  allPanes: '#a855f7',
-  pinned: '#5d656e',
-};
-
-export const colors = { light, dark };
-
 /** The Pane app icon's own colors (main/assets/icon-source.svg), the same in both themes. */
 export const brandColors = { tile: '#080a0c', silver: ['#ffffff', '#f5f7f9', '#d7dce1'] } as const;
 
@@ -107,47 +22,19 @@ export const launchColors = {
 } as const;
 
 /**
- * Machine colors by slot (shared/utils/machineColor.ts): violet, cyan, pink, lime, orange, rose. Clear of the agent
- * status dots and the danger red; the first four stay apart for red-green and blue-yellow color
- * blindness. Dark uses lighter tints of the same hues.
+ * Machine colors by slot for the widgets and the Watch, which draw in the system's light or dark rather than
+ * the chosen theme. Screens use the theme's own (useTheme().machine, from --color-machine-*).
  */
 export const machineColors = {
-  // The desktop's light-theme machine colours (--color-machine-* in frontend/src/styles/tokens/colors.css).
+  // The desktop's Light and Dark machine colours (--color-machine-* in frontend/src/styles/tokens/colors.css).
   light: ['#7c3aed', '#0e7490', '#db2777', '#4d7c0f', '#c2410c', '#e11d48'],
   dark: ['#c4b5fd', '#67e8f9', '#f9a8d4', '#bef264', '#fdba74', '#fb7185'],
 } as const;
 
 /**
- * xterm palettes from the desktop app's default terminal themes
- * (`--color-terminal-*` in frontend/src/styles/tokens/colors.css).
- */
-const darkTerminal = {
-  background: '#010409',
-  foreground: '#e6edf3',
-  cursor: '#58a6ff',
-  cursorAccent: '#010409',
-  selectionBackground: '#264f78',
-  black: '#010409',
-  red: '#f85149',
-  green: '#3fb950',
-  yellow: '#d29922',
-  blue: '#58a6ff',
-  magenta: '#bc8cff',
-  cyan: '#39d3de',
-  white: '#e6edf3',
-  brightBlack: '#6e7681',
-  brightRed: '#ff7b72',
-  brightGreen: '#56d364',
-  brightYellow: '#e0af3f',
-  brightBlue: '#79b8ff',
-  brightMagenta: '#d2a8ff',
-  brightCyan: '#5ae1ea',
-  brightWhite: '#ffffff',
-};
-
-/**
  * Code colors by highlight.js scope, from GitHub's light and dark themes (github.css,
- * github-dark.css). Scopes not listed draw in the text color.
+ * github-dark.css), picked by the theme's light or dark base: the desktop has no per-theme code
+ * colours. Scopes not listed draw in the text color.
  */
 export const syntaxColors = {
   light: {
@@ -172,9 +59,6 @@ export const syntaxColors = {
   },
 } as const satisfies Record<'light' | 'dark', Record<string, string>>;
 
-// The PWA draws its terminal dark in its light theme too (useRemoteTerminal.ts).
-export const terminalColors = { light: darkTerminal, dark: darkTerminal };
-export type ThemeColors = ColorTokens;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 // --button-radius / --input-radius / --modal-radius 8, --card-radius 12.

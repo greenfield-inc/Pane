@@ -8,7 +8,7 @@ Either System slot accepts any palette: each picker lists every theme, so a dark
 
 ## Theme list and palettes
 
-The shipped themes, their picker order, labels, families and corners (sharp or rounded) live in `shared/theme/themeCatalog.ts`, for every picker on every platform. A theme is sharp when its card corners (`--card-radius` in `frontend/src/styles/tokens/effects.css`) are 6 px or less, and `themeCorners.test.ts` fails, naming the theme, when the two disagree. Nothing draws from corners yet. Colours are written in `colors.css`; `pnpm generate-theme-palettes` resolves them into `shared/theme/generatedThemePalettes.ts` ([scripts/README.md](../scripts/README.md#generate-theme-palettesmjs)).
+The shipped themes, their picker order, labels, families and corners (sharp or rounded) live in `shared/theme/themeCatalog.ts`, for every picker on every platform. A theme is sharp when its card corners (`--card-radius` in `frontend/src/styles/tokens/effects.css`) are 6 px or less, and `themeCorners.test.ts` fails, naming the theme, when the two disagree. Nothing draws from corners yet. Colours are written in `colors.css`; `pnpm generate-theme-palettes` resolves them into `shared/theme/generatedThemePalettes.ts` ([scripts/README.md](../scripts/README.md#generate-theme-palettesmjs)). The phone draws every shipped theme from that file: `native/src/theme/themePalettes.ts` says which desktop token feeds each phone colour, and moves secondary and muted text toward the main text colour only where a theme needs it for 4.5:1.
 
 ## First paint
 
