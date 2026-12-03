@@ -266,10 +266,11 @@ function ItemCards({ content }: { content: string }) {
 }
 
 function ChatCard({ notifyId, items }: { notifyId: string; items: readonly NotifyItem[] | undefined }) {
-  const answer = useDecisionAnswer(notifyId);
+  const item = items?.find(candidate => candidate.id === notifyId);
+  const answer = useDecisionAnswer(notifyId, item);
   return (
     <SkeletonSwap loading={!items} skeleton={<DecisionCardSkeleton testID="autopilot-card-skeleton" />}>
-      <DecisionCard notifyId={notifyId} item={items?.find(item => item.id === notifyId)} variant="chat" answer={answer} onOpen={() => openAutopilotItem(notifyId)} />
+      <DecisionCard notifyId={notifyId} item={item} variant="chat" answer={answer} onOpen={() => openAutopilotItem(notifyId)} />
     </SkeletonSwap>
   );
 }

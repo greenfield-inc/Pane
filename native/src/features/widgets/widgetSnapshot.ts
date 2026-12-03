@@ -49,7 +49,8 @@ export interface WidgetPaneRow {
 
 /**
  * An answer a question can take with a single tap. `value` is what the tap sends back:
- * `approve`, `deny`, or `choice:<label>` (features/watch/watchAnswers.ts reads it).
+ * `approve`, `deny`, or `choice:<label>`, then the question's version (`versionedValue`;
+ * features/watch/watchAnswers.ts reads it).
  */
 export interface WidgetQuickAnswer {
   label: string;
@@ -58,6 +59,17 @@ export interface WidgetQuickAnswer {
   recommended?: boolean;
   /** The choice's button word when it differs from `label` (D-28, shared/approvalCompact.ts): what a two-button surface draws. */
   short?: string;
+}
+
+/**
+ * A button's value with the version of the question it was drawn for: `approve::v2`. A small
+ * surface sends a value back as it came, so this is how a tap says which version it answers, and
+ * the computer refuses a tap on a card whose question the asker has since updated. The version
+ * goes last because the watch and the iPhone log a value only by how it starts (`choice:` hides
+ * the label).
+ */
+export function versionedValue(version: number, value: string): string {
+  return `${value}::v${version}`;
 }
 
 /** Something waiting on the person: an approval, or a Pane waiting at a prompt in its terminal. */
@@ -94,7 +106,11 @@ export interface WidgetQuestion {
   headline: string;
   /** The agent's `compact.subhead`, else the subtitle's first sentence cut down, at most 80; null without either. */
   subhead: string | null;
-  /** The approval's version (1 until the asker updates it): an answer from a small surface is sent only for the version it showed. */
+  /**
+   * The approval's version (1 until the asker updates it): an answer from a small surface is sent
+   * only for the version it showed. The watch is not sent this field, so each button's `value`
+   * names it too.
+   */
   revision: number;
   /**
    * One tap from the phone may answer it (the live-activity plan's S-7): `quick` has two buttons,

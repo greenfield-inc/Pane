@@ -88,6 +88,18 @@ describe('parseNotifyPush', () => {
     });
   });
 
+  it('reads the version an alert was raised for from the end of its event id, or as the alert Android drew kept it', () => {
+    const push = (data: Record<string, unknown>) => parseNotifyPush({ data: { hostProfileId: work.id, notifyId: 'q1', ...data } });
+    expect(push({ eventId: 'notify:q1:ask:1:v3' })?.version).toBe(3);
+    expect(push({ notifyVersion: '2' })?.version).toBe(2);
+    // A computer from before versions were sent, and anything that is not a whole version.
+    expect(push({ eventId: 'notify:q1:ask:1' })).not.toHaveProperty('version');
+    expect(push({ eventId: 'notify:q1:clear' })).not.toHaveProperty('version');
+    expect(push({ eventId: 'notify:ask:2:v9:ask:1' })).not.toHaveProperty('version');
+    expect(push({ notifyVersion: 'two' })).not.toHaveProperty('version');
+    expect(push({ notifyVersion: '0' })).not.toHaveProperty('version');
+  });
+
   it('reads both platforms\' silent clear', () => {
     const ios = { data: { eventId: 'notify:q1:clear', hostProfileId: work.id, notifyId: 'q1', notifyClear: true, dataString: null }, aps: { 'content-available': 1 } };
     const android = { data: { eventId: 'notify:q2:clear', hostProfileId: home.id, notifyId: 'q2', notifyClear: '1', notifyTag: 'abc123' } };

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { versionedValue } from '@/features/widgets/widgetSnapshot';
+
 import { commandForWatchAnswer, openForWatch, openTargetForWatch, watchAnswerHandler, watchResult, type WatchAnswer, type WatchAnswerResult } from './watchAnswers';
 
 describe('an answer tapped on the watch', () => {
@@ -7,6 +9,22 @@ describe('an answer tapped on the watch', () => {
     expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'approve' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { approved: true } } });
     expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'deny' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { approved: false } } });
     expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'choice:Merge: now' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { choice: 'Merge: now' } } });
+  });
+
+  it('names the version a button was drawn for, so the computer can refuse a tap on an older card', () => {
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'approve::v2' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { approved: true }, version: 2 } });
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'deny::v1' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { approved: false }, version: 1 } });
+    // Only the last one is the version: a label may hold the same marks.
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'choice:plan::v2: retry queue::v12' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { choice: 'plan::v2: retry queue' }, version: 12 } });
+    // A dictated reply is the watch's own words, never a version.
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'text:ship plan::v2' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { text: 'ship plan::v2' } } });
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'dismiss::v2' })).toBeNull();
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'choice:::v2' })).toBeNull();
+  });
+
+  it('keeps the label out of the logs: a versioned choice still starts with choice:', () => {
+    // WatchLink.swift and PaneWatchApp.swift log a value unless it starts with `choice:` or `text:`.
+    expect(versionedValue(3, 'choice:Ship it')).toBe('choice:Ship it::v3');
   });
 
   it('sends a dictated reply as text, and nothing for an empty one', () => {
@@ -76,6 +94,12 @@ describe('handling taps the native side hands over', () => {
     const refused: WatchAnswerResult = { status: 'refused', message: 'Already answered by you on MacBook. Nothing was sent.' };
     await watchAnswerHandler({ take: async () => [tap], send: async () => refused, finish: async () => undefined, settled })();
     expect(settled).toHaveBeenCalledTimes(1);
+    // A question that changed is refused the same way: the watch is told why and sent its new version.
+    const changed = watchResult({ status: 'refused', changed: true, message: 'This question changed: auth-refactor updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent. Next: Review the new version, then answer again.' });
+    const finish = vi.fn(async () => undefined);
+    await watchAnswerHandler({ take: async () => [{ ...tap, token: 't2' }], send: async () => changed, finish, settled })();
+    expect(finish).toHaveBeenCalledWith('t2', { status: 'refused', message: expect.stringContaining('This question changed') });
+    expect(settled).toHaveBeenCalledTimes(2);
     const retry = vi.fn();
     await watchAnswerHandler({ take: async () => [tap], send: async () => ({ status: 'retry', message: 'Not sent.' }), finish: async () => undefined, settled: retry })();
     expect(retry).not.toHaveBeenCalled();
