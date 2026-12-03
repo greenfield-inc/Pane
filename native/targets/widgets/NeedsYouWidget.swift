@@ -407,7 +407,8 @@ private extension NeedsContent {
 }
 
 /// A further question in the large size: who asks, the question, "Open".
-private struct QuestionRow: View {
+/// Recent Panes set to Show Pinned lists what waits outside the pins with it.
+struct QuestionRow: View {
   let question: WaitingQuestion
   let now: Date
 

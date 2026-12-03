@@ -7,7 +7,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import type { MachineFeed, MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import { buildWidgetSnapshot, oneTapAnswers, quickAnswers } from '@/features/widgets/buildSnapshot';
-import { WIDGET_SNAPSHOT_VERSION, type WidgetSnapshot } from '@/features/widgets/widgetSnapshot';
+import { versionedValue, WIDGET_SNAPSHOT_VERSION, type WidgetSnapshot } from '@/features/widgets/widgetSnapshot';
 
 import { commandForWatchAnswer, openTargetForWatch, WATCH_OPEN } from './watchAnswers';
 
@@ -17,10 +17,12 @@ import { commandForWatchAnswer, openTargetForWatch, WATCH_OPEN } from './watchAn
 // (WatchPayload.swift) must be in that snapshot, and every field the watch reads
 // (WatchSnapshot.swift) must arrive where it reads it, as the JSON type it reads it as.
 const native = path.join(__dirname, '..', '..', '..');
-const reader = readFileSync(path.join(native, 'targets', '_shared', 'WatchSnapshot.swift'), 'utf8');
-const card = readFileSync(path.join(native, 'targets', '_shared', 'WatchComplicationViews.swift'), 'utf8');
-const link = readFileSync(path.join(native, 'modules', 'pane-widgets', 'ios', 'WatchLink.swift'), 'utf8');
-const payload = readFileSync(path.join(native, 'modules', 'pane-widgets', 'ios', 'WatchPayload.swift'), 'utf8');
+/** A Swift file as Git stores it: a Windows checkout may write it with CRLF line ends, which the patterns below don't expect. */
+const swift = (...parts: string[]) => readFileSync(path.join(native, ...parts), 'utf8').replace(/\r\n/g, '\n');
+const reader = swift('targets', '_shared', 'WatchSnapshot.swift');
+const card = swift('targets', '_shared', 'WatchComplicationViews.swift');
+const link = swift('modules', 'pane-widgets', 'ios', 'WatchLink.swift');
+const payload = swift('modules', 'pane-widgets', 'ios', 'WatchPayload.swift');
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };
@@ -252,6 +254,14 @@ describe('the buttons the watch offers', () => {
   it('each send back a value the phone turns into an answer', () => {
     const offered = [...quickAnswers({ ui: 'approve' }), ...quickAnswers({ ui: 'options', choices: [{ label: 'Merge' }, { label: 'Wait' }] })];
     for (const { value } of offered) expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value })).not.toBeNull();
+    // In the snapshot each value names the question's version, which the watch sends back untouched.
+    for (const { value } of offered) expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: versionedValue(4, value) })?.command).toMatchObject({ type: 'answer', version: 4 });
+  });
+
+  it('are passed through by the watch as they came, version and all', () => {
+    // The watch itself only ever writes these two values; every other one is a button's, sent back whole.
+    expect(card).toContain('PaneAnswerIntent(question: top.id, value: quick.value)');
+    expect(readFileSync(path.join(native, 'targets', 'watch', 'QuestionPage.swift'), 'utf8')).toContain('model.send(option.value, to: question.id)');
   });
 });
 

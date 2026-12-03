@@ -4,6 +4,7 @@ import type {
   NotifyActor,
   NotifyAgentAction,
   NotifyAnswer,
+  NotifyAnswerCommand,
   NotifyCardsOnStatus,
   NotifyChoice,
   NotifySubQuestion,
@@ -26,7 +27,7 @@ import type {
   NotifyStripView,
   NotifyVersion,
 } from '../../../../shared/types/notify';
-import { NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
+import { NOTIFY_CHANGED_CODE, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
 import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
@@ -489,7 +490,7 @@ export class NotifyQueue extends EventEmitter {
     return result;
   }
 
-  run(command: { type: 'answer'; id: string; answer: NotifyAnswer }
+  run(command: NotifyAnswerCommand
     | { type: 'undo' | 'dismiss' | 'skip' | 'reopen'; id: string }
     | { type: 'close'; id: string; reason?: string }
     | { type: 'override'; id: string; answer: NotifyAnswer }
@@ -500,7 +501,9 @@ export class NotifyQueue extends EventEmitter {
     | { type: 'fix-reply'; id: string; as: 'answer' | 'question' }): void | Promise<void> {
     if ('id' in command) this.refuseWhileTodosOff(command.id);
     switch (command.type) {
-      case 'answer': return this.answer(command.id, command.answer);
+      case 'answer':
+        this.refuseEarlierVersion(command);
+        return this.answer(command.id, command.answer);
       case 'fix-reply': this.fixReply(command.id, command.as); break;
       case 'undo': this.undo(command.id); break;
       case 'close': this.closeBy(command.id, 'you', command.reason ?? ''); break;
@@ -513,6 +516,20 @@ export class NotifyQueue extends EventEmitter {
       case 'pause': this.pause(command.minutes); break;
       case 'resume': this.unpause(); break;
     }
+  }
+
+  /**
+   * Refuses an answer given to an earlier version of a waiting item: its asker updated it
+   * (`update`) after the screen that answers last read it, so the person may not have seen what
+   * they would be answering. An answer that names no version comes from a sender that predates
+   * the check, and is taken as before.
+   */
+  private refuseEarlierVersion(command: NotifyAnswerCommand): void {
+    const item = this.entries.get(command.id)?.item;
+    if (command.version === undefined || !item || item.state !== 'waiting') return;
+    const current = item.version ?? 1;
+    if (command.version === current) return;
+    throw new PaneError(NOTIFY_CHANGED_CODE, `This question changed: ${item.revision?.by ?? item.source.name} updated it after the version you answered (you saw version ${command.version}, it is now version ${current}). Nothing was sent.`, 'Review the new version, then answer again.');
   }
 
   /**
@@ -560,6 +577,7 @@ export class NotifyQueue extends EventEmitter {
       throw new PaneError('ERR_NOTIFY_NOT_SENT', `That question is waiting again (it was undone). Nothing was changed.`, 'Answer it again if you meant to.');
     }
     if (command.type === 'answer') {
+      this.refuseEarlierVersion(command);
       const invalidAnswer = (error: Error): never => {
         if (error instanceof PaneError) throw error;
         throw new PaneError('ERR_NOTIFY_INVALID', `${error.message} Nothing was sent.`, 'Answer with one of the question\'s choices, or the kind of answer it asks for.');

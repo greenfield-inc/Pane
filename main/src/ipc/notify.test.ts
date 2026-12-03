@@ -107,6 +107,45 @@ describe('Notify across machines, through the registered handlers', () => {
     host.notify.dispose();
   });
 
+  it('refuses an answer another device gives to a version its asker has since updated, and takes one that names no version', async () => {
+    const host = await startPane();
+    const caller = { cwd: '/repo/api' };
+    const asked = host.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'approve', title: 'Approve plan v1?', context: 'Retry queue with backoff.', compact: { headline: 'Approve plan v1?' }, caller }]);
+    await flush();
+    const { id } = (await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0];
+    // At the computer the person asks a question back, and the agent answers it with a new version of the same card.
+    host.notify.queue.run({ type: 'answer', id, answer: { picks: [], text: 'Does it retry forever?' }, version: 1 });
+    const reply = await asked;
+    if (!('replyId' in reply)) throw new Error(`expected a reply, got ${JSON.stringify(reply)}`);
+    await host.registry.invoke('runpane:notify', [{ took: reply.replyId, tookAs: 'question', caller }]);
+    const updated = host.registry.invoke<NotifyResult>('runpane:notify', [{ update: reply.replyId, asked: 'Does it retry forever?', whatChanged: 'Capped the retries at five', title: 'Approve plan v2?', compact: { headline: 'Approve plan v2?' }, caller }]);
+    await flush();
+    expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0]).toMatchObject({ title: 'Approve plan v2?', version: 2, state: 'waiting' });
+
+    // A watch card still showing version 1.
+    await expect(host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true }, version: 1 }, { device: 'Apple Watch' }]))
+      .rejects.toMatchObject({ code: 'ERR_NOTIFY_CHANGED', next: 'Review the new version, then answer again.' });
+    expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0].state).toBe('waiting');
+
+    // A phone from before answers named a version is taken as before.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true } }, { device: 'parsa-air' }]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    vi.useRealTimers();
+    expect(await updated).toEqual({ approved: true });
+    host.notify.dispose();
+  });
+
+  it("sends the version this screen showed with an answer to another machine's card", async () => {
+    const pane = await startPane();
+    const saved = savedMachines({ studio: stateOf('mac-studio', { ...question('q-1', 'Ship it?', 1_000), version: 3 }) });
+    followSavedMachines(saved.machines);
+    await flush();
+    await pane.notify.run({ type: 'answer', id: 'studio:q-1', answer: { approved: true }, version: 3 });
+    expect(saved.sent).toEqual([['studio', { type: 'notify', command: { type: 'answer', id: 'q-1', answer: { approved: true }, version: 3 } }]]);
+    pane.notify.dispose();
+  });
+
   it('counts one question from each of three machines, and each card names its machine', async () => {
     const pane = await startPane();
     const saved = savedMachines({ studio: stateOf('mac-studio', question('q-1', 'Ship the hotfix tonight?', 1_000)), devbox: stateOf('parsa-devbox', question('q-7', 'Apply migration 0042?', 2_000)) });

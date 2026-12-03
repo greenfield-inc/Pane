@@ -84,10 +84,14 @@ export interface NotifyPush {
   choices: string[];
   /** Android data-only messages: the alert the app draws, and its tag. */
   title?: string;
+  /** Who asked (S-6): Android draws it in the alert's header. Desktops from before the short text send none. */
+  subtitle?: string;
   body?: string;
   tag?: string;
   /** A silent update: the question stopped waiting, so its alert should go. */
   clear: boolean;
+  /** The question's version when the alert was raised; a button's answer names it. Absent from a computer that sends none. */
+  version?: number;
 }
 
 /**
@@ -116,10 +120,24 @@ export function parseNotifyPush(value: unknown): NotifyPush | null {
       panelId: stringField(data, 'panelId'),
       ui: NOTIFY_UIS.find(candidate => candidate === ui),
       title: stringField(data, 'notifyTitle'),
+      subtitle: stringField(data, 'notifySubtitle'),
       body: stringField(data, 'notifyBody'),
       tag: stringField(data, 'notifyTag'),
+      version: pushVersion(data),
     }),
   };
+}
+
+/**
+ * The version an alert was raised for. The computer puts it at the end of `eventId`
+ * (`notify:<id>:ask:<n>:v<version>`), a field the relay already passes; the alert Android draws
+ * itself keeps it as `notifyVersion`.
+ */
+function pushVersion(data: unknown): number | undefined {
+  const kept = stringField(data, 'notifyVersion');
+  const sent = /:ask:\d+:v(\d+)$/.exec(stringField(data, 'eventId') ?? '')?.[1];
+  const version = Number(kept ?? sent);
+  return (kept ?? sent) !== undefined && Number.isSafeInteger(version) && version > 0 ? version : undefined;
 }
 
 const NOTIFY_UIS: readonly NotifyUi[] = ['options', 'approve', 'ask', 'secret', 'info'];

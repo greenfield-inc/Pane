@@ -6,12 +6,19 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.util.TypedValue
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * A widget's settings: one question, its Appearance. The launcher opens this when the person
+ * A widget's settings: its Appearance, and on Recent Panes also what it shows ([RecentShow]). The launcher opens this when the person
  * long-presses a Pane widget and picks its edit button (Android 9 and later). On Android 12 and
  * later adding a widget does not open it, because the setting is optional and starts as System;
  * launchers before Android 12 don't know "optional" and open it as the widget is added, which on
@@ -58,8 +65,7 @@ class WidgetAppearanceActivity : Activity() {
     // OK is what lets the launcher place it, so the answer is OK either way.
     setResult(RESULT_OK, answer)
 
-    val choices = Appearance.entries
-    val labels = arrayOf(
+    val appearanceLabels = listOf(
       getString(R.string.pw_appearance_system),
       getString(R.string.pw_appearance_light),
       getString(R.string.pw_appearance_dark),
@@ -71,15 +77,70 @@ class WidgetAppearanceActivity : Activity() {
     } else {
       android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
     }
-    dialog = AlertDialog.Builder(this, theme)
-      .setTitle(R.string.pw_appearance_title)
-      .setSingleChoiceItems(labels, choices.indexOf(AppearanceStore.of(this, widgetId))) { dialog, index ->
-        AppearanceStore.save(this, widgetId, choices[index])
-        val app = applicationContext
-        CoroutineScope(Dispatchers.Default).launch { WidgetStore.redrawAll(app) }
-        dialog.dismiss()
-      }
-      .setOnDismissListener { finish() }
-      .show()
+    val builder = AlertDialog.Builder(this, theme).setOnDismissListener { finish() }
+    dialog = if (provider?.className == RecentPanesWidgetReceiver::class.java.name) {
+      // Recent Panes: two questions in one dialog, each pick redrawing the widget at once.
+      val showLabels = listOf(getString(R.string.pw_show_pinned_and_recent), getString(R.string.pw_show_pinned))
+      val form = LinearLayout(builder.context).apply { orientation = LinearLayout.VERTICAL }
+      form.addChoices(getString(R.string.pw_appearance_title), appearanceLabels, Appearance.entries, AppearanceStore, widgetId)
+      form.addChoices(getString(R.string.pw_show_title), showLabels, RecentShow.entries, RecentShowStore, widgetId)
+      builder
+        .setView(ScrollView(builder.context).apply { addView(form) })
+        .setPositiveButton(R.string.pw_settings_done, null)
+        .show()
+    } else {
+      val choices = Appearance.entries
+      builder
+        .setTitle(R.string.pw_appearance_title)
+        .setSingleChoiceItems(appearanceLabels.toTypedArray(), choices.indexOf(AppearanceStore.of(this, widgetId))) { dialog, index ->
+          AppearanceStore.save(this, widgetId, choices[index])
+          redraw()
+          dialog.dismiss()
+        }
+        .show()
+    }
   }
+
+  private fun redraw() {
+    val app = applicationContext
+    CoroutineScope(Dispatchers.Default).launch { WidgetStore.redrawAll(app) }
+  }
+
+  /** A heading and one radio button per choice, the widget's current pick checked. A tap saves it. */
+  private fun <T : WidgetChoice> LinearLayout.addChoices(
+    heading: String,
+    labels: List<String>,
+    choices: List<T>,
+    store: WidgetPicks<T>,
+    widgetId: Int,
+  ) {
+    val side = dp(24)
+    addView(
+      TextView(context).apply {
+        text = heading
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        setPadding(side, dp(20), side, dp(4))
+      },
+    )
+    val group = RadioGroup(context).apply { setPadding(dp(16), 0, side, 0) }
+    val current = store.of(this@WidgetAppearanceActivity, widgetId)
+    choices.forEachIndexed { index, choice ->
+      val button = RadioButton(context).apply {
+        id = ViewGroup.generateViewId()
+        text = labels[index]
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        minHeight = dp(48)
+      }
+      group.addView(button)
+      if (choice == current) group.check(button.id)
+      button.setOnClickListener {
+        store.save(this@WidgetAppearanceActivity, widgetId, choice)
+        redraw()
+      }
+    }
+    addView(group)
+  }
+
+  private fun dp(value: Int): Int =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
-import type { NotifyAnswer, NotifyItem, NotifyLink } from '../../../../shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
 import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore';
@@ -390,7 +390,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
     setSending(true);
     let accepted = false;
     try {
-      accepted = await sendNotify({ type: 'answer', id: item.id, answer });
+      accepted = await sendNotify(notifyAnswerCommand(item, answer));
     } finally {
       setSending(false);
     }

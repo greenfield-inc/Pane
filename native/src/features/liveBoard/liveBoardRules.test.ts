@@ -11,7 +11,7 @@ const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
 const color = { light: '#000', dark: '#fff' };
 
 type Mood = 'working' | 'needs' | 'clear' | 'offline';
-const question: WidgetQuestion = { id: 'box:question:q', kind: 'approval', from: 'p', question: 'Go?', at: T0, choices: [], quick: [], options: [], reply: false, headline: 'Go?', subhead: null, revision: 1, answerable: false, link: 'pane://approval/q?host=box' };
+const question: WidgetQuestion = { id: 'box:question:q', kind: 'approval', from: 'p', question: 'Go?', title: 'Go?', at: T0, choices: [], quick: [], options: [], reply: false, headline: 'Go?', subhead: null, words: [], open: null, revision: 1, answerable: false, link: 'pane://approval/q?host=box' };
 
 const snapshot = (mood: Mood, updatedAt: number, over: Partial<WidgetSnapshot> = {}): WidgetSnapshot => ({
   version: 1, updatedAt, state: 'ready', unreachable: null,
