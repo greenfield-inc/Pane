@@ -300,7 +300,7 @@ export function useVoiceDictation({
           throw new Error('Live voice transcription is unavailable.');
         }
         const token = await onGetDeepgramToken();
-        socket = await openDeepgramSocket(token.accessToken, handleDeepgramMessage);
+        socket = await openDeepgramSocket(token, handleDeepgramMessage);
       }
       socketRef.current = socket;
       if (disposedRef.current) throw new Error(CLOSED_WHILE_STARTING);
@@ -546,10 +546,10 @@ function normalizeMimeType(mimeType: string): string {
 }
 
 function openDeepgramSocket(
-  accessToken: string,
+  { accessToken, language }: VoiceDeepgramTokenResult,
   onMessage: (data: string) => void,
 ): Promise<VoiceStreamSocket> {
-  return openStreamingSocket(new WebSocket(buildDeepgramListenUrl(), [DEEPGRAM_AUTH_PROTOCOL, accessToken]), onMessage);
+  return openStreamingSocket(new WebSocket(buildDeepgramListenUrl({ language }), [DEEPGRAM_AUTH_PROTOCOL, accessToken]), onMessage);
 }
 
 function openStreamingSocket(

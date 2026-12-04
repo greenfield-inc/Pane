@@ -7,7 +7,7 @@ import type { CustomLink } from '../../../shared/types/customLinks';
 import type { MachineMarkOverrides } from '../../../shared/utils/machineMarks';
 import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
-import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
+import type { VoiceDictationLanguage, VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import type { BackgroundActivityProfile } from '../../../shared/types/backgroundActivity';
 import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
 import type { ApnsCredentialConfig, SharedCredentialId, SharedCredentialMeta } from '../../../shared/types/sharedCredentials';
@@ -82,6 +82,8 @@ export interface AppConfig {
   apns?: ApnsCredentialConfig;
   sharedCredentials?: Partial<Record<SharedCredentialId, SharedCredentialMeta>>;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  /** Live dictation's language; absent means Multilingual. */
+  voiceDictationLanguage?: VoiceDictationLanguage;
   // Legacy fields for backward compatibility
   gitRepoPath?: string;
   systemPromptAppend?: string;
@@ -255,6 +257,8 @@ export interface UpdateConfigRequest {
   deepgramApiKey?: string;
   apns?: ApnsCredentialConfig;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  /** Live dictation's language; absent means Multilingual. */
+  voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
   defaultPermissionMode?: 'approve' | 'ignore';

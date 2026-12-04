@@ -79,7 +79,7 @@ const PREFERENCE_CONFIG_KEYS = [
   'htmlFileOpenMode', 'enableCommitFooter', 'gitAttributionEnabled', 'autoCheckUpdates',
   'keepAwakeWhileSessionsActive', 'keepAwakeWhilePluggedIn', 'keepAwakeOnBattery', 'backgroundActivity', 'terminalPowerMode',
   'resumePausedOnOpen', 'autoPauseEnabled', 'autoPauseAfterHours', 'chatIdleReleaseMinutes',
-  'retention', 'voiceTranscriptionMode', 'missionControlEnabled', 'notesEnabled', 'todosEnabled',
+  'retention', 'voiceTranscriptionMode', 'voiceDictationLanguage', 'missionControlEnabled', 'notesEnabled', 'todosEnabled',
   'sessionCreationPreferences',
 ] as const satisfies readonly (keyof SetupPreferences)[];
 
@@ -140,6 +140,7 @@ const FIELD_LABELS = {
   terminalPowerMode: 'Terminal power mode',
   retention: 'Session retention',
   voiceTranscriptionMode: 'Voice transcription',
+  voiceDictationLanguage: 'Dictation language',
   missionControlEnabled: 'Mission Control',
   notesEnabled: 'Notes',
   todosEnabled: 'To-dos',
@@ -514,6 +515,7 @@ const sectionSchemas = {
     terminalPowerMode: boundary.optional(boundary.enumeration('performance', 'batterySaver')),
     retention: boundary.optional(boundary.object({ sessionActivity: boundary.optional(boundary.number), sessionInbox: boundary.optional(boundary.number) })),
     voiceTranscriptionMode: boundary.optional(boundary.enumeration('recorded', 'streaming')),
+    voiceDictationLanguage: boundary.optional(boundary.enumeration('multi', 'en')),
     missionControlEnabled: booleanField,
     notesEnabled: booleanField,
     todosEnabled: booleanField,

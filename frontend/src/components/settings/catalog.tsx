@@ -162,7 +162,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     description: 'Provider credentials and voice transcription.',
     icon: BrainCircuit,
     settingIds: ['voice-transcription', 'apns-credentials'],
-    aliases: ['fal', 'openrouter', 'deepgram', 'voice', 'dictation', 'apns', 'push', 'notifications', 'keys'],
+    aliases: ['fal', 'openrouter', 'deepgram', 'voice', 'dictation', 'language', 'multilingual', 'apns', 'push', 'notifications', 'keys'],
   },
   {
     id: 'secrets',
