@@ -26,6 +26,7 @@ const PLACEHOLDER = {
   'file-limit': 'each is over 8 MiB and could not be made smaller',
   'pixel-limit': 'each has too many pixels to make smaller',
   changed: 'each changed while Pane read it',
+  time: "Pane couldn't make each smaller in the time a viewer waits; the next view tries again",
 } satisfies Record<PlaceholderReason, string>;
 
 const list = (refs: string[]) => refs.slice(0, 5).join(', ') + (refs.length > 5 ? ` and ${refs.length - 5} more` : '');

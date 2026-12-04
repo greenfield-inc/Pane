@@ -49,8 +49,13 @@ const MAX_REMOTE = 50;
 /** Passes that read and parse at once, across every page; at most MAX_WAITING more wait their turn, and the rest are sent without their files. */
 const MAX_PASSES = 2;
 const MAX_WAITING = 8;
-/** How long one image's downscale may take before the pass goes on without it. */
-const RESIZE_TIMEOUT_MS = 20_000;
+/**
+ * One request's time, from asking for a turn to the finished page: well inside the 10 s a viewer
+ * waits (machineDoc.ts, summaryPage.ts), leaving the rest for the connection. Waiting for a turn,
+ * downscaling and the thumbnailer's fallback all come out of it; what isn't done by then goes as
+ * a labelled placeholder (or as written, if the turn never came), and the result isn't cached.
+ */
+const SERVE_BUDGET_MS = 7_000;
 const CACHE_ENTRIES = 4;
 const CACHE_BYTES = 64 * 1024 * 1024;
 const PLACEHOLDER_BYTES = 900;
@@ -76,7 +81,7 @@ interface Omission {
 }
 
 /** Why an image shows as a placeholder. */
-export type PlaceholderReason = 'page-budget' | 'file-limit' | 'pixel-limit' | 'changed';
+export type PlaceholderReason = 'page-budget' | 'file-limit' | 'pixel-limit' | 'changed' | 'time';
 
 interface Placeholder {
   ref: string;
@@ -97,7 +102,7 @@ export interface InlineResult {
   remoteMore: number;
   /** Even with every image a placeholder the page passed its budget, so it was sent as written. */
   fellBack: boolean;
-  /** Pane was already inlining as many pages as it queues, so this one was sent as written. */
+  /** Pane was already inlining as many pages as it queues, or no turn came in time, so this one was sent as written. */
   busy?: boolean;
 }
 
@@ -112,8 +117,8 @@ export interface InlineOptions {
   noCache?: boolean;
   /** Tests: change the disk between a check and its read. */
   hooks?: ReadHooks;
-  /** Tests: how long one downscale may take. Default RESIZE_TIMEOUT_MS. */
-  resizeTimeoutMs?: number;
+  /** Tests: the request's time budget. Default SERVE_BUDGET_MS. */
+  timeBudgetMs?: number;
 }
 
 interface Asset {
@@ -155,8 +160,10 @@ interface Pass {
   cssRead: number;
   cssTokens: number;
   references: number;
-  /** A read was refused after its probe found the file: the result isn't cached. */
+  /** A read was refused after its probe found the file, or the time ran out: the result isn't cached. */
   transient: boolean;
+  /** When the request's time runs out (Date.now() milliseconds). */
+  deadline: number;
   hooks?: ReadHooks;
 }
 
@@ -245,10 +252,21 @@ const queued: Array<() => void> = [];
  * Runs `work` once fewer than MAX_PASSES passes are running, so many cold pages don't all read and
  * parse at once. With MAX_WAITING already waiting it doesn't wait (undefined): each waiter holds its page.
  */
-async function inTurn<T>(work: () => Promise<T>): Promise<T | undefined> {
+async function inTurn<T>(work: () => Promise<T>, deadline: number): Promise<T | undefined> {
   if (running >= MAX_PASSES) {
     if (queued.length >= MAX_WAITING) return undefined;
-    await new Promise<void>(resolve => queued.push(resolve));
+    // A turn that doesn't come before the deadline is given up: the page goes as written.
+    let wake: () => void = () => undefined;
+    const turn = new Promise<void>((resolve) => { wake = resolve; });
+    queued.push(wake);
+    const came = await withTimeout(turn.then(() => true), Math.max(0, deadline - Date.now()), false);
+    if (!came) {
+      const index = queued.indexOf(wake);
+      if (index >= 0) queued.splice(index, 1);
+      // Woken just as it timed out: pass the turn on.
+      else queued.shift()?.();
+      return undefined;
+    }
   }
   running++;
   try {
@@ -268,7 +286,8 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T | undefined> {
 export async function inlinePageAssets(html: string, pagePath: string, options: InlineOptions = {}): Promise<InlineResult> {
   const root = await pageRoot(pagePath, options.scopes);
   const budget = options.budget ?? NOTIFY_PAGE_LIMIT_BYTES;
-  if (options.noCache) return (await inTurn(() => inlineUncached(html, pagePath, root, budget, options)))?.result ?? busy(html);
+  const deadline = Date.now() + (options.timeBudgetMs ?? SERVE_BUDGET_MS);
+  if (options.noCache) return (await inTurn(() => inlineUncached(html, pagePath, root, budget, options, deadline), deadline))?.result ?? busy(html);
   const key = `${path.resolve(pagePath)}\0${root}\0${budget}\0${createHash('sha1').update(html).digest('hex')}`;
   const current = operations.get(key);
   if (current) return current;
@@ -278,7 +297,7 @@ export async function inlinePageAssets(html: string, pagePath: string, options: 
       remember(key, entry.probes, entry.result);
       return entry.result;
     }
-    const built = await inTurn(() => inlineUncached(html, pagePath, root, budget, options));
+    const built = await inTurn(() => inlineUncached(html, pagePath, root, budget, options, deadline), deadline);
     if (!built) return busy(html);
     // A read refused after its file was found may pass: such a result is served once, never kept.
     if (built.transient) {
@@ -298,10 +317,10 @@ function busy(html: string): InlineResult {
   return { html, omitted: [], omittedMore: 0, downscaled: [], placeholders: [], remote: [], remoteMore: 0, fellBack: false, busy: true };
 }
 
-async function inlineUncached(html: string, pagePath: string, root: string, budget: number, options: InlineOptions): Promise<Built> {
+async function inlineUncached(html: string, pagePath: string, root: string, budget: number, options: InlineOptions, deadline: number): Promise<Built> {
   const pass: Pass = {
     root, assets: new Map(), sheets: [], probes: new Map(), omitted: [], omittedKeys: new Set(), omittedMore: 0,
-    remote: new Set(), remoteMore: 0, cssRead: 0, cssTokens: 0, references: 0, transient: false, hooks: options.hooks,
+    remote: new Set(), remoteMore: 0, cssRead: 0, cssTokens: 0, references: 0, transient: false, deadline, hooks: options.hooks,
   };
   const finish = (out: string, downscaled: string[] = [], placeholders: Placeholder[] = [], fellBack = false): Built => ({
     result: { html: out, omitted: pass.omitted, omittedMore: pass.omittedMore, downscaled, placeholders, remote: [...pass.remote], remoteMore: pass.remoteMore, fellBack },
@@ -756,8 +775,13 @@ async function fitBudget(doc: Part[], pass: Pass, budget: number, options: Inlin
   const resize = options.resize ?? nativeImageResizer();
   let downscaleRead = 0;
   let pixels = 0;
+  const outOfTime = (): PlaceholderReason => {
+    pass.transient = true;
+    return 'time';
+  };
   const shrink = async (asset: Asset): Promise<PlaceholderReason | undefined> => {
     if (!SCALABLE.has(asset.type)) return 'file-limit';
+    if (Date.now() >= pass.deadline) return outOfTime();
     if (downscaleRead + asset.size > DOWNSCALE_READ_LIMIT_BYTES) return 'page-budget';
     const read = await readInside(asset.probe, pass.root, Math.min(IMAGE_READ_LIMIT_BYTES, asset.size), pass.hooks);
     if ('refused' in read) {
@@ -775,13 +799,10 @@ async function fitBudget(doc: Part[], pass: Pass, budget: number, options: Inlin
     const decoded = dimensions.width * dimensions.height;
     if (decoded > PIXEL_LIMIT || pixels + decoded > PIXEL_TOTAL_LIMIT) return 'pixel-limit';
     pixels += decoded;
-    // A downscale that never finishes doesn't hold the pass (or its turn): past the timeout it is left as is.
-    const resized = await withTimeout(resize(read.bytes, asset.type, DOWNSCALE_WIDTH).catch(() => null).then(value => ({ value })), options.resizeTimeoutMs ?? RESIZE_TIMEOUT_MS, undefined);
-    if (!resized) {
-      // Not kept: the next view may downscale it in time.
-      pass.transient = true;
-      return asset.mustShrink ? 'file-limit' : undefined;
-    }
+    // A downscale still running at the deadline doesn't hold the request (or its turn): the image
+    // goes as a placeholder saying so, and the next view (not served from the cache) tries again.
+    const resized = await withTimeout(resize(read.bytes, asset.type, DOWNSCALE_WIDTH).catch(() => null).then(value => ({ value })), Math.max(0, pass.deadline - Date.now()), undefined);
+    if (!resized) return outOfTime();
     const smaller = resized.value;
     if (!smaller || smaller.bytes.length >= read.bytes.length || smaller.bytes.length > ASSET_LIMIT_BYTES) return asset.mustShrink ? 'file-limit' : undefined;
     Object.assign(asset, { bytes: smaller.bytes, type: smaller.type, size: smaller.bytes.length, downscaled: true });
@@ -832,6 +853,7 @@ const PLACEHOLDER_LINES = {
   'file-limit': `is over ${ASSET_LIMIT_BYTES / (1024 * 1024)} MiB and couldn't be made smaller`,
   'pixel-limit': 'has too many pixels to make smaller here',
   'changed': 'changed while Pane read it',
+  'time': "wasn't ready in time; reopen the page in a moment",
 } satisfies Record<PlaceholderReason, string>;
 
 /** A bordered image naming the file, why, and where to open it. */

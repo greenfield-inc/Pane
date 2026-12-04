@@ -309,13 +309,39 @@ describe('admission', () => {
     for (const result of await Promise.all(passes)) expect(result.html).toContain(b64('A'));
   });
 
-  it('goes on without a downscale that never finishes', async () => {
-    const { mock, page } = workspace();
+  // T-181 review 4: the host answers inside the viewer's 10 s, within one budget for the whole request.
+  it('answers inside its time with a slow downscale: what is done inline, the rest a labelled placeholder, nothing cached', async () => {
+    const { work, mock, page } = workspace();
+    write(path.join(mock, 'shots/a.png'), 'A');
     write(path.join(mock, 'shots/wide.png'), pngHeader(3200, 1000, 3000));
-    const hung: ImageResizer = () => new Promise(() => undefined);
-    const result = await inline('<img src="shots/wide.png">', page, { budget: 2000, resize: hung, resizeTimeoutMs: 50, machine: 'mini' });
-    expect(result.downscaled).toEqual([]);
-    expect(result.placeholders).toEqual([{ ref: 'shots/wide.png', reason: 'page-budget', bytes: 3000 }]);
+    // A thumbnailer that would answer long after the viewer gave up.
+    const slow: ImageResizer = () => new Promise(resolve => setTimeout(() => resolve({ bytes: Buffer.from('LATE'), type: 'image/jpeg' }), 5_000).unref());
+    const started = Date.now();
+    const result = await inlinePageAssets('<img src="shots/a.png"><img src="shots/wide.png">', page, { scopes: [work], budget: 2000, resize: slow, timeBudgetMs: 200, machine: 'mini' });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(result.html).toContain(b64('A'));
+    expect(result.placeholders).toEqual([{ ref: 'shots/wide.png', reason: 'time', bytes: 3000 }]);
+    expect(Buffer.from(result.html.match(/data:image\/svg\+xml;base64,([^"]+)/)?.[1] ?? '', 'base64').toString()).toContain('reopen the page in a moment');
+    expect(assetWarnings('index.html', result, 'link')).toEqual([expect.stringMatching(/shots\/wide\.png shows as a placeholder on another machine: Pane couldn't make each smaller in the time/)]);
+    expect(cachedPageCount()).toBe(0);
+  });
+
+  it('answers inside its time from a backed-up queue: the page as written, a warning, nothing cached', async () => {
+    const pages = Array.from({ length: 3 }, () => workspace());
+    for (const { mock } of pages) write(path.join(mock, 'shots/a.png'), 'A');
+    const releases: Array<() => void> = [];
+    const hooks = { beforeRead: () => new Promise<void>(resolve => releases.push(resolve)) };
+    const running = pages.slice(0, 2).map(({ page }) => inlinePageAssets('<img src="shots/a.png">', page, { resize: noResize, noCache: true, hooks }));
+    await expect.poll(() => releases.length).toBe(2);
+    const started = Date.now();
+    const waited = await inlinePageAssets('<img src="shots/a.png">', pages[2].page, { resize: noResize, timeBudgetMs: 200 });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(waited).toMatchObject({ html: '<img src="shots/a.png">', busy: true });
+    expect(cachedPageCount()).toBe(0);
+    for (const release of releases.splice(0)) release();
+    await Promise.all(running);
+    // The request that gave up left the queue: the next one gets a turn.
+    expect((await inlinePageAssets('<img src="shots/a.png">', pages[2].page, { resize: noResize })).html).toContain(b64('A'));
   });
 
   it('decodes here when the system thumbnailer never answers', async () => {

@@ -3,8 +3,11 @@ import os from 'os';
 import path from 'path';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 
-/** How long the system thumbnailer may take before the image is decoded here instead. */
-const THUMBNAIL_TIMEOUT_MS = 10_000;
+/**
+ * How long the system thumbnailer may take before the image is decoded here instead: short, so
+ * the fallback still ends inside the serving request's time (inline.ts SERVE_BUDGET_MS).
+ */
+const THUMBNAIL_TIMEOUT_MS = 2_500;
 
 /** `work`'s value, or `fallback` once `ms` pass first. The work itself isn't stopped; nothing waits on it. */
 export async function withTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
