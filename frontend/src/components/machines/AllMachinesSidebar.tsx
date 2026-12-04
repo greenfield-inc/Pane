@@ -324,6 +324,7 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
   const arriving = session.move?.state === 'arriving';
   const dimmed = Boolean(session.paused || moveLabel);
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
+  const spinning = profiles && !dimmed && row.activity === 'working';
   return (
     <div className="relative" data-row-key={row.key} {...reorder?.drag} onKeyDown={reorder?.onKeyDown}>
       <DropLine edge={reorder?.indicator ?? null} />
@@ -394,12 +395,13 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
         )}
         <span className={cn('pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
         {profiles && session.isPinned && <PinnedMark />}
-        {/* Profiles on: the right side reads spinner, then the approvals badge (or Pane count), which the row's actions cover on hover (T-63). */}
-        {profiles && !dimmed && row.activity === 'working' && <SessionActivityIcon state="working" neutral className="pointer-events-none" />}
+        {/* Profiles on: the right side reads spinner, then the approvals badge (or Pane count), which the row's actions cover on hover (T-63).
+            While the spinner shows, that slot is at least as wide as the actions button, so the button never covers the spinner. */}
+        {spinning && <SessionActivityIcon state="working" neutral className="pointer-events-none" />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : (
-          <span className="pane-row-trailing flex flex-shrink-0 items-center">
+          <span className={cn('pane-row-trailing flex flex-shrink-0 items-center', spinning && 'min-w-[18px] justify-end')}>
             <SessionApprovalsCount
               sessionId={session.id}
               machineId={machine.id}
