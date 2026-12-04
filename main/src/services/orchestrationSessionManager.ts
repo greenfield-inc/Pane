@@ -1,8 +1,9 @@
-import { validateCustomCommandResume, customResumeAgentType, type CustomCommandResume } from '../../../shared/types/customCommandResume';
+import { validateCustomCommandResume, customResumeAgentType, isAgentFarmLaunchCommand, isStandardCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
-import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand } from './agents/agentIdentity';
+import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand, tokenizeShellCommand } from './agents/agentIdentity';
+import { shellCommandLine } from './agents/shellWord';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { assertDirectOpenCodeLaunchCommand } from './agents/opencodeLaunch';
 import { prepareSessionWorkspace, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
@@ -15,7 +16,7 @@ import { panelManager } from './panelManager';
 import { getChatTabManager } from './chatTabs';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
 import { decodeChatPanelState } from './chatTabs/state';
-import { agentFarmConfigRoot, createPaneSessionSnapshot, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
+import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
 import { retiredProfileError } from './agentFarm/retiredProfiles';
 import { installedPluginHash, profilePlugin } from './agentFarm/agentFarmProfiles';
@@ -56,6 +57,26 @@ export interface SessionAgentFarm {
   snapshotHashes(snapshotFolder: string): Promise<Record<string, string>>;
   /** The same hash of an installed plugin (its receipt-listed files as they are now), or undefined when it isn't installed. */
   receiptHash(plugin: string): Promise<string | undefined>;
+  /**
+   * `agent-farm run <ref> --snapshot <snapshot> --explain` in `cwd`, which resolves the profile and starts nothing
+   * (T-171, D4-A): undefined when it would start, else what Agent Farm said.
+   */
+  explain(ref: string, snapshot: string | undefined, cwd: string): Promise<string | undefined>;
+}
+
+/** What a Session needs from the host's terminals, for a terminal lead's Switch and Reload (T-171 PR B). */
+export interface SessionTerminals {
+  /**
+   * Restarts the tab on `request.initialCommand` at the end of its agent's turn, resuming its conversation.
+   * Saved on the tab first, so a quit before it applies applies it at the next start.
+   */
+  relaunch(panelId: string, request: TerminalRelaunchRequest): Promise<void>;
+  /** The tab's agent is in a turn now. */
+  midTurn(panelId: string): boolean;
+  /** Calls `listener` when a restart's agent exits before Agent Farm printed its ID line; returns the unsubscribe. */
+  onRelaunchFailed(listener: (event: TerminalRelaunchFailure) => void): () => void;
+  /** The shell the tab's launch command is typed into (`zsh`, `cmd.exe`, `powershell.exe`), so its words are quoted for it. */
+  shellType(panelId: string): string | undefined;
 }
 import { terminalPanelManager } from './terminalPanelManager';
 import { databaseService } from './database';
@@ -66,7 +87,7 @@ import type { Session } from '../types/session';
 import type { SkillCacheManager } from './skillCacheManager';
 import type { PaneChatManager } from './paneChatManager';
 import type { GitStatusManager } from './gitStatusManager';
-import type { TerminalAgentReport, ToolPanel, TerminalPanelState, TerminalPausedMark } from '../../../shared/types/panels';
+import type { TerminalAgentReport, ToolPanel, TerminalPanelState, TerminalPausedMark, TerminalRelaunchFailure, TerminalRelaunchRequest, TerminalRelaunchRollback } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import {
   LEGACY_ORCHESTRATION_SESSION_ID,
@@ -682,17 +703,18 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /**
    * A new launch command never changes which profile a Session runs (T-171, D5-A): a chat lead never
-   * reads it again, and a terminal lead can't resume its conversation under another profile, so
-   * the change would be accepted and then ignored (the Sales Follow Ups incident). Refused, naming the
-   * command that does switch. The same profile with other args is still a launch command change.
+   * reads it again, and an Agent Farm terminal lead resumes the launch it recorded, so the change would
+   * be accepted and then ignored (the Sales Follow Ups incident). Refused, naming switch-profile, which
+   * switches both (a terminal lead since PR B). The same profile with other args is still a launch command change.
    */
   private refuseProfileByLaunchCommand(current: OrchestrationSessionRecord, launchCommand: string | undefined): void {
     if (launchCommand === undefined || launchCommand.trim() === (current.launchCommand ?? '').trim()) return;
     const ref = agentFarmRunProfile(launchCommand);
     const effective = this.effectiveProfile(current);
     if (!ref || !effective || ref === effective.ref) return;
-    // A terminal lead that doesn't run through Agent Farm starts the new command as given, as before.
-    if (effective.source === 'agent' && panelManager.getPanel(current.panelIds[current.agent])?.type === 'terminal') return;
+    // A terminal lead switch-profile can't switch (no Agent Farm, a wrapper, a custom resume, WSL) starts the new command as given, as before.
+    const lead = panelManager.getPanel(current.panelIds[current.agent]);
+    if (lead?.type === 'terminal' && this.terminalProfileRefusal(current, lead)) return;
     const outcome = `${current.name} wasn't changed: launchCommand can't change a Session's profile (it runs ${effective.ref}).`;
     const next = switchProfileCommand(current.id, ref);
     throw new PaneError('SESSION_PROFILE_USE_SWITCH', `${outcome} Switch its profile instead.`, this.profilesOn() ? next : `Turn on Profiles in Settings > Advanced > Experimental, then run ${next}`);
@@ -729,12 +751,21 @@ export class OrchestrationSessionManager extends EventEmitter {
     // Review F-3: the cheap refusals come before the snapshot, which writes a folder.
     const before = this.switchChecks(await this.get(selector), target, ref, request, outcome);
     const snapshot = before.effect === 'current' ? undefined : await this.newSnapshot(selector, outcome);
+    // D4-A: a terminal lead's new launch must resolve before anything stops.
+    if (snapshot && before.fromPanel.type === 'terminal') await this.checkTerminalLaunch(await this.get(selector), ref, snapshot.path, outcome);
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const current = this.findSession(data, selector);
       const { fromPanel, toPanel, effect, agentChanging, previous } = this.switchChecks(current, target, ref, request, outcome);
       if (effect === 'current') return { session: this.withComputed(clone(current)), previous, effect, applied: 'now' };
+      if (fromPanel.type === 'terminal') {
+        const applied = await this.relaunchTerminalLead(data, current, fromPanel, {
+          ref, profile: target.profile, snapshot, resumeFlag: 'switch-profile', source,
+          divider: `Switched to ${profileDisplayName(ref)} · conversation kept`, failed: `Switch to ${profileDisplayName(ref)}`,
+        });
+        return { session: applied.session, previous, effect, applied: applied.applied };
+      }
       const name = profileDisplayName(ref);
       const next: OrchestrationSessionRecord = {
         ...current, agent: target.agent, agentProfile: target.profile,
@@ -799,7 +830,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     if ('expectedRevision' in request && request.expectedRevision !== undefined && request.expectedRevision !== current.revision) {
       throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed: expected revision ${request.expectedRevision}, found ${current.revision}. ${outcome}`, `Read it again with runpane sessions get --session ${current.id}, then switch again.`);
     }
-    const fromPanel = this.profileChatPanel(current, 'switched');
+    const fromPanel = this.profileChatPanel(current, 'switched', true);
     // The menu checks against what the person saw (the Session's profile); the CLI against what the lead
     // really runs, so a legacy lead choosing its saved profile is no switch (review #1863).
     const fromCli = !('expect' in request);
@@ -808,6 +839,10 @@ export class OrchestrationSessionManager extends EventEmitter {
     const agentChanging = target.agent !== current.agent;
     const toPanel = agentChanging ? panelManager.getPanel(current.panelIds[target.agent]) : fromPanel;
     if (effect !== 'current') {
+      // D1-A: a terminal keeps a conversation across profiles only between Claude profiles (Agent Farm --switch-profile).
+      if (fromPanel.type === 'terminal' && effect === 'new-conversation') {
+        throw new PaneError('SESSION_PROFILE_TERMINAL', `${current.name}'s lead runs in a terminal, which keeps only a Claude conversation across profiles, and ${profileDisplayName(ref)} would start a new ${configuredAgent(target.agent).title} conversation. ${outcome}`, `Switch the Session to chat first (right-click its tab, then Switch to chat), or start a new Session with ${profileDisplayName(ref)}.`);
+      }
       // From the CLI the host reads the switch's effect itself; a new conversation still needs the caller's word (T-171).
       if (fromCli && effect === 'new-conversation' && request.newConversation !== true) {
         throw new PaneError('SESSION_PROFILE_NEEDS_CONFIRM', `Switching ${current.name} to ${profileDisplayName(ref)} starts a new ${configuredAgent(target.agent).title} conversation, given the old one's transcript. ${outcome}`, `${switchProfileCommand(current.id, ref)} --new-conversation`);
@@ -818,7 +853,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed since you chose ${profileDisplayName(ref)}${effect === 'new-conversation' ? ', and the switch would now start a new conversation' : ''}. ${outcome}`, 'Open the Session\'s menu and choose the profile again.');
       }
       this.assertAgentSupported(target.agent, current.runtime);
-      if (toPanel && toPanel.type !== 'chat') {
+      if (toPanel && toPanel !== fromPanel && toPanel.type !== 'chat') {
         throw new PaneError('SESSION_PROFILE_TERMINAL', `${current.name}'s ${configuredAgent(target.agent).title} tab is a terminal, which can't run a profile. ${outcome}`, `Start a new Session with ${profileDisplayName(ref)}.`);
       }
       // A new conversation is given the transcript as it stands, so the reply in progress must end first.
@@ -846,17 +881,31 @@ export class OrchestrationSessionManager extends EventEmitter {
     const before = await this.get(selector);
     const mode = this.reloadMode(before, outcome);
     let checked: { ref: string; hash: string } | undefined;
-    if (mode === 'lead' && before.agentProfile) {
+    if (mode !== 'snapshot' && before.agentProfile) {
       await this.bringProfileCurrent(before.agentProfile.ref);
       checked = await this.reloadableProfile(before, before.agentProfile.ref, outcome);
     }
     // T-110 (D-2): the lead, and tabs opened from now on, move to a new snapshot of what is installed.
     const snapshot = await this.newSnapshot(selector, outcome);
+    // D4-A: a terminal lead's profile must resolve from the new snapshot before the lead stops.
+    const terminalRef = mode === 'terminal' ? this.effectiveProfile(before)?.ref : undefined;
+    if (mode === 'terminal' && !terminalRef) throw new PaneError('SESSION_PROFILE_NONE', `${before.name} has no profile to reload. ${outcome}`, 'Use Switch profile to give it one.');
+    if (terminalRef && snapshot) await this.checkTerminalLaunch(before, terminalRef, snapshot.path, outcome);
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const current = this.findSession(data, selector);
       if (this.reloadMode(current, outcome) !== mode) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed while it was reloading. ${outcome}`, 'Reload profile again.');
+      if (mode === 'terminal') {
+        const panel = panelManager.getPanel(current.panelIds[current.agent]);
+        const ref = this.effectiveProfile(current)?.ref;
+        if (!panel || !ref || ref !== terminalRef || (checked && checked.ref !== current.agentProfile?.ref)) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed profile while it was reloading. ${outcome}`, 'Reload profile again.');
+        const name = profileDisplayName(ref);
+        return this.relaunchTerminalLead(data, current, panel, {
+          ref, profile: checked ? { ref, hash: checked.hash } : undefined, snapshot, resumeFlag: 'reload', source,
+          divider: `Reloaded ${name} · conversation kept`, failed: `Reload of ${name}`,
+        });
+      }
       const next: OrchestrationSessionRecord = { ...current, revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity] };
       if (snapshot) next.agentFarmSnapshot = snapshot.path;
       if (mode === 'snapshot') {
@@ -888,11 +937,12 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /**
-   * How a Reload applies to a Session (D-9): `lead` restarts a chat lead on its profile; `snapshot`
-   * takes a new snapshot only, for a Session with one whose lead runs in a terminal. Anything else is
-   * refused, with `outcome`.
+   * How a Reload applies to a Session (D-9): `lead` restarts a chat lead on its profile; `terminal`
+   * restarts a terminal lead that runs through Agent Farm, in the same conversation (T-171 PR B);
+   * `snapshot` takes a new snapshot only, for a Session with one whose lead runs any other terminal.
+   * Anything else is refused, with `outcome`.
    */
-  private reloadMode(record: OrchestrationSessionRecord, outcome: string): 'lead' | 'snapshot' {
+  private reloadMode(record: OrchestrationSessionRecord, outcome: string): 'lead' | 'terminal' | 'snapshot' {
     if (record.archived === true || record.move) {
       this.profileChatPanel(record, 'reloaded');
     }
@@ -907,6 +957,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (this.configManager.getConfig().chatTabsEnabled !== true) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which are off on this computer. ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
       return 'lead';
     }
+    if (lead?.type === 'terminal' && !this.terminalProfileRefusal(record, lead)) return 'terminal';
     if (record.agentFarmSnapshot) return 'snapshot';
     if (!record.agentProfile) throw new PaneError('SESSION_PROFILE_NONE', `${record.name} started before Sessions had profiles, so it has none to reload. ${outcome}`, 'Use Switch profile to give it one.');
     this.profileChatPanel(record, 'reloaded');
@@ -949,16 +1000,120 @@ export class OrchestrationSessionManager extends EventEmitter {
     throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles is off on this computer, so a Session's profile can't change. ${outcome}`, 'Turn on Profiles in Settings > Advanced > Experimental, then try again.');
   }
 
-  /** The Session's agent tab, a chat tab, for a Switch or Reload; refused for one that can't change profile now. */
-  private profileChatPanel(record: OrchestrationSessionRecord, done: 'switched' | 'reloaded'): ToolPanel {
+  /**
+   * The Session's agent tab for a Switch or Reload: a chat tab, or with `terminals` a terminal that runs
+   * through Agent Farm (T-171 PR B); refused for one that can't change profile now.
+   */
+  private profileChatPanel(record: OrchestrationSessionRecord, done: 'switched' | 'reloaded', terminals = false): ToolPanel {
     const outcome = done === 'switched' ? 'The Session was not switched.' : 'Nothing was reloaded.';
     if (record.archived === true) throw new PaneError('SESSION_ARCHIVED', `${record.name} is archived. ${outcome}`, 'Restore it first.');
     if (record.move) throw new PaneError('ERR_SESSION_MOVING', `${record.name} ${record.move.state === 'moved' ? `moved to ${record.move.machine}` : record.move.state === 'arriving' ? `is arriving from ${record.move.machine}` : `is moving to ${record.move.machine}`}. ${outcome}`, record.move.state === 'moved' ? `Change it on ${record.move.machine}.` : 'Wait for the move to finish.');
     const panel = panelManager.getPanel(record.panelIds[record.agent]);
-    if (panel?.type !== 'chat') {
-      throw new PaneError('SESSION_PROFILE_TERMINAL', `${record.name} runs its agent in a terminal, which can't change profile. ${outcome}`, 'Start a new Session with the profile, or switch this Session to chat first.');
+    if (panel?.type === 'chat') return panel;
+    if (terminals && panel?.type === 'terminal') {
+      const why = this.terminalProfileRefusal(record, panel);
+      if (!why) return panel;
+      throw new PaneError('SESSION_PROFILE_TERMINAL', `${record.name}'s lead runs in a terminal and ${why}, so its profile can't change. ${outcome}`, 'Start a new Session with the profile, or switch this Session to chat first.');
     }
-    return panel;
+    throw new PaneError('SESSION_PROFILE_TERMINAL', `${record.name} runs its agent in a terminal, which can't change profile. ${outcome}`, 'Start a new Session with the profile, or switch this Session to chat first.');
+  }
+
+  /**
+   * Why a terminal lead can't change profile (D1-A), or undefined when it can: one that runs
+   * `agent-farm run`, natively, with Agent Farm's own resume. A wrapper or a custom resume starts
+   * its agent its own way, and WSL runs no Pane Agent Farm.
+   */
+  private terminalProfileRefusal(record: Pick<OrchestrationSessionRecord, 'runtime' | 'customResume' | 'agent'>, panel: ToolPanel): string | undefined {
+    // SAFETY: a Session's terminal lead keeps its launch in TerminalPanelState (buildTerminalState).
+    const state = (panel.state.customState ?? {}) as TerminalPanelState;
+    if (record.runtime === 'wsl') return 'runs in WSL';
+    if (state.launchMode === 'wrapped') return 'runs a wrapper, which starts its agent its own way';
+    const resume = state.customResume ?? record.customResume;
+    if (resume && !isStandardCustomResume(resume)) return 'its launch settings use a custom resume command';
+    if (!isAgentFarmLaunchCommand(state.initialCommand)) return `doesn't run through Agent Farm (it runs ${state.initialCommand?.trim() || configuredAgent(record.agent).title})`;
+    return undefined;
+  }
+
+  /** `agent-farm run <ref> --snapshot <folder> --explain` from the Session's folder; refused with what Agent Farm said (D4-A). */
+  private async checkTerminalLaunch(record: OrchestrationSessionRecord, ref: string, snapshot: string, outcome: string): Promise<void> {
+    const folder = sessionWorkspacePath(record.id);
+    const refused = await this.agentFarm().explain(ref, snapshotLocation(folder, snapshot), sessionRuntimePath(folder, record));
+    if (refused === undefined) return;
+    throw new PaneError('SESSION_PROFILE_UNSTARTABLE', `Agent Farm can't start ${ref} for ${record.name}: ${refused.replace(/^error:\s*/i, '').replace(/\.$/, '')}. ${outcome}`, `Check the profile with agent-farm run ${ref} --explain in a Pane terminal, or pick another profile.`);
+  }
+
+  /**
+   * A terminal lead's Switch or Reload (T-171 PR B): the record takes the new profile, snapshot and
+   * launch command, and the lead restarts on that command at the end of its turn, resuming its
+   * conversation with `resumeFlag` the first time (Agent Farm 0.3.2). When the restart fails, the
+   * terminal reports it and rollBackRelaunch puts the record back (D4-A). Runs under the lock.
+   */
+  private async relaunchTerminalLead(data: OrchestrationSessionStoreData, current: OrchestrationSessionRecord, panel: ToolPanel, change: {
+    ref: string; profile: SessionAgentProfile | undefined; snapshot: SessionSnapshot | undefined; resumeFlag: 'switch-profile' | 'reload';
+    divider: string; failed: string; source: 'user' | 'agent';
+  }): Promise<{ session: OrchestrationSessionRecord; applied: 'now' | 'after-turn' }> {
+    // SAFETY: a Session's terminal lead keeps its launch in TerminalPanelState (buildTerminalState).
+    const state = (panel.state.customState ?? {}) as TerminalPanelState;
+    const next: OrchestrationSessionRecord = { ...current, revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity] };
+    if (change.profile) next.agentProfile = change.profile;
+    if (change.snapshot) next.agentFarmSnapshot = change.snapshot.path;
+    const folder = next.agentFarmSnapshot ? snapshotLocation(sessionWorkspacePath(next.id), next.agentFarmSnapshot) : undefined;
+    // A Reload while a switch waits stays a switch, on the new snapshot: the launch it resumes still has the old profile.
+    const resumeFlag = state.pendingRelaunch?.resumeFlag === 'switch-profile' ? 'switch-profile' : change.resumeFlag;
+    // Agent Farm takes --reload or --snapshot, not both; a resume keeps the snapshot its launch recorded.
+    const shellType = this.terminals().shellType(panel.id);
+    const switched = resumeFlag === 'switch-profile' ? terminalLaunch(change.ref, folder, state.initialCommand, shellType) : undefined;
+    if (resumeFlag === 'switch-profile' && !switched) {
+      throw new PaneError('SESSION_PROFILE_TERMINAL', `${current.name}'s lead runs in ${shellType ?? 'a shell'}, which can't pass its snapshot folder (${folder ?? ''}) to Agent Farm literally. Nothing changed.`, 'Switch the Session to chat first (right-click its tab, then Switch to chat), or move the Session to a folder without % or ! in its path.');
+    }
+    next.launchCommand = switched ?? withoutSnapshot(state.initialCommand?.trim() || current.launchCommand || '');
+    next.activity.push(this.activity('updated', `${change.divider}.`, change.source));
+    this.trimActivity(next);
+    this.store.write(replaceSession(data, next));
+    const applied = this.terminals().midTurn(panel.id) ? 'after-turn' as const : 'now' as const;
+    const backOn = profileDisplayName(this.effectiveProfile(current)?.ref ?? plainProfileRef(current.agent) ?? current.agent);
+    const rollback: TerminalRelaunchRollback = { failed: change.failed, backOn };
+    if (current.agentProfile) rollback.agentProfile = clone(current.agentProfile);
+    if (current.agentFarmSnapshot) rollback.agentFarmSnapshot = current.agentFarmSnapshot;
+    if (current.launchCommand) rollback.launchCommand = current.launchCommand;
+    const request: TerminalRelaunchRequest = { initialCommand: next.launchCommand, resumeFlag, divider: change.divider, rollback };
+    if (folder) request.agentFarmSnapshot = folder;
+    try {
+      await this.terminals().relaunch(panel.id, request);
+    } catch (error) {
+      this.store.write(data);
+      const next = error instanceof PaneError && error.next ? error.next : 'Try again.';
+      throw new PaneError('SESSION_PROFILE_RELAUNCH', `${current.name}'s lead couldn't be set to restart: ${reasonOf(error).replace(/\s*Nothing changed\.?$/, '').replace(/\.$/, '')}. Nothing changed.`, next);
+    }
+    if (change.profile) this.pluginHashes.set(profilePlugin(change.ref), change.profile.hash);
+    if (change.snapshot) this.snapshotChanged.delete(next.id);
+    this.emitChanged(next, 'updated');
+    return { session: this.withComputed(clone(next)), applied };
+  }
+
+  /**
+   * A terminal lead's restart failed (D4-A): the terminal is back on its old command and conversation, so
+   * the record goes back to what it ran, and the activity says why. A failure for a launch the Session
+   * has since moved on from changes nothing.
+   */
+  private async rollBackRelaunch(event: TerminalRelaunchFailure): Promise<void> {
+    const rollback = event.relaunch.rollback;
+    if (!rollback) return;
+    await withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = data.sessions.find(session => session.panelIds[session.agent] === event.panelId);
+      if (!current || (current.launchCommand ?? '').trim() !== event.relaunch.initialCommand.trim()) return;
+      const next: OrchestrationSessionRecord = { ...current, launchCommand: rollback.launchCommand ?? '', revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity] };
+      if (rollback.agentProfile) next.agentProfile = clone(rollback.agentProfile);
+      else delete next.agentProfile;
+      if (rollback.agentFarmSnapshot) next.agentFarmSnapshot = rollback.agentFarmSnapshot;
+      else delete next.agentFarmSnapshot;
+      next.activity.push(this.activity('updated', `${rollback.failed} failed: ${event.reason.trim().replace(/\.$/, '')}; back on ${rollback.backOn}.`, 'system'));
+      this.trimActivity(next);
+      this.store.write(replaceSession(data, next));
+      this.emitChanged(next, 'updated');
+    });
   }
 
   /** Each profile plugin's newest hash, for the changed mark; refreshed when Sessions are listed (see refreshPluginHashes). */
@@ -1469,7 +1624,10 @@ export class OrchestrationSessionManager extends EventEmitter {
     const named = agentFarmRunProfile(record.launchCommand);
     const launchCommandIgnored = named && effectiveProfile && named !== effectiveProfile.ref
       ? { ref: named, next: switchProfileCommand(record.id, named) } : undefined;
-    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored };
+    const lead = panelManager.getPanel(record.panelIds[record.agent]);
+    const refused = lead?.type === 'terminal' ? this.terminalProfileRefusal(record, lead) : undefined;
+    const terminalLead = lead?.type === 'terminal' ? (refused ? { refused: `Its lead runs in a terminal and ${refused}.` } : {}) : undefined;
+    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead };
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
       const mark = this.sessionManager.getSession(paneId)?.paused;
@@ -1985,6 +2143,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       snapshotHashes: snapshotPluginHashes,
       // One cache for the life of the host: a plugin is reread only when its files change on disk (review F-4).
       receiptHash: plugin => (this.receiptHashCache ??= new ReceiptHashes(agentFarmConfigRoot(getAppDirectory()))).hash(plugin),
+      explain: (ref, snapshot, cwd) => explainPaneAgentFarmLaunch(getAppDirectory(), ref, snapshot, cwd),
     };
   }
 
@@ -2068,6 +2227,23 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   private chatTabPort?: SessionChatTabs;
+  private terminalPort?: SessionTerminals;
+  private stopTerminalFailures?: () => void;
+
+  /** Terminals a Session's lead runs in (T-171 PR B); tests pass their own. Listens for failed restarts to roll them back. */
+  attachTerminals(port: SessionTerminals): void {
+    this.stopTerminalFailures?.();
+    this.terminalPort = port;
+    this.stopTerminalFailures = port.onRelaunchFailed(event => {
+      void this.rollBackRelaunch(event).catch(error => console.warn(`[Sessions] Could not put back the Session of tab ${event.panelId} after its restart failed: ${reasonOf(error)}`));
+    });
+  }
+
+  private terminals(): SessionTerminals {
+    if (!this.terminalPort) this.attachTerminals(hostSessionTerminals());
+    // SAFETY: attachTerminals just set it.
+    return this.terminalPort as SessionTerminals;
+  }
 
   /** Chat tabs the Session drives; tests pass their own. */
   attachChatTabs(port: SessionChatTabs): void { this.chatTabPort = port; }
@@ -2390,6 +2566,41 @@ export class OrchestrationSessionManager extends EventEmitter {
 }
 
 /** The command that switches a Session to `ref` (T-171), for errors and `launchCommandIgnored`. */
+/** The terminal's own host: Pane's terminals, for a Session's terminal lead (T-171 PR B). */
+export function hostSessionTerminals(): SessionTerminals {
+  return {
+    relaunch: (panelId, request) => terminalPanelManager.relaunch(panelId, request),
+    midTurn: panelId => terminalPanelManager.isMidTurn(panelId),
+    onRelaunchFailed: listener => {
+      terminalPanelManager.on('relaunch-failed', listener);
+      return () => { terminalPanelManager.off('relaunch-failed', listener); };
+    },
+    shellType: panelId => terminalPanelManager.launchShellType(panelId),
+  };
+}
+
+/**
+ * A terminal lead's launch on `ref` (T-171 PR B): `agent-farm run <ref> --snapshot <folder>`, through the
+ * same `agent-farm` its command ran (Pane's shim in its terminals). A plain profile keeps the full access
+ * the agent's own command gave it, as a chat's does.
+ */
+function terminalLaunch(ref: string, snapshot: string | undefined, current: string | undefined, shellType: string | undefined): string | undefined {
+  const words = current?.trim() ? tokenizeShellCommand(current.trim(), process.platform) ?? [] : [];
+  const at = words.findIndex(word => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+  const cli = at >= 0 && words[at]?.split(/[\\/]/).pop()?.replace(/\.cmd$/i, '') === 'agent-farm' ? words.slice(0, at + 1) : ['agent-farm'];
+  const args = ['run', ref];
+  if (snapshot) args.push('--snapshot', snapshot);
+  const plain = plainProfileAgent(ref.split(':')[0]);
+  if (plain) for (const flag of configuredAgent(plain).terminal.fullAccessArgs) args.push(`--native-arg=${flag}`);
+  // Quoted for the lead's own shell: cmd and PowerShell don't read POSIX quotes (review #1886).
+  return shellCommandLine([...cli, ...args], shellType);
+}
+
+/** A launch command without its `--snapshot <folder>`, for a resume that takes `--reload` (Agent Farm takes one or the other). */
+function withoutSnapshot(command: string): string {
+  return command.replace(/\s--snapshot(?:=|\s+)(?:'[^']*'|"[^"]*"|\S+)/g, '').trim();
+}
+
 function switchProfileCommand(sessionId: string, ref: string): string {
   return `runpane sessions switch-profile --session ${sessionId} --profile ${ref}`;
 }
