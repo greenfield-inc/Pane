@@ -51,7 +51,7 @@
     android:fillColor="#FFDDE5DF"
     android:pathData="M227,22h8a3,3 0 0,1 3,3v8a3,3 0 0,1 -3,3h-8a3,3 0 0,1 -3,-3v-8a3,3 0 0,1 3,-3z" />
   <path
-    android:fillColor="#FF3FB950"
+    android:fillColor="#FF8D9993"
     android:pathData="M226,43h3a2,2 0 0,1 2,2v3a2,2 0 0,1 -2,2h-3a2,2 0 0,1 -2,-2v-3a2,2 0 0,1 2,-2z" />
   <path
     android:fillColor="#FF8D9993"

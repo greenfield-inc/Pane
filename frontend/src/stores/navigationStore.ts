@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { PaneNavigationView } from '../../../shared/types/hostNavigation';
 import { isProfilesEnabled, isTodosEnabled, shownHostId, useConfigStore } from './configStore';
+import { changeSidebarDock } from '../utils/sidebarDock';
 
 export type SidebarNavigationScope = 'repositories' | 'pinned' | 'orchestration';
 
@@ -158,16 +159,15 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   sidebarCollapsed: globalThis.localStorage?.getItem('pane-sidebar-collapsed') === 'true',
   setSidebarCollapsed: (collapsed) => {
     localStorage.setItem('pane-sidebar-collapsed', String(collapsed));
-    set((state) => ({
+    const apply = () => set((state) => ({
       sidebarCollapsed: collapsed,
       maximizedRegion: collapsed && state.maximizedRegion === 'sidebar' ? null : state.maximizedRegion,
     }));
+    // Reduce Motion crossfades the change instead of the dock's slide (utils/sidebarDock.ts).
+    if (get().sidebarCollapsed === collapsed) apply();
+    else changeSidebarDock(apply);
   },
-  toggleSidebarCollapsed: () => set((state) => {
-    const next = !state.sidebarCollapsed;
-    localStorage.setItem('pane-sidebar-collapsed', String(next));
-    return { sidebarCollapsed: next, maximizedRegion: next && state.maximizedRegion === 'sidebar' ? null : state.maximizedRegion };
-  }),
+  toggleSidebarCollapsed: () => get().setSidebarCollapsed(!get().sidebarCollapsed),
 
   maximizedRegion: null,
   setMaximizedRegion: (region) => set({ maximizedRegion: region }),

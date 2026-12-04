@@ -45,7 +45,7 @@ export function SessionActivityDot({ session }: SessionActivityProps) {
 
 /**
  * The desktop Session row's working spinner (T-63): shown only while the host says the Session works, in
- * the row's trailing slot, where the machine mark sits in All machines. Idle shows nothing.
+ * the row's trailing slot, before the approvals count. Idle shows nothing.
  */
 export function SessionWorkingSpinner({ session }: { session: OrchestrationSessionSummary }) {
   const { state } = useSessionActivity(session.id);

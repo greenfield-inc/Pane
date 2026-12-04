@@ -177,11 +177,16 @@ The phone shows the same Autopilot as the computer it is on, over the
 host connection (`autopilot:*` channels, the `autopilot:changed` event). There
 are no tabs on the phone.
 
-- **Home** has an **Autopilot** bar above **Needs you** while Autopilot is on
-  for that computer. Before Start it reads "Walk these with Autopilot" and
-  carries **Start**, which starts Autopilot and opens it; then it says Paused,
-  or what it is walking, with how many items are open on the stack. A computer
-  whose Pane predates Autopilot shows no bar.
+- **Home** has an **Autopilot** bar under its four tiles, whichever tile is
+  selected, while Autopilot is on for that computer; the collapsed rail of a
+  wide window has Autopilot's mark. Before Start the bar carries **Start**,
+  which starts Autopilot and opens it, and reads "Autopilot · Walk these"
+  over Needs you; then it says Paused, or what it is walking, with how many
+  items are open on the stack. With **All** selected, every saved computer
+  with Autopilot on has its own bar, marked with that computer; tapping
+  another computer's bar switches to it and opens Autopilot there. A computer
+  with Autopilot off, paired Read only, or whose Pane predates Autopilot shows
+  no bar, as the desktop shows no sidebar row while the switch is off.
 - **The Autopilot screen** is its chat tab, with the walk bar above it:
   Running or Paused, every Session with what waits in it (the current one
   violet), and **Pause** or **Go on**. Opening it never starts a turn: until

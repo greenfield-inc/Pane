@@ -7,8 +7,9 @@ struct StatusBoardWidget: Widget {
   let kind = "PaneStatusBoardWidget"
 
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: kind, provider: PaneTimelineProvider()) { entry in
+    AppIntentConfiguration(kind: kind, intent: AppearanceIntent.self, provider: PaneTimelineProvider()) { entry in
       StatusBoardWidgetView(entry: entry)
+        .environment(\.appearance, entry.appearance)
     }
     .configurationDisplayName("Status board")
     .description("Counts across all your machines, and each machine's last two hours.")
@@ -50,10 +51,10 @@ private struct BoardContent {
     return parts.joined(separator: " ")
   }
 
-  /// "8 Panes. 2 need you, 3 working, 1 ready."
+  /// "8 Panes. 2 need you, 3 working, 2 pinned."
   var countsSpoken: String {
     guard counts.all != nil || counts.needs != nil else { return "Counts are unknown." }
-    return "\(text(counts.all)) Panes. \(text(counts.needs)) need you, \(text(counts.working)) working, \(text(counts.ready)) ready."
+    return "\(text(counts.all)) Panes. \(text(counts.needs)) need you, \(text(counts.working)) working, \(text(counts.pinned)) pinned."
   }
 }
 
@@ -168,7 +169,7 @@ private struct BoardSmall: View {
           }
           HStack(spacing: 7) {
             tile(.working)
-            tile(.ready)
+            tile(.pinned)
           }
         }
         .spokenAsOne(spoken)
@@ -266,7 +267,7 @@ private struct BoardLarge: View {
           }
           HStack(spacing: 7) {
             tile(.working)
-            tile(.ready)
+            tile(.pinned)
           }
         }
         .flexibleHeight(135)
@@ -306,21 +307,12 @@ private struct BoardLarge: View {
 // MARK: - Lock screen
 // Counts only: no Pane or machine names here.
 
-/// Beside the date: "2 need you · 3 working · 1 ready".
+/// Beside the date: "2 need you · 3 working · 2 pinned".
 private struct BoardInline: View {
   let content: BoardContent
 
   var body: some View {
-    switch content.snapshot.state {
-    case .unpaired: Text("Pair a computer")
-    case .loading: Text("Pane")
-    case .ready:
-      Text(dotted([
-        content.needText,
-        "\(content.text(content.counts.working)) working",
-        "\(content.text(content.counts.ready)) ready",
-      ]))
-    }
+    LockInline(state: content.snapshot.state, counts: content.counts)
   }
 }
 
@@ -339,7 +331,7 @@ private struct BoardRectangular: View {
         Text("Loading").font(.caption)
       case .ready:
         Text(content.needText).font(.headline).lineLimit(1).widgetAccentable()
-        Text("\(content.text(content.counts.working)) working · \(content.text(content.counts.ready)) ready")
+        Text("\(content.text(content.counts.working)) working · \(content.text(content.counts.pinned)) pinned")
           .font(.caption)
           .lineLimit(1)
         if content.offline > 0 {
