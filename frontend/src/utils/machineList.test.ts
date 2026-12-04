@@ -262,6 +262,20 @@ describe('buildMachineList', () => {
     expect(list.some((machine) => machine.repairedColor)).toBe(false);
   });
 
+  it('never recolours this computer or a saved one when the listing names another machine (D-42)', () => {
+    const own = (list: ReturnType<typeof buildMachineList>) => list.filter((machine) => machine.kind !== 'tailnet').map((machine) => [machine.name, machine.slot]);
+    const before = own(buildMachineList(input()));
+    for (const extra of ['aa-kiosk', 'ci-runner', 'teammate-mbp', 'zz-vm']) {
+      const after = buildMachineList(input({ tailnet: listing([
+        tailnetMachine('build-box', 'Linux', 'available'),
+        tailnetMachine('office-pc', 'Windows', 'available'),
+        tailnetMachine('travel-laptop', 'macOS', 'offline'),
+        tailnetMachine(extra, 'Linux', 'offline'),
+      ]) }));
+      expect(own(after), extra).toEqual(before);
+    }
+  });
+
   it('moves the later of two machines given one colour by hand to a free one, to be saved there', () => {
     const list = buildMachineList(input({ marks: { 'build-box': { color: 'Pink' }, 'travel-laptop': { color: 'Pink' } } }));
     expect(byName(list, 'build-box')).toMatchObject({ slot: 2 });

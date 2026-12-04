@@ -58,6 +58,8 @@ export interface MachineEntry {
   customMark: boolean;
   /** Its hand-picked colour was another machine's, so it moved to this free one; saving it keeps it there. */
   repairedColor?: MachineColorName;
+  /** The hand-picked colour it moved off: the repair is saved only while that is still the pick. */
+  repairedFrom?: MachineColorName;
   active: boolean;
   /** This computer only watches it: it gave read-only access. */
   readOnly?: boolean;
@@ -154,13 +156,13 @@ export function buildMachineList(input: MachineListInput): MachineEntry[] {
     const markKey = machineMarkKey(machine);
     const override = input.marks?.[markKey];
     const mark = resolveMachineMark({ letters: letters.get(machine.name) ?? '?', slot: machine.slot }, override);
-    return { machine, markKey, mark, picked: override?.color ? mark.slot : null };
+    return { machine, markKey, mark, picked: override?.color ? mark.slot : null, pickedColor: override?.color };
   });
   // No two machines share a colour (D-42): one on another's colour moves to a free one.
   const settled = settleMachineColorSlots(marked.map(({ machine, picked }) => ({
     id: machine.id, name: machine.name, auto: machine.slot, picked, own: machine.kind !== 'tailnet',
   })));
-  return marked.map(({ machine, markKey, mark }) => {
+  return marked.map(({ machine, markKey, mark, pickedColor }) => {
     const color = settled.get(machine.id) ?? { slot: mark.slot, repaired: false };
     return {
       ...machine,
@@ -168,12 +170,12 @@ export function buildMachineList(input: MachineListInput): MachineEntry[] {
       letters: mark.letters,
       markKey,
       customMark: mark.custom,
-      ...(color.repaired && { repairedColor: MACHINE_COLOR_NAMES[color.slot] }),
+      ...(color.repaired && { repairedColor: MACHINE_COLOR_NAMES[color.slot], repairedFrom: pickedColor }),
     };
   });
 }
 
-type ListedMachine = Omit<MachineEntry, 'letters' | 'markKey' | 'customMark' | 'repairedColor'>;
+type ListedMachine = Omit<MachineEntry, 'letters' | 'markKey' | 'customMark' | 'repairedColor' | 'repairedFrom'>;
 
 /** The listed Tailscale machine each saved computer is, keyed by computer id; the rest are not saved. */
 function joinTailnet(computers: readonly RemoteComputer[], listed: readonly TailnetMachine[]) {
@@ -196,14 +198,18 @@ function listMachines({ connectionState, computers, tailnet, localName, localOs,
   const activeId = remote ? connectionState.activeProfileId : null;
   const tailscaleDown = tailnet?.ok === false;
   const listed = tailnet?.ok ? tailnet.machines : [];
-  // The phone colours from the same set: the computers it can reach, itself included.
-  const slots = assignMachineColorSlots([
-    ...(localName ? [localName] : []),
-    ...listed.filter((machine) => machine.state !== 'refused').map((machine) => machine.name),
-  ]);
-  const slotFor = (name: string) => slots.get(name) ?? preferredMachineColorSlot(name);
   const statesById = new Map(machineStates.map((state) => [state.id, state]));
   const { joined, unsaved } = joinTailnet(computers, listed);
+  // A saved computer is coloured by its Tailscale name, else its label, as the phone colours it.
+  const colorName = (computer: RemoteComputer) => joined.get(computer.id)?.name ?? computer.label;
+  // The person's own machines (this computer and the saved ones) settle first and keep colours
+  // apart; machines only seen on Tailscale take what is left, so they never recolour an own one (D-42).
+  const own = [...(localName ? [localName] : []), ...computers.map(colorName)];
+  const slots = assignMachineColorSlots(
+    [...own, ...listed.filter((machine) => machine.state !== 'refused').map((machine) => machine.name)],
+    own,
+  );
+  const slotFor = (name: string) => slots.get(name) ?? preferredMachineColorSlot(name);
 
   const local: ListedMachine = {
     id: LOCAL_RUNTIME_ID,
@@ -237,7 +243,7 @@ function listMachines({ connectionState, computers, tailnet, localName, localOs,
     const tailscaleOnly = computer.routes.every((route) => route.kind === 'tailscale');
     const inUse = computer.routes.find((route) => route.id === routeInUse) ?? computer.routes[0];
     const os = computer.os ?? machine?.os ?? null;
-    const base = { id: computer.id, name: computer.label, os, kind: 'computer' as const, slot: slotFor(computer.label), routes, needsLink, computer, profile: routeProfile(computer, inUse), tailnet: machine, readOnly: isWatchedComputer(computer) };
+    const base = { id: computer.id, name: computer.label, os, kind: 'computer' as const, slot: slotFor(colorName(computer)), routes, needsLink, computer, profile: routeProfile(computer, inUse), tailnet: machine, readOnly: isWatchedComputer(computer) };
 
     const idle = idleState({ machine, state, needsLink, tailscaleOnly, tailnetListed: tailnet?.ok === true });
     // An active computer that now wants a password asks for it instead of retrying the stored one.

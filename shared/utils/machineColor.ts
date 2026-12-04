@@ -1,7 +1,9 @@
 /**
  * Machine colours, shared by the desktop and the phone so one machine looks the
- * same everywhere. Nothing is stored: the colour comes from the machine's name.
- * A colour a person picks on one computer is saved there only (`machineMarks.ts`).
+ * same everywhere. An automatic colour comes from the names of the person's own
+ * machines and is not stored. A colour a person picks on one computer is saved
+ * there only (`machineMarks.ts`), so that machine, and a machine whose automatic
+ * colour it took, can look different on that computer than elsewhere.
  */
 
 /** Slot names in palette order; slot n uses the `machine-<n+1>` theme colour. */
@@ -61,22 +63,30 @@ const byLowerName = (a: string, b: string) => {
 const APART_MACHINES = MACHINE_COLOR_COUNT / 2;
 
 /**
- * Gives each machine name a slot, settled in sorted order so the result never depends on the
- * order machines were added. The first three names take every other place round the colour wheel,
- * on the half the first name's own slot is on: each keeps the slot it asks for when that is on
- * that half and free, else takes the next free one there. So up to three machines never get
- * neighbouring colours. From the fourth on, a name keeps its slot if free, else takes the next free
- * one; up to six never share one, and past six a name keeps its own (D-42).
+ * Gives each machine name a slot. The person's `own` machines (the computers this device has
+ * saved, and on the desktop this computer; every name when `own` is left out) are settled first,
+ * in sorted order, then the other names, in sorted order. So an own machine's colour depends only
+ * on the own names, never on which other machines a Tailscale listing happens to show, and every
+ * surface that knows the same own names gives them the same colours.
+ *
+ * The first three own names take every other place round the colour wheel, on the half the first
+ * own name's slot is on: each keeps the slot it asks for when that is on that half and free, else
+ * takes the next free one there. So up to three own machines never get neighbouring colours. Every
+ * later name keeps its slot if free, else takes the next free one; up to six never share one, and
+ * past six a name keeps its own (D-42).
  */
-export function assignMachineColorSlots(names: Iterable<string>): Map<string, number> {
+export function assignMachineColorSlots(names: Iterable<string>, own?: Iterable<string>): Map<string, number> {
+  const all = [...new Set([...names, ...(own ?? [])])];
+  const mine = new Set(own ?? all);
+  const ordered = [...all.filter((name) => mine.has(name)).sort(byLowerName), ...all.filter((name) => !mine.has(name)).sort(byLowerName)];
   const taken = new Set<number>();
   const slots = new Map<string, number>();
   let half: number | null = null;
-  for (const name of [...new Set(names)].sort(byLowerName)) {
-    const own = preferredMachineColorSlot(name);
-    half ??= wheelPlace(own) % 2;
-    const onHalf = taken.size < APART_MACHINES ? half : null;
-    const slot = slotsFrom(own).find((candidate) => !taken.has(candidate) && (onHalf === null || wheelPlace(candidate) % 2 === onHalf)) ?? own;
+  for (const name of ordered) {
+    const wants = preferredMachineColorSlot(name);
+    const spread = mine.has(name) && taken.size < APART_MACHINES;
+    if (spread) half ??= wheelPlace(wants) % 2;
+    const slot = slotsFrom(wants).find((candidate) => !taken.has(candidate) && (!spread || wheelPlace(candidate) % 2 === half)) ?? wants;
     taken.add(slot);
     slots.set(name, slot);
   }
@@ -89,7 +99,7 @@ export interface MachineColorClaim {
   id: string;
   /** Settles ties in sorted order, as `assignMachineColorSlots` does. */
   name: string;
-  /** Its automatic slot (`assignMachineColorSlots`). */
+  /** Its automatic slot (`assignMachineColorSlots`), the one the phone shows too. */
   auto: number;
   /** The slot picked for it by hand on this computer, if any. */
   picked?: number | null;
@@ -106,25 +116,23 @@ export interface SettledMachineColor {
 /**
  * Gives every machine (keyed by id) its colour once colours picked by hand on this computer are
  * in. A pick stays unless an earlier pick is the same colour, and then moves (`repaired`, to be
- * saved). An automatic colour stays unless a pick or an earlier machine has it, or a pick has
- * one next to it on the wheel, and then moves clear of them. Picks go first, then the person's own machines,
- * then ones only seen on Tailscale, each in sorted name order.
+ * saved). An automatic colour stays unless a pick or an earlier machine has that very colour, and
+ * then moves clear of them; so a pick changes no other machine's colour unless the two would be
+ * one colour, and every other machine keeps the colour the phone shows. Picks go first, then the
+ * person's own machines, then ones only seen on Tailscale, each in sorted name order.
  */
 export function settleMachineColorSlots(machines: readonly MachineColorClaim[]): Map<string, SettledMachineColor> {
   const rank = (machine: MachineColorClaim) => (machine.picked != null ? 0 : 2) + (machine.own ? 0 : 1);
   const ordered = [...machines].sort((a, b) => rank(a) - rank(b) || byLowerName(a.name, b.name));
   const taken = new Set<number>();
-  const picks = new Set<number>();
   const settled = new Map<string, SettledMachineColor>();
   for (const machine of ordered) {
     const picked = machine.picked ?? null;
     // A pick is the person's: it moves only off another pick's very colour. An automatic colour
     // already keeps clear of the other automatic ones (assignMachineColorSlots), so it moves only
-    // off a colour taken, or a pick's colour or its neighbours.
-    const slot = picked !== null
-      ? (taken.has(picked) ? freeMachineColorSlot(picked, taken) : picked)
-      : freeMachineColorSlot(machine.auto, taken, picks);
-    if (picked !== null) picks.add(slot);
+    // off a colour taken.
+    const wanted = picked ?? machine.auto;
+    const slot = taken.has(wanted) ? freeMachineColorSlot(wanted, taken) : wanted;
     taken.add(slot);
     settled.set(machine.id, { slot, repaired: picked !== null && slot !== picked });
   }

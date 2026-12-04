@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignMachineColorSlots, MACHINE_COLOR_COUNT, machineColorsClose, preferredMachineColorSlot, settleMachineColorSlots } from '../../../shared/utils/machineColor';
+import { assignMachineColorSlots, MACHINE_COLOR_COUNT, MACHINE_COLOR_NAMES, machineColorsClose, preferredMachineColorSlot, settleMachineColorSlots } from '../../../shared/utils/machineColor';
 import { THEME_PALETTES } from '../../../shared/theme/generatedThemePalettes';
 import { THEME_CLASSES } from '../../../shared/types/appearance';
 import type { ThemeColorToken } from '../../../shared/theme/resolveThemePalettes';
@@ -112,6 +112,39 @@ describe('machine colours are clearly apart (D-42)', () => {
     }
   });
 
+  // The listing names more than the person's machines: an offline one, a VM, a teammate's Pane (F-1).
+  const EXTRA_NAMES = ['ci-runner', 'old-nas', 'teammate-mbp', 'gpu-vm', 'zz-build', 'aa-kiosk'];
+
+  it('keeps three own machines apart however many other machines the listing names', () => {
+    const own = ['parsa-devbox', 'Parsas-MacBook-Pro', 'Mac.localdomain'];
+    for (let count = 3; count <= EXTRA_NAMES.length; count += 1) {
+      for (let start = 0; start + count <= EXTRA_NAMES.length; start += 1) {
+        const extra = EXTRA_NAMES.slice(start, start + count);
+        const slots = assignMachineColorSlots([...extra, ...own], own);
+        const mine = own.map((name) => slots.get(name) ?? -1);
+        for (const [i, x] of mine.entries()) for (const y of mine.slice(i + 1)) expect(machineColorsClose(x, y), extra.join(', ')).toBe(false);
+      }
+    }
+  });
+
+  it('never recolours an own machine when one more other machine is listed', () => {
+    const names = ['parsa-devbox', 'Parsas-MacBook-Pro', 'Mac.localdomain', 'studio-mac', 'build-box', 'travel-laptop', 'a', 'foobar', 'office-pc'];
+    for (const first of names) for (const second of names) for (const third of names) {
+      const own = [...new Set([first, second, third])];
+      const before = assignMachineColorSlots(own, own);
+      for (const extra of EXTRA_NAMES) {
+        const after = assignMachineColorSlots([...own, extra], own);
+        for (const name of own) expect(after.get(name), `${own.join(', ')} + ${extra}`).toBe(before.get(name));
+      }
+    }
+  });
+
+  it("gives the person's three machines Violet, Lime and Rose, with an old offline machine listed too", () => {
+    const own = ['parsa-devbox', 'Parsas-MacBook-Pro', 'Mac.localdomain'];
+    const slots = assignMachineColorSlots(['ci-runner', ...own], own);
+    expect(own.map((name) => MACHINE_COLOR_NAMES[slots.get(name) ?? -1])).toEqual(['Violet', 'Lime', 'Rose']);
+  });
+
   it("gives the person's three machines three different colours, apart in light and dark", () => {
     const names = ['parsa-devbox', 'Parsas-MacBook-Pro', 'Mac.localdomain'];
     const auto = assignMachineColorSlots(names);
@@ -157,6 +190,19 @@ describe('settleMachineColorSlots', () => {
     ]);
     expect(settled.get('picked')).toEqual({ slot: 5, repaired: false });
     expect(settled.get('auto')).toEqual({ slot: 0, repaired: false });
+  });
+
+  it('a pick moves no other machine unless the two would be one colour, so the rest match the phone', () => {
+    // Cyan (1) is picked; Violet (0) and Lime (3) sit next to it on the wheel and stay.
+    const settled = settleMachineColorSlots([
+      { id: 'picked', name: 'picked', auto: 5, picked: 1, own: true },
+      { id: 'violet', name: 'violet', auto: 0, own: true },
+      { id: 'lime', name: 'lime', auto: 3, own: true },
+      { id: 'cyan', name: 'cyan', auto: 1, own: true },
+    ]);
+    expect(settled.get('violet')?.slot).toBe(0);
+    expect(settled.get('lime')?.slot).toBe(3);
+    expect(settled.get('cyan')?.slot).not.toBe(1);
   });
 
   it("settles the person's own machines before ones only seen on Tailscale", () => {
