@@ -12,7 +12,7 @@ const GAP = 8;
 type MarkedMachine = Pick<MachineEntry, 'name' | 'letters' | 'slot'>;
 
 /** Each colour's machines among `others`, by their marks, for "Used by PM" (D-46). */
-export function colorUsers(others: readonly MarkedMachine[]): Map<number, string[]> {
+function colorUsers(others: readonly MarkedMachine[]): Map<number, string[]> {
   const users = new Map<number, string[]>();
   for (const other of others) users.set(other.slot, [...(users.get(other.slot) ?? []), other.letters]);
   return users;
