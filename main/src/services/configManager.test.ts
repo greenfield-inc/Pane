@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_CONTEXT_DEFAULTS_VERSION, ConfigManager } from './configManager';
 import { collectActiveBindings, findChordConflicts } from '../../../shared/utils/keyboardBindings';
 import { todosEnabled } from './todos/todosFeature';
-import { profilesEnabled } from './agentFarm/profilesFeature';
+import { profilesEnabled, profilesOn, readProfilesSwitchFrom } from './agentFarm/profilesFeature';
 
 describe('ConfigManager appearance persistence', () => {
   let paneDir: string;
@@ -90,6 +90,25 @@ describe('ConfigManager appearance persistence', () => {
 
     await existing.updateConfig({ sessionProfilesEnabled: true });
     expect(profilesEnabled(existing.getConfig())).toBe(true);
+  });
+
+  it('keeps Profiles off when config.json says on but cannot be read at launch (T-63 flag-off audit)', async () => {
+    // Only Agent Farm telemetry treats an unreadable config.json as Profiles on, to hold it off
+    // (bundledAgentFarm.ts telemetryHeldOff, review F-7). Everything else reads the live config,
+    // which falls back to the defaults, so no shim, profile UI, sync or profile launch turns on.
+    await fs.writeFile(configPath, '{ "sessionProfilesEnabled": true,');
+    const broken = new ConfigManager();
+    await broken.initialize();
+    expect(broken.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(profilesEnabled(broken.getConfig())).toBe(false);
+    readProfilesSwitchFrom(() => broken.getConfig());
+    try {
+      expect(profilesOn()).toBe(false);
+    } finally {
+      readProfilesSwitchFrom(() => undefined);
+    }
+    // Pane leaves the broken file for the person to recover.
+    expect(await fs.readFile(configPath, 'utf8')).toBe('{ "sessionProfilesEnabled": true,');
   });
 
   it('turns chat tabs on for a fresh install, and leaves an existing config as it was (D-329)', async () => {
