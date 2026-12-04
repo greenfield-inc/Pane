@@ -5,7 +5,6 @@ import { PaneError } from '../../../../shared/paneError';
 import { NOTIFY_LINKS_MAX, type NotifyLink } from '../../../../shared/types/notify';
 import { assertCard, type CardFields } from './cardCheck';
 import { tidyCard, type TidiedCard } from './cardTidy';
-import { pageAssetWarnings } from '../pageAssets';
 
 /** A card as Pane posts it: tidied when it was an old paragraph card, with the checks' warnings. */
 export interface AdmittedCard {
@@ -30,8 +29,6 @@ interface AdmitOptions {
   files?: CardFiles;
   /** The card's earlier version (an --update) or the card it improves (--relays): paths it already named aren't checked again. */
   known?: CardFields;
-  /** The card's Summary page, when it has one: checked for references that won't show, as its .html links are. */
-  summaryPage?: string;
 }
 
 const LOCAL_FILES: CardFiles = {
@@ -105,26 +102,10 @@ function cardTexts(card: CardFields): string[] {
 export function admitCard(fields: CardFields, options: AdmitOptions = {}): AdmittedCard {
   const tidied = options.tidy === false ? undefined : tidyCard(fields);
   const linked = linkMentionedFiles(tidied?.card ?? fields, options.files ?? LOCAL_FILES, options.known);
-  const pages = pageWarnings(linked.card, options.known, options.summaryPage);
-  const fileWarnings = [...linked.warnings, ...pages];
-  const warnings = [...fileWarnings, ...assertCard(linked.card)];
-  const admitted: AdmittedCard = { card: linked.card, attached: linked.attached, warnings, fileWarnings };
+  const warnings = [...linked.warnings, ...assertCard(linked.card)];
+  const admitted: AdmittedCard = { card: linked.card, attached: linked.attached, warnings, fileWarnings: linked.warnings };
   if (tidied) admitted.asSent = tidied.asSent;
   return admitted;
-}
-
-/**
- * Linked .html pages and the Summary page are sent to other screens with the files beside them
- * inline (pageAssets.ts); references that never will (outside the page's worktree, missing,
- * remote in a Summary, past the page limit) are warned on. Links the earlier version had aren't.
- */
-function pageWarnings(card: CardFields, known: CardFields | undefined, summaryPage: string | undefined): string[] {
-  const before = new Set((known?.links ?? []).flatMap(link => ('path' in link ? [link.path] : [])));
-  const pages = (card.links ?? []).flatMap(link => ('path' in link && /\.html?$/iu.test(link.path) && !before.has(link.path) ? [link.path] : []));
-  return [
-    ...[...new Set(pages)].filter(page => page !== summaryPage).flatMap(page => pageAssetWarnings(page, 'link')),
-    ...(summaryPage ? pageAssetWarnings(summaryPage, 'summary') : []),
-  ];
 }
 
 /** A card with the files its text names linked, and the warnings that say what Pane did. */

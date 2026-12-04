@@ -52,16 +52,22 @@ asker linked its own `.html` Summary page (a worker's `--summary-file`, or
 `summary` in its `needs_you`). When the machine that holds the approval sends a
 linked `.html` page or the Summary page to a screen (another machine, the web
 app, the phone, or the Summary on the same Mac), it puts the page's relative
-images, `srcset`, stylesheets (`<link>`, `@import`), CSS `url()` and fonts
-inline as `data:` URIs (`main/src/services/pageAssets.ts`). It reads only files
-in the page's folder or the worktree or Session folder the page is in, after
-following links; `http(s)`, `data:` and `#` references and `<script src>` are
-left alone. A page that would pass 16 MiB has its images wider than 1600 px
-downscaled, largest first, then the largest that still don't fit replaced by a
-placeholder naming the file and the machine; a page whose own HTML is over
-16 MiB still opens only on that machine. At post time Pane warns about a
-reference that won't show: outside that folder, missing, remote in a Summary,
-or still past 16 MiB. Agents write a card to read on its own: a
+images, `srcset`, stylesheets (`<link>`, `@import` with its conditions), CSS
+`url()` and fonts inline as `data:` URIs (`main/src/services/pageAssets/`), so
+eligible files beside the page are sent with it. It reads only files in the
+page's own folder, or, when the page is inside the worktree of the Pane that
+asked or that approval's Session folder, anywhere in that folder; a to-do's
+attachment or Autopilot's own page gets its folder only. Links are followed,
+and the file read is the one that was checked (opened without following a final
+link, checked as a regular file, read no further than its size). `http(s)`,
+`data:` and `#` references and `<script src>` are left alone. A page that would
+pass 16 MiB first leaves out a stylesheet too large for it alone, then
+downscales images wider than 1600 px (within pixel limits), largest first, then
+replaces the largest that still don't fit with a placeholder naming the file,
+why, and the machine; a page whose own HTML is over 16 MiB still opens only on
+that machine. At post time Pane warns about each reference that won't show, with
+its reason: outside those folders, missing, not a regular file, too large, a
+stylesheet left out, remote in a Summary, or a placeholder. Agents write a card to read on its own: a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
 on why it matters (up to 240 characters), 2 to 4 choices each with what it does
 (`detail`) and exactly one `recommended`, and links to every reference: files,

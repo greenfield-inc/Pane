@@ -60,6 +60,9 @@ import {
   readPanelAgentReport,
 } from '../services/agentReport';
 import { workerCard } from '../services/notify/workerContext';
+import { summaryFiles } from '../services/notify/notifyService';
+import { callerScopes } from '../services/pageAssets/scopes';
+import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { checkNotifyOptions } from './notify';
 import { agentReportOptionFields } from '../services/workspaceJournalSchema';
 import { isCliAgentType, resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
@@ -2030,7 +2033,22 @@ export function registerRunpaneHandlers(
       const installId = report.todo ? services.configManager.getConfig().machineId : undefined;
       if (installId) report.installId = installId;
       // A blocked report becomes an approval card: it takes the card check before it's recorded (P3).
-      const warnings = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions, compact: report.compact }).warnings : [];
+      const card = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions, compact: report.compact }) : undefined;
+      const warnings = card ? [...card.warnings] : [];
+      const { summaryPage } = card ? summaryFiles(report.summaryPath, card.summaryPage) : {};
+      if (card && (summaryPage || card.links?.some(link => 'path' in link && /\.html?$/iu.test(link.path)))) {
+        // C (T-181): the card's .html links and Summary page, checked for references that won't show on
+        // another machine. Advice only: a check that fails never refuses the report.
+        try {
+          const scopes = callerScopes(panel.sessionId, panel.id, {
+            paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath,
+            sessionOf: (paneId, panelId) => services.orchestrationSessionManager?.approvalSession(paneId, panelId),
+          });
+          warnings.push(...await cardPageWarnings({ links: card.links }, { summaryPage, scopes }));
+        } catch {
+          // Nothing to add.
+        }
+      }
       if (todoCheck?.warning) warnings.push(todoCheck.warning);
       if (panel.type === 'chat') getChatTabManager().setReport(panel.id, report);
       else await storePanelAgentReport(panel, report);

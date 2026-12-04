@@ -758,6 +758,21 @@ describe('Approvals items, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
+  // T-181: a linked page's references that won't show on another machine are named before the card waits.
+  it('warns at --check about a linked page reference that will not show on another machine', async () => {
+    const pane = await startWithSessions();
+    const folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-card-page-'));
+    try {
+      const mock = path.join(folder, 'mock.html');
+      await fsPromises.writeFile(mock, '<img src="gone.png">');
+      const checked = await pane.registry.invoke('runpane:notify:check', [{ ui: 'approve', title: 'Ship the mock-ups?', context: 'Three options.', links: [{ label: 'Mock', path: mock }], caller: {} }]);
+      expect(checked).toMatchObject({ warnings: expect.arrayContaining([expect.stringMatching(/^mock\.html references gone\.png: not there/)]) });
+      pane.notify.dispose();
+    } finally {
+      await fsPromises.rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('posts the card with a file its text names attached as a link, and refuses one naming a missing file', async () => {
     const pane = await startWithSessions();
     const folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-card-files-'));

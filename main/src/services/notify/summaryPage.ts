@@ -3,7 +3,7 @@ import path from 'path';
 import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem, type NotifyLink, type NotifySubQuestion, type NotifySummaryPage } from '../../../../shared/types/notify';
 import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { readUpTo } from '../../utils/boundedRead';
-import { inlinePageAssets } from '../pageAssets';
+import { inlinePageAssets } from '../pageAssets/inline';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 
 /**
@@ -117,8 +117,8 @@ ${references}
 /** The asker's own page, or why not: gone (or not a file), or over the page limit. */
 type AskerPage = Exclude<NotifySummaryPage, { kind: 'template' }> | { kind: 'too-large'; path: string; message: string };
 
-/** The asker's own page, read with the policy added, or why it can't be. */
-function askerPage(file: string): AskerPage {
+/** The asker's own page, read with the policy added, or why it can't be. `scopes`: the approval source's folders (D-1). */
+async function askerPage(file: string, scopes: readonly string[]): Promise<AskerPage> {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(file);
@@ -138,13 +138,16 @@ function askerPage(file: string): AskerPage {
   // It grew past the limit after the stat (a page still being written, say).
   if (!bytes) return tooLarge;
   // Its policy loads data: images only, so the files beside it go inline (T-181).
-  return { kind: 'page', path: file, html: withSummaryPolicy(inlinePageAssets(bytes.toString('utf8'), file).html) };
+  return { kind: 'page', path: file, html: withSummaryPolicy((await inlinePageAssets(bytes.toString('utf8'), file, { scopes })).html) };
 }
 
-/** The approval's Summary: the asker's page when it sent one, else Pane's template. */
-export function summaryPage(item: NotifyItem, theme: SummaryTheme = 'light'): NotifySummaryPage {
+/**
+ * The approval's Summary: the asker's page when it sent one, else Pane's template. `scopes` are the
+ * folders of the Pane and Session that asked: a page inside one may load its files from all of it.
+ */
+export async function summaryPage(item: NotifyItem, theme: SummaryTheme = 'light', scopes: readonly string[] = []): Promise<NotifySummaryPage> {
   if (item.summaryPage) {
-    const page = askerPage(item.summaryPage);
+    const page = await askerPage(item.summaryPage, scopes);
     // A page that's gone or too large falls back to the template, which says which in its footer's place.
     if (page.kind === 'page') return page;
     const why = page.kind === 'too-large'

@@ -14,7 +14,8 @@ import { chatLaunchFromCommand } from '../services/chatTabs/launch';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { getAppDirectory } from '../utils/appDirectory';
 import { readUpTo } from '../utils/boundedRead';
-import { inlinePageAssets } from '../services/pageAssets';
+import { inlinePageAssets } from '../services/pageAssets/inline';
+import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
 import { getPaneEventSink } from '../core/runtime';
 import { parseRewriteQuestion } from './notify';
 import { listTailnetMachines } from './workspaceAccess';
@@ -191,10 +192,17 @@ export function registerAutopilotHandlers(services: AutopilotServices, commandRe
   commandRegistry.register('autopilot:opened', () => { manager.opened(); return manager.snapshot(); });
   commandRegistry.register('autopilot:stack', (command: PaneCommandValue) => manager.moveStack(decodeBoundary(command, stackCommandSchema)));
   commandRegistry.register('autopilot:push', (request: PaneCommandValue) => manager.pushToStack(decodeBoundary(request, pushSchema)));
+  // The folders an approval's linked page may load files from (D-1): its Pane's worktree and its Session's folder.
+  const scopeLookup: ScopeLookup = { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath };
   commandRegistry.register('autopilot:read-doc', (file: PaneCommandValue, options?: PaneCommandValue) => readDocument(
     manager,
     decodeBoundary(file, boundary.nonEmptyString),
-    { inline: decodeBoundary(options ?? {}, readDocOptionsSchema).inline === true, links: () => [...itemLinkPaths(notify), ...(activeTodoService(services)?.attachedFiles() ?? [])] },
+    {
+      inline: decodeBoundary(options ?? {}, readDocOptionsSchema).inline === true,
+      links: () => [...itemLinkPaths(notify), ...(activeTodoService(services)?.attachedFiles() ?? [])],
+      // A to-do's attachment or Autopilot's own document has no approval source: its own folder only.
+      scopes: (target) => itemLinkScopes(notify, target, scopeLookup),
+    },
   ));
 
   // runpane and the pane MCP.
@@ -313,10 +321,17 @@ function itemLinkPaths(notify: Pick<NotifyService, 'queue'>): string[] {
     .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));
 }
 
+/** The folders of every approval here that links `file`: each may widen what its page loads (D-1). */
+function itemLinkScopes(notify: Pick<NotifyService, 'queue'>, file: string, lookup: ScopeLookup): string[] {
+  return notify.queue.snapshot().items
+    .filter(item => (item.machineId ?? 'local') === 'local' && (item.links ?? []).some(link => 'path' in link && link.path === file))
+    .flatMap(item => approvalScopes(item, lookup));
+}
+
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml']]);
 
-export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: { inline?: boolean; links?: () => string[] } = {}): AutopilotDocument {
+export async function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: { inline?: boolean; links?: () => string[]; scopes?: (file: string) => string[] } = {}): Promise<AutopilotDocument> {
   const { stack, run } = manager.snapshot();
   // Only documents something put on the stack, the run's own docs, or a waiting item's links open here.
   const known = stack.entries.some(entry => entry.tabs.some(tab => tab.kind === 'file' && tab.path === file))
@@ -346,6 +361,6 @@ export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: 
   if (!bytes) return tooLarge;
   const text = bytes.toString('utf8');
   // Another screen shows the page as text, so its images, stylesheets and fonts go inline (T-181).
-  if (html) return { kind: 'html', url: pathToFileURL(file).toString(), path: file, html: inlinePageAssets(text, file).html };
+  if (html) return { kind: 'html', url: pathToFileURL(file).toString(), path: file, html: (await inlinePageAssets(text, file, { scopes: options.scopes?.(file) ?? [] })).html };
   return { kind: 'text', text, path: file };
 }

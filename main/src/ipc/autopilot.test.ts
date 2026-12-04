@@ -147,62 +147,77 @@ describe('autopilot:read-doc', () => {
     return file;
   };
 
-  it('gives the phone an HTML page inline, and the desktop only its file URL', () => {
+  it('gives the phone an HTML page inline, and the desktop only its file URL', async () => {
     const file = page();
     const links = () => [file];
-    expect(readDocument(manager, file, { links })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
-    expect(readDocument(manager, file, { links, inline: true })).toMatchObject({ kind: 'html', path: file, html: '<h1>Plan</h1>' });
+    expect(await readDocument(manager, file, { links })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
+    expect(await readDocument(manager, file, { links, inline: true })).toMatchObject({ kind: 'html', path: file, html: '<h1>Plan</h1>' });
   });
 
-  it('opens a waiting item\'s linked file, and refuses one nothing names', () => {
+  it('opens a waiting item\'s linked file, and refuses one nothing names', async () => {
     const file = page();
-    expect(readDocument(manager, file, { inline: true })).toMatchObject({ kind: 'missing', message: "This file is not on Autopilot's stack." });
-    expect(readDocument(manager, file, { inline: true, links: () => [file] }).kind).toBe('html');
+    expect(await readDocument(manager, file, { inline: true })).toMatchObject({ kind: 'missing', message: "This file is not on Autopilot's stack." });
+    expect((await readDocument(manager, file, { inline: true, links: () => [file] })).kind).toBe('html');
   });
 
   // T-76: a Session's review page inlines its screenshots (6.6 MB on the person's Mac mini). Another
   // machine reads it inline, so a page refused here was a card whose file never opened on the desktop.
-  it('gives another machine a linked review page of several MiB, with its screenshots inlined', () => {
+  it('gives another machine a linked review page of several MiB, with its screenshots inlined', async () => {
     const file = path.join(root, 'linked', 'review', 'index.html');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const shot = `<img src="data:image/png;base64,${'A'.repeat(1024 * 1024)}">`;
     const html = `<!doctype html><h1>PR 4 review</h1>${shot.repeat(6)}`;
     fs.writeFileSync(file, html);
-    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', path: file, html });
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', path: file, html });
   });
 
   // T-181: another machine shows the page as text, so the images beside it go inline.
-  it('gives another machine a linked page with the images beside it inline; the desktop file URL is unchanged', () => {
+  it('gives another machine a linked page with the images beside it inline; the desktop file URL is unchanged', async () => {
     const file = path.join(root, 'linked', 'mock', 'index.html');
     fs.mkdirSync(path.join(path.dirname(file), 'shots'), { recursive: true });
     fs.writeFileSync(path.join(path.dirname(file), 'shots', 'a.png'), 'PNG');
     fs.writeFileSync(file, '<img src="shots/a.png">');
-    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', html: `<img src="data:image/png;base64,${Buffer.from('PNG').toString('base64')}">` });
-    expect(readDocument(manager, file, { links: () => [file] })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', html: `<img src="data:image/png;base64,${Buffer.from('PNG').toString('base64')}">` });
+    expect(await readDocument(manager, file, { links: () => [file] })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
   });
 
-  it('refuses a page past the inline limit by naming the limit, which another machine reads as too large, not gone', () => {
+  // T-181 review: a page may load from beyond its folder only inside the folders of the approval that links it.
+  it('loads a sibling folder only when the approval that links the page owns the folder holding both', async () => {
+    const work = path.join(root, 'linked', 'scoped');
+    const file = path.join(work, 'mock', 'index.html');
+    fs.mkdirSync(path.join(work, 'mock'), { recursive: true });
+    fs.mkdirSync(path.join(work, 'current'), { recursive: true });
+    fs.writeFileSync(path.join(work, 'current', 'b.png'), 'B');
+    fs.writeFileSync(file, '<img src="../current/b.png">');
+    const inlined = `<img src="data:image/png;base64,${Buffer.from('B').toString('base64')}">`;
+    expect(await readDocument(manager, file, { inline: true, links: () => [file], scopes: () => [work] })).toMatchObject({ html: inlined });
+    // No approval source (a to-do's attachment) or another Pane's worktree: the page's folder only.
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ html: '<img src="../current/b.png">' });
+    expect(await readDocument(manager, file, { inline: true, links: () => [file], scopes: () => [path.join(root, 'elsewhere')] })).toMatchObject({ html: '<img src="../current/b.png">' });
+  });
+
+  it('refuses a page past the inline limit by naming the limit, which another machine reads as too large, not gone', async () => {
     const file = path.join(root, 'linked', 'huge.html');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.alloc(NOTIFY_PAGE_LIMIT_BYTES + 1, 'a'));
-    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'huge.html is larger than 16 MiB; open it in Pane instead.' });
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'huge.html is larger than 16 MiB; open it in Pane instead.' });
     // The desktop on this machine still opens it from its file URL, whatever its size.
-    expect(readDocument(manager, file, { links: () => [file] })).toMatchObject({ kind: 'html', url: expect.stringMatching(/^file:/) });
+    expect(await readDocument(manager, file, { links: () => [file] })).toMatchObject({ kind: 'html', url: expect.stringMatching(/^file:/) });
   });
 
-  it('keeps the 2 MiB limit for a text file', () => {
+  it('keeps the 2 MiB limit for a text file', async () => {
     const file = path.join(root, 'linked', 'big.log');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.alloc(2 * 1024 * 1024 + 1, 'a'));
-    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'big.log is larger than 2 MiB; open it in Pane instead.' });
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'big.log is larger than 2 MiB; open it in Pane instead.' });
   });
 
-  it('serves an SVG as an image data URL, which an <img> shows without running its scripts', () => {
+  it('serves an SVG as an image data URL, which an <img> shows without running its scripts', async () => {
     const file = path.join(root, 'linked', 'diagram.svg');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>';
     fs.writeFileSync(file, svg);
-    const doc = readDocument(manager, file, { inline: true, links: () => [file] });
+    const doc = await readDocument(manager, file, { inline: true, links: () => [file] });
     expect(doc).toEqual({ kind: 'image', path: file, dataUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` });
   });
 });
