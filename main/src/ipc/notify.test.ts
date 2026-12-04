@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { ipcMain } from 'electron';
 import fsPromises from 'fs/promises';
 import os from 'os';
@@ -587,6 +588,48 @@ describe('Approvals items, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
+  // T-181 review 2: an --update keeps serving the card it changes, so its pages are checked with that card's scope.
+  it('checks an update\'s pages with the scope of the card it changes, not the updating run\'s', async () => {
+    const work = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-update-scope-'));
+    const first = panes.get('run-1');
+    try {
+      await fsPromises.mkdir(path.join(work, 'mock'), { recursive: true });
+      await fsPromises.mkdir(path.join(work, 'current'), { recursive: true });
+      await fsPromises.writeFile(path.join(work, 'current', 'b.png'), 'B');
+      const mock = path.join(work, 'mock', 'index.html');
+      await fsPromises.writeFile(mock, '<img src="../current/b.png">');
+      const run1 = { id: 'run-1', name: 'deal-watch · Nov 16 09:00', worktreePath: work };
+      panes.set('run-1', run1);
+      const db = createLoopTestDb();
+      let run = 0;
+      const loops = new LoopManager({
+        repo: new LoopRepository(() => db),
+        startRun: async () => ({ sessionId: `run-${++run}` }),
+        archiveRun: async () => true,
+        projectExists: () => true,
+        prepareSession: async target => target,
+      });
+      const loop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
+      await loops.runNow(loop.id);
+      await loops.runNow(loop.id);
+      const pane = await startWithSessions(undefined, loops);
+      await pane.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'options', caller: { paneId: 'run-1', panelId: 'run-1-tab' }, title: '3 new deals?', context: 'Two under $40.', choices: [{ label: 'Got it' }, { label: 'Not interested' }], returnAfterMs: 1 }]);
+      const id = pane.notify.snapshot().items[0].id;
+      const pageWarnings = async (request: Record<string, PaneCommandValue>) => {
+        const checked = await pane.registry.invoke<{ warnings: string[] }>('runpane:notify:check', [{ title: '5 new deals?', caller: { paneId: 'run-2', panelId: 'run-2-tab' }, links: [{ label: 'Deals', path: mock }], ...request }]);
+        return checked.warnings.filter(warning => warning.includes('references')).join('\n');
+      };
+      // run-2 updating run-1's card: run-1's worktree applies, as it will when the card is served.
+      expect(await pageWarnings({ update: id, whatChanged: 'Now 5 deals' })).toBe('');
+      // A new card from run-2 (no worktree): the page's folder only.
+      expect(await pageWarnings({ ui: 'options', context: 'Five.', choices: [{ label: 'Got it' }, { label: 'Not interested' }] })).toMatch(/\.\.\/current\/b\.png: outside/);
+      pane.notify.dispose();
+    } finally {
+      if (first) panes.set('run-1', first);
+      await fsPromises.rm(work, { recursive: true, force: true });
+    }
+  });
+
   it('acts on the run\'s own Q-n card before another run\'s, and else on the newest (#1451 FU-2)', async () => {
     const db = createLoopTestDb();
     let run = 0;
@@ -756,6 +799,70 @@ describe('Approvals items, through the registered handlers', () => {
       .rejects.toMatchObject({ code: 'ERR_NOTIFY_TITLE' });
     expect(pane.notify.snapshot().items).toEqual([]);
     pane.notify.dispose();
+  });
+
+  // T-181 review 2: the check uses the scope the card will be served with: its Pane's worktree, its Session's folder.
+  it('checks a card\'s pages with the scope of the item that will be served: a new card, its Session, an update by another run', async () => {
+    const work = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-card-scope-'));
+    const session = sessionWorkspacePath(launch.id);
+    try {
+      for (const folder of [path.join(work, 'mock'), path.join(work, 'current'), path.join(session, 'pages', 'q'), path.join(session, 'pages', 'shots')]) await fsPromises.mkdir(folder, { recursive: true });
+      await fsPromises.writeFile(path.join(work, 'current', 'b.png'), 'B');
+      await fsPromises.writeFile(path.join(session, 'pages', 'shots', 'a.png'), 'A');
+      const mock = path.join(work, 'mock', 'index.html');
+      await fsPromises.writeFile(mock, '<img src="../current/b.png">');
+      const sessionPage = path.join(session, 'pages', 'q', 'index.html');
+      await fsPromises.writeFile(sessionPage, '<img src="../shots/a.png">');
+      const wide = { id: 'wide', name: 'BloomText', worktreePath: work };
+      panes.set('wide', wide);
+      const pane = await startWithSessions();
+      const check = async (caller: { paneId: string; panelId: string }, page: string, extra: Record<string, PaneCommandValue> = {}) => {
+        const checked = await pane.registry.invoke<{ warnings: string[] }>('runpane:notify:check', [{ ui: 'approve', title: 'Ship the mock-ups?', context: 'Two directions.', links: [{ label: 'Page', path: page }], caller, ...extra }]);
+        return checked.warnings.filter(warning => warning.includes('references')).join('\n');
+      };
+      // A new card from the Pane whose worktree holds both folders; from a Pane with no worktree, the page's folder only.
+      expect(await check({ paneId: 'wide', panelId: 'wide-tab' }, mock)).toBe('');
+      expect(await check({ paneId: 'loose', panelId: 'loose-tab' }, mock)).toMatch(/\.\.\/current\/b\.png: outside/);
+      // A card filed under a Session: anywhere in the Session's folder.
+      expect(await check({ paneId: 'session-pane', panelId: 'orchestrator-panel' }, sessionPage)).toBe('');
+      expect(await check({ paneId: 'loose', panelId: 'loose-tab' }, sessionPage)).toMatch(/\.\.\/shots\/a\.png: outside/);
+      pane.notify.dispose();
+    } finally {
+      panes.delete('wide');
+      await fsPromises.rm(work, { recursive: true, force: true });
+    }
+  });
+
+  // T-181 review 2: a font left out to keep the page under its limit is named, with why.
+  it('names at --check a font left out for the page budget', async () => {
+    const pane = await startWithSessions();
+    const folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-card-fonts-'));
+    try {
+      // Three 6 MiB fonts: 24 MiB as data: URIs, past the 16 MiB page.
+      for (const name of ['a', 'b', 'c']) await fsPromises.writeFile(path.join(folder, `${name}.woff2`), Buffer.alloc(6 * 1024 * 1024, 1));
+      const page = path.join(folder, 'fonts.html');
+      await fsPromises.writeFile(page, '<style>@font-face{font-family:a;src:url(a.woff2)}@font-face{font-family:b;src:url(b.woff2)}@font-face{font-family:c;src:url(c.woff2)}</style><p>x</p>');
+      const checked = await pane.registry.invoke<{ warnings: string[] }>('runpane:notify:check', [{ ui: 'approve', title: 'Ship the type specimen?', context: 'Three faces.', links: [{ label: 'Fonts', path: page }], caller: {} }]);
+      expect(checked.warnings).toContainEqual(expect.stringMatching(/^fonts\.html references [abc]\.woff2.*: left out to keep the page under 16 MiB/));
+      pane.notify.dispose();
+    } finally {
+      await fsPromises.rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  // T-181: a linked page's references that won't show on another machine are named before the card waits.
+  it('warns at --check about a linked page reference that will not show on another machine', async () => {
+    const pane = await startWithSessions();
+    const folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-card-page-'));
+    try {
+      const mock = path.join(folder, 'mock.html');
+      await fsPromises.writeFile(mock, '<img src="gone.png">');
+      const checked = await pane.registry.invoke('runpane:notify:check', [{ ui: 'approve', title: 'Ship the mock-ups?', context: 'Three options.', links: [{ label: 'Mock', path: mock }], caller: {} }]);
+      expect(checked).toMatchObject({ warnings: expect.arrayContaining([expect.stringMatching(/^mock\.html references gone\.png: not there/)]) });
+      pane.notify.dispose();
+    } finally {
+      await fsPromises.rm(folder, { recursive: true, force: true });
+    }
   });
 
   it('posts the card with a file its text names attached as a link, and refuses one naming a missing file', async () => {

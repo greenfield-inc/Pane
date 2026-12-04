@@ -2,6 +2,7 @@ import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { notifyApi, notifyReadsFilesHere, type NotifyMachineRead } from '../../stores/notifyStore';
+import { hostItemId } from './summaryPage';
 
 /** A document linked from an item, read from the machine that holds it. */
 export type MachineDoc =
@@ -48,8 +49,12 @@ function decodeDoc(answer: Awaited<ReturnType<NotifyMachineRead>>['data']): Mach
   return /is larger than \d+ MiB; open it in Pane instead\.$/u.test(missing.message ?? '') ? { kind: 'too-large' } : { kind: 'missing' };
 }
 
-/** Reads a linked file from the item's machine (a to-do's attachment passes its to-do's). Never rejects: a failed read is a state. */
-export async function readMachineDoc(item: Pick<NotifyItem, 'machineId'>, path: string): Promise<MachineDoc> {
+/**
+ * Reads a linked file from the item's machine (a to-do's attachment passes its to-do's). An
+ * approval passes its id: the holding machine then serves only that approval's links, with the
+ * files its scope allows beside the page. Never rejects: a failed read is a state.
+ */
+export async function readMachineDoc(item: Pick<NotifyItem, 'machineId'> & Partial<Pick<NotifyItem, 'id'>>, path: string): Promise<MachineDoc> {
   // The desktop reads through its machine connections; the web app straight from its host.
   const read = notifyApi()?.read;
   if (!read) return { kind: 'unreachable' };
@@ -58,7 +63,9 @@ export async function readMachineDoc(item: Pick<NotifyItem, 'machineId'>, path: 
     timer = setTimeout(() => resolve({ kind: 'unreachable' }), READ_TIMEOUT_MS);
   });
   try {
-    const reading = read(item.machineId ?? 'local', READ_DOC_CHANNEL, [path, { inline: true }]).then((result) => decodeDoc(result.data));
+    // The holding machine knows the approval by its own id, without this screen's machine prefix.
+    const options = item.id ? { inline: true, approval: hostItemId({ id: item.id, machineId: item.machineId }) } : { inline: true };
+    const reading = read(item.machineId ?? 'local', READ_DOC_CHANNEL, [path, options]).then((result) => decodeDoc(result.data));
     return await Promise.race([reading, timeout]);
   } catch {
     return { kind: 'unreachable' };

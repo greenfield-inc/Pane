@@ -49,7 +49,37 @@ another approval from it.
 
 Pane builds each approval's **Summary** from these fields (D-225), unless the
 asker linked its own `.html` Summary page (a worker's `--summary-file`, or
-`summary` in its `needs_you`). Agents write a card to read on its own: a
+`summary` in its `needs_you`). When the machine that holds the approval sends a
+linked `.html` page or the Summary page to a screen (another machine, the web
+app, the phone, or the Summary on the same Mac), it puts the page's relative
+images, `srcset`, stylesheets (`<link>`, `@import` with its conditions), CSS
+`url()` and fonts inline as `data:` URIs (`main/src/services/pageAssets/`), so
+eligible files beside the page are sent with it. It reads only files in the
+page's own folder, or, when the page is inside the worktree of the Pane that
+asked or that approval's Session folder, anywhere in that folder. The scope is
+the approval's own: a screen asks for a linked file by its approval
+(`autopilot:read-doc` with `approval`), and only that approval's links are
+served; a to-do's attachment, Autopilot's own page or a read that names no
+approval gets its folder only. The post-time check uses the scope of the item
+that will be served (the card an `--update` changes keeps its own). Links are
+followed, and the file read is the one that was checked: opened without
+following a final link and bound to the checked file (same identity, size and
+modification time) before a byte is read, a regular file, read no further than
+its size. `http(s)`,
+`data:` and `#` references and `<script src>` are left alone. A page that would
+pass 16 MiB first leaves out a stylesheet too large for it alone, then
+downscales images wider than 1600 px to at most 1600 px (macOS's thumbnailer,
+which keeps the work off the main thread, may give 1024 px), within pixel
+limits, largest first, then
+replaces the largest that still don't fit with a placeholder naming the file,
+why, and the machine; a page whose own HTML is over 16 MiB still opens only on
+that machine. Waiting for a turn and downscaling share a budget of about 7
+seconds per request, inside the 10 a viewer waits: an image not downscaled by
+then is a placeholder saying so, a page that never got its turn goes as
+written, and neither result is cached. At post time Pane warns about each reference that won't show, with
+its reason: outside those folders, missing, not a regular file, too large, a
+stylesheet, font or media file left out, remote in a Summary, a placeholder, or
+a page sent without its files because even placeholders don't fit. Agents write a card to read on its own: a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
 on why it matters (up to 240 characters), 2 to 4 choices each with what it does
 (`detail`) and exactly one `recommended`, and links to every reference: files,

@@ -48,17 +48,20 @@ export function MachineDocView({ doc, label, machine, onRetry }: { doc: MachineD
 }
 
 /** One linked document, read from the item's machine. A failure is one line, and nothing keeps spinning. */
-export function MachineDocument({ item, path, label, machine }: { item: Pick<NotifyItem, 'machineId'>; path: string; label: string; machine: string }) {
+export function MachineDocument({ item, path, label, machine }: { item: Pick<NotifyItem, 'machineId'> & Partial<Pick<NotifyItem, 'id'>>; path: string; label: string; machine: string }) {
   const [doc, setDoc] = useState<MachineDoc | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // What is read: this approval's file on its machine. A new snapshot of the same item isn't a new
+  // document, but another approval (or machine) at the same path is: the old read is dropped and
+  // the file read again for it.
+  const itemId = item.id;
+  const machineId = item.machineId;
   useEffect(() => {
     let live = true;
     setDoc(null);
-    void readMachineDoc(item, path).then((result) => { if (live) setDoc(result); });
+    void readMachineDoc({ id: itemId, machineId }, path).then((result) => { if (live) setDoc(result); });
     return () => { live = false; };
-    // The item's id and machine stay with its key; a new snapshot of it isn't a new document.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, attempt]);
+  }, [itemId, machineId, path, attempt]);
   const retry = () => {
     setDoc(null);
     // Reconnect now rather than at the machine's next scheduled retry, then read again.

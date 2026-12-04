@@ -7,7 +7,7 @@ import { AutopilotManager } from '../services/autopilot/autopilotManager';
 import { NotifyQueue } from '../services/notify/notifyQueue';
 import { DEFAULT_NOTIFY_SETTINGS, NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
 import { parsePaneDaemonFrame, type PaneDaemonCaller } from '../../../shared/types/daemon';
-import { readDocument, refusePersonOnly } from './autopilot';
+import { readDocument, refusePersonOnly, registerReadDoc } from './autopilot';
 
 let root: string;
 let queue: NotifyQueue;
@@ -147,52 +147,102 @@ describe('autopilot:read-doc', () => {
     return file;
   };
 
-  it('gives the phone an HTML page inline, and the desktop only its file URL', () => {
+  it('gives the phone an HTML page inline, and the desktop only its file URL', async () => {
     const file = page();
     const links = () => [file];
-    expect(readDocument(manager, file, { links })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
-    expect(readDocument(manager, file, { links, inline: true })).toMatchObject({ kind: 'html', path: file, html: '<h1>Plan</h1>' });
+    expect(await readDocument(manager, file, { links })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
+    expect(await readDocument(manager, file, { links, inline: true })).toMatchObject({ kind: 'html', path: file, html: '<h1>Plan</h1>' });
   });
 
-  it('opens a waiting item\'s linked file, and refuses one nothing names', () => {
+  it('opens a waiting item\'s linked file, and refuses one nothing names', async () => {
     const file = page();
-    expect(readDocument(manager, file, { inline: true })).toMatchObject({ kind: 'missing', message: "This file is not on Autopilot's stack." });
-    expect(readDocument(manager, file, { inline: true, links: () => [file] }).kind).toBe('html');
+    expect(await readDocument(manager, file, { inline: true })).toMatchObject({ kind: 'missing', message: "This file is not on Autopilot's stack." });
+    expect((await readDocument(manager, file, { inline: true, links: () => [file] })).kind).toBe('html');
   });
 
   // T-76: a Session's review page inlines its screenshots (6.6 MB on the person's Mac mini). Another
   // machine reads it inline, so a page refused here was a card whose file never opened on the desktop.
-  it('gives another machine a linked review page of several MiB, with its screenshots inlined', () => {
+  it('gives another machine a linked review page of several MiB, with its screenshots inlined', async () => {
     const file = path.join(root, 'linked', 'review', 'index.html');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const shot = `<img src="data:image/png;base64,${'A'.repeat(1024 * 1024)}">`;
     const html = `<!doctype html><h1>PR 4 review</h1>${shot.repeat(6)}`;
     fs.writeFileSync(file, html);
-    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', path: file, html });
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', path: file, html });
   });
 
-  it('refuses a page past the inline limit by naming the limit, which another machine reads as too large, not gone', () => {
+  // T-181: another machine shows the page as text, so the images beside it go inline.
+  it('gives another machine a linked page with the images beside it inline; the desktop file URL is unchanged', async () => {
+    const file = path.join(root, 'linked', 'mock', 'index.html');
+    fs.mkdirSync(path.join(path.dirname(file), 'shots'), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(file), 'shots', 'a.png'), 'PNG');
+    fs.writeFileSync(file, '<img src="shots/a.png">');
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', html: `<img src="data:image/png;base64,${Buffer.from('PNG').toString('base64')}">` });
+    expect(await readDocument(manager, file, { links: () => [file] })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
+  });
+
+  // T-181 review 2: the read names its approval; only that approval's scope widens what the page loads.
+  it('serves a linked page with the files its own approval\'s scope allows, through the registered handler', async () => {
+    const work = path.join(root, 'linked', 'scoped');
+    const file = path.join(work, 'mock', 'index.html');
+    fs.mkdirSync(path.join(work, 'mock'), { recursive: true });
+    fs.mkdirSync(path.join(work, 'current'), { recursive: true });
+    fs.writeFileSync(path.join(work, 'current', 'b.png'), 'B');
+    fs.writeFileSync(file, '<img src="../current/b.png">');
+    const other = path.join(root, 'linked', 'other.html');
+    fs.writeFileSync(other, '<p>other</p>');
+    const registry = new PaneCommandRegistry();
+    registerReadDoc(registry, {
+      manager,
+      queue,
+      // A to-do attaches the same page.
+      attachedFiles: () => [file],
+      scopes: { paneWorktree: (paneId) => (paneId === 'pane-wide' ? work : undefined) },
+    });
+    const ask = (paneId: string, title: string) => {
+      const controller = new AbortController();
+      pending.push(controller);
+      void queue.ask({ question: { ui: 'approve', title, links: [{ label: 'Mock-ups', path: file }] }, source: { paneId, panelId: `${paneId}-tab`, name: paneId, agent: 'Claude' } }, controller.signal).catch(() => undefined);
+      const item = queue.snapshot().items.find(candidate => candidate.title === title);
+      if (!item) throw new Error(`no item ${title}`);
+      return item.id;
+    };
+    // Two approvals link the same page: one from the Pane whose worktree holds both folders, one from elsewhere.
+    const wide = ask('pane-wide', 'Wide: pick a direction');
+    const narrow = ask('pane-narrow', 'Narrow: pick a direction');
+    const inlined = `<img src="data:image/png;base64,${Buffer.from('B').toString('base64')}">`;
+    const read = (args: PaneCommandValue[]) => registry.invoke('autopilot:read-doc', args);
+    expect(await read([file, { inline: true, approval: wide }])).toMatchObject({ kind: 'html', html: inlined });
+    expect(await read([file, { inline: true, approval: narrow }])).toMatchObject({ kind: 'html', html: '<img src="../current/b.png">' });
+    // The to-do's attachment, or any read that names no approval: the page's own folder only.
+    expect(await read([file, { inline: true }])).toMatchObject({ kind: 'html', html: '<img src="../current/b.png">' });
+    // An approval serves only its own links.
+    expect(await read([other, { inline: true, approval: wide }])).toMatchObject({ kind: 'missing', message: 'This file is not linked from that approval.' });
+    expect(await read([file, { inline: true, approval: 'no-such-approval' }])).toMatchObject({ kind: 'missing' });
+  });
+
+  it('refuses a page past the inline limit by naming the limit, which another machine reads as too large, not gone', async () => {
     const file = path.join(root, 'linked', 'huge.html');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.alloc(NOTIFY_PAGE_LIMIT_BYTES + 1, 'a'));
-    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'huge.html is larger than 16 MiB; open it in Pane instead.' });
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'huge.html is larger than 16 MiB; open it in Pane instead.' });
     // The desktop on this machine still opens it from its file URL, whatever its size.
-    expect(readDocument(manager, file, { links: () => [file] })).toMatchObject({ kind: 'html', url: expect.stringMatching(/^file:/) });
+    expect(await readDocument(manager, file, { links: () => [file] })).toMatchObject({ kind: 'html', url: expect.stringMatching(/^file:/) });
   });
 
-  it('keeps the 2 MiB limit for a text file', () => {
+  it('keeps the 2 MiB limit for a text file', async () => {
     const file = path.join(root, 'linked', 'big.log');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.alloc(2 * 1024 * 1024 + 1, 'a'));
-    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'big.log is larger than 2 MiB; open it in Pane instead.' });
+    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'big.log is larger than 2 MiB; open it in Pane instead.' });
   });
 
-  it('serves an SVG as an image data URL, which an <img> shows without running its scripts', () => {
+  it('serves an SVG as an image data URL, which an <img> shows without running its scripts', async () => {
     const file = path.join(root, 'linked', 'diagram.svg');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>';
     fs.writeFileSync(file, svg);
-    const doc = readDocument(manager, file, { inline: true, links: () => [file] });
+    const doc = await readDocument(manager, file, { inline: true, links: () => [file] });
     expect(doc).toEqual({ kind: 'image', path: file, dataUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` });
   });
 });

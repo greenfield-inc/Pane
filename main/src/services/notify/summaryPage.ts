@@ -2,7 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem, type NotifyLink, type NotifySubQuestion, type NotifySummaryPage } from '../../../../shared/types/notify';
 import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
-import { readUpTo } from '../../utils/boundedRead';
+import { inlinePageAssets } from '../pageAssets/inline';
+import { readServed } from '../pageAssets/safeRead';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 
 /**
@@ -116,33 +117,27 @@ ${references}
 /** The asker's own page, or why not: gone (or not a file), or over the page limit. */
 type AskerPage = Exclude<NotifySummaryPage, { kind: 'template' }> | { kind: 'too-large'; path: string; message: string };
 
-/** The asker's own page, read with the policy added, or why it can't be. */
-function askerPage(file: string): AskerPage {
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(file);
-  } catch {
+/** The asker's own page, read with the policy added, or why it can't be. `scopes`: the approval source's folders (D-1). */
+async function askerPage(file: string, scopes: readonly string[]): Promise<AskerPage> {
+  // Read through the page-asset reader: a regular file, bound to the file that was checked, never past the limit.
+  const read = await readServed(file, NOTIFY_PAGE_LIMIT_BYTES);
+  if ('refused' in read) {
+    // A review page inlines its screenshots: several MiB is a real Summary (T-76).
+    if (read.refused === 'too-large') return { kind: 'too-large', path: file, message: `${path.basename(file)} is larger than ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB, too large to show here. Open it from References instead.` };
+    if (read.refused === 'not-file') return { kind: 'missing', path: file, message: `${file} is not a file, so Pane can't show it as the Summary.` };
     return { kind: 'missing', path: file, message: `The Summary page ${path.basename(file)} wasn't found at ${file}, so Pane can't show it. Its worktree may have been removed, or the path is wrong.` };
   }
-  if (!stat.isFile()) return { kind: 'missing', path: file, message: `${file} is not a file, so Pane can't show it as the Summary.` };
-  // A review page inlines its screenshots: several MiB is a real Summary (T-76).
-  const tooLarge = { kind: 'too-large' as const, path: file, message: `${path.basename(file)} is larger than ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB, too large to show here. Open it from References instead.` };
-  if (stat.size > NOTIFY_PAGE_LIMIT_BYTES) return tooLarge;
-  let bytes: Buffer | null;
-  try {
-    bytes = readUpTo(file, NOTIFY_PAGE_LIMIT_BYTES);
-  } catch {
-    return { kind: 'missing', path: file, message: `The Summary page ${path.basename(file)} wasn't found at ${file}, so Pane can't show it. Its worktree may have been removed, or the path is wrong.` };
-  }
-  // It grew past the limit after the stat (a page still being written, say).
-  if (!bytes) return tooLarge;
-  return { kind: 'page', path: file, html: withSummaryPolicy(bytes.toString('utf8')) };
+  // Its policy loads data: images only, so the files beside it go inline (T-181).
+  return { kind: 'page', path: file, html: withSummaryPolicy((await inlinePageAssets(read.bytes.toString('utf8'), file, { scopes })).html) };
 }
 
-/** The approval's Summary: the asker's page when it sent one, else Pane's template. */
-export function summaryPage(item: NotifyItem, theme: SummaryTheme = 'light'): NotifySummaryPage {
+/**
+ * The approval's Summary: the asker's page when it sent one, else Pane's template. `scopes` are the
+ * folders of the Pane and Session that asked: a page inside one may load its files from all of it.
+ */
+export async function summaryPage(item: NotifyItem, theme: SummaryTheme = 'light', scopes: readonly string[] = []): Promise<NotifySummaryPage> {
   if (item.summaryPage) {
-    const page = askerPage(item.summaryPage);
+    const page = await askerPage(item.summaryPage, scopes);
     // A page that's gone or too large falls back to the template, which says which in its footer's place.
     if (page.kind === 'page') return page;
     const why = page.kind === 'too-large'

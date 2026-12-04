@@ -31,6 +31,8 @@ import { assertCompact, compactWarnings, staleHeadlineWarning } from '../service
 import { compactText, keepShorts, type CompactText } from '../../../shared/approvalCompact';
 import { checkCard, fitLinks, type CardFields } from '../services/notify/cardCheck';
 import { summaryPage } from '../services/notify/summaryPage';
+import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
+import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
 import { NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
@@ -612,6 +614,18 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       : [];
   };
 
+  // The folders an approval's pages may load files from (D-1): its Pane's worktree and its Session's folder.
+  const scopeLookup: ScopeLookup = { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath };
+  // C (T-181): a card's .html links and Summary page, checked for references that won't show on another machine.
+  const pageWarningsFor = async (request: NotifyRequest, stored: CardFields | undefined): Promise<string[]> => {
+    if (request.resume || request.took !== undefined || request.close !== undefined) return [];
+    if (!request.links?.length && !request.summaryPage) return [];
+    // The scope of the item that will be served: the card an --update or --relays changes, else the new card as it is filed.
+    const scopes = approvalScopes(notify.servedFrom(request), scopeLookup);
+    // A check that fails says nothing: it is advice, never a reason to refuse the card.
+    return cardPageWarnings({ links: request.links }, { known: stored, summaryPage: request.summaryPage, scopes }).catch(() => []);
+  };
+
   commandRegistry.register('runpane:notify', async (request: PaneCommandValue): Promise<NotifyResult> => {
     const parsed = parseNotifyRequest(request);
     const todoRef = decodeOptionalBoundary(request, boundary.object({ todo: boundary.optional(boundary.string) }))?.todo?.trim();
@@ -620,8 +634,13 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     // A secret card writes the owner's secret store, so a teammate cannot post one.
     if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
     if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
-    const warnings = [...admitNotifyCard(parsed, notify.storedCard(parsed)), ...loopInfoWarning(parsed)];
+    const stored = notify.storedCard(parsed);
+    const warnings = [...admitNotifyCard(parsed, stored), ...loopInfoWarning(parsed)];
+    // The CLIs print these from runpane:notify:check before the card waits; here they ride with the
+    // result, so the card posts at once (in the order cards were sent) while its pages are read.
+    const pages = pageWarningsFor(parsed, stored);
     const result = await notify.ask(parsed, paneCommandSignal());
+    warnings.push(...await pages);
     // A card that wasn't shown (a worker's, sent back to its orchestrator) has nothing to warn about.
     return warnings.length && !('unavailable' in result) ? { ...result, warnings } : result;
   });
@@ -633,7 +652,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
     if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
     const stored = notify.storedCard(parsed);
-    const warnings = [...admitNotifyCard(parsed, stored), ...loopInfoWarning(parsed)];
+    const warnings = [...admitNotifyCard(parsed, stored), ...loopInfoWarning(parsed), ...await pageWarningsFor(parsed, stored)];
     const { caller: _caller, returnAfterMs: _after, ...card } = parsed;
     const small = smallTextOf(parsed, stored);
     return small ? { check: true, card, warnings, small } : { check: true, card, warnings };
@@ -646,7 +665,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     const theme = decodeOptionalBoundary(options ?? {}, boundary.object({ theme: boundary.optional(boundary.enumeration('light', 'dark')) }))?.theme ?? 'light';
     const item = notify.queue.snapshot().items.find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
     if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Summary to show. Nothing was changed.`, 'Open the approval again from Approvals.');
-    return summaryPage(item, theme);
+    return summaryPage(item, theme, approvalScopes(item, scopeLookup));
   });
   commandRegistry.register('notify:remote-command', async (command: PaneCommandValue, sender: PaneCommandValue) => {
     // A Mac names itself "studio.local" on its event stream; cards call it "studio".
