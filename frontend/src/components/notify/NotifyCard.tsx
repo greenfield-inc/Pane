@@ -431,18 +431,23 @@ interface ChipProps {
   /** Marked "Recommended" on a tall chip; never selected for the person (D-385). */
   recommended?: boolean;
   onClick: () => void;
+  /** The second click of the double click that selects a word: puts back the pick its first click changed. */
+  onUndoClick?: () => void;
   tall?: boolean;
   inbox?: boolean;
 }
 
-function Chip({ keyLabel, label, detail, shaded, recommended, onClick, tall, inbox }: ChipProps) {
+function Chip({ keyLabel, label, detail, shaded, recommended, onClick, onUndoClick, tall, inbox }: ChipProps) {
   return (
     <button
       type="button"
       // A tall chip's label and note can be selected to copy; that drag picks nothing (T-180).
       data-copyable={tall ? '' : undefined}
       onMouseDown={tall ? notePress : undefined}
-      onClick={(event) => { if (!(tall && endsTextSelection(event))) onClick(); }}
+      onClick={(event) => {
+        if (!tall || !endsTextSelection(event)) onClick();
+        else if (event.detail === 2) onUndoClick?.();
+      }}
       aria-pressed={tall ? shaded : undefined}
       title={tall ? undefined : label}
       className={cn(
@@ -553,6 +558,8 @@ function QuestionCard({
   const choices = item.choices ?? [];
   // Nothing starts selected, recommended or not (D-385); the person's own pick is kept in the draft.
   const [selected, setSelected] = useDraftChoice(item, choices.map((choice) => choice.label));
+  // The pick before the last click on a tall chip, for the double click that only selects a word.
+  const selectedBefore = useRef(selected);
   const [note, setNote] = useState('');
   const [denying, setDenying] = useState(false);
   const [text, setText] = useState('');
@@ -664,7 +671,8 @@ function QuestionCard({
               detail={choice.detail}
               shaded={index === selected}
               recommended={choice.recommended}
-              onClick={() => setSelected(index)}
+              onClick={() => { selectedBefore.current = selected; setSelected(index); }}
+              onUndoClick={() => setSelected(selectedBefore.current)}
             />
           ))}
         </div>

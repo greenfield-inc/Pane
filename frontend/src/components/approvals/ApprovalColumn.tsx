@@ -729,6 +729,8 @@ function QuestionBlock({ question, label, picked, disabled, onPick, onChoose, on
 }) {
   // Roving focus: the picked option is the group's one Tab stop, else the first.
   const stop = question.choices.some((choice) => choice.label === picked) ? picked : question.choices[0]?.label;
+  // The pick before the last click: the double click that only selects a word puts it back.
+  const pickedBefore = useRef(picked);
   return (
     <section className="mt-4 rounded-xl border border-border-secondary p-4" data-testid="approval-question">
       <div className="text-[12px] font-medium uppercase tracking-wide text-text-tertiary">{label}</div>
@@ -753,7 +755,12 @@ function QuestionBlock({ question, label, picked, disabled, onPick, onChoose, on
               // A drag across its label or note selects the text to copy, and picks nothing (T-180).
               data-copyable=""
               onMouseDown={notePress}
-              onClick={(event) => { if (!endsTextSelection(event)) onPick(choice.label); }}
+              onClick={(event) => {
+                if (!endsTextSelection(event)) {
+                  pickedBefore.current = picked;
+                  onPick(choice.label);
+                } else if (event.detail === 2) onChoose(pickedBefore.current ?? '');
+              }}
               className={cn(
                 'flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive disabled:cursor-default disabled:hover:bg-transparent',
                 selected ? 'border-interactive bg-interactive/5' : 'border-border-secondary',

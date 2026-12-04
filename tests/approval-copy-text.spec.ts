@@ -48,6 +48,13 @@ test('the Decide tab\'s title, subtitle and an option\'s note select, and select
   expect(await dragSelect(page, postgres.getByText('Postgres table', { exact: true }))).toBe('Postgres table');
   await expect(option).toHaveAttribute('aria-checked', 'true');
   await expect(postgres).toHaveAttribute('aria-checked', 'false');
+  // Double-clicking a word in another option's note selects the word; the pick stays where it was.
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  const note = column.getByRole('radio', { name: /Stateless JWT/ }).getByText('No server-side sign-out.');
+  await note.dblclick({ position: { x: 6, y: 6 } });
+  expect((await page.evaluate(() => window.getSelection()?.toString() ?? '')).trim()).toBe('No');
+  await expect(option).toHaveAttribute('aria-checked', 'true');
+  await expect(column.getByRole('radio', { name: /Stateless JWT/ })).toHaveAttribute('aria-checked', 'false');
 });
 
 test('a secret request\'s words select; its field stays a password field', async ({ page }) => {
