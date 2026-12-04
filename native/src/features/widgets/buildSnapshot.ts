@@ -1,9 +1,12 @@
+import { COMPACT_HEADLINE_MAX, COMPACT_SHORT_MAX, COMPACT_SUBHEAD_MAX, compactText, cutAtWord } from '@shared/approvalCompact';
+import type { NotifyQuestion } from '@shared/types/notify';
 import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
 import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 
-import { WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
+import { buildHoldMenu, type OpenedPane } from './holdMenu';
+import { versionedValue, WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetLive, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
 
 /** One saved computer as the widgets need it: its feed (features/allMachines), colour and history. */
 export interface WidgetComputer {
@@ -11,6 +14,8 @@ export interface WidgetComputer {
   color: WidgetColor;
   /** Its last two hours (`mobile:status-history`); null from a computer whose Pane is too old to report it. */
   history: StatusHistory | null;
+  /** Paired read only: the Watch answers none of its approvals, and New Pane never creates on it. */
+  readOnly?: boolean;
 }
 
 export interface BuildWidgetSnapshotInput {
@@ -18,6 +23,8 @@ export interface BuildWidgetSnapshotInput {
   computers: readonly WidgetComputer[];
   /** When this phone last opened each Pane, by computer, then Pane id (features/home/openedOnPhone.ts). */
   onPhone?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** The computer New last created on (`useMachinePrefs.lastNew`): the hold menu's New Pane creates there. */
+  lastNew?: string | null;
   /** Epoch ms of the newest fresh read. */
   updatedAt: number;
   now: number;
@@ -29,26 +36,34 @@ export interface BuildWidgetSnapshotInput {
 const ROWS = 12;
 const QUESTIONS = 6;
 
-const NO_COUNTS = { all: null, needs: null, working: null, ready: null };
+const NO_COUNTS = { all: null, needs: null, working: null, ready: null, pinned: null };
+const NO_LIVE: WidgetLive = { counts: { all: 0, needs: 0, working: 0, pinned: 0 }, longest: null, offline: [] };
 
 /**
  * The snapshot the three widgets draw, from the same rows Home lists: Home's counts, Pinned and
  * Recent, what waits on the person, and each computer's line. Pure, so the app and its background
  * refresh write the same thing.
  */
-export function buildWidgetSnapshot({ computers: saved, onPhone = {}, updatedAt, now, clock }: BuildWidgetSnapshotInput): WidgetSnapshot {
+export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, updatedAt, now, clock }: BuildWidgetSnapshotInput): WidgetSnapshot {
   // Every count, list and line below is made from the lists each computer answered with this time.
   const computers = saved.map(computer => ({ ...computer, feed: answeredLists(computer.feed) }));
-  const empty: Omit<WidgetSnapshot, 'state'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [] };
-  if (computers.length === 0) return { ...empty, state: 'unpaired' };
+  // New Pane creates on the computer New was last used on, else the first that takes new Panes.
+  const creators = computers.filter(computer => !computer.readOnly);
+  const creator = (creators.find(computer => computer.feed.key === lastNew) ?? creators[0])?.feed;
+  const newOn = creator ? { key: creator.key, name: creator.name } : null;
+  const menuFor = (state: 'unpaired' | 'loading') => buildHoldMenu({ state, counts: NO_COUNTS, lost: null, waiting: [], lastOpened: null, pinned: [], opened: [], newOn, clock });
+  const empty: Omit<WidgetSnapshot, 'state' | 'menu'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [], lastOpened: null, topPin: null, live: NO_LIVE };
+  if (computers.length === 0) return { ...empty, state: 'unpaired', menu: menuFor('unpaired') };
   const feeds = computers.map(computer => computer.feed);
-  if (feeds.every(feed => feed.snapshot === undefined)) return { ...empty, state: 'loading' };
+  if (feeds.every(feed => feed.snapshot === undefined)) return { ...empty, state: 'loading', menu: menuFor('loading') };
 
   const list = buildAllMachinesList(feeds, '', now);
   const byKey = new Map(computers.map(computer => [computer.feed.key, computer]));
   const panes = list.recent.filter((row): row is PaneRecentRow => row.type === 'pane');
   const waitingInTerminal = terminalWaiting(list);
   const asking = list.waiting.filter(row => row.waiting);
+  // A computer the phone has a fresh answer from: only these count on the Live Activity.
+  const answering = new Set(computers.filter(computer => computer.feed.offlineSince === undefined && computer.feed.snapshot !== undefined).map(computer => computer.feed.key));
 
   const paneRow = (row: PaneRecentRow): WidgetPaneRow => {
     const computer = byKey.get(row.machineKey);
@@ -77,22 +92,55 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, updatedAt,
   const opened = recentlyOpened(list.recent, onPhone).filter((row): row is PaneRecentRow => row.type === 'pane' && !pinnedKeys.has(row.key));
 
   const waiting: WidgetQuestion[] = [
-    ...asking.map(row => question(row)),
-    ...waitingInTerminal.map(row => ({ id: row.key, kind: 'terminal' as const, from: row.pane.name, question: 'Waiting in its terminal', at: row.pane.activeAt, choices: [], link: paneLink(row.machineKey, row.pane.id) })),
+    ...asking.map(row => question(row, answering.has(row.machineKey) && !byKey.get(row.machineKey)?.readOnly)),
+    ...waitingInTerminal.map(row => terminalQuestion({ id: row.key, from: row.pane.name, asked: TERMINAL_WAIT, at: row.pane.activeAt, link: paneLink(row.machineKey, row.pane.id) })),
   ];
+
+  // Home's counts, and Ready for the widgets on builds from before Pinned replaced it.
+  const counts = lost ? NO_COUNTS : { ...boardCounts(list), ready: tilePanes(panes, 'ready').length };
+  // The Pane this phone opened last, pinned or not; and what any device opened lately, to fill the menu.
+  const openedHere = panes.flatMap(row => {
+    const at = onPhone[row.machineKey]?.[row.pane.id];
+    return at === undefined ? [] : [{ row, at }];
+  }).sort((a, b) => b.at - a.at)[0];
+  const lastOpened: OpenedPane | null = openedHere ? { row: paneRow(openedHere.row), at: openedHere.at } : null;
+  const openedLately = recentlyOpened(list.recent, onPhone).flatMap(row => (row.type === 'pane' && row.openedAt !== undefined ? [{ row: paneRow(row), at: row.openedAt }] : []));
+  const pinnedRows = pinned.slice(0, ROWS).map(paneRow);
+  const unreachable = lost ? { name: lost.name, since: lostSince, note: `Can't reach ${lost.name}. Showing ${lostSince}.` } : null;
 
   return {
     version: WIDGET_SNAPSHOT_VERSION,
     updatedAt,
     state: 'ready',
-    unreachable: lost ? { name: lost.name, since: lostSince, note: `Can't reach ${lost.name}. Showing ${lostSince}.` } : null,
-    counts: lost ? NO_COUNTS : boardCounts(list),
+    unreachable,
+    counts,
     machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: rowsOn(asking, computer.feed.key) + rowsOn(waitingInTerminal, computer.feed.key), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
-    pinned: pinned.slice(0, ROWS).map(paneRow),
+    pinned: pinnedRows,
     recent: opened.slice(0, ROWS).map(paneRow),
     waiting: waiting.slice(0, QUESTIONS),
     working: tilePanes(panes, 'working').slice(0, ROWS).map(paneRow),
     ready: tilePanes(panes, 'ready').slice(0, ROWS).map(paneRow),
+    menu: buildHoldMenu({ state: 'ready', counts, lost: unreachable, waiting, lastOpened, pinned: pinnedRows, opened: openedLately, newOn, clock }),
+    lastOpened: lastOpened?.row ?? null,
+    topPin: pinnedRows[0] ?? null,
+    live: liveOf(list, answering, computers, paneRow, clock),
+  };
+}
+
+const TERMINAL_WAIT = 'Waiting in its terminal';
+
+/**
+ * Home's counts and the longest-working Pane over the computers that answered, and the ones that
+ * didn't: the Live Activity leaves an unreachable computer out of its totals and names it instead.
+ */
+function liveOf(list: ReturnType<typeof buildAllMachinesList>, answering: ReadonlySet<string>, computers: readonly WidgetComputer[], paneRow: (row: PaneRecentRow) => WidgetPaneRow, clock: (at: number) => string): WidgetLive {
+  const reached = { waiting: list.waiting.filter(row => answering.has(row.machineKey)), recent: list.recent.filter(row => answering.has(row.machineKey)) };
+  const panes = reached.recent.filter((row): row is PaneRecentRow => row.type === 'pane');
+  const longest = tilePanes(panes, 'working').reduce<PaneRecentRow | undefined>((oldest, row) => (!oldest || row.pane.activeAt < oldest.pane.activeAt ? row : oldest), undefined);
+  return {
+    counts: boardCounts(reached),
+    longest: longest ? paneRow(longest) : null,
+    offline: computers.filter(computer => !answering.has(computer.feed.key)).map(({ feed }) => ({ name: feed.name, since: feed.offlineSince === undefined ? '' : clock(feed.offlineSince) })),
   };
 }
 
@@ -105,21 +153,98 @@ function statusOf(row: PaneRecentRow): WidgetStatus {
   return row.pane.status === 'done' ? 'ready' : 'idle';
 }
 
-function question(row: WaitingRow): WidgetQuestion {
+type Answerable = Pick<NotifyQuestion, 'ui' | 'choices' | 'questions' | 'lease' | 'agentPrompt'>;
+
+function choiceButton(choice: { label: string }, recommended: boolean): WidgetQuickAnswer {
+  return { label: choice.label, value: `choice:${choice.label}`, ...(recommended ? { recommended } : {}) };
+}
+
+/**
+ * Every answer one tap can give, for the watch app (`options` in widgetSnapshot.ts). A choice the
+ * asker marked as recommended comes first; nothing says an unmarked first choice is preferred.
+ */
+export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
+  // An agent's own prompt (allow this command?) is never one tap: what is being allowed is in
+  // the context the watch doesn't get.
+  if (item.agentPrompt) return [];
+  if (item.ui === 'approve' && !item.lease) {
+    return [{ label: 'Approve', value: 'approve', recommended: true }, { label: 'Deny', value: 'deny' }];
+  }
+  if (item.ui === 'options' && !item.questions) {
+    const choices = item.choices ?? [];
+    const marked = choices.filter(choice => choice.recommended);
+    const preferred = marked.length === 1 ? marked[0] : undefined;
+    return [...choices.filter(choice => choice === preferred), ...choices.filter(choice => choice !== preferred)].map(choice => choiceButton(choice, choice === preferred));
+  }
+  return [];
+}
+
+/** The two one-tap answers the card offers, or none (`quick` in widgetSnapshot.ts says when). */
+export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
+  // An agent's own prompt (allow this command?) is never one tap: the card has one line, and
+  // what is being allowed is in the context the watch doesn't get.
+  if (item.agentPrompt) return [];
+  if (item.ui === 'approve' && !item.lease) {
+    return [{ label: 'Deny', value: 'deny' }, { label: 'Approve', value: 'approve', recommended: true }];
+  }
+  if (item.ui === 'options' && !item.questions && item.choices?.length === 2) {
+    const [first, second] = item.choices;
+    if (!first || !second) return [];
+    // Only a choice the asker marked is filled, and it goes last, on the right. Nothing says the
+    // first choice is the one to prefer.
+    if (first.recommended && !second.recommended) return [choiceButton(second, false), choiceButton(first, true)];
+    if (second.recommended && !first.recommended) return [choiceButton(first, false), choiceButton(second, true)];
+    return [choiceButton(first, false), choiceButton(second, false)];
+  }
+  return [];
+}
+
+/** What waits, as the widgets draw it. `reachable`: its computer answered and is not paired read only. */
+function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
   if (row.type === 'permission') {
     // A permission request is answered on the Pane's own sheet, so it opens the Pane.
-    return { id: row.key, kind: 'terminal', from: row.paneName, question: `Allow ${row.request.toolName}?`, at: row.at, choices: [], link: paneLink(row.machineKey, row.request.sessionId) };
+    return terminalQuestion({ id: row.key, from: row.paneName, asked: `Allow ${row.request.toolName}?`, at: row.at, link: paneLink(row.machineKey, row.request.sessionId) });
   }
   const { item } = row;
+  // The small text (D-28): the agent's own, else cut down by the rules the desktop uses too. An
+  // agent's part is checked on the desktop; the cut here only guards a computer that didn't.
+  const small = compactText(item);
+  const words = small.words.map(word => cutAtWord(word.text, COMPACT_SHORT_MAX));
+  const revision = item.version ?? 1;
+  // Each button names the version it was drawn for, so a tap on an older card is refused.
+  const versioned = (answer: WidgetQuickAnswer): WidgetQuickAnswer => ({ ...answer, value: versionedValue(revision, answer.value) });
+  const quick = quickAnswers(item).map(answer => {
+    const at = (item.choices ?? []).findIndex(choice => answer.value === `choice:${choice.label}`);
+    const short = at >= 0 ? words[at] : undefined;
+    return versioned(short && short !== answer.label ? { ...answer, short } : answer);
+  });
+  const headline = cutAtWord(small.headline.text, COMPACT_HEADLINE_MAX);
   return {
     id: row.key,
     kind: 'approval',
     from: item.source.session?.name ?? item.source.name,
-    question: item.title,
+    // The headline where builds on phones draw the question (S-5): widgets, the hold menu and the
+    // Watch show it over the air. The whole title moves beside it.
+    question: headline,
+    title: item.title,
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
+    quick,
+    options: oneTapAnswers(item).map(versioned),
+    reply: item.ui === 'ask',
+    headline,
+    subhead: small.subhead ? cutAtWord(small.subhead.text, COMPACT_SUBHEAD_MAX) : null,
+    words,
+    open: small.open,
+    revision,
+    answerable: reachable && quick.length === 2,
     link: `pane://approval/${encodeURIComponent(item.id)}?host=${encodeURIComponent(row.machineKey)}`,
   };
+}
+
+/** A Pane waiting at a prompt in its terminal, or a permission request: it opens the Pane, and has no short text of its own. */
+function terminalQuestion({ id, from, asked, at, link }: { id: string; from: string; asked: string; at: number; link: string }): WidgetQuestion {
+  return { id, kind: 'terminal', from, question: asked, title: asked, at, choices: [], quick: [], options: [], reply: false, headline: asked, subhead: null, words: [], open: null, revision: 1, answerable: false, link };
 }
 
 function machineLine(computer: WidgetComputer, { lost, needs, working, now, clock }: { lost: boolean; needs: number; working: number; now: number; clock(at: number): string }): WidgetMachine {

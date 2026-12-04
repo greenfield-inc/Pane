@@ -1808,7 +1808,9 @@ default), a Session has one voice to the person: its orchestrator.
   block, the card takes its question and `why` as
   context, its question's `options` as answer buttons (a `(recommended)`
   suffix marks the recommended one; several questions get an answer box), and
-  its `files` as links (past six, the card names the rest). When the journal
+  its `files` as links (past six, the card names the rest), and its `compact`
+  (`{"headline": "…", "subhead": "…"}`) and each option's `short` as the
+  phone text ([docs/PANE_NOTIFY.md](PANE_NOTIFY.md), Phone text). When the journal
   cut the summary short, Pane reads the first 256 KB of the status file itself
   (a regular file holding JSON), so a long `needs_you` keeps its buttons and
   links; a `needs_you` past 256 KB gets none, and `runpane report` warns the

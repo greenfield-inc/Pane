@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import type { TodoListRow, TodoRecord } from '../../../../shared/types/todos';
-import { approvalsByTodo, inTodoScope, sessionTodos, todoApprovalScope, todoRefOf } from './sessionTodos';
+import { approvalsByTodo, inTodoScope, sessionTodos, todoApprovalScope, todoRefOf } from '../../../../shared/sessionTodos';
 
 function row(number: number, opts: { own?: string; requestedBy?: string; parent?: number; state?: TodoRecord['state'] } = {}): TodoListRow {
   const todo: TodoRecord = {
