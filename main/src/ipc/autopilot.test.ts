@@ -171,6 +171,16 @@ describe('autopilot:read-doc', () => {
     expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', path: file, html });
   });
 
+  // T-181: another machine shows the page as text, so the images beside it go inline.
+  it('gives another machine a linked page with the images beside it inline; the desktop file URL is unchanged', () => {
+    const file = path.join(root, 'linked', 'mock', 'index.html');
+    fs.mkdirSync(path.join(path.dirname(file), 'shots'), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(file), 'shots', 'a.png'), 'PNG');
+    fs.writeFileSync(file, '<img src="shots/a.png">');
+    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'html', html: `<img src="data:image/png;base64,${Buffer.from('PNG').toString('base64')}">` });
+    expect(readDocument(manager, file, { links: () => [file] })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
+  });
+
   it('refuses a page past the inline limit by naming the limit, which another machine reads as too large, not gone', () => {
     const file = path.join(root, 'linked', 'huge.html');
     fs.mkdirSync(path.dirname(file), { recursive: true });

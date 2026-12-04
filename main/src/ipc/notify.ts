@@ -935,7 +935,7 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
     if (request.choices) request.choices = keepShorts(stored.choices, request.choices);
     const revised = revisionOf(stored, request);
     assertCompact(revised);
-    const admitted = admitCard(revised, { tidy: false, known: stored });
+    const admitted = admitCard(revised, { tidy: false, known: stored, summaryPage: request.summaryPage });
     // Files it names join the card's links; without --links the update keeps the card's own.
     if (admitted.attached.length) request.links = admitted.card.links;
     // Only what the update gives is warned on again; a title changed under a kept headline always is.
@@ -948,7 +948,7 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
   const fields: CardFields = stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links };
   if (!stored && request.compact) fields.compact = request.compact;
   assertCompact(fields);
-  const admitted = admitCard(fields, { tidy, known: stored });
+  const admitted = admitCard(fields, { tidy, known: stored, summaryPage: request.summaryPage });
   // Files the card's text names are attached as links; a relay without --links keeps the worker's.
   if (admitted.attached.length) request.links = admitted.card.links;
   if (admitted.asSent) {

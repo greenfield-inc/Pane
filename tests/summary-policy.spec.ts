@@ -130,3 +130,41 @@ test('the approval column\'s Summary frame keeps a hostile page off the network 
   await page.waitForTimeout(300);
   expect(requests).toEqual([]);
 });
+
+// T-181: the images, stylesheet and font beside a Summary page are inlined, so they show under the
+// policy, which loads data: only; an SVG's script still never runs, and nothing outside its folder is read.
+test('a Summary page shows the images and stylesheet beside it under the policy, and nothing hostile runs', async ({ page }) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-assets-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-outside-'));
+  fs.mkdirSync(path.join(folder, 'shots'));
+  // A 1x1 PNG.
+  fs.writeFileSync(path.join(folder, 'shots', 'a.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
+  fs.writeFileSync(path.join(folder, 'shots', 'hostile.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><script>parent.document.documentElement.dataset.ran = "yes"</script><rect width="4" height="4"/></svg>');
+  fs.writeFileSync(path.join(folder, 'style.css'), '.bg{width:4px;height:4px;background:url(shots/a.png)}');
+  fs.writeFileSync(path.join(outside, 'secret.png'), 'SECRET');
+  const file = path.join(folder, 'summary.html');
+  fs.writeFileSync(file, `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><img id="a" src="shots/a.png"><img id="svg" src="shots/hostile.svg"><img id="out" src="../${path.basename(outside)}/secret.png"><div class="bg" id="bg"></div></body></html>`);
+  const served = summaryPage({ ...item, summaryPage: file });
+  if (served.kind !== 'page') throw new Error(`expected the asker's page, got ${served.kind}`);
+  expect(served.html).not.toContain(Buffer.from('SECRET').toString('base64'));
+  await page.setContent('<!doctype html><body></body>');
+  const inFrame = await page.evaluate(async ({ srcdoc, sandbox }) => {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', sandbox);
+    const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+    frame.srcdoc = srcdoc;
+    document.body.append(frame);
+    await loaded;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const doc = frame.contentDocument;
+    const width = (id: string) => {
+      const image = doc?.getElementById(id);
+      // The frame's own HTMLImageElement isn't this window's, so read the property rather than test the class.
+      return image && 'naturalWidth' in image ? Number(image.naturalWidth) : -1;
+    };
+    const bg = doc?.getElementById('bg');
+    const background = bg ? getComputedStyle(bg).backgroundImage : '';
+    return { a: width('a'), svg: width('svg'), out: width('out'), background: background.slice(0, 26), ran: document.documentElement.dataset.ran ?? doc?.documentElement.dataset.ran ?? 'no' };
+  }, { srcdoc: served.html, sandbox: SUMMARY_FRAME_SANDBOX });
+  expect(inFrame).toEqual({ a: 1, svg: 4, out: 0, background: 'url("data:image/png;base64', ran: 'no' });
+});

@@ -351,7 +351,9 @@ export function workerCard(summary: string | undefined, question: string, option
   let admitted: AdmittedCard;
   try {
     assertCompact(fields);
-    admitted = admitCard(fields);
+    // The Summary page as the item will read it: the --summary-file page, or needs_you's beside the status file.
+    const page = html ? summaryPath : card.summaryPage && (path.isAbsolute(card.summaryPage) || !summaryPath ? card.summaryPage : path.resolve(path.dirname(summaryPath), card.summaryPage));
+    admitted = admitCard(fields, { summaryPage: page });
   } catch (error) {
     if (!options.quietly) throw error;
     return { ...card, ...fields, summaryPage: card.summaryPage, warnings: fileWarnings };

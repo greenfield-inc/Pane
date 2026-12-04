@@ -14,6 +14,7 @@ import { chatLaunchFromCommand } from '../services/chatTabs/launch';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { getAppDirectory } from '../utils/appDirectory';
 import { readUpTo } from '../utils/boundedRead';
+import { inlinePageAssets } from '../services/pageAssets';
 import { getPaneEventSink } from '../core/runtime';
 import { parseRewriteQuestion } from './notify';
 import { listTailnetMachines } from './workspaceAccess';
@@ -344,6 +345,7 @@ export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: 
   // It grew past the limit after the stat (a page still being written, say).
   if (!bytes) return tooLarge;
   const text = bytes.toString('utf8');
-  if (html) return { kind: 'html', url: pathToFileURL(file).toString(), path: file, html: text };
+  // Another screen shows the page as text, so its images, stylesheets and fonts go inline (T-181).
+  if (html) return { kind: 'html', url: pathToFileURL(file).toString(), path: file, html: inlinePageAssets(text, file).html };
   return { kind: 'text', text, path: file };
 }

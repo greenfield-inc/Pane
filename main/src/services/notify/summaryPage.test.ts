@@ -90,6 +90,17 @@ describe("an approval's Summary page", () => {
     expect(page.kind === 'page' && page.html).toBe(withSummaryPolicy(html));
   });
 
+  // T-181: the Summary's policy loads data: images only, so a page's own screenshots go inline.
+  it("shows an asker's Summary page with the screenshots beside it inline, under the Summary policy", () => {
+    const folder = path.join(dir, 'with-shots');
+    fs.mkdirSync(path.join(folder, 'shots'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'shots', 'a.png'), 'PNG');
+    const file = path.join(folder, 'summary.html');
+    fs.writeFileSync(file, '<h1>Mock-ups</h1><img src="shots/a.png"><img src="https://example.com/x.png">');
+    const page = summaryPage({ ...q80, summaryPage: file });
+    expect(page.kind === 'page' && page.html).toBe(withSummaryPolicy(`<h1>Mock-ups</h1><img src="data:image/png;base64,${Buffer.from('PNG').toString('base64')}"><img src="https://example.com/x.png">`));
+  });
+
   it("says a Summary page past the limit is too large, not that it wasn't found", () => {
     const file = path.join(dir, 'huge-summary.html');
     fs.writeFileSync(file, Buffer.alloc(NOTIFY_PAGE_LIMIT_BYTES + 1, 'a'));

@@ -49,7 +49,19 @@ another approval from it.
 
 Pane builds each approval's **Summary** from these fields (D-225), unless the
 asker linked its own `.html` Summary page (a worker's `--summary-file`, or
-`summary` in its `needs_you`). Agents write a card to read on its own: a
+`summary` in its `needs_you`). When the machine that holds the approval sends a
+linked `.html` page or the Summary page to a screen (another machine, the web
+app, the phone, or the Summary on the same Mac), it puts the page's relative
+images, `srcset`, stylesheets (`<link>`, `@import`), CSS `url()` and fonts
+inline as `data:` URIs (`main/src/services/pageAssets.ts`). It reads only files
+in the page's folder or the worktree or Session folder the page is in, after
+following links; `http(s)`, `data:` and `#` references and `<script src>` are
+left alone. A page that would pass 16 MiB has its images wider than 1600 px
+downscaled, largest first, then the largest that still don't fit replaced by a
+placeholder naming the file and the machine; a page whose own HTML is over
+16 MiB still opens only on that machine. At post time Pane warns about a
+reference that won't show: outside that folder, missing, remote in a Summary,
+or still past 16 MiB. Agents write a card to read on its own: a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
 on why it matters (up to 240 characters), 2 to 4 choices each with what it does
 (`detail`) and exactly one `recommended`, and links to every reference: files,

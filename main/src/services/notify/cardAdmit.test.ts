@@ -1,3 +1,5 @@
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { PaneError } from '../../../../shared/paneError';
@@ -134,3 +136,31 @@ function refusalOf(run: () => void): PaneError | undefined {
   }
   return undefined;
 }
+
+describe('admitting a card whose pages reference files that will not show elsewhere (T-181)', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-card-pages-'));
+  fs.mkdirSync(path.join(folder, 'mock'));
+  fs.writeFileSync(path.join(folder, 'mock', 'a.png'), 'PNG');
+  const clean = path.join(folder, 'mock', 'clean.html');
+  fs.writeFileSync(clean, '<img src="a.png">');
+  const broken = path.join(folder, 'mock', 'broken.html');
+  fs.writeFileSync(broken, '<img src="a.png"><img src="../../../elsewhere.png"><img src="gone.png">');
+  const summary = path.join(folder, 'mock', 'summary.html');
+  fs.writeFileSync(summary, '<img src="https://example.com/r.png">');
+
+  it('warns on a linked page and a Summary page, as file warnings an --update also sees', () => {
+    const admitted = admitCard({ title: 'Approve the mock-ups?', context: 'Two directions.', choices, links: [{ label: 'Mock', path: broken }, { label: 'Clean', path: clean }] }, { summaryPage: summary });
+    expect(admitted.fileWarnings).toEqual([
+      expect.stringContaining('broken.html references ../../../elsewhere.png, outside its folder and its worktree'),
+      expect.stringContaining("broken.html references gone.png, which isn't there"),
+      expect.stringContaining('summary.html is a Summary page, which loads nothing from the network'),
+    ]);
+    expect(admitted.warnings).toEqual(expect.arrayContaining(admitted.fileWarnings));
+  });
+
+  it('says nothing for clean pages, or for a page the earlier version already linked', () => {
+    expect(admitCard({ title: 'Approve the mock-ups?', context: 'Two directions.', choices, links: [{ label: 'Clean', path: clean }] }).warnings).toEqual([]);
+    const known = { title: 'Approve the mock-ups?', links: [{ label: 'Mock', path: broken }] };
+    expect(admitCard({ title: 'Approve the mock-ups?', context: 'Two directions.', choices, links: [{ label: 'Mock', path: broken }] }, { known }).fileWarnings).toEqual([]);
+  });
+});

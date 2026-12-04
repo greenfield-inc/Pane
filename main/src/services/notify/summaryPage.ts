@@ -3,6 +3,7 @@ import path from 'path';
 import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem, type NotifyLink, type NotifySubQuestion, type NotifySummaryPage } from '../../../../shared/types/notify';
 import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { readUpTo } from '../../utils/boundedRead';
+import { inlinePageAssets } from '../pageAssets';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 
 /**
@@ -136,7 +137,8 @@ function askerPage(file: string): AskerPage {
   }
   // It grew past the limit after the stat (a page still being written, say).
   if (!bytes) return tooLarge;
-  return { kind: 'page', path: file, html: withSummaryPolicy(bytes.toString('utf8')) };
+  // Its policy loads data: images only, so the files beside it go inline (T-181).
+  return { kind: 'page', path: file, html: withSummaryPolicy(inlinePageAssets(bytes.toString('utf8'), file).html) };
 }
 
 /** The approval's Summary: the asker's page when it sent one, else Pane's template. */
