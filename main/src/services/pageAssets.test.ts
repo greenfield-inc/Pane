@@ -198,6 +198,12 @@ describe('inlinePageAssets', () => {
   });
 });
 
+it('reads `&amp;quot;` in an attribute once, as `&quot;`', () => {
+  const { mock, page } = workspace();
+  write(path.join(mock, '&quot;.png'), 'Q');
+  expect(inlinePageAssets('<img src="&amp;quot;.png">', page, { resize: noResize }).html).toContain(b64('Q'));
+});
+
 describe('pageAssetWarnings', () => {
   it('names references outside the root, missing files, and remote images in a Summary; a clean page has none', () => {
     const { mock, page } = workspace();

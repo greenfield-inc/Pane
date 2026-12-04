@@ -199,7 +199,8 @@ const CSS_REF = /url\(\s*(?:"([^"]*)"|'([^']*)'|&quot;(.*?)&quot;|([^)"'\s]+))\s
 const SKIP_TAGS = new Set(['script', 'iframe', 'frame', 'embed', 'object', 'a']);
 
 function decodeEntities(value: string): string {
-  return value.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  // One pass, so `&amp;quot;` reads as `&quot;`, never as `"`.
+  return value.replace(/&(amp|quot|#39);/g, (_whole: string, name: string) => (name === 'amp' ? '&' : name === 'quot' ? '"' : "'"));
 }
 
 /** A pass's page and the files it read, which the cache checks. */
@@ -349,15 +350,17 @@ function assetFor(rawRef: string, baseUrl: string, pass: Pass, depth: number): A
     if (!pass.remote.includes(ref)) pass.remote.push(ref);
     return undefined;
   }
-  // A scheme other than file: (a Windows drive reads as one) is not a file here.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(ref) && !/^file:/i.test(ref)) return undefined;
+  // A Windows path written with its drive (C:\shots\a.png) is a path, not a URL scheme.
+  const drivePath = /^[a-z]:[\\/]/i.test(ref);
+  // Any other scheme than file: is not a file here.
+  if (!drivePath && /^[a-z][a-z0-9+.-]*:/i.test(ref) && !/^file:/i.test(ref)) return undefined;
   const skip = (reason: SkipReason): undefined => {
     if (!pass.skipped.some(entry => entry.ref === ref)) pass.skipped.push({ ref, reason });
     return undefined;
   };
   let file: string;
   try {
-    const url = new URL(ref, baseUrl);
+    const url = drivePath ? pathToFileURL(ref.replace(/[?#].*$/, '')) : new URL(ref, baseUrl);
     url.search = '';
     url.hash = '';
     file = fileURLToPath(url);
