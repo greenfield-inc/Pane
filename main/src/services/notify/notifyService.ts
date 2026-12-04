@@ -507,6 +507,20 @@ export class NotifyService {
     return request.relays ? this.queue.storedCard({ relays: request.relays }) : undefined;
   }
 
+  /**
+   * Where the item this request leaves serving came from: the stored item an --update or --relays
+   * changes (it keeps its source), else the new card's source as the queue files it. Its scope is
+   * what the item's pages load from when served, so the post-time check uses the same (T-181).
+   */
+  servedFrom(request: NotifyRequest): Pick<NotifyItem, 'source' | 'connected'> {
+    const source = this.describeSource(request.caller);
+    const stored = request.update !== undefined
+      ? this.queue.storedItem({ update: request.update, reader: { paneId: source.paneId, panelId: source.panelId } })
+      : request.relays ? this.queue.storedItem({ relays: request.relays }) : undefined;
+    if (stored) return stored;
+    return { source: this.queue.filedSource(source), connected: source.autopilot ? this.aboutSession(request.aboutSession) : undefined };
+  }
+
   /** Autopilot's own item links to the Session it's about, or to its chat (D-168). */
   private aboutSession(about: string | undefined): NotifyConnected | undefined {
     const wanted = about?.trim();

@@ -7,7 +7,7 @@ import { AutopilotManager } from '../services/autopilot/autopilotManager';
 import { NotifyQueue } from '../services/notify/notifyQueue';
 import { DEFAULT_NOTIFY_SETTINGS, NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
 import { parsePaneDaemonFrame, type PaneDaemonCaller } from '../../../shared/types/daemon';
-import { readDocument, refusePersonOnly } from './autopilot';
+import { readDocument, refusePersonOnly, registerReadDoc } from './autopilot';
 
 let root: string;
 let queue: NotifyQueue;
@@ -181,19 +181,44 @@ describe('autopilot:read-doc', () => {
     expect(await readDocument(manager, file, { links: () => [file] })).toEqual({ kind: 'html', path: file, url: expect.stringMatching(/^file:/) });
   });
 
-  // T-181 review: a page may load from beyond its folder only inside the folders of the approval that links it.
-  it('loads a sibling folder only when the approval that links the page owns the folder holding both', async () => {
+  // T-181 review 2: the read names its approval; only that approval's scope widens what the page loads.
+  it('serves a linked page with the files its own approval\'s scope allows, through the registered handler', async () => {
     const work = path.join(root, 'linked', 'scoped');
     const file = path.join(work, 'mock', 'index.html');
     fs.mkdirSync(path.join(work, 'mock'), { recursive: true });
     fs.mkdirSync(path.join(work, 'current'), { recursive: true });
     fs.writeFileSync(path.join(work, 'current', 'b.png'), 'B');
     fs.writeFileSync(file, '<img src="../current/b.png">');
+    const other = path.join(root, 'linked', 'other.html');
+    fs.writeFileSync(other, '<p>other</p>');
+    const registry = new PaneCommandRegistry();
+    registerReadDoc(registry, {
+      manager,
+      queue,
+      // A to-do attaches the same page.
+      attachedFiles: () => [file],
+      scopes: { paneWorktree: (paneId) => (paneId === 'pane-wide' ? work : undefined) },
+    });
+    const ask = (paneId: string, title: string) => {
+      const controller = new AbortController();
+      pending.push(controller);
+      void queue.ask({ question: { ui: 'approve', title, links: [{ label: 'Mock-ups', path: file }] }, source: { paneId, panelId: `${paneId}-tab`, name: paneId, agent: 'Claude' } }, controller.signal).catch(() => undefined);
+      const item = queue.snapshot().items.find(candidate => candidate.title === title);
+      if (!item) throw new Error(`no item ${title}`);
+      return item.id;
+    };
+    // Two approvals link the same page: one from the Pane whose worktree holds both folders, one from elsewhere.
+    const wide = ask('pane-wide', 'Wide: pick a direction');
+    const narrow = ask('pane-narrow', 'Narrow: pick a direction');
     const inlined = `<img src="data:image/png;base64,${Buffer.from('B').toString('base64')}">`;
-    expect(await readDocument(manager, file, { inline: true, links: () => [file], scopes: () => [work] })).toMatchObject({ html: inlined });
-    // No approval source (a to-do's attachment) or another Pane's worktree: the page's folder only.
-    expect(await readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ html: '<img src="../current/b.png">' });
-    expect(await readDocument(manager, file, { inline: true, links: () => [file], scopes: () => [path.join(root, 'elsewhere')] })).toMatchObject({ html: '<img src="../current/b.png">' });
+    const read = (args: PaneCommandValue[]) => registry.invoke('autopilot:read-doc', args);
+    expect(await read([file, { inline: true, approval: wide }])).toMatchObject({ kind: 'html', html: inlined });
+    expect(await read([file, { inline: true, approval: narrow }])).toMatchObject({ kind: 'html', html: '<img src="../current/b.png">' });
+    // The to-do's attachment, or any read that names no approval: the page's own folder only.
+    expect(await read([file, { inline: true }])).toMatchObject({ kind: 'html', html: '<img src="../current/b.png">' });
+    // An approval serves only its own links.
+    expect(await read([other, { inline: true, approval: wide }])).toMatchObject({ kind: 'missing', message: 'This file is not linked from that approval.' });
+    expect(await read([file, { inline: true, approval: 'no-such-approval' }])).toMatchObject({ kind: 'missing' });
   });
 
   it('refuses a page past the inline limit by naming the limit, which another machine reads as too large, not gone', async () => {

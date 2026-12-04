@@ -23,7 +23,11 @@ describe('reading a linked document from its machine', () => {
   it('asks the machine for the file, with an html page inline', async () => {
     const read = stubRead(async () => ({ machineId: 'mini', data: { kind: 'text', text: 'hello', path: '/a' } }));
     expect(await readMachineDoc(item, '/a/plan.html')).toEqual({ kind: 'text', text: 'hello' });
-    expect(read).toHaveBeenCalledWith('mini', 'autopilot:read-doc', ['/a/plan.html', { inline: true }]);
+    // The approval's own id on its machine: only its links, with its scope, are served.
+    expect(read).toHaveBeenCalledWith('mini', 'autopilot:read-doc', ['/a/plan.html', { inline: true, approval: 'q7' }]);
+    // A to-do's attachment names no approval: the page's own folder only.
+    await readMachineDoc({ machineId: 'mini' }, '/a/plan.html');
+    expect(read).toHaveBeenLastCalledWith('mini', 'autopilot:read-doc', ['/a/plan.html', { inline: true }]);
   });
 
   it('reads an html document only when its page came inline', async () => {

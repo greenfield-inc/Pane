@@ -4,10 +4,13 @@ import path from 'path';
 
 /**
  * Reading a file a page references, without leaving the folder it may read from. A path is
- * checked, then opened, then checked again on the open file: its real path inside the root, every
- * folder on the way a real folder (no link), the file itself opened without following a link,
- * regular, read only up to its cap however much it grows, and still the same file at the same
- * path once read. A file swapped, a folder replaced by a link, or a FIFO in its place is refused.
+ * probed (its real path inside the root, its identity and size), then opened without following a
+ * final link, and the open file is bound to the probe before a byte is read: the same device and
+ * inode (as bigints, so Windows' file ids compare exactly), the same size and modification time,
+ * a regular file. Node has no openat(), so this identity check is what ties the read to the file
+ * that was checked: whatever path or folder was swapped in between, a different file is refused,
+ * and the checked file is inside the root. After the read the open file and its path are checked
+ * again, so a file that changed while it was read is refused too. Reads stop at their cap.
  */
 
 /** What a path names now: compared on a cache hit, so a change anywhere means a fresh read. */
@@ -17,8 +20,9 @@ export interface Probe {
   state: 'file' | 'missing' | 'outside' | 'not-file';
   /** The real path, when it resolves. */
   canonical?: string;
-  dev?: number;
-  ino?: number;
+  /** Device and inode, as decimal strings of their bigint values. */
+  dev?: string;
+  ino?: string;
   size?: number;
   mtimeMs?: number;
   ctimeMs?: number;
@@ -66,45 +70,55 @@ export async function probe(logical: string, root: string): Promise<Probe> {
     return { logical, state: inside(root, await realParent(logical)) ? 'missing' : 'outside' };
   }
   if (!inside(root, canonical)) return { logical, state: 'outside', canonical };
-  let stat: fs.Stats;
+  let stat: fs.BigIntStats;
   try {
-    stat = await fsp.lstat(canonical);
+    stat = await fsp.lstat(canonical, { bigint: true });
   } catch {
     return { logical, state: 'missing', canonical };
   }
-  const known = { logical, canonical, dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+  const known = { logical, canonical, dev: String(stat.dev), ino: String(stat.ino), size: Number(stat.size), mtimeMs: Number(stat.mtimeMs), ctimeMs: Number(stat.ctimeMs) };
   return { ...known, state: stat.isFile() ? 'file' : 'not-file' };
 }
 
+interface ChainLink { dir: string; dev: bigint; ino: bigint }
+
 /** The folders from the root down to the file's own: each must be a real folder, not a link. */
-async function folderChain(root: string, canonical: string): Promise<Array<{ dir: string; dev: number; ino: number }> | undefined> {
-  const chain: Array<{ dir: string; dev: number; ino: number }> = [];
+async function folderChain(root: string, canonical: string): Promise<ChainLink[] | undefined> {
+  const chain: ChainLink[] = [];
   const parts = path.relative(root, path.dirname(canonical)).split(path.sep).filter(Boolean);
   let dir = root;
   for (let index = 0; index <= parts.length; index++) {
     if (index > 0) dir = path.join(dir, parts[index - 1]);
-    const stat = await fsp.lstat(dir).catch(() => undefined);
+    const stat = await fsp.lstat(dir, { bigint: true }).catch(() => undefined);
     if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
     chain.push({ dir, dev: stat.dev, ino: stat.ino });
   }
   return chain;
 }
 
-async function sameChain(chain: Array<{ dir: string; dev: number; ino: number }>): Promise<boolean> {
+async function sameChain(chain: ChainLink[]): Promise<boolean> {
   for (const link of chain) {
-    const stat = await fsp.lstat(link.dir).catch(() => undefined);
+    const stat = await fsp.lstat(link.dir, { bigint: true }).catch(() => undefined);
     if (!stat || stat.isSymbolicLink() || stat.dev !== link.dev || stat.ino !== link.ino) return false;
   }
   return true;
 }
 
+/** The open file is the file the probe checked: same identity, size and modification time. */
+function isProbed(stat: fs.BigIntStats, found: Probe): boolean {
+  return String(stat.dev) === found.dev && String(stat.ino) === found.ino
+    && Number(stat.size) === found.size && Number(stat.mtimeMs) === found.mtimeMs;
+}
+
 /**
- * The file's bytes, up to `cap`, read from the path a probe found inside `root` (a real path).
- * Refused when anything about the path changed between the checks and the read.
+ * The file's bytes, up to `cap`, read from the file a probe found inside `root` (a real path).
+ * Refused when the open file isn't the probed one, or anything about it changed by the end of the read.
  */
 export async function readInside(found: Probe, root: string, cap: number, hooks?: ReadHooks): Promise<ReadResult> {
   if (found.state !== 'file' || !found.canonical) return { refused: found.state === 'file' ? 'missing' : found.state };
   const canonical = found.canonical;
+  // Planned past the cap: refused before anything is opened.
+  if ((found.size ?? 0) > cap) return { refused: 'too-large' };
   const chain = await folderChain(root, canonical);
   if (!chain) return { refused: 'changed' };
   await hooks?.beforeOpen?.(canonical);
@@ -117,11 +131,13 @@ export async function readInside(found: Probe, root: string, cap: number, hooks?
     return { refused: code === 'ELOOP' || code === 'EMLINK' ? 'changed' : 'missing' };
   }
   try {
-    const stat = await handle.stat();
-    if (!stat.isFile()) return { refused: 'not-file' };
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile()) return { refused: 'not-file' };
+    // Bound to the checked file before a byte is read.
+    if (!isProbed(opened, found)) return { refused: 'changed' };
     await hooks?.beforeRead?.(canonical);
-    // Read on the open file, one byte past the cap, so growth after the stat is caught.
-    const buffer = Buffer.alloc(Math.min(cap, Math.max(stat.size, 0)) + 1);
+    // Read on the open file, one byte past the planned size, so growth is caught.
+    const buffer = Buffer.alloc(Math.min(cap, found.size ?? 0) + 1);
     let read = 0;
     while (read < buffer.length) {
       const { bytesRead } = await handle.read(buffer, read, buffer.length - read, read);
@@ -129,11 +145,11 @@ export async function readInside(found: Probe, root: string, cap: number, hooks?
       read += bytesRead;
     }
     if (read > cap) return { refused: 'too-large' };
-    // A file that grew past what the stat said (but not past the cap) reads as changed: its size was planned.
-    if (read > stat.size) return { refused: 'changed' };
-    // Still the same file at the same real path, under the same folders.
-    const now = await fsp.lstat(canonical).catch(() => undefined);
-    if (!now || now.dev !== stat.dev || now.ino !== stat.ino) return { refused: 'changed' };
+    if (read !== found.size) return { refused: 'changed' };
+    // The open file unchanged by the end of the read, and still the file at its real path, under the same folders.
+    if (!isProbed(await handle.stat({ bigint: true }), found)) return { refused: 'changed' };
+    const now = await fsp.lstat(canonical, { bigint: true }).catch(() => undefined);
+    if (!now || String(now.dev) !== found.dev || String(now.ino) !== found.ino) return { refused: 'changed' };
     if (await fsp.realpath(canonical).catch(() => '') !== canonical) return { refused: 'changed' };
     if (!await sameChain(chain)) return { refused: 'changed' };
     return { bytes: buffer.subarray(0, read) };
@@ -142,13 +158,17 @@ export async function readInside(found: Probe, root: string, cap: number, hooks?
   }
 }
 
-/** A page the card links, read with the same checks against its own folder: regular, bounded, unchanged. */
-export async function readPage(file: string, cap: number): Promise<{ text: string } | { refused: ReadRefusal }> {
-  // The page's own real folder: a page that is a link is read where it really is.
+/** A file read where it really is, checked against its own folder: regular, bounded, the file that was checked. */
+export async function readServed(file: string, cap: number, hooks?: ReadHooks): Promise<ReadResult> {
+  // The file's own real folder: a file that is a link is read where it really is.
   const real = await fsp.realpath(file).catch(() => undefined);
   if (!real) return { refused: 'missing' };
   const folder = path.dirname(real);
-  const found = await probe(file, folder);
-  const result = await readInside(found, folder, cap);
+  return readInside(await probe(file, folder), folder, cap, hooks);
+}
+
+/** A page, read with readServed's checks, as text. */
+export async function readPage(file: string, cap: number): Promise<{ text: string } | { refused: ReadRefusal }> {
+  const result = await readServed(file, cap);
   return 'bytes' in result ? { text: result.bytes.toString('utf8') } : result;
 }

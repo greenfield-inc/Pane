@@ -184,3 +184,26 @@ export function srcsetCandidates(value: string): SrcsetCandidate[] {
   }
   return candidates;
 }
+
+const INTEGER = /^\d+$/;
+const FLOAT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * A candidate's descriptors are valid by the HTML standard's rules (a width `Nw`, a density `Nx`,
+ * or a width with a future-compatible `Nh`; one of each at most, width and density never both).
+ * A browser drops an invalid candidate without loading it, so it is never read here either.
+ */
+export function validSrcsetDescriptors(descriptors: string): boolean {
+  let width = false;
+  let density = false;
+  let height = false;
+  for (const descriptor of descriptors.split(/[\t\n\f\r ]+/).filter(Boolean)) {
+    const value = descriptor.slice(0, -1);
+    const kind = descriptor.at(-1);
+    if (kind === 'w' && !width && !density && INTEGER.test(value) && Number(value) > 0) width = true;
+    else if (kind === 'x' && !width && !density && !height && FLOAT.test(value) && Number(value) >= 0) density = true;
+    else if (kind === 'h' && !height && !density && INTEGER.test(value) && Number(value) > 0) height = true;
+    else return false;
+  }
+  return !height || width;
+}

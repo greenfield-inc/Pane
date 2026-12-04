@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../../shared/types/notify';
 import { conditionWrap, cssReferences } from './css';
-import { attributeText, htmlParts, srcsetCandidates, type HtmlAttribute } from './html';
+import { attributeText, htmlParts, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from './html';
 import { imageSize } from './imageSize';
 import { nativeImageResizer, type ImageResizer } from './resize';
 import { inside, probe, readInside, type Probe, type ReadHooks } from './safeRead';
@@ -39,6 +39,13 @@ const PIXEL_LIMIT = 50_000_000;
 const PIXEL_TOTAL_LIMIT = 200_000_000;
 const DOWNSCALE_WIDTH = 1600;
 const MAX_OMISSIONS = 50;
+/** Per pass: CSS tokens read, references looked at, distinct paths probed, remote references named. */
+const MAX_CSS_TOKENS = 1_000_000;
+const MAX_REFERENCES = 5_000;
+const MAX_PROBES = 1_000;
+const MAX_REMOTE = 50;
+/** Passes that read and parse at once, across every page; the rest wait their turn. */
+const MAX_PASSES = 2;
 const CACHE_ENTRIES = 4;
 const CACHE_BYTES = 64 * 1024 * 1024;
 const PLACEHOLDER_BYTES = 900;
@@ -55,7 +62,7 @@ const SCALABLE = new Set(['image/png', 'image/jpeg']);
 /** Why a reference was left as written, or a stylesheet left out. */
 export type OmissionReason =
   | 'outside' | 'missing' | 'not-file' | 'too-large' | 'unknown-type' | 'cap' | 'cycle' | 'depth'
-  | 'stylesheet-over-budget' | 'changed' | 'unparsed' | 'drive-path' | 'network-path';
+  | 'stylesheet-over-budget' | 'page-budget' | 'changed' | 'unparsed' | 'drive-path' | 'network-path';
 
 interface Omission {
   /** The reference as the page or stylesheet wrote it. */
@@ -80,8 +87,11 @@ export interface InlineResult {
   /** References sent smaller than they are. */
   downscaled: string[];
   placeholders: Placeholder[];
-  /** Remote http(s) and protocol-relative references: left alone, and blocked in a Summary. */
+  /** Remote http(s) and protocol-relative references: left alone, and blocked in a Summary. At most MAX_REMOTE, then a count. */
   remote: string[];
+  remoteMore: number;
+  /** Even with every image a placeholder the page passed its budget, so it was sent as written. */
+  fellBack: boolean;
 }
 
 export interface InlineOptions {
@@ -108,8 +118,8 @@ interface Asset {
   mustShrink: boolean;
   downscaled?: boolean;
   placeholder?: PlaceholderReason;
-  /** Left out entirely (a font or media past the budget): the page falls back. */
-  dropped?: boolean;
+  /** Left out entirely (a font or media past the budget, or changed): the page's own fallback shows, and why is an omission. */
+  dropped?: OmissionReason;
   uri?: string;
 }
 
@@ -123,13 +133,21 @@ interface Sheet { ref: string; parts: Part[]; omitted?: boolean }
 
 interface Pass {
   root: string;
+  /** By real path and type: one file reached by two names of different types is two assets. */
   assets: Map<string, Asset>;
   sheets: Sheet[];
   probes: Map<string, Probe>;
   omitted: Omission[];
+  /** Omissions already listed, by reason and reference. */
+  omittedKeys: Set<string>;
   omittedMore: number;
-  remote: string[];
+  remote: Set<string>;
+  remoteMore: number;
   cssRead: number;
+  cssTokens: number;
+  references: number;
+  /** A read was refused after its probe found the file: the result isn't cached. */
+  transient: boolean;
   hooks?: ReadHooks;
 }
 
@@ -153,8 +171,10 @@ export async function pageRoot(pagePath: string, scopes: readonly string[] = [])
 // ── Cache ────────────────────────────────────────────────────────────────
 
 interface CacheEntry { key: string; probes: Probe[]; result: InlineResult; bytes: number }
+/** Most recently used first. Written only by remember(). */
 const cache: CacheEntry[] = [];
-const inFlight = new Map<string, Promise<InlineResult>>();
+/** One operation per key at a time: it checks the cached result and rebuilds it when stale. */
+const operations = new Map<string, Promise<InlineResult>>();
 
 function signature(found: Probe): string {
   return [found.state, found.canonical, found.dev, found.ino, found.size, found.mtimeMs, found.ctimeMs].join('|');
@@ -168,14 +188,22 @@ async function fresh(entry: CacheEntry, root: string): Promise<boolean> {
   return true;
 }
 
-function resultBytes(result: InlineResult, probes: Probe[]): number {
-  const strings = [...result.omitted.map(entry => entry.ref), ...result.downscaled, ...result.placeholders.map(entry => entry.ref), ...result.remote];
-  return Buffer.byteLength(result.html) + strings.reduce((total, text) => total + text.length * 2 + 64, 0)
-    + probes.reduce((total, found) => total + (found.logical.length + (found.canonical?.length ?? 0)) * 2 + 128, 0);
+/** What an entry holds in memory, counted high: every string as UTF-16 (2 bytes a unit) plus a fixed cost per object. */
+function entryBytes(key: string, result: InlineResult, probes: Probe[]): number {
+  const strings = [key, result.html, ...result.downscaled, ...result.remote];
+  let units = strings.reduce((total, value) => total + value.length, 0);
+  let objects = strings.length;
+  for (const entry of result.omitted) { units += entry.ref.length + entry.reason.length; objects++; }
+  for (const entry of result.placeholders) { units += entry.ref.length + entry.reason.length; objects++; }
+  for (const found of probes) { units += found.logical.length + (found.canonical?.length ?? 0) + (found.dev?.length ?? 0) + (found.ino?.length ?? 0) + found.state.length; objects++; }
+  return units * 2 + objects * 128 + 1024;
 }
 
+/** The one writer: replaces the key's entry, keeps the most recent first, and holds to the entry and byte limits. */
 function remember(key: string, probes: Probe[], result: InlineResult): void {
-  const bytes = resultBytes(result, probes);
+  const existing = cache.findIndex(entry => entry.key === key);
+  if (existing >= 0) cache.splice(existing, 1);
+  const bytes = entryBytes(key, result, probes);
   if (bytes > CACHE_BYTES) return;
   cache.unshift({ key, probes, result, bytes });
   let total = 0;
@@ -191,7 +219,29 @@ function remember(key: string, probes: Probe[], result: InlineResult): void {
 /** For tests: forget every cached page. */
 export function clearPageAssetCache(): void {
   cache.length = 0;
-  inFlight.clear();
+  operations.clear();
+}
+
+/** For tests: the cached keys, most recent first. */
+export function cachedPageCount(): number {
+  return cache.length;
+}
+
+// ── Passes at once ───────────────────────────────────────────────────────
+
+let running = 0;
+const queued: Array<() => void> = [];
+
+/** Runs `work` once fewer than MAX_PASSES passes are running, so many cold pages don't all read and parse at once. */
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  if (running >= MAX_PASSES) await new Promise<void>(resolve => queued.push(resolve));
+  running++;
+  try {
+    return await work();
+  } finally {
+    running--;
+    queued.shift()?.();
+  }
 }
 
 // ── Entry point ──────────────────────────────────────────────────────────
@@ -203,31 +253,39 @@ export function clearPageAssetCache(): void {
 export async function inlinePageAssets(html: string, pagePath: string, options: InlineOptions = {}): Promise<InlineResult> {
   const root = await pageRoot(pagePath, options.scopes);
   const budget = options.budget ?? NOTIFY_PAGE_LIMIT_BYTES;
+  if (options.noCache) return (await inTurn(() => inlineUncached(html, pagePath, root, budget, options))).result;
   const key = `${path.resolve(pagePath)}\0${root}\0${budget}\0${createHash('sha1').update(html).digest('hex')}`;
-  if (options.noCache) return (await inlineUncached(html, pagePath, root, budget, options)).result;
-  const index = cache.findIndex(entry => entry.key === key);
-  if (index >= 0) {
-    const [entry] = cache.splice(index, 1);
-    if (await fresh(entry, root)) {
-      cache.unshift(entry);
+  const current = operations.get(key);
+  if (current) return current;
+  const operation = (async () => {
+    const entry = cache.find(candidate => candidate.key === key);
+    if (entry && await fresh(entry, root)) {
+      remember(key, entry.probes, entry.result);
       return entry.result;
     }
-  }
-  const running = inFlight.get(key);
-  if (running) return running;
-  const work = inlineUncached(html, pagePath, root, budget, options).then(({ result, probes }) => {
-    remember(key, probes, result);
-    return result;
-  }).finally(() => inFlight.delete(key));
-  inFlight.set(key, work);
-  return work;
+    const built = await inTurn(() => inlineUncached(html, pagePath, root, budget, options));
+    // A read refused after its file was found may pass: such a result is served once, never kept.
+    if (built.transient) {
+      const stale = cache.findIndex(candidate => candidate.key === key);
+      if (stale >= 0) cache.splice(stale, 1);
+    } else remember(key, built.probes, built.result);
+    return built.result;
+  })().finally(() => operations.delete(key));
+  operations.set(key, operation);
+  return operation;
 }
 
-async function inlineUncached(html: string, pagePath: string, root: string, budget: number, options: InlineOptions): Promise<{ result: InlineResult; probes: Probe[] }> {
-  const pass: Pass = { root, assets: new Map(), sheets: [], probes: new Map(), omitted: [], omittedMore: 0, remote: [], cssRead: 0, hooks: options.hooks };
-  const finish = (out: string, downscaled: string[] = [], placeholders: Placeholder[] = []) => ({
-    result: { html: out, omitted: pass.omitted, omittedMore: pass.omittedMore, downscaled, placeholders, remote: pass.remote },
+interface Built { result: InlineResult; probes: Probe[]; transient: boolean }
+
+async function inlineUncached(html: string, pagePath: string, root: string, budget: number, options: InlineOptions): Promise<Built> {
+  const pass: Pass = {
+    root, assets: new Map(), sheets: [], probes: new Map(), omitted: [], omittedKeys: new Set(), omittedMore: 0,
+    remote: new Set(), remoteMore: 0, cssRead: 0, cssTokens: 0, references: 0, transient: false, hooks: options.hooks,
+  };
+  const finish = (out: string, downscaled: string[] = [], placeholders: Placeholder[] = [], fellBack = false): Built => ({
+    result: { html: out, omitted: pass.omitted, omittedMore: pass.omittedMore, downscaled, placeholders, remote: [...pass.remote], remoteMore: pass.remoteMore, fellBack },
     probes: [...pass.probes.values()],
+    transient: pass.transient,
   });
   if (Buffer.byteLength(html) > budget) return finish(html);
   const doc = await pageParts(html, pagePath, pass);
@@ -238,11 +296,13 @@ async function inlineUncached(html: string, pagePath: string, root: string, budg
   // Measured sizes are exact unless a file changed under the pass: take the largest out until it fits.
   while (Buffer.byteLength(out) > budget) {
     const largest = [...pass.assets.values()].filter(asset => !asset.placeholder && !asset.dropped).sort((a, b) => b.size - a.size)[0];
-    if (!largest) return finish(html);
+    // Not even the placeholders fit: the page goes as written, and says so.
+    if (!largest) return finish(html, [], [], true);
     placehold(largest, 'page-budget');
     out = render(doc, machine);
   }
   const assets = [...pass.assets.values()];
+  for (const asset of assets) if (asset.dropped) omit(pass, asset.ref, asset.dropped);
   return finish(
     out,
     assets.filter(asset => asset.downscaled && !asset.placeholder && !asset.dropped).map(asset => asset.ref),
@@ -251,9 +311,26 @@ async function inlineUncached(html: string, pagePath: string, root: string, budg
 }
 
 function omit(pass: Pass, ref: string, reason: OmissionReason): void {
-  if (pass.omitted.some(entry => entry.ref === ref && entry.reason === reason)) return;
-  if (pass.omitted.length >= MAX_OMISSIONS) pass.omittedMore++;
-  else pass.omitted.push({ ref, reason });
+  const key = `${reason}\0${ref}`;
+  if (pass.omittedKeys.has(key)) return;
+  // A cap is always named (there are only a few): the list's limit counts the rest.
+  if (pass.omitted.length >= MAX_OMISSIONS && reason !== 'cap') {
+    pass.omittedMore++;
+    return;
+  }
+  pass.omittedKeys.add(key);
+  pass.omitted.push({ ref, reason });
+}
+
+function remote(pass: Pass, ref: string): void {
+  if (pass.remote.has(ref)) return;
+  if (pass.remote.size >= MAX_REMOTE) pass.remoteMore++;
+  else pass.remote.add(ref);
+}
+
+/** Appends each part (never spread into a call: a long list would pass the engine's argument limit). */
+function append(target: Part[], parts: readonly Part[]): void {
+  for (const part of parts) target.push(part);
 }
 
 // ── References ───────────────────────────────────────────────────────────
@@ -274,6 +351,11 @@ function resolveRef(rawRef: string, base: string, pass: Pass): Resolved {
   // Leading and trailing ASCII whitespace and controls are stripped, as the URL parser does.
   const ref = trimControls(rawRef);
   if (!ref || ref.startsWith('#')) return { kind: 'leave' };
+  // Past the cap, the rest of the page's references stay as written.
+  if (++pass.references > MAX_REFERENCES) {
+    omit(pass, `references past the first ${MAX_REFERENCES}`, 'cap');
+    return { kind: 'leave' };
+  }
   const driveLetter = /^[A-Za-z]:[\\/]/.test(ref);
   if (driveLetter && process.platform !== 'win32') {
     // A browser outside Windows reads "C:" as a URL scheme: the file never loaded there either.
@@ -289,15 +371,14 @@ function resolveRef(rawRef: string, base: string, pass: Pass): Resolved {
     return { kind: 'leave' };
   }
   if (url.protocol === 'http:' || url.protocol === 'https:') {
-    if (!pass.remote.includes(ref)) pass.remote.push(ref);
+    remote(pass, ref);
     return { kind: 'leave' };
   }
   if (url.protocol !== 'file:') return { kind: 'leave' };
   if (url.host && url.host !== 'localhost') {
     // //host/x is protocol-relative (remote where the page is served); \\server\share a network path.
-    if (/^[\\/]{2}/.test(ref) && ref.startsWith('//')) {
-      if (!pass.remote.includes(ref)) pass.remote.push(ref);
-    } else omit(pass, ref, 'network-path');
+    if (ref.startsWith('//')) remote(pass, ref);
+    else omit(pass, ref, 'network-path');
     return { kind: 'leave' };
   }
   // The fragment is kept (an SVG view, a media time); the query means nothing to a file.
@@ -312,13 +393,16 @@ function resolveRef(rawRef: string, base: string, pass: Pass): Resolved {
   }
 }
 
+/** The type the name the page used says (as the browser would serve it), else its real file's name. */
 function typeOf(logical: string, canonical: string): string | undefined {
   return TYPES.get(path.extname(logical).toLowerCase()) ?? TYPES.get(path.extname(canonical).toLowerCase());
 }
 
-async function probed(logical: string, pass: Pass): Promise<Probe> {
+/** What a path names, probed once per pass; undefined past MAX_PROBES distinct paths. */
+async function probed(logical: string, pass: Pass): Promise<Probe | undefined> {
   const known = pass.probes.get(logical);
   if (known) return known;
+  if (pass.probes.size >= MAX_PROBES) return undefined;
   const found = await probe(logical, pass.root);
   pass.probes.set(logical, found);
   return found;
@@ -327,17 +411,21 @@ async function probed(logical: string, pass: Pass): Promise<Probe> {
 /** The asset a reference loads, or undefined when it stays as written (and why, in omitted). */
 async function assetFor(resolved: { logical: string }, ref: string, pass: Pass): Promise<Asset | undefined> {
   const found = await probed(resolved.logical, pass);
+  if (!found) {
+    omit(pass, `files past the first ${MAX_PROBES} looked at`, 'cap');
+    return undefined;
+  }
   if (found.state !== 'file' || !found.canonical) {
     omit(pass, ref, found.state === 'file' ? 'missing' : found.state);
     return undefined;
   }
-  const existing = pass.assets.get(found.canonical);
-  if (existing) return existing;
   const type = typeOf(resolved.logical, found.canonical);
   if (!type || type === 'text/css') {
     omit(pass, ref, 'unknown-type');
     return undefined;
   }
+  const existing = pass.assets.get(`${found.canonical}\0${type}`);
+  if (existing) return existing;
   if (pass.assets.size >= MAX_ASSETS) {
     omit(pass, ref, 'cap');
     return undefined;
@@ -348,7 +436,7 @@ async function assetFor(resolved: { logical: string }, ref: string, pass: Pass):
     return undefined;
   }
   const asset: Asset = { canonical: found.canonical, probe: found, ref, type, size, mustShrink: size > ASSET_LIMIT_BYTES };
-  pass.assets.set(found.canonical, asset);
+  pass.assets.set(`${found.canonical}\0${type}`, asset);
   return asset;
 }
 
@@ -385,14 +473,15 @@ async function pageParts(html: string, pagePath: string, pass: Pass): Promise<Pa
   for (const part of parts) {
     if (part.kind === 'style') {
       doc.push(text(html.slice(cursor, part.bodyStart)));
-      doc.push(...await cssParts(html.slice(part.bodyStart, part.bodyEnd), base, [], 0, pass, 'style'));
+      append(doc, await cssParts(html.slice(part.bodyStart, part.bodyEnd), base, [], 0, pass, 'style', 'a <style> element'));
       cursor = part.bodyEnd;
       continue;
     }
     if (SKIP_TAGS.has(part.name)) continue;
     const rewritten = await tagParts(html, part, base, pass);
     if (!rewritten) continue;
-    doc.push(text(html.slice(cursor, part.start)), ...rewritten);
+    doc.push(text(html.slice(cursor, part.start)));
+    append(doc, rewritten);
     cursor = part.end;
   }
   doc.push(text(html.slice(cursor)));
@@ -444,24 +533,29 @@ async function tagParts(html: string, tag: { name: string; start: number; end: n
       let changed = false;
       for (const [index, candidate] of candidates.entries()) {
         if (index > 0) parts.push(text(', '));
-        const part = await assetPart(candidate.url, base, pass, false);
+        // A candidate a browser drops (bad descriptors) is never read.
+        const part = validSrcsetDescriptors(candidate.descriptors) ? await assetPart(candidate.url, base, pass, false) : undefined;
         if (part) changed = true;
         parts.push(part ?? text(attributeText(candidate.url)));
         if (candidate.descriptors) parts.push(text(` ${attributeText(candidate.descriptors)}`));
       }
       if (changed) value = parts;
     } else {
-      const css = await cssParts(entry.value, base, [], MAX_IMPORT_DEPTH, pass, 'attribute');
+      const css = await cssParts(entry.value, base, [], MAX_IMPORT_DEPTH, pass, 'attribute', `a style attribute on <${tag.name}>`);
       if (css.some(part => !('text' in part))) value = css;
     }
     if (!value) continue;
-    replaced.push({ start: entry.start, end: entry.end, parts: [text(` ${entry.name}="`), ...value, text('"')] });
+    const parts: Part[] = [text(` ${entry.name}="`)];
+    append(parts, value);
+    parts.push(text('"'));
+    replaced.push({ start: entry.start, end: entry.end, parts });
   }
   if (!replaced.length) return undefined;
   const out: Part[] = [];
   let cursor = tag.start;
   for (const entry of replaced) {
-    out.push(text(html.slice(cursor, entry.start)), ...entry.parts);
+    out.push(text(html.slice(cursor, entry.start)));
+    append(out, entry.parts);
     cursor = entry.end;
   }
   out.push(text(html.slice(cursor, tag.end)));
@@ -487,11 +581,14 @@ function styleText(text: string): string {
  * A stylesheet's text as parts: its url()s as assets and its @imports as the imported sheets,
  * wrapped in their conditions. `chain` holds the real paths of the sheets importing this one.
  */
-async function cssParts(source: string, base: string, chain: string[], depth: number, pass: Pass, where: 'style' | 'attribute'): Promise<Part[]> {
+async function cssParts(source: string, base: string, chain: string[], depth: number, pass: Pass, where: 'style' | 'attribute', name: string): Promise<Part[]> {
   const literal = (slice: string): TextPart => text(where === 'style' ? styleText(slice) : attributeText(slice));
   const parts: Part[] = [];
   let cursor = 0;
-  for (const reference of cssReferences(source)) {
+  const scan = cssReferences(source, MAX_CSS_TOKENS - pass.cssTokens);
+  pass.cssTokens += scan.tokens;
+  if (scan.truncated) omit(pass, `${name}: CSS past the first ${MAX_CSS_TOKENS} tokens`, 'cap');
+  for (const reference of scan.references) {
     let part: Part | undefined;
     if (reference.kind === 'url') {
       part = await assetPart(reference.value, base, pass, true);
@@ -519,6 +616,10 @@ async function sheetFor(ref: string, base: string, chain: string[], depth: numbe
   const resolved = resolveRef(ref, base, pass);
   if (resolved.kind !== 'file') return undefined;
   const found = await probed(resolved.logical, pass);
+  if (!found) {
+    omit(pass, `files past the first ${MAX_PROBES} looked at`, 'cap');
+    return undefined;
+  }
   if (found.state !== 'file' || !found.canonical) {
     omit(pass, ref, found.state === 'file' ? 'missing' : found.state);
     return undefined;
@@ -538,6 +639,7 @@ async function sheetFor(ref: string, base: string, chain: string[], depth: numbe
   }
   const read = await readInside(found, pass.root, cap, pass.hooks);
   if ('refused' in read) {
+    pass.transient = true;
     omit(pass, ref, read.refused);
     return undefined;
   }
@@ -545,7 +647,7 @@ async function sheetFor(ref: string, base: string, chain: string[], depth: numbe
   const sheet: Sheet = { ref, parts: [] };
   pass.sheets.push(sheet);
   // Its own references resolve from the URL it was loaded by (through any link), not its real path.
-  sheet.parts = await cssParts(read.bytes.toString('utf8').replace(/^\uFEFF/, ''), pathToFileURL(resolved.logical).href, [...chain, found.canonical], depth, pass, 'style');
+  sheet.parts = await cssParts(read.bytes.toString('utf8').replace(/^\uFEFF/, ''), pathToFileURL(resolved.logical).href, [...chain, found.canonical], depth, pass, 'style', ref);
   return sheet;
 }
 
@@ -600,9 +702,10 @@ function tally(parts: Part[], memo: Map<Sheet, Map<Asset | Sheet, number>>): Map
   return counts;
 }
 
+/** An image becomes a labelled placeholder; a font or media file is left out, and why becomes an omission. */
 function placehold(asset: Asset, reason: PlaceholderReason): void {
   if (asset.type.startsWith('image/')) asset.placeholder = reason;
-  else asset.dropped = true;
+  else asset.dropped = reason === 'changed' ? 'changed' : reason === 'page-budget' ? 'page-budget' : 'too-large';
   asset.bytes = undefined;
 }
 
@@ -635,7 +738,10 @@ async function fitBudget(doc: Part[], pass: Pass, budget: number, options: Inlin
     if (!SCALABLE.has(asset.type)) return 'file-limit';
     if (downscaleRead + asset.size > DOWNSCALE_READ_LIMIT_BYTES) return 'page-budget';
     const read = await readInside(asset.probe, pass.root, Math.min(IMAGE_READ_LIMIT_BYTES, asset.size), pass.hooks);
-    if ('refused' in read) return 'changed';
+    if ('refused' in read) {
+      pass.transient = true;
+      return 'changed';
+    }
     downscaleRead += read.bytes.length;
     const dimensions = imageSize(read.bytes);
     if (!dimensions || dimensions.width <= DOWNSCALE_WIDTH) {
@@ -679,8 +785,10 @@ async function fitBudget(doc: Part[], pass: Pass, budget: number, options: Inlin
   for (const asset of used) {
     if (asset.placeholder || asset.dropped || asset.bytes) continue;
     const read = await readInside(asset.probe, pass.root, asset.size, pass.hooks);
-    if ('refused' in read) placehold(asset, 'changed');
-    else asset.bytes = read.bytes;
+    if ('refused' in read) {
+      pass.transient = true;
+      placehold(asset, 'changed');
+    } else asset.bytes = read.bytes;
   }
 }
 

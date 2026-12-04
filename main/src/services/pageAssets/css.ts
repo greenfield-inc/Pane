@@ -63,15 +63,15 @@ function readName(text: string, at: number): NameRead {
   return { value, end: index };
 }
 
-/** CSS tokens with their offsets in `text`. */
-function tokenize(text: string): Token[] {
+/** CSS tokens with their offsets in `text`, at most `limit` of them. */
+function tokenize(text: string, limit: number): Token[] {
   const tokens: Token[] = [];
   let index = 0;
   const push = (type: TokenType, start: number, end: number, value = '') => {
     tokens.push({ type, start, end, value });
     index = end;
   };
-  while (index < text.length) {
+  while (index < text.length && tokens.length < limit) {
     const start = index;
     const char = text[index];
     if (char === '/' && text[index + 1] === '*') {
@@ -169,7 +169,7 @@ function consumeUrl(text: string, start: number, from: number, push: (type: Toke
 }
 
 /** A reference a stylesheet makes. `start`/`end` span the text to replace. */
-export type CssReference =
+type CssReference =
   | { kind: 'url'; start: number; end: number; value: string }
   | { kind: 'import'; start: number; end: number; value: string; conditions: ImportConditions };
 
@@ -201,28 +201,55 @@ function significant(token: Token | undefined): boolean {
   return token !== undefined && token.type !== 'ws' && token.type !== 'comment';
 }
 
-/** The url() values, image-set() strings and top-level @import rules in a stylesheet. */
-export function cssReferences(text: string): CssReference[] {
-  const tokens = tokenize(text);
+/** What a stylesheet references, and how many tokens reading it took (a pass caps the total). */
+export interface CssScan {
+  references: CssReference[];
+  tokens: number;
+  /** The token cap was reached: references after that point were not looked for. */
+  truncated: boolean;
+}
+
+/**
+ * The url() values, image-set() strings and top-level @import rules in a stylesheet, reading at
+ * most `tokenLimit` tokens. An @import counts only where a browser applies it: before any other
+ * rule (only @charset and @layer statements may come first). Each token is looked at a bounded
+ * number of times: a malformed rule is skipped past, never read again.
+ */
+export function cssReferences(text: string, tokenLimit = Number.POSITIVE_INFINITY): CssScan {
+  const tokens = tokenize(text, tokenLimit);
   const found: CssReference[] = [];
   let braces = 0;
   // Function names open around the current token, innermost last.
   const functions: string[] = [];
+  // A top-level statement starts here (nothing significant yet since the last `;` or `}`).
+  let statementStart = true;
+  // An ordinary rule has been seen: later @imports are ignored, as a browser ignores them.
+  let importsClosed = false;
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
+    const topLevel = braces === 0 && functions.length === 0;
+    if (topLevel && statementStart && significant(token)) {
+      statementStart = false;
+      const keyword = token.type === 'at' ? token.value.toLowerCase() : '';
+      if (keyword === 'import') {
+        // After an ordinary rule a browser ignores the @import: it is left as written, and nothing in it loads.
+        const rule = importsClosed ? { next: skipRule(tokens, index) } : importRule(text, tokens, index);
+        if ('reference' in rule) found.push(rule.reference);
+        // Valid or not, the rule ends where its reading stopped: never read twice.
+        index = rule.next - 1;
+        statementStart = true;
+        continue;
+      }
+      if (keyword !== 'charset' && keyword !== 'import' && !(keyword === 'layer' && endsAtSemicolon(tokens, index))) importsClosed = true;
+    }
     if (token.type === '{') braces++;
-    else if (token.type === '}') braces = Math.max(0, braces - 1);
+    else if (token.type === '}') {
+      braces = Math.max(0, braces - 1);
+      if (braces === 0) statementStart = true;
+    } else if (token.type === ';' && braces === 0) statementStart = true;
     else if (token.type === 'function') functions.push(token.value.toLowerCase());
     else if (token.type === '(') functions.push('');
     else if (token.type === ')') functions.pop();
-    if (token.type === 'at' && token.value.toLowerCase() === 'import' && braces === 0 && functions.length === 0) {
-      const rule = importRule(text, tokens, index);
-      if (rule) {
-        found.push(rule.reference);
-        index = rule.next - 1;
-      }
-      continue;
-    }
     if (token.type === 'url') {
       found.push({ kind: 'url', start: token.start, end: token.end, value: token.value });
     } else if (token.type === 'function' && token.value.toLowerCase() === 'url') {
@@ -242,11 +269,36 @@ export function cssReferences(text: string): CssReference[] {
       found.push({ kind: 'url', start: token.start, end: token.end, value: token.value });
     }
   }
-  return found;
+  return { references: found, tokens: tokens.length, truncated: tokens.length >= tokenLimit };
 }
 
-/** An @import rule from its at-keyword: target, conditions, and the token after its `;`. */
-function importRule(text: string, tokens: Token[], at: number): { reference: CssReference; next: number } | undefined {
+/** An at-rule's prelude ends at `;` (a statement) rather than `{` (a block), looking no further than either. */
+function endsAtSemicolon(tokens: Token[], at: number): boolean {
+  for (let index = at + 1; index < tokens.length; index++) {
+    if (tokens[index].type === ';') return true;
+    if (tokens[index].type === '{') return false;
+  }
+  return true;
+}
+
+type ImportRead = { reference: CssReference; next: number } | { next: number };
+
+/** The end of a rule that isn't a valid @import: its `;`, or past its `{…}` block, as CSS error recovery reads it. */
+function skipRule(tokens: Token[], at: number): number {
+  let depth = 0;
+  for (let index = at; index < tokens.length; index++) {
+    const type = tokens[index].type;
+    if (type === '{' || type === '(' || type === '[' || type === 'function') depth++;
+    else if (type === '}' || type === ')' || type === ']') {
+      depth--;
+      if (depth === 0 && type === '}') return index + 1;
+    } else if (type === ';' && depth === 0) return index + 1;
+  }
+  return tokens.length;
+}
+
+/** An @import rule from its at-keyword: target, conditions, and the token after its `;`; else where the invalid rule ends. */
+function importRule(text: string, tokens: Token[], at: number): ImportRead {
   let index = at + 1;
   while (index < tokens.length && !significant(tokens[index])) index++;
   const target = tokens[index];
@@ -260,11 +312,11 @@ function importRule(text: string, tokens: Token[], at: number): { reference: Css
     const string = tokens[look];
     let close = look + 1;
     while (close < tokens.length && !significant(tokens[close])) close++;
-    if (string?.type !== 'string' || tokens[close]?.type !== ')') return undefined;
+    if (string?.type !== 'string' || tokens[close]?.type !== ')') return { next: skipRule(tokens, at) };
     value = string.value;
     index = close + 1;
   }
-  if (value === undefined) return undefined;
+  if (value === undefined) return { next: skipRule(tokens, at) };
   const conditions: ImportConditions = {};
   const mediaStart = (): number => {
     while (index < tokens.length && !significant(tokens[index])) index++;
@@ -291,7 +343,7 @@ function importRule(text: string, tokens: Token[], at: number): { reference: Css
   // The rule ends at the first `;` (or `{`, which makes it invalid: left as written).
   let end = media;
   while (end < tokens.length && tokens[end].type !== ';' && tokens[end].type !== '{') end++;
-  if (tokens[end]?.type === '{') return undefined;
+  if (tokens[end]?.type === '{') return { next: skipRule(tokens, at) };
   const mediaText = text.slice(tokens[media]?.start ?? text.length, tokens[end]?.start ?? text.length).trim();
   if (mediaText) conditions.media = mediaText;
   const stop = tokens[end] ? tokens[end].end : text.length;

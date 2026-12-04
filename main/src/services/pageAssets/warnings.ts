@@ -10,10 +10,11 @@ const OMISSION = {
   'not-file': 'not a regular file',
   'too-large': 'over the size Pane sends for one file',
   'unknown-type': 'not an image, stylesheet, font or media file Pane sends',
-  cap: `past the ${200} files Pane sends with one page`,
+  cap: 'past what Pane reads for one page',
   cycle: 'a stylesheet that imports itself',
   depth: 'imported more than 3 stylesheets deep',
   'stylesheet-over-budget': `a stylesheet that alone would pass the ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB page, so it was left out`,
+  'page-budget': `left out to keep the page under ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB`,
   changed: 'changed while Pane read it',
   unparsed: 'written with a character reference or URL Pane could not read',
   'drive-path': 'a Windows drive path, which a browser here reads as a URL scheme',
@@ -37,12 +38,17 @@ export function assetWarnings(name: string, result: InlineResult, kind: 'link' |
   for (const [reason, refs] of byReason) {
     const next = reason === 'outside' || reason === 'network-path' || reason === 'drive-path'
       ? `Move ${refs.length === 1 ? 'it' : 'them'} beside the page and reference ${refs.length === 1 ? 'it' : 'them'} by a relative path.`
-      : reason === 'stylesheet-over-budget' || reason === 'too-large' || reason === 'cap' ? 'Make the page smaller or split it.' : 'Fix the reference.';
+      : reason === 'stylesheet-over-budget' || reason === 'page-budget' || reason === 'too-large' || reason === 'cap' ? 'Make the page smaller or split it.'
+        : reason === 'changed' ? 'Post again once the file has stopped changing.' : 'Fix the reference.';
     warnings.push(`${name} references ${list(refs)}: ${OMISSION[reason]}, so ${refs.length === 1 ? 'it' : 'they'} won't show on another machine. ${next}`);
   }
   if (result.omittedMore) warnings.push(`${name} has ${result.omittedMore} more references that won't show on another machine.`);
   if (kind === 'summary' && result.remote.length) {
-    warnings.push(`${name} is a Summary page, which loads nothing from the network, so ${list(result.remote)} won't show. Save ${result.remote.length === 1 ? 'it' : 'them'} beside the page and reference ${result.remote.length === 1 ? 'it' : 'them'} by a relative path.`);
+    const named = result.remoteMore ? `${list(result.remote)} and ${result.remoteMore} more` : list(result.remote);
+    warnings.push(`${name} is a Summary page, which loads nothing from the network, so ${named} won't show. Save ${result.remote.length === 1 ? 'it' : 'them'} beside the page and reference ${result.remote.length === 1 ? 'it' : 'them'} by a relative path.`);
+  }
+  if (result.fellBack) {
+    warnings.push(`${name} passes ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB even with its images as placeholders, so another machine gets it without any of its files. Make the page smaller or split it.`);
   }
   const placeholders = new Map<PlaceholderReason, string[]>();
   for (const entry of result.placeholders) placeholders.set(entry.reason, [...placeholders.get(entry.reason) ?? [], entry.ref]);

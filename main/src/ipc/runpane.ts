@@ -61,7 +61,7 @@ import {
 } from '../services/agentReport';
 import { workerCard } from '../services/notify/workerContext';
 import { summaryFiles } from '../services/notify/notifyService';
-import { callerScopes } from '../services/pageAssets/scopes';
+import { approvalScopes, workerReportItem } from '../services/pageAssets/scopes';
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { checkNotifyOptions } from './notify';
 import { agentReportOptionFields } from '../services/workspaceJournalSchema';
@@ -2040,9 +2040,10 @@ export function registerRunpaneHandlers(
         // C (T-181): the card's .html links and Summary page, checked for references that won't show on
         // another machine. Advice only: a check that fails never refuses the report.
         try {
-          const scopes = callerScopes(panel.sessionId, panel.id, {
+          // The approval this report becomes: the worker's Pane, and the Session it is recorded on.
+          const sessionId = services.orchestrationSessionManager?.approvalSession(panel.sessionId, panel.id)?.id;
+          const scopes = approvalScopes(workerReportItem(panel.sessionId, sessionId), {
             paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath,
-            sessionOf: (paneId, panelId) => services.orchestrationSessionManager?.approvalSession(paneId, panelId),
           });
           warnings.push(...await cardPageWarnings({ links: card.links }, { summaryPage, scopes }));
         } catch {

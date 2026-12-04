@@ -858,14 +858,9 @@ export class NotifyQueue extends EventEmitter {
    * caller may not change it: the call itself then says why.
    */
   storedCard(target: { update: string; reader: NotifyReaderCaller } | { relays: string }): CardFields | undefined {
-    let entry: Entry | undefined;
-    try {
-      entry = 'update' in target ? this.forReader(target.reader, target.update, 'update') : this.relayEntry(target.relays);
-    } catch {
-      return undefined;
-    }
-    if (!entry) return undefined;
-    const { title, context, choices, questions, links, compact } = entry.item;
+    const item = this.storedItem(target);
+    if (!item) return undefined;
+    const { title, context, choices, questions, links, compact } = item;
     const card: CardFields = { title };
     if (context !== undefined) card.context = context;
     if (choices) card.choices = choices;
@@ -873,6 +868,20 @@ export class NotifyQueue extends EventEmitter {
     if (links) card.links = links;
     if (compact) card.compact = compact;
     return card;
+  }
+
+  /** The item an --update or --relays call changes (and keeps serving, with its own source), when the caller may. */
+  storedItem(target: { update: string; reader: NotifyReaderCaller } | { relays: string }): NotifyItem | undefined {
+    try {
+      return ('update' in target ? this.forReader(target.reader, target.update, 'update') : this.relayEntry(target.relays))?.item;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Files the item under its Pane's Session, as a new card from this source is filed. */
+  filedSource(source: NotifySource): NotifySource {
+    return this.withSession(source);
   }
 
   private isRewrittenFrom(id: string): boolean {

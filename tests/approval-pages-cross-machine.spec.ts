@@ -7,6 +7,8 @@ import { dismissDialogs, isolatedPane, launchIsolated, runpane, type IsolatedPan
 
 /**
  * T-181: an approval's pages keep their images when the person reviews it on another machine.
+ * The same page linked by a second approval posted from outside any Pane gets that approval's own
+ * scope, its folder only, so the sibling folder's image stays out.
  * Machine A holds the approval; machine B, a second isolated Pane connected to A over loopback,
  * shows its Summary and linked page as HTML text in a frame, so A sends the files beside each page
  * inline. The card is posted from inside a Pane on A, so a page in the Pane's worktree may use files
@@ -138,6 +140,10 @@ test('a card posted from a Pane shows its mock-ups with the worktree\'s sibling 
     const posted = spawn(path.join(a.paneDir, 'bin', 'runpane'), [...card, '--json'], { env: { ...a.env, PANE_SESSION_ID: from.paneId, PANE_PANEL_ID: from.panelId } });
     waiting.push(posted);
     posted.stderr?.on('data', (chunk: Buffer) => console.log(`[card] ${chunk}`));
+    // A second, narrow approval links the same page from outside any Pane: its scope is the page's folder only.
+    const narrow = spawn(path.join(a.paneDir, 'bin', 'runpane'), ['notify', '--ui', 'approve', '--title', 'Q-2: Approve the same mock-ups from outside the Pane',
+      '--context', 'The same page, linked by an approval with no Pane.', '--links', JSON.stringify([{ label: 'Same page', path: files.page }]), '--json'], { env: a.env });
+    waiting.push(narrow);
 
     // B: a second Pane, connected to A over loopback.
     const B = await launchIsolated(b, baseURL);
@@ -165,6 +171,14 @@ test('a card posted from a Pane shows its mock-ups with the worktree\'s sibling 
       expect(sources.find(image => image.id === 'x')?.src).toMatch(/^data:image\/png;base64/);
       expect(sources.find(image => image.id === 'out')?.src).not.toMatch(/^data:/);
       await shot(B.page, 'b-linked-page');
+
+      // The narrow approval, the same page: its own scope applies, so the sibling folder's image stays on A.
+      await B.page.getByText('Q-2: Approve the same mock-ups from outside the Pane').first().click({ timeout: 60_000 });
+      await B.page.getByRole('tab', { name: /Same page/ }).click();
+      await expect(B.page.frameLocator('[data-testid="approvals-machine-page"]').locator('h1').first()).toContainText('Two directions', { timeout: 30_000 });
+      const narrowFrame = await frameOf(B.page, 'approvals-machine-page');
+      await expect.poll(async () => (await images(narrowFrame)).map(image => [image.id, image.width > 0]), { timeout: 10_000 }).toEqual([['a', true], ['x', false], ['out', false]]);
+      await shot(B.page, 'b-narrow-page');
     } finally {
       await B.app.close();
     }

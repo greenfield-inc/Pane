@@ -31,7 +31,7 @@ import { assertCompact, compactWarnings, staleHeadlineWarning } from '../service
 import { compactText, keepShorts, type CompactText } from '../../../shared/approvalCompact';
 import { checkCard, fitLinks, type CardFields } from '../services/notify/cardCheck';
 import { summaryPage } from '../services/notify/summaryPage';
-import { approvalScopes, callerScopes, type ScopeLookup } from '../services/pageAssets/scopes';
+import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
@@ -615,16 +615,13 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   };
 
   // The folders an approval's pages may load files from (D-1): its Pane's worktree and its Session's folder.
-  const scopeLookup: ScopeLookup = {
-    paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath,
-    sessionOf: (paneId, panelId) => services.orchestrationSessionManager?.approvalSession(paneId, panelId),
-  };
+  const scopeLookup: ScopeLookup = { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath };
   // C (T-181): a card's .html links and Summary page, checked for references that won't show on another machine.
   const pageWarningsFor = async (request: NotifyRequest, stored: CardFields | undefined): Promise<string[]> => {
     if (request.resume || request.took !== undefined || request.close !== undefined) return [];
     if (!request.links?.length && !request.summaryPage) return [];
-    const panel = request.caller.panelId ? panelManager.getPanel(request.caller.panelId) : undefined;
-    const scopes = callerScopes(request.caller.paneId || panel?.sessionId, request.caller.panelId, scopeLookup);
+    // The scope of the item that will be served: the card an --update or --relays changes, else the new card as it is filed.
+    const scopes = approvalScopes(notify.servedFrom(request), scopeLookup);
     // A check that fails says nothing: it is advice, never a reason to refuse the card.
     return cardPageWarnings({ links: request.links }, { known: stored, summaryPage: request.summaryPage, scopes }).catch(() => []);
   };

@@ -13,8 +13,8 @@ import { getChatTabManager } from '../services/chatTabs';
 import { chatLaunchFromCommand } from '../services/chatTabs/launch';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { getAppDirectory } from '../utils/appDirectory';
-import { readUpTo } from '../utils/boundedRead';
 import { inlinePageAssets } from '../services/pageAssets/inline';
+import { readServed } from '../services/pageAssets/safeRead';
 import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
 import { getPaneEventSink } from '../core/runtime';
 import { parseRewriteQuestion } from './notify';
@@ -58,7 +58,8 @@ const answerRequestSchema = boundary.object({ id: boundary.nonEmptyString, answe
 const closeRequestSchema = boundary.object({ id: boundary.nonEmptyString, reason: boundary.nonEmptyString });
 const rewriteIdSchema = boundary.object({ id: boundary.nonEmptyString });
 /** The phone asks for an HTML page inline: it can't load the computer's file URL. */
-const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean) });
+// `approval`: the approval whose link is being opened. Its own scope (its Pane's worktree, its Session's folder) is the only one that widens what the page loads.
+const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean), approval: boundary.optional(boundary.nonEmptyString) });
 
 const TEXT_LIMIT_BYTES = 2 * 1024 * 1024;
 const MIB = 1024 * 1024;
@@ -192,18 +193,13 @@ export function registerAutopilotHandlers(services: AutopilotServices, commandRe
   commandRegistry.register('autopilot:opened', () => { manager.opened(); return manager.snapshot(); });
   commandRegistry.register('autopilot:stack', (command: PaneCommandValue) => manager.moveStack(decodeBoundary(command, stackCommandSchema)));
   commandRegistry.register('autopilot:push', (request: PaneCommandValue) => manager.pushToStack(decodeBoundary(request, pushSchema)));
-  // The folders an approval's linked page may load files from (D-1): its Pane's worktree and its Session's folder.
-  const scopeLookup: ScopeLookup = { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath };
-  commandRegistry.register('autopilot:read-doc', (file: PaneCommandValue, options?: PaneCommandValue) => readDocument(
+  registerReadDoc(commandRegistry, {
     manager,
-    decodeBoundary(file, boundary.nonEmptyString),
-    {
-      inline: decodeBoundary(options ?? {}, readDocOptionsSchema).inline === true,
-      links: () => [...itemLinkPaths(notify), ...(activeTodoService(services)?.attachedFiles() ?? [])],
-      // A to-do's attachment or Autopilot's own document has no approval source: its own folder only.
-      scopes: (target) => itemLinkScopes(notify, target, scopeLookup),
-    },
-  ));
+    queue: notify.queue,
+    attachedFiles: () => activeTodoService(services)?.attachedFiles() ?? [],
+    // The folders an approval's linked page may load files from (D-1): its Pane's worktree and its Session's folder.
+    scopes: { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath },
+  });
 
   // runpane and the pane MCP.
   commandRegistry.register('runpane:autopilot:status', () => ({ ok: true, ...manager.snapshot() }));
@@ -315,17 +311,39 @@ export function refusePersonOnly(manager: Pick<AutopilotManager, 'isAutopilotCal
 }
 
 /** Files linked from the items a card can still show, finished ones too: their cards open them, here and from other machines. */
-function itemLinkPaths(notify: Pick<NotifyService, 'queue'>): string[] {
-  return notify.queue.snapshot().items
-    .filter(item => (item.machineId ?? 'local') === 'local')
-    .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));
+/** What the linked-file read needs: the stack, the approvals here, the to-dos' attachments, and where each Pane's worktree is. */
+interface ReadDocDeps {
+  manager: Pick<AutopilotManager, 'snapshot'>;
+  queue: Pick<NotifyService['queue'], 'snapshot'>;
+  attachedFiles(): string[];
+  scopes: ScopeLookup;
 }
 
-/** The folders of every approval here that links `file`: each may widen what its page loads (D-1). */
-function itemLinkScopes(notify: Pick<NotifyService, 'queue'>, file: string, lookup: ScopeLookup): string[] {
-  return notify.queue.snapshot().items
-    .filter(item => (item.machineId ?? 'local') === 'local' && (item.links ?? []).some(link => 'path' in link && link.path === file))
-    .flatMap(item => approvalScopes(item, lookup));
+/**
+ * `autopilot:read-doc`: a linked file, read for a screen. An approval's link names its approval:
+ * the file must be one that approval links, and only that approval's scope (its Pane's worktree,
+ * its Session's folder) widens what the page loads. Everything else (a to-do's attachment, a stack
+ * document, a caller that names no approval) gets the page's own folder only.
+ */
+export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: ReadDocDeps): void {
+  commandRegistry.register('autopilot:read-doc', async (file: PaneCommandValue, options?: PaneCommandValue) => {
+    const target = decodeBoundary(file, boundary.nonEmptyString);
+    const { inline, approval } = decodeBoundary(options ?? {}, readDocOptionsSchema);
+    if (approval) {
+      const item = deps.queue.snapshot().items.find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
+      if (!item || !(item.links ?? []).some(link => 'path' in link && link.path === target)) {
+        return { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } satisfies AutopilotDocument;
+      }
+      return readDocument(deps.manager, target, { inline: inline === true, links: () => [target], scopes: () => approvalScopes(item, deps.scopes) });
+    }
+    return readDocument(deps.manager, target, { inline: inline === true, links: () => [...itemLinkPaths(deps.queue), ...deps.attachedFiles()] });
+  });
+}
+
+function itemLinkPaths(queue: Pick<NotifyService['queue'], 'snapshot'>): string[] {
+  return queue.snapshot().items
+    .filter(item => (item.machineId ?? 'local') === 'local')
+    .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));
 }
 
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
@@ -338,28 +356,30 @@ export async function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, 
     || (!!run && !path.relative(run.folder, file).startsWith('..'))
     || (options.links?.() ?? []).includes(file);
   if (!known) return { kind: 'missing', path: file, message: 'This file is not on Autopilot\'s stack.' };
-  let stat: fs.Stats;
-  try { stat = fs.statSync(file); } catch { return { kind: 'missing', path: file, message: `There is no file at ${file} any more.` }; }
-  if (!stat.isFile()) return { kind: 'missing', path: file, message: `${file} is not a file.` };
+  const gone = { kind: 'missing' as const, path: file, message: `There is no file at ${file} any more.` };
   const image = IMAGE_TYPES.get(path.extname(file).slice(1).toLowerCase());
-  if (image) {
-    // An image (a to-do's pasted screenshot, say) comes back as a data URL, which any screen can show.
-    // An SVG too: screens show it through <img>, which runs none of its scripts.
-    if (stat.size > IMAGE_LIMIT_BYTES) return { kind: 'missing', path: file, message: `${path.basename(file)} is larger than 8 MiB; open it in Pane instead.` };
-    return { kind: 'image', path: file, dataUrl: `data:${image};base64,${fs.readFileSync(file).toString('base64')}` };
-  }
   const html = /\.html?$/i.test(file);
-  if (html && !options.inline) return { kind: 'html', url: pathToFileURL(file).toString(), path: file };
+  if (html && !options.inline) {
+    // This computer's own viewer opens the file itself: only that it is a file is checked here.
+    const stat = await fs.promises.stat(file).catch(() => undefined);
+    if (!stat) return gone;
+    if (!stat.isFile()) return { kind: 'missing', path: file, message: `${file} is not a file.` };
+    return { kind: 'html', url: pathToFileURL(file).toString(), path: file };
+  }
   // A page inlines its screenshots, so it may run to several MiB; another machine still reads it whole (T-76).
   // The message names the limit: another machine's viewer reads "larger than <n> MiB" as too large, not gone.
-  const limit = html ? NOTIFY_PAGE_LIMIT_BYTES : TEXT_LIMIT_BYTES;
-  const tooLarge = { kind: 'missing' as const, path: file, message: `${path.basename(file)} is larger than ${limit / MIB} MiB; open it in Pane instead.` };
-  if (stat.size > limit) return tooLarge;
-  let bytes: Buffer | null;
-  try { bytes = readUpTo(file, limit); } catch { return { kind: 'missing', path: file, message: `There is no file at ${file} any more.` }; }
-  // It grew past the limit after the stat (a page still being written, say).
-  if (!bytes) return tooLarge;
-  const text = bytes.toString('utf8');
+  const limit = image ? IMAGE_LIMIT_BYTES : html ? NOTIFY_PAGE_LIMIT_BYTES : TEXT_LIMIT_BYTES;
+  // Read through the page-asset reader: a regular file, bound to the file that was checked, never past its limit.
+  const read = await readServed(file, limit);
+  if ('refused' in read) {
+    if (read.refused === 'too-large') return { kind: 'missing', path: file, message: `${path.basename(file)} is larger than ${limit / MIB} MiB; open it in Pane instead.` };
+    if (read.refused === 'not-file') return { kind: 'missing', path: file, message: `${file} is not a file.` };
+    return gone;
+  }
+  // An image (a to-do's pasted screenshot, say) comes back as a data URL, which any screen can show.
+  // An SVG too: screens show it through <img>, which runs none of its scripts.
+  if (image) return { kind: 'image', path: file, dataUrl: `data:${image};base64,${read.bytes.toString('base64')}` };
+  const text = read.bytes.toString('utf8');
   // Another screen shows the page as text, so its images, stylesheets and fonts go inline (T-181).
   if (html) return { kind: 'html', url: pathToFileURL(file).toString(), path: file, html: (await inlinePageAssets(text, file, { scopes: options.scopes?.(file) ?? [] })).html };
   return { kind: 'text', text, path: file };

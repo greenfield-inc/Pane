@@ -4,7 +4,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { clearPageAssetCache, inlinePageAssets, pageRoot, type InlineOptions } from './inline';
+import { cachedPageCount, clearPageAssetCache, inlinePageAssets, pageRoot, type InlineOptions } from './inline';
+import { readServed } from './safeRead';
 import type { ImageResizer } from './resize';
 import { assetWarnings, cardPageWarnings, pageAssetWarnings } from './warnings';
 import { cssReferences } from './css';
@@ -210,6 +211,119 @@ describe('inlinePageAssets', () => {
   });
 });
 
+// T-181 review 2, blocker 1: the bytes read are the file that was checked.
+describe('reads bound to the checked file', () => {
+  it('refuses a regular file put in its place, or its folder replaced by another real folder, before reading it', async () => {
+    const { work, mock, page } = workspace();
+    write(path.join(mock, 'shots/a.png'), 'A');
+    write(path.join(mock, 'shots/b.png'), 'B');
+    // A different regular file renamed over the checked one between the probe and the open.
+    const swapped = await inline('<img src="shots/a.png">', page, {
+      scopes: [work],
+      hooks: { beforeOpen: (file) => { write(`${file}.new`, 'EVIL'); fs.renameSync(`${file}.new`, file); } },
+    });
+    expect(swapped.placeholders).toEqual([{ ref: 'shots/a.png', reason: 'changed', bytes: 1 }]);
+    expect(swapped.html).not.toContain(b64('EVIL'));
+    // The folder moved away and a new real folder (no link) with a file of the same name put there.
+    const moved = await inline('<img src="shots/b.png">', page, {
+      scopes: [work],
+      hooks: { beforeOpen: () => { fs.renameSync(path.join(mock, 'shots'), path.join(mock, 'gone')); write(path.join(mock, 'shots/b.png'), 'C'); } },
+    });
+    expect(moved.placeholders).toEqual([{ ref: 'shots/b.png', reason: 'changed', bytes: 1 }]);
+    expect(moved.html).not.toContain(b64('C'));
+  });
+
+  it('serves a top-level page through the same reader: regular, bounded, the file checked', async () => {
+    const { mock } = workspace();
+    write(path.join(mock, 'page.html'), '<p>x</p>');
+    expect(await readServed(path.join(mock, 'page.html'), 100)).toEqual({ bytes: Buffer.from('<p>x</p>') });
+    expect(await readServed(path.join(mock, 'page.html'), 4)).toEqual({ refused: 'too-large' });
+    expect(await readServed(path.join(mock, 'page.html'), 100, { beforeOpen: (file) => { write(`${file}.new`, '<p>other</p>'); fs.renameSync(`${file}.new`, file); } })).toEqual({ refused: 'changed' });
+    expect(await readServed(mock, 100)).toEqual({ refused: 'not-file' });
+    expect(await readServed(path.join(mock, 'none.html'), 100)).toEqual({ refused: 'missing' });
+  });
+});
+
+// T-181 review 2, blocker 2: every kind of work a page can ask for has a bound.
+describe('bounded work', () => {
+  it('reads malformed CSS in linear time: each failed @import is skipped once', () => {
+    const rules = '@import "a.css" screen and (x\n'.repeat(20_000);
+    const started = Date.now();
+    const scan = cssReferences(`${rules}{}`);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(scan.references).toEqual([]);
+    const capped = cssReferences(`.a{background:url(x.png)}`.repeat(1000), 50);
+    expect(capped.truncated).toBe(true);
+    expect(capped.tokens).toBe(50);
+  });
+
+  it('caps the references, probes and remote names one page makes, whether repeated or distinct', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, 'shots/a.png'), 'A');
+    const repeated = await inline('<img src="shots/a.png">'.repeat(4000), page);
+    expect(repeated.html.split(b64('A')).length - 1).toBe(4000);
+    const started = Date.now();
+    const distinct = await inline(Array.from({ length: 6000 }, (_, index) => `<img src="gone${index}.png"><img src="https://x.test/${index}.png">`).join(''), page);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(distinct.omitted).toContainEqual({ ref: 'references past the first 5000', reason: 'cap' });
+    expect(distinct.omitted).toContainEqual({ ref: 'files past the first 1000 looked at', reason: 'cap' });
+    expect(distinct.remote).toHaveLength(50);
+    expect(distinct.remoteMore).toBeGreaterThan(0);
+  });
+
+  it('runs at most two cold passes at once, however many distinct pages are asked for', async () => {
+    const pages = Array.from({ length: 6 }, () => workspace());
+    for (const { mock } of pages) write(path.join(mock, 'shots/a.png'), 'A');
+    let active = 0;
+    let most = 0;
+    const releases: Array<() => void> = [];
+    const hooks = {
+      beforeRead: async () => {
+        active++;
+        most = Math.max(most, active);
+        await new Promise<void>(resolve => releases.push(resolve));
+        active--;
+      },
+    };
+    const passes = pages.map(({ page }) => inlinePageAssets('<img src="shots/a.png">', page, { resize: noResize, hooks }));
+    for (let round = 0; round < 6; round++) {
+      await expect.poll(() => releases.length).toBeGreaterThan(0);
+      releases.shift()?.();
+    }
+    await Promise.all(passes);
+    expect(most).toBe(2);
+  });
+});
+
+// T-181 review 2: the cache validates and rebuilds in one operation per key, and keeps no refusal.
+describe('the cache', () => {
+  it('shares one validate-or-rebuild between concurrent calls, and writes one entry', async () => {
+    const { work, mock, page } = workspace();
+    write(path.join(mock, 'shots/a.png'), 'A');
+    const options = { scopes: [work], resize: noResize };
+    await inlinePageAssets('<img src="shots/a.png">', page, options);
+    write(path.join(mock, 'shots/a.png'), 'EDITED');
+    const [one, two] = await Promise.all([inlinePageAssets('<img src="shots/a.png">', page, options), inlinePageAssets('<img src="shots/a.png">', page, options)]);
+    expect(one).toBe(two);
+    expect(one.html).toContain(b64('EDITED'));
+    expect(cachedPageCount()).toBe(1);
+  });
+
+  it('does not keep a result a refused read changed: the next view reads again', async () => {
+    const { work, mock, page } = workspace();
+    write(path.join(mock, 'shots/a.png'), 'A');
+    let interfere = true;
+    const hooks = { beforeRead: (file: string) => { if (interfere) fs.appendFileSync(file, 'X'); } };
+    const first = await inlinePageAssets('<img src="shots/a.png">', page, { scopes: [work], resize: noResize, hooks });
+    expect(first.placeholders).toEqual([{ ref: 'shots/a.png', reason: 'changed', bytes: 1 }]);
+    expect(cachedPageCount()).toBe(0);
+    interfere = false;
+    const second = await inlinePageAssets('<img src="shots/a.png">', page, { scopes: [work], resize: noResize, hooks });
+    expect(second.placeholders).toEqual([]);
+    expect(second.html).toContain(b64('AX'));
+  });
+});
+
 describe('the page budget', () => {
   it('leaves out a stylesheet too large for the page alone, says so, and keeps inlining the rest', async () => {
     const { mock, page } = workspace();
@@ -238,6 +352,19 @@ describe('the page budget', () => {
     expect(Buffer.from(result.html.match(/data:image\/svg\+xml;base64,([^"]+)/)?.[1] ?? '', 'base64').toString()).toContain('open it on mini');
   });
 
+  it('names a font left out for the budget, and a page that passes it even with placeholders', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, 'f.woff2'), Buffer.alloc(3000, 1));
+    const dropped = await inline('<style>@font-face{font-family:x;src:url(f.woff2)}</style><p>x</p>', page, { budget: 1000 });
+    expect(dropped.omitted).toEqual([{ ref: 'f.woff2', reason: 'page-budget' }]);
+    expect(dropped.html).toContain('src:url(data:,)');
+    expect(assetWarnings('index.html', dropped, 'link')).toEqual([expect.stringMatching(/f\.woff2: left out to keep the page under/)]);
+    write(path.join(mock, 'shots/a.png'), 'A'.repeat(300));
+    const fellBack = await inline(`<img src="shots/a.png">${'x'.repeat(900)}`, page, { budget: 1000 });
+    expect(fellBack.fellBack).toBe(true);
+    expect(assetWarnings('index.html', fellBack, 'link')).toEqual([expect.stringMatching(/even with its images as placeholders/)]);
+  });
+
   it('caps the reasons it lists, then counts the rest', async () => {
     const { page } = workspace();
     const html = Array.from({ length: 60 }, (_, index) => `<img src="gone${index}.png">`).join('');
@@ -245,6 +372,33 @@ describe('the page budget', () => {
     expect(result.omitted).toHaveLength(50);
     expect(result.omittedMore).toBe(10);
     expect(result.html).toBe(html);
+  });
+});
+
+describe('browser parity', () => {
+  it('ignores an @import after an ordinary rule, as a browser does', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, 'late.css'), '.late{}');
+    write(path.join(mock, 'early.css'), '.early{}');
+    const result = await inline('<style>@charset "utf-8";@layer base;@import "early.css";.a{}@import url(late.css);</style>', page);
+    expect(result.html).toBe('<style>@charset "utf-8";@layer base;.early{}.a{}@import url(late.css);</style>');
+    expect(result.omitted).toEqual([]);
+  });
+
+  it('never reads a srcset candidate a browser drops for bad descriptors', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, 'shots/a.png'), 'A');
+    const result = await inline('<img srcset="shots/a.png 1x, shots/b.png 2q, shots/c.png 100w 2x">', page);
+    expect(result.html).toBe(`<img srcset="data:image/png;base64,${b64('A')} 1x, shots/b.png 2q, shots/c.png 100w 2x">`);
+    expect(result.omitted).toEqual([]);
+  });
+
+  it('types one file by the name each reference uses', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, 'shots/pic.png'), 'P');
+    fs.symlinkSync(path.join(mock, 'shots/pic.png'), path.join(mock, 'shots/pic.jpg'));
+    const result = await inline('<img src="shots/pic.png"><img src="shots/pic.jpg">', page);
+    expect(result.html).toBe(`<img src="data:image/png;base64,${b64('P')}"><img src="data:image/jpeg;base64,${b64('P')}">`);
   });
 });
 
@@ -293,7 +447,7 @@ describe('post-time warnings', () => {
 describe('parsers', () => {
   it('tokenizes CSS: url tokens, url() with strings, @import conditions, escapes, and not 5url(', () => {
     const refs = cssReferences('@import url("a.css") layer(x) supports(display:grid) print;@import \'b.css\';.a{background:url( c\\).png )}.b{width:5url(x)}.c{background-image:image-set("d.png" 1x)}/* url(e.png) */');
-    expect(refs.map(ref => ref.kind === 'import' ? ['import', ref.value, ref.conditions] : ['url', ref.value])).toEqual([
+    expect(refs.references.map(ref => ref.kind === 'import' ? ['import', ref.value, ref.conditions] : ['url', ref.value])).toEqual([
       ['import', 'a.css', { layer: 'x', supports: 'display:grid', media: 'print' }],
       ['import', 'b.css', {}],
       ['url', 'c).png'],
