@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "main": "index.ts",
   "scripts": {
+    "build:widget-script": "node scripts/build-widget-script.mjs",
     "start": "expo start --dev-client --port ${RCT_METRO_PORT:-8137}",
     "ios": "expo run:ios --port ${RCT_METRO_PORT:-8137}",
     "android": "expo run:android --port ${RCT_METRO_PORT:-8137}",

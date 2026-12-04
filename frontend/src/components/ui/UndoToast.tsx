@@ -21,7 +21,7 @@ export function UndoToast({ message, onUndo, onDismiss, durationMs = 6000, class
     <div
       role="status"
       {...pauseHandlers}
-      className={cn('fixed bottom-4 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-md border border-border-primary bg-surface-primary px-3 py-2 text-[13px] text-text-primary shadow-dropdown', className)}
+      className={cn('fixed bottom-4 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 pane-glass px-3 py-2 text-[13px] text-text-primary', className)}
     >
       <span className="min-w-0 truncate">{message}</span>
       <button

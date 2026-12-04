@@ -31,12 +31,17 @@ class StatusBoardWidget : GlanceAppWidget() {
   override val sizeMode = SizeMode.Responsive(WidgetSizes.all)
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
-    provideSnapshotContent(context) { snapshot, now, layout -> StatusBoard(snapshot, now, layout) }
+    provideSnapshotContent(context, id) { snapshot, now, layout -> StatusBoard(snapshot, now, layout) }
   }
 }
 
 class StatusBoardWidgetReceiver : GlanceAppWidgetReceiver() {
   override val glanceAppWidget: GlanceAppWidget = StatusBoardWidget()
+
+  override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    super.onDeleted(context, appWidgetIds)
+    AppearanceStore.forget(context, appWidgetIds)
+  }
 }
 
 /** One of the four counts. [count] is null while loading or when the phone can't vouch for it. */
@@ -65,7 +70,8 @@ private fun tilesOf(counts: Counts): List<Tile> = listOf(
   Tile("All panes", R.drawable.pw_glyph_all, Palette.allPanes, counts.all, Links.ALL),
   Tile("Needs you", R.drawable.pw_glyph_needs, Palette.amber, counts.needs, Links.NEEDS, amberWhenAny = true),
   Tile("Working", R.drawable.pw_glyph_working, Palette.working, counts.working, Links.WORKING),
-  Tile("Ready", R.drawable.pw_glyph_ready, Palette.ready, counts.ready, Links.READY),
+  // The app draws its Pinned tile's pin in the secondary text colour; neutral is the widgets' match.
+  Tile("Pinned", R.drawable.pw_glyph_pin, Palette.neutral, counts.pinned, Links.PINNED),
 )
 
 /** The 4x2 row of counts: room for a 17sp number over a 10sp label without clipping the label's descenders. */
@@ -278,7 +284,7 @@ private fun MachineLine(machine: Machine) {
 /** Before the first snapshot: the tiles with a grey bar for each number, and two grey machine lines. Opens the app. */
 @Composable
 private fun StatusLoading(layout: WidgetLayout) {
-  val tiles = tilesOf(Counts(null, null, null, null))
+  val tiles = tilesOf(Counts(null, null, null, null, null))
   WidgetFrame(layout, Links.HOME, "Pane, Status board. Loading. Opens Pane.") {
     if (layout == WidgetLayout.Small) {
       TileGrid(tiles, GlanceModifier.fillMaxSize(), TileStyle(20, 10, tappable = false, loading = true))

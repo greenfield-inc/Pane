@@ -91,7 +91,7 @@ export function ThreadComposer({ detail, phone = false }: ThreadComposerProps) {
         onDragOver={drop.onDragOver}
         onDragLeave={drop.onDragLeave}
         onDrop={drop.onDrop}
-        className={cn('mx-auto rounded-[10px] border', phone ? 'max-w-none' : 'max-w-[760px]', 'bg-surface-primary px-3 pb-1.5 pt-2.5 focus-within:border-border-hover', drop.dragging ? 'border-interactive' : 'border-border-primary')}
+        className={cn('mx-auto rounded-[10px] border', phone ? 'max-w-none' : 'max-w-[760px]', 'bg-field px-3 pb-1.5 pt-2.5 focus-within:border-border-focus', drop.dragging ? 'border-interactive' : 'pane-field-edge border-transparent')}
         data-dragging={drop.dragging || undefined}
       >
         {todo.snooze && <HeldHint snooze={todo.snooze} onWakeAndSend={() => void wakeAndSend()} />}

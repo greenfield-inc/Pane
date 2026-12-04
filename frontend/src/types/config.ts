@@ -7,7 +7,7 @@ import type { CustomLink } from '../../../shared/types/customLinks';
 import type { MachineMarkOverrides } from '../../../shared/utils/machineMarks';
 import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
-import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
+import type { VoiceDictationLanguage, VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import type { BackgroundActivityProfile } from '../../../shared/types/backgroundActivity';
 import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
 import type { ApnsCredentialConfig, SharedCredentialId, SharedCredentialMeta } from '../../../shared/types/sharedCredentials';
@@ -82,6 +82,8 @@ export interface AppConfig {
   apns?: ApnsCredentialConfig;
   sharedCredentials?: Partial<Record<SharedCredentialId, SharedCredentialMeta>>;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  /** Live dictation's language; absent means Multilingual. */
+  voiceDictationLanguage?: VoiceDictationLanguage;
   // Legacy fields for backward compatibility
   gitRepoPath?: string;
   systemPromptAppend?: string;
@@ -130,6 +132,9 @@ export interface AppConfig {
   // Opt-in high contrast mode: raises muted chrome text to AAA and the terminal's
   // minimumContrastRatio so dim CLI output stays legible
   highContrast?: boolean;
+  // Floating glass (palette, menus, dialogs, toasts) draws solid; the system's
+  // Reduce transparency setting does the same where Chromium reports it
+  reduceTransparency?: boolean;
   // UI scale factor (0.75 to 1.5, default 1.0)
   uiScale?: number;
   // Notification settings
@@ -256,6 +261,8 @@ export interface UpdateConfigRequest {
   deepgramApiKey?: string;
   apns?: ApnsCredentialConfig;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  /** Live dictation's language; absent means Multilingual. */
+  voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
   defaultPermissionMode?: 'approve' | 'ignore';
@@ -280,6 +287,7 @@ export interface UpdateConfigRequest {
   systemLightTheme?: ThemeChoice;
   systemDarkTheme?: ThemeChoice;
   highContrast?: boolean;
+  reduceTransparency?: boolean;
   uiScale?: number;
   notifications?: AppConfig['notifications'];
   notify?: Partial<NotifySettings>;
