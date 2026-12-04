@@ -172,7 +172,11 @@ runpane notify --ui options --title "Q-7: <the question>" --context "<what it is
   the line, whichever comes first.
 - A worker's blocked question already has a card: relay into it with
   \`runpane notify --relays <item> ...\` (the id from \`runpane inbox\`), which
-  improves that card and rings it.
+  improves that card and rings it. A relayed question gets a headline: when
+  the worker's card has none, or your rewording leaves it wrong, add
+  \`--headline\` and \`--subhead\` (and a \`short\` word on each long
+  choice), as "Asking the person in Pane" says; otherwise Pane keeps the
+  worker's own.
 - Stay free to talk. When the person asks about an item, answer in this tab;
   the card keeps waiting.
 - A relayed answer goes straight to the worker's tab, so don't forward it or

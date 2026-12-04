@@ -164,6 +164,7 @@ export class ConfigManager extends EventEmitter {
       runScript: undefined,
       ...DEFAULT_APPEARANCE,
       highContrast: false,
+      reduceTransparency: false,
       terminalFontFamily: 'Geist Mono',
       terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
       terminalPowerMode: 'performance',

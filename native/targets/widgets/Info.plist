@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
   <dict>
+    <!-- The extension reads the saved computers itself (Refresh.swift); a
+         computer on the same network is reached as the app reaches it. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+      <key>NSAllowsLocalNetworking</key>
+      <true/>
+    </dict>
     <key>NSExtension</key>
     <dict>
       <key>NSExtensionPointIdentifier</key>

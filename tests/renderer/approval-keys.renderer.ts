@@ -66,7 +66,7 @@ test.describe('the approval column (D-381)', () => {
     await expect(option(page, 1, 'Yes, a small dot Recommended')).toBeFocused();
     await page.keyboard.press('Space');
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'Yes, a small dot'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'Yes, a small dot'] }, version: 1 }]);
   });
 
   test('⌘↩ sends once from the reply box, with the words', async ({ page }) => {
@@ -100,7 +100,7 @@ test.describe('the approval column (D-381)', () => {
     await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
     await option(page, 1, 'No marker').focus();
     await page.keyboard.press('Shift+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] }, version: 1 }]);
   });
 
   test('⇧↩ does nothing special once the person picked: ⌘↩ sends their pick (T-88)', async ({ page }) => {
@@ -141,7 +141,7 @@ test.describe('the approval column (D-381)', () => {
     await expect(question(page, 0).getByTestId('approval-recommended')).toHaveText(RECOMMENDED_SENDS);
     await page.getByRole('tab', { name: 'Decide' }).focus();
     await page.keyboard.press('Shift+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] }, version: 1 }]);
   });
 
   test('⇧↩ from the card region itself sends (T-88)', async ({ page }) => {

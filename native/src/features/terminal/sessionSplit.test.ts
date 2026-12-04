@@ -2,9 +2,31 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionPanelLayout } from '@shared/types/panels';
 
-import { followOpen, focusedTab, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { besideOwnTab, followOpen, focusedTab, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 
 const shown = new Set(['chat', 'term', 'page', 'file']);
+
+describe('besideOwnTab', () => {
+  const tabs = [
+    { id: 'page', view: 'browser' as const },
+    { id: 'term', view: 'terminal' as const },
+    { id: 'chat', view: 'chat' as const },
+  ];
+
+  it('keeps the Session\'s chat on the left while an approval shows on the right', () => {
+    expect(besideOwnTab(tabs, 'chat')).toBe('chat');
+  });
+
+  it('falls back to the Pane\'s first chat or terminal', () => {
+    expect(besideOwnTab(tabs)).toBe('term');
+    expect(besideOwnTab(tabs, 'gone')).toBe('term');
+  });
+
+  it('is null when the Pane has only tabs that open on the right, so the approval shows alone', () => {
+    expect(besideOwnTab([{ id: 'page', view: 'browser' }, { id: 'diff', view: 'diff' }], 'chat')).toBeNull();
+    expect(besideOwnTab([])).toBeNull();
+  });
+});
 
 /** The desktop's terminal on the left and a page on the right, as `panels:get-layout` returns it. */
 function desktopSplit(focusedGroupId: string, direction: 'row' | 'column' = 'row'): SessionPanelLayout {
@@ -68,12 +90,12 @@ describe('moving tabs', () => {
   const split: SplitState = { left: 'chat', right: 'page', focus: 'left' };
 
   it('an agent open goes beside the left tab without taking focus', () => {
-    expect(followOpen({ left: 'chat', right: null, focus: 'left' }, 'page', 'split', true)).toEqual(split);
-    expect(followOpen(split, 'file', 'split', true)).toEqual({ left: 'chat', right: 'file', focus: 'left' });
+    expect(followOpen({ left: 'chat', right: null, focus: 'left' }, 'page', 'split', 'right')).toEqual(split);
+    expect(followOpen(split, 'file', 'split', 'right')).toEqual({ left: 'chat', right: 'file', focus: 'left' });
   });
 
   it('folded, an agent open shows the tab, and the split comes back on unfold', () => {
-    const folded = followOpen(split, 'file', 'split', false);
+    const folded = followOpen(split, 'file', 'split', undefined);
     expect(focusedTab(folded)).toBe('file');
     expect(folded.right).toBe('page');
   });
@@ -96,5 +118,45 @@ describe('moving tabs', () => {
     const swapped = openBeside(split, 'chat');
     expect(swapped).toEqual({ left: 'page', right: 'chat', focus: 'right' });
     expect(focusedTab(swapped)).toBe('chat');
+  });
+});
+
+describe('where a tab opens when Home is docked', () => {
+  const alone: SplitState = { left: 'chat', right: null, focus: 'left' };
+  const split: SplitState = { left: 'chat', right: 'page', focus: 'left' };
+
+  it('agents and terminals belong on the left, every other tab on the right', () => {
+    expect((['chat', 'terminal'] as const).map(homeColumn)).toEqual(['left', 'left']);
+    expect((['browser', 'explorer', 'diff', 'editor', 'file-diff', 'logs', 'device', 'placeholder'] as const).map(homeColumn))
+      .toEqual(['right', 'right', 'right', 'right', 'right', 'right', 'right', 'right']);
+  });
+
+  it('a page picked while the chat has focus opens on the right, and the chat stays', () => {
+    expect(selectTab(alone, 'page', 'right')).toEqual({ left: 'chat', right: 'page', focus: 'right' });
+    expect(selectTab(split, 'file', 'right')).toEqual({ left: 'chat', right: 'file', focus: 'right' });
+  });
+
+  it('a terminal picked while the page has focus opens on the left, and the page stays', () => {
+    expect(selectTab({ ...split, focus: 'right' }, 'term', 'left')).toEqual({ left: 'term', right: 'page', focus: 'left' });
+  });
+
+  it('a tab the person moved keeps its column: picking it only focuses it', () => {
+    // A chat opened beside, and a page shown alone.
+    expect(selectTab({ left: 'term', right: 'chat', focus: 'left' }, 'chat', 'left')).toEqual({ left: 'term', right: 'chat', focus: 'right' });
+    expect(selectTab({ left: 'page', right: null, focus: 'left' }, 'page', 'right')).toEqual({ left: 'page', right: null, focus: 'left' });
+  });
+
+  it('with no left tab (an approval showing its own card), any tab opens on the left', () => {
+    // The approval screen draws no right column, so a Diff sent there would never show.
+    const card: SplitState = { left: null, right: null, focus: 'left' };
+    expect(selectTab(card, 'diff', 'right')).toEqual({ left: 'diff', right: null, focus: 'left' });
+    expect(selectTab(card, 'chat', 'left')).toEqual({ left: 'chat', right: null, focus: 'left' });
+    expect(followOpen(card, 'page', undefined, 'right')).toEqual({ left: 'page', right: null, focus: 'left' });
+  });
+
+  it('a tab the host brings forward goes to its column too, unless it asked to open beside', () => {
+    expect(followOpen(split, 'term', 'tab', 'left')).toEqual({ left: 'term', right: 'page', focus: 'left' });
+    expect(followOpen(alone, 'page', undefined, 'right')).toEqual({ left: 'chat', right: 'page', focus: 'right' });
+    expect(followOpen(alone, 'term', 'split', 'left')).toEqual({ left: 'chat', right: 'term', focus: 'left' });
   });
 });
