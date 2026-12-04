@@ -8,8 +8,9 @@ struct NeedsYouWidget: Widget {
   let kind = "PaneNeedsYouWidget"
 
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: kind, provider: PaneTimelineProvider()) { entry in
+    AppIntentConfiguration(kind: kind, intent: AppearanceIntent.self, provider: PaneTimelineProvider()) { entry in
       NeedsYouWidgetView(entry: entry)
+        .environment(\.appearance, entry.appearance)
     }
     .configurationDisplayName("Needs you")
     .description("What is waiting on your answer, and what your agents are doing.")
@@ -406,7 +407,8 @@ private extension NeedsContent {
 }
 
 /// A further question in the large size: who asks, the question, "Open".
-private struct QuestionRow: View {
+/// Recent Panes set to Show Pinned lists what waits outside the pins with it.
+struct QuestionRow: View {
   let question: WaitingQuestion
   let now: Date
 

@@ -72,12 +72,15 @@ struct UnreachableNote: Equatable {
   var note: String
 }
 
-/// Home's four counts. Nil is a count the phone can't vouch for: it draws a dash.
+/// Home's four counts (All panes, Needs you, Working, Pinned), and Ready,
+/// which the Needs you widget still draws. Nil is a count the phone can't
+/// vouch for: it draws a dash.
 struct PaneCounts: Equatable {
   var all: Int?
   var needs: Int?
   var working: Int?
   var ready: Int?
+  var pinned: Int?
 }
 
 struct WidgetSnapshot: Equatable {
@@ -97,6 +100,8 @@ struct WidgetSnapshot: Equatable {
   var waiting: [WaitingQuestion]
   var working: [PaneRow]
   var ready: [PaneRow]
+  /// The first pinned Pane: the lock screen's rectangular Recent Panes shows it.
+  var topPin: PaneRow?
 
   /// What the widgets draw before the app has saved anything they can read.
   static let loading = WidgetSnapshot(
@@ -109,7 +114,8 @@ struct WidgetSnapshot: Equatable {
     recent: [],
     waiting: [],
     working: [],
-    ready: []
+    ready: [],
+    topPin: nil
   )
 }
 
@@ -120,7 +126,7 @@ enum PaneLinks {
   static let all = URL(string: "pane://home?tile=all")!
   static let needs = URL(string: "pane://home?tile=needs")!
   static let working = URL(string: "pane://home?tile=working")!
-  static let ready = URL(string: "pane://home?tile=ready")!
+  static let pinned = URL(string: "pane://home?tile=pinned")!
 
   /// A link from the snapshot. Anything that is not one of the app's own
   /// `pane://` links opens Home instead, so a bad file can't send a tap elsewhere.
@@ -139,12 +145,13 @@ enum SnapshotStore {
   /// The saved snapshot, or the loading state when the file is missing,
   /// unreadable, or written by a version of the app this extension doesn't know.
   static func load() -> WidgetSnapshot {
-    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
-      return .loading
-    }
-    let file = container.appendingPathComponent(folder, isDirectory: true).appendingPathComponent(fileName)
-    guard let data = try? Data(contentsOf: file) else { return .loading }
+    guard let folder = folderURL(), let data = try? Data(contentsOf: folder.appendingPathComponent(fileName)) else { return .loading }
     return decode(data)
+  }
+
+  /// The widgets' folder in the app group, or nil in a build without the group.
+  static func folderURL() -> URL? {
+    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appendingPathComponent(folder, isDirectory: true)
   }
 
   static func decode(_ data: Data) -> WidgetSnapshot {
@@ -283,6 +290,7 @@ extension PaneCounts: Decodable {
     needs = fields.count("needs")
     working = fields.count("working")
     ready = fields.count("ready")
+    pinned = fields.count("pinned")
   }
 }
 
@@ -301,5 +309,6 @@ extension WidgetSnapshot: Decodable {
     waiting = fields.list("waiting", of: WaitingQuestion.self)
     working = fields.list("working", of: PaneRow.self)
     ready = fields.list("ready", of: PaneRow.self)
+    topPin = fields.value("topPin", as: PaneRow.self)
   }
 }

@@ -108,6 +108,14 @@ token is created, so any working Deepgram key will do, whatever its role. While
 the window shows another computer, the audio goes to that computer's voice
 stream, since it holds the key.
 
+Live dictation hears any language Deepgram Nova-3 transcribes in its
+Multilingual mode, including a switch of language mid-sentence. To transcribe
+English only, which costs about 20% less, choose **English** under
+**Settings › Integrations › Voice transcription › Live dictation language**.
+The setting belongs to the computer that holds the key, so it applies to every
+way of dictating through that computer: the desktop mic, R2, the phone app, the
+web client and glasses. Recorded dictation (fal) transcribes English.
+
 The sentences and the settings addresses are in
 `shared/voice/microphoneAccess.ts`; `main/src/ipc/microphone.ts` reads what
 the OS allows and opens the page.

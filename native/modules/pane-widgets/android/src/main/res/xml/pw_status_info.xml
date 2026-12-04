@@ -20,4 +20,6 @@
   android:resizeMode="horizontal|vertical"
   android:widgetCategory="home_screen"
   android:previewImage="@drawable/pw_preview_status"
+  android:configure="expo.modules.panewidgets.WidgetAppearanceActivity"
+  android:widgetFeatures="reconfigurable|configuration_optional"
   android:updatePeriodMillis="0" />

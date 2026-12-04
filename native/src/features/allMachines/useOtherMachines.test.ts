@@ -18,10 +18,8 @@ vi.mock('@/daemon/machines', () => ({
     },
   }),
 }));
-vi.mock('@/daemon/readOnlyReads', () => ({ readUnlessRefused: (_profile: unknown, _channel: string, read: () => unknown) => read() }));
-vi.mock('@/features/sessions/hooks', () => ({ sessionsUnavailable: (error: Error | null) => error?.message.includes('No Pane daemon command registered') ?? false }));
 
-const profile = { id: 'devbox', label: 'Parsa-DevBox' } as RemotePaneConnectionProfile;
+const profile = { id: 'devbox', label: 'Parsa-DevBox', token: 'token' } as RemotePaneConnectionProfile;
 const everything = {
   'sessions:get-all-with-projects': [],
   'runpane:workspace:state': { entries: [] },

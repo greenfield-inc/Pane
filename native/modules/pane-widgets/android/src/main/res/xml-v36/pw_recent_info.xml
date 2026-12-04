@@ -21,4 +21,6 @@
   android:resizeMode="horizontal|vertical"
   android:widgetCategory="home_screen|not_keyguard"
   android:previewImage="@drawable/pw_preview_recent"
+  android:configure="expo.modules.panewidgets.WidgetAppearanceActivity"
+  android:widgetFeatures="reconfigurable|configuration_optional"
   android:updatePeriodMillis="0" />
