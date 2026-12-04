@@ -248,11 +248,33 @@ describe('reads bound to the checked file', () => {
 describe('reads bound to the checked file, to the nanosecond', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('refuses a same-size rewrite that keeps the modification time (within one tick): its change time moved', async () => {
+  it('refuses an open file whose modification or change time differs by a nanosecond from the probe', async () => {
     const { mock } = workspace();
     const file = path.join(mock, 'page.html');
     write(file, '<p>one</p>');
-    // A whole-second modification time, put back after the rewrite: only the change time tells them apart.
+    // Injected: the same file, size and identity, one time off by 1 ns (a rewrite within one tick).
+    for (const shift of [{ mtimeNs: 1n }, { ctimeNs: 1n }]) {
+      const real = descriptorStat.of;
+      const stat = vi.spyOn(descriptorStat, 'of').mockImplementation(async (handle) => {
+        const found = await real(handle);
+        // SAFETY: the copy keeps BigIntStats' prototype (isFile and the rest); only one time moves.
+        const moved = Object.assign(Object.create(Object.getPrototypeOf(found)) as fs.BigIntStats, found);
+        if ('mtimeNs' in shift) moved.mtimeNs = found.mtimeNs + shift.mtimeNs;
+        else moved.ctimeNs = found.ctimeNs + shift.ctimeNs;
+        return moved;
+      });
+      expect(await readServed(file, 100)).toEqual({ refused: 'changed' });
+      stat.mockRestore();
+    }
+    expect(await readServed(file, 100)).toEqual({ bytes: Buffer.from('<p>one</p>') });
+  });
+
+  // Windows moves a file's change time on the system clock's tick (~15 ms), so a rewrite within
+  // one tick isn't seen there by any stat: this is the real-disk case where the platform keeps it.
+  it.skipIf(process.platform === 'win32')('refuses a same-size rewrite on disk that puts the modification time back', async () => {
+    const { mock } = workspace();
+    const file = path.join(mock, 'page.html');
+    write(file, '<p>one</p>');
     fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
     const rewrite = (target: string) => {
       fs.writeFileSync(target, '<p>two</p>');

@@ -8,7 +8,9 @@ import path from 'path';
  * final link, and the open file is bound to the probe before a byte is read: the same device and
  * inode (as bigints, so Windows' file ids compare exactly), the same size, and the same
  * modification and change times in nanoseconds (a same-size rewrite within one millisecond still
- * moves the change time), a regular file. Node has no openat(), so this identity check is what ties the read to the file
+ * moves the change time; on Windows the change time moves on the clock's ~15 ms tick, so there
+ * a same-size rewrite within one tick that restores the modification time isn't visible to any
+ * stat), a regular file. Node has no openat(), so this identity check is what ties the read to the file
  * that was checked: whatever path or folder was swapped in between, a different file is refused,
  * and the checked file is inside the root. After the read the open file and its path are checked
  * again, so a file that changed while it was read is refused too. Reads stop at their cap.
