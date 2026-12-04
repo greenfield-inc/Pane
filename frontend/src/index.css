@@ -77,6 +77,25 @@ code,
   user-select: text;
 }
 
+/*
+ * Approvals are read and quoted (T-180): a card's words opt back in. Its controls stay chrome,
+ * except an option that carries `data-copyable`, whose label and note a drag selects;
+ * `notePress` and `endsTextSelection` (utils/textSelection.ts) keep that drag from picking the
+ * option. A secret's field is a password input, which never copies.
+ */
+.pane-copyable,
+[data-pane-part="notify-card"] {
+  user-select: text;
+}
+
+:is(.pane-copyable, [data-pane-part="notify-card"]) :is(button, [role="button"], [role="tab"], summary, kbd, [aria-hidden="true"]) {
+  user-select: none;
+}
+
+:is(.pane-copyable, [data-pane-part="notify-card"]) :is(button, [role="button"])[data-copyable] {
+  user-select: text;
+}
+
 /* Keyboard focus on a control that draws no ring of its own gets the theme's
    ring instead of the browser's. `:where` keeps this at zero specificity, so any
    component ring or `outline-none` still wins. */

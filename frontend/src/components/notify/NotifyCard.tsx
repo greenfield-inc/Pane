@@ -12,6 +12,7 @@ import { SecretValueInput } from '../ui/SecretValueInput';
 import { ClampedText } from './ClampedText';
 import { HealthCardBody } from '../machineHealth/HealthCardBody';
 import { isHealthCard, remoteMachineName, reviewHealthCard, type HealthNotifyItem } from '../machineHealth/healthCardActions';
+import { endsTextSelection, notePress } from '../../utils/textSelection';
 
 /** The compact strip shows this many choices, then More. */
 const COMPACT_CHOICE_LIMIT = 4;
@@ -438,7 +439,10 @@ function Chip({ keyLabel, label, detail, shaded, recommended, onClick, tall, inb
   return (
     <button
       type="button"
-      onClick={onClick}
+      // A tall chip's label and note can be selected to copy; that drag picks nothing (T-180).
+      data-copyable={tall ? '' : undefined}
+      onMouseDown={tall ? notePress : undefined}
+      onClick={(event) => { if (!(tall && endsTextSelection(event))) onClick(); }}
       aria-pressed={tall ? shaded : undefined}
       title={tall ? undefined : label}
       className={cn(
