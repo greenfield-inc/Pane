@@ -8,7 +8,7 @@ import { clearPageAssetCache, inlinePageAssets, pageRoot, type InlineOptions } f
 import type { ImageResizer } from './resize';
 import { assetWarnings, cardPageWarnings, pageAssetWarnings } from './warnings';
 import { cssReferences } from './css';
-import { decodeReferences, srcsetCandidates } from './html';
+import { decodeReferences, htmlParts, srcsetCandidates } from './html';
 import { imageSize } from './imageSize';
 
 // Every root here is passed explicitly (`scopes`): nothing walks up looking for .git, so the suite
@@ -306,6 +306,15 @@ describe('parsers', () => {
     expect(decodeReferences('a&ampx=1')).toBe('a&ampx=1');
     expect(decodeReferences('&#128;')).toBe('\u20ac');
     expect(decodeReferences('&nosuch;')).toBeUndefined();
+  });
+
+  // CodeQL js/redos: a tag that never closes, with many repeated attribute starts, is read in one pass.
+  it('reads a hostile unterminated tag in linear time', () => {
+    const started = Date.now();
+    expect(htmlParts(`<A!=${'!!='.repeat(50_000)}`)).toEqual([]);
+    expect(htmlParts(`<A!${'!'.repeat(50_000)}`)).toEqual([]);
+    expect(htmlParts(`<img src=a.png ${'x '.repeat(50_000)}><p>`)).toHaveLength(2);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it('splits srcset candidates by the HTML rules', () => {

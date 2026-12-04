@@ -21,48 +21,89 @@ export type HtmlPart =
 /** Elements whose content is text: nothing in it is markup. */
 const RAW_TEXT = new Set(['script', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext']);
 
-// A comment, a doctype or processing instruction, CDATA, or a start tag with its attributes.
-const MARKUP = /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<\?[^>]*>|<([a-zA-Z][^\s/>]*)((?:[\s/]*(?:[^\s"'>/=][^\s"'>/=]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)[\s/]*>/g;
-const ATTRIBUTE = /([\s/]*)([^\s"'>/=][^\s"'>/=]*)(?:(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+const isSpace = (char: string | undefined) => char === ' ' || char === '\t' || char === '\n' || char === '\r' || char === '\f';
+const isLetter = (char: string | undefined) => char !== undefined && ((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z'));
+
+interface StartTag { name: string; end: number; attributes: HtmlAttribute[] }
+
+/**
+ * The start tag at `at` (its "<" followed by a letter), read in one pass as the HTML tokenizer reads
+ * it, or undefined when the page ends inside it (the parser drops such a tag). No regular
+ * expression: a hostile page can't make it backtrack.
+ */
+function startTag(html: string, at: number): StartTag | undefined {
+  let index = at + 1;
+  while (index < html.length && !isSpace(html[index]) && html[index] !== '/' && html[index] !== '>') index++;
+  const name = html.slice(at + 1, index).toLowerCase();
+  const attributes: HtmlAttribute[] = [];
+  const seen = new Set<string>();
+  while (index < html.length) {
+    const start = index;
+    while (index < html.length && (isSpace(html[index]) || html[index] === '/')) index++;
+    if (index >= html.length) return undefined;
+    if (html[index] === '>') return { name, end: index + 1, attributes };
+    // A name runs to whitespace, "/", ">" or "=" (an "=" can only start one).
+    const nameStart = index;
+    index++;
+    while (index < html.length && !isSpace(html[index]) && html[index] !== '/' && html[index] !== '>' && html[index] !== '=') index++;
+    const attributeName = html.slice(nameStart, index).toLowerCase();
+    let after = index;
+    while (after < html.length && isSpace(html[after])) after++;
+    let raw: string | undefined;
+    if (html[after] === '=') {
+      index = after + 1;
+      while (index < html.length && isSpace(html[index])) index++;
+      const quote = html[index];
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, index + 1);
+        if (close < 0) return undefined;
+        raw = html.slice(index + 1, close);
+        index = close + 1;
+      } else {
+        const valueStart = index;
+        while (index < html.length && !isSpace(html[index]) && html[index] !== '>') index++;
+        raw = html.slice(valueStart, index);
+      }
+    }
+    // A repeated attribute is dropped by the parser: only the first counts.
+    if (seen.has(attributeName)) continue;
+    seen.add(attributeName);
+    attributes.push({ name: attributeName, value: raw === undefined ? '' : decodeReferences(raw), start, end: index });
+  }
+  return undefined;
+}
 
 /** The page's start tags and style elements, in order. */
 export function htmlParts(html: string): HtmlPart[] {
   const parts: HtmlPart[] = [];
-  MARKUP.lastIndex = 0;
-  for (let match = MARKUP.exec(html); match; match = MARKUP.exec(html)) {
-    const name = match[1]?.toLowerCase();
-    if (!name) continue;
-    const tagEnd = match.index + match[0].length;
-    const attributes = parseAttributes(match[2] ?? '', match.index + 1 + match[1].length);
-    if (name === 'style' || RAW_TEXT.has(name)) {
-      const close = new RegExp(`</${name}[\\s/>]`, 'ig');
-      close.lastIndex = tagEnd;
-      const found = close.exec(html);
-      const bodyEnd = found ? found.index : html.length;
-      const closeEnd = found ? html.indexOf('>', found.index) + 1 || html.length : html.length;
-      if (name === 'style') parts.push({ kind: 'style', start: match.index, end: closeEnd, bodyStart: tagEnd, bodyEnd, attributes });
-      MARKUP.lastIndex = closeEnd;
-      continue;
+  let index = html.indexOf('<');
+  while (index >= 0 && index < html.length) {
+    let next = index + 1;
+    if (html.startsWith('<!--', index)) {
+      const close = html.indexOf('-->', index + 4);
+      next = close < 0 ? html.length : close + 3;
+    } else if (html[index + 1] === '!' || html[index + 1] === '?') {
+      // A doctype, CDATA or processing instruction: a bogus comment to the next ">".
+      const close = html.indexOf('>', index + 2);
+      next = close < 0 ? html.length : close + 1;
+    } else if (isLetter(html[index + 1])) {
+      const tag = startTag(html, index);
+      if (!tag) break;
+      next = tag.end;
+      if (tag.name === 'style' || RAW_TEXT.has(tag.name)) {
+        const close = new RegExp(`</${tag.name}[\\s/>]`, 'ig');
+        close.lastIndex = tag.end;
+        const found = close.exec(html);
+        const bodyEnd = found ? found.index : html.length;
+        next = found ? html.indexOf('>', found.index) + 1 || html.length : html.length;
+        if (tag.name === 'style') parts.push({ kind: 'style', start: index, end: next, bodyStart: tag.end, bodyEnd, attributes: tag.attributes });
+      } else {
+        parts.push({ kind: 'tag', name: tag.name, start: index, end: tag.end, attributes: tag.attributes });
+      }
     }
-    parts.push({ kind: 'tag', name, start: match.index, end: tagEnd, attributes });
+    index = html.indexOf('<', next);
   }
   return parts;
-}
-
-function parseAttributes(text: string, offset: number): HtmlAttribute[] {
-  const attributes: HtmlAttribute[] = [];
-  const seen = new Set<string>();
-  ATTRIBUTE.lastIndex = 0;
-  for (let match = ATTRIBUTE.exec(text); match; match = ATTRIBUTE.exec(text)) {
-    if (match[0] === '') { ATTRIBUTE.lastIndex++; continue; }
-    const name = match[2].toLowerCase();
-    // A repeated attribute is dropped by the parser: only the first counts.
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const raw = match[4] ?? match[5] ?? match[6];
-    attributes.push({ name, value: raw === undefined ? '' : decodeReferences(raw), start: offset + match.index, end: offset + match.index + match[0].length });
-  }
-  return attributes;
 }
 
 /** The named character references this decoder knows (the ones a path or URL plausibly holds). */
@@ -116,7 +157,6 @@ export interface SrcsetCandidate {
 /** A srcset's candidates, by the HTML standard's parsing rules: a URL runs to whitespace, a trailing comma ends it, descriptors run to a comma outside brackets. */
 export function srcsetCandidates(value: string): SrcsetCandidate[] {
   const candidates: SrcsetCandidate[] = [];
-  const isSpace = (char: string | undefined) => char === ' ' || char === '\t' || char === '\n' || char === '\r' || char === '\f';
   let index = 0;
   while (index < value.length) {
     while (index < value.length && (isSpace(value[index]) || value[index] === ',')) index++;
