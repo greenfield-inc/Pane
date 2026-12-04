@@ -433,6 +433,8 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed th
   const sessionRow = (name: string) => sessionRows(page).filter({ hasText: name });
   const paneRow = (name: string) => page.getByTestId('all-machines-pane-row').filter({ hasText: name });
   await page.setViewportSize({ width: 1280, height: 900 });
+  // Off the rows: a hovered row lifts its faint text (index.css).
+  await page.mouse.move(1200, 880);
   await expect(sessionRows(page)).toHaveCount(6);
   await expect(page.getByTestId('all-machines-pane-row')).toHaveCount(7);
   await page.screenshot({ path: testInfo.outputPath(`paused-and-offline-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
@@ -983,6 +985,26 @@ test('typing a digit in the mark editor\'s letter field sets the mark instead of
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Showing all machines. Switch machine' })).toBeVisible();
   await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
+});
+
+test('the mark editor rings a colour another machine shows and names it, and still lets it be picked (D-46)', async ({ page }) => {
+  await openAllMachines(page);
+  await page.getByRole('button', { name: 'Showing all machines. Switch machine' }).click();
+  await page.getByRole('menuitemradio', { name: /travel-laptop/ }).hover();
+  await page.getByRole('button', { name: 'Change the mark for travel-laptop' }).click();
+  const popover = page.getByRole('dialog', { name: 'Mark for travel-laptop' });
+  // build-box's colour says whose it is, in its name and its tooltip; travel-laptop's own does not.
+  const taken = popover.getByRole('radio', { name: /, used by B$/ });
+  await expect(taken).toHaveCount(1);
+  await expect(taken).toHaveAttribute('title', 'Used by B');
+  await expect(taken).toHaveAttribute('aria-checked', 'false');
+  await expect(popover.getByRole('radio', { checked: true })).not.toHaveAccessibleName(/used by/);
+  await expect(popover.getByTestId('machine-mark-used')).toHaveText('Ringed: used by another machine');
+  // Picking it anyway is allowed: the list settles the clash (a pick keeps its colour over an automatic one).
+  const color = (await taken.getAttribute('aria-label'))?.split(',')[0] ?? '';
+  await taken.click();
+  await expect(popover.getByRole('radio', { name: color, exact: true })).toHaveAttribute('aria-checked', 'true');
+  expect(await (await mock(page)).evaluate(api => api.getConfig().machineMarks ?? null)).toEqual({ 'travel-laptop': { color } });
 });
 
 // P6, journey 9: machines by key.
