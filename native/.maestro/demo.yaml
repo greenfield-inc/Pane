@@ -8,9 +8,26 @@ name: Try the demo
     id: demo-badge
 - assertNotVisible: "Allow.*Notifications.*"
 
-# Autopilot's bar is on Home whichever tile is selected: the first launch is on All panes.
+# Autopilot's bar is pinned on Home: on the first launch (All panes), on another tile, and while
+# a search replaces the tiles.
 - assertVisible:
     id: autopilot-row
+- tapOn:
+    id: home-tile-working
+- assertVisible:
+    id: autopilot-row
+- tapOn:
+    id: panes-search
+- inputText: "zzz"
+- assertVisible:
+    id: panes-no-results
+- assertVisible:
+    id: autopilot-row
+- tapOn:
+    id: panes-search-clear
+- hideKeyboard
+- tapOn:
+    id: home-tile-all
 
 # A waiting question: open its Cover sheet, then pick a choice on its approval tab; once the agent
 # has it, the screen steps to the next one and the question leaves home's Needs you.
