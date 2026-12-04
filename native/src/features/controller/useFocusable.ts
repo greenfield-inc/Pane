@@ -4,6 +4,7 @@ import { Dimensions, type View } from 'react-native';
 import type { ControllerContext } from '@shared/controller/bindings';
 
 import { ScreenFocus } from '@/daemon/screenFocus';
+import { RowShape } from '@/ui/RowShape';
 
 import { useControllerState } from './controllerState';
 import { ColumnActive, FocusListContext, FocusScopeKey } from './focusContext';
@@ -35,6 +36,12 @@ export function useFocusable({ onActivate, preferred, context, enabled: wanted =
   const ref = useRef<View>(null);
   const scope = useContext(FocusScopeKey);
   const list = useContext(FocusListContext);
+  // Read through a ref, so a row moving within its group (its corners change) keeps its registration and focus.
+  const corners = use(RowShape);
+  const shape = useRef(corners);
+  useEffect(() => {
+    shape.current = corners;
+  });
   const activate = useEffectEvent(onActivate);
   useEffect(() => {
     if (!enabled) return;
@@ -54,6 +61,7 @@ export function useFocusable({ onActivate, preferred, context, enabled: wanted =
       },
       reveal: list?.reveal,
       onEdge: list?.onEdge,
+      corners: () => shape.current,
     });
     // A screen or sheet opening while the controller is in use lands on its preferred control:
     // the first one to mount in a commit wins, so a list of recommended options starts at the top.

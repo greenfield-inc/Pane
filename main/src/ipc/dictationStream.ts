@@ -21,6 +21,8 @@ import { boundary, decodeOptionalBoundary } from '../../../shared/validation/bou
 import { rejectWithPaneErrorText } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import type { ConfigManager } from '../services/configManager';
+import { dictationLanguageOf } from '../../../shared/voice/deepgramLive';
+import type { VoiceDictationLanguage } from '../../../shared/types/voiceTranscription';
 import { relayDeepgramLive, relayHostVoiceStream, savedDeepgramKey, type VoiceRelayClient } from '../services/voiceStreamRelay';
 
 const OPEN = 1;
@@ -49,6 +51,8 @@ interface IpcMainLike {
 export interface DictationStreamHost {
   /** The Deepgram key saved on this computer, if any. */
   deepgramApiKey(): string | undefined;
+  /** The dictation language saved on this computer. */
+  dictationLanguage(): VoiceDictationLanguage;
   /** The computer the window shows when it is not this one; throws when that computer is not connected. */
   remoteHost(): { label: string; openVoiceStream(): WebSocket } | null;
   /** Deepgram's streaming API unless a test says otherwise. */
@@ -141,6 +145,7 @@ function rawDataBuffer(data: RawData): Buffer {
 export function desktopDictationStreamHost(configManager: Pick<ConfigManager, 'getConfig'>): DictationStreamHost {
   return {
     deepgramApiKey: () => savedDeepgramKey(configManager.getConfig()),
+    dictationLanguage: () => dictationLanguageOf(configManager.getConfig()),
     remoteHost: () => {
       if (!remotePaneClientController.isRemoteModeActive()) return null;
       const client = remotePaneClientController.getActiveRemoteClient();
@@ -191,7 +196,7 @@ export function registerDictationStreamHandlers(ipcMain: IpcMainLike, host: Dict
     }
     const onOpen = () => client.markOpen();
     if (remote) relayHostVoiceStream(client, remote.openVoiceStream(), remote.label, onOpen);
-    else if (key) relayDeepgramLive(client, key, host.deepgramListenEndpoint, onOpen);
+    else if (key) relayDeepgramLive(client, key, { endpoint: host.deepgramListenEndpoint, language: host.dictationLanguage(), onOpen });
   });
 
   ipcMain.handle('dictation-stream:open', event => rejectWithPaneErrorText(open(event.sender)));

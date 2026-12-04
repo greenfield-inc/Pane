@@ -3771,7 +3771,7 @@ test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves
   await expect(split.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) sends$/);
   await split.getByRole('radio', { name: /Rename it/ }).focus();
   await page.keyboard.press('Shift+Enter');
-  await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] } }]);
+  await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] }, version: 1 }]);
   await emit({ ...waiting, items: [realUse, q20, { ...q21, state: 'sent', answerSummary: 'Rename it' }], queue: ['q20', 'real-use'] });
   await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
   await expect(split.getByTestId('approval-sent-before')).toContainText('Sent “Rename it” to Plan demo');
@@ -3808,7 +3808,7 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   await split.getByRole('radio', { name: /Rename it/ }).focus();
   await page.keyboard.press('1');
   await page.keyboard.press('ControlOrMeta+Enter');
-  await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] } }]);
+  await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] }, version: 1 }]);
   await emit({ ...waiting, items: [realUse, q20, { ...q21, state: 'sent', answerSummary: 'Rename it' }], queue: ['q20', 'real-use'] });
   await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
   await expect(split.getByTestId('approval-sent-before')).toContainText('Sent “Rename it” to Plan demo');
