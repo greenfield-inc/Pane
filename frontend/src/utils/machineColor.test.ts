@@ -67,6 +67,7 @@ const slotColors = (theme: keyof typeof THEME_PALETTES) => Array.from({ length: 
 
 // SAFETY: THEME_PALETTES is a generated object literal, so its keys are exactly its theme ids.
 const THEMES = Object.keys(THEME_PALETTES) as Array<keyof typeof THEME_PALETTES>;
+// SAFETY: every generated palette's theme id is a THEME_CLASSES key, whose value is a list of class names.
 const LIGHT_THEMES = THEMES.filter((theme) => (THEME_CLASSES[theme] as readonly string[]).includes('light'));
 
 describe('machine colours are clearly apart (D-42)', () => {
