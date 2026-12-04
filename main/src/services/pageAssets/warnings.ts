@@ -47,6 +47,9 @@ export function assetWarnings(name: string, result: InlineResult, kind: 'link' |
     const named = result.remoteMore ? `${list(result.remote)} and ${result.remoteMore} more` : list(result.remote);
     warnings.push(`${name} is a Summary page, which loads nothing from the network, so ${named} won't show. Save ${result.remote.length === 1 ? 'it' : 'them'} beside the page and reference ${result.remote.length === 1 ? 'it' : 'them'} by a relative path.`);
   }
+  if (result.busy) {
+    warnings.push(`Pane was busy reading other pages, so ${name} wasn't checked and its files would not have been sent. Check again in a moment.`);
+  }
   if (result.fellBack) {
     warnings.push(`${name} passes ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB even with its images as placeholders, so another machine gets it without any of its files. Make the page smaller or split it.`);
   }

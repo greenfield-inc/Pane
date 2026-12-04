@@ -3,6 +3,23 @@ import os from 'os';
 import path from 'path';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 
+/** How long the system thumbnailer may take before the image is decoded here instead. */
+const THUMBNAIL_TIMEOUT_MS = 10_000;
+
+/** `work`'s value, or `fallback` once `ms` pass first. The work itself isn't stopped; nothing waits on it. */
+export async function withTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Downscales an image wider than `width`: the smaller encoding, or null when it can't. */
 export type ImageResizer = (bytes: Buffer, type: string, width: number) => Promise<{ bytes: Buffer; type: string } | null>;
 
@@ -13,9 +30,16 @@ interface NativeImageLike {
   toPNG(): Buffer;
   toJPEG(quality: number): Buffer;
 }
-interface NativeImageModule {
+export interface NativeImageModule {
   createFromBuffer(buffer: Buffer): NativeImageLike;
   createThumbnailFromPath?(file: string, size: { width: number; height: number }): Promise<NativeImageLike>;
+}
+
+/** Tests: a stand-in nativeImage, whether the system thumbnailer is used, and how long it may take. */
+interface ResizerOptions {
+  native?: NativeImageModule;
+  thumbnails?: boolean;
+  thumbnailTimeoutMs?: number;
 }
 
 function nativeImageModule(): NativeImageModule | undefined {
@@ -43,18 +67,21 @@ function smallerEncoding(image: NativeImageLike): { bytes: Buffer; type: string 
  * through the system's thumbnailer on a private copy; elsewhere (or when that fails) the image is
  * decoded here, which the caller only asks for within its pixel limits.
  */
-export function nativeImageResizer(): ImageResizer {
-  const native = nativeImageModule();
+export function nativeImageResizer(options: ResizerOptions = {}): ImageResizer {
+  const native = options.native ?? nativeImageModule();
+  const thumbnails = options.thumbnails ?? (process.platform === 'darwin' || process.platform === 'win32');
+  const timeoutMs = options.thumbnailTimeoutMs ?? THUMBNAIL_TIMEOUT_MS;
   return async (bytes, type, width) => {
     if (!native) return null;
-    if (native.createThumbnailFromPath && (process.platform === 'darwin' || process.platform === 'win32')) {
+    if (native.createThumbnailFromPath && thumbnails) {
       const folder = await fsp.mkdtemp(path.join(os.tmpdir(), 'pane-page-image-'));
       try {
         const file = path.join(folder, type === 'image/png' ? 'image.png' : 'image.jpg');
         await fsp.writeFile(file, bytes, { mode: 0o600 });
-        const thumbnail = await native.createThumbnailFromPath(file, { width, height: width * 4 });
-        const size = thumbnail.isEmpty() ? undefined : thumbnail.getSize();
-        if (size && size.width <= width && size.width >= width / 2) return smallerEncoding(thumbnail);
+        // A thumbnailer that never answers doesn't hold the pass: past the timeout the image is decoded here.
+        const thumbnail = await withTimeout(native.createThumbnailFromPath(file, { width, height: width * 4 }).catch(() => undefined), timeoutMs, undefined);
+        const size = !thumbnail || thumbnail.isEmpty() ? undefined : thumbnail.getSize();
+        if (thumbnail && size && size.width <= width && size.width >= width / 2) return smallerEncoding(thumbnail);
       } catch {
         // Fall through to the in-process decode.
       } finally {

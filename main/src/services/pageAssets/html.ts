@@ -14,7 +14,7 @@ export interface HtmlAttribute {
   end: number;
 }
 
-export type HtmlPart =
+type HtmlPart =
   | { kind: 'tag'; name: string; start: number; end: number; attributes: HtmlAttribute[] }
   | { kind: 'style'; start: number; end: number; bodyStart: number; bodyEnd: number; attributes: HtmlAttribute[] };
 
@@ -73,9 +73,23 @@ function startTag(html: string, at: number): StartTag | undefined {
   return undefined;
 }
 
-/** The page's start tags and style elements, in order. */
-export function htmlParts(html: string): HtmlPart[] {
+/** Attributes a page's files are named in: a tag with none of them is not kept. */
+const REFERENCE_ATTRIBUTES = new Set(['src', 'srcset', 'poster', 'href', 'xlink:href', 'style']);
+
+/** The tags kept for a page, and whether the scan stopped at its limit (the rest is left as written). */
+export interface HtmlScan {
+  parts: HtmlPart[];
+  truncated: boolean;
+}
+
+/**
+ * The page's start tags that can name a file, and its style elements, in order. At most
+ * `tagLimit` start tags are read: past that the scan stops, so the work and what is held stay
+ * bounded however many tags a page has.
+ */
+export function htmlParts(html: string, tagLimit = Number.POSITIVE_INFINITY): HtmlScan {
   const parts: HtmlPart[] = [];
+  let tags = 0;
   let index = html.indexOf('<');
   while (index >= 0 && index < html.length) {
     let next = index + 1;
@@ -87,6 +101,7 @@ export function htmlParts(html: string): HtmlPart[] {
       const close = html.indexOf('>', index + 2);
       next = close < 0 ? html.length : close + 1;
     } else if (isLetter(html[index + 1])) {
+      if (++tags > tagLimit) return { parts, truncated: true };
       const tag = startTag(html, index);
       if (!tag) break;
       next = tag.end;
@@ -97,13 +112,13 @@ export function htmlParts(html: string): HtmlPart[] {
         const bodyEnd = found ? found.index : html.length;
         next = found ? html.indexOf('>', found.index) + 1 || html.length : html.length;
         if (tag.name === 'style') parts.push({ kind: 'style', start: index, end: next, bodyStart: tag.end, bodyEnd, attributes: tag.attributes });
-      } else {
+      } else if (tag.attributes.some(attribute => REFERENCE_ATTRIBUTES.has(attribute.name))) {
         parts.push({ kind: 'tag', name: tag.name, start: index, end: tag.end, attributes: tag.attributes });
       }
     }
     index = html.indexOf('<', next);
   }
-  return parts;
+  return { parts, truncated: false };
 }
 
 /** The named character references this decoder knows (the ones a path or URL plausibly holds). */

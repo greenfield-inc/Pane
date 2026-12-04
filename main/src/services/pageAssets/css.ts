@@ -217,6 +217,8 @@ export interface CssScan {
  */
 export function cssReferences(text: string, tokenLimit = Number.POSITIVE_INFINITY): CssScan {
   const tokens = tokenize(text, tokenLimit);
+  // Stopped at the cap before the end of the text: a rule still open at the last token is cut off, not ended.
+  const truncated = tokens.length >= tokenLimit && (tokens.at(-1)?.end ?? 0) < text.length;
   const found: CssReference[] = [];
   let braces = 0;
   // Function names open around the current token, innermost last.
@@ -233,7 +235,7 @@ export function cssReferences(text: string, tokenLimit = Number.POSITIVE_INFINIT
       const keyword = token.type === 'at' ? token.value.toLowerCase() : '';
       if (keyword === 'import') {
         // After an ordinary rule a browser ignores the @import: it is left as written, and nothing in it loads.
-        const rule = importsClosed ? { next: skipRule(tokens, index) } : importRule(text, tokens, index);
+        const rule = importsClosed ? { next: skipRule(tokens, index) } : importRule(text, tokens, index, truncated);
         if ('reference' in rule) found.push(rule.reference);
         // Valid or not, the rule ends where its reading stopped: never read twice.
         index = rule.next - 1;
@@ -269,7 +271,7 @@ export function cssReferences(text: string, tokenLimit = Number.POSITIVE_INFINIT
       found.push({ kind: 'url', start: token.start, end: token.end, value: token.value });
     }
   }
-  return { references: found, tokens: tokens.length, truncated: tokens.length >= tokenLimit };
+  return { references: found, tokens: tokens.length, truncated };
 }
 
 /** An at-rule's prelude ends at `;` (a statement) rather than `{` (a block), looking no further than either. */
@@ -297,8 +299,12 @@ function skipRule(tokens: Token[], at: number): number {
   return tokens.length;
 }
 
-/** An @import rule from its at-keyword: target, conditions, and the token after its `;`; else where the invalid rule ends. */
-function importRule(text: string, tokens: Token[], at: number): ImportRead {
+/**
+ * An @import rule from its at-keyword: target, conditions, and the token after its `;`; else where
+ * the invalid rule ends. `truncated`: the tokens stop at the cap, so a rule that runs past the last
+ * one isn't known to end there, and is left as written.
+ */
+function importRule(text: string, tokens: Token[], at: number, truncated: boolean): ImportRead {
   let index = at + 1;
   while (index < tokens.length && !significant(tokens[index])) index++;
   const target = tokens[index];
@@ -344,6 +350,7 @@ function importRule(text: string, tokens: Token[], at: number): ImportRead {
   let end = media;
   while (end < tokens.length && tokens[end].type !== ';' && tokens[end].type !== '{') end++;
   if (tokens[end]?.type === '{') return { next: skipRule(tokens, at) };
+  if (end >= tokens.length && truncated) return { next: tokens.length };
   const mediaText = text.slice(tokens[media]?.start ?? text.length, tokens[end]?.start ?? text.length).trim();
   if (mediaText) conditions.media = mediaText;
   const stop = tokens[end] ? tokens[end].end : text.length;

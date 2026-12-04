@@ -6,8 +6,9 @@ import path from 'path';
  * Reading a file a page references, without leaving the folder it may read from. A path is
  * probed (its real path inside the root, its identity and size), then opened without following a
  * final link, and the open file is bound to the probe before a byte is read: the same device and
- * inode (as bigints, so Windows' file ids compare exactly), the same size and modification time,
- * a regular file. Node has no openat(), so this identity check is what ties the read to the file
+ * inode (as bigints, so Windows' file ids compare exactly), the same size, and the same
+ * modification and change times in nanoseconds (a same-size rewrite within one millisecond still
+ * moves the change time), a regular file. Node has no openat(), so this identity check is what ties the read to the file
  * that was checked: whatever path or folder was swapped in between, a different file is refused,
  * and the checked file is inside the root. After the read the open file and its path are checked
  * again, so a file that changed while it was read is refused too. Reads stop at their cap.
@@ -24,8 +25,9 @@ export interface Probe {
   dev?: string;
   ino?: string;
   size?: number;
-  mtimeMs?: number;
-  ctimeMs?: number;
+  /** Modification and change times in nanoseconds, as decimal strings of their bigint values. */
+  mtimeNs?: string;
+  ctimeNs?: string;
 }
 
 export type ReadRefusal = 'outside' | 'missing' | 'not-file' | 'too-large' | 'changed';
@@ -76,7 +78,7 @@ export async function probe(logical: string, root: string): Promise<Probe> {
   } catch {
     return { logical, state: 'missing', canonical };
   }
-  const known = { logical, canonical, dev: String(stat.dev), ino: String(stat.ino), size: Number(stat.size), mtimeMs: Number(stat.mtimeMs), ctimeMs: Number(stat.ctimeMs) };
+  const known = { logical, canonical, dev: String(stat.dev), ino: String(stat.ino), size: Number(stat.size), mtimeNs: String(stat.mtimeNs), ctimeNs: String(stat.ctimeNs) };
   return { ...known, state: stat.isFile() ? 'file' : 'not-file' };
 }
 
@@ -104,11 +106,14 @@ async function sameChain(chain: ChainLink[]): Promise<boolean> {
   return true;
 }
 
-/** The open file is the file the probe checked: same identity, size and modification time. */
+/** The open file is the file the probe checked: same identity, size, and modification and change times to the nanosecond. */
 function isProbed(stat: fs.BigIntStats, found: Probe): boolean {
-  return String(stat.dev) === found.dev && String(stat.ino) === found.ino
-    && Number(stat.size) === found.size && Number(stat.mtimeMs) === found.mtimeMs;
+  return String(stat.dev) === found.dev && String(stat.ino) === found.ino && Number(stat.size) === found.size
+    && String(stat.mtimeNs) === found.mtimeNs && String(stat.ctimeNs) === found.ctimeNs;
 }
+
+/** Test seam: how an open file is stat'ed. */
+export const descriptorStat = { of: (handle: fsp.FileHandle) => handle.stat({ bigint: true }) };
 
 /**
  * The file's bytes, up to `cap`, read from the file a probe found inside `root` (a real path).
@@ -131,31 +136,40 @@ export async function readInside(found: Probe, root: string, cap: number, hooks?
     return { refused: code === 'ELOOP' || code === 'EMLINK' ? 'changed' : 'missing' };
   }
   try {
-    const opened = await handle.stat({ bigint: true });
-    if (!opened.isFile()) return { refused: 'not-file' };
-    // Bound to the checked file before a byte is read.
-    if (!isProbed(opened, found)) return { refused: 'changed' };
-    await hooks?.beforeRead?.(canonical);
-    // Read on the open file, one byte past the planned size, so growth is caught.
-    const buffer = Buffer.alloc(Math.min(cap, found.size ?? 0) + 1);
-    let read = 0;
-    while (read < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, read, buffer.length - read, read);
-      if (bytesRead === 0) break;
-      read += bytesRead;
-    }
-    if (read > cap) return { refused: 'too-large' };
-    if (read !== found.size) return { refused: 'changed' };
-    // The open file unchanged by the end of the read, and still the file at its real path, under the same folders.
-    if (!isProbed(await handle.stat({ bigint: true }), found)) return { refused: 'changed' };
-    const now = await fsp.lstat(canonical, { bigint: true }).catch(() => undefined);
-    if (!now || String(now.dev) !== found.dev || String(now.ino) !== found.ino) return { refused: 'changed' };
-    if (await fsp.realpath(canonical).catch(() => '') !== canonical) return { refused: 'changed' };
-    if (!await sameChain(chain)) return { refused: 'changed' };
-    return { bytes: buffer.subarray(0, read) };
+    return await readOpen(handle, found, chain, cap, hooks);
+  } catch {
+    // The open file couldn't be stat'ed or read (removed under a network share, an I/O error): a
+    // transient refusal, shown as the file having changed, never an exception out of serving.
+    return { refused: 'changed' };
   } finally {
-    await handle.close();
+    await handle.close().catch(() => undefined);
   }
+}
+
+async function readOpen(handle: fsp.FileHandle, found: Probe, chain: ChainLink[], cap: number, hooks?: ReadHooks): Promise<ReadResult> {
+  const canonical = found.canonical ?? '';
+  const opened = await descriptorStat.of(handle);
+  if (!opened.isFile()) return { refused: 'not-file' };
+  // Bound to the checked file before a byte is read.
+  if (!isProbed(opened, found)) return { refused: 'changed' };
+  await hooks?.beforeRead?.(canonical);
+  // Read on the open file, one byte past the planned size, so growth is caught.
+  const buffer = Buffer.alloc(Math.min(cap, found.size ?? 0) + 1);
+  let read = 0;
+  while (read < buffer.length) {
+    const { bytesRead } = await handle.read(buffer, read, buffer.length - read, read);
+    if (bytesRead === 0) break;
+    read += bytesRead;
+  }
+  if (read > cap) return { refused: 'too-large' };
+  if (read !== found.size) return { refused: 'changed' };
+  // The open file unchanged by the end of the read, and still the file at its real path, under the same folders.
+  if (!isProbed(await descriptorStat.of(handle), found)) return { refused: 'changed' };
+  const now = await fsp.lstat(canonical, { bigint: true }).catch(() => undefined);
+  if (!now || String(now.dev) !== found.dev || String(now.ino) !== found.ino) return { refused: 'changed' };
+  if (await fsp.realpath(canonical).catch(() => '') !== canonical) return { refused: 'changed' };
+  if (!await sameChain(chain)) return { refused: 'changed' };
+  return { bytes: buffer.subarray(0, read) };
 }
 
 /** A file read where it really is, checked against its own folder: regular, bounded, the file that was checked. */

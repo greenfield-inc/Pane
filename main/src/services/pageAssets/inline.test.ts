@@ -1,12 +1,12 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { cachedPageCount, clearPageAssetCache, inlinePageAssets, pageRoot, type InlineOptions } from './inline';
-import { readServed } from './safeRead';
-import type { ImageResizer } from './resize';
+import { descriptorStat, readServed } from './safeRead';
+import { nativeImageResizer, type ImageResizer, type NativeImageModule } from './resize';
 import { assetWarnings, cardPageWarnings, pageAssetWarnings } from './warnings';
 import { cssReferences } from './css';
 import { decodeReferences, htmlParts, srcsetCandidates } from './html';
@@ -244,6 +244,100 @@ describe('reads bound to the checked file', () => {
   });
 });
 
+// T-181 review 3: the open file is bound to the probe to the nanosecond, and a failed stat is a refusal.
+describe('reads bound to the checked file, to the nanosecond', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('refuses a same-size rewrite that keeps the modification time (within one tick): its change time moved', async () => {
+    const { mock } = workspace();
+    const file = path.join(mock, 'page.html');
+    write(file, '<p>one</p>');
+    // A whole-second modification time, put back after the rewrite: only the change time tells them apart.
+    fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
+    const rewrite = (target: string) => {
+      fs.writeFileSync(target, '<p>two</p>');
+      fs.utimesSync(target, 1_700_000_000, 1_700_000_000);
+    };
+    expect(await readServed(file, 100, { beforeOpen: rewrite })).toEqual({ refused: 'changed' });
+    expect(await readServed(file, 100, { beforeRead: rewrite })).toEqual({ refused: 'changed' });
+    expect(await readServed(file, 100)).toEqual({ bytes: Buffer.from('<p>two</p>') });
+  });
+
+  it('refuses, never throws, when the open file can\'t be stat\'ed or read', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, 'page.html'), '<p>x</p>');
+    write(path.join(mock, 'shots/a.png'), 'A');
+    const stat = vi.spyOn(descriptorStat, 'of').mockRejectedValue(Object.assign(new Error('EIO: i/o error, fstat'), { code: 'EIO' }));
+    expect(await readServed(path.join(mock, 'page.html'), 100)).toEqual({ refused: 'changed' });
+    const result = await inline('<img src="shots/a.png">', page);
+    expect(result.placeholders).toEqual([{ ref: 'shots/a.png', reason: 'changed', bytes: 1 }]);
+    stat.mockRestore();
+    expect(await readServed(path.join(mock, 'page.html'), 100)).toEqual({ bytes: Buffer.from('<p>x</p>') });
+  });
+});
+
+// T-181 review 3: admission is bounded, a failed pass gives its turn back, and nothing waits forever on a thumbnail.
+describe('admission', () => {
+  it('gives a turn back when a pass fails', async () => {
+    const pages = Array.from({ length: 4 }, () => workspace());
+    for (const { mock } of pages) write(path.join(mock, 'shots/a.png'), 'A');
+    const failing = { beforeOpen: () => { throw new Error('disk gone'); } };
+    for (const { page } of pages.slice(0, 3)) {
+      await expect(inlinePageAssets('<img src="shots/a.png">', page, { resize: noResize, noCache: true, hooks: failing })).rejects.toThrow('disk gone');
+    }
+    // Had the failures kept their turns, this would wait forever.
+    const ok = await inlinePageAssets('<img src="shots/a.png">', pages[3].page, { resize: noResize, noCache: true });
+    expect(ok.html).toContain(b64('A'));
+  });
+
+  it('sends a page as written, with a warning, once two passes run and eight wait', async () => {
+    const pages = Array.from({ length: 11 }, () => workspace());
+    for (const { mock } of pages) write(path.join(mock, 'shots/a.png'), 'A');
+    const releases: Array<() => void> = [];
+    const hooks = { beforeRead: () => new Promise<void>(resolve => releases.push(resolve)) };
+    const passes = pages.slice(0, 10).map(({ page }) => inlinePageAssets('<img src="shots/a.png">', page, { resize: noResize, noCache: true, hooks }));
+    await expect.poll(() => releases.length).toBe(2);
+    // Two running, eight waiting: the eleventh doesn't wait.
+    const overflow = await inlinePageAssets('<img src="shots/a.png">', pages[10].page, { resize: noResize, hooks });
+    expect(overflow).toMatchObject({ html: '<img src="shots/a.png">', busy: true });
+    expect(cachedPageCount()).toBe(0);
+    expect(assetWarnings('index.html', overflow, 'link')).toEqual([expect.stringMatching(/^Pane was busy reading other pages, so index\.html wasn't checked/)]);
+    for (let released = 0; released < 10; released++) {
+      await expect.poll(() => releases.length).toBeGreaterThan(0);
+      releases.shift()?.();
+    }
+    for (const result of await Promise.all(passes)) expect(result.html).toContain(b64('A'));
+  });
+
+  it('goes on without a downscale that never finishes', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, 'shots/wide.png'), pngHeader(3200, 1000, 3000));
+    const hung: ImageResizer = () => new Promise(() => undefined);
+    const result = await inline('<img src="shots/wide.png">', page, { budget: 2000, resize: hung, resizeTimeoutMs: 50, machine: 'mini' });
+    expect(result.downscaled).toEqual([]);
+    expect(result.placeholders).toEqual([{ ref: 'shots/wide.png', reason: 'page-budget', bytes: 3000 }]);
+  });
+
+  it('decodes here when the system thumbnailer never answers', async () => {
+    const image = (width: number) => ({
+      isEmpty: () => false,
+      getSize: () => ({ width, height: width }),
+      resize: ({ width: to }: { width: number }) => image(to),
+      toPNG: () => Buffer.alloc(width),
+      toJPEG: () => Buffer.alloc(width * 2),
+    });
+    const native: NativeImageModule = { createFromBuffer: () => image(3200), createThumbnailFromPath: () => new Promise(() => undefined) };
+    const resize = nativeImageResizer({ native, thumbnails: true, thumbnailTimeoutMs: 50 });
+    expect(await resize(pngHeader(3200, 3200), 'image/png', 1600)).toEqual({ bytes: Buffer.alloc(1600), type: 'image/png' });
+  });
+
+  it('reads at most its tags, keeping only those that can name a file', () => {
+    const scan = htmlParts('<p><img src=a.png><b><img src=b.png>', 3);
+    expect(scan.truncated).toBe(true);
+    expect(scan.parts.map(part => part.kind === 'tag' && part.name)).toEqual(['img']);
+  });
+});
+
 // T-181 review 2, blocker 2: every kind of work a page can ask for has a bound.
 describe('bounded work', () => {
   it('reads malformed CSS in linear time: each failed @import is skipped once', () => {
@@ -255,6 +349,15 @@ describe('bounded work', () => {
     const capped = cssReferences(`.a{background:url(x.png)}`.repeat(1000), 50);
     expect(capped.truncated).toBe(true);
     expect(capped.tokens).toBe(50);
+  });
+
+  it('leaves an @import the token cap cuts through as written, never reading to the end of the text', () => {
+    // at-keyword, space, string, space, `screen`: the cap falls inside the import's conditions.
+    const source = '@import "a.css" screen and (min-width: 100px);.b{background:url(b.png)}';
+    const cut = cssReferences(source, 5);
+    expect(cut).toEqual({ references: [], tokens: 5, truncated: true });
+    // With room for the whole rule, the same import is read with its conditions.
+    expect(cssReferences(source).references[0]).toMatchObject({ kind: 'import', value: 'a.css', end: source.indexOf(';') + 1, conditions: { media: 'screen and (min-width: 100px)' } });
   });
 
   it('caps the references, probes and remote names one page makes, whether repeated or distinct', async () => {
@@ -465,9 +568,10 @@ describe('parsers', () => {
   // CodeQL js/redos: a tag that never closes, with many repeated attribute starts, is read in one pass.
   it('reads a hostile unterminated tag in linear time', () => {
     const started = Date.now();
-    expect(htmlParts(`<A!=${'!!='.repeat(50_000)}`)).toEqual([]);
-    expect(htmlParts(`<A!${'!'.repeat(50_000)}`)).toEqual([]);
-    expect(htmlParts(`<img src=a.png ${'x '.repeat(50_000)}><p>`)).toHaveLength(2);
+    expect(htmlParts(`<A!=${'!!='.repeat(50_000)}`).parts).toEqual([]);
+    expect(htmlParts(`<A!${'!'.repeat(50_000)}`).parts).toEqual([]);
+    // A tag naming no file (<p>) isn't kept.
+    expect(htmlParts(`<img src=a.png ${'x '.repeat(50_000)}><p>`).parts).toHaveLength(1);
     expect(Date.now() - started).toBeLessThan(2000);
   });
 

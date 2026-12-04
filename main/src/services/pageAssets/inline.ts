@@ -7,7 +7,7 @@ import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../../shared/types/notify';
 import { conditionWrap, cssReferences } from './css';
 import { attributeText, htmlParts, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from './html';
 import { imageSize } from './imageSize';
-import { nativeImageResizer, type ImageResizer } from './resize';
+import { nativeImageResizer, withTimeout, type ImageResizer } from './resize';
 import { inside, probe, readInside, type Probe, type ReadHooks } from './safeRead';
 
 /**
@@ -41,11 +41,16 @@ const DOWNSCALE_WIDTH = 1600;
 const MAX_OMISSIONS = 50;
 /** Per pass: CSS tokens read, references looked at, distinct paths probed, remote references named. */
 const MAX_CSS_TOKENS = 1_000_000;
+/** Start tags read in one page, before any reference is looked at. */
+const MAX_HTML_TAGS = 100_000;
 const MAX_REFERENCES = 5_000;
 const MAX_PROBES = 1_000;
 const MAX_REMOTE = 50;
-/** Passes that read and parse at once, across every page; the rest wait their turn. */
+/** Passes that read and parse at once, across every page; at most MAX_WAITING more wait their turn, and the rest are sent without their files. */
 const MAX_PASSES = 2;
+const MAX_WAITING = 8;
+/** How long one image's downscale may take before the pass goes on without it. */
+const RESIZE_TIMEOUT_MS = 20_000;
 const CACHE_ENTRIES = 4;
 const CACHE_BYTES = 64 * 1024 * 1024;
 const PLACEHOLDER_BYTES = 900;
@@ -92,6 +97,8 @@ export interface InlineResult {
   remoteMore: number;
   /** Even with every image a placeholder the page passed its budget, so it was sent as written. */
   fellBack: boolean;
+  /** Pane was already inlining as many pages as it queues, so this one was sent as written. */
+  busy?: boolean;
 }
 
 export interface InlineOptions {
@@ -105,6 +112,8 @@ export interface InlineOptions {
   noCache?: boolean;
   /** Tests: change the disk between a check and its read. */
   hooks?: ReadHooks;
+  /** Tests: how long one downscale may take. Default RESIZE_TIMEOUT_MS. */
+  resizeTimeoutMs?: number;
 }
 
 interface Asset {
@@ -177,7 +186,7 @@ const cache: CacheEntry[] = [];
 const operations = new Map<string, Promise<InlineResult>>();
 
 function signature(found: Probe): string {
-  return [found.state, found.canonical, found.dev, found.ino, found.size, found.mtimeMs, found.ctimeMs].join('|');
+  return [found.state, found.canonical, found.dev, found.ino, found.size, found.mtimeNs, found.ctimeNs].join('|');
 }
 
 /** Every path the pass looked at, as it was, so a changed link, file or skipped reference is a miss. */
@@ -232,9 +241,15 @@ export function cachedPageCount(): number {
 let running = 0;
 const queued: Array<() => void> = [];
 
-/** Runs `work` once fewer than MAX_PASSES passes are running, so many cold pages don't all read and parse at once. */
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  if (running >= MAX_PASSES) await new Promise<void>(resolve => queued.push(resolve));
+/**
+ * Runs `work` once fewer than MAX_PASSES passes are running, so many cold pages don't all read and
+ * parse at once. With MAX_WAITING already waiting it doesn't wait (undefined): each waiter holds its page.
+ */
+async function inTurn<T>(work: () => Promise<T>): Promise<T | undefined> {
+  if (running >= MAX_PASSES) {
+    if (queued.length >= MAX_WAITING) return undefined;
+    await new Promise<void>(resolve => queued.push(resolve));
+  }
   running++;
   try {
     return await work();
@@ -253,7 +268,7 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
 export async function inlinePageAssets(html: string, pagePath: string, options: InlineOptions = {}): Promise<InlineResult> {
   const root = await pageRoot(pagePath, options.scopes);
   const budget = options.budget ?? NOTIFY_PAGE_LIMIT_BYTES;
-  if (options.noCache) return (await inTurn(() => inlineUncached(html, pagePath, root, budget, options))).result;
+  if (options.noCache) return (await inTurn(() => inlineUncached(html, pagePath, root, budget, options)))?.result ?? busy(html);
   const key = `${path.resolve(pagePath)}\0${root}\0${budget}\0${createHash('sha1').update(html).digest('hex')}`;
   const current = operations.get(key);
   if (current) return current;
@@ -264,6 +279,7 @@ export async function inlinePageAssets(html: string, pagePath: string, options: 
       return entry.result;
     }
     const built = await inTurn(() => inlineUncached(html, pagePath, root, budget, options));
+    if (!built) return busy(html);
     // A read refused after its file was found may pass: such a result is served once, never kept.
     if (built.transient) {
       const stale = cache.findIndex(candidate => candidate.key === key);
@@ -276,6 +292,11 @@ export async function inlinePageAssets(html: string, pagePath: string, options: 
 }
 
 interface Built { result: InlineResult; probes: Probe[]; transient: boolean }
+
+/** The page as written, when the queue of passes is full: never cached, so the next view tries again. */
+function busy(html: string): InlineResult {
+  return { html, omitted: [], omittedMore: 0, downscaled: [], placeholders: [], remote: [], remoteMore: 0, fellBack: false, busy: true };
+}
 
 async function inlineUncached(html: string, pagePath: string, root: string, budget: number, options: InlineOptions): Promise<Built> {
   const pass: Pass = {
@@ -456,7 +477,8 @@ function cssSuffix(suffix: string): string {
 const SKIP_TAGS = new Set(['script', 'iframe', 'frame', 'embed', 'object', 'a', 'area', 'form', 'use']);
 
 async function pageParts(html: string, pagePath: string, pass: Pass): Promise<Part[]> {
-  const parts = htmlParts(html);
+  const { parts, truncated } = htmlParts(html, MAX_HTML_TAGS);
+  if (truncated) omit(pass, `tags past the first ${MAX_HTML_TAGS}`, 'cap');
   let base = pathToFileURL(path.resolve(pagePath)).href;
   // A <base href> changes what every relative reference means; a remote base makes them all remote.
   const baseTag = parts.find(part => part.kind === 'tag' && part.name === 'base' && part.attributes.some(attribute => attribute.name === 'href'));
@@ -753,7 +775,14 @@ async function fitBudget(doc: Part[], pass: Pass, budget: number, options: Inlin
     const decoded = dimensions.width * dimensions.height;
     if (decoded > PIXEL_LIMIT || pixels + decoded > PIXEL_TOTAL_LIMIT) return 'pixel-limit';
     pixels += decoded;
-    const smaller = await resize(read.bytes, asset.type, DOWNSCALE_WIDTH);
+    // A downscale that never finishes doesn't hold the pass (or its turn): past the timeout it is left as is.
+    const resized = await withTimeout(resize(read.bytes, asset.type, DOWNSCALE_WIDTH).catch(() => null).then(value => ({ value })), options.resizeTimeoutMs ?? RESIZE_TIMEOUT_MS, undefined);
+    if (!resized) {
+      // Not kept: the next view may downscale it in time.
+      pass.transient = true;
+      return asset.mustShrink ? 'file-limit' : undefined;
+    }
+    const smaller = resized.value;
     if (!smaller || smaller.bytes.length >= read.bytes.length || smaller.bytes.length > ASSET_LIMIT_BYTES) return asset.mustShrink ? 'file-limit' : undefined;
     Object.assign(asset, { bytes: smaller.bytes, type: smaller.type, size: smaller.bytes.length, downscaled: true });
     return undefined;
