@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assignMachineColorSlots, MACHINE_COLOR_COUNT, machineColorsClose, preferredMachineColorSlot, settleMachineColorSlots } from '../../../shared/utils/machineColor';
 import { THEME_PALETTES } from '../../../shared/theme/generatedThemePalettes';
+import { THEME_CLASSES } from '../../../shared/types/appearance';
 import type { ThemeColorToken } from '../../../shared/theme/resolveThemePalettes';
 
 // FNV-1a 32-bit reference vectors: "a" = 0xe40c292c, "foobar" = 0xbf9cf968.
@@ -54,6 +55,9 @@ const MIN_MACHINE_COLOR_DISTANCE = 0.1;
 /** How far apart two colours that are not neighbours on the wheel are at least: what up to three machines get. */
 const MIN_APART_COLOR_DISTANCE = 0.2;
 
+/** How far (OKLab) a machine colour stays from the theme's error colour, so a tinted row never reads as a failure. */
+const MIN_ERROR_COLOR_DISTANCE = 0.07;
+
 const slotColors = (theme: keyof typeof THEME_PALETTES) => Array.from({ length: MACHINE_COLOR_COUNT }, (_, slot) => {
   // SAFETY: every generated palette carries the six machine colours.
   const value = THEME_PALETTES[theme][`--color-machine-${slot + 1}` as ThemeColorToken];
@@ -63,6 +67,7 @@ const slotColors = (theme: keyof typeof THEME_PALETTES) => Array.from({ length: 
 
 // SAFETY: THEME_PALETTES is a generated object literal, so its keys are exactly its theme ids.
 const THEMES = Object.keys(THEME_PALETTES) as Array<keyof typeof THEME_PALETTES>;
+const LIGHT_THEMES = THEMES.filter((theme) => (THEME_CLASSES[theme] as readonly string[]).includes('light'));
 
 describe('machine colours are clearly apart (D-42)', () => {
   it.each(THEMES)('%s: every two machine colours are at least 0.1 apart in OKLab', (theme) => {
@@ -72,6 +77,17 @@ describe('machine colours are clearly apart (D-42)', () => {
       const apart = distance(a, b);
       if (apart < MIN_MACHINE_COLOR_DISTANCE) close.push(`${i + 1} and ${i + offset + 2}: ${apart.toFixed(3)}`);
     }));
+    expect(close).toEqual([]);
+  });
+
+  // Light themes, where a soft red wash reads as a failure; on dark themes the deeper wash does not (D-42).
+  it.each(LIGHT_THEMES)('%s: no machine colour reads as the error colour', (theme) => {
+    const error = THEME_PALETTES[theme]['--color-status-error'];
+    if (!error || !/^#[0-9a-f]{6}$/.test(error)) throw new Error(`${theme} error colour is ${error}`);
+    const close = slotColors(theme)
+      .map((color, slot) => [slot + 1, distance(color, error)] as const)
+      .filter(([, apart]) => apart < MIN_ERROR_COLOR_DISTANCE)
+      .map(([slot, apart]) => `${slot}: ${apart.toFixed(3)}`);
     expect(close).toEqual([]);
   });
 

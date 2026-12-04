@@ -850,13 +850,13 @@
   --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
   --color-machine-5: #975d01;
-  --color-machine-6: #d02a3a;
-  --color-machine-1-tint: #cfc5fe99;
-  --color-machine-2-tint: #85ddf399;
-  --color-machine-3-tint: #f6b7e099;
-  --color-machine-4-tint: #bada9c99;
-  --color-machine-5-tint: #f5c38d99;
-  --color-machine-6-tint: #febab699;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
 }
 
 /* OLED Black Theme - True black for OLED displays */
@@ -2584,13 +2584,13 @@
   --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
   --color-machine-5: #975d01;
-  --color-machine-6: #d02a3a;
-  --color-machine-1-tint: #cfc5fe99;
-  --color-machine-2-tint: #85ddf399;
-  --color-machine-3-tint: #f6b7e099;
-  --color-machine-4-tint: #bada9c99;
-  --color-machine-5-tint: #f5c38d99;
-  --color-machine-6-tint: #febab699;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
   --status-on-tint-mix: 65%;
   /* Backgrounds — page / sheet / margin tonal steps */
   --color-bg-primary: var(--folio-paper);
@@ -2759,13 +2759,13 @@
   --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
   --color-machine-5: #975d01;
-  --color-machine-6: #d02a3a;
-  --color-machine-1-tint: #cfc5fe99;
-  --color-machine-2-tint: #85ddf399;
-  --color-machine-3-tint: #f6b7e099;
-  --color-machine-4-tint: #bada9c99;
-  --color-machine-5-tint: #f5c38d99;
-  --color-machine-6-tint: #febab699;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
   --status-on-tint-mix: 65%;
   /* Backgrounds — stock / sheet / halftone tonal steps */
   --color-bg-primary: var(--news-paper);

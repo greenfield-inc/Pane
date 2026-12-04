@@ -27,7 +27,7 @@ export const launchColors = {
  */
 export const machineColors = {
   // The desktop's Light and Dark machine colours (--color-machine-* in frontend/src/styles/tokens/colors.css).
-  light: ['#7c3aed', '#0e7490', '#bb3398', '#4d7c0f', '#975d01', '#d02a3a'],
+  light: ['#7c3aed', '#0e7490', '#bb3398', '#4d7c0f', '#975d01', '#ae5a70'],
   dark: ['#c4b5fd', '#67e8f9', '#fe8cc5', '#bef264', '#ffc762', '#fd7466'],
 } as const;
 
