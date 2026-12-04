@@ -206,16 +206,17 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
 /** A pinned row keeps its pin visible at rest, as today's sidebar does. */
 function PinnedMark() {
   return (
-    <span role="img" aria-label="Pinned" className="pointer-events-none flex h-[18px] w-3.5 flex-none items-center justify-center text-text-muted">
+    <span role="img" aria-label="Pinned" className="pane-row-trailing pointer-events-none flex h-[18px] w-3.5 flex-none items-center justify-center text-text-muted">
       <Pin className="h-3.5 w-3.5 rotate-45" />
     </span>
   );
 }
 
 /**
- * The row's actions button at its right end, taking its 18px only while the row is hovered or the
- * button has keyboard focus, so at rest the row keeps its width: the row's tint names its machine
- * (D-42), and the button's tooltip names the machine and its OS. A read-only machine's row has no actions, only its pill, which names them.
+ * The row's actions button, shown over the row's right end while the row is hovered or the button
+ * has keyboard focus (what sits under it fades out, index.css), so the row never changes width:
+ * the row's tint names its machine (D-42), and the button's tooltip names the machine and its OS.
+ * A read-only machine's row has no actions, only its pill, which names them.
  */
 function RowActions({ machine, outage, label, onMenu }: { machine: MachineRef; outage: OutagePhase | null; label: string; onMenu: (x: number, y: number) => void }) {
   const title = machineMarkTitle(machine, markOutage(outage));
@@ -234,7 +235,8 @@ function RowActions({ machine, outage, label, onMenu }: { machine: MachineRef; o
           const box = event.currentTarget.getBoundingClientRect();
           onMenu(box.left, box.bottom);
         }}
-        className="relative z-10 -ml-1.5 flex h-[18px] w-0 flex-none items-center justify-center overflow-hidden rounded text-text-muted opacity-0 hover:bg-surface-hover hover:text-text-primary focus-visible:ml-0 focus-visible:w-[18px] focus-visible:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive group-hover/row:ml-0 group-hover/row:w-[18px] group-hover/row:opacity-100"
+        data-row-actions
+        className="absolute right-2 top-1/2 z-10 flex h-[18px] w-[18px] -translate-y-1/2 items-center justify-center rounded text-text-muted opacity-0 hover:bg-surface-hover hover:text-text-primary focus-visible:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive group-hover/row:opacity-100"
       >
         <MoreHorizontal className="h-3.5 w-3.5" />
       </button>
@@ -279,7 +281,7 @@ function PaneRow({ row, active, nested, run, onMenu, reorder }: { row: AllMachin
         aria-label={`${label} on ${machine.name}${spokenOutage(row.outage)}`}
         className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
       />
-      <div className="pointer-events-none flex min-w-0 flex-1">
+      <div className="pane-row-fade-end pointer-events-none flex min-w-0 flex-1">
         <SessionRowContent
           session={pane}
           gs={pane.gitStatus}
@@ -359,17 +361,19 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
         {dimmed
           ? <PausedGlyph size="sm" className="pointer-events-none flex-shrink-0" />
           : <SessionActivityIcon state={row.activity} className="pointer-events-none" />}
-        <span className={cn('pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
+        <span className={cn('pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
         {moveLabel ? (
-          <span data-testid="session-move-label" className="pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
+          <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : (
-          <SessionApprovalsCount
-            sessionId={session.id}
-            machineId={machine.id}
-            otherwise={row.workingPanes > 0
-              ? <span className="text-[12px] tabular-nums text-text-secondary">{row.workingPanes} working</span>
-              : row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
-          />
+          <span className="pane-row-trailing flex flex-shrink-0 items-center">
+            <SessionApprovalsCount
+              sessionId={session.id}
+              machineId={machine.id}
+              otherwise={row.workingPanes > 0
+                ? <span className="text-[12px] tabular-nums text-text-secondary">{row.workingPanes} working</span>
+                : row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
+            />
+          </span>
         )}
         {session.isPinned && <PinnedMark />}
         <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
@@ -379,10 +383,10 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
   );
 }
 
-/** Row keys split into pinned and the rest, in one pass, each in the order shown. */
 /** Panes listed one under the other start, join and end runs of their machine's tint. */
 const paneRuns = (rows: readonly AllMachinesPane[]) => machineRunsByKey(rows.map((row) => ({ key: row.key, machineId: row.machine.id })));
 
+/** Row keys split into pinned and the rest, in one pass, each in the order shown. */
 function splitPinned<Row extends { key: string }>(rows: readonly Row[], isPinned: (row: Row) => boolean) {
   const pinned: string[] = [];
   const rest: string[] = [];
@@ -422,7 +426,7 @@ function SectionHeader({ label, expanded, onToggle }: { label: string; expanded:
 
 /**
  * The sidebar in All machines: today's Sessions and Projects tree with every saved machine's
- * rows, each tinted in its machine's colour and carrying its mark, in the order this computer arranged them. A repository on
+ * rows, each tinted in its machine's colour, in the order this computer arranged them. A repository on
  * several machines is one project row, with a mark for each machine. Projects and Sessions start closed, and what you
  * open is remembered on this computer.
  */

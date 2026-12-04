@@ -310,6 +310,19 @@ describe('text on the glass surfaces (D2)', () => {
  * washes stay apart from each other.
  */
 describe('machine tint on sidebar rows (D-41, D-42)', () => {
+  it('maps each text role on a tinted row the way the contrast check below assumes', () => {
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../index.css'), 'utf8');
+    const block = (selector: string) => css.slice(css.indexOf(`${selector} {`), css.indexOf('}', css.indexOf(`${selector} {`)));
+    const rest = block('.pane-machine-tint');
+    expect(rest).toContain('--color-text-tertiary: var(--color-text-tertiary-on-base)');
+    expect(rest).toContain('--color-text-muted: var(--color-text-tertiary-on-base)');
+    for (const raised of [block('.pane-machine-tint:hover'), block('.pane-machine-tint[data-sidebar-selected]')]) {
+      expect(raised).toContain('--color-text-tertiary: var(--color-text-secondary-on-base)');
+      expect(raised).toContain('--color-text-muted: var(--color-text-secondary-on-base)');
+    }
+  });
+
+
   const MACHINE_SLOTS = [1, 2, 3, 4, 5, 6] as const;
   const color = (theme: ThemeId, token: string): Rgba => {
     // SAFETY: the machine and text tokens are part of every generated palette.
@@ -335,11 +348,13 @@ describe('machine tint on sidebar rows (D-41, D-42)', () => {
         const wash = composite(color(theme, `--color-machine-${slot}-tint`), [under[0], under[1], under[2]]);
         for (const [state, shade] of states) {
           const washed = shade ? composite(shade, wash) : wash;
-          // A hovered or selected row's faintest text is the secondary colour (index.css).
-          const texts = state === 'rest'
-            ? ['--color-text-primary', '--color-text-secondary-on-base', '--color-text-tertiary-on-base']
-            : ['--color-text-primary', '--color-text-secondary-on-base'];
-          for (const text of texts) {
+          // What each text role draws in on a tinted row (index.css): secondary, tertiary and the
+          // muted text of a paused or moving Session step toward the main text colour, and on a
+          // hovered or selected row the faintest step up to secondary.
+          const roles: Record<string, string> = state === 'rest'
+            ? { primary: '--color-text-primary', secondary: '--color-text-secondary-on-base', tertiary: '--color-text-tertiary-on-base', muted: '--color-text-tertiary-on-base' }
+            : { primary: '--color-text-primary', secondary: '--color-text-secondary-on-base', tertiary: '--color-text-secondary-on-base', muted: '--color-text-secondary-on-base' };
+          for (const text of new Set(Object.values(roles))) {
             const value = contrast(color(theme, text), solid(washed));
             if (value < AA_TEXT) failures.push(`${text} on ${surface} (${state}) washed by machine ${slot}: ${value.toFixed(2)}`);
           }

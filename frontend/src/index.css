@@ -1804,14 +1804,15 @@ html.window-hidden .skeleton-fade-out {
    and its colour in a short bar on the leading edge. Rows of one machine next to
    each other join into one band: the wash is square, and only a run's first row
    rounds its top corners and its last row its bottom ones (data-machine-run,
-   machineRunEdges in components/machines/machineTint.ts), at the hover's radius.
-   The row's hover and selected colours stay rounded inside the band and are
-   see-through steps toward the text colour, so they show through the wash: the
-   wash paints over the row's own background and under its text, since the row is
-   its own stacking context and the wash sits at z-index -1 in it. The bar is shorter than the row
+   machineRuns in components/machines/machineTint.ts), at the hover's radius.
+   The row's hover and selected shades are see-through steps toward the text
+   colour drawn over the wash on the same layer, so they take the band's corners:
+   square inside a run, rounded at its ends. That layer sits under the row's text,
+   since the row is its own stacking context and the layer is at z-index -1 in it. The bar is shorter than the row
    so it never reads as a selection mark, and it pulses or dims, as the mark
    did, while its machine reconnects or is offline. Text on the wash moves toward
-   the main text colour, as on the window base, so it keeps 4.5:1
+   the main text colour, as on the window base, so it keeps 4.5:1; the muted text
+   of a paused or moving Session takes the faintest of those steps
    (themeContrast.test.ts). */
 .pane-machine-tint {
   isolation: isolate;
@@ -1819,16 +1820,19 @@ html.window-hidden .skeleton-fade-out {
   --pane-row-state: transparent;
   --color-text-secondary: var(--color-text-secondary-on-base);
   --color-text-tertiary: var(--color-text-tertiary-on-base);
+  --color-text-muted: var(--color-text-tertiary-on-base);
 }
 
 .pane-machine-tint:hover {
   /* A hovered or selected row is a step further from the page, so its faintest text steps up. */
   --color-text-tertiary: var(--color-text-secondary-on-base);
+  --color-text-muted: var(--color-text-secondary-on-base);
   --pane-row-state: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
 }
 
 .pane-machine-tint[data-sidebar-selected] {
   --color-text-tertiary: var(--color-text-secondary-on-base);
+  --color-text-muted: var(--color-text-secondary-on-base);
   --pane-row-state: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 }
 
@@ -1845,6 +1849,16 @@ html.window-hidden .skeleton-fade-out {
 
 .pane-sidebar-shell:focus-within .pane-machine-tint[data-sidebar-selected] {
   --pane-row-state: color-mix(in srgb, var(--color-focus-ring) 10%, transparent);
+}
+
+/* The actions button shows over the row's right end on hover or keyboard focus, so
+   the row never changes width: what sits under it fades out. */
+.pane-machine-tint:is(:hover, :has([data-row-actions]:focus-visible)) .pane-row-trailing {
+  opacity: 0;
+}
+
+.pane-machine-tint:is(:hover, :has([data-row-actions]:focus-visible)) .pane-row-fade-end {
+  mask-image: linear-gradient(to left, transparent 18px, #000 34px);
 }
 
 .pane-machine-tint::before,
