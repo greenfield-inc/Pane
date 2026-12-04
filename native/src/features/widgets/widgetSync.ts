@@ -119,7 +119,8 @@ async function refresh(): Promise<void> {
     if (!menu) return;
   }
   const { profiles } = await loadHosts(secureStore);
-  // The same colours Home gives its machines, from their names (features/machines/machines.ts).
+  // The same colours Home gives its saved machines: they settle first there too, from these names
+  // alone (features/machines/machines.ts).
   const colorName = (profile: RemotePaneConnectionProfile) => profile.tailnetMachine ?? profile.label;
   const slots = assignMachineColorSlots(profiles.map(colorName));
   const saved: SavedProfile[] = profiles.map(profile => {
