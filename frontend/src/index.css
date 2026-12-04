@@ -1815,22 +1815,36 @@ html.window-hidden .skeleton-fade-out {
    (themeContrast.test.ts). */
 .pane-machine-tint {
   isolation: isolate;
+  /* Hover and selected shades are drawn over the wash, in ::before, so the wash never hides them. */
+  --pane-row-state: transparent;
   --color-text-secondary: var(--color-text-secondary-on-base);
   --color-text-tertiary: var(--color-text-tertiary-on-base);
 }
 
 .pane-machine-tint:hover {
-  background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+  /* A hovered or selected row is a step further from the page, so its faintest text steps up. */
+  --color-text-tertiary: var(--color-text-secondary-on-base);
+  --pane-row-state: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
 }
 
 .pane-machine-tint[data-sidebar-selected] {
-  /* A selected row is a step further from the page, so its faintest text steps up too. */
   --color-text-tertiary: var(--color-text-secondary-on-base);
-  background-color: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
+  --pane-row-state: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+}
+
+/* The shade a selected row can take is capped by its text's contrast on a light wash, so the
+   selected row is also outlined in its machine's colour, or in the focus colour while the sidebar
+   has focus. */
+.pane-machine-tint[data-sidebar-selected]::before {
+  box-shadow: inset 0 0 0 1.5px var(--pane-machine-tint);
+}
+
+.pane-sidebar-shell:focus-within .pane-machine-tint[data-sidebar-selected]::before {
+  box-shadow: inset 0 0 0 1.5px var(--color-focus-ring);
 }
 
 .pane-sidebar-shell:focus-within .pane-machine-tint[data-sidebar-selected] {
-  background-color: color-mix(in srgb, var(--color-focus-ring) 22%, transparent);
+  --pane-row-state: color-mix(in srgb, var(--color-focus-ring) 10%, transparent);
 }
 
 .pane-machine-tint::before,
@@ -1844,6 +1858,7 @@ html.window-hidden .skeleton-fade-out {
 .pane-machine-tint::before {
   inset: 0;
   background-color: var(--pane-machine-wash);
+  background-image: linear-gradient(var(--pane-row-state), var(--pane-row-state));
 }
 
 .pane-machine-tint:is([data-machine-run='first'], [data-machine-run='only'])::before {

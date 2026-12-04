@@ -227,7 +227,13 @@ function RowActions({ machine, outage, label, onMenu }: { machine: MachineRef; o
         type="button"
         data-testid="all-machines-row-actions"
         aria-label={`Actions for ${label}`}
-        onClick={(event) => { event.stopPropagation(); onMenu(event.clientX, event.clientY); }}
+        onClick={(event) => {
+          event.stopPropagation();
+          // A keyboard press has no pointer position, so the menu opens under the button.
+          if (event.detail > 0) return onMenu(event.clientX, event.clientY);
+          const box = event.currentTarget.getBoundingClientRect();
+          onMenu(box.left, box.bottom);
+        }}
         className="relative z-10 -ml-1.5 flex h-[18px] w-0 flex-none items-center justify-center overflow-hidden rounded text-text-muted opacity-0 hover:bg-surface-hover hover:text-text-primary focus-visible:ml-0 focus-visible:w-[18px] focus-visible:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive group-hover/row:ml-0 group-hover/row:w-[18px] group-hover/row:opacity-100"
       >
         <MoreHorizontal className="h-3.5 w-3.5" />

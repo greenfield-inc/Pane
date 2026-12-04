@@ -788,6 +788,10 @@ test('a Session on the machine the app is on reads like the Sessions sidebar: th
   const actions = page.getByRole('button', { name: 'Actions for Spring sale launch' });
   await actions.focus();
   await page.keyboard.press('Enter');
+  // With no pointer, the menu opens under the button, not in the window's corner.
+  const button = await actions.boundingBox();
+  const menu = await page.getByRole('menu').boundingBox();
+  expect(button && menu && Math.abs(menu.x - button.x) < 24 && Math.abs(menu.y - (button.y + button.height)) < 24).toBe(true);
   await page.getByRole('menuitem', { name: 'Turn on chat tabs' }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menuitem', { name: 'Turn on chat tabs' })).toHaveCount(0);

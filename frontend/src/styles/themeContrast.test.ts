@@ -324,17 +324,19 @@ describe('machine tint on sidebar rows (D-41, D-42)', () => {
     for (const surface of ['--color-platform', '--color-surface-secondary'] as const) {
       const under = color(theme, surface);
       if (under[3] !== 1) throw new Error(`${theme} ${surface} is not opaque`);
-      // The row at rest, hovered, selected, and selected while the sidebar has focus (index.css).
-      const states: Array<[string, Rgb]> = [['rest', [under[0], under[1], under[2]]]];
-      for (const [state, token, share] of [['hover', '--color-text-primary', 0.05], ['selected', '--color-text-primary', 0.14], ['focused', '--color-focus-ring', 0.22]] as const) {
+      // The row at rest, hovered, selected, and selected while the sidebar has focus: the state's
+      // shade is drawn over the wash (index.css).
+      const states: Array<[string, Rgba | null]> = [['rest', null]];
+      for (const [state, token, share] of [['hover', '--color-text-primary', 0.05], ['selected', '--color-text-primary', 0.08], ['focused', '--color-focus-ring', 0.1]] as const) {
         const [r, g, b] = color(theme, token);
-        states.push([state, composite([r, g, b, share], [under[0], under[1], under[2]])]);
+        states.push([state, [r, g, b, share]]);
       }
       for (const slot of MACHINE_SLOTS) {
-        for (const [state, row] of states) {
-          const washed = composite(color(theme, `--color-machine-${slot}-tint`), row);
-          // A selected row's faintest text is the secondary colour (index.css).
-          const texts = state === 'rest' || state === 'hover'
+        const wash = composite(color(theme, `--color-machine-${slot}-tint`), [under[0], under[1], under[2]]);
+        for (const [state, shade] of states) {
+          const washed = shade ? composite(shade, wash) : wash;
+          // A hovered or selected row's faintest text is the secondary colour (index.css).
+          const texts = state === 'rest'
             ? ['--color-text-primary', '--color-text-secondary-on-base', '--color-text-tertiary-on-base']
             : ['--color-text-primary', '--color-text-secondary-on-base'];
           for (const text of texts) {
