@@ -100,6 +100,7 @@ export interface ParsedArgs {
   themeId?: string;
   themeColors?: string;
   themeCss?: string;
+  themeCorners?: string;
   /** `runpane machine cleanup --kind`: checked against the contract's reclaim kinds when it runs. */
   kind?: string;
   timeoutMs?: number;
@@ -210,6 +211,9 @@ export interface ParsedArgs {
   /** `runpane notify`: the question fields as given; JSON ones are parsed and checked when it runs. */
   notifyUi?: string;
   notifyContext?: string;
+  /** `--headline`, `--subhead`: the card's small text, on notify and report --state blocked. */
+  notifyHeadline?: string;
+  notifySubhead?: string;
   notifyChoices?: string;
   notifyDetail?: string;
   notifyDetailLabel?: string;
@@ -350,6 +354,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--theme', ['theme set']],
   ['--colors', ['theme set']],
   ['--css', ['theme set']],
+  ['--corners', ['theme set']],
   ['--kind', ['machine cleanup', 'todos attach']],
   ['--done-when', ['todos create', 'todos update']],
   ['--parent', ['todos create', 'panels create']],
@@ -708,6 +713,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   }
   if (parsed.reportState !== 'blocked' && (parsed.notifyChoices !== undefined || parsed.notifyQuestions !== undefined)) {
     throw new Error('runpane report takes --choices and --questions only with --state blocked: they are the buttons on its question card.');
+  }
+  if (parsed.reportState !== 'blocked' && (parsed.notifyHeadline !== undefined || parsed.notifySubhead !== undefined)) {
+    throw new Error('runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.');
   }
 }
 
@@ -1399,6 +1407,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.themeCss = value;
     return;
   }
+  if (flag === '--corners') {
+    parsed.themeCorners = value;
+    return;
+  }
   if (flag === '--kind') {
     parsed.kind = value;
     return;
@@ -1638,6 +1650,14 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--choices') {
     parsed.notifyChoices = value;
+    return;
+  }
+  if (flag === '--headline') {
+    parsed.notifyHeadline = value;
+    return;
+  }
+  if (flag === '--subhead') {
+    parsed.notifySubhead = value;
     return;
   }
   if (flag === '--detail') {

@@ -61,7 +61,7 @@ async function openSession(page: Page, sessionName: string) {
   await page.getByRole('button', { name: /^Expand project Launch shortcut fixture$/ }).click();
   await page.getByRole('button', { name: sessionName, exact: true }).click();
   await expect(page.locator('.xterm-screen').first()).toBeVisible({ timeout: 15_000 });
-  await page.mouse.click(20, 20);
+  await page.mouse.click(120, 20);
 }
 
 for (const preset of AGENT_LAUNCH_PRESETS) {

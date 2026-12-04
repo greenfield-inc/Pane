@@ -5,4 +5,6 @@ import './src/features/perf/perfJourneys';
 import './src/features/notify/notifyBackground';
 // The widgets' background refresh defines its task here for the same reason.
 import './src/features/widgets/widgetSync';
+// Answers tapped on the Apple Watch can launch Pane in the background too.
+import './src/features/watch/watchBackground';
 import 'expo-router/entry';
