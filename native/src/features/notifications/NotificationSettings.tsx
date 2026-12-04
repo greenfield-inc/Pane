@@ -1,17 +1,25 @@
-import { Alert, Linking, Platform, StyleSheet, Switch, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Alert, AppState, Linking, Platform, StyleSheet, Switch, View } from 'react-native';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { isReadOnlyProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
 import { isDemoProfile } from '@/features/demo/demoHost';
+import { useLiveBoardSetting } from '@/features/liveBoard/liveBoardSetting';
+import { stopLiveBoard } from '@/features/liveBoard/liveBoardSync';
+import { refreshWidgetsNow } from '@/features/widgets/widgetSync';
 import { useTheme, type ThemeColors } from '@/theme';
 import { ListRow, ListSection } from '@/ui';
+
+import { liveBoardBlockedBy, type LiveBoardBlock } from '../../../modules/pane-widgets';
 
 import type { PushSetupResult } from './registration';
 import { requestPushRegistration, usePushStore } from './usePushSetup';
 
 const SYSTEM_SETTINGS = Platform.OS === 'ios' ? 'iOS Settings' : 'Android Settings';
+/** What each system calls the board (the live-activity plan's S-10). */
+const BOARD_NAME = Platform.OS === 'ios' ? 'Live Activity' : 'Live Update';
 const PUSH_KEY = Platform.OS === 'ios' ? 'Apple push key' : 'Firebase push key';
 
 /** The phone-wide alert switches, then whether each saved computer can alert this phone. */
@@ -21,6 +29,8 @@ export function NotificationSettings() {
   const preferences = usePushStore(state => state.preferences);
   const results = usePushStore(state => state.results);
   const setPreference = usePushStore(state => state.setPreference);
+  const board = useLiveBoardSetting();
+  const blocked = useBoardBlock(board.supported);
 
   if (profiles.length === 0) return null;
 
@@ -40,9 +50,54 @@ export function NotificationSettings() {
         subtitle="An agent completed its turn"
         trailing={<Switch testID="notifications-completed" trackColor={trackColor} value={preferences.completedEnabled} onValueChange={value => setPreference('completedEnabled', value)} />}
       />
+      {board.supported && (
+        <ListRow
+          title={BOARD_NAME}
+          subtitle={blocked ? BLOCKED[blocked] : 'Your agents at a glance on the Lock Screen while they work or wait'}
+          subtitleLines={2}
+          onPress={blocked ? () => void Linking.openSettings() : undefined}
+          trailing={<Switch testID="notifications-live-board" trackColor={trackColor} value={board.on} onValueChange={value => setBoard(board.setOn, value)} />}
+        />
+      )}
       {profiles.map(profile => <ComputerRow key={profile.id} profile={profile} result={results[profile.id]} />)}
     </ListSection>
   );
+}
+
+/** Where to turn the board back on when the phone won't show it (the plan's "turned off" row). */
+const BLOCKED: Record<LiveBoardBlock, string> = {
+  notifications: `Off: Pane's notifications are off in ${SYSTEM_SETTINGS}`,
+  channel: `Off: turn on Live progress in Pane's notifications in ${SYSTEM_SETTINGS}`,
+  system: `Off in ${SYSTEM_SETTINGS}`,
+};
+
+/** Whether the phone itself keeps the board from showing, read again each time Pane comes back to the front. */
+function useBoardBlock(supported: boolean): LiveBoardBlock | null {
+  const [blocked, setBlocked] = useState<LiveBoardBlock | null>(null);
+  useEffect(() => {
+    if (!supported) return undefined;
+    let live = true;
+    const read = () => void liveBoardBlockedBy().then(next => {
+      if (live) setBlocked(next);
+    });
+    read();
+    const subscription = AppState.addEventListener('change', status => {
+      if (status === 'active') read();
+    });
+    return () => {
+      live = false;
+      subscription.remove();
+    };
+  }, [supported]);
+  return blocked;
+}
+
+/** Turning the board on or off changes whether the computers wake this phone, and whether it refreshes in the background. */
+function setBoard(setOn: (on: boolean) => void, on: boolean): void {
+  setOn(on);
+  if (!on) void stopLiveBoard();
+  requestPushRegistration();
+  void refreshWidgetsNow();
 }
 
 function ComputerRow({ profile, result }: { profile: RemotePaneConnectionProfile; result: PushSetupResult | undefined }) {

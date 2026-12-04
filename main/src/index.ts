@@ -110,6 +110,7 @@ import {
   ensureNativeThemeForwarding,
   resolveOsPrefersDark,
 } from './services/appearanceService';
+import { claimLaunchIntro } from './services/launchIntro';
 import type { AppConfig } from './types/config';
 import { normalizeAppearance } from '../../shared/types/appearance';
 import type { WorktreeManager } from './services/worktreeManager';
@@ -557,6 +558,10 @@ async function createWindow() {
   // ever missing again, so this only guards a broken tree.
   const windowIconPath = path.join(__dirname, '../assets/icon.png');
 
+  // The first launch after install plays the launch animation over the app as it loads; its dark
+  // ground is the window's colour from the first frame (services/launchIntro.ts).
+  const launchIntro = claimLaunchIntro(databaseService, process.env);
+
   const savedWindowState = readSavedWindowState();
   const restoredBounds = savedWindowState
     && fitBoundsToWorkAreas(savedWindowState.bounds, screen.getAllDisplays().map((display) => display.workArea));
@@ -565,7 +570,7 @@ async function createWindow() {
     ...(restoredBounds ?? { width: 1400, height: 900 }),
     // Shown on its first painted frame: the launch outline (frontend/index.html).
     show: false,
-    backgroundColor: appearanceOptions.backgroundColor,
+    backgroundColor: launchIntro.backgroundColor ?? appearanceOptions.backgroundColor,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -577,6 +582,7 @@ async function createWindow() {
         ...appearanceOptions.additionalArguments,
         ...(windowControlsOverlay ? [WINDOW_CONTROLS_OVERLAY_ARG] : []),
         ...readLaunchChatArg(),
+        ...launchIntro.additionalArguments,
       ],
     },
   };
@@ -591,7 +597,7 @@ async function createWindow() {
     // rest of the strip becomes WindowTitleBar. Colours are seeded from the last
     // theme the renderer reported so the plate is not a grey block until the
     // first paint lands — see the theme bridge in ThemeProvider.
-    const storedColors = readStoredOverlayColors();
+    const storedColors = launchIntro.overlayColors ?? readStoredOverlayColors();
     mainWindowOptions.titleBarStyle = 'hidden';
     mainWindowOptions.titleBarOverlay = storedColors
       ? { ...storedColors, height: WINDOW_CONTROLS_OVERLAY_HEIGHT }

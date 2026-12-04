@@ -92,8 +92,9 @@ export function MachineChips({ machines, showAll }: { machines: Machine[]; showA
         <Svg pointerEvents="none" style={styles.fade} width={28} height="100%">
           <Defs>
             <LinearGradient id="chips-fade" x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0" stopColor={theme.colors.background} stopOpacity={0} />
-              <Stop offset="1" stopColor={theme.colors.background} stopOpacity={1} />
+              {/* Near the top of the page, where the wash is close to its own colour. */}
+              <Stop offset="0" stopColor={theme.colors.washGrouped} stopOpacity={0} />
+              <Stop offset="1" stopColor={theme.colors.washGrouped} stopOpacity={1} />
             </LinearGradient>
           </Defs>
           <Rect width="28" height="100%" fill="url(#chips-fade)" />
@@ -179,7 +180,7 @@ function MachineChip({ machine, selected, connecting, onPress }: { machine: Mach
 
 function chipBackground(theme: ReturnType<typeof useTheme>, selected: boolean, pressed: boolean): string {
   if (selected) return theme.colors.text;
-  return pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised;
+  return pressed ? theme.colors.surfacePressed : theme.colors.card;
 }
 
 const styles = StyleSheet.create({

@@ -7,7 +7,7 @@ vi.mock('expo-notifications', () => ({ setNotificationHandler: (handler: Handler
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('@/auth/secureStore', () => ({ secureStore: {} }));
 vi.mock('@/features/links/links', () => ({}));
-vi.mock('../../../modules/pane-widgets', () => ({ widgetsPlaced: () => Promise.resolve(false) }));
+vi.mock('@/features/liveBoard/liveBoardSetting', () => ({ silentUpdatesWanted: () => Promise.resolve(false) }));
 
 beforeAll(async () => {
   await import('./device');

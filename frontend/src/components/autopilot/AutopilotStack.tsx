@@ -105,7 +105,7 @@ function WaitingMenu({ onClose }: { onClose: () => void }) {
   };
   return (
     <div ref={ref} role="menu" aria-label="What's waiting" data-testid="autopilot-waiting-menu"
-      className="absolute right-0 top-full z-40 mt-1 max-h-[60vh] w-[340px] overflow-y-auto rounded-xl bg-surface-primary p-1.5 shadow-card ring-1 ring-border-secondary">
+      className="absolute right-0 top-full z-40 mt-1 max-h-[60vh] w-[340px] overflow-y-auto pane-glass p-1.5">
       {waiting.length === 0 && stale.length === 0 && offline.length === 0 && <p className="px-3 py-3 text-[13px] text-text-tertiary">Nothing waits on you.</p>}
       {[...waiting, ...(staleOpen ? stale : [])].map((item) => (
         <button key={item.id} type="button" role="menuitem" onClick={() => bring(item.id)}
