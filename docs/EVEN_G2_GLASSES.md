@@ -160,7 +160,8 @@ Ambient mode is on by default. To turn it off, open Pane in the Even app on the 
 before: they stay on the screen you left and show no banners.
 
 With the app closed, Pane's phone alerts still reach the glasses through the Even app's
-notification mirroring, as the title only ("planner has a question").
+notification mirroring, as the title only: the question's headline, such as "Merge the desktop
+launch animation?".
 
 ## Revoke
 

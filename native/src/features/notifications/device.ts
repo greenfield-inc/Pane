@@ -2,9 +2,8 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { secureStore } from '@/auth/secureStore';
+import { silentUpdatesWanted } from '@/features/liveBoard/liveBoardSetting';
 import { isPushForPane, parseNotifyPush, type NotifyPush } from '@/features/links/links';
-
-import { widgetsPlaced } from '../../../modules/pane-widgets';
 
 import type { PermissionState, PushDeps } from './registration';
 
@@ -38,7 +37,7 @@ export const devicePush: Omit<PushDeps, 'invoke'> = {
     return lastToken;
   }), TOKEN_TIMEOUT_MS),
   getInstallationId,
-  widgetsPlaced,
+  wantsSilentUpdates: silentUpdatesWanted,
 };
 
 /** Whether `token` is the one this phone last registered. Asking for the token can report it again unchanged. */

@@ -17,6 +17,7 @@ import {
   WINDOW_CONTROLS_OVERLAY_HEIGHT,
   type WindowControlsOverlayColors,
 } from '../utils/windowControlsOverlay';
+import { LAUNCH_COLORS } from '../../../shared/constants/launchIntro';
 import {
   parseStoredBackgroundColors,
   windowBackgroundColorSchema,
@@ -52,10 +53,14 @@ export function registerAppHandlers(ipcMain: IpcMain, services: AppServices): vo
     }
 
     try {
-      services.databaseService.setUserPreference(
-        WINDOW_CONTROLS_OVERLAY_COLORS_KEY,
-        JSON.stringify(normalized)
-      );
+      // The launch animation's dark plate is never the theme's: a window closed mid-animation
+      // must not open the next one wearing it.
+      if (normalized.color !== LAUNCH_COLORS.background) {
+        services.databaseService.setUserPreference(
+          WINDOW_CONTROLS_OVERLAY_COLORS_KEY,
+          JSON.stringify(normalized)
+        );
+      }
     } catch (error) {
       // Losing the cache only costs a themed plate on the next cold start.
       console.error('Failed to persist window controls overlay colors:', error);
