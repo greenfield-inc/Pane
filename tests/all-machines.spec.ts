@@ -555,6 +555,22 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
+test('on hover, a row\'s actions button sits after its changed-profile dot, never over it (T-63)', async ({ page }) => {
+  const changed = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
+    { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ] } } } };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: changed }, initialConfig: PROFILES_ON } });
+  const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+  const dot = row.getByTestId('session-profile-changed');
+  await expect(dot).toBeVisible();
+  const actions = row.getByTestId('all-machines-row-actions');
+  await row.hover();
+  await expect(actions).toHaveCSS('opacity', '1');
+  const dotBox = await layoutBox(dot);
+  const actionsBox = await layoutBox(actions);
+  expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
+});
+
 test('a working Session with approvals waiting reads spinner, then badge, with its actions at the end (T-63)', async ({ page }) => {
   const working = { ...reads, local: { ...reads.local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
   const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
