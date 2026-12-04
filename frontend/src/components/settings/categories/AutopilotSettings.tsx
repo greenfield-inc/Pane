@@ -82,6 +82,7 @@ export function AutopilotSettings({ onDirtyChange }: { onDirtyChange?: (dirty: b
           disabled={!view || saving}
           rows={8}
           placeholder={'For example:\nGroup things by repo.\nAlways ask before closing anything.\nBe brief.\nFocus on Bloom first.'}
+          data-pane-part="input"
           className="block w-full resize-y rounded-lg border border-border-primary bg-bg-primary px-3 py-2 font-mono text-[13px] leading-relaxed text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none focus:ring-2 focus:ring-focus-ring-subtle disabled:opacity-60"
         />
         <p className="text-xs leading-relaxed text-text-tertiary">

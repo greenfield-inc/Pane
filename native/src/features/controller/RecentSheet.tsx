@@ -10,7 +10,7 @@ import { sessionWaiting } from '@/features/home/statusBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { useTheme } from '@/theme';
-import { Sheet, SkeletonSwap, Text } from '@/ui';
+import { GroupedRow, Sheet, SkeletonSwap, Text } from '@/ui';
 
 import { FocusScope } from './FocusScope';
 
@@ -47,14 +47,15 @@ export function RecentPicker({ title, testID, empty, onPick, children }: { title
         ) : (
           <View style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: theme.colors.surfaceRaised }]}>
             {rows.map((row, index) => (
+              <GroupedRow key={row.key} index={index} count={rows.length}>
               <RecentRowView
-                key={row.key}
                 idPrefix={testID}
-                card={{ divided: index > 0 }}
+                inCard
                 row={row}
                 at={row.openedAt}
                 waiting={row.type === 'session' ? waiting.get(sessionKey(row.machineKey, row.session.id)) ?? 0 : 0}
                 machine={all ? chipMachines.find(machine => machine.key === row.machineKey) : undefined}
+                named
                 currentKey={here.profile.id}
                 actions={actions}
                 onOpen={() => {
@@ -63,6 +64,7 @@ export function RecentPicker({ title, testID, empty, onPick, children }: { title
                   openRecentRow(row, here.profile.id, actions, sayOffline);
                 }}
               />
+              </GroupedRow>
             ))}
           </View>
         )}

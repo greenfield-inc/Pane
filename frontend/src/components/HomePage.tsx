@@ -12,7 +12,7 @@ import { Button, IconButton } from './ui/Button';
 import { AddProjectDialog } from './AddProjectDialog';
 import { CloneFromGitHubDialog } from './CloneFromGitHubDialog';
 import { formatDistanceToNow, isValidTimestamp } from '../utils/timestampUtils';
-import { ALL_THEME_OPTIONS, getThemeLabel } from '../utils/themeOptions';
+import { ALL_THEME_OPTIONS, getThemeLabel } from '../../../shared/theme/themeCatalog';
 import { CUSTOM_THEME_ID } from '../../../shared/types/appearance';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';

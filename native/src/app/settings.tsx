@@ -1,7 +1,8 @@
 import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, Switch, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, useColorScheme, View } from 'react-native';
 
+import { getThemeLabel } from '@shared/theme/themeCatalog';
 import { DEVICE_ACCESS_LABELS } from '@shared/types/accessLevel';
 
 import { useDaemon, useReadOnlyHost } from '@/daemon';
@@ -18,7 +19,8 @@ import { useControllerState } from '@/features/controller/controllerState';
 import { useMachines, useSelectMachine } from '@/features/machines/useMachines';
 import { usePushStore } from '@/features/notifications/usePushSetup';
 import { AppUpdateRow } from '@/features/updates/AppUpdateRow';
-import { useDisplayPreferences, useTheme } from '@/theme';
+import { useAppearancePreferences, useDisplayPreferences, useTheme } from '@/theme';
+import type { AppearanceSlot } from '@/theme/appearance';
 import { stepTerminalFont, stepUiScale, TERMINAL_FONT, UI_SCALE } from '@/theme/display';
 import { Icon, ListRow, ListSection, Screen, Text } from '@/ui';
 
@@ -77,8 +79,10 @@ export default function SettingsScreen() {
       </ListSection>
 
       {/* Sizes that suit this screen: each phone keeps its own, and the desktop keeps its own. */}
-      <ListSection title="Display" footer="Kept on this phone only. UI scale sizes text and icons across the app.">
+      <ListSection title="Display" footer="Kept on this phone only. The desktop's themes; with Follow system on, the phone's light or dark setting picks between two. UI scale sizes text and icons across the app. Reduce transparency draws the island, the pager and sheets solid.">
+        <AppearanceRows />
         <DisplayRows />
+        <ReduceTransparencyRow />
       </ListSection>
 
       {/* A machine this phone only watches keeps its settings to itself. */}
@@ -218,6 +222,91 @@ function ReturnSendsRow() {
         <Switch
           testID="settings-return-sends"
           accessibilityLabel="Return sends, in a chat on a hardware keyboard"
+          trackColor={{ true: theme.colors.accent, false: undefined }}
+          value={enabled}
+          onValueChange={setEnabled}
+        />
+      )}
+    />
+  );
+}
+
+/** Appearance, as on the desktop: follow the system with a theme for light and one for dark, or one theme. */
+function AppearanceRows() {
+  const theme = useTheme();
+  const system = useColorScheme() === 'light' ? 'light' : 'dark';
+  const appearance = useAppearancePreferences(state => state.appearance);
+  const setFollowSystem = useAppearancePreferences(state => state.setFollowSystem);
+  const follows = appearance.mode === 'system';
+  const pick = (slot: AppearanceSlot) => router.push({ pathname: '/settings/theme', params: { slot } });
+  return (
+    <>
+      <ListRow
+        title="Follow system"
+        titleLines={2}
+        leading={<RowIcon ios="circle.lefthalf.filled" android="contrast" />}
+        trailing={(
+          <Switch
+            testID="settings-follow-system"
+            accessibilityLabel="Follow the system's light or dark setting"
+            trackColor={{ true: theme.colors.accent, false: undefined }}
+            value={follows}
+            onValueChange={follow => setFollowSystem(follow, system)}
+          />
+        )}
+      />
+      {follows ? (
+        <>
+          <ListRow
+            testID="settings-theme-light"
+            title="Light theme"
+            subtitle={system === 'light' ? 'Showing now' : undefined}
+            value={getThemeLabel(appearance.light)}
+            leading={<RowIcon ios="sun.max" android="light_mode" />}
+            trailing="chevron"
+            onPress={() => pick('light')}
+          />
+          <ListRow
+            testID="settings-theme-dark"
+            title="Dark theme"
+            subtitle={system === 'dark' ? 'Showing now' : undefined}
+            value={getThemeLabel(appearance.dark)}
+            leading={<RowIcon ios="moon" android="dark_mode" />}
+            trailing="chevron"
+            onPress={() => pick('dark')}
+          />
+        </>
+      ) : (
+        <ListRow
+          testID="settings-theme"
+          title="Theme"
+          value={getThemeLabel(appearance.theme)}
+          leading={<RowIcon ios="paintpalette" android="palette" />}
+          trailing="chevron"
+          onPress={() => pick('theme')}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * Kept on this phone: what floats over content (the bottom island, the approval pager, sheets) draws
+ * solid instead of as glass. Android has no system setting for it; on iOS the system's also counts.
+ */
+function ReduceTransparencyRow() {
+  const theme = useTheme();
+  const enabled = useDisplayPreferences(state => state.reduceTransparency);
+  const setEnabled = useDisplayPreferences(state => state.setReduceTransparency);
+  return (
+    <ListRow
+      title="Reduce transparency"
+      titleLines={2}
+      leading={<RowIcon ios="square.on.square" android="opacity" />}
+      trailing={(
+        <Switch
+          testID="settings-reduce-transparency"
+          accessibilityLabel="Reduce transparency"
           trackColor={{ true: theme.colors.accent, false: undefined }}
           value={enabled}
           onValueChange={setEnabled}

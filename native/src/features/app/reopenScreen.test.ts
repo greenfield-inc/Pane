@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { closedAny, forgetScreen, rememberScreen, screenCount, takeScreensToReopen, topScreen } from './reopenScreen';
+import { closedAny, forgetScreen, rememberScreen, screenCount, screenUnderSheet, takeScreensToReopen, topScreen } from './reopenScreen';
 
 // The root state the navigation container reports: Expo Router's root route holds the stack.
 const root = (...routes: { name: string; key?: string; params?: Record<string, string> }[]) => ({
@@ -123,5 +123,18 @@ describe('telling whether a screen closed', () => {
 
   it('is false when a screen opens over the others', () => {
     expect(closedAny(root({ ...home, key: 'h' }, keyed('a')), root({ ...home, key: 'h' }, keyed('a'), keyed('b')))).toBe(false);
+  });
+});
+
+describe('the screen a sheet is open over', () => {
+  it('is the top screen under a sheet, which steps back behind it', () => {
+    expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'new', key: 'n' }))).toBe('h');
+    expect(screenUnderSheet(root({ ...home, key: 'h' }, { ...pane, key: 'p' }, { name: 'pane/[paneId]/new-panel', key: 's' }))).toBe('p');
+  });
+
+  it('is none without a sheet on top, or under a full-screen modal', () => {
+    expect(screenUnderSheet(root({ ...home, key: 'h' }, { ...pane, key: 'p' }))).toBeNull();
+    expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'scan', key: 's' }))).toBeNull();
+    expect(screenUnderSheet(undefined)).toBeNull();
   });
 });
