@@ -496,7 +496,7 @@ test('with Profiles off, a Session row keeps its activity icon after the chevron
   expect(name.x - (toggle.x + toggle.width)).toBe(6 + 12 + 6);
 });
 
-test('a Session row shows its avatar at the row\'s padding, and while it works a spinner before its count and machine mark (T-63, J18)', async ({ page }, testInfo) => {
+test('a Session row shows its avatar at the row\'s padding, and while it works a spinner before its count, which its actions cover on hover (T-63, J18)', async ({ page }, testInfo) => {
   const withProfile = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
     { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' } },
   ] } } } };
@@ -525,18 +525,19 @@ test('a Session row shows its avatar at the row\'s padding, and while it works a
   ), { 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } });
   const spinner = row.getByTestId('session-activity-icon');
   await expect(spinner).toHaveAttribute('data-state', 'working');
-  // The right side reads spinner, then the Pane count (or approvals badge), then the machine mark.
+  // The right side reads spinner, then the Pane count (or approvals badge), last on the row; the
+  // row's actions button (#1901) sits over the count's end and shows in its place on hover.
   const spinnerBox = await layoutBox(spinner);
   const countBox = await layoutBox(row.getByTestId('session-approvals-slot'));
-  const markBox = await layoutBox(row.getByTestId('all-machines-mark-slot'));
+  const actionsBox = await layoutBox(row.getByTestId('all-machines-row-actions'));
   await expect(row.getByTestId('session-approvals-slot')).toHaveText('1');
   expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(countBox.x);
-  expect(countBox.x + countBox.width).toBeLessThanOrEqual(markBox.x);
+  expect(countBox.x + countBox.width).toBeLessThanOrEqual(actionsBox.x + actionsBox.width);
   expect(await offsets(row)).toEqual({ avatar: 8, name: 8 + 16 + 6 });
   await page.screenshot({ path: testInfo.outputPath('j18-all-machines-rows.png') });
 });
 
-test('a working Session with approvals waiting reads spinner, badge, machine mark (T-63)', async ({ page }) => {
+test('a working Session with approvals waiting reads spinner, then badge, with its actions at the end (T-63)', async ({ page }) => {
   const working = { ...reads, local: { ...reads.local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
   const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
     { id: 'q-row', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's1', name: 'Spring sale launch' } }, state: 'waiting' as const, createdAt: Date.now() },
@@ -547,9 +548,10 @@ test('a working Session with approvals waiting reads spinner, badge, machine mar
   await expect(badge).toHaveText('1');
   const spinnerBox = await layoutBox(row.getByTestId('session-activity-icon'));
   const badgeBox = await layoutBox(badge);
-  const markBox = await layoutBox(row.getByTestId('all-machines-mark-slot'));
+  const actionsBox = await layoutBox(row.getByTestId('all-machines-row-actions'));
   expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(badgeBox.x);
-  expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(markBox.x);
+  expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(actionsBox.x);
+  expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(actionsBox.x + actionsBox.width);
 });
 
 test('switching to All machines opens no project, and what you open is remembered across a relaunch', async ({ page, browser }) => {
