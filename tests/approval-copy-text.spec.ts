@@ -6,18 +6,19 @@ import { notifyFixture, secretFixture } from './fixtures/notifySnapshot';
 // T-180: an approval's words can be selected and copied in Approvals and in the chat's card. A drag
 // across an option's note selects it and picks nothing; a click still picks.
 
-/** Drags across the element, left to right, and returns what the page selected. */
+/** Drags from the element's first line to the end of its last (text wraps differently by platform) and returns what the page selected. */
 async function dragSelect(page: Page, target: Locator): Promise<string> {
   await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();
   if (!box) throw new Error('The element to select has no box.');
-  const y = box.y + Math.min(box.height / 2, 9);
+  const top = box.y + Math.min(box.height / 2, 6);
+  const bottom = box.y + Math.max(box.height - 6, box.height / 2);
   // Pressing on a control keeps an earlier selection: start from none.
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
-  await page.mouse.move(box.x + 1, y);
+  await page.mouse.move(box.x + 1, top);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2, y, { steps: 5 });
-  await page.mouse.move(box.x + box.width - 1, y, { steps: 5 });
+  await page.mouse.move(box.x + box.width / 2, (top + bottom) / 2, { steps: 5 });
+  await page.mouse.move(box.x + box.width - 1, bottom, { steps: 5 });
   await page.mouse.up();
   return page.evaluate(() => window.getSelection()?.toString() ?? '');
 }
