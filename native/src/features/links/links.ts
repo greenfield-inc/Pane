@@ -19,14 +19,19 @@ export interface OpenTarget {
   only?: boolean;
 }
 
-/** Home's four counts, as a link names them. */
-type HomeTile = 'all' | 'needs' | 'working' | 'ready';
-const HOME_TILES: readonly HomeTile[] = ['all', 'needs', 'working', 'ready'];
+/** Home's four counts, as a link names them (D-17). */
+type HomeTile = 'all' | 'needs' | 'working' | 'pinned';
+const HOME_TILES: readonly HomeTile[] = ['all', 'needs', 'working', 'pinned'];
 
 export type IncomingLink =
   | { type: 'open'; target: OpenTarget }
-  /** `pane://home`, or `pane://home?tile=needs` for Home on one of its four counts (a widget's header and counts). */
+  /**
+   * `pane://home`, or `pane://home?tile=needs` for Home on one of its four counts (a widget's
+   * header and counts). `tile=ready`, from a widget on a build before Pinned replaced Ready, reads as All panes.
+   */
   | { type: 'home'; tile?: HomeTile }
+  /** `pane://new?host=<computer>`: New, on Pane, with that computer picked (the hold menu's New Pane). */
+  | { type: 'new'; host?: string }
   /** `pane://recent`: the Recent list (the Recent Panes widget's header). */
   | { type: 'recent' }
   /** `https://<domain>/glasses` (the desktop's Wearables QR code) or `pane://glasses`: Settings › Glasses. */
@@ -79,10 +84,14 @@ export interface NotifyPush {
   choices: string[];
   /** Android data-only messages: the alert the app draws, and its tag. */
   title?: string;
+  /** Who asked (S-6): Android draws it in the alert's header. Desktops from before the short text send none. */
+  subtitle?: string;
   body?: string;
   tag?: string;
   /** A silent update: the question stopped waiting, so its alert should go. */
   clear: boolean;
+  /** The question's version when the alert was raised; a button's answer names it. Absent from a computer that sends none. */
+  version?: number;
 }
 
 /**
@@ -111,10 +120,24 @@ export function parseNotifyPush(value: unknown): NotifyPush | null {
       panelId: stringField(data, 'panelId'),
       ui: NOTIFY_UIS.find(candidate => candidate === ui),
       title: stringField(data, 'notifyTitle'),
+      subtitle: stringField(data, 'notifySubtitle'),
       body: stringField(data, 'notifyBody'),
       tag: stringField(data, 'notifyTag'),
+      version: pushVersion(data),
     }),
   };
+}
+
+/**
+ * The version an alert was raised for. The computer puts it at the end of `eventId`
+ * (`notify:<id>:ask:<n>:v<version>`), a field the relay already passes; the alert Android draws
+ * itself keeps it as `notifyVersion`.
+ */
+function pushVersion(data: unknown): number | undefined {
+  const kept = stringField(data, 'notifyVersion');
+  const sent = /:ask:\d+:v(\d+)$/.exec(stringField(data, 'eventId') ?? '')?.[1];
+  const version = Number(kept ?? sent);
+  return (kept ?? sent) !== undefined && Number.isSafeInteger(version) && version > 0 ? version : undefined;
 }
 
 const NOTIFY_UIS: readonly NotifyUi[] = ['options', 'approve', 'ask', 'secret', 'info'];
@@ -163,23 +186,31 @@ const GLASSES_LINK = /^(?:https:\/\/[^/?#\s]+|pane:\/)\/glasses\/?(?:[?#].*)?$/u
  * - `pane://pane/<paneId>?host=<profile id or base URL>&panel=<panelId>`: a pane on a given host
  * - `pane://approval/<notifyId>?host=<computer>`: an approval on its own screen
  * - `pane://machine/<computer>`: Home on that computer
- * - `pane://home` and `pane://home?tile=all|needs|working|ready`: Home, on one of its counts
+ * - `pane://home` and `pane://home?tile=all|needs|working|pinned`: Home, on one of its counts
+ *   (`tile=ready`, from older widgets: All panes)
  * - `pane://recent`: the Recent list
+ * - `pane://new?host=<computer>`: New Pane, on that computer when it can take one
  *
  * `pane-remote://` pairing links are handled in features/pairing.
  */
 export function parseIncomingLink(url: string): IncomingLink {
   const trimmed = url.trim();
   if (GLASSES_LINK.test(trimmed)) return { type: 'glasses' };
-  const match = /^pane:\/\/(pane|approval|machine|home|recent)(?:\/([^/?#]*))?\/?(?:\?([^#]*))?(?:#.*)?$/.exec(trimmed);
+  const match = /^pane:\/\/(pane|approval|machine|home|recent|new)(?:\/([^/?#]*))?\/?(?:\?([^#]*))?(?:#.*)?$/.exec(trimmed);
   if (!match) return { type: 'route' };
   const [, kind, rawId = '', query = ''] = match;
   const params = new URLSearchParams(query);
   if (kind === 'recent') return rawId ? { type: 'route' } : { type: 'recent' };
   if (kind === 'home') {
     if (rawId) return { type: 'route' };
-    const tile = HOME_TILES.find(candidate => candidate === params.get('tile'));
+    const wanted = params.get('tile');
+    const tile = wanted === 'ready' ? 'all' : HOME_TILES.find(candidate => candidate === wanted);
     return tile ? { type: 'home', tile } : { type: 'home' };
+  }
+  if (kind === 'new') {
+    if (rawId) return { type: 'route' };
+    const host = params.get('host');
+    return host ? { type: 'new', host } : { type: 'new' };
   }
   let id: string;
   try {
@@ -238,26 +269,41 @@ export function openHref(target: OpenTarget): string {
 }
 
 /**
- * The route a link to Home or Recent opens. Home takes the count to select as `tile`. Recent is a
- * sheet over Home, so its link goes to Home too, which opens the sheet (`sheet=recent`): opened as
- * the first route it would have nothing under it.
+ * The route a link to Home, Recent or New opens. Home takes the count to select as `tile`. Recent
+ * and New are sheets over Home, so their links go to Home too, which opens the sheet
+ * (`sheet=recent`, `sheet=new` with the computer as `host`): opened as the first route a sheet
+ * would have nothing under it.
  */
-export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' }>): string {
+export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' | 'new' }>): string {
   if (link.type === 'recent') return '/?sheet=recent';
+  if (link.type === 'new') return link.host ? `/?sheet=new&host=${encodeURIComponent(link.host)}` : '/?sheet=new';
   return link.tile ? `/?tile=${link.tile}` : '/';
+}
+
+/**
+ * The route a recognised link opens (what `+native-intent` rewrites it to, and where an iPhone
+ * hold-menu tap goes), or null for one Expo Router should match itself.
+ */
+export function linkHref(link: IncomingLink): string | null {
+  if (link.type === 'glasses') return '/settings/glasses';
+  if (link.type === 'home' || link.type === 'recent' || link.type === 'new') return placeHref(link);
+  return link.type === 'open' ? openHref(link.target) : null;
 }
 
 /** Where `/open` goes once it is on the target's host. */
 export type OpenRoute =
   | { pathname: '/approval/[notifyId]'; params: { notifyId: string; paneId?: string } }
   | { pathname: '/session/[sessionId]'; params: { sessionId: string } }
-  | { pathname: '/pane/[paneId]'; params: { paneId: string; panelId?: string } };
+  | { pathname: '/pane/[paneId]'; params: { paneId: string; panelId?: string } }
+  | { pathname: '/autopilot' };
 
 /**
  * A Notify alert opens its approval screen, with the Pane the alert names (its Session's
  * workspace for a worker, else its own) as the fallback under the card; then a Session, then a Pane.
+ * `autopilot` (another computer's Autopilot bar on All) opens Autopilot's screen.
  */
-export function openRoute(target: Omit<OpenTarget, 'host'>): OpenRoute | null {
+export function openRoute(target: Omit<OpenTarget, 'host'> & { autopilot?: string }): OpenRoute | null {
+  if (target.autopilot) return { pathname: '/autopilot' };
   if (target.notifyId) {
     const paneId = target.sessionPaneId ?? target.paneId;
     return { pathname: '/approval/[notifyId]', params: { notifyId: target.notifyId, ...(paneId ? { paneId } : {}), ...(target.list ? { list: target.list } : {}) } };

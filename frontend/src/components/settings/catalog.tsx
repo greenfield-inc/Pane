@@ -49,7 +49,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Appearance',
     description: 'Theme, scale, and sidebar presentation.',
     icon: Monitor,
-    settingIds: ['appearance-mode', 'theme', 'system-light-theme', 'system-dark-theme', 'custom-theme', 'high-contrast', 'ui-scale', 'sidebar-pane-rows'],
+    settingIds: ['appearance-mode', 'theme', 'system-light-theme', 'system-dark-theme', 'custom-theme', 'high-contrast', 'reduce-transparency', 'ui-scale', 'sidebar-pane-rows'],
     aliases: ['theme', 'display', 'sidebar', 'zoom', 'contrast', 'accessibility', 'custom theme', 'css', 'restyle', 'colors'],
   },
   {
@@ -162,7 +162,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     description: 'Provider credentials and voice transcription.',
     icon: BrainCircuit,
     settingIds: ['voice-transcription', 'apns-credentials'],
-    aliases: ['fal', 'openrouter', 'deepgram', 'voice', 'dictation', 'apns', 'push', 'notifications', 'keys'],
+    aliases: ['fal', 'openrouter', 'deepgram', 'voice', 'dictation', 'language', 'multilingual', 'apns', 'push', 'notifications', 'keys'],
   },
   {
     id: 'secrets',

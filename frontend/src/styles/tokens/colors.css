@@ -514,7 +514,7 @@
   /* Semantic Tokens - Text */
   --color-text-primary: rgb(230 237 243);        /* GitHub #e6edf3 */
   --color-text-secondary: rgb(200 208 217);       /* Brighter secondary */
-  --color-text-tertiary: rgb(125 133 144);        /* GitHub #7d8590 */
+  --color-text-tertiary: rgb(130 138 149);        /* GitHub #7d8590, a step lighter: 4.5:1 on the sidebar platform */
   --color-text-muted: rgb(114 122 133);  /* #727a85 — 4.7:1 on bg-primary (AA) */
   --color-text-disabled: rgb(72 79 88);
 
@@ -670,10 +670,19 @@
   /* Machine colours: one per machine, the same on the phone (shared/utils/machineColor.ts). */
   --color-machine-1: #c4b5fd; /* violet */
   --color-machine-2: #67e8f9; /* cyan */
-  --color-machine-3: #f9a8d4; /* pink */
+  --color-machine-3: #fe8cc5; /* pink */
   --color-machine-4: #bef264; /* lime */
-  --color-machine-5: #fdba74; /* orange */
-  --color-machine-6: #fb7185; /* rose */
+  --color-machine-5: #ffc762; /* orange */
+  --color-machine-6: #fd7466; /* rose */
+  /* A row's machine as a tint (the All machines sidebar): a deeper, muted wash of the same hue
+     on dark themes, a light soft one on light themes. Row text over it uses the -on-base
+     text colours (index.css, .pane-machine-tint; themeContrast.test.ts). */
+  --color-machine-1-tint: #4b3b7899;
+  --color-machine-2-tint: #02515f99;
+  --color-machine-3-tint: #6a2f5899;
+  --color-machine-4-tint: #35520b99;
+  --color-machine-5-tint: #653d0399;
+  --color-machine-6-tint: #742d2e99;
   /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
   --color-avatar-1: #f0a07a;
   --color-avatar-2: #86a8f0;
@@ -847,10 +856,16 @@
 
   --color-machine-1: #7c3aed;
   --color-machine-2: #0e7490;
-  --color-machine-3: #db2777;
+  --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
-  --color-machine-5: #c2410c;
-  --color-machine-6: #e11d48;
+  --color-machine-5: #975d01;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
   /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
   --color-avatar-1: #d9774b;
   --color-avatar-2: #4b7bd8;
@@ -2584,10 +2599,16 @@
   /* Machine colours, as the base theme defines them. */
   --color-machine-1: #7c3aed;
   --color-machine-2: #0e7490;
-  --color-machine-3: #db2777;
+  --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
-  --color-machine-5: #c2410c;
-  --color-machine-6: #e11d48;
+  --color-machine-5: #975d01;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
   /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
   --color-avatar-1: #d9774b;
   --color-avatar-2: #4b7bd8;
@@ -2762,10 +2783,16 @@
   /* Machine colours, as the base theme defines them. */
   --color-machine-1: #7c3aed;
   --color-machine-2: #0e7490;
-  --color-machine-3: #db2777;
+  --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
-  --color-machine-5: #c2410c;
-  --color-machine-6: #e11d48;
+  --color-machine-5: #975d01;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
   /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
   --color-avatar-1: #d9774b;
   --color-avatar-2: #4b7bd8;
@@ -2940,10 +2967,16 @@
   /* Machine colours, as the base theme defines them. */
   --color-machine-1: #c4b5fd;
   --color-machine-2: #67e8f9;
-  --color-machine-3: #f9a8d4;
+  --color-machine-3: #fe8cc5;
   --color-machine-4: #bef264;
-  --color-machine-5: #fdba74;
-  --color-machine-6: #fb7185;
+  --color-machine-5: #ffc762;
+  --color-machine-6: #fd7466;
+  --color-machine-1-tint: #4b3b7899;
+  --color-machine-2-tint: #02515f99;
+  --color-machine-3-tint: #6a2f5899;
+  --color-machine-4-tint: #35520b99;
+  --color-machine-5-tint: #653d0399;
+  --color-machine-6-tint: #742d2e99;
   /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
   --color-avatar-1: #f0a07a;
   --color-avatar-2: #86a8f0;
@@ -4592,6 +4625,89 @@
   --color-terminal-bright-magenta: #952b98;
   --color-terminal-bright-cyan: #007486;
   --color-terminal-bright-white: rgb(0 0 0);
+}
+
+/* ==========================================================================
+   Window base (glass plan, D1). The desktop draws one of two bases, named by
+   the theme's corners in shared/theme/themeCatalog.ts (data-pane-base on
+   <html>, see index.css): rounded themes put the sidebar and the content on
+   rounded platforms over the window base and a faint wash of the theme's
+   accent (Layers); sharp themes draw flat blocks told apart by tone (Hybrid).
+   Neither draws a dividing line, so neighbouring regions must differ in tone:
+   windowBase.test.ts checks every theme, and a theme that fails gets its own
+   value here, never a line.
+     --color-window-base    behind the platforms (Layers)
+     --color-window-wash    the accent tint the wash fades in from (Layers)
+     --color-platform       the sidebar's block, on both bases
+     --color-platform-edge  a platform's own faint edge (Layers)
+   ========================================================================== */
+:root {
+  /* A step from the sidebar's surface toward the text: lighter than the platforms
+     in dark themes, darker in light ones. The platform takes a smaller step, so
+     the sidebar still reads beside a terminal of nearly its own colour. */
+  --color-window-base: color-mix(in srgb, var(--color-surface-secondary) 94%, var(--color-text-primary));
+  --color-window-wash: color-mix(in srgb, var(--color-interactive-primary) 12%, var(--color-window-base));
+  --color-platform: color-mix(in srgb, var(--color-surface-secondary) 98%, var(--color-text-primary));
+  --color-platform-edge: color-mix(in srgb, var(--color-text-primary) 7%, transparent);
+  /* Inside the window (D2): a side column beside the content (a Pane's details,
+     a to-do's details, Settings' list on the Hybrid, the Approvals list on the
+     Hybrid) is a tone step from the content, never a line. A text field is filled
+     with a faint tint of the text colour instead of outlined. */
+  --color-column: color-mix(in srgb, var(--color-bg-primary) 95%, var(--color-text-primary));
+  --color-field: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+  /* Text that sits straight on the window base and its wash (the Approvals list)
+     moves toward the main text colour, so it keeps 4.5:1 over the base's lightest
+     and darkest point (themeContrast.test.ts). */
+  --color-text-secondary-on-base: color-mix(in srgb, var(--color-text-secondary) 75%, var(--color-text-primary));
+  --color-text-tertiary-on-base: color-mix(in srgb, var(--color-text-tertiary) 60%, var(--color-text-primary));
+}
+
+/* Their raised surface is lighter than the sidebar's, so the frame steps up from that one. */
+:root.ember,
+:root.aurora {
+  --color-window-base: color-mix(in srgb, var(--color-surface-primary) 94%, var(--color-text-primary));
+}
+
+/* Teletype's tab bar sits below its sidebar's surface, so the frame steps down from the tab bar. */
+:root.teletype {
+  --color-window-base: color-mix(in srgb, var(--color-bg-secondary) 93%, var(--color-text-primary));
+}
+
+/* Their tab bar is darker than the sidebar and the editor lighter, so the sidebar's own surface already sits between. */
+:root.folio,
+:root.newsprint {
+  --color-platform: var(--color-surface-secondary);
+}
+
+/* Forge's sidebar shares the editor's graphite; on the Hybrid it sits halfway between the editor and the tab bar.
+   Its base (the Approvals list on the Hybrid) steps below both. */
+:root.forge {
+  --color-platform: color-mix(in srgb, var(--color-surface-secondary) 50%, var(--color-bg-chrome));
+  --color-window-base: var(--color-surface-secondary);
+}
+
+/* Black themes are black: the base behind the platforms is plain black, with no wash. */
+:root.oled,
+:root.dusk-oled,
+:root.night-owl-oled {
+  --color-window-base: #000000;
+  --color-window-wash: #000000;
+}
+
+/* ==========================================================================
+   Floating glass (glass plan, D3). The command palette, menus, popovers,
+   context menus, dialogs and toasts are glass on both window bases: a blur of
+   what is behind them under a tint of the theme's raised surface, with a faint
+   edge of its own (index.css, "Floating glass"). The tint is mostly opaque so
+   text keeps 4.5:1 over the lightest and the darkest thing that can sit behind
+   it; glassContrast.test.ts checks every theme, and a theme that fails gets its
+   own value here. Reduce transparency and High contrast draw the surface solid.
+     --color-glass        the tint over the blur
+     --color-glass-edge   the glass's own faint edge
+   ========================================================================== */
+:root {
+  --color-glass: color-mix(in srgb, var(--color-surface-primary) 88%, transparent);
+  --color-glass-edge: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
 }
 
 /* ==========================================================================

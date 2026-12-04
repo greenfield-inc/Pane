@@ -12,6 +12,7 @@ import { ArchiveProgress } from './ArchiveProgress';
 import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { IconButton } from './ui/Button';
+import { PaneMarkButton } from './PaneMarkButton';
 import { Tooltip } from './ui/Tooltip';
 import { ResourcesButton } from './machineHealth/ResourcesButton';
 import { Kbd } from './ui/Kbd';
@@ -25,6 +26,7 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
 import { cn } from '../utils/cn';
+import { SIDEBAR_RAIL_WIDTH } from '../utils/sidebarDock';
 import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 import { API } from '../utils/api';
@@ -618,6 +620,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const showHostPillLabel = hostPillRoom >= 96;
   const headerControls = (
     <>
+      <PaneMarkButton className="mr-1 h-6 w-6" />
       {onToggleCollapse && (
         <Tooltip
           content={(
@@ -668,9 +671,10 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           data-pane-part="sidebar"
           data-focus-region="sidebar"
           className="pane-sidebar-shell pane-sidebar-shell-collapsed bg-surface-secondary text-text-primary h-full flex flex-col flex-shrink-0"
-          style={{ width: '48px' }}
+          style={{ width: SIDEBAR_RAIL_WIDTH }}
         >
           <div className="flex shrink-0 flex-col items-center gap-1 border-b border-border-primary py-2">
+            <PaneMarkButton className="h-9 w-9" />
             {onToggleCollapse && (
               <Tooltip content={hotkeyDisplay('toggle-sidebar') ? <Kbd>{hotkeyDisplay('toggle-sidebar')}</Kbd> : undefined} side="right">
                 <button

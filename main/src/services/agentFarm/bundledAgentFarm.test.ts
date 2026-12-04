@@ -275,6 +275,10 @@ describe('bundledAgentFarmProcess with an unreadable config.json', () => {
     const env = (profiles?: boolean) => bundledAgentFarmProcess(bundle, ['run', 'p'], configRoot, { PATH: '/bin' }, undefined, profiles).env.AGENT_FARM_TELEMETRY;
     expect(env(true)).toBe('off');
     expect(env()).toBe('off');
+    // The hold is all it changes: the same program, arguments and config root as with Profiles off.
+    const held = bundledAgentFarmProcess(bundle, ['run', 'p'], configRoot, { PATH: '/bin' });
+    const off = bundledAgentFarmProcess(bundle, ['run', 'p'], configRoot, { PATH: '/bin' }, undefined, false);
+    expect({ ...held, env: { ...held.env, AGENT_FARM_TELEMETRY: undefined } }).toEqual({ ...off, env: { ...off.env, AGENT_FARM_TELEMETRY: undefined } });
     // Readable again, with the switch on, the caller's Profiles state still decides.
     writeFileSync(path.join(paneDir, 'config.json'), JSON.stringify({ agentFarmTelemetry: true }));
     expect(env(true)).toBeUndefined();
