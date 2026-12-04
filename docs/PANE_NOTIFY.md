@@ -73,9 +73,10 @@ which keeps the work off the main thread, may give 1024 px), within pixel
 limits, largest first, then
 replaces the largest that still don't fit with a placeholder naming the file,
 why, and the machine; a page whose own HTML is over 16 MiB still opens only on
-that machine. Each request gets about 7 seconds, inside the 10 a viewer waits:
-an image not downscaled by then is a placeholder saying so, a page that never
-got its turn goes as written, and neither result is cached. At post time Pane warns about each reference that won't show, with
+that machine. Waiting for a turn and downscaling share a budget of about 7
+seconds per request, inside the 10 a viewer waits: an image not downscaled by
+then is a placeholder saying so, a page that never got its turn goes as
+written, and neither result is cached. At post time Pane warns about each reference that won't show, with
 its reason: outside those folders, missing, not a regular file, too large, a
 stylesheet, font or media file left out, remote in a Summary, a placeholder, or
 a page sent without its files because even placeholders don't fit. Agents write a card to read on its own: a
