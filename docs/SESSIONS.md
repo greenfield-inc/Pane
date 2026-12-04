@@ -196,7 +196,11 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   and starts it again. A Switch between Claude profiles restarts it as
   `agent-farm run <profile> --snapshot <new snapshot> --resume <id> --switch-profile`
   (Agent Farm 0.3.2): the conversation goes on under the new profile, Agent Farm
-  prints a new launch ID, and later restarts resume that ID without the flag. A
+  prints a new launch ID, and later restarts resume that ID without the flag.
+  Claude Code ignores a new system prompt on `--resume`, so Agent Farm 0.3.3
+  (which Pane bundles) hands every resumed Claude the profile's instructions
+  through a SessionStart hook, marked as replacing any earlier ones; a Reload
+  and a switch back to an earlier profile take effect the same way. A
   Reload restarts it as `<its command> --resume <id> --reload` (without
   `--snapshot`, which Agent Farm won't take with `--reload`; both land on the same
   content-addressed snapshot in the Session folder). Before anything stops, Pane
