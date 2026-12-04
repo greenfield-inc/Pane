@@ -395,7 +395,7 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
         )}
         <span className={cn('pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
         {profiles && session.isPinned && <PinnedMark />}
-        {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), then the machine mark (T-63). */}
+        {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), which the row's actions cover on hover (T-63). */}
         {profiles && !dimmed && <ProfileChangedDot session={session} />}
         {profiles && !dimmed && row.activity === 'working' && <SessionActivityIcon state="working" neutral className="pointer-events-none" />}
         {moveLabel ? (
