@@ -5,8 +5,8 @@ import { readOnlyToken } from '@shared/types/accessLevel';
 // Android draws a question's alert from a data-only push in the background task; capture both ends.
 const native = vi.hoisted(() => ({
   task: undefined as undefined | ((body: { data: unknown }) => Promise<void>),
-  schedule: vi.fn((_request: { content: { categoryIdentifier?: string } }) => Promise.resolve('alert-id')),
-  profiles: [] as { id: string; token: string }[],
+  schedule: vi.fn((_request: { content: { categoryIdentifier?: string; body?: string; data?: Record<string, unknown> } }) => Promise.resolve('alert-id')),
+  profiles: [] as { id: string; token: string; label?: string; baseUrl?: string }[],
   appState: { currentState: 'background' },
   refresh: vi.fn(),
   widgets: vi.fn(() => Promise.resolve()),
@@ -33,7 +33,9 @@ vi.mock('expo-notifications', () => ({
 vi.mock('@/auth/hosts', () => ({ loadHosts: () => Promise.resolve({ profiles: native.profiles }) }));
 vi.mock('@/auth/secureStore', () => ({ secureStore: {} }));
 vi.mock('@/daemon/createClient', () => ({
-  CLIENT_LABEL: 'Pane', DEVICE_LABEL: 'Phone', getRuntimeId: () => Promise.resolve('runtime'), streamingFetch: fetch,
+  CLIENT_LABEL: 'Pane', DEVICE_LABEL: 'Phone', getRuntimeId: () => Promise.resolve('runtime'),
+  // Looked up at each call, so a test can stand in for the computer with vi.stubGlobal.
+  streamingFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
   createDaemonClient: (profile: { id: string }) => ({ profile: profile.id }),
 }));
 vi.mock('@/daemon/invoke', () => ({ invokeChannel: native.invoke }));
@@ -48,9 +50,9 @@ beforeAll(async () => {
   await import('./notifyBackground');
 });
 
-async function alertFor(notifyUi: string) {
+async function alertFor(notifyUi: string, extra: Record<string, string> = {}) {
   native.schedule.mockClear();
-  await native.task?.({ data: { data: { hostProfileId: 'host-1', notifyId: `q-${notifyUi}`, notifyUi, notifyTitle: 'Claude asks', notifyBody: 'auth-refactor' } } });
+  await native.task?.({ data: { data: { hostProfileId: 'host-1', notifyId: `q-${notifyUi}`, notifyUi, notifyTitle: 'Claude asks', notifyBody: 'auth-refactor', ...extra } } });
   expect(native.schedule).toHaveBeenCalledTimes(1);
   return native.schedule.mock.calls[0][0].content;
 }
@@ -67,9 +69,65 @@ describe('Android question alerts', () => {
     expect((await alertFor('ask')).categoryIdentifier).toBe('pane.notify.ask');
   });
 
+  it('keep the version the computer raised the alert for, so a button answers that version', async () => {
+    native.schedule.mockClear();
+    await native.task?.({ data: { data: { eventId: 'notify:q-9:ask:1:v2', hostProfileId: 'host-1', notifyId: 'q-9', notifyUi: 'approve', notifyTitle: 'Claude asks', notifyBody: 'auth-refactor' } } });
+    expect(native.schedule.mock.calls[0]?.[0].content).toMatchObject({ data: { notifyId: 'q-9', notifyVersion: '2' } });
+    expect((await alertFor('approve')) as { data?: object }).not.toHaveProperty('data.notifyVersion');
+  });
+
+  it('put who asked in the header and the whole subhead in the body, which expands (S-6)', async () => {
+    const subhead = 'Checks pass. One small focus issue would ship as known.';
+    const content = await alertFor('options', { notifyTitle: 'Merge the desktop launch animation?', notifySubtitle: 'launch-d', notifyBody: subhead, notifyChoices: '["Merge","Fix first","Hold"]' });
+    expect(content).toMatchObject({ title: 'Merge the desktop launch animation?', subtitle: 'launch-d', body: subhead });
+  });
+
+  it('draw an older desktop\'s alert as before, with no header line', async () => {
+    const content = await alertFor('approve');
+    expect(content).toMatchObject({ title: 'Claude asks', body: 'auth-refactor' });
+    expect(content).not.toHaveProperty('subtitle');
+  });
+
   it('give a secret request no buttons, so its value is never typed into a notification reply', async () => {
     const content = await alertFor('secret');
     expect(content.categoryIdentifier).toBeUndefined();
+  });
+});
+
+describe('a button pressed on an alert', () => {
+  const press = (data: Record<string, string>) => native.task?.({
+    data: { actionIdentifier: 'approve', notification: { request: { identifier: `alert-${data.notifyId}`, content: { title: 'auth-refactor', data }, trigger: null } } },
+  });
+  const refuse = (error: { code: string; message: string; next?: string }) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: false, error }), { status: 409 })));
+
+  it('sends the version the alert was raised for, and when the question changed since, says so in a notice that opens the question', async () => {
+    native.profiles = [{ id: 'host-1', token: 't', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157' }];
+    native.schedule.mockClear();
+    refuse({ code: 'ERR_NOTIFY_CHANGED', message: 'This question changed: auth-refactor updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent.', next: 'Review the new version, then answer again.' });
+    try {
+      await press({ hostProfileId: 'host-1', notifyId: 'q-changed', notifyUi: 'approve', notifyVersion: '1' });
+      const [, sent] = vi.mocked(fetch).mock.calls[0] ?? [];
+      expect(JSON.parse(String(sent?.body))).toMatchObject({ channel: 'notify:remote-command', args: [{ type: 'answer', id: 'q-changed', answer: { approved: true }, version: 1 }] });
+      expect(native.schedule.mock.calls[0]?.[0].content).toMatchObject({
+        body: expect.stringContaining('This question changed'),
+        data: { hostProfileId: 'host-1', notifyId: 'q-changed' },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens the Pane, not the question, from the notice for one that was already answered', async () => {
+    native.profiles = [{ id: 'host-1', token: 't', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157' }];
+    native.schedule.mockClear();
+    refuse({ code: 'ERR_NOTIFY_ANSWERED', message: 'Already answered by you on MacBook. Nothing was sent.' });
+    try {
+      await press({ hostProfileId: 'host-1', notifyId: 'q-answered', notifyUi: 'approve', notifyVersion: '1', paneId: 'p1' });
+      expect(native.schedule.mock.calls[0]?.[0].content).toMatchObject({ data: { hostProfileId: 'host-1', paneId: 'p1' } });
+      expect(native.schedule.mock.calls[0]?.[0].content).not.toHaveProperty('data.notifyId');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

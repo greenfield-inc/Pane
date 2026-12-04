@@ -19,6 +19,11 @@ const SHEETS = new Set([
   'connect', 'open', 'scan', 'pair', 'new', 'sort-approvals', 'recent', 'machine/connect', 'settings/shortcut', 'hosts/add',
   'notify/[notifyId]', 'pane/[paneId]/permission', 'pane/[paneId]/notify', 'pane/[paneId]/new-panel',
 ]);
+// Of those, the ones presented as a sheet over the screen under it (`presentation: 'formSheet'`): that screen steps back.
+const FORM_SHEETS = new Set([
+  'new', 'sort-approvals', 'recent', 'share', 'machine/connect',
+  'notify/[notifyId]', 'pane/[paneId]/permission', 'pane/[paneId]/notify', 'pane/[paneId]/new-panel',
+]);
 // Never replayed: the signed-out screen, the camera, a pairing prompt (its code works once) and the link router.
 const NOT_REOPENED = new Set(['connect', 'scan', 'pair', 'open']);
 const PANE_PATH = '/pane/[paneId]';
@@ -28,6 +33,18 @@ let remembered: { hostId: string; screens: ScreenToReopen[] } | null = null;
 /** How many screens the stack holds, its root included and sheets left out. */
 export function screenCount(root: NavigationState | undefined): number {
   return stackRoutes(root).filter(route => !SHEETS.has(route.name)).length;
+}
+
+/** A route that sits over a screen (a sheet or a modal) rather than being one. */
+export function isOverlayRoute(name: string): boolean {
+  return SHEETS.has(name);
+}
+
+/** The key of the screen a sheet is open over (it steps back behind the sheet), or null with no sheet on top. */
+export function screenUnderSheet(root: NavigationState | undefined): string | null {
+  const routes = stackRoutes(root);
+  if (!FORM_SHEETS.has(routes.at(-1)?.name ?? '')) return null;
+  return routes.findLast(route => !SHEETS.has(route.name))?.key ?? null;
 }
 
 /** Whether a screen or sheet in `before` is gone from `after`. */

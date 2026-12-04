@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
 import { decisionModel, type DecisionModel, type DecisionOption } from '@shared/autopilotDecision';
-import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
 import { sinceLabel } from '@/features/allMachines/allMachinesList';
@@ -32,9 +32,11 @@ function decisionMeta(model: DecisionModel): string {
 
 /**
  * Sends a card's answer through Approvals' path (`notify:remote-command`), so the desktop and every
- * other screen see it at once. `onAccepted` runs when the computer took it (held for Undo there).
+ * other screen see it at once. `item` is the item as the card shows it: its answer names that
+ * version, which the computer refuses once the asker has updated the item. `onAccepted` runs when
+ * the computer took it (held for Undo there).
  */
-export function useDecisionAnswer(notifyId: string, onAccepted?: () => void) {
+export function useDecisionAnswer(notifyId: string, item: Pick<NotifyItem, 'id' | 'version'> | undefined, onAccepted?: () => void) {
   const command = useNotifyCommand(sent => {
     if (sent.type !== 'answer') return;
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -42,7 +44,7 @@ export function useDecisionAnswer(notifyId: string, onAccepted?: () => void) {
   });
   const sending = command.isPending && command.variables[0].type === 'answer' ? command.variables[0].answer : undefined;
   return {
-    answer: (answer: NotifyAnswer) => command.mutate([{ type: 'answer', id: notifyId, answer }]),
+    answer: (answer: NotifyAnswer) => command.mutate([item ? notifyAnswerCommand(item, answer) : { type: 'answer', id: notifyId, answer }]),
     undo: () => command.mutate([{ type: 'undo', id: notifyId }]),
     busy: command.isPending,
     sending,

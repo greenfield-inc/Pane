@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useRef, type ReactNode } from 'react';
+import { use, useRef, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type AccessibilityActionEvent } from 'react-native';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
@@ -7,7 +7,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { useReadOnlyHost } from '@/daemon';
 import { useTheme, type ThemeColors } from '@/theme';
-import { showActionMenu, Text } from '@/ui';
+import { RowShape, showActionMenu, Text } from '@/ui';
 
 import { fullSwipe, rowMenu, type SwipeRowActions } from './rowGestures';
 
@@ -30,6 +30,9 @@ export function SwipeRow({ testIDPrefix, id, pinned, onTogglePinned, onArchive, 
   children: ReactNode;
 }) {
   const theme = useTheme();
+  // In a grouped list the row touches its neighbours and takes the group's corners; alone, it's a
+  // rounded row with a gap below.
+  const corners = use(RowShape);
   const readOnly = useReadOnlyHost();
   const swipeable = useRef<SwipeableMethods>(null);
   const rowWidth = useSharedValue(0);
@@ -41,7 +44,7 @@ export function SwipeRow({ testIDPrefix, id, pinned, onTogglePinned, onArchive, 
     if (next) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   };
   return (
-    <View style={[styles.outer, { borderRadius: theme.radius.md }]} onLayout={({ nativeEvent: { layout } }) => { rowWidth.value = layout.width; }}>
+    <View style={corners ? [styles.clip, corners] : [styles.clip, styles.apart, { borderRadius: theme.radius.md }]} onLayout={({ nativeEvent: { layout } }) => { rowWidth.value = layout.width; }}>
       <ReanimatedSwipeable
         enabled={!readOnly}
         friction={FRICTION}
@@ -186,8 +189,9 @@ function SwipeAction({ label, color, tone = 'onAccent', dimWhen, onPress, testID
 }
 
 const styles = StyleSheet.create({
-  // space-y-1 between rows.
-  outer: { marginBottom: 4, overflow: 'hidden' },
+  clip: { overflow: 'hidden' },
+  // space-y-1 between rows outside a group.
+  apart: { marginBottom: 4 },
   actions: { flexDirection: 'row' },
   swipeAction: { width: ACTION_WIDTH },
   press: { flex: 1, alignItems: 'center', justifyContent: 'center' },

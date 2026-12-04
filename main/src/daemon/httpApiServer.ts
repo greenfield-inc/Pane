@@ -51,6 +51,7 @@ import { serializeJsonTransport } from './jsonTransport';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
 import { DEEPGRAM_LISTEN_ENDPOINT } from '../../../shared/voice/deepgramLive';
 import { relayDeepgramLive, savedDeepgramKey } from '../services/voiceStreamRelay';
+import { dictationLanguageOf } from '../../../shared/voice/deepgramLive';
 import { streamWorktreePreview } from '../services/mediaStream';
 import { confirmedSharers } from './relay/confirmedSharers';
 import { RecentWrites, type InvokeAnswer } from './recentWrites';
@@ -307,7 +308,7 @@ const WORKSPACE_ONLY_CHANNEL_PREFIXES = ['runpane:machine:', 'runpane:glasses:',
 
 const WORKSPACE_LISTEN_HOST = '127.0.0.1';
 
-type RemoteHttpConfig = Pick<ReturnType<ConfigManager['getConfig']>, 'deepgramApiKey' | 'remoteDaemon' | 'machineId'>;
+type RemoteHttpConfig = Pick<ReturnType<ConfigManager['getConfig']>, 'deepgramApiKey' | 'voiceDictationLanguage' | 'remoteDaemon' | 'machineId'>;
 
 interface RemoteHttpConfigProvider {
   getConfig(): RemoteHttpConfig;
@@ -619,7 +620,8 @@ export class PaneRemoteHttpApiServer {
       return;
     }
 
-    const deepgramApiKey = savedDeepgramKey(this.configManager.getConfig());
+    const config = this.configManager.getConfig();
+    const deepgramApiKey = savedDeepgramKey(config);
     if (!deepgramApiKey) {
       writeRawHttpError(socket, 503, 'Deepgram API key is not configured');
       return;
@@ -635,7 +637,7 @@ export class PaneRemoteHttpApiServer {
     const identity = glassesClient ? glassesIdentity(glassesClient) : auth?.ok ? this.admittedIdentity(request, auth, url) : null;
     wss.handleUpgrade(request, socket, head, (client) => {
       if (identity) this.trackAdmittedSocket(client, identity);
-      relayDeepgramLive(client, deepgramApiKey, this.deepgramListenEndpoint);
+      relayDeepgramLive(client, deepgramApiKey, { endpoint: this.deepgramListenEndpoint, language: dictationLanguageOf(config) });
     });
   }
 
