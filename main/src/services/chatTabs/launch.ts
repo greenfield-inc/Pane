@@ -23,7 +23,7 @@ import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/
 import type { ResolvedProjectEnv } from '../projectEnvVars';
 import { clearSessionProfile, sessionGitCeiling } from '../sessionWorkspace';
 import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
-import { plainProfileAgent } from '../agentFarm/agentFarmProfiles';
+import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { profilesOn } from '../agentFarm/profilesFeature';
 
 /** API keys a person may set for chat tabs on this machine, kept in the OS secure store. */

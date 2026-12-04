@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityIcon } from '../SessionActivity';
+import { ProfileAvatar } from '../profiles/ProfileAvatar';
+import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
 import { RenameDialog } from '../CompactSessionMenu';
@@ -321,6 +323,8 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
   const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
   const arriving = session.move?.state === 'arriving';
   const dimmed = Boolean(session.paused || moveLabel);
+  const profiles = useConfigStore(state => isProfilesEnabled(state.config));
+  const spinning = profiles && !dimmed && row.activity === 'working';
   return (
     <div className="relative" data-row-key={row.key} {...reorder?.drag} onKeyDown={reorder?.onKeyDown}>
       <DropLine edge={reorder?.indicator ?? null} />
@@ -333,7 +337,8 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
         data-machine-run={run}
         data-machine-presence={tintPresence(row.outage)}
         className={cn(
-          'pane-machine-tint group/row relative mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-1 pr-2 transition-colors',
+          'pane-machine-tint group/row relative mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 transition-colors',
+          profiles ? 'pl-2' : 'pl-1',
         )}
       >
         <button
@@ -348,34 +353,66 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
           aria-label={`Session ${session.name} on ${machine.name}${spokenOutage(row.outage)}${moveLabel ? ` (${moveLabel})` : ''}`}
           className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
         />
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={expanded}
-          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${session.name}`}
-          disabled={row.panes.length === 0}
-          className="relative z-10 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:text-text-primary disabled:invisible"
-        >
-          {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-        </button>
-        {dimmed
-          ? <PausedGlyph size="sm" className="pointer-events-none flex-shrink-0" />
-          : <SessionActivityIcon state={row.activity} className="pointer-events-none" />}
+        {profiles ? (
+          <>
+            {/* Profiles on (T-63): the row's first mark starts at its left padding, in one 16px box, and
+                a Session with Panes shows its expand chevron in that box on hover or keyboard focus. */}
+            <span className={cn(
+              'pointer-events-none flex h-4 w-4 flex-shrink-0 items-center justify-center',
+              row.panes.length > 0 && 'group-hover/row:invisible group-has-[[data-session-panes-toggle]:focus-visible]/row:invisible',
+            )}>
+              {dimmed ? <PausedGlyph size="sm" /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />}
+            </span>
+            {row.panes.length > 0 && (
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={expanded}
+                aria-label={`${expanded ? 'Collapse' : 'Expand'} ${session.name}`}
+                data-session-panes-toggle
+                className="absolute left-2 top-1/2 z-10 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded text-text-tertiary opacity-0 hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/row:opacity-100"
+              >
+                {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-expanded={expanded}
+              aria-label={`${expanded ? 'Collapse' : 'Expand'} ${session.name}`}
+              disabled={row.panes.length === 0}
+              className="relative z-10 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:text-text-primary disabled:invisible"
+            >
+              {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            </button>
+            {dimmed
+              ? <PausedGlyph size="sm" className="pointer-events-none flex-shrink-0" />
+              : <SessionActivityIcon state={row.activity} className="pointer-events-none" />}
+          </>
+        )}
         <span className={cn('pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
+        {profiles && session.isPinned && <PinnedMark />}
+        {/* Profiles on: the right side reads spinner, then the approvals badge (or Pane count), which the row's actions cover on hover (T-63).
+            While the spinner shows, that slot is at least as wide as the actions button, so the button never covers the spinner. */}
+        {spinning && <SessionActivityIcon state="working" neutral className="pointer-events-none" />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : (
-          <span className="pane-row-trailing flex flex-shrink-0 items-center">
+          <span className={cn('pane-row-trailing flex flex-shrink-0 items-center', spinning && 'min-w-[18px] justify-end')}>
             <SessionApprovalsCount
               sessionId={session.id}
               machineId={machine.id}
+              collapseWhenEmpty={profiles}
               otherwise={row.workingPanes > 0
                 ? <span className="text-[12px] tabular-nums text-text-secondary">{row.workingPanes} working</span>
                 : row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
             />
           </span>
         )}
-        {session.isPinned && <PinnedMark />}
+        {!profiles && session.isPinned && <PinnedMark />}
         <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
       </div>
       {expanded && row.panes.map(renderPane(machineRunsByKey(row.panes.map((pane) => ({ key: pane.key, machineId: pane.machine.id })))))}
