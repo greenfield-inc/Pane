@@ -119,7 +119,8 @@ A photo set in the Profiles tab replaces the initials (yours, stored on this
 computer in `<PANE_DIR>/agent-farm/avatars/`, overrides a plugin's own
 `avatar.png`). A Session with Panes shows its expand chevron in the avatar's place on hover or
 keyboard focus. While it works, a grey spinner sits on the right, before the
-approvals count and, in All machines, the machine mark; an idle row shows none.
+approvals count (in All machines, the row's actions take the count's place on
+hover); an idle row shows none.
 With Profiles off, New, the `+` and the rows are as described below.
 
 ### Switch and Reload profile (Profiles on)
@@ -1909,7 +1910,9 @@ default), a Session has one voice to the person: its orchestrator.
   block, the card takes its question and `why` as
   context, its question's `options` as answer buttons (a `(recommended)`
   suffix marks the recommended one; several questions get an answer box), and
-  its `files` as links (past six, the card names the rest). When the journal
+  its `files` as links (past six, the card names the rest), and its `compact`
+  (`{"headline": "…", "subhead": "…"}`) and each option's `short` as the
+  phone text ([docs/PANE_NOTIFY.md](PANE_NOTIFY.md), Phone text). When the journal
   cut the summary short, Pane reads the first 256 KB of the status file itself
   (a regular file holding JSON), so a long `needs_you` keeps its buttons and
   links; a `needs_you` past 256 KB gets none, and `runpane report` warns the

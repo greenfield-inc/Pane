@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { StyleSheet, View } from 'react-native';
 
-import type { NotifyItem } from '@shared/types/notify';
+import { notifyAnswerCommand, type NotifyItem } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { Button, Text } from '@/ui';
@@ -34,7 +34,7 @@ export function AgentPromptActions({ item, machine, inset = 36, onAnswered }: {
   if (prompt.inTerminal) {
     return <Line inset={inset} testID={`agent-prompt-in-terminal-${item.id}`} text={inTerminalMessage(item)} />;
   }
-  const answer = (choice: string) => command.mutate([{ type: 'answer', id: item.id, answer: { choice } }]);
+  const answer = (choice: string) => command.mutate([notifyAnswerCommand(item, { choice })]);
   const sending = command.isPending ? command.variables[0] : undefined;
   const sendingChoice = sending?.type === 'answer' && 'choice' in sending.answer ? sending.answer.choice : undefined;
   return (
