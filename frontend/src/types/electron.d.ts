@@ -204,6 +204,8 @@ interface ElectronAPI {
   appearanceSnapshot?: import('../../../shared/types/appearance').AppearanceSnapshot;
   /** The chat this launch reopens, drawn in the window's first frame (index.html); absent when there is none. */
   launchChat?: import('../../../shared/types/hostNavigation').LaunchChatOutline;
+  /** This launch plays the first-launch animation (main decided it before the window existed). */
+  launchIntro?: boolean;
   setTitleBarOverlay: (colors: { color: string; symbolColor: string }) => Promise<IPCResponse>;
   setBackgroundColor: (payload: { theme: import('../../../shared/types/appearance').ThemeChoice; color: string }) => Promise<IPCResponse>;
   customTheme?: {

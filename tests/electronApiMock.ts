@@ -101,8 +101,12 @@ export type ElectronApiMockOptions = {
   /** Whether main handed the title bar to the page (Window Controls Overlay). */
   windowControlsOverlayEnabled?: boolean;
   appearanceSnapshot?: boolean;
+  /** main's Custom theme state (custom-theme.json); absent: no Custom theme API, so the window keeps its cached theme. */
+  customTheme?: JsonObject;
   /** The chat this launch reopens: main's answer, and the outline it draws in the first frame (index.html). */
   launchChat?: { paneId: string; panelId: string; dockTerminal?: boolean };
+  /** Main chose this launch to play the first-launch animation (index.html puts up its ground). */
+  launchIntro?: boolean;
   availableShells?: Array<Record<string, string>>;
   configReadDelayMs?: number;
   configGetFailures?: number;
@@ -644,6 +648,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
 
     let archiveProgress = mockOptions.initialArchiveProgress ?? null;
 
+    let customThemeState: JsonObject = clone(mockOptions.customTheme ?? {});
     const emit = (channel: string, ...args: MockEventValue[]) => {
       const callbacks = listeners.get(channel);
       if (!callbacks) {
@@ -776,6 +781,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         }
         if (prop === 'onRelayStatusChanged') {
           return (callback: MockEventCallback) => subscribe('relay:status-changed', callback);
+        }
+        if (prop === 'onCustomThemeUpdated') {
+          return (callback: MockEventCallback) => subscribe('custom-theme:updated', callback);
         }
         if (prop === 'onConfigUpdated') {
           return (callback: MockEventCallback) => subscribe('config:updated', callback);
@@ -1446,6 +1454,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       getPlatform: () => Promise.resolve(mockOptions.platform ?? 'linux'),
       windowControlsOverlayEnabled: mockOptions.windowControlsOverlayEnabled === true,
       appearanceSnapshot: mockOptions.appearanceSnapshot === false ? undefined : clone(mockOptions.appearance.seeded),
+      customTheme: mockOptions.customTheme && {
+        get: () => Promise.resolve({ success: true, data: clone(customThemeState) }),
+        reset: () => Promise.resolve({ success: true }),
+      },
+      launchIntro: mockOptions.launchIntro === true,
       launchChat: mockOptions.launchChat && {
         panelId: mockOptions.launchChat.panelId,
         dockTerminal: mockOptions.launchChat.dockTerminal ?? false,
@@ -2635,6 +2648,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           todosState.snapshot = clone(snapshot);
           saveTodosState(todosState);
           emit('todos:changed');
+        },
+        /** Stands in for main after `runpane theme set`: the new Custom theme state, pushed to the window. */
+        emitCustomTheme(state: JsonObject) {
+          customThemeState = clone(state);
+          emit('custom-theme:updated', clone(state));
         },
         emitNotifySnapshot(snapshot: NotifySnapshot) {
           notifySnapshot = clone(snapshot);

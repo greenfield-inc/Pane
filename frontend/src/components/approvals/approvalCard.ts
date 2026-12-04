@@ -1,6 +1,6 @@
 import type { NotifyChoice, NotifyItem, NotifyLink, NotifySubQuestion, NotifyVersion } from '../../../../shared/types/notify';
 import { newestFirst } from '../../../../shared/approvalOrder';
-import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../todos/sessionTodos';
+import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../../shared/sessionTodos';
 import { machineOfItem } from '../../../../shared/todoKey';
 import { todoRefOfItem } from '../../stores/todosStore';
 import { isOpenForSession } from '../../../../shared/approvalOpen';

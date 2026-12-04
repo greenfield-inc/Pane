@@ -115,7 +115,7 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
       className="h-[90vh]"
     >
       {/* Chrome bar */}
-      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border-primary bg-surface-secondary flex-shrink-0">
+      <div className="pane-glass-divider flex items-center gap-1.5 px-3 py-2 border-b border-border-primary bg-surface-secondary flex-shrink-0">
         {/* Navigation buttons */}
         <button
           onClick={handleBack}

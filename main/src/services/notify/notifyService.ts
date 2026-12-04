@@ -337,6 +337,7 @@ export class NotifyService {
         statusLabel: `${entry.paneName} status`,
         choices: entry.report?.choices,
         questions: entry.report?.questions,
+        compact: entry.report?.compact,
       });
       const source: NotifySource = { paneId: entry.paneId, panelId: entry.panelId, name: machine ? `${entry.paneName} on ${machine}` : entry.paneName, agent: agentName(entry.agentType) };
       if (session) source.session = { id: entry.sessionId, name: session.name, paneId: session.paneId };
@@ -351,6 +352,7 @@ export class NotifyService {
         context: card.context,
         choices: card.choices,
         questions: card.questions,
+        compact: card.compact,
         asSent: card.asSent,
         todo: this.workerTodo(entry.panelId, entry.report?.todo, machine),
         ...summaryFiles(entry.report?.summaryPath, card.summaryPage),
@@ -474,7 +476,7 @@ export class NotifyService {
     if (update !== undefined) {
       return this.queue.update(reader, update, {
         asked: asked ?? '', whatChanged: whatChanged ?? '',
-        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links,
+        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links, compact: question.compact,
       }, returnAfterMs, signal);
     }
     // D-79: in a Pane Session only the orchestrator asks the person; a worker asks its orchestrator.

@@ -94,7 +94,7 @@ export function CreatePaneForm({
   const split = optionsScreen !== undefined;
   const showMain = !split || !optionsScreen;
   // Create New's screens drop the classic form's dividers between sections.
-  const sectionClass = split ? 'px-6 pt-4 last:pb-5' : 'px-6 pt-6 pb-5 border-b border-border-primary';
+  const sectionClass = split ? 'px-6 pt-4 last:pb-5' : 'pane-glass-divider px-6 pt-6 pb-5 border-b border-border-primary';
   const branchListboxId = useId();
   const advancedOptionsId = useId();
   const [sessionName, setSessionName] = useState<string>(initialSessionName || '');
@@ -543,7 +543,7 @@ export function CreatePaneForm({
                         ref={branchListRef}
                         role="listbox"
                         aria-label="Branches"
-                        className="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-md border border-border-primary bg-surface-secondary shadow-lg"
+                        className="pane-glass absolute z-50 mt-1 w-full max-h-60 overflow-y-auto"
                       >
                         {flatFilteredBranches.length === 0 ? (
                           <div className="px-3 py-2 text-sm text-text-tertiary">
