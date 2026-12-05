@@ -5,6 +5,7 @@ import { WebView } from 'react-native-webview';
 import type { DataDetectorTypes } from 'react-native-webview/lib/WebViewTypes';
 
 import type { AutopilotDocument } from '@shared/types/autopilot';
+import { mediaFileWords } from '@shared/utils/mediaFile';
 import { withSummaryPolicy } from '@shared/utils/summaryPolicy';
 
 import { useDaemon, useInvokeQuery } from '@/daemon';
@@ -69,7 +70,7 @@ export function PageSkeleton({ testID, label }: { testID: string; label: string 
 /**
  * A linked file read through the phone's connection (`autopilot:read-doc`, as the desktop's
  * Approvals tabs read it): an html page drawn as a `StaticPage` under the Summary's content
- * policy (nothing from the network, no form posts), any other file as text.
+ * policy (nothing from the network, no form posts), audio or video as where it plays, any other file as text.
  */
 export function FileDoc({ path }: { path: string }) {
   const { colors } = useTheme();
@@ -80,6 +81,8 @@ export function FileDoc({ path }: { path: string }) {
   let content: ReactNode = null;
   if (doc.isError) content = <ErrorState title={`Couldn’t open ${name}`} error={doc.error} onRetry={() => void doc.refetch()} testID="autopilot-doc-error" />;
   else if (read?.kind === 'missing') content = <StateScreen testID="autopilot-doc-missing" icon={{ ios: 'doc.questionmark', android: 'draft' }} title={`Can’t open ${name}`} message={read.message} />;
+  // The computer streams audio and video only to its own desktop.
+  else if (read?.kind === 'media') content = <StateScreen testID="autopilot-doc-media" icon={read.mediaKind === 'audio' ? { ios: 'waveform', android: 'audio_file' } : { ios: 'film', android: 'video_file' }} title={`${name} is ${mediaFileWords(read.mediaKind)}`} message={`Play it in Pane on ${profile.label}.`} />;
   else if (read?.kind === 'image') content = <Image testID="autopilot-doc-image" source={{ uri: read.dataUrl }} resizeMode="contain" style={styles.fill} accessibilityLabel={name} />;
   else if (read?.kind === 'html') {
     content = read.html === undefined
