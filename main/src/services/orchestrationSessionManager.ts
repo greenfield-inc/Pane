@@ -15,6 +15,7 @@ import { panelManager } from './panelManager';
 import { getChatTabManager } from './chatTabs';
 import { sessionChatLaunch } from './chatTabs/launch';
 import { agentFarmConfigRoot, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
+import { retiredProfileError } from './agentFarm/retiredProfiles';
 import { installedPluginHash, profilePlugin } from './agentFarm/agentFarmProfiles';
 import { plainProfileAgent, plainProfileRef, profileDisplayName, profileSwitchEffect } from '../../../shared/agentProfiles';
 import { profilesEnabled } from './agentFarm/profilesFeature';
@@ -1733,6 +1734,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     if (!agent) {
       const list: AgentFarmProfileList = await this.agentFarm().profiles();
       const entry = list.profiles.find(candidate => candidate.ref === qualified);
+      // A name Agent Farm 0.3.0 retired says so, and which profiles replace it (D-510).
+      const retired = entry || list.error ? undefined : retiredProfileError(qualified);
+      if (retired) return refuse(retired.code, retired.message, retired.next ?? '');
       if (!entry) return refuse('SESSION_PROFILE_UNKNOWN', `This computer's Pane has no Agent Farm profile named ${qualified}.${list.error ? ` ${list.error}` : ''}`, 'List them with agent-farm profiles list in a Pane terminal, or install the profile\'s plugin first.');
       if (variant && !entry.variants?.some(candidate => candidate.name === variant)) {
         refuse('SESSION_PROFILE_UNKNOWN', `${qualified} has no variant named ${variant}.`, entry.variants?.length ? `Pick one of ${entry.variants.map(candidate => candidate.name).join(', ')}.` : `Name ${qualified} without a variant.`);
