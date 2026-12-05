@@ -76,6 +76,12 @@ function rows(view: ChatTabView): string[] {
   }));
 }
 
+/** The divider rows' content, as the renderer reads it. */
+function dividerContents(view: ChatTabView): unknown[] {
+  return (view.transcript?.messages ?? []).flatMap(message => message.parts.flatMap(part =>
+    part.type === 'content' && JSON.stringify(part.content).includes('pane_divider') ? [JSON.parse(JSON.stringify(part.content))] : []));
+}
+
 async function idle(manager: ChatTabManager) {
   await expect.poll(() => manager.relaunchPending('p1') || manager.view('p1').status !== 'idle', { timeout: 15_000 }).toBe(false);
 }
@@ -112,12 +118,15 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(privateFiles(spool)).toEqual([]);
     const expected = ['you: hello', 'agent: You said: hello', 'you: turn 1', 'agent: .', 'agent: Done.', '--- Switched to Lab two · conversation kept ---'];
     expect(rows(manager.view('p1'))).toEqual(expected);
+    // The divider names the profile it switched to and the one before, so each reply keeps its author's photo (T-63 round 5).
+    expect(dividerContents(manager.view('p1'))).toEqual([{ type: 'pane_divider', text: 'Switched to Lab two · conversation kept', at: expect.any(String), profile: 'lab/two', previous: 'lab/one' }]);
 
     // A message after it lands below the divider, and a later restart replays it in the same place.
     manager.send('p1', { operationId: 'c', text: 'after' });
     await expect.poll(() => manager.receipt('p1', 'c')?.state).toBe('completed');
     await manager.restart('p1');
     expect(rows(manager.view('p1'))).toEqual([...expected, 'you: after', 'agent: You said: after']);
+    expect(dividerContents(manager.view('p1'))).toMatchObject([{ profile: 'lab/two', previous: 'lab/one' }]);
   });
 
   it('starts a new conversation given the outgoing transcript when the switch can\'t keep it', { timeout: 30_000 }, async () => {
@@ -139,6 +148,8 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(readFileSync(file, 'utf8')).toContain('remember PERSIMMON');
     const shown = rows(manager.view('p1'));
     expect(shown[0]).toBe('--- Switched to Lab two · new Codex conversation, given the transcript ---');
+    // A leading divider has no replies above it, so it names only who writes from here on (QA #1789 finding 3).
+    expect(dividerContents(manager.view('p1'))).toEqual([{ type: 'pane_divider', text: expect.any(String), at: expect.any(String), profile: 'lab/two' }]);
     expect(shown[1]).toBe(`you: Codex keeps each profile's conversations apart. The earlier conversation in this Session is saved in ${file}. Read it first, then carry on from where it left off.`);
     // The divider stays at the start of the new conversation after a restart.
     await manager.restart('p1');
@@ -222,6 +233,27 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     const shown = rows(manager.view('p1'));
     expect(shown[0]).toBe('--- Couldn\'t continue the conversation · new conversation, given the transcript ---');
     expect(shown[1]).toContain(`saved in ${file}`);
+  });
+
+  // #1789 review F-1: Profiles turned off while the kept conversation waited on the old agent's stop.
+  it('falls back without naming a profile when Profiles turned off before the load failed', { timeout: 30_000 }, async () => {
+    let on = true;
+    const { manager, store } = harness({ env: { SCRIPTED_AGENT_SLOW_CLOSE_MS: '1500' }, profilesOn: () => on });
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'remember KUMQUAT' });
+    await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+
+    manager.relaunch('p1', { launch: { kind: 'profile', profile: 'lab/elsewhere' }, divider: 'Switched to Lab elsewhere · conversation kept' });
+    await expect.poll(() => store.state('p1')?.loadFallback).toBeDefined();
+    on = false;
+    await expect.poll(() => transcriptSent(store), { timeout: 15_000 }).toBe(true);
+
+    const fallback = 'Couldn\'t continue the conversation · new conversation, given the transcript';
+    expect(rows(manager.view('p1'))[0]).toBe(`--- ${fallback} ---`);
+    expect(dividerContents(manager.view('p1'))).toEqual([{ type: 'pane_divider', text: fallback, at: expect.any(String) }]);
+    const saved = store.state('p1')?.dividers?.find(divider => divider.text === fallback);
+    expect(saved).toBeDefined();
+    expect(saved?.profile).toBeUndefined();
   });
 
   it('a stopped tab takes the new launch at once', { timeout: 20_000 }, async () => {

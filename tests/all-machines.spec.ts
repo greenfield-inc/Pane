@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
+import type { ProfilesOverview } from '../shared/types/profileEditor';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import { notifyFixture } from './fixtures/notifySnapshot';
 import { layoutBox } from './orchestrationSessionsFixture';
@@ -537,6 +538,23 @@ test('a Session row shows its avatar at the row\'s padding, and while it works a
   expect(actionsBox).toEqual(labelBox);
   expect(await offsets(row)).toEqual({ avatar: 8, name: 8 + 16 + 6 });
   await page.screenshot({ path: testInfo.outputPath('j18-all-machines-rows.png') });
+});
+
+test('in All machines, Profiles is one sidebar item too: it opens the Profiles screen, with no list under it (D-518)', async ({ page }) => {
+  const summary = (name: string, title: string) => ({ name, ref: `greenfield/${name}`, entry: `agents/${name}.md`, harness: 'claude', title, tree: [] });
+  const overview: ProfilesOverview = { machine: 'studio-mac', plugins: [{ name: 'greenfield', version: '0.1.0', bundled: true, edited: false, files: [], profiles: [summary('orchestrator', 'Orchestrator'), summary('business', 'Business')] }] };
+  await openAllMachines(page, 'light', { extra: { initialConfig: PROFILES_ON, profileEditor: { overview, files: {} } } });
+  await page.getByTestId('profiles-nav').click();
+  await expect(page.getByTestId('profiles-view')).toBeVisible();
+  const sidebar = page.getByTestId('all-machines-sidebar');
+  await expect(sidebar.getByTestId('profiles-sidebar')).toHaveCount(0);
+  await expect(sidebar.locator('[data-sidebar-key^="profile:"]')).toHaveCount(0);
+  await page.getByTestId('profile-row-greenfield-business').click();
+  await expect(page.getByTestId('profiles-title')).toHaveText('Business');
+  await page.getByTestId('profiles-back').click();
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
+  await page.getByTestId('profiles-nav').click();
+  await expect(page.getByTestId('profiles-view')).toHaveCount(0);
 });
 
 for (const scheme of ['light', 'dark'] as const) {
