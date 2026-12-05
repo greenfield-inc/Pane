@@ -579,3 +579,24 @@ for (const scheme of ['light', 'dark'] as const) test(`To keeps Claude and Codex
   // One heading per group.
   await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
 });
+
+test('a pinned profile leads the profiles, after Claude and Codex, under one Profiles heading (round 6)', async ({ page }) => {
+  const duplicateKeys: string[] = [];
+  page.on('console', message => { if (message.text().includes('two children with the same key')) duplicateKeys.push(message.text()); });
+  await page.setViewportSize(ROUND6_VIEWPORT);
+  await openApp(page, { initialConfig: { pinnedProfiles: ['greenfield/seo'] } });
+  await page.getByTestId('new-orchestration-session').click();
+  await to(page).click();
+  await expectAgentsFirstAndInView(page);
+  // The keys walk the list as it reads: Claude, Codex, then the pinned profile.
+  await expect(page.getByTestId('to-choice-agent:claude')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('to-choice-agent:codex')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('to-choice-profile:greenfield/seo')).toHaveAttribute('aria-selected', 'true');
+  const keys = await toList(page).getByRole('option').evaluateAll(options => options.map(option => option.getAttribute('data-testid')));
+  expect(keys.slice(0, 3)).toEqual(['to-choice-agent:claude', 'to-choice-agent:codex', 'to-choice-profile:greenfield/seo']);
+  await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
+  await expectListFloatsOverDialog(page);
+  expect(duplicateKeys).toEqual([]);
+});
