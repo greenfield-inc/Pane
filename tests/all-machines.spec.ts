@@ -537,6 +537,40 @@ test('a Session row shows its avatar at the row\'s padding, and while it works a
   await page.screenshot({ path: testInfo.outputPath('j18-all-machines-rows.png') });
 });
 
+for (const scheme of ['light', 'dark'] as const) {
+  test(`on hover, a working row's actions button sits after its spinner, never over it, even with a one-digit count (T-63, ${scheme})`, async ({ page }, testInfo) => {
+    const working = { ...reads, build: { ...reads.build, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
+    await openAllMachines(page, scheme, { extra: { machineConnections: { machines, reads: working }, initialConfig: PROFILES_ON } });
+    const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+    const spinner = row.getByTestId('session-activity-icon');
+    await expect(spinner).toHaveAttribute('data-state', 'working');
+    await expect(row.getByTestId('session-approvals-slot')).toHaveText('1');
+    const actions = row.getByTestId('all-machines-row-actions');
+    await row.hover();
+    await expect(actions).toHaveCSS('opacity', '1');
+    await row.screenshot({ path: testInfo.outputPath(`row-working-hovered-${scheme}.png`) });
+    const spinnerBox = await layoutBox(spinner);
+    const actionsBox = await layoutBox(actions);
+    expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(actionsBox.x);
+  });
+}
+
+test('on hover, a row\'s actions button sits after its changed-profile dot, never over it (T-63)', async ({ page }) => {
+  const changed = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
+    { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ] } } } };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: changed }, initialConfig: PROFILES_ON } });
+  const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+  const dot = row.getByTestId('session-profile-changed');
+  await expect(dot).toBeVisible();
+  const actions = row.getByTestId('all-machines-row-actions');
+  await row.hover();
+  await expect(actions).toHaveCSS('opacity', '1');
+  const dotBox = await layoutBox(dot);
+  const actionsBox = await layoutBox(actions);
+  expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
+});
+
 test('a working Session with approvals waiting reads spinner, then badge, with its actions at the end (T-63)', async ({ page }) => {
   const working = { ...reads, local: { ...reads.local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
   const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
