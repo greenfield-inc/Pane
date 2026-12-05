@@ -147,6 +147,22 @@ describe('Agent Farm profiles in chat tabs with Profiles off', () => {
     expect(own.launch.command.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 
+  // D-510: Agent Farm 0.3.0's "not found" for a retired name says the name is retired and what replaces it.
+  it.each([true, false])('says a retired name is retired and names the profiles now, with Profiles %s', async on => {
+    const directory = scratch();
+    const profiles = new AgentFarmProfiles({ ...(on ? PROFILES_ON : { profilesOn: () => false, executable: () => undefined }), sessionProfile: async () => undefined, bundled, adapter: async () => '/adapter.js', checkCli: async () => undefined });
+    const env = { PATH: process.env.PATH ?? '' };
+    for (const ref of ['greenfield/free-range', 'greenfield/free-range:opus', 'dcouple/raw']) {
+      await expect(profiles.print(ref, {}, 'claude', directory, env)).rejects.toMatchObject({
+        code: 'AGENT_FARM_PROFILE_RETIRED',
+        message: `${ref.split(':')[0]} was retired in Agent Farm 0.3.0, so it can't start. The profiles now are greenfield/orchestrator, greenfield/business and greenfield/seo.`,
+        next: 'Pick one of those in Create New, or edit the saved command to use one.',
+      });
+    }
+    // A name that was never retired keeps Agent Farm's own error.
+    await expect(profiles.print('greenfield/nonsense', {}, 'claude', directory, env)).rejects.toMatchObject({ code: 'CHAT_PROFILE_FAILED', message: expect.stringContaining('no profile or agent named nonsense') });
+  });
+
   it('says to install agent-farm or reinstall Pane when neither is there', async () => {
     const absent = new AgentFarmProfiles({ profilesOn: () => false, sessionProfile: async () => undefined, executable: () => undefined, bundled: async () => undefined, adapter: async () => '/adapter.js', checkCli: async () => undefined });
     await expect(absent.print('x', {}, 'claude', scratch(), {})).rejects.toMatchObject({ code: 'CHAT_AGENT_NOT_INSTALLED', next: expect.stringContaining('Install the agent-farm CLI') });

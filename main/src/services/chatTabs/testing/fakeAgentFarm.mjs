@@ -10,6 +10,10 @@ const profile = args[1];
 const launchArgs = Object.fromEntries(args.flatMap((arg, index) => arg === '--arg' ? [args[index + 1].split('=')] : []));
 if (profile === 'old/agent-farm') { process.stderr.write("error: Unknown option '--print-acp'\n"); process.exit(1); }
 if (profile === 'missing/profile') { process.stderr.write('Unknown profile: missing/profile\n'); process.exit(1); }
+// Agent Farm 0.3.0's "not found": a name greenfield 0.1.0 dropped, or a plugin it no longer ships.
+const [plugin, name] = profile.split(':')[0].split('/');
+if (plugin === 'greenfield' && ['free-range', 'nonsense'].includes(name)) { process.stderr.write(`error: Plugin greenfield has no profile or agent named ${name}\n`); process.exit(1); }
+if (plugin === 'dcouple') { process.stderr.write(`error: Missing plugin dcouple required by ${profile}\n`); process.exit(1); }
 const harness = process.env.FAKE_AGENT_FARM_HARNESS ?? 'claude';
 const launchContext = ['LAUNCH CONTEXT', 'headless: false', ...Object.entries(launchArgs).map(([key, value]) => `${key}: ${value}`)].join('\n');
 // As Agent Farm 0.2.34 prints them: Claude's instructions, skills and MCP servers in _meta; Codex's in CODEX_CONFIG.
