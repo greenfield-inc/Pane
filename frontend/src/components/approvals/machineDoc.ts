@@ -1,6 +1,7 @@
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { mediaFileWords } from '../../../../shared/utils/mediaFile';
 import { notifyApi, notifyReadsFilesHere, type NotifyMachineRead } from '../../stores/notifyStore';
 
 /** A document linked from an item, read from the machine that holds it. */
@@ -9,6 +10,8 @@ export type MachineDoc =
   | { kind: 'html'; html: string }
   /** An image file (a to-do's screenshot, say), as a `data:image/…` URL. */
   | { kind: 'image'; dataUrl: string }
+  /** An audio or video file: it plays only on the machine that holds it, which streams it rather than sending it. */
+  | { kind: 'media'; mediaKind: 'audio' | 'video' }
   | { kind: 'missing' }
   /** Over the holding machine's limit for sending a file (2 MiB of text, 16 MiB for a page): it's there, just not sent. */
   | { kind: 'too-large' }
@@ -32,6 +35,7 @@ export function machineFileLinks(item: NotifyItem): Array<{ path: string; label:
 const textSchema = boundary.object({ kind: boundary.literal('text'), text: boundary.string });
 const htmlSchema = boundary.object({ kind: boundary.literal('html'), html: boundary.string });
 const imageSchema = boundary.object({ kind: boundary.literal('image'), dataUrl: boundary.string });
+const mediaSchema = boundary.object({ kind: boundary.literal('media'), mediaKind: boundary.enumeration('audio', 'video') });
 const missingSchema = boundary.object({ kind: boundary.literal('missing'), message: boundary.optional(boundary.string) });
 
 function decodeDoc(answer: Awaited<ReturnType<NotifyMachineRead>>['data']): MachineDoc {
@@ -42,6 +46,8 @@ function decodeDoc(answer: Awaited<ReturnType<NotifyMachineRead>>['data']): Mach
   const image = decodeOptionalBoundary(answer, imageSchema);
   // Only an image's own data URL: it is shown through <img>, never navigated to.
   if (image) return /^data:image\/[a-z0-9.+-]+;base64,/iu.test(image.dataUrl) ? { kind: 'image', dataUrl: image.dataUrl } : { kind: 'unreachable' };
+  const media = decodeOptionalBoundary(answer, mediaSchema);
+  if (media) return { kind: 'media', mediaKind: media.mediaKind };
   const missing = decodeOptionalBoundary(answer, missingSchema);
   if (!missing) return { kind: 'unreachable' };
   // `readDocument` refuses a file over its limit (2 MiB for text, more for a page) with this wording; the file itself is still there.
@@ -72,6 +78,7 @@ export function machineDocFailure(doc: MachineDoc, label: string, machine: strin
   if (doc.kind === 'missing') return `${label} isn't on ${machine} anymore`;
   if (doc.kind === 'too-large') return `${label} is too big to show from another machine: open it on ${machine}`;
   if (doc.kind === 'unreachable') return `Couldn't reach ${machine}`;
+  if (doc.kind === 'media') return `${label} is ${mediaFileWords(doc.mediaKind)}: play it on ${machine}`;
   return undefined;
 }
 

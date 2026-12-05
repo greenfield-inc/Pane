@@ -14,6 +14,9 @@ import { chatLaunchFromCommand } from '../services/chatTabs/launch';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { getAppDirectory } from '../utils/appDirectory';
 import { readUpTo } from '../utils/boundedRead';
+import { registerMediaRoute } from '../services/mediaPreview';
+import { streamMediaFile } from '../services/mediaStream';
+import { mediaFileKind } from '../../../shared/utils/mediaFile';
 import { getPaneEventSink } from '../core/runtime';
 import { parseRewriteQuestion } from './notify';
 import { listTailnetMachines } from './workspaceAccess';
@@ -190,11 +193,14 @@ export function registerAutopilotHandlers(services: AutopilotServices, commandRe
   commandRegistry.register('autopilot:opened', () => { manager.opened(); return manager.snapshot(); });
   commandRegistry.register('autopilot:stack', (command: PaneCommandValue) => manager.moveStack(decodeBoundary(command, stackCommandSchema)));
   commandRegistry.register('autopilot:push', (request: PaneCommandValue) => manager.pushToStack(decodeBoundary(request, pushSchema)));
+  const docLinks = () => [...itemLinkPaths(notify), ...(activeTodoService(services)?.attachedFiles() ?? [])];
   commandRegistry.register('autopilot:read-doc', (file: PaneCommandValue, options?: PaneCommandValue) => readDocument(
     manager,
     decodeBoundary(file, boundary.nonEmptyString),
-    { inline: decodeBoundary(options ?? {}, readDocOptionsSchema).inline === true, links: () => [...itemLinkPaths(notify), ...(activeTodoService(services)?.attachedFiles() ?? [])] },
+    { inline: decodeBoundary(options ?? {}, readDocOptionsSchema).inline === true, links: docLinks },
   ));
+  // A linked audio or video file plays from here (readDocument's `media` url).
+  registerMediaRoute(DOCUMENT_MEDIA_HOST, (request, url) => streamDocumentMedia(manager, request, url, docLinks));
 
   // runpane and the pane MCP.
   commandRegistry.register('runpane:autopilot:status', () => ({ ok: true, ...manager.snapshot() }));
@@ -315,16 +321,41 @@ function itemLinkPaths(notify: Pick<NotifyService, 'queue'>): string[] {
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml']]);
 
-export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: { inline?: boolean; links?: () => string[] } = {}): AutopilotDocument {
+/** Only documents something put on the stack, the run's own docs, or a waiting item's links open here. */
+function documentIsKnown(manager: Pick<AutopilotManager, 'snapshot'>, file: string, links: (() => string[]) | undefined): boolean {
   const { stack, run } = manager.snapshot();
-  // Only documents something put on the stack, the run's own docs, or a waiting item's links open here.
-  const known = stack.entries.some(entry => entry.tabs.some(tab => tab.kind === 'file' && tab.path === file))
+  return stack.entries.some(entry => entry.tabs.some(tab => tab.kind === 'file' && tab.path === file))
     || (!!run && !path.relative(run.folder, file).startsWith('..'))
-    || (options.links?.() ?? []).includes(file);
-  if (!known) return { kind: 'missing', path: file, message: 'This file is not on Autopilot\'s stack.' };
+    || (links?.() ?? []).includes(file);
+}
+
+/** The `pane-media://doc/<path>` route: this computer's desktop plays a linked audio or video file from it. */
+const DOCUMENT_MEDIA_HOST = 'doc';
+
+function documentMediaUrl(file: string): string {
+  return `pane-media://${DOCUMENT_MEDIA_HOST}/${encodeURIComponent(file)}`;
+}
+
+/**
+ * Streams an audio or video file `readDocument` would open, with byte ranges so the player can seek.
+ * The route checks the same list `autopilot:read-doc` does, so it reaches no file the viewer couldn't already read.
+ */
+export async function streamDocumentMedia(manager: Pick<AutopilotManager, 'snapshot'>, request: Request, url: URL, links?: () => string[]): Promise<Response> {
+  let file: string;
+  try { file = decodeURIComponent(url.pathname.slice(1)); } catch { return new Response(null, { status: 400 }); }
+  if (!mediaFileKind(file) || !documentIsKnown(manager, file, links)) return new Response(null, { status: 403 });
+  return streamMediaFile(file, request);
+}
+
+export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: { inline?: boolean; links?: () => string[] } = {}): AutopilotDocument {
+  if (!documentIsKnown(manager, file, options.links)) return { kind: 'missing', path: file, message: 'This file is not on Autopilot\'s stack.' };
   let stat: fs.Stats;
   try { stat = fs.statSync(file); } catch { return { kind: 'missing', path: file, message: `There is no file at ${file} any more.` }; }
   if (!stat.isFile()) return { kind: 'missing', path: file, message: `${file} is not a file.` };
+  // Audio and video are never read as text (their bytes showed as garbage): this desktop streams them, and
+  // another screen, which can't reach the stream, is told what the file is.
+  const mediaKind = mediaFileKind(file);
+  if (mediaKind) return options.inline ? { kind: 'media', path: file, mediaKind, size: stat.size } : { kind: 'media', path: file, mediaKind, size: stat.size, url: documentMediaUrl(file) };
   const image = IMAGE_TYPES.get(path.extname(file).slice(1).toLowerCase());
   if (image) {
     // An image (a to-do's pasted screenshot, say) comes back as a data URL, which any screen can show.
