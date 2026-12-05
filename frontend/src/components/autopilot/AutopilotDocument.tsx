@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { AudioLines, ExternalLink, Film } from 'lucide-react';
 import type { AutopilotDocument as AutopilotDocumentContent } from '../../../../shared/types/autopilot';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
 import { guestColorSchemeScript } from './guestColorScheme';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { cn } from '../../utils/cn';
+import { formatBytes } from '../../../../shared/utils/formatBytes';
 
 /**
  * A page shown in a stack tab keeps Pane's scrollbars (D-70): the theme's own scrollbar tokens,
@@ -111,7 +112,77 @@ export function FittedImage({ src, label }: { src: string; label: string }) {
 /** Line widths (percent) of the text a document opens to; 0 is a blank line. */
 const DOC_LINES = [38, 0, 92, 86, 71, 0, 88, 94, 63, 0, 45, 90, 82, 57, 0, 91, 76];
 
-/** A document tab: an HTML file renders as a page; any other file shows as text. */
+/** Why a document shows nothing, and a way to open it outside Pane. */
+function DocumentNotice({ path, label, message }: { path: string; label: string; message: string }) {
+  return (
+    <div className="m-auto max-w-sm text-center text-[13px] text-text-secondary" role="status" data-testid="autopilot-doc-missing">
+      <p>{message}</p>
+      <button type="button" onClick={() => void window.electronAPI.openExternal(`file://${path}`)} className="mt-2 inline-flex items-center gap-1 text-text-tertiary hover:text-text-primary">
+        Open {label} outside Pane <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+/** "0:20", "4:05", "1:02:09": a player's length as its own controls show it. */
+function formatDuration(seconds: number): string {
+  const whole = Math.round(seconds);
+  const [h, m, s] = [Math.floor(whole / 3600), Math.floor((whole % 3600) / 60), whole % 60];
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/**
+ * An audio or video file linked from a card or a to-do: at the top, under a header naming the file with its
+ * format, length and size, then the player across the width. One that won't play here says so and opens outside Pane.
+ */
+function DocumentMedia({ doc, label }: { doc: Extract<AutopilotDocumentContent, { kind: 'media' }>; label: string }) {
+  const [failed, setFailed] = useState(false);
+  const [duration, setDuration] = useState<number | null>(null);
+  const [loop, setLoop] = useState(false);
+  if (!doc.url || failed) {
+    return <DocumentNotice path={doc.path} label={label} message={`${label} won't play here: Pane can't read this codec or file. Open it with a system app.`} />;
+  }
+  const audio = doc.mediaKind === 'audio';
+  const Icon = audio ? AudioLines : Film;
+  // From the file itself: the link's label may be a name like "Take 1".
+  const name = doc.path.split(/[\\/]/u).pop() ?? '';
+  const extension = name.includes('.') ? name.split('.').pop()?.toUpperCase() : undefined;
+  const details = [extension ? `${extension} ${doc.mediaKind}` : audio ? 'Audio' : 'Video', duration !== null && formatDuration(duration), formatBytes(doc.size)].filter(Boolean).join(' · ');
+  const player = {
+    src: doc.url, controls: true, loop, preload: 'metadata', 'aria-label': label,
+    onError: () => setFailed(true),
+    onLoadedMetadata: (event: { currentTarget: HTMLMediaElement }) => {
+      if (Number.isFinite(event.currentTarget.duration)) setDuration(event.currentTarget.duration);
+    },
+  };
+  return (
+    <div className="px-5 py-4" data-testid="autopilot-media-doc" data-media-kind={doc.mediaKind}>
+      <div className="overflow-hidden rounded-xl border border-border-secondary bg-surface-secondary">
+        <div className="flex items-center gap-3 px-4 pt-4">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-surface-tertiary text-text-secondary">
+            <Icon className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[14px] font-medium text-text-primary" title={label}>{label}</p>
+            <p className="truncate text-[12.5px] text-text-tertiary" data-testid="autopilot-media-details">{details}</p>
+          </div>
+          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12.5px] text-text-secondary">
+            <input type="checkbox" checked={loop} onChange={(event) => setLoop(event.target.checked)} />Loop
+          </label>
+        </div>
+        <div className="p-4">
+          {/* Local media has no caption file to supply, so no empty track is made up. */}
+          {audio
+            ? <audio {...player} className="block w-full" />
+            : <video {...player} className="block max-h-[70vh] w-full rounded-lg bg-surface-tertiary object-contain" />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A document tab: an HTML file renders as a page, an image fits the space, audio and video play; any other file shows as text. */
 /**
  * `goneLine` replaces the missing-file message when the file isn't there at all (a to-do's attachment whose Pane
  * was archived, D-442): one line, and nothing to open outside.
@@ -131,16 +202,8 @@ export function AutopilotDocument({ path, label, goneLine }: { path: string; lab
   if (content?.kind === 'missing' && goneLine && content.message.startsWith('There is no file at ')) {
     return <p className="m-auto max-w-sm text-center text-[13px] text-text-secondary" role="status" data-testid="autopilot-doc-gone">{goneLine}</p>;
   }
-  if (content?.kind === 'missing') {
-    return (
-      <div className="m-auto max-w-sm text-center text-[13px] text-text-secondary" role="status" data-testid="autopilot-doc-missing">
-        <p>{content.message}</p>
-        <button type="button" onClick={() => void window.electronAPI.openExternal(`file://${content.path}`)} className="mt-2 inline-flex items-center gap-1 text-text-tertiary hover:text-text-primary">
-          Open {label} outside Pane <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </div>
-    );
-  }
+  if (content?.kind === 'missing') return <DocumentNotice path={content.path} label={label} message={content.message} />;
+  if (content?.kind === 'media') return <DocumentMedia key={content.path} doc={content} label={label} />;
   return (
     <SkeletonSwap loading={!content} skeleton={
       <>

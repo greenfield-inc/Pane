@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type { AutopilotDocument } from '../../../../../shared/types/autopilot';
 import type { TodoAttachment } from '../../../../../shared/types/todos';
+import { mediaFileWords } from '../../../../../shared/utils/mediaFile';
 import { todosApi, useTodoDetail } from '../../../stores/todosStore';
 import { cn } from '../../../utils/cn';
 import { AutopilotWebPage } from '../../autopilot/AutopilotDocument';
@@ -203,5 +204,7 @@ function FileDoc({ doc, label }: { doc: AutopilotDocument; label: string }) {
   if (doc.kind === 'text') {
     return <pre className={cn(PHONE_SCROLL, 'whitespace-pre-wrap break-words px-4 py-3 font-mono text-[13px] leading-relaxed text-text-primary')} data-testid="phone-files-text">{doc.text}</pre>;
   }
-  return <p className="m-auto max-w-sm px-6 text-center text-[14px] text-text-secondary" role="status" data-testid="phone-files-missing">{doc.message}</p>;
+  // The computer streams audio and video only to its own desktop.
+  const message = doc.kind === 'media' ? `${label} is ${mediaFileWords(doc.mediaKind)}: play it on the computer` : doc.message;
+  return <p className="m-auto max-w-sm px-6 text-center text-[14px] text-text-secondary" role="status" data-testid="phone-files-missing">{message}</p>;
 }

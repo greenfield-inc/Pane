@@ -3,7 +3,7 @@ import { mkdtempSync, promises as fs, realpathSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isProcessAlive, listDescendantPids, terminateProcessTrees, waitForProcessesToExit } from './processTree';
+import { isProcessAlive, listDescendantPids, programsUnderShell, terminateProcessTrees, waitForProcessesToExit } from './processTree';
 
 const spawned: ChildProcess[] = [];
 const reportedChildren = new Set<number>();
@@ -195,5 +195,29 @@ describe('terminateProcessTrees', () => {
   it('does nothing for pids that cannot exist', async () => {
     await expect(terminateProcessTrees([])).resolves.toEqual([]);
     await expect(terminateProcessTrees([0, -7])).resolves.toEqual([]);
+  });
+});
+
+describe('programsUnderShell', () => {
+  const row = (pid: number, parentPid: number, executable: string) => ({ pid, parentPid, uid: null, executable });
+  const pane = row(1, 0, 'C:/Pane/Pane.exe');
+
+  it('lists what a shell runs, without console hosts', () => {
+    const table = [pane, row(10, 1, 'C:\\Windows\\System32\\cmd.exe'), row(11, 10, 'C:\\Windows\\System32\\conhost.exe')];
+    expect(programsUnderShell(table, 10)).toEqual([]);
+    expect(programsUnderShell([...table, row(12, 10, 'C:/tools/node.exe'), row(13, 12, 'C:/tools/git.exe')], 10)).toEqual([12, 13]);
+  });
+
+  it('counts the second bash.exe of an idle Git Bash as the shell, and whatever runs under it as programs', () => {
+    const idle = [pane, row(20, 1, 'C:/Git/bin/bash.exe'), row(21, 20, 'C:/Git/usr/bin/bash.exe')];
+    expect(programsUnderShell(idle, 20)).toEqual([]);
+    const running = [...idle, row(22, 21, 'C:/Git/usr/bin/bash.exe'), row(23, 22, 'C:/tools/node.exe')];
+    expect(programsUnderShell(running, 20)).toEqual([21, 22, 23]);
+    // One child that is another program is a program.
+    expect(programsUnderShell([pane, row(20, 1, 'C:/Git/bin/bash.exe'), row(24, 20, 'C:/tools/node.exe')], 20)).toEqual([24]);
+  });
+
+  it('refuses a table without the shell, so an unreadable table never reads as idle', () => {
+    expect(() => programsUnderShell([], 20)).toThrow('not in the process table');
   });
 });
