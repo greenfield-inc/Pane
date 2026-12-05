@@ -47,7 +47,7 @@ export function ProfilesRailButton({ buttonClass, activeClass, idleClass }: { bu
   const open = useNavigationStore(state => state.activeView === 'profiles');
   if (!useProfilesShown()) return null;
   return (
-    <button type="button" data-testid="compact-profiles" data-compact-rail-item onClick={toggleProfiles} aria-pressed={open} aria-label="Profiles" className={`${buttonClass} ${open ? activeClass : idleClass}`}>
+    <button type="button" data-testid="compact-profiles" data-compact-rail-item data-sidebar-destination onClick={toggleProfiles} aria-pressed={open} aria-label="Profiles" className={`${buttonClass} ${open ? activeClass : idleClass}`}>
       <UserCheck className="h-4 w-4" />
     </button>
   );

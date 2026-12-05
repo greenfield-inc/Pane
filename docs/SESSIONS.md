@@ -70,23 +70,41 @@ command changes.
 ### Create New and Session rows (Profiles on)
 
 With Profiles on, **New**, the `+` beside Sessions and Search's **New Session**
-open **Create New** instead of the dialogs below. It asks, in order:
+open **Create New**, the New Session page, instead of the dialogs below. It is a
+page in the main area, not a dialog: the sidebar stays, and the view it covers
+comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
+going anywhere from the sidebar, Home included, leaves it; opened from a
+maximized sidebar, it gives the main area back. While it is open, the covered
+view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
+sidebar's and the app's keep working. A create keeps the page until it is done,
+and one you leave meanwhile finishes without moving you. Opened from Approvals,
+it leaves Approvals for the view and Session it was opened from, as going
+anywhere else does, and covers the whole main area. The page has a large composer (the
+message and its images, the message growing with its text from about three lines
+to 60% of the window before it scrolls) with the attach **+** at its bottom left
+and a round send arrow at its bottom right; one quiet agent or profile chip
+above it, showing the current choice (plain Claude by default), whose list
+always starts with plain Claude and Codex, in view; Run on as a quiet chip
+below it, with the model and More options at the right; and the three most
+recent Sessions under it, each of which opens on a click. The model shows only
+for plain Claude or Codex: a profile decides its own model (its default
+variant). The page asks, in order:
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
    machine's Agent Farm profiles (`profiles list --json`, by their titles), then
    Other agents (Cursor, OpenCode, Pi, which start directly). Type to filter,
-   **↑**/**↓** to move, **Return** picks and moves on. Profiles
+   **↑**/**↓** to move, **Return** picks and moves on to the message. Profiles
    pinned in the Profiles tab (`pinnedProfiles` in config.json) come first. It
    starts on the last choice made here.
-2. **Name** (optional): left empty, the Session is named from its first message.
-3. **Message** (optional): the agent's first message, sent once as a one-time
+2. **Message** (optional): the agent's first message, sent once as a one-time
    opening prompt. PNG, JPEG, WebP and GIF images up to 5 MB (a chat's limit)
    can be attached (the button, paste or drop) when the Session will open in a
    chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
    not WSL. They go to its chat with the message; if that send fails, the message
-   and images wait unsent in the chat's composer. **Return** creates;
-   **Shift+Return** adds a line.
-4. **Run on**: the machine you last created on, else this one. Another machine
+   and images wait unsent in the chat's composer. **Return** or the send
+   arrow creates; **Shift+Return** adds a line.
+3. **Run on**: the machine you last created on, else this one; **Return** on it
+   creates. Another machine
    lists its own profiles and WSL distributions, creates there, and Pane
    switches to it. The draft stays on the machine it shows: if that machine
    drops offline, Create waits until it is back or you pick another.
@@ -103,12 +121,17 @@ message; a launch command you set in More options whose Settings resume template
 resumes holds Create. Launch settings left alone
 are the chosen agent's defaults; a profile sends none.
 
-**Create session** has a menu that switches it to **Create pane** (the project,
-base branch and Pane name), and Create New opens in that mode next time.
-**More options** holds the old dialogs' settings: for a Session, what it's for,
-Start pinned, Run agent in (the Run on machine's WSL distributions), and the
+**More options** starts with **Create**: a Session or a Pane (the project, base
+branch and Pane name, with the project as a chip, and a **Create pane**
+button), and Create New opens in that mode next time. Below it are the old
+dialogs' settings: for a Session, an optional **Name** (left empty, the
+Session is named from its first message), what it's for, Start pinned, Run agent in (the Run on machine's WSL distributions), and the
 launch command and behavior; for a Pane, Start pinned, Use worktree and the
-number of Panes. Create is only on the main screen: **Back** returns there.
+number of Panes. Sending is only on the main screen: **Back** returns there.
+The page shows no hotkey hints.
+With Profiles on, a Session is renamed by double-clicking its name in the
+window title bar (macOS, and Windows or Linux with the title bar overlay) or
+with **Rename Session…** in its sidebar row's right-click menu.
 Create New has no resume options: Pane reconnects a chat Session itself, and
 Agent Farm resumes a profile or plain Claude or Codex. A custom launch command
 takes its resume template from Settings (a saved custom command's own, or
