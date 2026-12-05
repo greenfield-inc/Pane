@@ -7,7 +7,7 @@ import { AutopilotManager } from '../services/autopilot/autopilotManager';
 import { NotifyQueue } from '../services/notify/notifyQueue';
 import { DEFAULT_NOTIFY_SETTINGS, NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
 import { parsePaneDaemonFrame, type PaneDaemonCaller } from '../../../shared/types/daemon';
-import { readDocument, refusePersonOnly } from './autopilot';
+import { readDocument, refusePersonOnly, streamDocumentMedia } from './autopilot';
 
 let root: string;
 let queue: NotifyQueue;
@@ -185,6 +185,44 @@ describe('autopilot:read-doc', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.alloc(2 * 1024 * 1024 + 1, 'a'));
     expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'big.log is larger than 2 MiB; open it in Pane instead.' });
+  });
+
+  // An audio file linked from a card showed its bytes as garbled text; it plays instead.
+  it('gives the desktop an audio or video file as a stream to play, never as text', () => {
+    const file = path.join(root, 'linked', 'take-1.mp3');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0xff, 0xfb, 0x90]));
+    expect(readDocument(manager, file, { links: () => [file] })).toEqual({ kind: 'media', path: file, mediaKind: 'audio', size: 8, url: `pane-media://doc/${encodeURIComponent(file)}` });
+    const video = path.join(root, 'linked', 'demo.mp4');
+    fs.writeFileSync(video, Buffer.alloc(16));
+    expect(readDocument(manager, video, { links: () => [video] })).toMatchObject({ kind: 'media', mediaKind: 'video' });
+  });
+
+  it('tells another screen a linked file is audio, with no stream it couldn\'t reach', () => {
+    const file = path.join(root, 'linked', 'take-1.wav');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.alloc(16));
+    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toEqual({ kind: 'media', path: file, mediaKind: 'audio', size: 16 });
+  });
+
+  it('streams a linked audio file in byte ranges, and refuses one nothing links', async () => {
+    const file = path.join(root, 'linked', 'take-1.mp3');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.from('0123456789'));
+    const doc = readDocument(manager, file, { links: () => [file] });
+    if (doc.kind !== 'media' || !doc.url) throw new Error('expected a media stream');
+    const url = new URL(doc.url);
+    const ranged = await streamDocumentMedia(manager, new Request(doc.url, { headers: { Range: 'bytes=2-5' } }), url, () => [file]);
+    expect(ranged.status).toBe(206);
+    expect(ranged.headers.get('Content-Type')).toBe('audio/mpeg');
+    expect(ranged.headers.get('Content-Range')).toBe('bytes 2-5/10');
+    expect(await ranged.text()).toBe('2345');
+    expect((await streamDocumentMedia(manager, new Request(doc.url), url, () => [])).status).toBe(403);
+    // Only audio and video stream here: a linked text file is read through readDocument, not this route.
+    const notes = path.join(root, 'linked', 'notes.txt');
+    fs.writeFileSync(notes, 'secret');
+    const notesUrl = new URL(`pane-media://doc/${encodeURIComponent(notes)}`);
+    expect((await streamDocumentMedia(manager, new Request(notesUrl), notesUrl, () => [notes])).status).toBe(403);
   });
 
   it('serves an SVG as an image data URL, which an <img> shows without running its scripts', () => {
