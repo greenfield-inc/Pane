@@ -439,6 +439,13 @@ function wslBashRcFile(binDir: string): string {
     `export ${AGENT_FARM_HOST_ENV.sessionHook}="$PANE_RUNPANE_BIN"`,
     ...bashPathLines('"$_pane_runpane_dir"'),
     'fi',
+    '# Mark each prompt (OSC 133 A). Pane cannot see which process holds a WSL terminal, so this is',
+    '# how it learns that a program which reported its status (OSC 7501) has exited.',
+    String.raw`_pane_prompt_mark() { printf '\033]133;A\007'; }`,
+    'case ";${PROMPT_COMMAND:-};" in',
+    '  *";_pane_prompt_mark;"*) ;;',
+    '  *) PROMPT_COMMAND="_pane_prompt_mark${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;',
+    'esac',
     '',
   ].join('\n');
 }

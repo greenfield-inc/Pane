@@ -205,6 +205,12 @@ export interface TerminalPanelState {
   preserveLaunchCommand?: boolean;
   customResume?: CustomCommandResume | null;
   customResumeStarted?: boolean;
+  /**
+   * The command this tab's program asked to be resumed with (OSC 7577), and
+   * the account that accepted it. Kept until the program clears it or exits,
+   * the tab is closed, or Pane has tried it once.
+   */
+  programResume?: { argv: string[]; cwd?: string; pid: number; time: number; user: string };
   /** The SSH config alias this terminal connects to, for tabs opened from the SSH view. */
   sshHost?: string;
 
