@@ -1,4 +1,5 @@
 import { CATEGORY_COLORS } from '../ui/charts/palette';
+import { cn } from '../../utils/cn';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, Check, Download, Loader2, RefreshCw, Share2 } from 'lucide-react';
 import { toPng } from 'html-to-image';
@@ -222,7 +223,8 @@ function PaneUsageRow({ pane }: { pane: UsageByPane }) {
  */
 export type UsageTab = 'usage' | 'leaderboard';
 
-export function UsageView({ initialTab = 'usage' }: { initialTab?: UsageTab }) {
+/** `embedded` is the Resources page, which has its own heading and background. */
+export function UsageView({ initialTab = 'usage', embedded = false }: { initialTab?: UsageTab; embedded?: boolean }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState<UsageTab>(initialTab);
   const [machineId, setMachineId] = useState<string>(ALL_MACHINES);
@@ -496,12 +498,14 @@ export function UsageView({ initialTab = 'usage' }: { initialTab?: UsageTab }) {
   const noAgentTranscripts = hasNoAgentTranscripts(report?.index);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-bg-primary">
-      <header className="flex flex-shrink-0 flex-wrap items-center gap-3 border-b border-border-primary bg-surface-secondary px-4 py-2">
-        <div className="flex items-center gap-2">
-          <BarChart3 className="h-4 w-4 text-text-tertiary" aria-hidden="true" />
-          <h1 className="text-sm font-medium text-text-primary">Usage &amp; limits</h1>
-        </div>
+    <div className={cn('flex h-full min-h-0 flex-1 flex-col overflow-hidden', !embedded && 'bg-bg-primary')}>
+      <header className={cn('flex flex-shrink-0 flex-wrap items-center gap-3 border-b border-border-primary px-4 py-2', !embedded && 'bg-surface-secondary')}>
+        {!embedded && (
+          <div className="flex items-center gap-2">
+            <BarChart3 className="h-4 w-4 text-text-tertiary" aria-hidden="true" />
+            <h1 className="text-sm font-medium text-text-primary">Usage &amp; limits</h1>
+          </div>
+        )}
 
         <nav className="flex items-center gap-1" role="tablist" aria-label="Usage views">
           <button
@@ -520,7 +524,7 @@ export function UsageView({ initialTab = 'usage' }: { initialTab?: UsageTab }) {
           <button
             type="button"
             role="tab"
-            id={settingDomId('usage-leaderboard')}
+            id={embedded ? undefined : settingDomId('usage-leaderboard')}
             aria-selected={activeTab === 'leaderboard'}
             onClick={() => setActiveTab('leaderboard')}
             className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${

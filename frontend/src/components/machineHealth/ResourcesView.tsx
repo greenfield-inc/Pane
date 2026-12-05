@@ -6,11 +6,12 @@ import { configuredAgent, CONFIGURED_AGENT_IDS } from '../../../../shared/agents
 import { cn } from '../../utils/cn';
 import { showActionError } from '../../stores/errorStore';
 import { useConfigStore } from '../../stores/configStore';
-import { useNavigationStore } from '../../stores/navigationStore';
+import { useNavigationStore, type ResourcesSide } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { formatBytes, formatMB } from '../../../../shared/utils/formatBytes';
 import { CATEGORY_COLORS } from '../ui/charts/palette';
 import { MachineSwitcher } from './MachineSwitcher';
+import { UsageView } from '../usage/UsageView';
 import { Bone, Skeleton, SkeletonSwap, TextBone, LoadingStatus } from '../ui/Skeleton';
 import { OtherAppsList } from './OtherAppsList';
 import { runHealthAction, useMachineHealth, type FinishedPaneRow, type MachineHealthData } from './useMachineHealth';
@@ -549,10 +550,31 @@ function History({ data }: { data: MachineHealthData }) {
   );
 }
 
-/** Resources: what each Pane costs on a machine, and the cleanups that get it back. */
+const SIDES: ReadonlyArray<{ side: ResourcesSide; label: string }> = [
+  { side: 'resources', label: 'Resources' },
+  { side: 'usage', label: 'Usage & Limits' },
+];
+
+function SideSwitch({ side, onSelect }: { side: ResourcesSide; onSelect: (side: ResourcesSide) => void }) {
+  return (
+    <div role="group" aria-label="Page view" className="inline-flex divide-x divide-border-primary overflow-hidden rounded-md border border-border-primary">
+      {SIDES.map(option => (
+        <button key={option.side} type="button" aria-pressed={side === option.side} onClick={() => onSelect(option.side)}
+          className={cn('h-7 px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive',
+            side === option.side ? 'bg-surface-tertiary font-medium text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Resources: what each Pane costs on a machine, and the cleanups that get it back. Its other side is Usage & Limits. */
 export function ResourcesView() {
   const machineId = useNavigationStore(state => state.resourcesMachineId) ?? 'local';
   const setMachine = useNavigationStore(state => state.navigateToResources);
+  const side = useNavigationStore(state => state.resourcesSide);
+  const setSide = useNavigationStore(state => state.setResourcesSide);
   const { state, machine, reload } = useMachineHealth(machineId);
   const [now, setNow] = useState(() => Date.now());
   const [pausing, setPausing] = useState(false);
@@ -584,11 +606,12 @@ export function ResourcesView() {
     await askAgentToCleanUp({ machineId, machineName: name, prompt: `Help me free disk and memory on ${name}. Run \`runpane machine health --json\` to see what Pane can free, by tier. Clean up only through \`runpane machine cleanup --kind <kind>\`: run it without --yes first to see the list and total. For a tier 1 kind, then run it with --yes. For a tier 2 kind, show me that list and total and run --yes only after I agree. Never delete files with rm, and ask me before you stop a process or archive a Pane.` });
   };
 
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface-primary" data-testid="resources-view">
-      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-5 px-8 py-6">
-        <header className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold text-text-primary">Resources</h1>
+  const header = (
+    <header className="flex flex-wrap items-center gap-3">
+      <h1 className="text-xl font-semibold text-text-primary">Resources</h1>
+      <SideSwitch side={side} onSelect={setSide} />
+      {side === 'resources' && (
+        <>
           <MachineSwitcher machineId={machineId} hostname={data?.snapshot.hostname} onSelect={setMachine} />
           <span className="text-sm text-text-secondary">{data && !offline ? `Updated ${relativeTime(data.readAt, now)}` : ''}</span>
           <button type="button" disabled={measuring || offline} onClick={async () => { setMeasuring(true); try { await reload(true); } finally { setMeasuring(false); } }}
@@ -600,7 +623,27 @@ export function ResourcesView() {
             className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-surface-secondary px-3 py-1.5 text-sm font-medium text-text-primary hover:bg-surface-hover disabled:opacity-50">
             <Sparkles className="h-4 w-4" aria-hidden="true" />Ask an agent to clean up
           </button>
-        </header>
+        </>
+      )}
+    </header>
+  );
+
+  // Usage brings its own machine picker and buttons, and scrolls under the page header.
+  if (side === 'usage') {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-primary" data-testid="resources-view">
+        <div className="mx-auto w-full max-w-[1160px] px-8 pb-3 pt-6">{header}</div>
+        <div className="mx-auto flex min-h-0 w-full max-w-[1160px] flex-1 flex-col px-4">
+          <UsageView embedded />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface-primary" data-testid="resources-view">
+      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-5 px-8 py-6">
+        {header}
         {problem && (
           <div className={cn('rounded-lg px-4 py-3 text-sm', problem.kind === 'error' ? 'bg-status-error/10 text-status-error' : 'bg-surface-secondary text-text-secondary')} role="status">
             {offline ? (data ? `Offline. Showing what it reported ${relativeTime(data.readAt, now)}.` : 'Offline. Pane has not read this machine\'s health yet.') : problem.message}

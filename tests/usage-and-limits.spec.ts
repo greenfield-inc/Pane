@@ -276,6 +276,32 @@ test('opens Usage & Limits from Settings with the sidebar expanded and compact',
   await expect(page.getByText('Something went wrong')).toHaveCount(0);
 });
 
+test('the Resources page switches to Usage & Limits and starts on Resources each time it is opened', async ({ page }, testInfo) => {
+  await installElectronApiMock(page, { initialProjects: [project], initialUsageReport: report, activeProjectId: project.id });
+  await page.setViewportSize({ width: 1_600, height: 900 });
+  await gotoApp(page);
+  const openResources = page.getByTestId('resources-button');
+  await openResources.click();
+  const view = page.getByTestId('resources-view');
+  const usageSide = view.getByRole('button', { name: 'Usage & Limits', exact: true });
+  await expect(view.getByRole('button', { name: 'Resources', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await capture(page, testInfo, '07-resources-side.png');
+
+  await usageSide.click();
+
+  await expect(view.getByRole('tab', { name: 'Leaderboard' })).toBeVisible();
+  await expect(view.getByText('6.1M', { exact: true }).first()).toBeVisible();
+  await expect(view.getByRole('button', { name: 'Ask an agent to clean up' })).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'Measure storage again' })).toHaveCount(0);
+  await expect(view.getByRole('heading', { name: 'Usage & limits' })).toHaveCount(0);
+  await capture(page, testInfo, '08-resources-usage-side.png');
+
+  await openResources.click();
+
+  await expect(usageSide).toHaveAttribute('aria-pressed', 'false');
+  await expect(view.getByRole('button', { name: 'Ask an agent to clean up' })).toBeVisible();
+});
+
 test('shows sortable per-pane costs, model breakdowns, and unattributed usage', async ({ page }, testInfo) => {
   await installElectronApiMock(page, {
     initialProjects: [project],
