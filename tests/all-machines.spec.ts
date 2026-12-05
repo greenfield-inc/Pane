@@ -4,6 +4,10 @@ import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../s
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import { notifyFixture } from './fixtures/notifySnapshot';
+import { layoutBox } from './orchestrationSessionsFixture';
+
+/** Profiles on (T-63): avatar rows. */
+const PROFILES_ON = { appearanceMode: 'system', sessionProfilesEnabled: true };
 
 type MachinesMock = {
   getMachineRuns: () => Array<{ machineId: string; command: MachineCommand }>;
@@ -480,6 +484,141 @@ test('a row on a read-only machine, which has no actions button, still names its
   await expect(row).toContainText('Read only');
   await row.getByText('Read only').hover();
   await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
+});
+
+test('with Profiles off, a Session row keeps its activity icon after the chevron, and no avatar (T-63)', async ({ page }) => {
+  await openAllMachines(page);
+  const row = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+  await expect(row.getByTestId('profile-avatar')).toHaveCount(0);
+  await expect(row.getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'idle');
+  const toggle = await layoutBox(row.getByRole('button', { name: /^(Expand|Collapse) Spring sale launch/ }));
+  const name = await layoutBox(row.locator('span.truncate').first());
+  expect(name.x - (toggle.x + toggle.width)).toBe(6 + 12 + 6);
+});
+
+test('a Session row shows its avatar at the row\'s padding, and while it works a spinner before its count, then its machine mark, which its actions replace on hover (T-63, J18, D-526)', async ({ page }, testInfo) => {
+  const withProfile = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
+    { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' } },
+  ] } } } };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: withProfile }, initialConfig: PROFILES_ON } });
+  const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+  const plain = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+  await expect(row.getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Profile Greenfield orchestrator');
+  await expect(plain.getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Claude, no profile');
+  // No reserved left slot: the avatar starts at the row's 8px padding and the name 6px after it,
+  // and a Session with Panes shows its chevron over the avatar only on hover or keyboard focus.
+  const offsets = async (target: typeof row) => {
+    const box = await layoutBox(target);
+    return { avatar: (await layoutBox(target.getByTestId('profile-avatar'))).x - box.x, name: (await layoutBox(target.locator('span.truncate').first())).x - box.x };
+  };
+  expect(await offsets(row)).toEqual({ avatar: 8, name: 8 + 16 + 6 });
+  expect(await offsets(plain)).toEqual({ avatar: 8, name: 8 + 16 + 6 });
+  const toggle = row.getByRole('button', { name: 'Expand Backup rotation', exact: true });
+  expect(await layoutBox(toggle)).toEqual(await layoutBox(row.getByTestId('profile-avatar')));
+  await page.mouse.move(900, 600);
+  await expect(toggle).toHaveCSS('opacity', '0');
+  await row.hover();
+  await expect(toggle).toHaveCSS('opacity', '1');
+  await expect(row.getByTestId('session-activity-icon')).toHaveCount(0);
+  await (await mock(page)).evaluate((api, build) => api.emitMachineEvent(
+    { type: 'event', machineId: 'build', channel: 'orchestration-sessions:activity', args: [] }, { build },
+  ), { 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } });
+  const spinner = row.getByTestId('session-activity-icon');
+  await expect(spinner).toHaveAttribute('data-state', 'working');
+  // The right side reads spinner, then the Pane count (or approvals badge), then the machine mark,
+  // last on the row; the row's actions button sits over the mark and shows in its place on hover (D-526).
+  const spinnerBox = await layoutBox(spinner);
+  const countBox = await layoutBox(row.getByTestId('session-approvals-slot'));
+  const labelBox = await layoutBox(row.getByTestId('all-machines-machine-label'));
+  const actionsBox = await layoutBox(row.getByTestId('all-machines-row-actions'));
+  await expect(row.getByTestId('session-approvals-slot')).toHaveText('1');
+  expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(countBox.x);
+  expect(countBox.x + countBox.width).toBeLessThanOrEqual(labelBox.x);
+  expect(actionsBox).toEqual(labelBox);
+  expect(await offsets(row)).toEqual({ avatar: 8, name: 8 + 16 + 6 });
+  await page.screenshot({ path: testInfo.outputPath('j18-all-machines-rows.png') });
+});
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`on hover, a working row's actions button sits after its spinner and its count, never over them, even with a one-digit count (T-63, ${scheme})`, async ({ page }, testInfo) => {
+    const working = { ...reads, build: { ...reads.build, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
+    await openAllMachines(page, scheme, { extra: { machineConnections: { machines, reads: working }, initialConfig: PROFILES_ON } });
+    const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+    const spinner = row.getByTestId('session-activity-icon');
+    await expect(spinner).toHaveAttribute('data-state', 'working');
+    await expect(row.getByTestId('session-approvals-slot')).toHaveText('1');
+    const actions = row.getByTestId('all-machines-row-actions');
+    await row.hover();
+    await expect(actions).toHaveCSS('opacity', '1');
+    await row.screenshot({ path: testInfo.outputPath(`row-working-hovered-${scheme}.png`) });
+    const spinnerBox = await layoutBox(spinner);
+    const countBox = await layoutBox(row.getByTestId('session-approvals-slot'));
+    const actionsBox = await layoutBox(actions);
+    expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(actionsBox.x);
+    expect(countBox.x + countBox.width).toBeLessThanOrEqual(actionsBox.x);
+    // The count stays readable on hover: nothing fades it out.
+    await expect(row.locator('.pane-row-trailing')).toHaveCSS('opacity', '1');
+  });
+}
+
+// D-526: with Profiles on, a Session row isn't tinted and names its machine with its mark at the right
+// end, as in build 19; with Profiles off it is main's tinted row (#1901), unchanged.
+for (const scheme of ['light', 'dark'] as const) {
+  test(`with Profiles on, a Session row has no machine tint and shows its machine mark on the right, idle, working and hovered (T-63, D-526, ${scheme})`, async ({ page }, testInfo) => {
+    const working = { ...reads, build: { ...reads.build, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
+    await openAllMachines(page, scheme, { extra: { machineConnections: { machines, reads: working }, initialConfig: PROFILES_ON } });
+    const rows = sessionRows(page);
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) {
+      await expect(row).not.toHaveClass(/pane-machine-tint/);
+      await expect(row).not.toHaveAttribute('data-machine-run');
+      await expect(row).not.toHaveAttribute('style', /--pane-machine-tint/);
+      expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
+      await expect(row.getByTestId('machine-row-mark')).toBeVisible();
+    }
+    await expect(rows.filter({ hasText: 'Backup rotation' }).getByTestId('machine-row-mark')).toHaveAttribute('aria-label', 'on build-box');
+    // Idle, working, hovered and selected: the mark stays at the end until the actions take its place on hover.
+    const row = rows.filter({ hasText: 'Backup rotation' });
+    const mark = row.getByTestId('machine-row-mark');
+    await page.mouse.move(900, 600);
+    await row.screenshot({ path: testInfo.outputPath(`c-row-working-${scheme}.png`) });
+    await rows.filter({ hasText: 'Spring sale launch' }).screenshot({ path: testInfo.outputPath(`c-row-idle-${scheme}.png`) });
+    await row.hover();
+    await expect(mark).toBeHidden();
+    await expect(row.getByTestId('all-machines-row-actions')).toHaveCSS('opacity', '1');
+    await row.screenshot({ path: testInfo.outputPath(`c-row-hovered-${scheme}.png`) });
+    // Hover and selected use the sidebar's own shades, as the Sessions sidebar does.
+    await expect(row).toHaveClass(/hover:bg-surface-hover/);
+    // A Pane row is not a Session row: it keeps main's tint.
+    await expect(page.getByTestId('all-machines-pane-row').first()).toHaveClass(/pane-machine-tint/);
+  });
+}
+
+test('with Profiles off, a Session row is main\'s tinted row, with no machine mark (T-63, D-526)', async ({ page }) => {
+  await openAllMachines(page);
+  for (const row of await sessionRows(page).all()) {
+    await expect(row).toHaveClass(/pane-machine-tint/);
+    await expect(row).toHaveAttribute('style', /--pane-machine-tint/);
+    await expect(row).toHaveAttribute('data-machine-run', /.+/);
+    await expect(row.getByTestId('all-machines-machine-label')).toHaveCount(0);
+  }
+});
+
+test('a working Session with approvals waiting reads spinner, then badge, with its actions at the end (T-63)', async ({ page }) => {
+  const working = { ...reads, local: { ...reads.local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
+  const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
+    { id: 'q-row', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's1', name: 'Spring sale launch' } }, state: 'waiting' as const, createdAt: Date.now() },
+  ] };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: working }, notifySnapshot, initialConfig: PROFILES_ON } });
+  const row = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+  const badge = row.getByTestId('session-approvals-count');
+  await expect(badge).toHaveText('1');
+  const spinnerBox = await layoutBox(row.getByTestId('session-activity-icon'));
+  const badgeBox = await layoutBox(badge);
+  const actionsBox = await layoutBox(row.getByTestId('all-machines-row-actions'));
+  expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(badgeBox.x);
+  expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(actionsBox.x);
+  expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(actionsBox.x + actionsBox.width);
 });
 
 test('switching to All machines opens no project, and what you open is remembered across a relaunch', async ({ page, browser }) => {
