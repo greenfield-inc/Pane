@@ -448,6 +448,10 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     setNewDialogProjectId(projectId);
     setShowNewDialog(true);
   }), []);
+  // Profiles on, New is a page in the main area: a maximized sidebar gives the main area back to show it (#1809 F-6).
+  useEffect(() => {
+    if (showNewDialog && profilesRailOn && maximized) setMaximizedRegion(null);
+  }, [showNewDialog, profilesRailOn, maximized, setMaximizedRegion]);
 
   const handleRefreshGitStatus = async () => {
     try {
@@ -718,6 +722,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 type="button"
                 data-compact-rail-item
                 onClick={goHome}
+                data-sidebar-destination
                 aria-label="Home"
                 className={`${COMPACT_RAIL_BUTTON} ${activeView === 'sessions' && !activeSessionId ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
               >
@@ -731,6 +736,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 <button
                   type="button"
                   data-testid="compact-pane-chat"
+                  data-sidebar-destination
                   data-compact-rail-item
                   onClick={() => {
                     setSidebarNavigationScope('repositories');
@@ -751,6 +757,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
               <button
                 type="button"
                 data-testid="compact-loops"
+                data-sidebar-destination
                 data-compact-rail-item
                 onClick={() => navigateToLoops()}
                 aria-label="Loops"
@@ -804,6 +811,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 <button
                   type="button"
                   data-testid="compact-mission-control"
+                  data-sidebar-destination
                   data-compact-rail-item
                   onClick={() => {
                     setSidebarNavigationScope('repositories');
@@ -828,6 +836,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 <button
                   type="button"
                   data-testid="compact-ssh-hosts"
+                  data-sidebar-destination
                   data-compact-rail-item
                   onClick={() => {
                     setSidebarNavigationScope('repositories');
@@ -872,6 +881,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                     <button
                       type="button"
                       data-testid={`compact-pinned-pane-${session.id}`}
+                      data-sidebar-destination
                       data-compact-rail-item
                       onClick={() => openCompactSession(session, 'pinned')}
                       onContextMenu={(event) => openCompactSessionMenu(event, session)}
@@ -916,6 +926,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                       <button
                         type="button"
                         data-testid={`compact-repository-${project.id}`}
+                        data-sidebar-destination
                         data-compact-rail-item
                         onClick={() => navigateToProject(project.id)}
                         aria-label={`Open main workspace for ${project.name}`}
@@ -936,6 +947,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                         <button
                           type="button"
                           data-testid={`compact-repository-pane-${session.id}`}
+                          data-sidebar-destination
                           data-compact-rail-item
                           onClick={() => openCompactSession(session, 'repositories')}
                           onContextMenu={(event) => openCompactSessionMenu(event, session)}
@@ -1001,7 +1013,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           </div>
         </div>
 
-        {showNewDialog && <NewDialog projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
+        {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
 
         <CompactSessionMenu
           menu={compactSessionMenu}
@@ -1062,7 +1074,9 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           data-sidebar-item
           data-sidebar-key="new"
           onClick={() => setShowNewDialog(true)}
-          className={`${allMachines ? '' : 'needs-full-access '}mx-2 mt-1 flex h-7 flex-shrink-0 items-center gap-2 rounded-md bg-surface-hover px-2 text-[13px] font-medium text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive`}
+          // Profiles on, New is a page in the main area (T-63 round 6): the row reads as where you are.
+          aria-current={showNewDialog && profilesRailOn ? 'page' : undefined}
+          className={`${allMachines ? '' : 'needs-full-access '}mx-2 mt-1 flex h-7 flex-shrink-0 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive ${showNewDialog && profilesRailOn ? 'bg-surface-selected text-text-primary' : 'bg-surface-hover text-text-secondary'}`}
         >
           <Plus className="h-3.5 w-3.5 flex-shrink-0" />
           <span>New</span>
@@ -1116,6 +1130,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           <button
             type="button"
             onClick={goHome}
+            data-sidebar-destination
             aria-label="Home"
             className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-surface-hover/40 px-2 text-[13px] font-medium text-text-secondary hover:bg-surface-hover/60 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
           >
@@ -1169,7 +1184,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
 
         </div>
     </div>
-    {showNewDialog && <NewDialog projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
+    {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
     </>
   );
 }
