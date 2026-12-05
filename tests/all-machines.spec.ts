@@ -651,6 +651,15 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await layoutBox(actions)).toEqual(await layoutBox(row.getByTestId('all-machines-machine-label')));
     await expect(row).toHaveClass(/hover:bg-surface-hover/);
     await page.screenshot({ path: testInfo.outputPath(`c-pane-rows-${scheme}.png`), clip: { x: 0, y: 200, width: 352, height: 460 } });
+    // The Pane rows under an open Session are untinted too.
+    await sessionRows(page).filter({ hasText: 'Spring sale launch' }).hover();
+    await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
+    const under = page.locator('[data-row-key]').filter({ has: sessionRows(page).filter({ hasText: 'Spring sale launch' }) }).getByTestId('all-machines-pane-row');
+    await expect(under).toHaveCount(2);
+    for (const nested of await under.all()) await expect(nested.getByTestId('machine-row-mark')).toHaveCount(1);
+    await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-tint')).toHaveCount(0);
+    await page.mouse.move(900, 600);
+    await page.screenshot({ path: testInfo.outputPath(`c-session-open-${scheme}.png`), clip: { x: 0, y: 200, width: 352, height: 300 } });
   });
 }
 
