@@ -195,6 +195,20 @@ async function openProfilesTab(page: Page, options: Omit<ProfilesOptions, 'on'> 
   await expect(page.getByTestId('profiles-view')).toBeVisible();
 }
 
+/** Another profile, from the Profiles screen: back to All profiles with the arrow, then its row (D-518: no sidebar list). */
+async function openProfile(page: Page, plugin: string, name: string): Promise<void> {
+  const back = page.getByTestId('profiles-back');
+  if (await back.isVisible()) await back.click();
+  await page.getByTestId(`profile-row-${plugin}-${name}`).click();
+}
+
+/** Back to the list page: Esc, from anywhere but a text field (round 5 dropped the ‹ Profiles pill). */
+async function backToList(page: Page): Promise<void> {
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
+}
+
 /** The source editor's input, once it has loaded. */
 async function editorInput(page: Page) {
   const input = page.getByTestId('profiles-editor').locator('textarea.inputarea');
@@ -296,8 +310,7 @@ test('a profile opens on its cover page: its own HTML in a sandbox, or one Pane 
   });
   expect(body.ran).toBeNull();
   expect(body.text).toContain('Runs one workstream');
-  await page.getByTestId('profiles-back').click();
-  await page.getByTestId('profile-row-greenfield-business').click();
+  await openProfile(page, 'greenfield', 'business');
   const cover = page.getByTestId('profiles-generated-cover');
   await expect(cover.getByRole('heading', { name: 'Business', exact: true })).toBeVisible();
   await expect(cover).toContainText('Answers BloomText support tickets and escalates refunds to you.');
@@ -495,7 +508,7 @@ test('Edit details saves the title and description through Agent Farm, leaving g
   // Still Pane's own copy: no ", edited", and nothing to restore.
   await expect(page.getByTestId('profiles-subtitle')).toHaveText('greenfield/seo · Drafts posts in my voice, then cuts a third. · ships with Pane');
   await expect(page.getByTestId('profiles-restore')).toHaveCount(0);
-  await page.getByTestId('profiles-back').click();
+  await backToList(page);
   await expect(page.getByTestId('profile-row-greenfield-seo')).toContainText('Blog writer');
   await expect(page.getByTestId('profiles-edited-greenfield')).toHaveCount(0);
   // The agent's identity file keeps the plugin's own description.
@@ -527,6 +540,7 @@ test('New subagent, skill and reference add a file to the tree and open it; New 
     await expect(page.getByTestId('profiles-path')).toHaveText(path);
     await expect(page.getByTestId(`profiles-file-${path}`).first()).toBeVisible();
   }
+  // New profile, from All profiles (D-518: the sidebar has no New profile row).
   await page.getByTestId('profiles-back').click();
   await page.getByTestId('profiles-new').click();
   await page.getByTestId('profiles-new-dialog').getByLabel('Name').fill('researcher');
@@ -551,8 +565,7 @@ test('a sample photo shows in the profile and its Session row; removing it bring
   await expect(row.getByTestId('profile-avatar').first()).toHaveAttribute('data-avatar', 'initials');
   await page.keyboard.press('Escape');
   // The Orchestrator has greenfield's own photo: yours replaces it, and removing yours brings it back.
-  await page.getByTestId('profiles-back').click();
-  await page.getByTestId('profile-row-greenfield-orchestrator').click();
+  await openProfile(page, 'greenfield', 'orchestrator');
   await expect(avatar.locator('img')).toHaveAttribute('src', ORCHESTRATOR_PHOTO);
   await page.getByTestId('profile-photo').click();
   await expect(page.getByRole('menuitem', { name: 'Remove my photo' })).toBeDisabled();
@@ -699,10 +712,53 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
+// D-518: the sidebar list round 5 added under Profiles is gone. Profiles is one sidebar item; the screen lists
+// the profiles, and a profile's back arrow returns to All profiles.
+test('Profiles is one sidebar item that opens the Profiles screen; a profile\'s back arrow returns to All profiles, and the tree sits on the right (D-518)', async ({ page }) => {
+  await openProfilesTab(page, { pins: ['greenfield/business'] });
+  const nav = page.getByTestId('profiles-nav');
+  await expect(nav).toHaveAttribute('aria-pressed', 'true');
+  // No list under the item: no profile rows, no New profile row; Sessions follow straight after.
+  await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').locator('[data-sidebar-key^="profile:"]')).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').locator('[data-sidebar-key="profiles-new"]')).toHaveCount(0);
+  const navBox = await nav.boundingBox();
+  const sessionsBox = await page.getByTestId('sessions-section-header').boundingBox();
+  expect(sessionsBox!.y - (navBox!.y + navBox!.height)).toBeLessThan(40);
+  // The screen lists the profiles, pinned first.
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
+  await expect(page.getByTestId('profiles-pinned-heading')).toBeVisible();
+  await page.getByTestId('profile-row-greenfield-orchestrator').click();
+  await expect(page.getByTestId('profiles-title')).toHaveText('Orchestrator');
+  // A back arrow in the top bar, left of the title, returns to All profiles.
+  const back = page.getByTestId('profiles-back');
+  await expect(back).toHaveAccessibleName('All profiles');
+  const backBox = await back.boundingBox();
+  const titleBox = await page.getByTestId('profiles-title').boundingBox();
+  expect(backBox!.x).toBeLessThan(titleBox!.x);
+  await back.click();
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
+  await page.getByTestId('profile-row-greenfield-orchestrator').click();
+  // The tree is a right sidebar beside the file.
+  const tree = await page.getByTestId('profiles-tree').boundingBox();
+  const file = await page.getByTestId('profiles-editor-pane').boundingBox();
+  expect(tree!.x).toBeGreaterThan(file!.x);
+  expect(tree!.width).toBeCloseTo(260, 0);
+  await page.getByTestId('profiles-tree-orchestrator/instructions').click();
+  await page.getByTestId('profiles-file-instructions/standing-rules.md').click();
+  await expect(page.getByTestId('profiles-path')).toHaveText('instructions/standing-rules.md');
+  // Esc also goes back to the list; the item, clicked again, leaves Profiles.
+  await backToList(page);
+  await nav.click();
+  await expect(page.getByTestId('profiles-view')).toHaveCount(0);
+  await expect(nav).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('with Profiles off, there is no Profiles row or page, and nothing reads profiles', async ({ page }) => {
   await installProfiles(page, { on: false });
   await expect(page.getByTestId('sessions-section-header')).toBeVisible();
   await expect(page.getByTestId('profiles-nav')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
   await expect(page.getByTestId('compact-profiles')).toHaveCount(0);
   // SAFETY: installElectronApiMock adds this control before the app loads.
@@ -749,8 +805,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByTestId('profiles-edit').click();
     await shot(page, `page-edit-${theme}`);
     await page.getByTestId('profiles-cancel').click();
-    await page.getByTestId('profiles-back').click();
-    await page.getByTestId('profile-row-greenfield-business').click();
+    await openProfile(page, 'greenfield', 'business');
     await expect(page.getByTestId('profiles-generated-cover')).toBeVisible();
     await shot(page, `page-cover-generated-${theme}`);
     await page.getByTestId('profiles-edit-details').click();
@@ -969,8 +1024,7 @@ test('Markdown, a cover file and a generated cover share one centred 56rem colum
   expect(markdown.offCentre).toBeLessThan(2);
 
   // The cover Pane makes for a profile without a cover file.
-  await page.getByTestId('profiles-back').click();
-  await page.getByTestId('profile-row-greenfield-business').click();
+  await openProfile(page, 'greenfield', 'business');
   const generated = await column(page.getByTestId('profiles-cover-column'), filePane);
   expect(generated.width).toBeCloseTo(56 * 16, 0);
   expect(generated.offCentre).toBeLessThan(2);
@@ -1071,7 +1125,7 @@ for (const theme of ['light', 'dark']) {
     await tree.getByTestId('profiles-file-instructions/standing-rules.md').click();
     await expect(page.getByTestId('profiles-markdown-preview').getByRole('heading', { name: 'Standing rules' })).toBeVisible();
     await shot(page, `r5-markdown-${theme}`);
-    await page.getByTestId('profiles-back').click();
+    await backToList(page);
     await page.getByTestId('profile-row-greenfield-business').click();
     await expect(page.getByTestId('profiles-generated-cover')).toBeVisible();
     await shot(page, `r5-generated-cover-${theme}`);
