@@ -299,6 +299,47 @@ describe('TerminalStateEmulator', () => {
     emulator.dispose();
   });
 
+  it('reads OSC 7501 reports ended with BEL or ST, as Claude Code and Codex send them', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    // Claude Code 2.1.335 ends with BEL; Codex 0.172.0 with ST.
+    emulator.write('\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=dHJ1c3QgdGhpcyBmb2xkZXI=\x07');
+    await emulator.waitForIdle();
+    expect(emulator.getProgramStatus()).toEqual({ state: 'blocked', kind: 'permission', app: 'claude-code', msg: 'trust this folder' });
+    emulator.write('\x1b]7501;state=clear\x07\x1b]7501;state=working:app=codex\x1b\\');
+    await emulator.waitForIdle();
+    expect(emulator.getProgramStatus()).toEqual({ state: 'working', app: 'codex' });
+    emulator.dispose();
+  });
+
+  it('stops reading OSC 9;4 progress once a program reports over OSC 7501, until a full reset', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    emulator.write('\x1b]9;4;1;40\x07');
+    await emulator.waitForIdle();
+    expect(emulator.getOscProgress()).toBe('4;1;40');
+    // A malformed report is not a report.
+    emulator.write('\x1b]7501;state=paused\x1b\\');
+    await emulator.waitForIdle();
+    expect(emulator.getOscProgress()).toBe('4;1;40');
+    emulator.write('\x1b]7501;state=working\x1b\\\x1b]9;4;1;80\x07');
+    await emulator.waitForIdle();
+    expect(emulator.getOscProgress()).toBe('');
+    emulator.write('\x1bc\x1b]9;4;3\x07');
+    await emulator.waitForIdle();
+    expect(emulator.getOscProgress()).toBe('4;3');
+    emulator.dispose();
+  });
+
+  it('hands each OSC 7577 report body to its listener unread, and ignores the reserved `?`', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    const bodies: string[] = [];
+    emulator.onProgramResumeReport = body => bodies.push(body);
+    emulator.write('\x1b]7577;pid=7:time=1795543200:clear=1:mac=00\x1b\\\x1b]7577;?\x07\x1b]7577;pid=8:time=1:argv=dmlt:mac=11\x07$ ');
+    await emulator.waitForIdle();
+    expect(bodies).toEqual(['pid=7:time=1795543200:clear=1:mac=00', 'pid=8:time=1:argv=dmlt:mac=11']);
+    expect(emulator.getScreenText().trim()).toBe('$');
+    emulator.dispose();
+  });
+
   it('clears an OSC 7501 record and its children, not a sibling that shares its prefix', async () => {
     const emulator = new TerminalStateEmulator(40, 5);
     emulator.write('\x1b]7501;state=blocked:id=build/test\x1b\\\x1b]7501;state=working:id=build2\x1b\\');
