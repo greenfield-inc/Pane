@@ -561,6 +561,22 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
+test('on hover, a row\'s actions button sits after its changed-profile dot, never over it (T-63)', async ({ page }) => {
+  const changed = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
+    { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ] } } } };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: changed }, initialConfig: PROFILES_ON } });
+  const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+  const dot = row.getByTestId('session-profile-changed');
+  await expect(dot).toBeVisible();
+  const actions = row.getByTestId('all-machines-row-actions');
+  await row.hover();
+  await expect(actions).toHaveCSS('opacity', '1');
+  const dotBox = await layoutBox(dot);
+  const actionsBox = await layoutBox(actions);
+  expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
+});
+
 // D-526: with Profiles on, a Session row isn't tinted and names its machine with its mark at the right
 // end, as in build 19; with Profiles off it is main's tinted row (#1901), unchanged.
 for (const scheme of ['light', 'dark'] as const) {
