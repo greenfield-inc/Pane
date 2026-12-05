@@ -180,13 +180,19 @@ export interface AutopilotStackPushRequest {
   next?: boolean;
 }
 
-/** A document tab's content: an HTML page loads from its file; anything else shows as text. */
+/** A document tab's content: an HTML page loads from its file, audio and video play, anything else shows as text. */
 export type AutopilotDocument =
   /** `html` is the page itself, only when asked for inline (the phone, which can't load the computer's file URL). */
   | { kind: 'html'; url: string; path: string; html?: string }
   | { kind: 'text'; text: string; path: string }
   /** An image file, as a data URL. */
   | { kind: 'image'; path: string; dataUrl: string }
+  /**
+   * An audio or video file, never read as text. `url` streams it with byte ranges (`pane-media://doc/…`) and comes
+   * only to this computer's desktop: asked for inline (the phone, another machine), there is none, since that
+   * screen can't reach this computer's stream.
+   */
+  | { kind: 'media'; path: string; mediaKind: 'audio' | 'video'; size: number; url?: string }
   | { kind: 'missing'; path: string; message: string };
 
 /** The stack controls the person uses: ‹ › and ← →, a chip, or dismissing an entry. */

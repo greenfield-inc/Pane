@@ -44,6 +44,14 @@ describe('reading a linked document from its machine', () => {
     expect(await readMachineDoc(item, '/a/shot.png')).toEqual({ kind: 'unreachable' });
   });
 
+  it('says an audio or video file plays on its own machine, rather than showing its bytes', async () => {
+    stubRead(async () => ({ machineId: 'mini', data: { kind: 'media', path: '/a/take-1.mp3', mediaKind: 'audio' } }));
+    const doc = await readMachineDoc(item, '/a/take-1.mp3');
+    expect(doc).toEqual({ kind: 'media', mediaKind: 'audio' });
+    expect(machineDocFailure(doc, 'take-1.mp3', 'Mac mini')).toBe('take-1.mp3 is an audio file: play it on Mac mini');
+    expect(machineDocFailure({ kind: 'media', mediaKind: 'video' }, 'demo.mp4', 'Mac mini')).toBe('demo.mp4 is a video file: play it on Mac mini');
+  });
+
   it('tells a missing document from a machine it could not reach', async () => {
     stubRead(async () => ({ machineId: 'mini', data: { kind: 'missing', path: '/a', message: 'gone' } }));
     expect(await readMachineDoc(item, '/a/plan.html')).toEqual({ kind: 'missing' });

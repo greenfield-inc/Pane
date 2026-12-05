@@ -7,6 +7,9 @@ screen. A build, a deploy script or an
 agent that prints the sequence shows working, blocked or done in Pane with no
 Pane-specific rules.
 
+A program can also tell Pane how to bring it back after a restart:
+[Program resume (OSC 7577)](PROGRAM_RESUME.md).
+
 The sequence is the Program Status Protocol, revision 0.4, published by
 Superlogical, which makes the Rex terminal:
 <https://www.superlogical.com/rex/docs/build/program-status>. The example below
@@ -25,7 +28,7 @@ rsync -a ~/Photos backup:/photos && status done "Photos synced" || status error 
 | `state` | Tab status cue |
 | --- | --- |
 | `working` | Working. |
-| `blocked` | Blocked: a red dot. When the tab becomes blocked, a desktop alert while Pane is in the background and a phone alert (at most one a minute per tab). In an agent tab, also `agent.blocked` in the Session journal. `msg` is the prompt line; `kind` (`permission`, `question`, `auth`) is in the status reason. |
+| `blocked` | Blocked: a red dot. When the tab becomes blocked, a desktop alert while Pane is in the background and a phone alert (at most one a minute per tab). In an agent tab, also `agent.blocked` in the Session journal. `msg` is the prompt line; when a report has none (Codex sends none), Pane reads the prompt off the agent's screen. `kind` (`permission`, `question`, `auth`) is in the status reason. |
 | `done`, `error` | Finished. While you're looking at another Pane, it shows the done cue until you open it. The record itself ends when you type in the tab. |
 | `idle` | Idle. |
 | `clear` | Removes the record, and the tab goes back to reading its screen. |
@@ -53,9 +56,17 @@ record is left, the tab reads its screen again.
   too.
 - `done` and `error` stay after the program exits and end when you type in the
   tab.
-- On Windows, in WSL, and with the separate PTY host setting on, Pane cannot
-  see the foreground process, so `working`, `blocked` and `idle` don't end
-  when the program exits. The other endings still apply.
+- On Windows, Pane cannot name a terminal's foreground process. There the
+  program has exited when the tab's shell is running nothing (Git Bash's own
+  second `bash.exe` counts as the shell). Pane looks five seconds after the
+  tab goes quiet, then less and less often, up to once a minute; in testing
+  the record ended 6 to 17 seconds after the program did.
+- In WSL, Pane's bash startup file marks each prompt with OSC 133 `A`, which
+  is how the records end there.
+- With the separate PTY host setting on (macOS and Linux), Pane cannot see
+  the foreground process, so `working`, `blocked` and `idle` end only at a
+  shell prompt mark, a full reset, or when the program replaces or clears
+  them.
 
 ## Rules Pane follows
 
@@ -66,8 +77,42 @@ record is left, the tab reads its screen again.
   `title`, or over the spec's size limits changes nothing.
 - Pane removes format characters (direction overrides, zero-width and tag
   characters) and line separators from `msg` and `title` before showing them.
+- A sequence may end with `ESC \` or BEL. Claude Code ends its reports with
+  BEL, Codex with `ESC \`.
 - Pane answers the feature-detection query `ESC ] 7501 ; ? ESC \` with
-  `ESC ] 7501 ; ? ESC \`. The reply repeats the query, as the spec defines.
+  `ESC ] 7501 ; ? ESC \`. The reply repeats the query, as the spec defines;
+  Pane does not add the optional `states` and `kinds` lists, because it
+  supports exactly the spec's own.
+- On Windows the reply goes to the program as key presses
+  (win32-input-mode), because the Windows console layer drops an escape
+  sequence it does not know when a terminal writes one. See
+  [Windows](#windows) for what still cannot work there.
 - `progress` is accepted and not shown.
+- Once a program has reported, Pane stops reading its OSC 9;4 progress for
+  the tab's status until a full reset.
+
+## Which agents report
+
+Captured from each program's raw output on 4 December 2026:
+
+| Agent | Asks first | Reports |
+| --- | --- | --- |
+| Claude Code 2.1.335 | Yes | `idle`, `working` (with `msg`), `blocked` with `kind=permission` and the prompt as `msg`, `done`, and `clear` on exit. `app=claude-code`. |
+| Codex 0.172.0 | No | `idle`, `working`, `blocked` with `kind=permission` and no `msg`, `done`. `app=codex`. |
+| Antigravity 1.5.13 | Yes | `blocked` with `kind=auth` and `kind=permission`, and `msg`. `app=antigravity`. |
+| Pi 1.8.0 | Yes | `working`, `blocked`, `done`, `error`, `idle`, with `msg`. |
+| OpenCode 1.18.14 and 1.19.6, Cursor agent 2026.11.11 | | Nothing. Pane reads their screens. |
+
+## Windows
+
+A program that asks first sends the query and then a device-attributes
+request (`CSI c`), and takes the protocol as unsupported when that second
+answer arrives first, as the spec suggests. On Windows the console layer
+(ConPTY) answers `CSI c` itself, at once, before any terminal's reply can
+arrive. So Claude Code, Antigravity and Pi never report in a Windows terminal,
+in Pane or any other, and that includes WSL tabs on Windows. Pane reads their
+screens there, as it did before the protocol existed. Pi can be told to
+report anyway with `PI_PROGRAM_STATUS=1`. Programs that report without asking
+(Codex, a script) work on Windows.
 
 The parser is `main/src/services/agentStatus/programStatus.ts`.
