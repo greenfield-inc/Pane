@@ -14,7 +14,7 @@ import { SessionSwitchMenuItem, SessionSwitchToChatDialog, useSessionSwitchPrevi
 import { MoveSessionToHostDialog, type MoveSessionTarget } from '../MoveSessionToHostDialog';
 import { useMoveToHostBlockedReason } from '../../hooks/useMoveToHostBlockedReason';
 import type { SessionChatSwitchPreview } from '../../../../shared/types/chatTab';
-import { MachineMark, machineMarkTitle, type MarkOutage } from './MachineMark';
+import { MachineMark, MachineRowMark, machineMarkTitle, type MarkOutage } from './MachineMark';
 import { machineRunsByKey, machineTintStyle, type MachineRun } from './machineTint';
 import { Tooltip } from '../ui/Tooltip';
 import { machineLetter } from '../../../../shared/utils/machineMarks';
@@ -247,6 +247,24 @@ function RowActions({ machine, outage, label, onMenu }: { machine: MachineRef; o
   );
 }
 
+/**
+ * Profiles on (T-63, D-526): a Session row isn't tinted, and names its machine with its mark at the
+ * row's right end instead. The row's actions button sits over that 18px slot, so on hover or keyboard
+ * focus the mark gives way to it and nothing else on the row is covered. A read-only machine's row has
+ * no actions, so its mark stays.
+ */
+function MachineLabel({ machine, outage }: { machine: MachineRef; outage: OutagePhase | null }) {
+  return (
+    <span data-testid="all-machines-machine-label" className="pointer-events-none flex h-[18px] w-[18px] flex-none items-center justify-center">
+      <MachineRowMark
+        machine={machine}
+        outage={markOutage(outage)}
+        className={machine.readOnly ? undefined : 'group-hover/row:invisible group-has-[[data-row-actions]:focus-visible]/row:invisible'}
+      />
+    </span>
+  );
+}
+
 /** What a tinted row's edge bar does for its machine's outage: pulses while it reconnects, dims once it is offline. */
 const tintPresence = (outage: OutagePhase | null) => (outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : undefined);
 
@@ -326,7 +344,10 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
   const dimmed = Boolean(session.paused || moveLabel);
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
   const spinning = profiles && !dimmed && row.activity === 'working';
-  const keepsClear = spinning || (profiles && !dimmed && session.agentProfileChanged === true);
+  // Profiles off: main's tinted row (#1901). Profiles on: build 19's untinted row with its machine mark (D-526).
+  const tint = profiles
+    ? { className: active ? 'bg-surface-selected' : 'hover:bg-surface-hover' }
+    : { style: machineTintStyle(machine.slot), 'data-machine-run': run, 'data-machine-presence': tintPresence(row.outage), className: 'pane-machine-tint' };
   return (
     <div className="relative" data-row-key={row.key} {...reorder?.drag} onKeyDown={reorder?.onKeyDown}>
       <DropLine edge={reorder?.indicator ?? null} />
@@ -335,11 +356,10 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
         data-sidebar-row
         data-sidebar-selected={active || undefined}
         onContextMenu={(event) => { event.preventDefault(); openMenu(event.clientX, event.clientY); }}
-        style={machineTintStyle(machine.slot)}
-        data-machine-run={run}
-        data-machine-presence={tintPresence(row.outage)}
+        {...tint}
         className={cn(
-          'pane-machine-tint group/row relative mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 transition-colors',
+          tint.className,
+          'group/row relative mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 transition-colors',
           profiles ? 'pl-2' : 'pl-1',
         )}
       >
@@ -397,14 +417,14 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
         )}
         <span className={cn('pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
         {profiles && session.isPinned && <PinnedMark />}
-        {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), which the row's actions cover on hover (T-63).
-            While the dot or spinner shows, that slot is at least as wide as the actions button, so the button never covers them. */}
+        {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), then the machine mark,
+            which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
         {profiles && !dimmed && <ProfileChangedDot session={session} />}
         {spinning && <SessionActivityIcon state="working" neutral className="pointer-events-none" />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : (
-          <span className={cn('pane-row-trailing flex flex-shrink-0 items-center', keepsClear && 'min-w-[18px] justify-end')}>
+          <span className="pane-row-trailing flex flex-shrink-0 items-center">
             <SessionApprovalsCount
               sessionId={session.id}
               machineId={machine.id}
@@ -417,6 +437,7 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
         )}
         {!profiles && session.isPinned && <PinnedMark />}
         <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
+        {profiles && <MachineLabel machine={machine} outage={row.outage} />}
       </div>
       {expanded && row.panes.map(renderPane(machineRunsByKey(row.panes.map((pane) => ({ key: pane.key, machineId: pane.machine.id })))))}
     </div>
