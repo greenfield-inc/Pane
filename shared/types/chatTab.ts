@@ -20,7 +20,15 @@ export type ChatTabLaunch =
    * one, otherwise through Pane answering each approval with the agent's "allow once".
    */
   | { kind: 'agent'; mode?: string; fullAccess?: true }
-  | { kind: 'profile'; profile: string; args?: Record<string, string> };
+  /**
+   * An Agent Farm profile. `fullAccess` applies only to Pane's plain profiles (pane/claude, pane/codex),
+   * which keep the permissions the agent had before Agent Farm ran it; every other profile sets its own.
+   * `fromSession`: Pane chose the profile from its Session's Agent Farm profile (T-63), not from a launch
+   * command, so the agent starts on its own again once Profiles is off.
+   * `keepsAgentFarm`: the Session started through Agent Farm, so it keeps launching and resuming through
+   * Pane's own Agent Farm (and the same private CODEX_HOME) even once Profiles is off (D-510).
+   */
+  | { kind: 'profile'; profile: string; args?: Record<string, string>; fullAccess?: true; fromSession?: true; keepsAgentFarm?: true };
 
 /** Last known runtime state. `stopped` always carries a `problem` or an explicit stop. */
 export type ChatTabStatus = 'starting' | 'idle' | 'working' | 'blocked' | 'stopped';
