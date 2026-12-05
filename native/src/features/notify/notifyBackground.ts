@@ -7,7 +7,7 @@ import { loadHosts } from '@/auth/hosts';
 import { secureStore } from '@/auth/secureStore';
 import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId, streamingFetch } from '@/daemon/createClient';
 import { invokeChannel } from '@/daemon/invoke';
-import { parseGrantPush, parseNotifyPush, type NotifyPush } from '@/features/links/links';
+import { isComputerPush, parseGrantPush, parseNotifyPush, type NotifyPush } from '@/features/links/links';
 import { clearPaneNotifications, devicePush, dismissNotifyAlerts, getInstallationId, LOUD_NOTICE } from '@/features/notifications/device';
 import { requestPushRegistration } from '@/features/notifications/usePushSetup';
 import { refreshWidgetsNow } from '@/features/widgets/widgetSync';
@@ -19,7 +19,10 @@ import { commandForAction, IOS_BUTTONS_OPEN_APP, NOTIFY_CATEGORY, notifyCategori
  * launch runs it too. A button press reaches this code through the response listener (iPhone, and
  * Android while Pane is open) or the background task (Android otherwise). The task also takes
  * Android's data-only question messages, which it draws as alerts, both platforms' silent clears,
- * and the relay's grants, which go back to the computer they name.
+ * and the relay's grants, which go back to the computer they name. Every push from a computer
+ * also refreshes the home-screen widgets: its alerts carry `content-available`, and a phone with a
+ * widget gets a silent push when the computer's agents change state, so iOS and Android run this
+ * task with Pane in the background. Neither system runs it for an app the person swiped away.
  */
 
 const TASK = 'pane-notify-background';
@@ -85,9 +88,10 @@ async function answerFromAlert(response: Notifications.NotificationResponse): Pr
 
 /** A short local alert, only when a button's answer didn't surely reach the agent. */
 async function postNotice(push: NotifyPush, title: string | null, result: Exclude<NotifySendResult, { status: 'sent' }>): Promise<void> {
-  // Tapping it opens the question while it may still be waiting or its answer needs checking, otherwise the Pane.
+  // Tapping it opens the question while it may still be waiting (a changed one does, with its new
+  // version to read) or its answer needs checking, otherwise the Pane.
   const data: Record<string, string> = { hostProfileId: push.host, [LOUD_NOTICE]: '1' };
-  if (result.status !== 'refused') data.notifyId = push.notifyId;
+  if (result.status !== 'refused' || result.changed) data.notifyId = push.notifyId;
   if (push.paneId) data.paneId = push.paneId;
   await Notifications.scheduleNotificationAsync({
     content: { title: title || 'Pane', body: result.message, data, sound: 'default' },
@@ -97,10 +101,16 @@ async function postNotice(push: NotifyPush, title: string | null, result: Exclud
 
 async function receive(payload: unknown): Promise<void> {
   if (await handBackGrant(payload)) return;
+  if (!isComputerPush(payload)) return;
+  // Something changed on that computer: the home-screen widgets show it without waiting for
+  // their next refresh. Awaited, so a background launch isn't suspended before the snapshot is saved.
+  const widgets = refreshWidgetsNow();
   const push = parseNotifyPush(payload);
-  if (!push) return;
-  // A question started or stopped waiting: the home-screen widgets show it without waiting for their next refresh.
-  void refreshWidgetsNow();
+  if (push) await receiveQuestion(push);
+  await widgets;
+}
+
+async function receiveQuestion(push: NotifyPush): Promise<void> {
   if (push.clear) {
     await dismissNotifyAlerts(alert => alert.host === push.host && alert.notifyId === push.notifyId);
     if (Platform.OS === 'android') await Notifications.deleteNotificationCategoryAsync(`${NOTIFY_CATEGORY.options}.${push.notifyId}`).catch(() => false);
@@ -142,13 +152,15 @@ async function showAndroidAlert(push: NotifyPush): Promise<void> {
   // The routing keys again, so a tap or a button finds the question.
   const data: Record<string, string | string[]> = { hostProfileId: push.host, notifyId: push.notifyId, notifyChoices: push.choices };
   if (push.ui) data.notifyUi = push.ui;
+  if (push.version !== undefined) data.notifyVersion = String(push.version);
   if (push.paneId) data.paneId = push.paneId;
   if (push.sessionPaneId) data.sessionPaneId = push.sessionPaneId;
   if (push.panelId) data.panelId = push.panelId;
   await Notifications.scheduleNotificationAsync({
     // The host's tag, so a later alert for the same question replaces this one.
     identifier: push.tag ?? push.notifyId,
-    content: { title: push.title, body: push.body, data, categoryIdentifier, sound: 'default' },
+    // Who asked goes in the header (Android's sub-text); expanded, the alert shows the whole body.
+    content: { title: push.title, ...(push.subtitle ? { subtitle: push.subtitle } : {}), body: push.body, data, categoryIdentifier, sound: 'default' },
     trigger: { channelId: ANDROID_CHANNEL },
   });
 }

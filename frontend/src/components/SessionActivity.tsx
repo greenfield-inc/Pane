@@ -39,15 +39,19 @@ export function WorkingPaneNames({ names }: { names: readonly string[] }) {
  * A Session's activity icon (Option 1, D-363): Pane's working spinner while the host says the
  * Session is working, else an empty ring in the same fixed 12 px box. Never red: the approvals
  * count and the expanded Pane rows carry "needs input". The row shows no working count; the
- * spinner's tooltip and accessible name carry it, with `names` (the working Panes) under it.
+ * spinner's tooltip and accessible name carry it, with `names` (the working Panes) under it (T-163).
+ * Profiles-on desktop rows draw it `neutral` (grey, as the T-63 design draws it).
  */
-export function SessionActivityIcon({ state, working = 0, names, className, onClick }: {
+export function SessionActivityIcon({ state, working = 0, names, className, neutral = false, decorative = false, onClick }: {
   state: SessionActivity['state'];
   /** Working Panes, as the host counts them. */
   working?: number;
   /** Rendered only while the tooltip is open, so it may read stores. */
   names?: ReactNode;
   className?: string;
+  neutral?: boolean;
+  /** A second copy of a row's spinner (its hover slot): hidden from screen readers, so each row announces one status. */
+  decorative?: boolean;
   /** Where the spinner sits above its row's open button (All machines): a click on it opens the row. */
   onClick?: () => void;
 }) {
@@ -56,8 +60,9 @@ export function SessionActivityIcon({ state, working = 0, names, className, onCl
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard users open the row with its own button; onClick only keeps a click on the spinner opening the row too.
     <span
       className={cn('inline-flex items-center justify-center w-3 h-3 flex-shrink-0', className)}
-      role="status"
-      aria-label={isWorking ? sessionWorkingLabel(working) : 'Session idle'}
+      role={decorative ? undefined : 'status'}
+      aria-hidden={decorative || undefined}
+      aria-label={decorative ? undefined : isWorking ? sessionWorkingLabel(working) : 'Session idle'}
       title={isWorking ? undefined : 'Idle'}
       data-testid="session-activity-icon"
       data-state={state}
@@ -66,7 +71,9 @@ export function SessionActivityIcon({ state, working = 0, names, className, onCl
       <span
         className={cn(
           'inline-block box-border w-3 h-3 rounded-full border-2',
-          isWorking ? 'border-status-info/30 border-t-status-info animate-spin' : 'border-text-muted/45',
+          isWorking
+            ? neutral ? 'border-text-tertiary/35 border-t-text-secondary animate-spin' : 'border-status-info/30 border-t-status-info animate-spin'
+            : 'border-text-muted/45',
         )}
       />
     </span>
@@ -104,10 +111,22 @@ function LocalWorkingPaneNames({ paneIds }: { paneIds: readonly string[] }) {
   return <WorkingPaneNames names={names.filter((_, index) => working[index])} />;
 }
 
-/** The Session row's icon, from the host's activity for this Session. */
+/** The Session row's icon (Profiles off, and the phone), from the host's activity for this Session. */
 export function SessionActivityDot({ session, paneIds }: SessionActivityProps) {
   const { state, workingPanes } = useSessionActivity(session.id);
   return <SessionActivityIcon state={state} working={workingPanes} names={<LocalWorkingPaneNames paneIds={paneIds} />} />;
+}
+
+/**
+ * The desktop Session row's working spinner (T-63): shown only while the host says the Session works, in
+ * the row's trailing slot, before the approvals count. Idle shows nothing. Its count and working Panes
+ * show on hover, as on every Session row (T-163).
+ */
+export function SessionWorkingSpinner({ session, paneIds = [], className, decorative }: { session: OrchestrationSessionSummary; paneIds?: readonly string[]; className?: string; decorative?: boolean }) {
+  const { state, workingPanes } = useSessionActivity(session.id);
+  return state === 'working'
+    ? <SessionActivityIcon state={state} working={workingPanes} names={<LocalWorkingPaneNames paneIds={paneIds} />} neutral className={className} decorative={decorative} />
+    : null;
 }
 
 /** How much delegated work is in flight, in place of the plain child count. */

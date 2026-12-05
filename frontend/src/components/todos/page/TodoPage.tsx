@@ -472,7 +472,7 @@ function TodoPageLoaded({ detail, areaPx, rootRef, onBack, onOpenTodo, embedded,
         )}
         {detailsOpen && (
           <aside
-            className={cn('flex min-h-0 shrink-0 flex-col border-l border-border-primary bg-bg-secondary', detailsColumn ? 'relative' : 'absolute inset-y-0 right-0 z-20 max-w-full')}
+            className={cn('flex min-h-0 shrink-0 flex-col border-l border-border-primary bg-column', detailsColumn ? 'relative' : 'absolute inset-y-0 right-0 z-20 max-w-full')}
             style={{ width: details.renderedPx }} aria-label="To-do details" data-focus-region="right-panel" data-testid="todo-page-details" data-overlay={detailsColumn ? undefined : true}>
             {details.separatorVisible && (
               <OuterResizeSeparator label="Resize to-do details" orientation="vertical" value={details.effectivePx}

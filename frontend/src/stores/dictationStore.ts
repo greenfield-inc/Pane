@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import type { RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
 import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import type { DictationHost, DictationPhase } from '../../../shared/voice/dictationMic';
+import type { MicrophoneSettingsPage } from '../../../shared/voice/microphoneAccess';
 import { API } from '../utils/api';
 
 const PREFERENCE_KEYS = {
@@ -15,10 +16,19 @@ const PREFERENCE_KEYS = {
   sendOnStop: 'dictation_send_on_stop',
 } as const;
 
+/**
+ * A problem's way out, as the button beside its text: a key in Settings › Integrations, a page of
+ * the system's own settings, or, once that page has been opened, another try.
+ */
+export type DictationProblemAction =
+  | { kind: 'voice-settings'; label: string }
+  | { kind: 'system-settings'; label: string; page: MicrophoneSettingsPage }
+  | { kind: 'retry'; label: string };
+
 export interface DictationProblem {
   text: string;
-  /** The fix is a key in Settings › Integrations. */
-  settings: boolean;
+  /** The button that fixes it, before Dismiss; null when there is nothing to open. */
+  action: DictationProblemAction | null;
   /** The tab whose mic or key press raised it; null shows it in the bar at the bottom of the window. */
   panelId: string | null;
 }
@@ -44,6 +54,8 @@ interface DictationState {
   sendOnStop: boolean;
   /** Starts or stops dictation into `panelId`'s box, or into whatever has focus. */
   toggle: (panelId?: string) => void;
+  /** Runs the problem's action. */
+  act: () => void;
   dismiss: () => void;
 }
 
@@ -59,6 +71,7 @@ export const useDictationStore = create<DictationState>(() => ({
   mode: null,
   sendOnStop: false,
   toggle: () => undefined,
+  act: () => undefined,
   dismiss: () => undefined,
 }));
 

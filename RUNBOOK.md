@@ -19,6 +19,7 @@ each computer its `runpane.net` address for QR pairing.
 | Native runtime check | `Native Runtime` (`native-runtime.yml`) | pull requests that touch `native/` or `pnpm-lock.yaml` | Fails when the phone app's native code changed without a `runtimeVersion` bump, and labels bumped PRs `native-change` |
 | Android build check | `Native Android Build` (`native-android.yml`) | pull requests and pushes to `main` whose Expo Android fingerprint changed, or that change the workflow; weekly; manual | Builds the Android dev client APK with the Firebase config. Pull requests build `arm64-v8a` only; pushes to `main`, the weekly run and manual runs build all four ABIs, one job per ABI |
 | Android APK | `Native Android APK` (`native-apk.yml`) | manual only, with `publish` | Builds the phone app's release APK as an artifact; with `publish`, on `main`, signs it with the upload key and uploads it to the `android-latest` pre-release. See [Android APK](#android-apk) |
+| iOS TestFlight | `Native iOS TestFlight` (`native-testflight.yml`) | push to `main` whose Expo iOS fingerprint, `runtimeVersion` or app `version` changed; manual on `main`; pull requests that change the workflow, `scripts/ci-asc-build-number.mjs` or `scripts/ci-asc-testflight-external.mjs` | Builds the phone app on a GitHub-hosted Mac, signs it with the App Store Connect API key and uploads it to TestFlight, then adds it to the external beta groups and submits it for Beta App Review. With `upload` unchecked, and on pull requests, it builds an unsigned archive only. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
 | Relays | `Deploy Pane relays` (`relay-deploy.yml`) | manual only | Builds `relay/`, pushes the image to Google Artifact Registry, and creates or updates the three relay VMs; see [relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md) |
 | Website notification | `Notify website on release` (`notify-website.yml`) | manual only | Re-sends the release event to the website repo; tag releases already do this from `Build & Release` |
 | PR checks | `Code Quality` (`quality.yml`) | pull requests and pushes to `main` | Typecheck, lint, markdown link check, runpane contract drift check, unit tests on Linux and Windows (plus the native, glasses and mobile apps), the runpane wrapper matrix, the Playwright browser and Electron suites, and a check that every test file runs in one of them |
@@ -298,6 +299,34 @@ To roll back a JavaScript change, revert it on `main`: the
 APKs, with no reinstall. Only a native change needs a new APK: fix it on
 `main`, publish again, and install the new APK over the old one.
 
+## Bumping the bundled Agent Farm
+
+Pane ships `@greenfieldco/agent-farm`. With Settings › Advanced › *Profiles* on,
+it runs it for every chat launch, Session move check and `agent-farm` in its
+terminals; with it off, for chat launches on a computer without its own
+agent-farm ([docs/CHAT_TABS.md](docs/CHAT_TABS.md#profiles-switch)). To ship a new one:
+
+1. Set the same exact version in `package.json` and `main/package.json`. A release
+   younger than a week also needs that exact version in `minimumReleaseAgeExclude`
+   in `pnpm-workspace.yaml`. Then run `pnpm install` and `pnpm run generate-notices`,
+   and commit `NOTICES` if it changed.
+2. Update the pinned version in `main/src/services/agentFarm/bundledAgentFarm.test.ts`
+   and run `pnpm --filter main exec vitest run src/services/agentFarm src/services/runpaneShim.test.ts src/services/chatTabs`
+   with `PANE_DIR` set to a scratch folder.
+3. Check that the bundled greenfield plugin is at least as new as the one the last
+   release shipped (`agent-farm plugin list` in a Pane terminal of a dev build).
+4. Package once (`pnpm run build:mac:arm64` or your platform's build). Its after-pack
+   check (`scripts/verify-chat-adapters.js`) compares every bundled plugin file in
+   `app.asar` with `node_modules` and installs greenfield from inside it, and fails
+   if packing changed a plugin file. That is why
+   `build.removePackageScripts` is `false` in `package.json`: electron-builder
+   otherwise strips `scripts` from every packed `package.json`, and Agent Farm
+   refuses a plugin whose files no longer match its checksums.
+
+On each computer's next start, Pane reinstalls the bundled plugins in
+`<PANE_DIR>/agent-farm`, except any plugin someone edited there: those are kept
+and logged as `kept <plugin> because it was changed here`.
+
 ## CI
 
 `CI result` is the check branch protection requires. It runs even when the
@@ -455,7 +484,8 @@ Names only; values live in the GitHub repository settings.
 | --- | --- | --- |
 | `GITHUB_TOKEN` | all | Provided by Actions |
 | `NPM_TOKEN`, `PYPI_API_TOKEN` | `build.yml` | Fallback only. npm and PyPI publish through trusted publishing (repository `greenfield-inc/Pane`, workflow `build.yml`, PyPI environment `pypi`). Use a token only for manual recovery, never commit `.npmrc` or `.pypirc`, and revoke the token afterwards |
-| `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD` | `build.yml` | macOS signing. It turns on only when all five are set and the `sign` input is not unchecked; otherwise builds are unsigned |
+| `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD` | `build.yml` (and `APPLE_TEAM_ID` in `native-testflight.yml`) | macOS signing. It turns on only when all five are set and the `sign` input is not unchecked; otherwise builds are unsigned |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | `native-testflight.yml` (`ios-testflight` environment, `main` only) | App Store Connect team API key (Admin role; the `.p8` base64-encoded) for TestFlight uploads; `APPLE_TEAM_ID` above names the team. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
 | `HOMEBREW_TAP_TOKEN` | `build.yml` | Pushes the Homebrew cask. Needs contents write on `greenfield-inc/homebrew-tap`. See [Package-manager distribution](#package-manager-distribution) |
 | `SITE_REPO_DISPATCH_TOKEN` | `build.yml`, `notify-website.yml` | Sends the `pane-release` event to the website repo |
 | `TRAFFIC_TOKEN` | `traffic-snapshot.yml` | Reads repository traffic |

@@ -1,7 +1,7 @@
-import type { StatusHistory } from '@shared/types/statusHistory';
+import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
-import { keepMachineFiles, machineFileName, type SavedStateFiles } from '@/daemon/savedState';
-import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
+import { keepMachineFiles, machineFileName, type SavedStateFiles } from '@/daemon/machineFiles';
+import type { MachinePart, MachineSnapshot } from '@/features/allMachines/allMachinesList';
 
 import { buildWidgetSnapshot, type WidgetComputer } from './buildSnapshot';
 import type { WidgetColor, WidgetSnapshot } from './widgetSnapshot';
@@ -23,6 +23,8 @@ export interface WidgetProfile {
   id: string;
   name: string;
   color: WidgetColor;
+  /** Paired read only (see `WidgetComputer.readOnly`). */
+  readOnly?: boolean;
 }
 
 export interface WidgetRefreshDeps<Profile extends WidgetProfile> {
@@ -32,18 +34,22 @@ export interface WidgetRefreshDeps<Profile extends WidgetProfile> {
   /** One file per computer. */
   files: SavedStateFiles;
   onPhone?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** The computer New last created on: the hold menu's New Pane creates there. */
+  lastNew?: string | null;
   now(): number;
   clock(at: number): string;
   /** Hands the snapshot to the widgets. */
   write(json: string): Promise<void>;
   /** Told when a computer's read fails, before its last answer is used in its place. */
   onReadFailed?(error: unknown): void;
+  /** Told when a computer answered without some of its lists (`MachineSnapshot.missed`): its line reads "Not up to date". */
+  onPartMissed?(profile: Profile, parts: readonly MachinePart[]): void;
 }
 
 /**
  * Reads every saved computer once, keeps each answer in its own file, and writes the widgets one
  * snapshot built from them. A computer that doesn't answer keeps its last answer, drawn as from
- * then. Files of computers no longer saved are deleted, so signing out leaves nothing behind.
+ * then; one that answers without its statuses or approvals is drawn as not up to date. Files of computers no longer saved are deleted, so signing out leaves nothing behind.
  */
 export async function refreshWidgets<Profile extends WidgetProfile>(deps: WidgetRefreshDeps<Profile>): Promise<WidgetSnapshot> {
   const { profiles, files } = deps;
@@ -56,9 +62,11 @@ export async function refreshWidgets<Profile extends WidgetProfile>(deps: Widget
       feed: { key: profile.id, name: profile.name, snapshot: entry?.snapshot, ...(offlineSince === undefined ? {} : { offlineSince }) },
       color: profile.color,
       history: entry?.history ?? null,
+      ...(profile.readOnly ? { readOnly: true } : {}),
     });
     try {
       const answer = await deps.read(profile, previous?.snapshot);
+      if (answer.snapshot.missed?.length) deps.onPartMissed?.(profile, answer.snapshot.missed);
       const entry: FeedEntry = { version: VERSION, readAt: deps.now(), ...answer };
       files.write(name, JSON.stringify(entry));
       return { computer: computer(entry), readAt: entry.readAt, fresh: true };
@@ -71,7 +79,7 @@ export async function refreshWidgets<Profile extends WidgetProfile>(deps: Widget
   const answered = reads.filter(read => read.fresh).map(read => read.readAt ?? startedAt);
   const kept = reads.flatMap(read => (read.readAt === undefined ? [] : [read.readAt]));
   const updatedAt = Math.max(...(answered.length > 0 ? answered : kept.length > 0 ? kept : [startedAt]));
-  const snapshot = buildWidgetSnapshot({ computers: reads.map(read => read.computer), onPhone: deps.onPhone, updatedAt, now: deps.now(), clock: deps.clock });
+  const snapshot = buildWidgetSnapshot({ computers: reads.map(read => read.computer), onPhone: deps.onPhone, lastNew: deps.lastNew, updatedAt, now: deps.now(), clock: deps.clock });
   await deps.write(JSON.stringify(snapshot));
   return snapshot;
 }
@@ -122,3 +130,14 @@ function parseEntry(text: string | null): FeedEntry | undefined {
     return undefined;
   }
 }
+
+/** A computer's answer to `mobile:status-history`, or null when it is not one (an older Pane has none). */
+export function parseHistory(value: unknown): StatusHistory | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { slotMs, endsAt, slots } = value as Partial<StatusHistory>;
+  if (typeof slotMs !== 'number' || typeof endsAt !== 'number' || typeof slots !== 'string' || slots.length !== STATUS_HISTORY_SLOTS) return null;
+  return { slotMs, endsAt, slots };
+}
+
+/** A time of day for "Offline since 9:40", in the phone's own format. */
+export const widgetClock = (at: number): string => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });

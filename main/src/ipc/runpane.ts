@@ -105,6 +105,7 @@ import {
   orchestrationReportSchema,
   orchestrationTextArraySchema,
   orchestrationTextSchema,
+  orchestrationAgentProfileSchema,
 } from '../services/orchestrationSessionPayload';
 import type {
   RunpaneAgentId,
@@ -461,6 +462,7 @@ const orchestrationSessionCreateSchema = boundary.object({
   isPinned: boundary.optional(boundary.boolean),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
+  agentProfile: orchestrationAgentProfileSchema,
   resume: boundary.optional(boundary.nonEmptyString),
   profile: boundary.optional(orchestrationTextSchema),
   goal: boundary.optional(orchestrationTextSchema),
@@ -2030,7 +2032,7 @@ export function registerRunpaneHandlers(
       const installId = report.todo ? services.configManager.getConfig().machineId : undefined;
       if (installId) report.installId = installId;
       // A blocked report becomes an approval card: it takes the card check before it's recorded (P3).
-      const warnings = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions }).warnings : [];
+      const warnings = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions, compact: report.compact }).warnings : [];
       if (todoCheck?.warning) warnings.push(todoCheck.warning);
       if (panel.type === 'chat') getChatTabManager().setReport(panel.id, report);
       else await storePanelAgentReport(panel, report);
@@ -3817,7 +3819,7 @@ async function createRunpaneChatTab(services: AppServices, paneId: string, reque
   const activate = request.focus === true || (request.noFocus !== true && request.source !== 'agent');
   const created = await createChatTab(services, {
     sessionId: paneId, agent: chat.agent, title: chat.title, initialInput: chat.initialInput, activate,
-    launch: chat.profile ? { kind: 'profile', profile: chat.profile, args: chat.args } : { kind: 'agent' },
+    launch: chat.profile ? { kind: 'profile', profile: chat.profile, args: chat.args, parent: chat.parent } : { kind: 'agent' },
   }, panelOpener(request.source, request.callerPanelId));
   const manager = getChatTabManager();
   const expected = shouldExpectReport(request, Boolean(chat.initialInput)) ? services.expectedReportTracker?.arm(created.panelId, new Date().toISOString(), true) : undefined;
@@ -5414,6 +5416,7 @@ function parsePanelCreateRequest(value: PaneCommandValue): RunpanePanelCreateReq
       agent: boundary.optional(boundary.nonEmptyString),
       profile: boundary.optional(boundary.nonEmptyString),
       args: boundary.optional(boundary.record(boundary.string)),
+      parent: boundary.optional(boundary.nonEmptyString),
       initialInput: boundary.optional(boundary.string),
       title: boundary.optional(boundary.string),
     }));

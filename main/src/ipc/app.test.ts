@@ -4,6 +4,8 @@ import type { PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { registerAppHandlers } from './app';
 import { parseStoredBackgroundColors, WINDOW_BACKGROUND_COLORS_KEY } from '../utils/windowBackgroundColor';
+import { WINDOW_CONTROLS_OVERLAY_COLORS_KEY } from '../utils/windowControlsOverlay';
+import { LAUNCH_COLORS } from '../../../shared/constants/launchIntro';
 
 interface TestIpcEvent { senderId?: number }
 type Handler = (_event: TestIpcEvent, payload: PaneCommandValue) => PaneCommandValue | Promise<PaneCommandValue>;
@@ -97,5 +99,33 @@ describe('context menu IPC', () => {
 
     expect(() => registerContextMenuHandler()?.({ sender: {} }, [{ type: 'item', id: 'copy' }])).toThrow();
     expect(buildFromTemplate).not.toHaveBeenCalled();
+  });
+});
+
+describe('title bar overlay IPC', () => {
+  it('applies the launch animation dark plate without saving it for the next window', async () => {
+    const handlers = new Map<string, Handler>();
+    const preferences = new Map<string, string>();
+    const setTitleBarOverlay = vi.fn();
+    const ipcMain = { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) };
+    const serviceFixture = {
+      app: { getVersion: () => 'test', isPackaged: false },
+      databaseService: {
+        getUserPreference: (key: string) => preferences.get(key),
+        setUserPreference: (key: string, value: string) => preferences.set(key, value),
+      },
+      getMainWindow: () => ({ isDestroyed: () => false, setTitleBarOverlay }),
+    };
+    // SAFETY: The fixture supplies the exact AppServices members read by the registered handler.
+    registerAppHandlers(ipcMain as IpcMain, serviceFixture as AppServices);
+    const handler = handlers.get('window:set-title-bar-overlay');
+
+    await handler?.({}, { color: '#f5efe6', symbolColor: '#1d2420' });
+    expect(JSON.parse(preferences.get(WINDOW_CONTROLS_OVERLAY_COLORS_KEY) ?? '{}')).toMatchObject({ color: '#f5efe6' });
+
+    await handler?.({}, { color: LAUNCH_COLORS.background, symbolColor: LAUNCH_COLORS.text });
+    expect(setTitleBarOverlay).toHaveBeenLastCalledWith(expect.objectContaining({ color: LAUNCH_COLORS.background }));
+    // The theme's plate stays saved: a window closed mid-animation reopens in it.
+    expect(JSON.parse(preferences.get(WINDOW_CONTROLS_OVERLAY_COLORS_KEY) ?? '{}')).toMatchObject({ color: '#f5efe6' });
   });
 });

@@ -79,13 +79,46 @@ presses Enter for a terminal agent, and never presses Enter in a plain shell.
 
 ### Microphone permission
 
-- **macOS:** the first hold asks for microphone access. If you said no, allow
-  Pane in **System Settings › Privacy & Security › Microphone**, then hold
-  again.
-- **Windows:** allow desktop apps in **Settings › Privacy & security ›
-  Microphone**.
-- **Linux:** Pane uses the default input device. If none is found, Pane says
-  so.
+When the microphone does not open, the note says which of three things
+happened and offers the settings page that fixes it; once you have opened that
+page, the button becomes **Try again**. A press on the mic also tries again.
+
+- **The system blocks it.**
+  - **macOS:** the first recording asks for microphone access in macOS's own
+    prompt. If you said no, **Open Privacy & Security** opens **System
+    Settings › Privacy & Security › Microphone**: turn Pane on there.
+  - **Windows:** **Open microphone settings** opens **Settings › Privacy &
+    security › Microphone**: turn on **Microphone access** and **Let desktop
+    apps access your microphone**.
+  - **Linux:** the note says to allow Pane in your desktop's privacy or sound
+    settings; there is no page Pane can open.
+- **No microphone was found**, or **it did not start** (another app may be
+  holding it): **Open sound settings** opens the system's sound settings on
+  macOS and Windows.
+
+A missing voice key, or a voice service that refuses the saved one, is not a microphone problem, even
+when its reason says "permissions": the note quotes the service and offers
+**Open Settings**.
+
+Live dictation on a computer streams through Pane itself: the window sends the
+microphone's audio to Pane's main process, which opens the connection to
+Deepgram with the saved key (`main/src/ipc/dictationStream.ts`), the way the
+computer does for a phone. The key never reaches the window and no short-lived
+token is created, so any working Deepgram key will do, whatever its role. While
+the window shows another computer, the audio goes to that computer's voice
+stream, since it holds the key.
+
+Live dictation hears any language Deepgram Nova-3 transcribes in its
+Multilingual mode, including a switch of language mid-sentence. To transcribe
+English only, which costs about 20% less, choose **English** under
+**Settings › Integrations › Voice transcription › Live dictation language**.
+The setting belongs to the computer that holds the key, so it applies to every
+way of dictating through that computer: the desktop mic, R2, the phone app, the
+web client and glasses. Recorded dictation (fal) transcribes English.
+
+The sentences and the settings addresses are in
+`shared/voice/microphoneAccess.ts`; `main/src/ipc/microphone.ts` reads what
+the OS allows and opens the page.
 
 ## Button letters
 

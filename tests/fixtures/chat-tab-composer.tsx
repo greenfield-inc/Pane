@@ -109,7 +109,7 @@ const actions = { onOpenFile: async (path: string) => { window.qaCalls.push(`fil
 const pr = params.has('status') ? { number: 1272, url: 'https://github.com/greenfield-inc/Pane/pull/1272', state: 'OPEN' } : undefined;
 if (params.has('cleared')) view.clearedAt = '2026-11-08T14:04:00.000Z';
 // ?files=1 copies dropped files "to the host" (D-139); what was copied and sent is kept for the test.
-declare global { interface Window { qaCopied: string[]; qaSent: ChatTabSend[]; qaCalls: string[]; qaAnswers: ChatTabAnswer[]; qaReleaseCopies?: () => void } }
+declare global { interface Window { qaCopied: string[]; qaSent: ChatTabSend[]; qaCalls: string[]; qaAnswers: ChatTabAnswer[]; qaReleaseCopies?: () => void; qaReleaseSend?: () => void } }
 window.qaCopied = [];
 window.qaSent = [];
 window.qaCalls = [];
@@ -142,10 +142,18 @@ const EMPTY_FILES: ChatTabFile[] = params.get('placeholder') === 'session' ? [fo
 declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent.
+// ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
+const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async () => [], send: async (_panel, request) => { window.qaSent.push(request); return { operationId: request.operationId, state: 'accepted' }; }, receipt: async () => undefined,
+  get: async () => structuredClone(view), history: async () => [], send: async (_panel, request) => {
+    window.qaSent.push(request);
+    if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
+    if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
+    return { operationId: request.operationId, state: 'accepted' };
+  },
+  receipt: async () => { if (sendParam === 'lost') throw new Error('The connection to the host dropped.'); return undefined; },
   unqueue: async (_panel, id) => { window.qaCalls.push(`unqueue:${id}`); }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
   editQueued: async (_panel, id, text) => { window.qaCalls.push(`edit:${id}:${text}`); }, clear: async () => { window.qaCalls.push('clear'); }, stopTask: async (_panel, id) => { window.qaCalls.push(`stopTask:${id}`); }, cancel: async () => {}, permission: async () => {}, answer: async (_panel, _id, response) => { window.qaAnswers.push(response); }, restart: async () => {}, signIn: async () => ({ panelId: 'composer' }),
   configure: async (_panel, id, value) => { window.qaCalls.push(`configure:${id}:${value}`); }, onEvent: () => () => {},
@@ -190,8 +198,9 @@ const DICTATION = new Map<string, DictationState>([
   ['listening', { phase: 'listening', panelId: 'composer', ...HEARD }],
   ['finishing', { phase: 'transcribing', panelId: 'composer', ...HEARD }],
   ['elsewhere', { phase: 'listening', panelId: 'another-tab' }],
-  ['error', { problem: { text: 'The voice connection dropped. Kept what was heard.', settings: false, panelId: 'composer' } }],
-  ['no-permission', { problem: { text: "The microphone is blocked. Allow desktop apps to use it in your system's privacy settings, then try again.", settings: false, panelId: 'composer' } }],
+  ['error', { problem: { text: 'The voice connection dropped. Kept what was heard.', action: null, panelId: 'composer' } }],
+  ['no-permission', { problem: { text: 'Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.', action: { kind: 'system-settings', label: 'Open microphone settings', page: 'privacy' }, panelId: 'composer' } }],
+  ['try-again', { problem: { text: 'Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.', action: { kind: 'retry', label: 'Try again' }, panelId: 'composer' } }],
 ]);
 declare global { interface Window { qaDictation: (state: string) => void } }
 window.qaDictation = state => {
@@ -201,6 +210,7 @@ window.qaDictation = state => {
   ready: true, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null,
   host: { availableModes: ['streaming'], defaultMode: 'streaming' },
   toggle: panelId => { window.qaCalls.push(`dictate:${panelId ?? ''}`); },
+  act: () => { window.qaCalls.push('act'); },
   dismiss: () => useDictationStore.setState({ problem: null }),
     ...named,
     startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,

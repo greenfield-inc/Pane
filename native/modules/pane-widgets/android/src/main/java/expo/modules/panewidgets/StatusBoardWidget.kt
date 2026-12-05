@@ -31,12 +31,17 @@ class StatusBoardWidget : GlanceAppWidget() {
   override val sizeMode = SizeMode.Responsive(WidgetSizes.all)
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
-    provideSnapshotContent(context) { snapshot, now, layout -> StatusBoard(snapshot, now, layout) }
+    provideSnapshotContent(context, id) { snapshot, now, layout -> StatusBoard(snapshot, now, layout) }
   }
 }
 
 class StatusBoardWidgetReceiver : GlanceAppWidgetReceiver() {
   override val glanceAppWidget: GlanceAppWidget = StatusBoardWidget()
+
+  override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    super.onDeleted(context, appWidgetIds)
+    AppearanceStore.forget(context, appWidgetIds)
+  }
 }
 
 /** One of the four counts. [count] is null while loading or when the phone can't vouch for it. */
@@ -65,7 +70,8 @@ private fun tilesOf(counts: Counts): List<Tile> = listOf(
   Tile("All panes", R.drawable.pw_glyph_all, Palette.allPanes, counts.all, Links.ALL),
   Tile("Needs you", R.drawable.pw_glyph_needs, Palette.amber, counts.needs, Links.NEEDS, amberWhenAny = true),
   Tile("Working", R.drawable.pw_glyph_working, Palette.working, counts.working, Links.WORKING),
-  Tile("Ready", R.drawable.pw_glyph_ready, Palette.ready, counts.ready, Links.READY),
+  // The app draws its Pinned tile's pin in the secondary text colour; neutral is the widgets' match.
+  Tile("Pinned", R.drawable.pw_glyph_pin, Palette.neutral, counts.pinned, Links.PINNED),
 )
 
 /** The 4x2 row of counts: room for a 17sp number over a 10sp label without clipping the label's descenders. */
@@ -98,8 +104,9 @@ private fun StatusSmall(snapshot: WidgetSnapshot, now: Long) {
 }
 
 /**
- * 4x2 and the cover screen: the counts in a row, the first two machines with their strips, and
- * the strip's axis line, which also says how fresh the data is.
+ * 4x2 and the cover screen: the counts in a row, the first two machines with their strips, and a
+ * footer: what the strips span on the left, how fresh the data is on the right. Without a strip
+ * the footer only says how fresh it is, so no second time sits beside "Updated now".
  */
 @Composable
 private fun StatusMedium(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayout) {
@@ -116,10 +123,11 @@ private fun StatusMedium(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayo
         }
       }
       Spacer(GlanceModifier.height(5.dp))
-      snapshot.machines.take(2).forEach { machine -> MachineLine(machine) }
-      // The axis belongs to the strips, so it sits right under them; a taller cell leaves its spare room below.
+      val machines = snapshot.machines.take(2)
+      machines.forEach { machine -> MachineLine(machine) }
+      // The footer belongs to the strips, so it sits right under them; a taller cell leaves its spare room below.
       Row(modifier = GlanceModifier.fillMaxWidth()) {
-        Text("2 h ago", style = type(Ink.muted, 12), maxLines = 1)
+        if (hasStrips(machines)) Text("Last 2 hours", style = type(Ink.muted, 12), maxLines = 1)
         Spacer(GlanceModifier.defaultWeight())
         Text(updated, style = type(if (freshness.stale) Palette.amber.solid else Ink.muted, 12), maxLines = 1)
       }
@@ -170,20 +178,25 @@ private fun StatusHeader(snapshot: WidgetSnapshot, now: Long) {
   WidgetHeader("Status", Links.HOME, "Pane, Status board. ${freshness.spoken}", freshness)
 }
 
-/** "Last 2 hours", a line and strip per machine, and the strip's axis under them. */
+/** A line and strip per machine under "Last 2 hours" with the strip's axis below, or under "Computers" when no strip is drawn. */
 @Composable
 private fun MachineColumn(machines: List<Machine>, modifier: GlanceModifier) {
   Column(modifier = modifier) {
-    SectionLabel("Last 2 hours")
+    SectionLabel(if (hasStrips(machines)) "Last 2 hours" else "Computers")
     machines.forEach { machine -> MachineLine(machine) }
-    Row(modifier = GlanceModifier.fillMaxWidth()) {
-      Text("2 h ago", style = type(Ink.muted, 12), maxLines = 1)
-      Spacer(GlanceModifier.defaultWeight())
-      Text("now", style = type(Ink.muted, 12), maxLines = 1)
+    if (hasStrips(machines)) {
+      Row(modifier = GlanceModifier.fillMaxWidth()) {
+        Text("2 h ago", style = type(Ink.muted, 12), maxLines = 1)
+        Spacer(GlanceModifier.defaultWeight())
+        Text("now", style = type(Ink.muted, 12), maxLines = 1)
+      }
     }
     Spacer(GlanceModifier.defaultWeight())
   }
 }
+
+/** Whether any of [machines] draws a strip: the strips' axis is only labelled when there is one to read it against. */
+private fun hasStrips(machines: List<Machine>): Boolean = machines.any { !it.strip.isNullOrEmpty() }
 
 /** The four counts as two rows of two, sharing whatever space [modifier] gives them. */
 @Composable
@@ -271,7 +284,7 @@ private fun MachineLine(machine: Machine) {
 /** Before the first snapshot: the tiles with a grey bar for each number, and two grey machine lines. Opens the app. */
 @Composable
 private fun StatusLoading(layout: WidgetLayout) {
-  val tiles = tilesOf(Counts(null, null, null, null))
+  val tiles = tilesOf(Counts(null, null, null, null, null))
   WidgetFrame(layout, Links.HOME, "Pane, Status board. Loading. Opens Pane.") {
     if (layout == WidgetLayout.Small) {
       TileGrid(tiles, GlanceModifier.fillMaxSize(), TileStyle(20, 10, tappable = false, loading = true))

@@ -13,6 +13,9 @@ import { teammatePaneCaller, type PaneCommandRegistry } from '../../daemon/comma
 import type { AppServices } from '../../ipc/types';
 import { getAppDirectory } from '../../utils/appDirectory';
 import { getShellPath } from '../../utils/shellPath';
+import { paneAgentFarmProcess } from '../agentFarm/bundledAgentFarm';
+import { profilesOn } from '../agentFarm/profilesFeature';
+import { parseProfileListJson, profileListEntries } from '../agentFarm/agentFarmProfiles';
 import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
 import { getChatTabManager } from '../chatTabs';
@@ -23,13 +26,14 @@ import { isBinaryFile } from '../../utils/binaryFile';
 import { placeConversation, undoConversationPlacement, type PlacedConversation } from './conversations';
 import { addWorktree, applySnapshot, deleteRefs, importBundle, MoveGitError, placeBranch, snapshotMatches } from './gitSnapshot';
 import { moveManifestSchema, movedApprovals, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
-import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteText, type PathMap } from './pathMap';
+import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteLaunchCommand, rewriteText, type PathMap } from './pathMap';
 import { arrivingPreview, previewSourcePath, relativeInside, type MovedRoot } from './filePreviews';
 import { bindMovedApprovals } from './approvals';
 import type { MovedApproval } from '../notify/notifyService';
 import { MoveReceiver, type WriteRequest, type WriteResult } from './transfer';
-import { isRegeneratedSessionFile, isTextFile } from './sessionFolder';
-import { agentFarmProfileOf, movedLine } from './rules';
+import { isRegeneratedSessionFile, isTextFile, isVerbatimSessionFile } from './sessionFolder';
+import { unreadableSnapshots } from '../agentFarm/sessionSnapshot';
+import { agentFarmProfileOf, movedLine, profileChecks, tabAgentFarmLaunch } from './rules';
 import { MoveLedger, type CommitPlan, type JournalRecord, type LedgerEntry, type LedgerTab, type UndoStep } from './ledger';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
 
@@ -185,6 +189,21 @@ async function snapshotBlobs(worktree: string, snapshot: string, sourceRoot: str
   return blobs;
 }
 
+/**
+ * The snapshot digests the moving Session and its tabs resolve from (#1762 F-7), read from the
+ * source's paths: the Session's own, and each Agent Farm tab's (its `--snapshot`, its chat launch's,
+ * or the one it was pinned).
+ */
+function referencedSnapshots(manifest: MoveManifest): Set<string> {
+  const root = manifest.sessionFolder.root;
+  const recordSnapshot = decodeOptionalBoundary(manifest.session.agentFarmSnapshot, boundary.string);
+  const folders = [
+    recordSnapshot ? path.join(root, ...recordSnapshot.split('/')) : undefined,
+    ...manifest.panes.flatMap(pane => pane.tabs.map(tab => tabAgentFarmLaunch(tab.state, root, recordSnapshot)?.folder)),
+  ];
+  return new Set(folders.flatMap(folder => folder ? [path.basename(folder)] : []));
+}
+
 /** `<executable> --version`, or null when it isn't installed here. */
 export async function cliVersion(executable: string, args: string[] = ['--version']): Promise<string | null> {
   try {
@@ -195,10 +214,31 @@ export async function cliVersion(executable: string, args: string[] = ['--versio
   }
 }
 
-/** Agent Farm profile versions from `agent-farm profiles list`, by qualified name. */
-export async function agentFarmProfiles(): Promise<Record<string, string>> {
+/**
+ * Runs Pane's own Agent Farm (the bundled copy, Pane's config root) while Profiles is on, as chat
+ * launches and Pane's terminals do then; while it is off, `agent-farm` on PATH, as before T-63.
+ */
+async function runAgentFarm(args: string[], options: { cwd?: string; timeout: number; shellPath?: () => string }): Promise<{ stdout: string }> {
+  const env = { ...process.env, PATH: (options.shellPath ?? getShellPath)() };
+  if (!profilesOn()) return run(windowsProgramToStart('agent-farm', { cwd: options.cwd, path: env.PATH }), args, { cwd: options.cwd, env, timeout: options.timeout });
+  const agentFarm = paneAgentFarmProcess(getAppDirectory(), args, { env, profiles: true });
+  if (!agentFarm) throw new PaneError('ERR_MOVE_AGENT_FARM_MISSING', `This Pane build on ${thisMachineName()} lacks its bundled Agent Farm.`, `Reinstall Pane from runpane.com on ${thisMachineName()}, then check again.`);
+  return run(agentFarm.executable, agentFarm.args, { cwd: options.cwd, env: agentFarm.env, timeout: options.timeout, windowsHide: true });
+}
+
+/**
+ * Agent Farm profile versions from `agent-farm profiles list`, by qualified name. `shellPath` is the
+ * PATH it runs with. With Profiles on, Pane's own Agent Farm's `profiles list --json`, leaving out
+ * a profile that fails to resolve there (it cannot run); off, the person's own
+ * agent-farm answers and is read as before T-63.
+ */
+export async function agentFarmProfiles(shellPath: () => string = getShellPath): Promise<Record<string, string>> {
   try {
-    const { stdout } = await run('agent-farm', ['profiles', 'list'], { env: { ...process.env, PATH: getShellPath() }, timeout: 20_000 });
+    if (profilesOn()) {
+      const { stdout } = await runAgentFarm(['profiles', 'list', '--json'], { timeout: 20_000, shellPath });
+      return Object.fromEntries(profileListEntries(parseProfileListJson(stdout)).map(entry => [entry.ref, entry.version]));
+    }
+    const { stdout } = await runAgentFarm(['profiles', 'list'], { timeout: 20_000, shellPath });
     const profiles: Record<string, string> = {};
     for (const line of stdout.split('\n')) {
       const match = /^(\S+)\s.*\|\s*plugin\s+\S+\s+(\d[\w.-]*)/.exec(line.trim());
@@ -385,19 +425,14 @@ export class MoveImporter {
     const wantedProfiles = Object.entries(manifest.source.profiles);
     if (wantedProfiles.length) {
       const here = await agentFarmProfiles();
-      for (const [profile, version] of wantedProfiles) {
-        if (!here[profile]) {
-          checks.push({ id: `profile:${profile}`, level: 'block', title: `Agent Farm profile ${profile} isn't on ${machine}`, detail: `Tabs launched with it can't resume there. Install its plugin with agent-farm plugin install on ${machine}, then check again.` });
-        } else if (version && here[profile] !== version) {
-          checks.push({ id: `profile:${profile}`, level: 'warning', title: `${profile} is ${here[profile]} there, ${version} here`, detail: `Tabs resume with ${here[profile]}. Update Agent Farm on ${machine} to match.` });
-        } else {
-          installed.push(`Agent Farm ${profile}${version ? ` ${version}` : ''}`);
-        }
-      }
+      // T-110 (D-3): a profile the Session's snapshot holds runs from it here, whatever is installed.
+      const profileResult = profileChecks(manifest.source.profiles, here, manifest.source.snapshotProfiles ?? [], { machine, source: manifest.source.machine, snapshots: profilesOn() });
+      checks.push(...profileResult.checks);
+      installed.push(...profileResult.installed);
       // Agent Farm stops untrusted workspaces: each repository its tabs use must be trusted here.
       for (const found of repos.values()) {
         if (!found.found || !found.path) continue;
-        if (!found.pane.tabs.some(tab => agentFarmProfileOf(tabCommand(tab)))) continue;
+        if (!found.pane.tabs.some(tab => agentFarmProfileOf(tabCommand(tab), profilesOn()))) continue;
         const trust = await this.agentFarmTrust(found.path);
         if (trust === 'untrusted') {
           checks.push({ id: `trust:${found.path}`, level: 'block', title: `Agent Farm doesn't trust ${path.basename(found.path)} there`, detail: `Agent Farm stops untrusted workspaces. Trusting runs agent-farm workspace trust on ${machine}.`, fix: { kind: 'trust', label: 'Trust', path: found.path } });
@@ -422,7 +457,7 @@ export class MoveImporter {
 
   private async agentFarmTrust(repoPath: string): Promise<'trusted' | 'untrusted' | 'unknown'> {
     try {
-      const { stdout } = await run(windowsProgramToStart('agent-farm', { cwd: repoPath, path: getShellPath() }), ['workspace', 'show'], { cwd: repoPath, env: { ...process.env, PATH: getShellPath() }, timeout: 20_000 });
+      const { stdout } = await runAgentFarm(['workspace', 'show'], { cwd: repoPath, timeout: 20_000 });
       const trust = /"trust":\s*"([a-z-]+)"/.exec(stdout)?.[1];
       return trust === 'trusted' ? 'trusted' : trust ? 'untrusted' : 'unknown';
     } catch {
@@ -434,7 +469,7 @@ export class MoveImporter {
     this.refuseTeammate();
     if (fix.kind === 'trust') {
       try {
-        await run(windowsProgramToStart('agent-farm', { cwd: fix.path, path: getShellPath() }), ['workspace', 'trust'], { cwd: fix.path, env: { ...process.env, PATH: getShellPath() }, timeout: 60_000 });
+        await runAgentFarm(['workspace', 'trust'], { cwd: fix.path, timeout: 60_000 });
       } catch (error) {
         throw new PaneError('ERR_MOVE_TRUST_FAILED', `agent-farm workspace trust didn't finish in ${fix.path}: ${reasonOf(error)}`, `Run agent-farm workspace trust in ${fix.path} on ${thisMachineName()}, then check again.`);
       }
@@ -679,14 +714,27 @@ export class MoveImporter {
     const backup = `${targetFolder}.pane-move-${moveId}`;
     this.journal(job, `the Session folder ${targetFolder}`, { kind: 'restoreFolder', target: targetFolder, backup: hadFolder ? backup : null });
     if (hadFolder) await fs.promises.rename(targetFolder, backup);
+    const executable = new Set(manifest.files.filter(file => file.executable).map(file => file.path));
     for (const relative of manifest.sessionFolder.files) {
       if (isRegeneratedSessionFile(relative)) continue;
       const source = this.receiver.filePath(moveId, `session/${relative}`);
       const target = path.join(targetFolder, ...relative.split('/'));
       await fs.promises.mkdir(path.dirname(target), { recursive: true });
-      const text = await readTextFile(source, relative);
+      const text = isVerbatimSessionFile(relative) ? null : await readTextFile(source, relative);
       if (text === null) await fs.promises.copyFile(source, target);
       else await fs.promises.writeFile(target, rewriteText(map, text));
+      // #1762 F-2: a script that ran there runs here; only execute bits, where it can be read.
+      // Behind Profiles, which brings the snapshots that hold such scripts; off, a move copies as it did.
+      if (profilesOn() && executable.has(`session/${relative}`)) {
+        const mode = (await fs.promises.stat(target)).mode & 0o777;
+        await fs.promises.chmod(target, mode | ((mode & 0o444) >> 2));
+      }
+    }
+    // T-110 (D-3): each Agent Farm snapshot the Session or a tab still resolves from must read here
+    // as it did there, or its agents would refuse to start; an old one nothing names can't block (#1762 F-7).
+    const brokenSnapshots = await unreadableSnapshots(targetFolder, referencedSnapshots(manifest));
+    if (brokenSnapshots.length) {
+      throw new PaneError('ERR_MOVE_SNAPSHOT_UNREADABLE', `The Session's Agent Farm snapshot ${brokenSnapshots[0].path} didn't arrive intact on ${thisMachineName()}: ${brokenSnapshots[0].problem}.`, `Nothing was changed on ${manifest.source.machine}. Reload the Session's profile there, then move it again.`);
     }
     const moved: SessionMoveRecord = {
       moveId, from: manifest.source.machine, to: thisMachineName(), at: new Date().toISOString(), paths: map.entries,
@@ -742,6 +790,11 @@ export class MoveImporter {
         if (tab.type === 'terminal') {
           state.cwd = cwd;
           state.isInitialized = false;
+          // T-110 review F-11: a restore replays the command with --resume, so its --snapshot moves as one word.
+          for (const key of ['launchCommand', 'initialCommand'] as const) {
+            const command = decodeOptionalBoundary(tab.state[key], boundary.string);
+            if (command) state[key] = rewriteLaunchCommand(map, command);
+          }
           delete state.conversationReport;
           const { resumeDirectory } = readTabFields(state);
           if (resumeDirectory) state.resumeDirectory = mapPath(map, resumeDirectory) ?? cwd;
