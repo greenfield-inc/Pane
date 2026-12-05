@@ -4,6 +4,8 @@
  * elsewhere). Neither is ever shown as text.
  */
 
+import { formatBytes } from './formatBytes';
+
 /** The most a computer sends of a PDF or another file to a screen that can't read its disk (the phone, another machine): 8 MiB, as for an image. */
 export const DOCUMENT_BYTES_LIMIT = 8 * 1024 * 1024;
 
@@ -35,6 +37,12 @@ const TYPES = new Map<string, [words: string, mime: string]>([
   ['tif', ['TIFF image', 'image/tiff']],
 ]);
 
+/** A file's size on a card: "640 bytes", "120 KB", "14 MB". */
+export function documentFileSize(bytes: number): string {
+  if (bytes < 1024) return bytes === 1 ? '1 byte' : `${Math.max(0, Math.round(bytes))} bytes`;
+  return formatBytes(bytes);
+}
+
 /** The file's name, from a path in either separator. */
 export function documentFileName(filePath: string): string {
   return filePath.split(/[\\/]/u).pop() ?? '';
@@ -50,8 +58,11 @@ export function isPdfFile(filePath: string): boolean {
   return extensionOf(filePath) === 'pdf';
 }
 
+/** A file's type as a card words it, and the MIME type it is handed on as. */
+export interface DocumentFileType { words: string; mime: string }
+
 /** What a file card calls the file's type ("PDF document", "Zip archive", "BIN file", "File") and the MIME type it is handed on as. */
-export function documentFileType(filePath: string): { words: string; mime: string } {
+export function documentFileType(filePath: string): DocumentFileType {
   const extension = extensionOf(filePath);
   const known = TYPES.get(extension);
   if (known) return { words: known[0], mime: known[1] };

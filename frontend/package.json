@@ -40,6 +40,7 @@
     "match-sorter": "^8.3.0",
     "mermaid": "^11.10.0",
     "monaco-editor": "^0.52.2",
+    "pdfjs-dist": "6.5.438",
     "posthog-js": "^1.356.1",
     "qrcode": "1.5.4",
     "react": "^19.0.0",
