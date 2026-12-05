@@ -145,9 +145,9 @@ A profile's SVG photo replaces the initials: yours, set in the Profiles tab
 (kept by Agent Farm in `<PANE_DIR>/agent-farm/profile-overrides/`), else the
 one its plugin ships. A Session with Panes shows its expand chevron in the avatar's place on hover or
 keyboard focus. While it works, a grey spinner sits on the right, before the
-approvals count; an idle row shows none. In All machines, a Session row isn't
-tinted in its machine's colour: it ends with the machine's mark, and the row's
-actions take the mark's place on hover. Pane rows keep the tint.
+approvals count; an idle row shows none. In All machines, Session and Pane rows
+aren't tinted in their machine's colour: each ends with the machine's mark, and
+the row's actions take the mark's place on hover.
 With Profiles off, New, the `+` and the rows are as described below.
 
 ### Switch and Reload profile (Profiles on)

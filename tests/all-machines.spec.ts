@@ -623,13 +623,44 @@ for (const scheme of ['light', 'dark'] as const) {
     await row.screenshot({ path: testInfo.outputPath(`c-row-hovered-${scheme}.png`) });
     // Hover and selected use the sidebar's own shades, as the Sessions sidebar does.
     await expect(row).toHaveClass(/hover:bg-surface-hover/);
-    // A Pane row is not a Session row: it keeps main's tint.
-    await expect(page.getByTestId('all-machines-pane-row').first()).toHaveClass(/pane-machine-tint/);
   });
 }
 
-test('with Profiles off, a Session row is main\'s tinted row, with no machine mark (T-63, D-526)', async ({ page }) => {
+// D-526 (M-1484): with Profiles on, Pane rows are untinted too, so nothing in the sidebar is tinted.
+for (const scheme of ['light', 'dark'] as const) {
+  test(`with Profiles on, a Pane row has no machine tint and shows its machine mark on the right, which its actions replace on hover (T-63, D-526, ${scheme})`, async ({ page }, testInfo) => {
+    await openAllMachines(page, scheme, { extra: { initialConfig: PROFILES_ON } });
+    const rows = page.getByTestId('all-machines-pane-row');
+    await expect(rows.first()).toBeVisible();
+    await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-tint')).toHaveCount(0);
+    for (const row of await rows.all()) {
+      await expect(row).not.toHaveAttribute('data-machine-run');
+      await expect(row).not.toHaveAttribute('style', /--pane-machine-tint/);
+      expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
+      await expect(row.getByTestId('machine-row-mark')).toHaveCount(1);
+    }
+    const row = rows.filter({ hasText: 'load-test-checkout' });
+    const mark = row.getByTestId('machine-row-mark');
+    await expect(mark).toHaveAttribute('aria-label', 'on build-box');
+    await page.mouse.move(900, 600);
+    await expect(mark).toBeVisible();
+    await row.hover();
+    await expect(mark).toBeHidden();
+    const actions = row.getByTestId('all-machines-row-actions');
+    await expect(actions).toHaveCSS('opacity', '1');
+    expect(await layoutBox(actions)).toEqual(await layoutBox(row.getByTestId('all-machines-machine-label')));
+    await expect(row).toHaveClass(/hover:bg-surface-hover/);
+    await page.screenshot({ path: testInfo.outputPath(`c-pane-rows-${scheme}.png`), clip: { x: 0, y: 200, width: 352, height: 460 } });
+  });
+}
+
+test('with Profiles off, Session and Pane rows are main\'s tinted rows, with no machine mark (T-63, D-526)', async ({ page }) => {
   await openAllMachines(page);
+  for (const row of await page.getByTestId('all-machines-pane-row').all()) {
+    await expect(row).toHaveClass(/pane-machine-tint/);
+    await expect(row).toHaveAttribute('style', /--pane-machine-tint/);
+    await expect(row.getByTestId('all-machines-machine-label')).toHaveCount(0);
+  }
   for (const row of await sessionRows(page).all()) {
     await expect(row).toHaveClass(/pane-machine-tint/);
     await expect(row).toHaveAttribute('style', /--pane-machine-tint/);
