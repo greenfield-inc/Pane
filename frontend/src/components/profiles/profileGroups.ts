@@ -1,5 +1,5 @@
 import { GREENFIELD_OWNER, pluginOwner, sourceRepository } from '../../../../shared/types/pluginManagement';
-import { pluginManagementOf, type ProfilePlugin, type ProfileSummary, type ProfileTreeNode } from '../../../../shared/types/profileEditor';
+import { comparePlugins, pluginManagementOf, type ProfilePlugin, type ProfileSummary, type ProfileTreeNode } from '../../../../shared/types/profileEditor';
 import { profileDisplayName } from '../../utils/profileAvatar';
 import { pinnedFirst } from './profilePins';
 
@@ -68,7 +68,8 @@ export function profileMatches(item: ProfileItem, query: string): boolean {
 export function groupProfiles(plugins: readonly ProfilePlugin[], pins: readonly string[], query = ''): ProfileGroups {
   const mine: ProfileItem[] = [];
   const byOwner = new Map<string, ProfileItem[]>();
-  for (const plugin of plugins) {
+  // The order main lists them in, so a plugin made just now sits where it will after a restart.
+  for (const plugin of [...plugins].sort(comparePlugins)) {
     const management = pluginManagementOf(plugin);
     for (const profile of plugin.profiles) {
       const item = { plugin, profile };

@@ -65,3 +65,14 @@ describe('the Profiles list: Mine, then Installed by source (T-164 simplified)',
     expect(groups.installed.map(group => group.owner)).toEqual(['Greenfield']);
   });
 });
+
+describe('the same order as main lists plugins in (QA F3)', () => {
+  it('puts a plugin made just now where a restart would: by plugin name, not at the end', () => {
+    const made = plugin('qanewprof', [profile('qanewprof', 'qanewprof', 'Qanewprof', '')], { managedBy: 'me' });
+    // The store appends a new plugin; main lists by name.
+    const appended = refs(groupProfiles([...PLUGINS, made], []).mine);
+    const restarted = refs(groupProfiles([PLUGINS[0], PLUGINS[3], PLUGINS[1], PLUGINS[2], made, PLUGINS[4]], []).mine);
+    expect(appended).toEqual(['dcouple/support', 'qanewprof/qanewprof', 'standup/standup']);
+    expect(restarted).toEqual(appended);
+  });
+});

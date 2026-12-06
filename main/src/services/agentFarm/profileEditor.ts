@@ -9,6 +9,7 @@ import { PANE_PROFILE_PLUGIN, plainProfileAgents } from '../../../../shared/agen
 import { boundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import {
   PROFILE_NAME_PATTERN,
+  comparePlugins,
   MAX_PROFILE_PHOTO_BYTES,
   type ProfileDetails,
   type ProfileFileChange,
@@ -505,8 +506,7 @@ export class ProfileEditor {
   async list(): Promise<ProfilesOverview> {
     const machine = (this.options.machine ?? (() => os.hostname().replace(/\.local$/i, '')))();
     const names = await this.pluginNames();
-    const order = (name: string) => (BUNDLED.includes(name) ? BUNDLED.indexOf(name) : BUNDLED.length);
-    names.sort((a, b) => order(a) - order(b) || a.localeCompare(b));
+    names.sort((a, b) => comparePlugins({ name: a, bundled: BUNDLED.includes(a) }, { name: b, bundled: BUNDLED.includes(b) }));
     let listed: AgentFarmListedProfile[];
     try { listed = await this.listing(names); }
     catch (error) { return { plugins: [], machine, error: reasonOf(error) }; }

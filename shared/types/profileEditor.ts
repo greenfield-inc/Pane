@@ -226,6 +226,14 @@ export const profilesOverviewSchema: BoundarySchema<ProfilesOverview> = boundary
 });
 
 /**
+ * The order plugins list in, everywhere (main's list and the Profiles screen's groups, QA F3): Pane's
+ * own plugins first, then by name. A plugin's profiles keep their own order.
+ */
+export function comparePlugins(a: Pick<ProfilePlugin, 'name' | 'bundled'>, b: Pick<ProfilePlugin, 'name' | 'bundled'>): number {
+  return Number(b.bundled) - Number(a.bundled) || a.name.localeCompare(b.name);
+}
+
+/**
  * Who manages a plugin as the Profiles screen groups it: its own management state, or for a Pane
  * that sent none, Pane's own unedited plugin is managed by it and anything else is yours.
  */
