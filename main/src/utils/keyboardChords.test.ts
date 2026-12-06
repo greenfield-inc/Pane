@@ -4,6 +4,7 @@ import {
   chordFromElectronInput,
   chordFromKeyboardEvent,
   layoutKey,
+  typedLetterChord,
   parseChord,
 } from '../../../shared/utils/keyboardChords';
 
@@ -81,14 +82,26 @@ describe('keyboard chord grammar', () => {
     // Greek and Hebrew likewise.
     expect(ctrl('ψ', 'KeyC')).toBe('mod+c');
     expect(ctrl('ה', 'KeyV')).toBe('mod+v');
-    // German "ö" is on the US ";" key, French "é" on the 2 key.
-    expect(ctrl('ö', 'Semicolon')).toBe('mod+;');
-    expect(ctrl('é', 'Digit2')).toBe('mod+2');
+    // A Latin layout keeps what it types: German "ö" on the US ";" key, and
+    // AZERTY's digit row (& é " ' ( - è _ ç à), none of which is a digit key.
+    expect(ctrl('ö', 'Semicolon')).toBe('mod+ö');
+    const azertyDigits = ['à', '&', 'é', '"', '\'', '(', '-', 'è', '_', 'ç'];
+    azertyDigits.forEach((typed, digit) => {
+      expect(ctrl(typed, `Digit${digit}`)).toBe(`mod+${typed}`);
+    });
     // Dvorak and AZERTY keep the letter printed on the key, wherever it sits.
     expect(ctrl('c', 'KeyI')).toBe('mod+c');
     expect(ctrl('v', 'Period')).toBe('mod+v');
-    expect(ctrl('V', 'Period', true)).toBe('mod+shift+v');
     expect(ctrl('a', 'KeyQ')).toBe('mod+a');
+    // Under Shift a punctuation position is named by position, which is how
+    // keys recorded on Dvorak (V on ".") and AZERTY (M on ";") are stored.
+    expect(ctrl('V', 'Period', true)).toBe('mod+shift+.');
+    expect(ctrl('M', 'Semicolon', true)).toBe('mod+shift+;');
+    // The terminal's own actions also answer to the typed letter there.
+    expect(typedLetterChord(domEvent({ key: 'V', code: 'Period', metaKey: false, ctrlKey: true, shiftKey: true }), 'other')).toBe('mod+shift+v');
+    expect(typedLetterChord(domEvent({ key: 'v', code: 'KeyV', metaKey: false, ctrlKey: true }), 'other')).toBe('');
+    expect(typedLetterChord(domEvent({ key: '>', code: 'Period', metaKey: false, ctrlKey: true, shiftKey: true }), 'other')).toBe('');
+    expect(typedLetterChord(domEvent({ key: 'v', code: 'Period', metaKey: false, ctrlKey: true, altKey: true }), 'other')).toBe('');
     // A non-ASCII character from a key with no US name keeps the character.
     expect(ctrl('ß', 'IntlRo')).toBe('mod+ß');
     expect(layoutKey('Enter', 'Enter')).toBe('Enter');

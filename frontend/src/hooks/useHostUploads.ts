@@ -17,8 +17,17 @@ interface PanelUploads {
   controllers: Map<string, AbortController>;
   /** What finished while the terminal was away (a path, or why a copy failed), pasted when it is back. */
   waiting: string[];
-  /** The mounted terminals showing this panel (its tab, a Mission Control tile); the newest one is pasted into. */
-  pastes: Array<(text: string) => void>;
+  /**
+   * The mounted terminals showing this panel (its tab, a Mission Control
+   * tile). The newest one that can take input is pasted into.
+   */
+  pastes: TerminalPaste[];
+}
+
+interface TerminalPaste {
+  paste(text: string): void;
+  /** False while the terminal drops input (a Mission Control tile that is not being typed into). */
+  canPaste(): boolean;
 }
 
 const NO_ITEMS: HostUploadItem[] = [];
@@ -44,8 +53,8 @@ function setItems(panelId: string, update: (items: HostUploadItem[]) => HostUplo
 function deliver(panelId: string, text: string): void {
   const entry = panels.get(panelId);
   if (!entry) return;
-  const paste = entry.pastes[entry.pastes.length - 1];
-  if (paste) paste(text);
+  const target = entry.pastes.findLast(candidate => candidate.canPaste());
+  if (target) target.paste(text);
   else entry.waiting.push(text);
 }
 
@@ -95,15 +104,30 @@ export async function uploadToTerminal(panelId: string, files: readonly File[], 
   }
 }
 
-/** Pastes into the mounted terminal: first what finished while it was away, then each copy as it lands. Returns the detach. */
-export function attachTerminalPaste(panelId: string, paste: (text: string) => void): () => void {
+/**
+ * Pastes into the mounted terminal: first what finished while it was away,
+ * then each copy as it lands. A terminal that drops input for now says so
+ * through `canPaste`: what finishes meanwhile goes to another terminal of the
+ * panel or waits, and `flushTerminalPaste` delivers it once input is taken
+ * again. Returns the detach.
+ */
+export function attachTerminalPaste(panelId: string, paste: (text: string) => void, canPaste: () => boolean = () => true): () => void {
   const entry = panelUploads(panelId);
-  entry.pastes.push(paste);
-  for (const text of entry.waiting.splice(0)) paste(text);
+  const registration: TerminalPaste = { paste, canPaste };
+  entry.pastes.push(registration);
+  flushTerminalPaste(panelId);
   return () => {
-    const index = entry.pastes.lastIndexOf(paste);
+    const index = entry.pastes.lastIndexOf(registration);
     if (index !== -1) entry.pastes.splice(index, 1);
   };
+}
+
+/** Pastes what is waiting for the panel, if one of its terminals can take input now. */
+export function flushTerminalPaste(panelId: string): void {
+  const entry = panels.get(panelId);
+  const target = entry?.pastes.findLast(candidate => candidate.canPaste());
+  if (!entry || !target) return;
+  for (const text of entry.waiting.splice(0)) target.paste(text);
 }
 
 /** The panel was closed: stop its copies (the host deletes their partial files) and forget them. */

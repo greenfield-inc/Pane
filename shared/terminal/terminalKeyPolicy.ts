@@ -27,7 +27,7 @@
  */
 import type { TerminalActionId } from '../constants/keyboardShortcuts';
 import type { TerminalActionBindings } from '../utils/keyboardBindings';
-import { chordFromKeyboardEvent, layoutKey, type KeyboardEventLike, type KeyPlatform } from '../utils/keyboardChords';
+import { chordFromKeyboardEvent, layoutKey, typedLetterChord, type KeyboardEventLike, type KeyPlatform } from '../utils/keyboardChords';
 
 export type TerminalPlatform = 'mac' | 'windows' | 'linux';
 
@@ -110,9 +110,11 @@ export function terminalKeyboardSettings(
   config: TerminalKeyboardConfig | null | undefined,
   platform: TerminalPlatform,
 ): TerminalKeyboardSettings {
+  // A hand-edited value outside the four is Off, not whatever falls out of reading it.
+  const saved = TERMINAL_OPTION_AS_META_VALUES.find(value => value === config?.terminalOptionAsMeta);
   return {
     kittyKeyboard: config?.kittyKeyboardEnabled !== false,
-    optionAsMeta: platform === 'mac' ? config?.terminalOptionAsMeta ?? 'off' : 'off',
+    optionAsMeta: platform === 'mac' ? saved ?? 'off' : 'off',
     ctrlCCopiesSelection: platform === 'windows' && config?.terminalCtrlCCopiesSelection !== false,
   };
 }
@@ -129,7 +131,9 @@ export const NO_OPTION_KEYS: OptionKeysHeld = { left: false, right: false };
  * Follows the Option keys through a terminal's key events. A key event says
  * that Option is held but not which one, so the side comes from the Option
  * key's own press (`code` AltLeft or AltRight). An Option key pressed before
- * the terminal had focus is not seen: it counts as neither side.
+ * the terminal had focus is not seen: it counts as neither side. Nor is one
+ * released after focus left, so the caller forgets the held keys whenever
+ * focus moves (`paneTerminal.ts`).
  */
 export function trackOptionKeys(
   held: OptionKeysHeld,
@@ -259,8 +263,11 @@ export function isAltGrAtSign(event: KeyboardEventLike): boolean {
 
 export function resolveTerminalKey(event: KeyboardEventLike, context: TerminalKeyContext): TerminalKeyDecision {
   const { pane } = context;
-  const chord = chordFromKeyboardEvent(event, terminalKeyPlatform(context.platform));
-  const action = terminalActionForChord(chord, context.bindings);
+  const keyPlatform = terminalKeyPlatform(context.platform);
+  const chord = chordFromKeyboardEvent(event, keyPlatform);
+  // A terminal action also answers to the letter the layout types (Ctrl+Shift+V on Dvorak, whose V is on the "." key).
+  const action = terminalActionForChord(chord, context.bindings)
+    ?? terminalActionForChord(typedLetterChord(event, keyPlatform), context.bindings);
   /** Pane takes a key only while a command it is bound to is enabled (#755, #1279). */
   const paneIfBound = pane.commandEnabled ? PANE : PROGRAM;
 

@@ -15,7 +15,7 @@ import { useCommittedRef } from '../../hooks/useCommittedRef';
 import { createPaneTerminal } from '../../utils/paneTerminal';
 import { rendererKeyboardPlatform, rendererTerminalPlatform } from '../../utils/platformUtils';
 import { resolveTerminalActionBindings } from '../../../../shared/utils/keyboardBindings';
-import { copyTerminalText } from '../../utils/terminalClipboard';
+import { copyTerminalSelectionInPage } from '../../utils/terminalClipboard';
 import { terminalKeyboardSettings } from '../../../../shared/terminal/terminalKeyPolicy';
 
 interface UseRemoteTerminalOptions {
@@ -167,7 +167,10 @@ export function useRemoteTerminal({
         findOpen: false,
       }),
       copySelection: text => {
-        void copyTerminalText(text).catch(() => {});
+        copyTerminalSelectionInPage(text, {
+          clipboard: navigator.clipboard,
+          execCopy: () => document.execCommand('copy'),
+        });
       },
       // The browser's own paste event reaches xterm, which pastes the text
       // (bracketed when the program asked): reading the clipboard from a web

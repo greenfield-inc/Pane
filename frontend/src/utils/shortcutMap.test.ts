@@ -119,6 +119,8 @@ describe('helpers', () => {
     // A terminal action's own row may take them: that is where the terminal's keys are changed.
     expect(isRecordableChord('mod+shift+v', { ownDefault: 'mod+v', terminalAction: true })).toEqual({ ok: true });
     expect(isRecordableChord('mod+c', { ownDefault: 'mod+shift+c', terminalAction: true })).toEqual({ ok: true });
+    // A terminal action takes one chord: a two-step key would never fire.
+    expect(isRecordableChord('mod+k mod+p', { ownDefault: 'mod+v', terminalAction: true })).toEqual({ ok: false, reason: 'terminal-action-two-step' });
     for (const bare of ['Tab', 'Enter', 'Space', 'ArrowUp', 'PageDown', 'Home']) {
       expect(isRecordableChord(bare, { ownDefault: null })).toEqual({ ok: false, reason: 'bare-navigation-key' });
     }

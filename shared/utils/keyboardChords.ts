@@ -177,17 +177,21 @@ export function keyFromCode(code: string): string | null {
   return PUNCTUATION_BY_CODE.get(code) ?? null;
 }
 
+/** A letter of a script other than Latin: Cyrillic, Greek, Hebrew, Arabic and the rest. */
+const NON_LATIN_LETTER = /^(?!\p{Script=Latin})\p{L}$/u;
+
 /**
  * The key a press is matched by on any keyboard layout (Kitty's rule): the
- * character the layout types, or, when that is not an ASCII character, the
- * key at that position on a US keyboard. So Dvorak and AZERTY match the
- * letter printed on the key, and Russian, Greek or Hebrew layouts, which
- * print no Latin letter, match by position (Ctrl+С on the C key is Ctrl+C).
+ * character the layout types, or, when that is a letter of a non-Latin
+ * script, the key at that position on a US keyboard. So Dvorak and AZERTY
+ * match what is printed on the key (AZERTY's "é" and "à" on the digit row
+ * stay "é" and "à"), and Russian, Greek or Hebrew layouts, which print no
+ * Latin letter, match by position (Ctrl+С on the C key is Ctrl+C).
  * Named keys (Enter, ArrowUp) are returned unchanged.
  */
 export function layoutKey(key: string, code: string): string {
   if (key.length !== 1) return key;
-  if (key.charCodeAt(0) <= 0x7f) return key.toLowerCase();
+  if (!NON_LATIN_LETTER.test(key)) return key.toLowerCase();
   return keyFromCode(code) ?? key.toLowerCase();
 }
 
@@ -212,10 +216,7 @@ function chordFromParts(key: string, code: string, modifiers: PressedModifiers):
   // other layouts (Dvorak, AZERTY) match the letter printed on the key.
   const physical = keyFromCode(code);
   const physicalIsLetter = /^Key[A-Z]$/.test(code);
-  // A letter typed from a punctuation position (Dvorak's V is on the US "."
-  // key) is still that letter under Shift.
-  const typedLetter = /^[a-z]$/i.test(key);
-  const codeKey = modifiers.alt || ((modifiers.shift || modifiers.ctrl) && !physicalIsLetter && !typedLetter)
+  const codeKey = modifiers.alt || ((modifiers.shift || modifiers.ctrl) && !physicalIsLetter)
     ? physical
     : null;
   let normalizedKey = codeKey ?? layoutKey(key, code);
@@ -244,6 +245,27 @@ export function chordFromKeyboardEvent(event: KeyboardEventLike, platform: KeyPl
     control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey,
   });
   return modifiers ? chordFromParts(event.key, event.code, modifiers) : '';
+}
+
+/**
+ * The chord named by the letter the layout types, for a letter that sits on a
+ * US punctuation or digit position (Dvorak's V is on the "." key, AZERTY's M
+ * on ";"). `chordFromKeyboardEvent` names such a key by position under Shift
+ * or Control, which is how recorded keys are stored; the terminal's own
+ * actions also answer to the letter, so Ctrl+Shift+V pastes on Dvorak. Empty
+ * for every other press.
+ */
+export function typedLetterChord(event: KeyboardEventLike, platform: KeyPlatform): string {
+  if (event.altKey || !/^[a-z]$/i.test(event.key) || /^Key[A-Z]$/.test(event.code)) return '';
+  if (event.getModifierState('AltGraph')) return '';
+  const modifiers = modifiersFor(platform, {
+    control: event.ctrlKey, meta: event.metaKey, alt: false, shift: event.shiftKey,
+  });
+  if (!modifiers) return '';
+  return [
+    ...(modifiers.mod ? ['mod'] : []), ...(modifiers.ctrl ? ['ctrl'] : []), ...(modifiers.shift ? ['shift'] : []),
+    event.key.toLowerCase(),
+  ].join('+');
 }
 
 export function chordFromElectronInput(input: ElectronKeyboardInputLike, platform: KeyPlatform): string {

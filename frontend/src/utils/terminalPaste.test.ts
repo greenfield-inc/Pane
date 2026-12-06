@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  canReadClipboard,
+  PASTE_FAILED_MESSAGE,
   clipboardContentFromEvent,
+  pasteFromApp,
   pasteIntoTerminal,
-  readClipboardContent,
   type TerminalPasteTarget,
 } from './terminalPaste';
 
@@ -103,52 +103,26 @@ describe('pasteIntoTerminal', () => {
   });
 });
 
-function clipboardItem(types: Record<string, Blob>) {
-  return {
-    types: Object.keys(types),
-    getType: async (type: string) => types[type],
-  };
-}
-
-describe('readClipboardContent', () => {
-  it('reads an image and the text beside it', async () => {
-    const content = await readClipboardContent({
-      read: async () => [clipboardItem({
-        'image/png': new Blob(['png'], { type: 'image/png' }),
-        'text/plain': new Blob(['[Image]'], { type: 'text/plain' }),
-      })],
-    });
-    expect(content.image?.type).toBe('image/png');
-    expect(content.image?.name).toBe('image.png');
-    expect(content.text).toBe('[Image]');
+describe('pasteFromApp (the paste key)', () => {
+  it('asks the app to paste into the focused terminal, as Paste in the menus does', async () => {
+    const requestPaste = vi.fn(async () => {});
+    const onFailure = vi.fn();
+    expect(pasteFromApp(requestPaste, onFailure)).toBe(true);
+    expect(requestPaste).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    expect(onFailure).not.toHaveBeenCalled();
   });
 
-  it('reads plain text', async () => {
-    const content = await readClipboardContent({
-      read: async () => [clipboardItem({ 'text/plain': new Blob(['hello'], { type: 'text/plain' }) })],
-    });
-    expect(content).toEqual({ image: null, text: 'hello' });
+  it('tells the person when the paste could not start, instead of doing nothing', async () => {
+    const onFailure = vi.fn();
+    expect(pasteFromApp(async () => { throw new Error('window gone'); }, onFailure)).toBe(true);
+    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledWith(PASTE_FAILED_MESSAGE));
   });
 
-  it('falls back to readText when read() is refused or missing', async () => {
-    expect(await readClipboardContent({
-      read: async () => { throw new DOMException('denied', 'NotAllowedError'); },
-      readText: async () => 'fallback',
-    })).toEqual({ image: null, text: 'fallback' });
-    expect(await readClipboardContent({ readText: async () => 'only text' })).toEqual({ image: null, text: 'only text' });
-  });
-
-  it('treats a clipboard it cannot read as empty', async () => {
-    expect(await readClipboardContent({
-      read: async () => { throw new Error('empty'); },
-      readText: async () => { throw new Error('denied'); },
-    })).toEqual({ image: null, text: '' });
-    expect(await readClipboardContent(undefined)).toEqual({ image: null, text: '' });
-  });
-
-  it('knows whether the clipboard can be read here', () => {
-    expect(canReadClipboard({ readText: async () => '' })).toBe(true);
-    expect(canReadClipboard({})).toBe(false);
+  it('leaves the key to the browser where there is no app (the remote web terminal)', () => {
+    const onFailure = vi.fn();
+    expect(pasteFromApp(undefined, onFailure)).toBe(false);
+    expect(onFailure).not.toHaveBeenCalled();
   });
 });
 
