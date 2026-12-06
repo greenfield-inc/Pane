@@ -3,6 +3,7 @@ import { boundary, type BoundarySchema } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { invokeDaemon } from './daemonClient';
 import { RunpaneError } from './errors';
+import { parseTodoCardFlags, type NotifyQuestionFlags, type TodoCardFields } from './notify';
 import { cliTimeZone, formatSnoozeTime, formatUntil, readSnoozeTime } from './todoTimes';
 
 // The CLI's copy of the `runpane todos` wire contract in shared/types/todos.ts, which this package cannot import.
@@ -66,8 +67,9 @@ interface TodoListResult { ok: true; todos: Todo[] }
 interface TodoShowResult { ok: true; todo: Todo; attachments: TodoAttachment[]; subTodos: Todo[]; activity: TodoActivity[] }
 interface TodoAttachResult { ok: true; todo: string; attachment: TodoAttachment }
 interface TodoDetachResult { ok: true; todo: string; detached: number }
-interface TodoAskResult { ok: true; todo: string; routedTo: string; approvalId: string | null }
-interface TodoCommentResult { ok: true; todo: string; activityId: number }
+/** `warnings`: the card check's softer misses, as notify prints them; only when there are some. */
+interface TodoAskResult { ok: true; todo: string; routedTo: string; approvalId: string | null; warnings?: string[] }
+interface TodoCommentResult { ok: true; todo: string; activityId: number; warnings?: string[] }
 interface TodoReviewResult { ok: true; todo: Todo; approvalId: string; warnings?: string[] }
 interface TodoArchiveKept { name: string; reason: string }
 interface TodoArchiveResult { ok: true; todo: string; archived: string[]; kept: TodoArchiveKept[]; sessionArchived: boolean }
@@ -132,11 +134,11 @@ interface TodoAssignRequest extends TodoRefRequest {
   panel?: string;
 }
 
-interface TodoAskRequest extends TodoRefRequest {
+interface TodoAskRequest extends TodoRefRequest, TodoCardFields {
   question: string;
 }
 
-interface TodoCommentRequest extends TodoRefRequest {
+interface TodoCommentRequest extends TodoRefRequest, TodoCardFields {
   body: string;
   escalate?: boolean;
 }
@@ -213,9 +215,10 @@ const todoShowResultSchema: BoundarySchema<TodoShowResult> = boundary.object({
 });
 const todoAttachResultSchema: BoundarySchema<TodoAttachResult> = boundary.object({ ok, todo: boundary.string, attachment: attachmentSchema });
 const todoDetachResultSchema: BoundarySchema<TodoDetachResult> = boundary.object({ ok, todo: boundary.string, detached: boundary.number });
-const todoAskResultSchema: BoundarySchema<TodoAskResult> = boundary.object({ ok, todo: boundary.string, routedTo: boundary.string, approvalId: nullableString });
-const todoCommentResultSchema: BoundarySchema<TodoCommentResult> = boundary.object({ ok, todo: boundary.string, activityId: boundary.number });
-const todoReviewResultSchema: BoundarySchema<TodoReviewResult> = boundary.object({ ok, todo: todoSchema, approvalId: boundary.string, warnings: boundary.optional(boundary.array(boundary.string)) });
+const warningsField = boundary.optional(boundary.array(boundary.string));
+const todoAskResultSchema: BoundarySchema<TodoAskResult> = boundary.object({ ok, todo: boundary.string, routedTo: boundary.string, approvalId: nullableString, warnings: warningsField });
+const todoCommentResultSchema: BoundarySchema<TodoCommentResult> = boundary.object({ ok, todo: boundary.string, activityId: boundary.number, warnings: warningsField });
+const todoReviewResultSchema: BoundarySchema<TodoReviewResult> = boundary.object({ ok, todo: todoSchema, approvalId: boundary.string, warnings: warningsField });
 const keptSchema: BoundarySchema<TodoArchiveKept> = boundary.object({ name: boundary.string, reason: boundary.string });
 const todoArchiveResultSchema: BoundarySchema<TodoArchiveResult> = boundary.object({
   ok,
@@ -444,17 +447,21 @@ export async function runTodos(parsed: ParsedArgs): Promise<number> {
     }
     case 'todos ask': {
       const todo = todoRefFrom(parsed, 'text');
-      const request = withCaller<TodoAskRequest>({ todo, question: textAfterTodo(parsed, 'question', 'runpane todos ask T-12 "Which shortcuts?"') });
+      const card = parseTodoCardFlags(cardFlags(parsed), TODO_ASK_CARD_NEXT);
+      const request = withCaller<TodoAskRequest>({ todo, question: textAfterTodo(parsed, 'question', 'runpane todos ask T-12 "Which shortcuts?"'), ...card });
       const result = await call(parsed, 'ask', request, todoAskResultSchema);
+      printWarnings(result.warnings);
       const who = result.routedTo === 'person' ? 'the person' : 'the requester';
       const approval = result.approvalId ? ` (approval ${result.approvalId})` : '';
       return print(parsed, result, [`Asked ${who} about ${result.todo}${approval}.`]);
     }
     case 'todos comment': {
       const todo = todoRefFrom(parsed, 'text');
-      const request = withCaller<TodoCommentRequest>({ todo, body: textAfterTodo(parsed, 'message', 'runpane todos comment T-12 "Sheet done."') });
+      const card = parseTodoCardFlags(cardFlags(parsed), TODO_ESCALATE_CARD_NEXT);
+      const request = withCaller<TodoCommentRequest>({ todo, body: textAfterTodo(parsed, 'message', 'runpane todos comment T-12 "Sheet done."'), ...card });
       if (parsed.escalate) request.escalate = true;
       const result = await call(parsed, 'comment', request, todoCommentResultSchema);
+      printWarnings(result.warnings);
       return print(parsed, result, [parsed.escalate ? `Commented on ${result.todo} and asked the person.` : `Commented on ${result.todo}.`]);
     }
     case 'todos review': {
@@ -509,6 +516,21 @@ async function runList(parsed: ParsedArgs): Promise<number> {
   const none = parsed.todoStatus === undefined ? (parsed.all ? 'No to-dos.' : 'No open to-dos.') : `No to-dos are ${statusLabel(parsed.todoStatus)}.`;
   const empty = `${none} Create one with \`runpane todos create "<title>"\`.`;
   return print(parsed, result, result.todos.length === 0 ? [empty] : result.todos.map(formatTodoLine));
+}
+
+const TODO_ASK_CARD_NEXT = 'Fix the JSON and ask again, such as runpane todos ask T-12 "<question>" --title \'Ship the 0.3.0 bundle to everyone?\' '
+  + `--choices '[{"label":"Ship it","detail":"<consequence>","recommended":true},{"label":"Wait"}]'.`;
+const TODO_ESCALATE_CARD_NEXT = 'Fix the JSON and escalate again, such as runpane todos comment T-12 "<why>" --escalate --title \'Ship the 0.3.0 bundle to everyone?\' '
+  + `--choices '[{"label":"Ship it","detail":"<consequence>","recommended":true},{"label":"Wait"}]'.`;
+
+/** The card flags `todos ask` and `todos comment --escalate` share with notify (T-147). */
+function cardFlags(parsed: ParsedArgs): Pick<NotifyQuestionFlags, 'title' | 'context' | 'choices' | 'questions'> {
+  return { title: parsed.title, context: parsed.notifyContext, choices: parsed.notifyChoices, questions: parsed.notifyQuestions };
+}
+
+/** The card check's warnings, on stderr as notify prints them, so --json output stays one object. */
+function printWarnings(warnings: readonly string[] | undefined): void {
+  for (const warning of warnings ?? []) process.stderr.write(`Warning: ${warning}\n`);
 }
 
 function print(parsed: ParsedArgs, result: TodoJson, lines: readonly string[]): number {

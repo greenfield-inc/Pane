@@ -38,6 +38,19 @@ describe("an approval's Summary page", () => {
     expect(html).not.toMatch(/<script/iu);
   });
 
+  it('shows a to-do question and its escalation in full, escaped, paragraph by paragraph, after the choices (T-147)', () => {
+    const page = summaryPage({ ...q80, statusFile: undefined, summarySections: [
+      { heading: 'The question', text: 'Ship 0.3.0 to everyone? <b>Options</b>: (a) accept.\n\n(b) ship both.' },
+      { heading: "Why Billing couldn't settle it", text: 'It bends D-474.' },
+      { heading: 'Empty', text: '  ' },
+    ] });
+    const html = page.kind === 'template' ? page.html : '';
+    expect(html).toContain('<h2>The question</h2><p>Ship 0.3.0 to everyone? &lt;b&gt;Options&lt;/b&gt;: (a) accept.</p><p>(b) ship both.</p>');
+    expect(html).toContain('<h2>Why Billing couldn&#39;t settle it</h2><p>It bends D-474.</p>');
+    expect(html).not.toContain('<h2>Empty</h2>');
+    expect(html.indexOf('Done, signed in')).toBeLessThan(html.indexOf('The question'));
+  });
+
   it("is the asker's own page, served with the no-scripts, no-network policy ahead of everything in it", () => {
     const file = path.join(dir, 'Q-80-summary.html');
     fs.writeFileSync(file, '<!doctype html><html><head><title>Q-80</title><script>alert(1)</script></head><body><h1>Q-80</h1></body></html>');

@@ -1,12 +1,12 @@
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import { PaneError } from '../../../../shared/paneError';
-import type { NotifyItem, NotifyLink, NotifyResult, NotifyTodoLink } from '../../../../shared/types/notify';
+import type { NotifyChoice, NotifyItem, NotifyLink, NotifyResult, NotifySubQuestion, NotifySummarySection, NotifyTodoLink } from '../../../../shared/types/notify';
 import {
   MOVING_TODO_STATES, TODO_AGENT_REPLY_MAX, TODO_ATTACHMENT_KINDS, TODO_SNOOZE_MAX_MS, TODO_SNOOZE_OVERDUE_MS, isOpenTodoState, parseTodoRef, todoRef,
   type LoadGateSnapshot, type TodoActivity, type TodoAttachment, type TodoAttachmentGroup, type TodoAttachmentKind,
   type TodoAttachmentSource, type TodoCreateInput, type TodoDetail, type TodoListRow, type TodoRecord, type TodoSnooze, type TodoState, type TodoStatus,
-  type TodoWakeAction, type TodosSnapshot,
+  type TodoQuestionCard, type TodoWakeAction, type TodosSnapshot,
 } from '../../../../shared/types/todos';
 import { LOAD_GATE, LoadGate, pickShedTarget, type LoadSample } from './loadGate';
 import {
@@ -20,6 +20,7 @@ import { checkReviewSummary } from './reviewSummary';
 import { SUPERVISOR, dayOf, decideSupervisorAction, lastMovedAt, reminderText, attachReminderText, stuckCardText, type SupervisorInputs } from './supervisorRules';
 import { STATUS_ORDER, deriveTodoStatus, workingTabOf } from './todoStatus';
 import { NO_WAKE, type LinkedApproval, type StoredWake, type TodoPatch, type TodoStore } from './todoStore';
+import { hasCardFields, todoQuestionCard, type TodoQuestionCardResult } from './todoQuestionCard';
 
 /** Who acts: the person (Pane's own UI), or an agent through runpane or the MCP. */
 export type TodoActor =
@@ -61,6 +62,12 @@ export interface TodoCard {
   title: string;
   context?: string;
   choices: string[];
+  /** A question's own buttons (T-147), as notify takes them: used in place of `choices`. */
+  options?: NotifyChoice[];
+  /** Several questions, each with its own buttons, in place of `choices`. */
+  questions?: NotifySubQuestion[];
+  /** Text the title and subtitle sum up, shown in full on the Summary. */
+  summarySections?: NotifySummarySection[];
   links?: NotifyLink[];
   /** A review card's attachments left off its References (T-154): its "+N more" opens the to-do. */
   moreAttachments?: number;
@@ -191,9 +198,16 @@ function labelOf(target: string): string {
  * To-dos (D-408, D-409): the store's rules, statuses, delivery, the supervisor and the load gate on
  * one machine. Runs on the machine that hosts the Sessions; other machines read it.
  */
+/** The event row that records an orchestrator's question to its requester; an escalation reads the question back from it. */
+const ASKED_REQUESTER = 'Asked the requester: ';
+
 export interface TodoCommentOptions {
   toOrchestrator?: boolean;
   escalate?: boolean;
+  /** With `escalate`: the card's fields, as `runpane notify` takes them (T-147). */
+  card?: TodoQuestionCard;
+  /** With `escalate`: the card check's warnings land here. */
+  warnings?: string[];
   chatRef?: { panelId: string; messageId?: string };
   /** The activity row this answers (round 7): typed to that card's author. */
   replyTo?: number;
@@ -203,6 +217,23 @@ interface ReplyTarget {
   target: TodoDetail['chatTarget'];
   /** The closed tab's name, when the reply fell back to the orchestrator. */
   gone?: string;
+}
+
+/**
+ * The person's whole answer to a to-do question, as the asker reads it: their picks and their note
+ * together (review F-1), never the note alone. Several questions keep their order, joined with " · "
+ * as an answer's own picks are, with "(no pick)" where a question has none.
+ */
+function questionAnswerText(result: NotifyResult): string | null {
+  const withNote = (decision: string, note: string | undefined) => (note?.trim() ? `${decision} (note: ${note.trim()})` : decision);
+  if ('answer' in result) return withNote(result.answer, result.note);
+  if ('reply' in result) {
+    const picks = result.picks ?? [];
+    if (!picks.some(Boolean)) return result.reply;
+    return withNote(picks.length > 1 ? picks.map(pick => pick || '(no pick)').join(' · ') : picks[0], result.reply);
+  }
+  if ('approved' in result) return withNote(result.approved ? 'Approved' : 'Denied', result.note);
+  return null;
 }
 
 export class TodoService extends EventEmitter {
@@ -840,10 +871,24 @@ export class TodoService extends EventEmitter {
     const name = this.actorName(actor);
     const orchestrator = this.orchestratorOf(todo.parentNumber !== null ? this.store.get(todo.parentNumber) ?? todo : todo);
     const fromRequester = todo.requester.kind === 'orchestrator' && actor.panelId !== undefined && actor.panelId === todo.requester.panelId;
+    if (options.escalate && options.card && !fromRequester) {
+      // Card fields only shape a card for the person, which only the requester's tab raises (review F-2).
+      throw new PaneError(
+        'ERR_TODO_ESCALATE_NOT_REQUESTER',
+        `Only the tab that asked for ${todo.ref} (${todo.requester.kind === 'orchestrator' ? todo.requester.name : 'the person'}) can escalate it to the person with a card, so nothing was posted and no card was raised.`,
+        `From the requester's tab, run runpane todos comment ${todo.ref} "<why>" --escalate with the card flags; from here, post it without --escalate and the card flags: runpane todos comment ${todo.ref} "<text>".`,
+      );
+    }
     if (fromRequester && options.escalate) {
+      const asked = this.store.activity(number).reverse().find(row => row.kind === 'event' && row.body.startsWith(ASKED_REQUESTER));
+      // Checked before anything is stored: a refused card leaves no message behind.
+      const card = todoQuestionCard({
+        question: asked?.body.slice(ASKED_REQUESTER.length) ?? text, card: options.card,
+        escalation: { by: todo.requester.name, text },
+      });
+      options.warnings?.push(...card.warnings);
       const message = this.store.addActivity({ todoNumber: number, kind: 'message', authorKind: 'requester', authorName: todo.requester.name, authorTab: actor.panelId, body: text, now: this.now() });
-      const question = this.store.activity(number).reverse().find(row => row.kind === 'event' && row.body.startsWith('Asked the requester: '))?.body.slice('Asked the requester: '.length) ?? text;
-      this.raiseQuestion(todo, question, `${todo.requester.name} couldn't settle it: ${text}`, orchestrator ?? undefined);
+      this.raiseQuestion(todo, card, orchestrator ?? undefined);
       this.progress(todo);
       this.changed();
       return message;
@@ -908,8 +953,13 @@ export class TodoService extends EventEmitter {
     return { target: { panelId: tab, name: row.authorKind === 'agent' ? row.authorName : row.toName ?? info.name, kind: tab === orchestrator.target.panelId ? 'orchestrator' : 'assignee' } };
   }
 
-  /** The orchestrator asks: its requester first, or you when the requester is you or gone. */
-  async ask(number: number, question: string, actor: TodoActor): Promise<{ routedTo: 'requester' | 'person'; approvalId?: string }> {
+  /**
+   * The orchestrator asks: its requester first, or you when the requester is you or gone. Asking an agent
+   * requester is plain text typed into its tab, never an approval: Approvals are only for asking a person.
+   * `card` is the approval card's fields (T-147), checked as notify checks them, used only when the question
+   * comes to you; given for an agent requester, they are ignored with a warning.
+   */
+  async ask(number: number, question: string, actor: TodoActor, card: TodoQuestionCard = {}): Promise<{ routedTo: 'requester' | 'person'; approvalId?: string; warnings: string[] }> {
     const todo = this.require(number);
     const text = question.trim();
     if (!text) throw new PaneError('ERR_TODO_ASK_EMPTY', 'The question is empty. Nothing was asked.', `Pass it: runpane todos ask ${todo.ref} "…".`);
@@ -917,22 +967,31 @@ export class TodoService extends EventEmitter {
     const requester = owner.requester;
     const requesterSession = requester.sessionId ? this.host.session(requester.sessionId) : null;
     const requesterTab = requester.kind === 'orchestrator' && requesterSession && !requesterSession.archived ? requester.panelId ?? requesterSession.orchestratorPanelId : null;
-    this.progress(todo);
     if (requesterTab) {
-      this.event(todo, `Asked the requester: ${text}`, 'agent', this.actorName(actor));
+      const warnings = hasCardFields(card)
+        ? [`The question goes to ${requester.name} as text in its tab, not as an approval, so --title, --context, --choices and --questions were ignored. Card fields apply only when a question reaches the person: on todos comment --escalate, or todos ask when the requester is the person.`]
+        : [];
+      this.progress(todo);
+      this.store.addActivity({ todoNumber: number, kind: 'event', authorKind: 'agent', authorName: this.actorName(actor), body: `${ASKED_REQUESTER}${text}`, now: this.now() });
       this.enqueue({ panelId: requesterTab, text: requesterQuestionText(todo, text), todoNumber: number, resumeIfDown: true });
       this.changed();
-      return { routedTo: 'requester' };
+      return { routedTo: 'requester', warnings };
     }
-    const id = this.raiseQuestion(todo, text, requester.kind === 'orchestrator' ? `${requester.name} is gone, so this comes to you.` : undefined, actor.kind === 'agent' ? actor.panelId : undefined);
+    const built = todoQuestionCard({ question: text, card, fallbackContext: requester.kind === 'orchestrator' ? `${requester.name} is gone, so this comes to you.` : undefined });
+    this.progress(todo);
+    const id = this.raiseQuestion(todo, built, actor.kind === 'agent' ? actor.panelId : undefined);
     this.changed();
-    return { routedTo: 'person', approvalId: id };
+    return { routedTo: 'person', approvalId: id, warnings: built.warnings };
   }
 
-  private raiseQuestion(todo: TodoRecord, question: string, context: string | undefined, askerPanelId: string | undefined): string {
+  private raiseQuestion(todo: TodoRecord, card: TodoQuestionCardResult, askerPanelId: string | undefined): string {
     const id = randomUUID();
+    const question = card.summarySections.find(section => section.heading === 'The question')?.text ?? card.title;
     this.event(todo, `Asked you: ${question}`);
-    void this.host.ask({ id, title: question, context, choices: [], todo, kind: 'question', askerPanelId })
+    void this.host.ask({
+      id, title: card.title, context: card.context, choices: [], options: card.choices, questions: card.questions, links: card.links,
+      summarySections: card.summarySections.length ? card.summarySections : undefined, todo, kind: 'question', askerPanelId,
+    })
       .then(result => this.onQuestionAnswered(todo.number, result, askerPanelId))
       .catch(error => this.host.log(`[Todos] ${todo.ref} question failed`, error));
     return id;
@@ -945,7 +1004,7 @@ export class TodoService extends EventEmitter {
   private onQuestionAnswered(number: number, result: NotifyResult, askerPanelId: string | undefined): void {
     const todo = this.store.get(number);
     if (!todo) return;
-    const answer = 'answer' in result ? result.answer : 'reply' in result ? result.reply : 'approved' in result ? (result.approved ? 'Approved' : 'Denied') : null;
+    const answer = questionAnswerText(result);
     if (answer === null) return;
     this.progress(todo);
     this.event(todo, `You answered: ${answer}`, 'person', 'you');

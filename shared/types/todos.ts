@@ -4,6 +4,7 @@
  * person sees (Waiting on you, Working, Queued, Idle) is never stored: Pane works it out from these
  * rows, the to-do's approvals, the load gate's hold and whether its agent is mid-turn.
  */
+import type { NotifyChoice, NotifySubQuestion } from './notify';
 
 /** The stored lifecycle state. */
 export const TODO_STATES = ['todo', 'in_progress', 'in_review', 'accepted', 'stopped', 'done', 'dropped'] as const;
@@ -119,6 +120,18 @@ export interface TodoActivity {
   /** The activity row this one answers (round 7): your reply under a card, or an agent's answer under your reply. */
   replyTo?: number;
   createdAt: number;
+}
+
+/**
+ * The approval card fields a to-do question takes when it goes to the person (T-147), exactly as `runpane notify`
+ * takes them: `todos comment --escalate`, and `todos ask` when the requester is the person or is gone. A `todos ask`
+ * to an agent requester is plain text in its tab, never a card, so its fields are ignored with a warning.
+ */
+export interface TodoQuestionCard {
+  title?: string;
+  context?: string;
+  choices?: NotifyChoice[];
+  questions?: NotifySubQuestion[];
 }
 
 export interface TodoRequester {
@@ -369,13 +382,13 @@ export interface RunpaneTodoAssignRequest extends RunpaneTodoRefRequest {
   panel?: string;
 }
 
-export interface RunpaneTodoAskRequest extends RunpaneTodoRefRequest {
+export interface RunpaneTodoAskRequest extends RunpaneTodoRefRequest, TodoQuestionCard {
   question: string;
 }
 
-export interface RunpaneTodoCommentRequest extends RunpaneTodoRefRequest {
+export interface RunpaneTodoCommentRequest extends RunpaneTodoRefRequest, TodoQuestionCard {
   body: string;
-  /** From the requester: it can't settle the question, so Pane asks the person. */
+  /** From the requester: it can't settle the question, so Pane asks the person. The card fields go with it. */
   escalate?: boolean;
 }
 
@@ -441,9 +454,10 @@ export interface RunpaneTodoListResult { ok: true; todos: RunpaneTodo[] }
 export interface RunpaneTodoShowResult { ok: true; todo: RunpaneTodo; attachments: RunpaneTodoAttachment[]; subTodos: RunpaneTodo[]; activity: RunpaneTodoActivity[] }
 export interface RunpaneTodoAttachResult { ok: true; todo: string; attachment: RunpaneTodoAttachment }
 export interface RunpaneTodoDetachResult { ok: true; todo: string; detached: number }
-export interface RunpaneTodoAskResult { ok: true; todo: string; routedTo: 'requester' | 'person'; approvalId: string | null }
-export interface RunpaneTodoCommentResult { ok: true; todo: string; activityId: number }
-/** `warnings`: what would make the review card decidable on its own (T-157); it was posted anyway. */
+/** `warnings`: the card check's softer misses (as `runpane notify` prints them); present only when there are some. */
+export interface RunpaneTodoAskResult { ok: true; todo: string; routedTo: 'requester' | 'person'; approvalId: string | null; warnings?: string[] }
+export interface RunpaneTodoCommentResult { ok: true; todo: string; activityId: number; warnings?: string[] }
+/** Review `warnings`: what would make the review card decidable on its own (T-157); it was posted anyway. */
 export interface RunpaneTodoReviewResult { ok: true; todo: RunpaneTodo; approvalId: string; warnings?: string[] }
 export interface RunpaneTodoArchiveResult { ok: true; todo: string; archived: string[]; kept: Array<{ name: string; reason: string }>; sessionArchived: boolean }
 export interface RunpaneTodoStartResult { ok: true; todo: RunpaneTodo; queued: boolean }

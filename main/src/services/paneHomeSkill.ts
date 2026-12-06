@@ -562,8 +562,11 @@ shows it again, attachments first.
   reads the full turn in your chat).
 - Ask your orchestrator, never the person directly:
   \`runpane report --state blocked --question "<question>" --todo T-n\`.
-  An orchestrator asks the to-do's requester first (\`runpane todos ask T-n\`),
-  then the person with \`--todo T-n\` on \`runpane notify\`.
+  An orchestrator asks the to-do's requester first (\`runpane todos ask T-n\`:
+  plain text in an agent requester's tab, never an approval), then the person
+  with \`--todo T-n\` on \`runpane notify\`. Approvals are only for asking a
+  person: card fields (\`--title\`, \`--context\`, \`--choices\`) go on
+  \`todos comment --escalate\`, or on \`todos ask\` when the requester is the person.
 - Mark a sub-to-do done when its done-when checks are met:
   \`runpane todos done T-n\`. A top-level to-do goes to the person first with
   \`runpane todos review T-n --summary "<headline>\\nTry it: <steps>\\nAccept means: <what merges, in what order>"\`,
