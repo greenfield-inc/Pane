@@ -1,7 +1,8 @@
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { listWSLDistributions } from '../utils/wslUtils';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { IpcMain } from 'electron';
-import { readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import type {
   OrchestrationAssociationInput,
@@ -25,8 +26,23 @@ import {
   orchestrationReportSchema,
   orchestrationTextArraySchema,
   orchestrationTextSchema,
+  orchestrationAgentProfileSchema,
 } from '../services/orchestrationSessionPayload';
 import { configuredAgentSchema } from '../../../shared/agents';
+import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
+
+const profileRefSchema = boundary.refine(boundary.nonEmptyString, value => PROFILE_REF_PATTERN.test(value), 'expected an Agent Farm profile such as greenfield/orchestrator');
+const profileSwitchSchema = boundary.object({
+  ref: profileRefSchema,
+  agent: boundary.optional(configuredAgentSchema),
+  expect: boundary.object({ agent: configuredAgentSchema, ref: boundary.optional(profileRefSchema), effect: boundary.enumeration('kept', 'new-conversation') }),
+});
+
+/** Switch and Reload profile are the desktop menu's alone for now (T-63): a remote caller is refused (review F-1). */
+function refuseRemoteProfileChange(outcome: string): void {
+  if (!isRemotePaneCommand()) return;
+  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY', `A Session's profile changes only from Pane on the computer it runs on. ${outcome}`, 'Right-click the Session in Pane on that computer.');
+}
 
 const openOptionsSchema = boundary.object({ select: boundary.optional(boundary.boolean), resume: boundary.optional(boundary.boolean) });
 /** Newest chat messages an open or peek returns, as the desktop's chat viewer reads them. */
@@ -45,6 +61,7 @@ const createSchema = boundary.object({
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
+  agentProfile: orchestrationAgentProfileSchema,
   openingPrompt: boundary.optional(orchestrationTextSchema),
   profile: boundary.optional(orchestrationTextSchema),
   goal: boundary.optional(orchestrationTextSchema),
@@ -101,8 +118,13 @@ export function registerOrchestrationSessionHandlers(
   commandRegistry: PaneCommandRegistry,
 ): void {
   const manager = services.orchestrationSessionManager;
+  // Where a new Session can run here, and what Create New (T-63) needs to know before it sends a
+  // first message: whether a terminal agent can take it on its launch line (PowerShell and cmd can't)
+  // and whether chat tabs, which can, are on.
   commandRegistry.register('orchestration-sessions:runtimes', async () => invokeSafely(async () => ({
     distributions: process.platform === 'win32' ? await listWSLDistributions().catch(() => []) : [],
+    promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
+    chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
   })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {
@@ -241,6 +263,23 @@ export function registerOrchestrationSessionHandlers(
     ));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:set-agent');
+
+  // T-63: Switch profile and Reload profile from the Session's right-click menu.
+  commandRegistry.register('orchestration-sessions:switch-profile', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(() => {
+      refuseRemoteProfileChange('The Session was not switched.');
+      return requireManager().switchProfile(decodeSelector(value), decodeBoundary(request, profileSwitchSchema));
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:switch-profile');
+
+  commandRegistry.register('orchestration-sessions:reload-profile', async (value: PaneCommandValue) => {
+    return invokeSafely(() => {
+      refuseRemoteProfileChange('Nothing was reloaded.');
+      return requireManager().reloadProfile(decodeSelector(value));
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:reload-profile');
 
   commandRegistry.register('orchestration-sessions:associate', async (value: PaneCommandValue, association?: PaneCommandValue) => {
     const decoded = association === undefined

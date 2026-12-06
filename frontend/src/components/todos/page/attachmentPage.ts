@@ -1,4 +1,5 @@
 import type { AutopilotDocument } from '../../../../../shared/types/autopilot';
+import { base64ToBytes, isPdfSentAsText } from '../../autopilot/documentFiles';
 
 /**
  * The frame flags an attached page gets wherever Pane shows one (the phone's Files tab, another
@@ -28,14 +29,18 @@ export function attachmentWrapperPage(html: string, title: string): string {
 /** A read document as a file a browser tab can show on its own, or null when it has none. */
 function attachmentDocAsPage(doc: AutopilotDocument, title: string): Blob | null {
   if (doc.kind === 'html' && doc.html !== undefined) return new Blob([attachmentWrapperPage(doc.html, title)], { type: 'text/html' });
-  if (doc.kind === 'text') return new Blob([doc.text], { type: 'text/plain' });
+  // A PDF an older Pane read as text is not text: there is nothing to show.
+  if (doc.kind === 'text') return isPdfSentAsText(doc.text) ? null : new Blob([doc.text], { type: 'text/plain' });
+  // The browser's own PDF viewer shows it. Typed as a PDF, the tab can never read it as a page, so nothing in it runs as this origin.
+  if (doc.kind === 'pdf' && doc.data !== undefined) return new Blob([base64ToBytes(doc.data)], { type: 'application/pdf' });
   return null;
 }
 
 /**
  * Open ↗ for a file read through the API (the phone can't reach the computer's file): a tab opened
  * now, inside the tap, so the browser doesn't block it, cut off from this page at once, then
- * filled with the read copy once it arrives (an HTML page inside {@link attachmentWrapperPage}).
+ * filled with the read copy once it arrives (an HTML page inside {@link attachmentWrapperPage}, a
+ * PDF as a PDF). Any other file that isn't text has nothing a tab can show, so the tab closes.
  * `noopener` can't be passed to `window.open` here, since it returns no tab to fill; clearing the
  * tab's `opener` before anything loads severs the same link.
  */

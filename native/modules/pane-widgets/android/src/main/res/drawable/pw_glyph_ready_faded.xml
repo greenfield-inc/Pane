@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ready: a ring. Faded copy, for a row whose machine can't be reached. Drawn white: the widget tints it with the status colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="8dp"
+  android:height="8dp"
+  android:viewportWidth="8"
+  android:viewportHeight="8">
+  <path
+    android:strokeColor="#FFFFFFFF"
+    android:strokeAlpha="0.45"
+    android:strokeWidth="2.5"
+    android:pathData="M4,1.25a2.75,2.75 0 1,1 0,5.5a2.75,2.75 0 1,1 0,-5.5z" />
+</vector>
