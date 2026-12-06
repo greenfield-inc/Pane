@@ -169,6 +169,24 @@ export async function paneAgentFarmHarness(paneDir: string, ref: string, env: No
   }
 }
 
+/**
+ * `agent-farm run <ref> [--snapshot <folder>] --explain` in `cwd` with Pane's own Agent Farm: resolves the
+ * launch and starts nothing (T-171, D4-A). Undefined when it would start; else Agent Farm's last `error:`
+ * line, or why it couldn't be run at all.
+ */
+export async function explainPaneAgentFarmLaunch(paneDir: string, ref: string, snapshot: string | undefined, cwd: string, env: NodeJS.ProcessEnv = process.env, run: AgentFarmRunner = runAgentFarm): Promise<string | undefined> {
+  const agentFarm = paneAgentFarmProcess(paneDir, ['run', ref, ...(snapshot ? ['--snapshot', snapshot] : []), '--explain'], { env, profiles: true });
+  if (!agentFarm) return `this Pane build does not include ${AGENT_FARM_PACKAGE}`;
+  try {
+    await run({ ...agentFarm, cwd });
+    return undefined;
+  } catch (error) {
+    const stderr = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr ?? '';
+    const lines = stderr.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    return lines.filter(line => /^error:/i.test(line)).at(-1)?.replace(/^error:\s*/i, '') ?? lines.at(-1) ?? reasonOf(error);
+  }
+}
+
 /** The bundled Agent Farm's state after a start's install. */
 export interface BundledAgentFarmStatus {
   state: 'missing' | 'ready' | 'failed';

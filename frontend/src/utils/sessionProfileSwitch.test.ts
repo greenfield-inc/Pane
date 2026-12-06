@@ -29,6 +29,18 @@ describe('Switch profile choices (T-63)', () => {
     expect(choices.find(choice => choice.ref === 'team/coder')?.effect).toBe('new-conversation');
   });
 
+  // T-171 PR B: a terminal lead keeps its conversation only between profiles of the agent that keeps it.
+  it('disables the rows that would start a new conversation for a terminal lead, saying why', () => {
+    const choices = profileSwitchChoices({ agent: keeps, agentProfile: { ref: plainProfileRef(keeps)!, hash: 'h' }, terminalLead: {} }, profiles);
+    expect(choices.map(choice => [choice.ref, choice.unavailable === undefined])).toEqual([
+      [plainProfileRef(keeps), true], [plainProfileRef(apart), false], ['team/lead', true], ['team/coder', false],
+    ]);
+    expect(choices.find(choice => choice.ref === 'team/coder')).toMatchObject({ detail: 'team/coder · new conversation, needs chat', unavailable: expect.stringContaining('Switch the Session to chat first') });
+    // A terminal lead that can't change profile at all disables every row, with its reason.
+    const refused = profileSwitchChoices({ agent: keeps, terminalLead: { refused: 'Its lead runs in a terminal and runs in WSL.' } }, profiles);
+    expect(refused.every(choice => choice.unavailable?.startsWith('Its lead runs in a terminal and runs in WSL.'))).toBe(true);
+  });
+
   it('filters by name, ref or agent', () => {
     const choices = profileSwitchChoices({ agent: keeps }, profiles);
     expect(filterProfileSwitchChoices(choices, 'LEAD').map(choice => choice.ref)).toEqual(['team/lead']);

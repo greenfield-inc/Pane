@@ -72,6 +72,12 @@ export interface NotifyChoice {
 }
 
 /** One question of an options approval that asks several at once (Q-20's "Question 1 of 2"). */
+/** A heading and its plain text, shown in full on the Summary Pane writes. */
+export interface NotifySummarySection {
+  heading: string;
+  text: string;
+}
+
 export interface NotifySubQuestion {
   title: string;
   choices: NotifyChoice[];
@@ -104,6 +110,11 @@ export interface NotifyTodoLink {
    * machines; on screen a link is matched with the card's `machineId`. Absent from older machines.
    */
   installId?: string;
+  /**
+   * A review card's attachments left off its References (T-154), shown as "+N more", which opens
+   * the to-do's page. Absent or 0: every attachment is a reference.
+   */
+  moreAttachments?: number;
 }
 
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */
@@ -174,6 +185,11 @@ export interface NotifyQuestion {
   machineHealth?: MachineHealthCard;
   /** Set by the host for a worker's card: its status file, read for "where it stands" on the Summary. */
   statusFile?: string;
+  /**
+   * Set by the host (T-147): text the card's title and subtitle only sum up, such as a to-do question
+   * as it was asked and why its requester couldn't settle it. Pane's own Summary shows each in full.
+   */
+  summarySections?: NotifySummarySection[];
   /**
    * Set by the chat tab bridge for a built-in question that takes only its own choices: typed text
    * can't answer it and nobody could read it as a reply, so it has no reply box.

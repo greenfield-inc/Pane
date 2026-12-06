@@ -562,12 +562,21 @@ shows it again, attachments first.
   reads the full turn in your chat).
 - Ask your orchestrator, never the person directly:
   \`runpane report --state blocked --question "<question>" --todo T-n\`.
-  An orchestrator asks the to-do's requester first (\`runpane todos ask T-n\`),
-  then the person with \`--todo T-n\` on \`runpane notify\`.
+  An orchestrator asks the to-do's requester first (\`runpane todos ask T-n\`:
+  plain text in an agent requester's tab, never an approval), then the person
+  with \`--todo T-n\` on \`runpane notify\`. Approvals are only for asking a
+  person: card fields (\`--title\`, \`--context\`, \`--choices\`) go on
+  \`todos comment --escalate\`, or on \`todos ask\` when the requester is the person.
 - Mark a sub-to-do done when its done-when checks are met:
   \`runpane todos done T-n\`. A top-level to-do goes to the person first with
-  \`runpane todos review T-n\`, and is marked done only after their Accept (or
-  with \`--person-said "<their words>"\` when they told you to close it).
+  \`runpane todos review T-n --summary "<headline>\\nTry it: <steps>\\nAccept means: <what merges, in what order>"\`,
+  and is marked done only after their Accept (or with
+  \`--person-said "<their words>"\` when they told you to close it).
+- The review summary is the card the person decides from, without your
+  Session: a plain headline of what was built; \`Try it:\` with steps they can
+  follow; \`Accept means:\` with which PRs merge, in what order, and what blocks
+  them, in words. Say what an id is beside it ("T-87 (the base switching PR)"),
+  never a bare T-n, Q-n, D-n or #n; Pane warns on each.
 - An agent start refused with \`machine_busy\` means the machine is busy:
   wait. Pane types "Capacity is back" into your tab when load comes down.
 - \`[From Pane, To-dos]\` lines come from Pane; \`[From the person, via To-dos T-n]\`
