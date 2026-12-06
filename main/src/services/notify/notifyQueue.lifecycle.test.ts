@@ -9,6 +9,8 @@ const DAY = 24 * 60 * 60_000;
 const session = { id: 's1', name: 'Sales', paneId: 'sp', orchestrator: true };
 const orchestrator: NotifySource = { name: 'Session: Sales', agent: 'Claude', paneId: 'sp', panelId: 'orch', session };
 const worker: NotifySource = { name: 'workos-sso', agent: 'Claude', paneId: 'wp', panelId: 'w1', session: { id: 's1', name: 'Sales', paneId: 'sp' } };
+/** Asked from outside Pane: nothing could take a late answer. */
+const outside: NotifySource = { name: 'scripts', agent: 'Claude' };
 const ask = (title: string): NotifyQuestion => ({ ui: 'ask', title });
 
 describe('NotifyQueue with its store', () => {
@@ -20,7 +22,8 @@ describe('NotifyQueue with its store', () => {
   let using: boolean;
 
   const queueWith = (extra: Partial<NotifyQueueEnvironment> = {}) => new NotifyQueue({
-    settings: () => DEFAULT_NOTIFY_SETTINGS,
+    // The floating strip is off by default; these tests are about it.
+    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true }),
     showOutsideSupported: true,
     shortcutRegistered: () => true,
     instructionFiles: () => [],
@@ -48,6 +51,29 @@ describe('NotifyQueue with its store', () => {
   afterEach(() => {
     db.close();
     vi.useRealTimers();
+  });
+
+  it('a card Pane withdraws stops waiting, says why, and stays closed after a restart', async () => {
+    const queue = queueWith();
+    const result = queue.ask({ question: { ui: 'options', title: 'Disk almost full', choices: [{ label: 'Not now' }] }, source: { name: 'Pane', agent: 'Pane' }, id: 'disk-1' });
+    queue.withdraw('disk-1', 'free disk is back above the warning line');
+    await expect(result).resolves.toMatchObject({ unavailable: 'free disk is back above the warning line' });
+    const closed = { state: 'expired', closed: { by: 'pane', reason: 'free disk is back above the warning line' } };
+    expect(item(queue, 'disk-1')).toMatchObject(closed);
+    expect(queue.snapshot().queue).toEqual([]);
+    queue.dispose();
+    expect(item(queueWith(), 'disk-1')).toMatchObject(closed);
+  });
+
+  it('a card whose asker has no tab, such as a removed profile run, ends at the next start instead of waiting', () => {
+    const before = queueWith();
+    void before.ask({ question: { ui: 'options', title: 'Ship it?', choices: [{ label: 'Yes' }, { label: 'No' }], optionsOnly: true }, source: { name: 'greenfield run', agent: 'Pane profile', paneId: 'p1' }, id: 'run-card' });
+    expect(item(before, 'run-card')).toMatchObject({ state: 'waiting' });
+
+    const after = queueWith();
+    expect(item(after, 'run-card')).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'the asker stopped waiting' } });
+    expect(after.snapshot().queue).toEqual([]);
+    expect(store.readItem('run-card')?.state).toBe('expired');
   });
 
   it('J6: an item outlives a restart, and its answer goes to the tab once', async () => {
@@ -238,14 +264,159 @@ describe('NotifyQueue with its store', () => {
     expect(queue.snapshot().items).toEqual([]);
   });
 
-  it('J18: a call that ends closes its item with the reason', async () => {
+  it('J18: a call from outside Pane that ends closes its item with the reason', async () => {
     const queue = queueWith();
     const controller = new AbortController();
-    void queue.ask({ question: ask('Q-2: x?'), source: orchestrator }, controller.signal);
+    void queue.ask({ question: ask('Q-2: x?'), source: outside }, controller.signal);
     const [{ id }] = queue.snapshot().items;
     controller.abort();
     expect(item(queue, id)).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'the asker stopped waiting' } });
     expect(store.readItem(id)?.closed?.reason).toBe('the asker stopped waiting');
+  });
+
+  it("a tab's card outlives its killed call, and the answer is typed into the asking tab", async () => {
+    const queue = queueWith();
+    const controller = new AbortController();
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator }, controller.signal);
+    const [{ id }] = queue.snapshot().items;
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(60_000);
+    queue.sweep();
+    expect(item(queue, id)).toMatchObject({ state: 'waiting' });
+    expect(item(queue, id)?.closed).toBeUndefined();
+    expect(queue.snapshot().queue).toEqual([id]);
+
+    queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([['orch', 'answer: Q-2 → Yes (by you)']]);
+    expect(item(queue, id)).toMatchObject({ state: 'answered', delivered: { via: 'tab' } });
+    // A later --resume still gets the answer.
+    expect(await queue.ask({ resume: id, source: orchestrator })).toEqual({ answer: 'Yes' });
+  });
+
+  it("a tab's card whose call was killed closes once its tab is gone, not before", async () => {
+    const queue = queueWith();
+    const controller = new AbortController();
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator }, controller.signal);
+    const [{ id }] = queue.snapshot().items;
+    controller.abort();
+    queue.sweep();
+    expect(item(queue, id)?.state).toBe('waiting');
+    gone.set('orch', 'the asking tab was closed');
+    queue.sweep();
+    expect(item(queue, id)).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'the asking tab was closed' } });
+    expect(typed).toEqual([]);
+  });
+
+  it('an answer given between resume rounds is typed into the tab at once, and a later resume still gets it', async () => {
+    const queue = queueWith();
+    const first = queue.ask({ question: ask('Q-2: ship?'), source: orchestrator, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+    // No call waits, and the asker may never resume: the tab gets it once the Undo hold ends.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([['orch', 'answer: Q-2 → Yes (by you)']]);
+    expect(item(queue, id)).toMatchObject({ state: 'answered', delivered: { via: 'tab' } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toHaveLength(1);
+    expect(await queue.ask({ resume: id, source: orchestrator })).toMatchObject({ answer: 'Yes' });
+  });
+
+  it('a resume that takes the answer first drops its line still waiting for a busy tab, and records delivery by call', async () => {
+    const queue = queueWith();
+    const first = queue.ask({ question: ask('Q-2: ship?'), source: orchestrator, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    tabState = 'busy';
+    queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(item(queue, id)?.delivered).toBeUndefined();
+    expect(await queue.ask({ resume: id, source: orchestrator })).toMatchObject({ answer: 'Yes' });
+    expect(item(queue, id)).toMatchObject({ state: 'answered', delivered: { via: 'call' } });
+    tabState = 'delivered';
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(typed).toEqual([]);
+  });
+
+  it("review F-2: an orchestrator's resumed relay takes the answer, and the worker's busy tab still gets its line", async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', returnAfterMs: 50_000, question: { ui: 'options', title: 'Q-39: run the script?', choices: [{ label: 'Run', recommended: true }, { label: 'Stop' }] }, source: orchestrator });
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await relay).toMatchObject({ waiting: true, id: 'in-1' });
+    tabState = 'busy';
+    queue.run({ type: 'answer', id: 'in-1', answer: { choice: 'Run' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await queue.ask({ resume: 'in-1', source: orchestrator })).toEqual({ answer: 'Run' });
+    expect(item(queue, 'in-1')?.delivered).toBeUndefined();
+    tabState = 'delivered';
+    queue.flushTabMessages();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['w1', 'answer: Q-39 → Run (by you)']]);
+    expect(item(queue, 'in-1')?.delivered?.via).toBe('tab');
+  });
+
+  it('review Must-Fix: an Autopilot answer between resume rounds reaches the tab when no resume comes, and is never marked delivered by a call', async () => {
+    const queue = queueWith();
+    const first = queue.ask({ question: ask('Q-2: ship?'), source: orchestrator, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    // Within the 30 s grace, with no --resume after it.
+    queue.agentAct({ type: 'agent-answer', id, answer: { text: 'Go' }, because: 'D-22' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'answer: Q-2 → Go (by Autopilot)']]);
+    expect(item(queue, id)).toMatchObject({ state: 'answered', answeredBy: { by: 'autopilot' }, delivered: { via: 'tab' } });
+    await vi.advanceTimersByTimeAsync(120_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toHaveLength(1);
+    expect(item(queue, id)?.delivered?.via).toBe('tab');
+  });
+
+  it('--close: the asking tab withdraws its own card, its open call hears it, and nothing is typed', async () => {
+    const queue = queueWith();
+    let result: unknown;
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator }).then((value) => { result = value; });
+    const [{ id }] = queue.snapshot().items;
+    expect(queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-2')).toEqual({ closed: true, id });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(item(queue, id)).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'its asker withdrew it' } });
+    expect(store.readItem(id)?.closed?.reason).toBe('its asker withdrew it');
+    expect(result).toMatchObject({ unavailable: 'You withdrew this question.' });
+    expect(queue.snapshot().queue).toEqual([]);
+    expect(typed).toEqual([]);
+  });
+
+  it('--close is refused for another tab, a relayed worker card, and a card already answered', async () => {
+    const queue = queueWith();
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator });
+    expect(() => queue.withdrawByAsker({ paneId: 'wp', panelId: 'w1' }, 'Q-2')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NOT_READER' }));
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+    expect(() => queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-39')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NOT_READER' }));
+    const [{ id }] = queue.snapshot().items.filter(candidate => candidate.title === 'Q-2: ship?');
+    queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+    expect(() => queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-2')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(() => queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-2')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_GONE' }));
+    expect(item(queue, 'in-1')?.state).toBe('waiting');
+  });
+
+  it('a close between resume rounds reaches the tab too', async () => {
+    const queue = queueWith();
+    const first = queue.ask({ question: ask('Q-2: ship?'), source: orchestrator, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    queue.run({ type: 'close', id });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'closed: Q-2 (by you)']]);
   });
 
   it('J17: the sweep closes what its asker left, without telling the asker', async () => {
@@ -449,7 +620,7 @@ describe('NotifyQueue with its store', () => {
   it('an Autopilot close keeps its receipt when the asker stops waiting straight after', async () => {
     const queue = queueWith();
     const controller = new AbortController();
-    void queue.ask({ question: ask('Q-2: x?'), source: orchestrator }, controller.signal);
+    void queue.ask({ question: ask('Q-2: x?'), source: outside }, controller.signal);
     const [{ id }] = queue.snapshot().items;
     queue.agentAct({ type: 'agent-close', id, reason: 'no build behind it' });
     controller.abort();
@@ -461,7 +632,7 @@ describe('NotifyQueue with its store', () => {
   it('an Autopilot close just after the asker stopped still reads as Autopilot\'s, and nothing is typed', async () => {
     const queue = queueWith();
     const controller = new AbortController();
-    void queue.ask({ question: ask('Q-2: x?'), source: orchestrator }, controller.signal);
+    void queue.ask({ question: ask('Q-2: x?'), source: outside }, controller.signal);
     const [{ id }] = queue.snapshot().items;
     controller.abort();
     queue.agentAct({ type: 'agent-close', id, reason: 'no build behind it' });
@@ -570,6 +741,65 @@ describe('NotifyQueue with its store', () => {
     expect(queue.snapshot().stripSurface).toBe('pane');
     void queue.ask({ question: ask('Q-3: y?'), source: orchestrator });
     expect(chimes).toHaveBeenCalledTimes(1);
+  });
+
+  describe('system notifications while Pane is in the background', () => {
+    const background = () => queueWith({ settings: () => DEFAULT_NOTIFY_SETTINGS });
+    const titles = (queue: NotifyQueue) => queue.takeUnannounced().map(entry => entry.title);
+    const waiting: NotifyItem = { id: 'r1', ui: 'ask', title: 'remote', state: 'waiting', createdAt: 0, source: { name: 'x', agent: 'Claude' } };
+    const share = (queue: NotifyQueue, revision: number, ...items: NotifyItem[]) => queue.setRemote('b', { machine: 'book', online: true, state: { machine: 'book', epoch: 'e', revision, enabled: true, items, queue: items.map(entry => entry.id), hidden: [] } });
+
+    it('holds a question for a person who is away until they are back, and only once', () => {
+      using = false;
+      const queue = background();
+      void queue.ask({ question: ask('Q-2: x?'), source: orchestrator });
+      expect(titles(queue)).toEqual([]);
+      using = true;
+      expect(titles(queue)).toEqual(['Q-2: x?']);
+      expect(titles(queue)).toEqual([]);
+    });
+
+    it('announces a Claude prompt once when it arrives and once when its snooze ends', () => {
+      const queue = background();
+      void queue.ask({ id: 'p1', question: { ui: 'options', title: 'Run npm test?', choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No' } }, source: worker });
+      expect(titles(queue)).toEqual(['Run npm test?']);
+      queue.run({ type: 'remind', id: 'p1', after: '10m' });
+      expect(titles(queue)).toEqual([]);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(titles(queue)).toEqual(['Run npm test?']);
+    });
+
+    it('announces what Autopilot reworded while the person was away, once, as reworded', () => {
+      using = false;
+      const queue = background();
+      void queue.ask({ id: 'q1', question: ask('Q-2: x?'), source: orchestrator });
+      expect(titles(queue)).toEqual([]);
+      queue.agentAct({ type: 'agent-rewrite', id: 'q1', question: ask('Q-2: which region?') });
+      using = true;
+      expect(titles(queue)).toEqual(['Q-2: which region?']);
+    });
+
+    it('announces another machine\'s snooze end, new version and nearly full disk, and nothing about its memory', () => {
+      const queue = background();
+      const chimes = vi.fn();
+      queue.on('chime', chimes);
+      share(queue, 1, { ...waiting, snoozedUntil: 1 });
+      share(queue, 2, waiting);
+      expect(titles(queue)).toEqual(['remote']);
+      share(queue, 3, { ...waiting, readyAgain: 5 });
+      share(queue, 4, { ...waiting, readyAgain: 5 });
+      expect(titles(queue)).toEqual(['remote']);
+      expect(chimes).not.toHaveBeenCalled();
+
+      const health = (id: string, kind: 'disk' | 'memory', level: 'warning' | 'critical'): NotifyItem => ({ ...waiting, id, title: `${kind} ${level}`, machineHealth: { kind, level, hostname: 'book', rows: [], agentPrompt: '' } });
+      share(queue, 5, health('d1', 'disk', 'warning'), health('d2', 'disk', 'critical'), health('m1', 'memory', 'critical'));
+      expect(titles(queue)).toEqual(['disk critical']);
+      expect(queue.snapshot().items.map(entry => entry.title)).toEqual(['disk warning', 'disk critical']);
+      expect(queue.snapshot().queue).toEqual(['b:d1', 'b:d2']);
+      // This computer's own nearly full disk has its own alert, even with a machine linked.
+      void queue.ask({ question: { ui: 'options', title: 'Disk is almost full', choices: [{ label: 'Not now' }], machineHealth: { kind: 'disk', level: 'critical', hostname: 'mini', rows: [], agentPrompt: '' } }, source: { name: 'Pane', agent: 'Pane' } });
+      expect(titles(queue)).toEqual([]);
+    });
   });
 
   it('Show cards on this machine still waits for it to be in use (D-6)', () => {

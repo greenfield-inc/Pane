@@ -4,13 +4,15 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import { MobilePushSender, PROGRAM_ALERT_COOLDOWN_MS, setRelayPushChannel, STABLE_IDLE_MS, type MobilePushTransport } from './mobilePushSender';
+import { MobilePushSender, PROGRAM_ALERT_COOLDOWN_MS, setRelayPushChannel, STABLE_IDLE_MS, WIDGET_NUDGE_MS, type MobilePushTransport } from './mobilePushSender';
 import { RelayRequestError, type RelayAlert } from './relay/relayAgent';
 import { decodeRemoteConnectionCode } from '../../../shared/remoteClient/pairing';
 import { encodePaneRemoteConnection } from '../../../shared/types/remoteDaemon';
 import { ConfigManager } from '../services/configManager';
 import type { NotifyItem } from '../../../shared/types/notify';
 import type { ApnsCredentialConfig } from '../../../shared/types/sharedCredentials';
+import { FIXTURES, withAgentText, type Fixture } from '../test/compactFixtures';
+import { choiceForButton } from '../../../shared/approvalCompact';
 
 const originalEnvironment = {
   team: process.env.PANE_APNS_TEAM_ID,
@@ -586,7 +588,7 @@ describe('Notify question alerts', () => {
     return { sender, requests };
   }
 
-  it('alerts once per question with nothing from the question in it, and choice buttons recommended first', async () => {
+  it('alerts once per question with its headline, who asked and its buttons, recommended first', async () => {
     const { sender, requests } = await iosSender();
     await sender.observeQuestion({ item: question(), open: true });
     await sender.observeQuestion({ item: question(), open: true });
@@ -594,9 +596,22 @@ describe('Notify question alerts', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ pushType: 'alert', payload: {
       notifyId: 'question-1', hostProfileId: 'profile-1', paneId: 'pane-1', panelId: 'panel-1', notifyUi: 'options', notifyChoices: ['Drop it', 'Keep it'],
-      aps: { alert: { title: 'billing-migration', body: 'billing-migration has a question' }, category: 'pane.notify.options', 'mutable-content': 1 },
+      aps: { alert: { title: 'Drop the users table?', subtitle: 'billing-migration' }, category: 'pane.notify.options', 'mutable-content': 1, 'content-available': 1 },
     } });
-    expect(JSON.stringify(requests[0]?.payload)).not.toContain('users table');
+    // No subtitle on the card: no text line, rather than an invented one.
+    expect(requests[0]?.payload.aps).toMatchObject({ alert: expect.not.objectContaining({ body: expect.anything() }) });
+  });
+
+  it('says which version of the question each alert was raised for, at the end of its event id', async () => {
+    const { sender, requests } = await iosSender();
+    await sender.observeQuestion({ item: question(), open: true });
+    await sender.observeQuestion({ item: question({ state: 'sent' }), open: false });
+    // Undone, then updated by its asker: the next alert is for the second version.
+    await sender.observeQuestion({ item: question({ version: 2 }), open: true });
+
+    expect(requests.map(request => request.payload.eventId)).toEqual(['notify:question-1:ask:1:v1', 'notify:question-1:clear', 'notify:question-1:ask:2:v2']);
+    // Only fields the relay passes (relay/src/alerts.rs): the version adds none.
+    expect(Object.keys(requests[0]?.payload ?? {}).sort()).toEqual(['aps', 'eventId', 'hostProfileId', 'notifyChoices', 'notifyId', 'notifyUi', 'paneId', 'panelId', 'sessionPaneId']);
   });
 
   it('gives approve and ask their fixed buttons, a secret and more than three choices none, and an update no alert', async () => {
@@ -614,13 +629,14 @@ describe('Notify question alerts', () => {
       { payload: { aps: { category: 'pane.notify.approve' } } },
       { payload: { aps: { category: 'pane.notify.ask' } } },
       { payload: { aps: expect.not.objectContaining({ category: expect.anything() }) } },
-      // No Reply field: tapping the alert opens the app's secure sheet.
-      { payload: { notifyUi: 'secret', aps: { alert: { title: 'billing-migration', body: 'billing-migration has a question' } } } },
+      // No Reply field: tapping the alert opens the app's secure sheet. Its headline travels (D-28: no "sensitive" switch).
+      { payload: { notifyUi: 'secret', aps: { alert: { title: 'Stripe test secret key', subtitle: 'billing-migration' } } } },
     ]);
+    expect(requests[2]?.payload.aps).toMatchObject({ alert: { body: 'Open · 4 choices' } });
     expect(requests[3]?.payload.aps).not.toHaveProperty('category');
-    expect(JSON.stringify(requests[3]?.payload)).not.toMatch(/Stripe|STRIPE/);
+    expect(JSON.stringify(requests[3]?.payload)).not.toContain('STRIPE_SECRET_KEY');
     expect(requests).toHaveLength(4);
-    expect(requests[1]?.payload).toMatchObject({ aps: { alert: { body: 'scratch has a question' } } });
+    expect(requests[1]?.payload).toMatchObject({ aps: { alert: { subtitle: 'scratch' } } });
     expect(requests[1]?.payload).not.toHaveProperty('paneId');
   });
 
@@ -672,11 +688,297 @@ describe('Notify question alerts', () => {
 
     expect(requests.map(request => request.token)).toEqual(['new-token', 'old-token', 'new-token']);
     expect(requests[0]?.payload).toMatchObject({ message: { android: { priority: 'high' }, data: {
-      notifyId: 'question-1', notifyUi: 'options', notifyTitle: 'billing-migration', notifyBody: 'billing-migration has a question', notifyChoices: '["Drop it","Keep it"]',
+      notifyId: 'question-1', notifyUi: 'options', notifyTitle: 'Drop the users table?', notifySubtitle: 'billing-migration', notifyChoices: '["Drop it","Keep it"]',
     } } });
     expect(requests[0]?.payload.message).not.toHaveProperty('notification');
-    expect(requests[1]?.payload).toMatchObject({ message: { notification: { title: 'billing-migration', body: 'billing-migration has a question' }, data: { notifyId: 'question-1' } } });
+    expect(requests[1]?.payload).toMatchObject({ message: { notification: { title: 'Drop the users table?' }, data: { notifyId: 'question-1' } } });
+    expect(requests[1]?.payload.message).not.toHaveProperty('data.notifySubtitle');
     expect(requests[2]?.payload).toMatchObject({ message: { data: { notifyClear: '1', notifyId: 'question-1' } } });
+  });
+});
+
+interface AlertWant { body: string; buttons?: string[] }
+interface IosAlertPayload { notifyChoices?: string[]; aps: { alert: Record<string, string>; category?: string } }
+
+describe('Notify alerts over the six real cards (V-N6)', () => {
+  const item = (fixture: Fixture, agent: boolean): NotifyItem => {
+    const card = agent ? withAgentText(fixture) : fixture.card;
+    return {
+      id: 'card', ui: 'options', state: 'waiting', createdAt: 0, source: { paneId: 'pane-1', name: 'desktop-launch', agent: 'Claude' },
+      title: card.title, context: card.context, choices: card.choices, questions: card.questions, compact: card.compact,
+    };
+  };
+  // What each card's alert reads, as the plan's validation table has it (V-N1, V-N3, V-N4).
+  const expected = {
+    'Q-3': { agent: { body: 'Checks pass, review clean. Goes to phones over the air.', buttons: ['Merge', 'Hold'] }, cut: { body: 'Draft, CI green, review clean.', buttons: ['Merge', 'Hold'] } },
+    'Q-13': { agent: { body: 'Checks pass. One small focus issue would ship as known.', buttons: ['Merge', 'Fix first', 'Hold'] }, cut: { body: 'CI green.', buttons: ['Merge as is', 'Fix focus', 'Hold'] } },
+    'Q-14': { agent: { body: '4 picks: the plan, what starts it, taps, store build.\nOpen · 4 questions' }, cut: { body: 'Six packages: one Session-at-a-glance activity for Lock Screen, StandBy and…\nOpen · 4 questions' } },
+    'Q-6': { agent: { body: '4 looks with stills and motion. One is recommended.\nOpen · 4 choices' }, cut: { body: 'Three directions with stills beside today and motion at 0.25x.\nOpen · 4 choices' } },
+    'Q-7': { agent: { body: 'Out of fix rounds. All 3 issues are minor.', buttons: ['Fix them', 'Accept', 'Re-plan'] }, cut: { body: 'Its 3 fix rounds are used.', buttons: ['One more', 'Accept as is', 'Re-plan'] } },
+    'Q-2': { agent: { body: 'TestFlight uploads need them. Add on github.com.', buttons: ['Added', 'Later'] }, cut: { body: 'The TestFlight workflow is built and proven unsigned.', buttons: ['Added them', 'Later'] } },
+  } satisfies Record<keyof typeof FIXTURES, { agent: AlertWant; cut: AlertWant }>;
+
+  async function relaySender(platform: 'ios' | 'android', answer: (alert: RelayAlert) => Promise<{ status: number; body: string }> = async () => ({ status: 200, body: '' })) {
+    setEnvironment({});
+    const config = createDefaultRemoteDaemonConfig();
+    config.host.clients = [{ id: 'client-1', label: 'Phone', tokenHash: 'hash', createdAt: '2026-09-04T00:00:00.000Z' }];
+    const day = Math.floor(Date.now() / 86_400_000);
+    config.host.mobilePush.registrations = [{
+      id: 'registration', clientId: 'client-1', installationId: 'install', platform, token: platform === 'ios' ? 'abcd' : 'fcm-token', hostProfileId: 'profile',
+      needsInputEnabled: true, completedEnabled: true, notifyButtons: platform === 'android' ? true : undefined, relayGrant: `studio.${day}.sig`,
+      recentEventIds: [], createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
+    }];
+    const sent: RelayAlert[] = [];
+    setRelayPushChannel({
+      available: () => true, id: () => 'studio',
+      send: async (alert) => { sent.push(alert); return answer(alert); },
+      grant: async () => ({ status: 200, body: '' }),
+    });
+    const sender = new MobilePushSender(new ConfigManagerStub(config), {
+      apns: async () => { throw new Error('no direct APNs without keys'); },
+      fcm: async () => { throw new Error('no direct FCM without keys'); },
+    });
+    return { sender, sent };
+  }
+  const iosAlert = (alert: RelayAlert | undefined): IosAlertPayload => {
+    if (alert?.platform !== 'ios') throw new Error('expected an iPhone alert');
+    // SAFETY: the sender built this payload with iosQuestionPayload, whose aps.alert holds only strings.
+    return alert.payload as IosAlertPayload;
+  };
+  afterEach(() => setRelayPushChannel(null));
+
+  for (const qn of ['Q-3', 'Q-13', 'Q-14', 'Q-6', 'Q-7', 'Q-2'] as const) {
+    const fixture: Fixture = FIXTURES[qn];
+    for (const agent of [true, false]) {
+      it(`${qn} ${agent ? "with the agent's text" : 'as posted'}: headline, who asked, subhead and its buttons`, async () => {
+        const { sender, sent } = await relaySender('ios');
+        await sender.observeQuestion({ item: item(fixture, agent), open: true });
+        const want: AlertWant = expected[qn][agent ? 'agent' : 'cut'];
+        const payload = iosAlert(sent[0]);
+        expect(payload.aps.alert).toEqual({ title: agent ? fixture.agent.headline : fixture.cut.headline, subtitle: 'desktop-launch', body: want.body });
+        expect(payload.notifyChoices).toEqual(want.buttons);
+        expect(payload.aps.category).toBe(want.buttons ? 'pane.notify.options' : undefined);
+      });
+    }
+  }
+
+  it('sends only words the desktop takes back as their own choice (V-N2: an installed phone answers with the button text)', async () => {
+    for (const fixture of Object.values(FIXTURES)) {
+      for (const agent of [true, false]) {
+        const { sender, sent } = await relaySender('ios');
+        const card = item(fixture, agent);
+        await sender.observeQuestion({ item: card, open: true });
+        const words = iosAlert(sent[0]).notifyChoices ?? [];
+        expect(words.map(word => choiceForButton(card, word))).toEqual((card.choices ?? []).slice(0, words.length).map(choice => choice.label));
+      }
+    }
+  });
+
+  it('puts the recommended choice\'s word first', async () => {
+    const { sender, sent } = await relaySender('ios');
+    const card = withAgentText(FIXTURES['Q-13']);
+    const choices = card.choices?.map((choice, index) => ({ ...choice, recommended: index === 1 }));
+    await sender.observeQuestion({ item: { ...item(FIXTURES['Q-13'], true), choices }, open: true });
+    expect(iosAlert(sent[0]).notifyChoices).toEqual(['Fix first', 'Merge', 'Hold']);
+  });
+
+  it('sends Android who asked as notifySubtitle, through the relay', async () => {
+    const { sender, sent } = await relaySender('android');
+    await sender.observeQuestion({ item: item(FIXTURES['Q-13'], true), open: true });
+    expect(sent[0]).toMatchObject({ platform: 'android', message: { data: {
+      notifyTitle: 'Merge the desktop launch animation?', notifySubtitle: 'desktop-launch',
+      notifyBody: 'Checks pass. One small focus issue would ship as known.', notifyChoices: '["Merge","Fix first","Hold"]',
+    } } });
+  });
+
+  for (const platform of ['ios', 'android'] as const) {
+    it(`resends a ${platform} alert once without who asked when the relay refuses it, and skips it after`, async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const hasSubtitle = (alert: RelayAlert) => JSON.stringify(alert).includes('desktop-launch');
+      const { sender, sent } = await relaySender(platform, async (alert) => {
+        if (hasSubtitle(alert)) throw new RelayRequestError('bad-request', 'payload must hold only the fields Pane sends, each string at most 1024 bytes');
+        return { status: 200, body: '' };
+      });
+      await sender.observeQuestion({ item: item(FIXTURES['Q-13'], true), open: true });
+      expect(sent.map(hasSubtitle)).toEqual([true, false]);
+      expect(JSON.stringify(sent[1])).toContain('Merge the desktop launch animation?');
+      // The alert counts as delivered: the phone's status shows no failure.
+      expect(sender.getStatus('client-1', platform, 'install')).toMatchObject({ code: 'PUSH_READY' });
+
+      await sender.observeQuestion({ item: { ...item(FIXTURES['Q-3'], true), id: 'second' }, open: true });
+      expect(sent.map(hasSubtitle)).toEqual([true, false, false]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      warn.mockRestore();
+    });
+  }
+
+  it('does not resend for a refusal other than a bad request', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { sender, sent } = await relaySender('ios', async () => { throw new RelayRequestError('throttled', 'Too many alerts'); });
+    await sender.observeQuestion({ item: item(FIXTURES['Q-13'], true), open: true });
+    expect(sent).toHaveLength(1);
+    vi.restoreAllMocks();
+  });
+});
+
+describe('widget updates', () => {
+  const status = (state: 'working' | 'idle' | 'blocked', panelId = 'panel-1') => ({ sessionId: 'pane-1', panelId, state, reason: state, agentType: 'claude' });
+
+  async function host(registration: { widgets?: boolean; needsInputEnabled?: boolean } = { widgets: true }) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'pane-mobile-widgets-'));
+    temporaryDirectories.push(directory);
+    const keyPath = path.join(directory, 'AuthKey.p8');
+    await writeFile(keyPath, generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    setEnvironment({ team: 'TEAM', key: 'KEY', keyPath, topic: 'com.dcouple.pane.mobile', environment: 'production' });
+    const config = createDefaultRemoteDaemonConfig();
+    config.host.clients = [{ id: 'client-1', label: 'Phone', tokenHash: 'hash', createdAt: '2026-09-04T00:00:00.000Z' }];
+    config.host.clients.push({ id: 'client-2', label: 'Tablet', tokenHash: 'hash-2', createdAt: '2026-09-04T00:00:00.000Z' });
+    const requests: Parameters<MobilePushTransport['apns']>[0][] = [];
+    const messages: Parameters<MobilePushTransport['fcm']>[0][] = [];
+    const answers = { apns: 200 };
+    const sender = new MobilePushSender(new ConfigManagerStub(config), {
+      // A provider round trip takes time, so two phones are never woken at the same instant.
+      apns: async request => { requests.push(request); await new Promise(resolve => setTimeout(resolve, 200)); return { status: answers.apns, body: '' }; },
+      fcm: async request => { messages.push(request); return { status: 200, body: '' }; },
+    });
+    await sender.register('client-1', { platform: 'ios', token: 'token', installationId: 'install-1', hostProfileId: 'profile-1', ...registration });
+    const secondPhone = () => sender.register('client-2', { platform: 'ios', token: 'token-2', installationId: 'install-2', hostProfileId: 'profile-2', widgets: true });
+    /** Runs `action` to its end with the providers' round trips included. */
+    const settle = async (action: Promise<unknown>) => { await vi.advanceTimersByTimeAsync(2000); await action; };
+    return { sender, requests, messages, answers, secondPhone, settle };
+  }
+
+  it('wakes a phone with a widget silently when an agent starts working, with nothing but the computer in it', async () => {
+    const { sender, requests, settle } = await host();
+    await settle(sender.observeStatus(status('working')));
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ pushType: 'background', payload: { hostProfileId: 'profile-1', aps: { 'content-available': 1 } } });
+    expect(Object.keys(requests[0]?.payload ?? {}).sort()).toEqual(['aps', 'eventId', 'hostProfileId']);
+  });
+
+  it('sends a phone without a widget nothing but its alerts', async () => {
+    const { sender, requests, settle } = await host({});
+    await settle(sender.observeStatus(status('working')));
+    await settle(sender.observeStatus(status('idle')));
+
+    expect(requests).toHaveLength(0);
+  });
+
+  it('wakes a phone once per quiet time, and once more at its end for the changes in between', async () => {
+    const { sender, requests, settle } = await host();
+    await settle(sender.observeStatus(status('working')));
+    await settle(sender.observeStatus(status('idle')));
+    await settle(sender.observeStatus(status('working', 'panel-2')));
+    await settle(sender.observeStatus(status('working')));
+    expect(requests).toHaveLength(1);
+
+    // The four changes above took eight seconds of provider time.
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS - 10_000);
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(requests).toHaveLength(2);
+
+    // Nothing changed since: the phone is left alone.
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 3);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('counts an alert as the wake: it carries content-available, and no silent push follows it', async () => {
+    const { sender, requests, settle } = await host();
+    await settle(sender.observeStatus(status('blocked')));
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.payload.aps).toMatchObject({ alert: { body: 'Pane is blocked' }, 'content-available': 1 });
+
+    // Three hours with no change: the alert was the wake, so nothing else is ever sent for it.
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('sends two phones their alerts and then nothing, however long nothing changes', async () => {
+    const { sender, requests, secondPhone, settle } = await host();
+    await secondPhone();
+    await settle(sender.observeStatus(status('blocked')));
+    expect(requests.map(request => request.pushType ?? 'alert')).toEqual(['alert', 'alert']);
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('sends two phones one silent push each for a change, and one more each for a change inside their quiet time', async () => {
+    const { sender, requests, secondPhone, settle } = await host();
+    await secondPhone();
+    await settle(sender.observeStatus(status('working')));
+    expect(requests.map(request => request.token)).toEqual(['token', 'token-2']);
+    await settle(sender.observeStatus(status('idle')));
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests.map(request => request.token).sort()).toEqual(['token', 'token', 'token-2', 'token-2']);
+  });
+
+  it('wakes a phone for a change that follows an alert, once its quiet time ends', async () => {
+    const { sender, requests, settle } = await host();
+    await settle(sender.observeStatus(status('blocked')));
+    await settle(sender.observeStatus(status('working')));
+    expect(requests).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS);
+    expect(requests.map(request => request.pushType ?? 'alert')).toEqual(['alert', 'background']);
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('tries a silent push that failed again after the quiet time, not on every change', async () => {
+    const { sender, requests, answers, settle } = await host();
+    answers.apns = 503;
+    await settle(sender.observeStatus(status('working')));
+    await settle(sender.observeStatus(status('idle')));
+    expect(requests).toHaveLength(1);
+
+    answers.apns = 200;
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS + 2000);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS * 9);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('sends an Android phone a data-only message with nothing but the computer in it', async () => {
+    vi.stubEnv('PANE_FCM_SERVICE_ACCOUNT_PATH', '');
+    const { sender, messages, settle } = await host({});
+    const relayed: RelayAlert[] = [];
+    setRelayPushChannel({ available: () => true, id: () => 'studio', send: async alert => { relayed.push(alert); return { status: 200, body: '' }; }, grant: async () => ({ status: 200, body: '' }) });
+    try {
+      await sender.register('client-2', { platform: 'android', token: 'fcm-token', installationId: 'install-3', hostProfileId: 'profile-3', widgets: true });
+      await sender.confirmGrant('client-2', { platform: 'android', installationId: 'install-3', grant: `studio.${Math.floor(Date.now() / 86_400_000)}.sig` });
+      await settle(sender.observeStatus(status('working')));
+    } finally {
+      setRelayPushChannel(null);
+    }
+    expect(messages).toHaveLength(0);
+    expect(relayed).toHaveLength(1);
+    // The whole message: a token and the two ids, with no alert for the system to draw.
+    expect(relayed[0]).toEqual(expect.objectContaining({ platform: 'android', message: { token: 'fcm-token', data: { eventId: expect.stringMatching(/^widgets:/), hostProfileId: 'profile-3' } } }));
+  });
+
+  it('wakes a phone that has Needs Input off when an agent blocks or a question opens', async () => {
+    const { sender, requests, settle } = await host({ widgets: true, needsInputEnabled: false });
+    await settle(sender.observeStatus(status('blocked')));
+    expect(requests.map(request => request.pushType)).toEqual(['background']);
+
+    await vi.advanceTimersByTimeAsync(WIDGET_NUDGE_MS);
+    const item: NotifyItem = { id: 'question-1', ui: 'approve', title: 'Ship it?', state: 'waiting', createdAt: 0, source: { name: 'release' } };
+    await settle(sender.observeQuestion({ item, open: true }));
+    expect(requests.map(request => request.pushType)).toEqual(['background', 'background']);
+  });
+
+  it('stops when the phone registers again without a widget', async () => {
+    const { sender, requests, settle } = await host();
+    await sender.register('client-1', { platform: 'ios', token: 'token', installationId: 'install-1', hostProfileId: 'profile-1' });
+    await settle(sender.observeStatus(status('working')));
+
+    expect(requests).toHaveLength(0);
   });
 });
 

@@ -4,6 +4,7 @@ const reportChoiceSchema = boundary.object({
   label: boundary.nonEmptyString,
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  short: boundary.optional(boundary.string),
 });
 /** A blocked report's buttons (`--choices`, `--questions`), wherever a report is kept. */
 export const agentReportOptionFields = {
@@ -13,6 +14,8 @@ export const agentReportOptionFields = {
     choices: boundary.array(reportChoiceSchema),
     why: boundary.optional(boundary.string),
   }))),
+  /** The question card's small text (--headline, --subhead), checked when the report is made. */
+  compact: boundary.optional(boundary.object({ headline: boundary.optional(boundary.string), subhead: boundary.optional(boundary.string) })),
 };
 /** A `runpane report` as the journal and overviews carry it. */
 export const agentReportFields = {
@@ -25,6 +28,7 @@ export const agentReportFields = {
   question: boundary.optional(boundary.string),
   ...agentReportOptionFields,
   todo: boundary.optional(boundary.string),
+  installId: boundary.optional(boundary.string),
   reportedAt: boundary.nonEmptyString,
 };
 const agentReportSchema = boundary.object(agentReportFields);

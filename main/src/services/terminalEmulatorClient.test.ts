@@ -58,9 +58,12 @@ describe('RemoteTerminalEmulator', () => {
     const thread = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
     const emulator = new TerminalEmulatorHostConnection(thread).createEmulator(20, 3);
     const pending = emulator.restoreSnapshot();
+    expect(emulator.isLive).toBe(true);
 
     thread.emit('exit');
 
+    // Its owner reads this to stop counting on the model's console-request answers.
+    expect(emulator.isLive).toBe(false);
     await expect(pending).resolves.toBeNull();
     await expect(emulator.refresh()).resolves.toMatchObject({ screenText: '' });
   });

@@ -10,6 +10,7 @@ import { PaneRemoteHttpApiServer, type WorkspaceAccessPolicy } from './httpApiSe
 import { hashRemoteDaemonToken } from './auth';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import { GLASSES_COMMANDS } from '../../../shared/types/glasses';
+import { setPairingAnalytics } from '../services/pairingAnalytics';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 const OWNER = 'owner@example.com';
@@ -60,7 +61,7 @@ async function setup(options: { visibility?: WorkspaceAccessPolicy['visibility']
     await during.run?.(channel);
     return { ran: channel };
   });
-  for (const channel of ['runpane:panels:screen', 'runpane:panels:submit', 'runpane:panels:input', 'runpane:panels:resume', 'sessions:mark-viewed', 'notify:remote-command', 'file:write', 'git:commit', 'runpane:machine:exec', 'remote:settings:update', 'terminal:input', 'panels:initialize', 'terminal:setVisibility', GLASSES_COMMANDS.vouch, 'orchestration-sessions:create', 'runpane:panes:create']) {
+  for (const channel of ['runpane:panels:screen', 'runpane:panels:submit', 'runpane:panels:input', 'runpane:panels:resume', 'sessions:mark-viewed', 'notify:remote-command', 'file:write', 'chat-tab:files', 'git:commit', 'runpane:machine:exec', 'remote:settings:update', 'terminal:input', 'panels:initialize', 'terminal:setVisibility', GLASSES_COMMANDS.vouch, 'orchestration-sessions:create', 'runpane:panes:create']) {
     record(channel);
   }
   registry.register(GLASSES_COMMANDS.createPairingSecret, (request: PaneCommandValue) => {
@@ -132,9 +133,12 @@ function errorCode(response: Response): string {
 describe('glasses on the workspace listener', () => {
   it('pairs from the phone in one step: a single-use secret becomes a 256-bit device token stored only as a hash', async () => {
     const host = await setup();
-    const { secret, token, paired } = await host.pair();
+    const sent: Array<[string, object | undefined]> = [];
+    setPairingAnalytics({ track: (name, properties) => { sent.push([name, properties]); } });
+    const { secret, token, paired } = await host.pair().finally(() => setPairingAnalytics(null));
 
     expect(paired.status).toBe(200);
+    expect(sent).toEqual([['pairing_completed', { device: 'glasses', route: 'tailscale' }]]);
     expect(Buffer.from(token.slice('pgt_'.length), 'base64url').length).toBeGreaterThanOrEqual(32);
     expect(Buffer.from(secret.slice('pgs_'.length), 'base64url').length).toBeGreaterThanOrEqual(32);
     const stored = JSON.stringify(host.config());
@@ -181,7 +185,7 @@ describe('glasses on the workspace listener', () => {
     }
 
     // Starting a terminal at a chosen folder or size, or registering as a viewer that never acks output, stays out.
-    for (const channel of ['file:write', 'git:commit', 'runpane:machine:exec', 'remote:settings:update', 'terminal:input', 'panels:initialize', 'terminal:setVisibility',
+    for (const channel of ['file:write', 'chat-tab:files', 'git:commit', 'runpane:machine:exec', 'remote:settings:update', 'terminal:input', 'panels:initialize', 'terminal:setVisibility',
       GLASSES_COMMANDS.createPairingSecret, GLASSES_COMMANDS.list, GLASSES_COMMANDS.revoke]) {
       const refused = await host.invoke(channel, [{}], host.fromGlasses(token));
       expect({ channel, status: refused.status, code: errorCode(refused) })

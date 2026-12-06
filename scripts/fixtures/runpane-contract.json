@@ -601,7 +601,7 @@
       "--name",
       "farm",
       "--tool-command",
-      "agent-farm run free-range",
+      "agent-farm run greenfield/orchestrator",
       "--agent",
       "claude",
       "--prompt",
@@ -1530,6 +1530,12 @@
     ],
     [
       "notify",
+      "--close",
+      "Q-20",
+      "--json"
+    ],
+    [
+      "notify",
       "--took=n-1",
       "question",
       "--status",
@@ -1812,52 +1818,35 @@
       "--json"
     ],
     [
-      "report",
-      "--outcome",
-      " plan ready ",
-      "--summary-file",
-      "status.json"
-    ],
-    [
-      "profiles",
-      "list",
-      "--json"
-    ],
-    [
-      "profiles",
-      "show",
-      "greenfield",
-      "--yaml"
-    ],
-    [
-      "profiles",
-      "launch",
-      "greenfield",
-      "--prompt",
-      "Add dark mode",
-      "--repo",
-      "active",
+      "sessions",
+      "switch-profile",
       "--session",
-      "Nightly",
-      "--harness",
-      "claude/opus",
-      "--agent-harness",
-      "planner=codex",
-      "--agent-harness={\"reviewer\":\"claude\"}",
-      "--command",
-      "aider=aider --yes-always",
-      "--yes",
+      "Sales Follow Ups",
+      "--profile",
+      "tyler/sales",
       "--json"
     ],
     [
-      "profiles",
-      "runs",
-      "--pane-dir",
-      "/tmp/pane"
+      "sessions",
+      "switch-profile",
+      "--session",
+      "s1",
+      "--profile",
+      "greenfield/orchestrator",
+      "--variant",
+      "fast",
+      "--agent",
+      "claude",
+      "--new-conversation",
+      "--expect-revision",
+      "7"
     ],
     [
-      "profiles",
-      "--help"
+      "sessions",
+      "reload-profile",
+      "--session",
+      "s1",
+      "--json"
     ]
   ],
   "help": {

@@ -214,6 +214,7 @@ through review, QA, and required checks. When feedback needs only an
 authorized reply or resolution, post it, read it back, and continue. Keep
 working while a review is pending.
 
+<!-- pane:todos -->
 ## To-dos
 
 A to-do (T-n) is one piece of the person's agent work; a Session's work list
@@ -222,13 +223,19 @@ and link questions, reports and agent starts with `--todo T-n`.
 [`pane-orchestration`](../pane-orchestration/SKILL.md#to-dos) holds the rules.
 
 - Attach every plan, mock-up, design, PR, findings file and decision page you produce or rely on, as soon as it exists. Read a to-do's attachments before you start on it.
-- Ask the requester first (`runpane todos ask T-n`), then the person with
-  `--todo T-n`; reply in the to-do's chat with short summaries
+- Ask the requester first (`runpane todos ask T-n "<question>"`: plain text
+  in an agent requester's tab, never an approval), then the person with
+  `--todo T-n`. Approvals cards are only for questions to a person: a
+  requester that can't settle it runs
+  `runpane todos comment T-n "<why>" --escalate --title … --context … --choices …`
+  (the card fields notify takes), and `todos ask` takes them only when the
+  requester is the person. Reply in the to-do's chat with short summaries
   (`runpane todos comment`, at most 2,000 characters).
 - Ask for review with `runpane todos review T-n`; mark a top-level to-do done
   only after the person's Accept, or with `--person-said "<their words>"`.
 - `machine_busy` means wait: Pane types "Capacity is back" into your tab.
 
+<!-- /pane:todos -->
 ## Worker reports
 
 A worker's `runpane report` is its hand-back, like a background subagent's

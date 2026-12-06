@@ -93,6 +93,36 @@ describe('TodoService', () => {
       expect(host.cards[0].context).toContain('No attachments: a one-line config change');
     });
 
+    it('puts only the summary in a review card’s subtitle, and its attachments once each as References, plan and PR first (T-154)', async () => {
+      const todo = await service.create({ title: 'Switching' }, person);
+      for (const target of ['/r/a.md', '/r/b.md', '/r/c.md', '/r/d.md', '/r/a.md', '/r/plan.html', '/r/switching-explainer.html']) {
+        now += 1000;
+        service.attach(todo.number, { target }, { kind: 'agent' });
+      }
+      now += 1000;
+      service.attach(todo.number, { target: 'https://github.com/o/r/pull/7' }, { kind: 'agent' });
+      const summary = 'Switching is instant on every machine.\nTry it: arrow to the other Mac.\nAccept means: the switching PR merges; nothing blocks it.';
+      const result = await service.review(todo.number, { summary }, { kind: 'agent' });
+      const card = host.cards[0];
+      expect(card.context).toBe(summary);
+      // The five most useful (T-157); the rest are on the to-do's page.
+      expect(card.links?.map(link => link.label)).toEqual(['plan.html', 'PR #7', 'switching-explainer.html', 'a.md', 'd.md']);
+      expect(card.moreAttachments).toBe(2);
+      expect(result.warnings).toBeUndefined();
+    });
+
+    it('warns, and still posts, when a review summary can’t be decided from alone (T-157)', async () => {
+      const todo = await service.create({ title: 'Switching' }, person);
+      service.attach(todo.number, { target: '/r/plan.html' }, { kind: 'agent' });
+      const result = await service.review(todo.number, { summary: 'Merge after T-87.' }, { kind: 'agent' });
+      expect(host.cards).toHaveLength(1);
+      expect(result.warnings).toEqual([
+        expect.stringContaining('no "Try it:" line'),
+        expect.stringContaining('no "Accept means:" line'),
+        expect.stringContaining('names T-87 only by id'),
+      ]);
+    });
+
     it('a sub-to-do’s attachment satisfies its parent’s review check', async () => {
       const parent = await service.create({ title: 'Parent' }, person);
       const sub = await service.create({ title: 'Sub', parentNumber: parent.number }, person);
@@ -112,6 +142,70 @@ describe('TodoService', () => {
       expect(service.attachmentGroups(service.require(todo.number))[0].attachments.map(item => [item.source, item.label])).toEqual([
         ['pr', '#7 Fix'], ['opened', 'mockup.html'], ['approval', 'Plan'],
       ]);
+    });
+  });
+
+  describe('a report\'s --todo on the worker\'s machine (T-51, D-1 C, D-4)', () => {
+    /** Makes to-dos up to T-n here, the last one titled `title`. */
+    async function upTo(target: TodoService, n: number, title: string) {
+      for (let i = 1; i < n; i += 1) await target.create({ title: `Filler ${i}`, startNow: false }, person);
+      return target.create({ title, startNow: false }, person);
+    }
+
+    it('a Pane in no Session here leaves T-28 to the Session\'s machine: no refusal, no progress on this machine\'s own T-28', async () => {
+      const own = await upTo(service, 28, 'Phone-number sign-up');
+      const before = service.require(own.number);
+      now += 60_000;
+      const check = service.checkReportTodo('remote-worker-tab', 'T-28', false);
+      expect(check.todoNumber).toBeUndefined();
+      service.recordReportTodo(check);
+      expect(check.warning).toContain('T-28 was not checked on this machine');
+      expect(check.warning).toContain('Nothing was recorded');
+      expect(service.require(own.number)).toEqual(before);
+    });
+
+    it('a number this machine has no open to-do for is accepted, with the warning, when the Pane is in no Session here', async () => {
+      const check = service.checkReportTodo('remote-worker-tab', 'T-28', false);
+      expect(check).toEqual({ warning: expect.stringContaining('reads T-28 as its own to-do') });
+    });
+
+    it('a Pane in a Session here keeps the D-408 check: a miss or a closed to-do is refused, an open one records progress once the report is accepted', async () => {
+      expect(() => service.checkReportTodo('w', 'T-28', true)).toThrow(expect.objectContaining({ code: 'ERR_TODO_NOT_FOUND' }));
+      const own = await upTo(service, 2, 'Local work');
+      const before = service.require(own.number);
+      now += 60_000;
+      const check = service.checkReportTodo('w', 'T-2', true);
+      expect(check).toEqual({ todoNumber: 2 });
+      // Checking writes nothing (review F-2): the report may still be refused.
+      expect(service.require(own.number)).toEqual(before);
+      service.recordReportTodo(check);
+      expect(service.require(own.number).lastProgressAt).toBe(now);
+      service.drop(own.number, {}, person);
+      expect(() => service.checkReportTodo('w', 'T-2', true)).toThrow(expect.objectContaining({ code: 'ERR_TODO_CLOSED' }));
+    });
+
+    it('a to-do assigned to this tab is this machine\'s own, even in no Session: checked and recorded as before', async () => {
+      const own = await service.create({ title: 'Assigned here' }, person);
+      host.panels.set('w1', { name: 'implementer', sessionId: 's1', orchestrator: false, paneId: 'p1' });
+      service.assign(own.number, 'w1', { kind: 'agent', panelId: 's1-orch' });
+      now += 60_000;
+      const check = service.checkReportTodo('w1', own.ref, false);
+      expect(check).toEqual({ todoNumber: own.number });
+      service.recordReportTodo(check);
+      expect(service.require(own.number).lastProgressAt).toBe(now);
+    });
+
+    it('a ref that is not a to-do number is refused on any machine', () => {
+      expect(() => service.checkReportTodo('w', 'twenty-eight', false)).toThrow(expect.objectContaining({ code: 'ERR_TODO_NOT_FOUND' }));
+    });
+
+    it('links and the snapshot carry this machine\'s install id; an older Pane (none) sends none', async () => {
+      await service.create({ title: 'Mine', startNow: false }, person);
+      expect(service.todoLinkFor(undefined, 'T-1')).toEqual({ number: 1, title: 'Mine', installId: 'install-a' });
+      expect(service.snapshot().installId).toBe('install-a');
+      host.installIdValue = undefined;
+      expect(service.todoLinkFor(undefined, 'T-1')).toEqual({ number: 1, title: 'Mine' });
+      expect(service.snapshot()).not.toHaveProperty('installId');
     });
   });
 
@@ -338,7 +432,7 @@ describe('TodoService', () => {
     it('asks the requester first; its reply reaches the to-do’s orchestrator; --escalate makes it your approval', async () => {
       const tab = host.addRequester();
       const todo = await service.create({ title: 'Invoices' }, { kind: 'agent', panelId: tab });
-      expect(await service.ask(todo.number, 'Which currency?', { kind: 'agent', panelId: 's1-orch' })).toEqual({ routedTo: 'requester' });
+      expect(await service.ask(todo.number, 'Which currency?', { kind: 'agent', panelId: 's1-orch' })).toEqual({ routedTo: 'requester', warnings: [] });
       await service.flush();
       expect(host.typedInto('tA').at(-1)).toContain('[From To-dos T-1, asked by its orchestrator] Which currency?');
       await service.comment(todo.number, 'EUR', { kind: 'agent', panelId: 'tA' });
@@ -346,6 +440,66 @@ describe('TodoService', () => {
       expect(host.typedInto('s1-orch').at(-1)).toBe('[From Billing rewrite orchestrator, via To-dos T-1] EUR');
       await service.comment(todo.number, 'I don’t know', { kind: 'agent', panelId: 'tA' }, { escalate: true });
       expect(host.cards[0]).toMatchObject({ kind: 'question', title: 'Which currency?', askerPanelId: 's1-orch' });
+    });
+
+    it('asks an agent requester in plain text: card fields are ignored with a warning, never stored or carried to an escalation (T-147)', async () => {
+      const tab = host.addRequester();
+      const todo = await service.create({ title: 'Profiles' }, { kind: 'agent', panelId: tab });
+      const question = `Scope finding from the review of #1740. ${'Agent Farm 0.3.0 drops the old profile names. '.repeat(15)}Options: (a) accept, (b) ship both, (c) gate it.`;
+      const choices = [
+        { label: 'Accept as an exception', detail: 'Clear error for a retired name.', recommended: true },
+        { label: 'Ship both', detail: 'Two copies to maintain.' },
+      ];
+      const asked = await service.ask(todo.number, question, { kind: 'agent', panelId: 's1-orch' }, { title: 'Ship Agent Farm 0.3.0 to everyone?', choices });
+      expect(asked).toEqual({ routedTo: 'requester', warnings: [expect.stringContaining('goes to Billing rewrite orchestrator as text in its tab, not as an approval')] });
+      expect(host.cards).toHaveLength(0);
+      await service.flush();
+      expect(host.typedInto(tab).at(-1)).toContain(question);
+      const warnings: string[] = [];
+      await service.comment(todo.number, 'I can’t settle it. It bends D-474, so it is the person’s call.', { kind: 'agent', panelId: 'tA' }, { escalate: true, warnings });
+      expect(host.cards[0]).toMatchObject({
+        kind: 'question', title: 'Scope finding from the review of #1740',
+        context: 'Billing rewrite orchestrator couldn\'t settle it: I can’t settle it',
+        summarySections: [{ heading: 'The question', text: question }, { heading: 'Why Billing rewrite orchestrator couldn\'t settle it', text: 'I can’t settle it. It bends D-474, so it is the person’s call.' }],
+      });
+      expect(host.cards[0].options).toBeUndefined();
+      expect(warnings).toEqual([expect.stringContaining('Pane wrote a short title')]);
+    });
+
+    it('lets the requester’s escalation give its own card, and refuses a card notify would refuse before posting anything (T-147)', async () => {
+      const tab = host.addRequester();
+      const todo = await service.create({ title: 'Invoices' }, { kind: 'agent', panelId: tab });
+      await service.ask(todo.number, 'Which currency should the invoices use, given the EU customers?', { kind: 'agent', panelId: 's1-orch' });
+      const before = service.detail(todo.number)?.activity.length;
+      await expect(service.comment(todo.number, 'Not mine to say.', { kind: 'agent', panelId: 'tA' }, { escalate: true, card: { title: 'x'.repeat(200) } }))
+        .rejects.toMatchObject({ code: 'ERR_NOTIFY_TITLE' });
+      expect(service.detail(todo.number)?.activity.length).toBe(before);
+      expect(host.cards).toHaveLength(0);
+      await service.comment(todo.number, 'Not mine to say.', { kind: 'agent', panelId: 'tA' }, {
+        escalate: true, card: { title: 'Invoice currency for EU customers?', context: 'Billing can’t pick for the person.', choices: [{ label: 'EUR', detail: 'Local', recommended: true }, { label: 'USD', detail: 'One currency' }] },
+      });
+      expect(host.cards[0]).toMatchObject({ title: 'Invoice currency for EU customers?', context: 'Billing can’t pick for the person.', options: [{ label: 'EUR' }, { label: 'USD' }] });
+    });
+
+    it('refuses card fields on an escalation from a tab other than the requester’s, posting nothing (review F-2)', async () => {
+      const tab = host.addRequester();
+      const todo = await service.create({ title: 'Invoices' }, { kind: 'agent', panelId: tab });
+      await service.ask(todo.number, 'Which currency?', { kind: 'agent', panelId: 's1-orch' });
+      const before = service.detail(todo.number)?.activity.length;
+      await expect(service.comment(todo.number, 'Not mine to say.', { kind: 'agent', panelId: 's1-orch' }, { escalate: true, card: { title: 'Invoice currency?' } }))
+        .rejects.toMatchObject({ code: 'ERR_TODO_ESCALATE_NOT_REQUESTER', next: expect.stringContaining('--escalate') });
+      expect(service.detail(todo.number)?.activity.length).toBe(before);
+      expect(host.cards).toHaveLength(0);
+    });
+
+    it('raises a long question for you with a short title when you are the requester, keeping it whole in the Summary (T-147)', async () => {
+      const todo = await service.create({ title: 'Mine' }, person);
+      const question = `Should the export include archived rows? ${'They matter for audits but double the file size. '.repeat(12)}`;
+      const result = await service.ask(todo.number, question, { kind: 'agent', panelId: 's1-orch' });
+      expect(result.warnings).toEqual([expect.stringContaining('Pane wrote a short title')]);
+      expect(host.cards[0].title).toBe('Should the export include archived rows?');
+      expect([...(host.cards[0].context ?? '')].length).toBeLessThanOrEqual(240);
+      expect(host.cards[0].summarySections).toEqual([{ heading: 'The question', text: question.trim() }]);
     });
 
     it('types your answer to a todos ask question into the tab that asked, once, as an answer or a typed reply (F-3)', async () => {
@@ -362,6 +516,22 @@ describe('TodoService', () => {
       await service.flush();
       expect(host.typedInto('w1').at(-1)).toBe('[From the person, via To-dos T-1] Answer to your question: The usual one');
       expect(host.typedInto('w1')).toHaveLength(2);
+    });
+
+    it('types a pick with a note as both, and several questions’ picks in order (review F-1)', async () => {
+      const todo = await service.create({ title: 'Ask me' }, person);
+      host.panels.set('w1', { name: 'implementer', sessionId: 's1', orchestrator: false });
+      await service.ask(todo.number, 'Bundle or split?', { kind: 'agent', panelId: 'w1' }, { choices: [{ label: 'Bundle both' }, { label: 'Split them' }] });
+      host.cards[0].answer({ reply: 'Only after the smoke test', picks: ['Bundle both'] });
+      await settle();
+      await service.flush();
+      expect(host.typedInto('w1').at(-1)).toBe('[From the person, via To-dos T-1] Answer to your question: Bundle both (note: Only after the smoke test)');
+      expect(service.detail(todo.number)?.activity.at(-1)?.body).toBe('You answered: Bundle both (note: Only after the smoke test)');
+      await service.ask(todo.number, 'Two things?', { kind: 'agent', panelId: 'w1' });
+      host.cards[1].answer({ reply: 'see the log', picks: ['EUR', '', 'Weekly'] });
+      await settle();
+      await service.flush();
+      expect(host.typedInto('w1').at(-1)).toBe('[From the person, via To-dos T-1] Answer to your question: EUR · (no pick) · Weekly (note: see the log)');
     });
 
     it('sends the answer to the to-do’s orchestrator when the question came from no tab (F-3)', async () => {
@@ -479,6 +649,7 @@ describe('TodoService', () => {
       await holdGate();
       const queued = await service.create({ title: 'Waits' }, person);
       expect(queued).toMatchObject({ sessionId: null, loadHold: 'queued' });
+      // oxlint-disable-next-line pane/no-bare-todo-number -- this test's TodoService holds one machine's to-dos.
       expect(service.snapshot().rows.find(row => row.todo.number === queued.number)?.status.reason).toBe('This Mac is busy · starts when load comes down');
       host.load = { cpuPercent: 5, memory: 'ok' };
       for (let i = 0; i <= 13; i += 1) { await service.loadTick(); now += 10_000; }
@@ -517,6 +688,7 @@ describe('TodoService', () => {
       }
       expect(service.gate.state).toBe('holding');
       expect(service.require(todo.number).loadHold).toBe('queued');
+      // oxlint-disable-next-line pane/no-bare-todo-number -- this test's TodoService holds one machine's to-dos.
       expect(service.snapshot().rows.find(row => row.todo.number === todo.number)?.status.status).toBe('queued');
       for (let i = 0; i < 3; i += 1) await service.flush();
       expect(service.queuedFor('s1-orch')).toEqual([]);
@@ -565,6 +737,7 @@ describe('TodoService', () => {
       now += 10_000;
       await service.loadTick();
       expect(host.paused).toEqual([['s2-orch']]);
+      // oxlint-disable-next-line pane/no-bare-todo-number -- this test's TodoService holds one machine's to-dos.
       expect(service.snapshot().rows.find(row => row.todo.number === second.number)?.status.reason).toBe('paused for load · resumes when load comes down');
     });
 
@@ -574,6 +747,50 @@ describe('TodoService', () => {
       await service.create({ title: 'A' }, person);
       for (let i = 0; i <= 7; i += 1) { await service.loadTick(); now += 10_000; }
       expect((await service.create({ title: 'B' }, person)).loadHold).toBeNull();
+    });
+  });
+
+  describe('To-dos off and back on (T-39)', () => {
+    it('while off, no tick, wake, supervisor rung or message runs, and launch resume waits', async () => {
+      const todo = await service.create({ title: 'Quiet' }, person);
+      const typed = host.typed.length;
+      host.todosEnabled = false;
+      for (let minute = 0; minute < 45; minute += 1) {
+        now += 60_000;
+        await service.fastTick();
+        await service.wakeTick();
+        await service.loadTick();
+        await service.supervisorPass();
+      }
+      await service.comment(todo.number, 'are you there?', person);
+      await service.flush();
+      expect(host.typed.length).toBe(typed);
+      expect(host.restarted).toEqual([]);
+      expect(host.cards).toEqual([]);
+      expect(await service.resumeOnLaunch('launch')).toEqual({ restarted: 0, queued: 0 });
+      expect(service.launchHasResumed).toBe(false);
+    });
+
+    it('turned back on, a to-do already on the ladder starts its whole quiet episode again and its stuck card closes', async () => {
+      const todo = await service.create({ title: 'Quiet' }, person);
+      for (let minute = 0; minute <= 45 && host.cards.length === 0; minute += 1) {
+        now += 60_000;
+        await service.fastTick();
+        await service.supervisorPass();
+      }
+      expect(host.cards).toHaveLength(1);
+      expect(service.get(todo.number)).toMatchObject({ episodeReminders: expect.any(Number) });
+      expect(service.get(todo.number)?.stuckSince).not.toBeNull();
+
+      now += 80 * 60_000; // off for 80 minutes
+      service.restartClocksAfterTurnedOn();
+
+      expect(host.closed.map(card => card.id)).toEqual([host.cards[0].id]);
+      expect(service.get(todo.number)).toMatchObject({ lastProgressAt: now, stuckSince: null, episodeReminders: 0, episodeRestarts: 0, stuckCardId: null });
+      expect(service.detail(todo.number).activity.at(-1)?.body).toBe('To-dos was turned back on: its quiet time starts again now');
+      const restarts = host.restarted.length;
+      await service.supervisorPass();
+      expect(host.restarted.length).toBe(restarts);
     });
   });
 

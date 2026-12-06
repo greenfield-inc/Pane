@@ -6,6 +6,7 @@ import type {
   RemoteConnectionCheckRow,
   RemoteConnectionCheckStage,
   RemotePaneConnectionProfile,
+  RemoteVersionNotice,
 } from '../../../../shared/types/remoteDaemon';
 import type { RemotePaneFailedCheck } from '../../services/remoteAnalytics';
 import type { TailnetMachineLookup, WorkspaceProbe } from '../../services/tailnetMachines';
@@ -14,9 +15,7 @@ import type { HostHealthCheck } from './remotePaneClient';
 /** The commands a fix runs on a host. Each is fixed text; no user input reaches it. */
 const HOST_FIX_COMMANDS = {
   startDaemon: 'npx --yes runpane@latest daemon repair --yes',
-  updateDaemon: 'npx --yes runpane@latest update && npx --yes runpane@latest daemon repair --yes',
   openPaneOnMac: 'open -a Pane',
-  updatePane: 'npx --yes runpane@latest update',
 } as const;
 
 const SSH_CONNECT_TIMEOUT_S = 10;
@@ -174,33 +173,27 @@ export async function probeHost(
 }
 
 /**
- * The version row, from the host's ready event. A host older than this field reports none; it
- * predates this check, so it is older than this app.
+ * Which side runs the older Pane, from the host's ready event; null when the versions match. A host
+ * older than that field reports none; it predates this check, so it is older than this app.
  */
-export async function versionRow(
-  profile: RemotePaneConnectionProfile,
-  hostVersion: string | null,
-  appVersion: string,
-  dependencies: Pick<ConnectionCheckDependencies, 'listSshHosts'>,
-): Promise<{ row: RemoteConnectionCheckRow; target: { alias: string; command: string } | null }> {
-  const host = profile.label;
+export function versionNotice(hostVersion: string | null, appVersion: string): RemoteVersionNotice | null {
   const order = hostVersion ? compareVersions(hostVersion, appVersion) : -1;
-  if (order === 0) return { row: { stage: 'version', status: 'passed', label: 'Versions match', metric: appVersion }, target: null };
-  if (order > 0) {
-    return {
-      row: { stage: 'version', status: 'warning', label: `This Pane is older than ${host} (${hostVersion})`, fix: { kind: 'update-pane', label: 'Update Pane' } },
-      target: null,
-    };
-  }
-  const command = profile.tailnetMachine ? HOST_FIX_COMMANDS.updatePane : HOST_FIX_COMMANDS.updateDaemon;
-  const fix = await hostFix(profile, dependencies, command, 'Update it');
-  return {
-    row: { stage: 'version', status: 'warning', label: `${host} runs an older Pane (${hostVersion ?? 'version unknown'})`, ...fix.row },
-    target: fix.target,
-  };
+  if (order === 0) return null;
+  return { older: order > 0 ? 'app' : 'host', hostVersion, appVersion };
 }
 
-/** "Start it" or "Update it" when exactly one SSH host matches; otherwise the command to copy. */
+/**
+ * The version row. A difference never stops the connect (D-2): the row passes and says which side
+ * is older, and the machine's row keeps the note after the card closes. No protocol rule refuses a
+ * version gap; a command an older host lacks answers `ERR_HOST_OUTDATED` when it is used.
+ */
+export function versionRow(profile: RemotePaneConnectionProfile, notice: RemoteVersionNotice | null, appVersion: string): RemoteConnectionCheckRow {
+  if (!notice) return { stage: 'version', status: 'passed', label: 'Versions match', metric: appVersion };
+  const label = notice.older === 'app' ? `This Pane is older than ${profile.label}` : `${profile.label} runs an older Pane`;
+  return { stage: 'version', status: 'passed', label, metric: notice.hostVersion ?? 'version unknown' };
+}
+
+/** "Start it" when exactly one SSH host matches; otherwise the command to copy. */
 async function hostFix(
   profile: RemotePaneConnectionProfile,
   dependencies: Pick<ConnectionCheckDependencies, 'listSshHosts'>,

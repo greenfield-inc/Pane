@@ -7,6 +7,7 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
 
 - `main/` Electron main process · `frontend/` React + Vite renderer ·
   `shared/` types · `tests/` Playwright · `packages/runpane{,-py}` the CLI ·
+  `packages/pane-cloud-contract` the Pane Cloud service and fleet APIs ·
   `mobile/` Capacitor companion
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pieces fit
 - [CONTRIBUTING.md](CONTRIBUTING.md): setup, tests, debugging, PRs
@@ -42,6 +43,10 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
   data. `PANE_DIR` does not isolate Electron's browser profile; see
   [Running a dev build safely](CONTRIBUTING.md#running-a-dev-build-safely).
 - Never release, publish, deploy or migrate real data unless asked.
+- Start programs through `CommandRunner`/`CommandExecutor`. Where you must
+  call `spawn`, `execFile` or a PTY yourself in a project folder, name the
+  program with `main/src/utils/windowsProgram.ts` (never a bare `git` or
+  `cmd.exe`): Windows would run a file of that name from the repository.
 - No explicit `any`; blocking lint is the floor, with no broad suppressions
   ([docs/lint/anti-slop.md](docs/lint/anti-slop.md)).
 - Dependencies changed: run `pnpm run generate-notices` and commit `NOTICES`.
@@ -99,8 +104,6 @@ To free disk or memory, run `runpane machine health` and delete only with `runpa
 Loops: before `runpane loops create` or `loops update`, read its `--help`. A loop runs while the person is away, so it reaches them only through cards that wait, keeps a ledger so it never repeats itself, and keeps its prompt in a file.
 
 To-dos: `runpane todos` (or the `todos_*` MCP tools) is a work list Pane keeps moving. Attach every plan, mock-up, design, PR, findings file and decision page you produce or rely on, as soon as it exists, with `runpane todos attach <T-n> <file|url>`; ask questions about a to-do with `--todo <T-n>`; to check back later (after a deploy, or for a reply), snooze it with `runpane todos snooze <T-n> --until <time> --note <text>` instead of waiting in a turn; `runpane docs read --doc docs/TODOS.md` has the rest.
-
-Profiles: a profile is a team of agents and a fixed workflow in one file. Once Profiles is on (Settings › Advanced › Profiles), `runpane profiles list` shows them, `profiles launch <name> --prompt <text> --yes` runs one (Pane opens each step as a tab), and an agent in a profile step ends it with `"$PANE_RUNPANE_BIN" report --outcome "<outcome>"`, using one of the outcomes its first message lists.
 
 CLI: `npm i -g runpane` (or `npx --yes runpane@latest`), then `runpane doctor --json`. Full command reference: `runpane agent-context --json`.
 

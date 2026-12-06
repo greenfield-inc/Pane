@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A raised card or tile on a System widget's surface: Material You's secondary container at 60%. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+  <item android:alpha="0.6" android:color="@color/glance_colorSecondaryContainer" />
+</selector>

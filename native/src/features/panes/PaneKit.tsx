@@ -4,6 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/theme';
 import { Icon, Skeleton, Text } from '@/ui';
+import { Focusable } from '@/features/controller/Focusable';
+import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { ScopeRing } from '@/features/controller/FocusScope';
 
 /**
  * The PWA's drawer and dialog pieces (frontend/src/remote/components) that the
@@ -11,11 +15,13 @@ import { Icon, Skeleton, Text } from '@/ui';
  */
 
 /** `rounded-md p-2` icon button; `size` is its square footprint. */
-export function IconButton({ label, onPress, testID, disabled, size = 32, children }: {
+export function IconButton({ label, onPress, testID, disabled, expanded, size = 32, children }: {
   label: string;
   onPress: () => void;
   testID?: string;
   disabled?: boolean;
+  /** Set on a button that shows or hides rows. */
+  expanded?: boolean;
   size?: number;
   children: ReactNode;
 }) {
@@ -25,7 +31,7 @@ export function IconButton({ label, onPress, testID, disabled, size = 32, childr
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, expanded }}
       disabled={disabled}
       hitSlop={Math.max(0, (44 - size) / 2)}
       onPress={onPress}
@@ -124,6 +130,7 @@ export function SheetButton({ title, onPress, variant = 'plain', loading, disabl
   const inactive = disabled || loading;
   const color = variant === 'primary' ? theme.colors.onAccent : variant === 'danger' ? theme.colors.danger : theme.colors.textSecondary;
   return (
+    <Focusable style={style} enabled={!inactive} onActivate={onPress}>
     <Pressable
       testID={testID}
       accessibilityRole="button"
@@ -139,12 +146,12 @@ export function SheetButton({ title, onPress, variant = 'plain', loading, disabl
           borderColor: variant === 'danger' ? theme.colors.border : 'transparent',
           opacity: inactive ? 0.6 : pressed && variant === 'primary' ? 0.85 : 1,
         },
-        style,
       ]}
     >
       {loading ? <ActivityIndicator size="small" color={color} /> : null}
       <Text variant="callout" style={[styles.bold, { color }]}>{title}</Text>
     </Pressable>
+    </Focusable>
   );
 }
 
@@ -153,15 +160,18 @@ export function SheetButton({ title, onPress, variant = 'plain', loading, disabl
  * bordered footer. The ScrollView must be the sheet's root view (see
  * src/ui/Sheet.tsx); on Android the footer follows the content to stay on screen.
  */
-export function DialogSheet({ title, onClose, closeDisabled, footer, children, testID }: {
+export function DialogSheet({ title, onClose, closeDisabled, footer, children, testID, connectionBar = true }: {
   title: string;
   onClose: () => void;
   closeDisabled?: boolean;
   footer: ReactNode;
   children: ReactNode;
   testID?: string;
+  /** False for a sheet about another saved machine: the bar speaks for the one the phone is on. */
+  connectionBar?: boolean;
 }) {
   const theme = useTheme();
+  const { notice, retry } = useConnectionPresence();
   const insets = useSafeAreaInsets();
   const divider = { borderColor: theme.colors.border };
   return (
@@ -178,8 +188,11 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
           <Icon ios="xmark" android="close" size={16} />
         </IconButton>
       </View>
+      {/* A sheet covers its screen's bar, so it says for itself why nothing loads or sends. */}
+      {connectionBar ? <ConnectionBar notice={notice} onRetry={retry} /> : null}
       {children}
       <View style={[styles.sheetFooter, divider, { paddingBottom: Math.max(insets.bottom, 20) }]}>{footer}</View>
+      <ScopeRing />
     </ScrollView>
   );
 }
