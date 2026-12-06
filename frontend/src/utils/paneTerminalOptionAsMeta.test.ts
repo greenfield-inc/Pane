@@ -1,15 +1,26 @@
+import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { TerminalOptionAsMeta } from '../../../shared/terminal/terminalKeyPolicy';
-import type { PaneTerminalHost, TerminalKeyEvent } from './paneTerminal';
+import {
+  applyPaneTerminalKeyboard,
+  attachPaneTerminalKeys,
+  noteFocusMoved,
+  paneTerminalKeyboardOptions,
+  type PaneTerminalHost,
+  type TerminalKeyEvent,
+} from './paneTerminal';
 
 /**
  * Option as Meta, end to end on a Mac: real xterm, the key handler
- * `createPaneTerminal` attaches, and the bytes xterm then sends for the key.
+ * `createPaneTerminal` attaches (`attachPaneTerminalKeys`), and the bytes
+ * xterm then sends for the key.
  *
- * xterm decides at load whether it runs on a Mac, from `navigator.platform`,
- * and treats Node as neither Mac nor browser. So this file loads xterm afresh
- * with a Mac `navigator` and a `process` that hides the one field xterm tells
- * Node by (`title`). Nothing here presses a real Mac keyboard.
+ * xterm decides once, when it loads, whether it runs on a Mac, from
+ * `navigator.platform`, and treats Node as neither Mac nor browser. So this
+ * file loads its own copy of xterm under a Mac `navigator` and a `process`
+ * that hides the one field xterm tells Node by (`title`); the copy every
+ * other test file shares is left as it was. Nothing here presses a real Mac
+ * keyboard.
  */
 type KeyDown = TerminalKeyEvent & { keyCode: number; repeat: boolean };
 
@@ -19,18 +30,27 @@ interface XtermCore {
   _keyboardService: { evaluateKeyDown(event: KeyDown): { key?: string } };
 }
 
-let paneTerminal: typeof import('./paneTerminal');
+let macXterm: typeof import('@xterm/xterm');
 
-beforeAll(async () => {
+beforeAll(() => {
+  const require = createRequire(import.meta.url);
+  const id = require.resolve('@xterm/xterm');
+  const shared = require.cache[id];
   vi.stubGlobal('navigator', { platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', language: 'en-US' });
   vi.stubGlobal('process', new Proxy(process, { has: (target, key) => key !== 'title' && key in target }));
-  vi.resetModules();
-  paneTerminal = await import('./paneTerminal');
+  try {
+    delete require.cache[id];
+    // SAFETY: the same package the import type names, evaluated a second time.
+    macXterm = require('@xterm/xterm') as typeof import('@xterm/xterm');
+  } finally {
+    if (shared) require.cache[id] = shared;
+    else delete require.cache[id];
+    vi.unstubAllGlobals();
+  }
 });
 
 afterAll(() => {
   vi.unstubAllGlobals();
-  vi.resetModules();
 });
 
 const event = (init: Pick<KeyDown, 'type' | 'key' | 'code' | 'keyCode' | 'altKey'>): KeyDown => ({
@@ -51,7 +71,9 @@ const optionB = () => event({ type: 'keydown', key: '∫', code: 'KeyB', keyCode
 const ESC = '\x1b';
 
 function open(optionAsMeta: TerminalOptionAsMeta, intercept?: PaneTerminalHost['intercept']) {
-  const terminal = paneTerminal.createPaneTerminal({ cols: 80, rows: 24 }, { kittyKeyboard: true, optionAsMeta, ctrlCCopiesSelection: false }, {
+  const keyboard = { kittyKeyboard: true, optionAsMeta, ctrlCCopiesSelection: false };
+  const terminal = new macXterm.Terminal({ cols: 80, rows: 24, ...paneTerminalKeyboardOptions(keyboard) });
+  attachPaneTerminalKeys(terminal, keyboard, {
     platform: 'mac',
     registry: null,
     bindings: () => ({
@@ -118,7 +140,7 @@ describe('Option as Meta on a Mac: the bytes Option+B sends', () => {
     const { press, handler, terminal } = open('left');
     // Left Option+Space opens a launcher: the terminal sees Option go down, never up.
     press(optionDown('left'));
-    paneTerminal.noteFocusMoved();
+    noteFocusMoved();
     // Back in the terminal, right Option+B must type the layout's character, not send Escape b.
     press(optionDown('right'));
     expect(press(optionB())).toBeUndefined();
@@ -132,7 +154,7 @@ describe('Option as Meta on a Mac: the bytes Option+B sends', () => {
   it('applies a changed setting to an open terminal', () => {
     const { optionBWith, terminal } = open('off');
     expect(optionBWith('left')).toBeUndefined();
-    paneTerminal.applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'both', ctrlCCopiesSelection: false });
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'both', ctrlCCopiesSelection: false });
     expect(optionBWith('left')).toBe(`${ESC}b`);
     terminal.dispose();
   });

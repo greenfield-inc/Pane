@@ -249,10 +249,19 @@ export function createPaneTerminal(
   host: PaneTerminalHost,
 ): Terminal {
   const terminal = new Terminal({ ...options, ...paneTerminalKeyboardOptions(keyboard) });
+  attachPaneTerminalKeys(terminal, keyboard, host);
+  return terminal;
+}
+
+/**
+ * Gives a terminal Pane's key handler and starts following its keyboard
+ * settings. `createPaneTerminal` calls it; exported so a test can attach the
+ * same handler to an xterm it loaded itself.
+ */
+export function attachPaneTerminalKeys(terminal: Terminal, keyboard: PaneTerminalKeyboard, host: PaneTerminalHost): void {
   trackPaneTerminalKeyboard(terminal, keyboard);
   terminal.attachCustomKeyEventHandler(event => {
     syncOptionAsMeta(terminal, event);
     return handleTerminalKey(event, terminal, host);
   });
-  return terminal;
 }
