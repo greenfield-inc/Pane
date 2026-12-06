@@ -47,6 +47,8 @@ const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
   'permission:request',
   'permission:resolved',
   'process:ended',
+  // A profile changed on this computer, so a desktop syncing with it sends the change on (T-63 PR 6).
+  'profiles:changed',
   'project-script-changed',
   'project-script-closing',
   'remote:settings-changed',
@@ -55,6 +57,8 @@ const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
   'session-logs-cleared',
   'script-closing',
   'script-session-changed',
+  // A chat Session's host snapshot changed (T-116): the owner's other machines read it again.
+  'session-snapshot:changed',
 ]);
 
 export function isPaneDaemonEventChannel(channel: string): boolean {

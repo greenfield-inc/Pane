@@ -46,7 +46,7 @@ asks, or only shows it.
 | Tier | Items | Rule |
 | --- | --- | --- |
 | 1 · automatic | Rollback copies and staged app copies of an update that a newer completed update replaced (the newest completed one always stays); Pane's own database migration backups once 30 days old and the database has opened cleanly since; archive cleanup jobs that failed (retried once a day) | Pane made it and nothing can use it now. Runs after each storage scan. Each run is listed under Recent cleanups. |
-| 2 · ask | Finished Panes (PR merged or closed, folder missing, or idle 14 days); folders at an archived Pane's path that git confirms were its worktree; agent temp folders of Panes that are gone, and agent temp items nobody touched for 2 days; scratch of paused Panes; pausing idle Panes under memory pressure; processes that left a Pane's tab; stopping or restarting a leaking process | A card or Resources lists each item with its size and reason. Archiving finished Panes, clearing agent temp, clearing paused scratch, removing archived Panes' folders and pausing idle Panes each have a switch in Settings › Machine health to do it automatically; every switch ships off. Pane never stops a process unless you choose to. |
+| 2 · ask | Finished Panes (PR merged or closed, folder missing, or idle 14 days); folders at an archived Pane's path that git confirms were its worktree; folders a failed worktree removal left at an archived Pane's path (git no longer lists them, they hold no checkout, and nothing in them changed for a day); agent temp folders of Panes that are gone, and agent temp items nobody touched for 2 days; scratch of paused Panes; pausing idle Panes under memory pressure; processes that left a Pane's tab; stopping or restarting a leaking process | A card or Resources lists each item with its size and reason. Archiving finished Panes, clearing agent temp, clearing paused scratch, removing archived Panes' folders and pausing idle Panes each have a switch in Settings › Machine health to do it automatically; every switch ships off. No switch covers folders a failed removal left behind: Pane removes those only when you choose Clear or run `runpane machine cleanup --kind orphaned-worktree-folder --yes`. Pane never stops a process unless you choose to. |
 | 3 · show only | Worktrees Pane did not create; files in Pane's data folder Pane did not write (such as database copies made by repair agents); other tools' data (`~/.claude`, `~/.codex`, npm cache, pnpm store, Xcode simulators); WSL disk images | Shown with size, owner and the command that frees it. Pane never deletes them, and `runpane machine cleanup` refuses them. |
 
 Before it touches anything, Pane checks again, right then:
@@ -60,7 +60,9 @@ Before it touches anything, Pane checks again, right then:
   and says why.
 - It checks again that the item still belongs to whom the scan said: an agent
   temp folder a newer Pane now uses, or a folder created at an archived Pane's
-  path after it was archived, is skipped.
+  path after it was archived, is skipped. A folder a failed removal left is
+  skipped once git lists it again, it holds a `.git`, or something in it
+  changed in the last day.
 - It stops a process only if its pid and start time still match what Pane
   saw, so a reused pid is never hit.
 
@@ -216,7 +218,7 @@ the Pane is archived.
 | --- | --- | --- | --- | --- |
 | Memory signal | kernel pressure level | available memory | PSI, else MemAvailable | the Windows host's |
 | Process memory | footprint for leaks, resident size elsewhere | working set | resident size | resident size, read inside the distro |
-| Deleting `node_modules` frees | only blocks that changed: Pane clones node_modules with APFS, so the listed size is an upper bound | its full size | its full size (less on btrfs or XFS reflinks) | space inside the WSL disk image |
+| Deleting `node_modules` frees | only blocks that changed: Pane clones node_modules with APFS, so the listed size is an upper bound | its full size; far less in a pnpm project, where Pane leaves node_modules to the install and most files are links into pnpm's store | its full size (less on btrfs or XFS reflinks); far less in a pnpm project, as on Windows | space inside the WSL disk image |
 
 The WSL disk image (`ext4.vhdx`) grows and does not shrink by itself. Resources
 lists it in tier 3 with its size. To shrink it, run `wsl --shutdown`, then

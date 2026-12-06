@@ -5,12 +5,13 @@ import path from 'path';
 import { promisify } from 'util';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { getShellPath } from '../../utils/shellPath';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
 
 const run = promisify(execFile);
 
 /** Where a moved Pane's ignored files wait in its repository until Restore here (`.git/pane-moved/<pane id>`). */
 async function keptFolder(worktreePath: string, paneId: string): Promise<string> {
-  const { stdout } = await run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: worktreePath, env: { ...process.env, PATH: getShellPath() } });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd: worktreePath, path: getShellPath() }), ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: worktreePath, env: { ...process.env, PATH: getShellPath() } });
   return path.join(stdout.trim(), 'pane-moved', paneId);
 }
 

@@ -20,22 +20,30 @@ export const RELAY_MAX_RECONNECT_DELAY_MS = 5_000;
 const RELAY_SLOW_AFTER_MS = 60 * 60_000;
 const RELAY_SLOW_MAX_DELAY_MS = 60_000;
 
-/** A computer reached through a relay is never given up on while the app is open (D-15); only a revoked token stops it. */
-export function relayRecoveryCycle(maxDelayMs = RELAY_MAX_RECONNECT_DELAY_MS): RecoveryCycle {
-  return new RecoveryCycle(Math.random, Number.POSITIVE_INFINITY, maxDelayMs, { afterMs: RELAY_SLOW_AFTER_MS, maxDelayMs: RELAY_SLOW_MAX_DELAY_MS });
+/**
+ * A computer reached through a relay is never given up on while the app is open (D-15); only a revoked token stops it.
+ * `unansweredSlowAfterMs`: a computer that has not answered once slows to the once-a-minute retry
+ * after this long instead of an hour. For a connection nobody is looking at.
+ */
+export function relayRecoveryCycle(maxDelayMs = RELAY_MAX_RECONNECT_DELAY_MS, unansweredSlowAfterMs?: number): RecoveryCycle {
+  return new RecoveryCycle(Math.random, Number.POSITIVE_INFINITY, maxDelayMs, { afterMs: RELAY_SLOW_AFTER_MS, maxDelayMs: RELAY_SLOW_MAX_DELAY_MS, unansweredAfterMs: unansweredSlowAfterMs });
 }
 
 /** One outage budget. A handshake never resets it; only completed restoration does. */
 export class RecoveryCycle {
   private startedAt: number | null = null;
   private attempt = 0;
+  private answered = false;
 
   constructor(
     private readonly random: () => number = Math.random,
     private readonly durationMs = 300_000,
     private readonly maxDelayMs = 30_000,
-    /** Once the outage has lasted `afterMs`, retries wait up to this `maxDelayMs` instead. */
-    private readonly slow?: { afterMs: number; maxDelayMs: number },
+    /**
+     * Once the outage has lasted `afterMs`, retries wait up to this `maxDelayMs` instead. Until the
+     * host has answered once, `unansweredAfterMs` stands in for `afterMs` when it is given.
+     */
+    private readonly slow?: { afterMs: number; maxDelayMs: number; unansweredAfterMs?: number },
   ) {}
 
   get remainingMs(): number {
@@ -47,12 +55,15 @@ export class RecoveryCycle {
     const remaining = this.remainingMs;
     if (!remaining) return null;
     const outageMs = Date.now() - (this.startedAt ?? Date.now());
-    const cap = this.slow && outageMs >= this.slow.afterMs ? this.slow.maxDelayMs : this.maxDelayMs;
+    const slowAfterMs = this.answered ? this.slow?.afterMs : this.slow?.unansweredAfterMs ?? this.slow?.afterMs;
+    const cap = this.slow && slowAfterMs !== undefined && outageMs >= slowAfterMs ? this.slow.maxDelayMs : this.maxDelayMs;
     return Math.min(remaining, backoffDelayMs(this.attempt++, this.random, cap));
   }
 
-  reset(): void {
+  /** Ends the outage. `answered`: a restoration completed, so the host has answered and its later outages get the full quick window. */
+  reset(answered = false): void {
     this.startedAt = null;
     this.attempt = 0;
+    if (answered) this.answered = true;
   }
 }

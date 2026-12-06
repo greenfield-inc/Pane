@@ -8,6 +8,9 @@ import { answeredItems, approvalAt, approvalItems, isWithAgent, staleItems, type
 import { paneAgent, paneDisplayStatus, type AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import type { ProjectWithPanes } from '@/features/panes/paneList';
 
+/** A machine's lists besides its projects, each its own read. */
+export type MachinePart = 'statuses' | 'permissions' | 'notify' | 'sessions';
+
 /** What home lists for one machine; every read but the projects may be missing. */
 export interface MachineSnapshot {
   projects: ProjectWithPanes[];
@@ -16,6 +19,11 @@ export interface MachineSnapshot {
   notify?: NotifySharedState;
   /** Orchestrator Sessions; missing on hosts without them. */
   sessions?: OrchestrationSessionRecord[];
+  /**
+   * The lists whose read failed this time (it timed out, say): each holds its last answer, or
+   * nothing when there is none. Left out when every read answered.
+   */
+  missed?: readonly MachinePart[];
 }
 
 /** One saved machine's rows for All machines. */

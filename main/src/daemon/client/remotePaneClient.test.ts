@@ -5,7 +5,7 @@ import path from 'path';
 import { readFileSync } from 'fs';
 import { createHash, X509Certificate } from 'crypto';
 import { EventEmitter } from 'events';
-import { type LookupFunction } from 'net';
+import net, { type LookupFunction } from 'net';
 import { hostname as getOsHostname } from 'os';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig, type RemotePaneConnectionState } from '../../../../shared/types/remoteDaemon';
@@ -462,6 +462,40 @@ describe('RemotePaneClient', () => {
     await client.disconnect();
   });
 
+  it('retries at once after an attempt that Retry now found already in flight, instead of waiting out the backoff', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'profile-retry-mid-attempt',
+      label: 'Remote host',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, {
+      initialHandshakeTimeoutMs: 150,
+      onConnectionStateChange(status) {
+        connectionStates.push(status);
+      },
+    });
+    await client.connect({ retryOnInitialFailure: false });
+
+    // The host goes quiet: each attempt opens a stream that never says ready, then times out.
+    server.setEmitReadyEvent(false);
+    server.closeEventStream();
+    // The third stream is the second retry; the one after it would wait about 2 s.
+    await waitFor(() => server.getEventRequestCount() === 3, 3_000);
+
+    // The host is back while that attempt is still in flight, and something asks for a retry now.
+    server.setEmitReadyEvent(true);
+    const asked = Date.now();
+    await client.retryNow();
+    await waitFor(() => connectionStates.at(-1) === 'connected', 3_000);
+    expect(Date.now() - asked).toBeLessThan(1_000);
+
+    await client.disconnect();
+  });
+
   it('stays quiet while suspended for system sleep and reconnects on resume', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);
@@ -800,6 +834,40 @@ describe('RemotePaneClientController', () => {
     expect(controller.getConnectionState().status).toBe('restoring');
     controller.acknowledgeRestore(11, restoreId);
     await waitFor(() => controller.getConnectionState().status === 'connected');
+    await controller.switchToLocalMode();
+  });
+
+  it('sends the reads a restoring window makes, and still refuses a write until the workspace is restored', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    config.client = { mode: 'remote', activeProfileId: 'restoring', profiles: [
+      { id: 'restoring', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' },
+    ] };
+    const controller = createController();
+    let restoreId = 0;
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (channel === 'remote-daemon:resync-required') {
+          restoreId = decodeBoundary(payload, boundary.object({ restoreId: boundary.number })).restoreId;
+        }
+      } },
+    });
+    await waitFor(() => restoreId > 0);
+    expect(controller.getConnectionState().status).toBe('restoring');
+    const local = async () => { throw new Error('ran on this computer'); };
+
+    for (const channel of ['sessions:get-pane-order', 'sessions:get-resumable', 'archive:get-progress', 'ssh-hosts:list', 'terminal:get-shell-settings', 'pane-chat:intro-offer', 'sessions:set-active-session']) {
+      await expect(controller.invoke(channel, [], local)).resolves.toMatchObject({ channel });
+    }
+    // A write may name a tab of the machine the window just left, so it waits for the restore.
+    await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).rejects.toMatchObject({ code: 'ERR_REMOTE_OFFLINE' });
+
+    controller.acknowledgeRestore(10, restoreId);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).resolves.toMatchObject({ channel: 'terminal:saveSnapshot' });
     await controller.switchToLocalMode();
   });
 
@@ -1271,6 +1339,153 @@ describe('RemotePaneClientController', () => {
   });
 });
 
+describe('RemotePaneClientController switches fast (T-128)', () => {
+  it('skips the connection checklist for a machine that answered in the last 30 s, and runs it for one that did not', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    const studio = { id: 'studio-mac', label: 'Studio Mac', routes: [{ id: `public:${server.baseUrl}`, kind: 'public' as const, source: 'link' as const, baseUrl: server.baseUrl, token: 'test-token' }] };
+    config.client.computers = [studio];
+    const controller = createController();
+    let checklistShown = false;
+    controller.initialize({ configManager: createConfigManagerStub(config), rendererEventSink: { send() {
+      if (controller.getConnectionState().check) checklistShown = true;
+    } } });
+    let fresh = true;
+    const asked: Array<[string, number]> = [];
+    controller.setRecentAnswers((computerId, ms) => {
+      asked.push([computerId, ms]);
+      return fresh ? { routeId: studio.routes[0].id, baseUrl: server.baseUrl } : null;
+    });
+
+    await controller.activateProfile(primaryProfile(studio));
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    expect(asked).toEqual([['studio-mac', 30_000]]);
+    expect(checklistShown).toBe(false);
+
+    await controller.switchToLocalMode();
+    fresh = false;
+    await controller.activateProfile(primaryProfile(studio));
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    expect(checklistShown).toBe(true);
+    await controller.switchToLocalMode();
+  });
+
+  it('dials the address the machine\'s live connection uses, without a Tailscale lookup, and looks it up only when that dial fails', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const tailscale = { id: 'tailscale:https://studio-mac.tail1234.ts.net:8443', kind: 'tailscale' as const, source: 'found' as const, baseUrl: 'https://studio-mac.tail1234.ts.net:8443', token: 'test-token', tailnetMachine: 'studio-mac', tailnetDomain: 'tail1234.ts.net' };
+    const studio = { id: 'studio-mac', label: 'studio-mac', routes: [tailscale] };
+    const config = createDefaultRemoteDaemonConfig();
+    config.client.computers = [studio];
+    const controller = createController();
+    let lookups = 0;
+    let probes = 0;
+    let checklistShown = false;
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererEventSink: { send() {
+        if (controller.getConnectionState().check) checklistShown = true;
+      } },
+      resolveTailnetMachineUrl: async () => { lookups += 1; return server.baseUrl; },
+      checkDependencies: { lookupTailnetMachine: async () => { probes += 1; return { kind: 'not-found', reason: 'not in this test' }; } },
+    });
+    let liveUrl = server.baseUrl;
+    controller.setRecentAnswers(() => ({ routeId: tailscale.id, baseUrl: liveUrl }));
+
+    await controller.activateProfile(primaryProfile(studio));
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    expect(lookups).toBe(0);
+    expect(controller.getConnectionState().activeBaseUrl).toBe(server.baseUrl);
+
+    await controller.switchToLocalMode();
+    // The live connection's address stopped answering between its heartbeat and the switch.
+    liveUrl = 'http://127.0.0.1:1';
+    await controller.activateProfile(primaryProfile(studio));
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    expect(lookups).toBe(1);
+    // Review F-6: the first dial's failure isn't diagnosed while the retry dials; only the retry's
+    // own failure would show the checklist.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(probes).toBe(0);
+    expect(checklistShown).toBe(false);
+    await controller.switchToLocalMode();
+  });
+
+  // #1767 Bug 1 in the rig: a config write while the switch dialed (config still said this
+  // computer) disconnected the switch's connection, and the one dialed after it told the
+  // renderer the host had not changed, so the landing never armed.
+  it('keeps the switch\'s own connection through a config write that lands while it dials', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    const studio = { id: 'studio-mac', label: 'Studio Mac', routes: [{ id: `public:${server.baseUrl}`, kind: 'public' as const, source: 'link' as const, baseUrl: server.baseUrl, token: 'test-token' }] };
+    config.client.computers = [studio];
+    const configManager = createConfigManagerStub(config);
+    const controller = createController();
+    const restores: boolean[] = [];
+    let wrote = false;
+    controller.initialize({
+      configManager,
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (!wrote && controller.getConnectionState().status === 'connecting') {
+          wrote = true;
+          // Something unrelated saves config while the switch dials; it still says this computer.
+          queueMicrotask(() => configManager.setRemoteConfig(configManager.getConfig().remoteDaemon));
+        }
+        if (channel === 'remote-daemon:resync-required') {
+          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean })).hostChanged);
+        }
+      } },
+    });
+    controller.setRecentAnswers(() => ({ routeId: studio.routes[0].id, baseUrl: server.baseUrl }));
+
+    // As the switch's IPC handler does: hold syncs, switch, commit the host to config, resync.
+    const release = controller.holdConfigSync();
+    await controller.activateProfile(primaryProfile(studio));
+    expect(wrote).toBe(true);
+    // Another write after the switch connected, before the handler commits: still this computer.
+    configManager.setRemoteConfig(configManager.getConfig().remoteDaemon);
+    configManager.setRemoteConfig({ ...config, client: { ...config.client, mode: 'remote', activeProfileId: studio.id } });
+    controller.commitActivation();
+    release();
+
+    await waitFor(() => restores.length > 0);
+    expect(restores[0]).toBe(true);
+    await controller.switchToLocalMode();
+  });
+
+  it('a switch cancelled part-way leaves the window on its old machine, with no checklist left open', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    const studio = { id: 'studio-mac', label: 'Studio Mac', routes: [{ id: `public:${server.baseUrl}`, kind: 'public' as const, source: 'link' as const, baseUrl: server.baseUrl, token: 'test-token' }] };
+    config.client = { ...config.client, mode: 'remote', activeProfileId: 'studio-mac', computers: [studio] };
+    const controller = createController();
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererEventSink: { send() {} },
+      // The other machine's Tailscale lookup never answers.
+      checkDependencies: { lookupTailnetMachine: () => new Promise(() => undefined) },
+    });
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    expect(controller.cancelActivation('build-box')).toBe(false);
+
+    const switching = controller.activateProfile({
+      id: 'build-box', label: 'build-box', baseUrl: 'https://build-box.tail1234.ts.net:8443', token: '', transport: 'http+sse', tailnetMachine: 'build-box', tailnetDomain: 'tail1234.ts.net',
+    });
+    await waitFor(() => controller.getConnectionState().check?.outcome === 'running');
+    // Only a cancel for the machine being switched to stops it (review F-4).
+    expect(controller.cancelActivation('studio-mac')).toBe(false);
+    expect(controller.cancelActivation('build-box')).toBe(true);
+
+    await expect(switching).rejects.toMatchObject({ code: 'ERR_REMOTE_SWITCH_CANCELLED' });
+    expect(controller.getConnectionState()).toMatchObject({ status: 'connected', activeProfileId: 'studio-mac', check: null });
+    await controller.switchToLocalMode();
+  });
+});
+
 describe('RemotePaneClientController links to host ports', () => {
   const cleanups: Array<() => Promise<void> | void> = [];
   afterEach(async () => {
@@ -1646,6 +1861,142 @@ describe('RemotePaneClient latency', () => {
     }
   });
 
+  it('sends reads to a key-pinned host over one TLS connection, and a write the host cannot run once over its own', async () => {
+    const fixtures = path.join(__dirname, '../relay/__fixtures__');
+    const cert = readFileSync(path.join(fixtures, 'computer.pem'), 'utf8');
+    const server = https.createServer({ cert, key: readFileSync(path.join(fixtures, 'computer.key'), 'utf8') }, (request, response) => {
+      request.resume().on('end', () => response.end(JSON.stringify({ ok: true, result: 'answered' })));
+    });
+    let handshakes = 0;
+    server.on('secureConnection', () => { handshakes += 1; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const { port } = server.address() as import('net').AddressInfo;
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(path.join(fixtures, 'ca.pem'), 'utf8')]);
+    const fingerprint = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64url');
+    const pinned = (pin: string) => new RemotePaneClient({
+      id: 'box', label: 'Box', token: 't', transport: 'http+sse', baseUrl: `https://75rnqtlvttepjja3.relay.test:${port}`,
+      relay: { computerId: '75rnqtlvttepjja3', fingerprint: pin },
+      tunnel: { kind: 'tailscale', tailscaleIp: '127.0.0.1', selected: true },
+    }, { dnsLookup: (_host, _options, callback) => callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), '', 4), requestTimeoutMs: 2_000 });
+    const client = pinned(fingerprint);
+    const stranger = pinned('another-key');
+    try {
+      for (const channel of ['config:get', 'sessions:get-all', 'orchestration-sessions:list']) {
+        await expect(client.invoke(channel, [])).resolves.toBe('answered');
+      }
+      expect(handshakes).toBe(1);
+      // No ready event said this host runs a write once per id, so losing it on a dead connection could not be retried.
+      await expect(client.invoke('panels:rename', ['panel', 'name'])).resolves.toBe('answered');
+      expect(handshakes).toBe(2);
+      // The shared connections check the key like any other: a host with another key gets no request.
+      await expect(stranger.invoke('terminal:setVisibility', ['panel', true, 'viewer'])).rejects.toMatchObject({ code: 'ERR_REMOTE_TRANSPORT' });
+    } finally {
+      await client.disconnect();
+      await stranger.disconnect();
+      tls.setDefaultCACertificates(defaults);
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+    }
+  });
+
+  it('sends a request again on a new connection when the host had closed the kept-alive one it went out on', async () => {
+    const fixtures = path.join(__dirname, '../relay/__fixtures__');
+    const cert = readFileSync(path.join(fixtures, 'computer.pem'), 'utf8');
+    let requests = 0;
+    const server = https.createServer({ cert, key: readFileSync(path.join(fixtures, 'computer.key'), 'utf8') }, (request, response) => {
+      requests += 1;
+      // The second request arrives on the connection the first one left open; the host closes it unanswered.
+      if (requests === 2) { request.socket.destroy(); return; }
+      request.resume().on('end', () => response.end(JSON.stringify({ ok: true, result: `answer ${requests}` })));
+    });
+    let handshakes = 0;
+    server.on('secureConnection', () => { handshakes += 1; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const { port } = server.address() as import('net').AddressInfo;
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(path.join(fixtures, 'ca.pem'), 'utf8')]);
+    const fingerprint = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64url');
+    const states: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'box', label: 'Box', token: 't', transport: 'http+sse', baseUrl: `https://75rnqtlvttepjja3.relay.test:${port}`,
+      relay: { computerId: '75rnqtlvttepjja3', fingerprint },
+      tunnel: { kind: 'tailscale', tailscaleIp: '127.0.0.1', selected: true },
+    }, {
+      dnsLookup: (_host, _options, callback) => callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), '', 4),
+      requestTimeoutMs: 2_000,
+      onConnectionStateChange: (status) => { states.push(status); },
+    });
+    try {
+      // Restore bookkeeping: not retried by its caller, so only this one new connection can save it.
+      const setVisibility = () => client.invoke('terminal:setVisibility', ['panel', true, 'viewer']);
+      await expect(setVisibility()).resolves.toBe('answer 1');
+      await expect(setVisibility()).resolves.toBe('answer 3');
+      expect(requests).toBe(3);
+      expect(handshakes).toBe(2);
+      // The lost try is not a failed request: nothing counted toward a reconnect.
+      expect(states).toEqual([]);
+    } finally {
+      await client.disconnect();
+      tls.setDefaultCACertificates(defaults);
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+    }
+  });
+
+  it('does not send a request again after this window closed the connection, and never shares a connection for a reply or an ack', async () => {
+    const fixtures = path.join(__dirname, '../relay/__fixtures__');
+    const cert = readFileSync(path.join(fixtures, 'computer.pem'), 'utf8');
+    const seen: string[] = [];
+    let holding: (() => void) | null = null;
+    const server = https.createServer({ cert, key: readFileSync(path.join(fixtures, 'computer.key'), 'utf8') }, (request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+        const { channel } = decodeBoundary(JSON.parse(Buffer.concat(chunks).toString('utf8')), boundary.object({ channel: boundary.string }));
+        seen.push(channel);
+        // The host has the visibility call and is still working on it when the window leaves.
+        if (seen.filter((name) => name === 'terminal:setVisibility').length === 2) { holding?.(); return; }
+        response.end(JSON.stringify({ ok: true, result: 'answered' }));
+      });
+    });
+    let handshakes = 0;
+    server.on('secureConnection', () => { handshakes += 1; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const { port } = server.address() as import('net').AddressInfo;
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(path.join(fixtures, 'ca.pem'), 'utf8')]);
+    const fingerprint = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64url');
+    const client = new RemotePaneClient({
+      id: 'box', label: 'Box', token: 't', transport: 'http+sse', baseUrl: `https://75rnqtlvttepjja3.relay.test:${port}`,
+      relay: { computerId: '75rnqtlvttepjja3', fingerprint },
+      tunnel: { kind: 'tailscale', tailscaleIp: '127.0.0.1', selected: true },
+    }, { dnsLookup: (_host, _options, callback) => callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), '', 4), requestTimeoutMs: 2_000 });
+    try {
+      await expect(client.invoke('terminal:setVisibility', ['panel', true, 'viewer'])).resolves.toBe('answered');
+      expect(handshakes).toBe(1);
+      // A reply and an ack each change the host when they run, so each gets a connection nothing else reuses.
+      await expect(client.invoke('terminal:reply', ['panel', 'bytes'])).resolves.toBe('answered');
+      await expect(client.invoke('terminal:ack', ['panel', 12])).resolves.toBe('answered');
+      expect(handshakes).toBe(3);
+
+      const received = new Promise<void>((resolve) => { holding = resolve; });
+      const inFlight = client.invoke('terminal:setVisibility', ['panel', false, 'viewer']);
+      const failed = expect(inFlight).rejects.toBeInstanceOf(Error);
+      await received;
+      expect(handshakes).toBe(3);
+      await client.disconnect();
+      await failed;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(seen).toEqual(['terminal:setVisibility', 'terminal:reply', 'terminal:ack', 'terminal:setVisibility']);
+      expect(handshakes).toBe(3);
+    } finally {
+      await client.disconnect();
+      tls.setDefaultCACertificates(defaults);
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+    }
+  });
+
   it('answers null when the host drops the connection partway through its answer', async () => {
     const server = http.createServer((_request, response) => {
       response.writeHead(200, { 'Content-Length': '100' });
@@ -1661,5 +2012,58 @@ describe('RemotePaneClient latency', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe('RemotePaneClient reads compressed answers (T-127)', () => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+  afterEach(async () => {
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  });
+
+  /** A real host API answering `channel` with `answer`, reached through a relay that counts the bytes the host sends back. */
+  async function hostBehindRelay(channel: string, answer: JsonValue) {
+    const registry = new PaneCommandRegistry();
+    registry.register(channel, () => answer);
+    const hostConfig = createDefaultRemoteDaemonConfig();
+    hostConfig.host.config = { ...hostConfig.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0 };
+    hostConfig.host.clients = [{ id: 'laptop', label: 'Laptop', createdAt: new Date(0).toISOString(), tokenHash: hashRemoteDaemonToken('link-token') }];
+    const host = new PaneRemoteHttpApiServer(registry, { getConfig: () => ({ remoteDaemon: hostConfig }) });
+    await host.start();
+    cleanups.push(() => host.stop());
+    const hostPort = host.getAddress()!.port;
+
+    let bytesFromHost = 0;
+    const sockets = new Set<import('net').Socket>();
+    const relay = net.createServer((client) => {
+      const upstream = net.connect(hostPort, '127.0.0.1');
+      sockets.add(client).add(upstream);
+      upstream.on('data', (chunk: Buffer) => { bytesFromHost += chunk.length; });
+      client.pipe(upstream).pipe(client);
+      client.on('error', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+    });
+    await new Promise<void>(resolve => relay.listen(0, '127.0.0.1', () => resolve()));
+    cleanups.push(() => new Promise<void>((resolve) => {
+      for (const socket of sockets) socket.destroy();
+      relay.close(() => resolve());
+    }));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const relayPort = (relay.address() as import('net').AddressInfo).port;
+    const client = new RemotePaneClient({ id: 'studio', label: 'Studio', baseUrl: `http://127.0.0.1:${relayPort}`, token: 'link-token', transport: 'http+sse' });
+    cleanups.push(() => client.disconnect());
+    return { client, bytesFromHost: () => bytesFromHost };
+  }
+
+  it('asks the host for gzip and reads the compressed answer, so a long list crosses the link small', async () => {
+    const sessions = Array.from({ length: 200 }, (_, index) => ({ id: `session-${index}`, name: `Session ${index}`, goal: 'Ship the small list. '.repeat(20) }));
+    const answer = { success: true, data: { sessions } };
+    const { client, bytesFromHost } = await hostBehindRelay('orchestration-sessions:list', answer);
+
+    const before = bytesFromHost();
+    await expect(client.invoke('orchestration-sessions:list', [{ summary: true }])).resolves.toEqual(answer);
+
+    const raw = Buffer.byteLength(JSON.stringify({ ok: true, result: answer }));
+    expect(bytesFromHost() - before).toBeLessThan(raw / 10);
   });
 });

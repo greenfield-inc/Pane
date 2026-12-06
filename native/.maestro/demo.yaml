@@ -8,6 +8,10 @@ name: Try the demo
     id: demo-badge
 - assertNotVisible: "Allow.*Notifications.*"
 
+# Autopilot's bar is on Home whichever tile is selected: the first launch is on All panes.
+- assertVisible:
+    id: autopilot-row
+
 # A waiting question: open its Cover sheet, then pick a choice on its approval tab; once the agent
 # has it, the screen steps to the next one and the question leaves home's Needs you.
 - tapOn:

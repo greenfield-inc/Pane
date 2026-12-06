@@ -23,6 +23,13 @@ describe('toOverlayHex', () => {
     expect(toOverlayHex('  rgb(13,17,23)  ')).toBe('#0d1117');
   });
 
+  it('reads the color(srgb ...) form Chromium serializes a color-mix() token as', () => {
+    // The Layers plate is --color-window-base, a color-mix() in most rounded themes.
+    expect(toOverlayHex('color(srgb 0.914118 0.922431 0.93098)')).toBe('#e9ebed');
+    expect(toOverlayHex('color(srgb 0 0.5 1 / 0.4)')).toBe('#0080ff');
+    expect(toOverlayHex('color(display-p3 1 0 0)')).toBeNull();
+  });
+
   it('handles percentage channels', () => {
     expect(toOverlayHex('rgb(100%, 0%, 50%)')).toBe('#ff0080');
   });
@@ -32,7 +39,7 @@ describe('toOverlayHex', () => {
   });
 
   it('returns null for notations Electron would reject, so the bridge stays silent', () => {
-    for (const value of ['', '   ', 'transparent', 'oklch(0.2 0.03 260)', 'color(srgb 0 0 0)', 'rgb(1, 2)', 'nonsense']) {
+    for (const value of ['', '   ', 'transparent', 'oklch(0.2 0.03 260)', 'color(display-p3 0 0 0)', 'color(srgb 0 0)', 'rgb(1, 2)', 'nonsense']) {
       expect(toOverlayHex(value)).toBeNull();
     }
   });

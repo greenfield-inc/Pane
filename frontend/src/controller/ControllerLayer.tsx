@@ -174,8 +174,8 @@ export function ControllerLayer() {
   const buttonLetters = useControllerStore(state => state.buttonLetters);
   useEffect(() => { adapterRef.current?.refreshFamilies(); }, [buttonLetters]);
 
-  // The scheme's commands, also bindable to keys in Settings › Shortcuts. Those that act on focus stay
-  // out of Search, which takes focus itself (as send-approval does).
+  // The scheme's commands, also bindable to keys in Settings › Shortcuts. Those that move or press
+  // what has focus stay out of Search, which takes focus itself (as send-approval does).
   useHotkey({ id: 'controller-focus-up', showInPalette: false, label: 'Move Focus Up', category: 'controller', allowInModal: true, action: () => moveControllerFocus('up') });
   useHotkey({ id: 'controller-focus-down', showInPalette: false, label: 'Move Focus Down', category: 'controller', allowInModal: true, action: () => moveControllerFocus('down') });
   useHotkey({ id: 'controller-focus-left', showInPalette: false, label: 'Move Focus Left', category: 'controller', allowInModal: true, action: () => moveControllerFocus('left') });
@@ -193,7 +193,8 @@ export function ControllerLayer() {
   });
   useHotkey({ id: 'controller-back', showInPalette: false, label: 'Back', category: 'controller', allowInModal: true, action: goBack });
   useHotkey({ id: 'controller-switch-column', showInPalette: false, label: 'Switch Split Column', category: 'controller', action: switchColumn });
-  useHotkey({ id: 'dictate-hold', showInPalette: false, label: 'Dictate (start or stop)', category: 'controller', allowInModal: true, action: () => dictationRef.current.toggle() });
+  // Dictate has a default key and is in Search: run from there, focus is back in the tab by the time it starts.
+  useHotkey({ id: 'dictate-hold', label: 'Dictate (start or stop)', category: 'controller', allowInModal: true, action: () => dictationRef.current.toggle() });
   useHotkey({ id: 'send-draft', showInPalette: false, label: 'Send Draft', category: 'controller', allowInModal: true, action: sendDraft });
   useHotkey({
     id: 'open-key-pad',

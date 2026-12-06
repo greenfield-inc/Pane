@@ -42,7 +42,8 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
   ));
 }
 
-function toPickedFile(uri: string, name: string, mimeType: string): PickedFile {
+/** A file on the phone, by its `file://` path, ready to upload. */
+export function toPickedFile(uri: string, name: string, mimeType: string): PickedFile {
   const file = new File(uri);
   return {
     uri,
