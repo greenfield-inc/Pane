@@ -164,15 +164,15 @@ export function KeyboardShortcutMap({
             </tbody>
           ))}
           {visibleReference.length > 0 && (
-            <tbody aria-label="Terminal and native shortcuts">
+            <tbody aria-label="Fixed keys">
               <tr><th colSpan={5} scope="colgroup" className="bg-surface-secondary/60 px-3 py-1 text-[11px] font-medium text-text-tertiary">
-                Terminal / native — not remappable
+                Fixed keys: these cannot be changed
               </th></tr>
               {visibleReference.map((reference) => (
                 <tr key={reference.id} className="border-t border-border-secondary text-text-secondary">
                   <td className="px-3 py-2">{reference.label}</td>
                   <td className="px-3 py-2"><Kbd size="sm">{formatKeyDisplay(reference.chord)}</Kbd></td>
-                  <td colSpan={3} className="px-3 py-2 text-xs text-text-tertiary">Owned by the terminal or the view</td>
+                  <td colSpan={3} className="px-3 py-2 text-xs text-text-tertiary">Owned by the view</td>
                 </tr>
               ))}
             </tbody>
