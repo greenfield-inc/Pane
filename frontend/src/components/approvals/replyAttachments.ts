@@ -77,13 +77,6 @@ function subscribe(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** Test seam: forgets every draft's attachments. */
-export function resetReplyAttachmentsForTest(): void {
-  drafts.clear();
-  removedIds.clear();
-  for (const listener of listeners) listener();
-}
-
 export interface ReplyAttachments {
   attachments: readonly ReplyAttachment[];
   /** Files still copying: Send waits for them. */
