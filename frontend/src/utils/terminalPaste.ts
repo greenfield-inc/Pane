@@ -33,6 +33,8 @@ export interface TerminalPasteTarget {
   isRemoteMode(): boolean;
   isCliPanel(): boolean;
   isTuiActive(): boolean;
+  /** The program asked for bracketed paste (`?2004h`), so it can tell a paste from typing. */
+  isBracketedPaste(): boolean;
   /** The host gives read-only access: nothing is pasted. */
   isReadOnly(): boolean;
   /** False once the terminal is gone; checked after each wait. */
@@ -97,9 +99,7 @@ export function appPasteRequest(): (() => Promise<void>) | undefined {
  *   2. Otherwise the main process is asked for a clipboard image, whether or
  *      not there is text: Windows puts "[Image]" in text/plain beside a
  *      bitmap, so text being present does not mean there is no image.
- *   3. Otherwise the text is pasted. Multi-line text into an agent's prompt
- *      is typed as lines joined by Alt+Enter, so it is not submitted line by
- *      line; everything else goes through xterm's (bracketed) paste.
+ *   3. Otherwise the text is pasted (`pasteTextIntoTerminal`).
  *
  * Paths are pasted bare: Claude Code detects an image path and attaches it.
  */
@@ -113,7 +113,7 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
   const { text } = content;
   if (target.isRemoteMode()) {
     if (text && !isClipboardImagePlaceholderText(text)) {
-      target.paste(text);
+      pasteTextIntoTerminal(text, target);
     } else {
       target.notify('Native image clipboard paste is unavailable in remote mode. Use drag and drop or browser image paste instead.');
     }
@@ -133,9 +133,22 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
   }
 
   if (!text) return;
-  if (target.isCliPanel() && !target.isTuiActive() && /[\r\n]/.test(text)) {
-    target.sendInput(toAgentPasteInput(text));
-    return;
-  }
-  target.paste(text);
+  pasteTextIntoTerminal(text, target);
+}
+
+/**
+ * Pastes text: the last step of every paste, and the whole of one that only
+ * ever carries text (the controller's insert, scrollback pulled in with `@`).
+ *
+ * Multi-line text into an agent's prompt that has not asked for bracketed
+ * paste is typed as lines joined by Alt+Enter, or the agent would submit it
+ * line by line. An agent that asked for bracketed paste gets a real paste
+ * through xterm, markers and all, even outside a full-screen interface:
+ * Antigravity leaves the alternate screen and keeps `?2004h` on, and shows a
+ * paste as one "[Pasted text]" badge only when the markers arrive (#1222).
+ */
+export function pasteTextIntoTerminal(text: string, target: TerminalPasteTarget): void {
+  const typeAsLines = target.isCliPanel() && !target.isTuiActive() && !target.isBracketedPaste() && /[\r\n]/.test(text);
+  if (typeAsLines) target.sendInput(toAgentPasteInput(text));
+  else target.paste(text);
 }
