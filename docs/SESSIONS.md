@@ -1182,8 +1182,9 @@ work list:
   plan, mock-up, design, PR, findings file and decision page you produce or
   rely on, as soon as it exists. Read a to-do's attachments before you start
   on it."
-- It asks the to-do's requester first (`runpane todos ask`), then the person
-  with `--todo T-n`; its workers ask it with `runpane report --state blocked
+- It asks the to-do's requester first (`runpane todos ask`: plain text in an
+  agent requester's tab, never an approval), then the person with
+  `--todo T-n`; its workers ask it with `runpane report --state blocked
   --todo T-n`. It replies in the to-do's chat with short summaries
   (`runpane todos comment`, at most 2,000 characters).
 - When every done-when check is met it runs `runpane todos review`; after the
