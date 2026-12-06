@@ -216,6 +216,8 @@ export type ElectronApiMockOptions = {
     upstream?: Record<string, PluginUpstream>;
     pullPreviews?: Record<string, PluginPullPreview>;
     proposals?: Record<string, PluginProposal>;
+    /** A fork's source files by plugin, `path → content`: once the fork's files equal them, its card says it matches (Go back). */
+    sourceFiles?: Record<string, Record<string, string>>;
   };
   /** Each chat tab's conversation, by panel id (plain text turns). Absent: no messages. */
   chatMessages?: Record<string, Array<{ id: string; role: 'user' | 'assistant'; text: string }>>;
@@ -1533,6 +1535,13 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
             if (entry && !entry.files.includes(change.path)) entry.files = [...entry.files, change.path].sort();
           }
           if (entry?.bundled && changes.some(change => !change.path.startsWith('covers/'))) entry.edited = true;
+          // A save after a pull ends Undo pull, as main's moved HEAD does.
+          const source = state.upstream?.[plugin];
+          if (source?.lastPull) {
+            const { lastPull: _ended, ...rest } = source;
+            state.upstream = { ...state.upstream, [plugin]: rest };
+            pulled.delete(plugin);
+          }
           if (entry) for (const profile of entry.profiles) {
             const cover = [`covers/${profile.name}.html`, `covers/${profile.name}.md`].find(file => entry.files.includes(file));
             if (cover) profile.cover = cover;
@@ -1612,7 +1621,12 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           return result(plugin, entry.profiles[0]?.entry ?? 'plugin.yaml');
         },
         // Pull from source (R9): the source as the fixture has it; nothing with no conflicts unresolved.
-        upstream: (plugin: string) => ok(state.upstream?.[plugin] ?? { plugin, kind: 'repository', source: '', from: '', to: '', changes: 0, matches: false, checkedAt: 1 }),
+        upstream: (plugin: string) => {
+          const known: PluginUpstream = state.upstream?.[plugin] ?? { plugin, kind: 'repository', source: '', from: '', to: '', changes: 0, matches: false, checkedAt: 1 };
+          const source = state.sourceFiles?.[plugin];
+          const matches = !!source && Object.entries(source).every(([file, content]) => state.files[`${plugin}/${file}`] === content);
+          return ok(matches ? { ...known, changes: 0, matches: true } : known);
+        },
         previewPull: (plugin: string) => {
           const preview = state.pullPreviews?.[plugin];
           return preview ? ok(preview) : Promise.resolve({ success: false, error: `${plugin} has no source changes in this fixture.` });

@@ -27,10 +27,10 @@ export function UpstreamCard({ plugin, onReview, onGoBack, notify }: { plugin: P
   const loadUpstream = useProfilesStore(state => state.loadUpstream);
   const undoPull = useProfilesStore(state => state.undoPull);
   const [undoing, setUndoing] = useState(false);
-  const loaded = upstream !== undefined;
+  // Read the source each time the fork opens: it may have moved since the card last showed (QA F-2).
   useEffect(() => {
-    if (!loaded) void loadUpstream(plugin.name);
-  }, [loaded, loadUpstream, plugin.name]);
+    void loadUpstream(plugin.name);
+  }, [loadUpstream, plugin.name]);
 
   const undo = async () => {
     if (undoing) return;

@@ -871,7 +871,9 @@ Pane's bundle (Q-2). The card under the header says "N new changes in
 <source>" (commits touching the plugin's folder since the fork's base) with
 **Review changes**; right after a pull, **Undo pull**; and once your files are
 exactly the source's, "Your copy matches <source> now" with **Go back to the
-original**. A source it can't reach is one quiet line with Check again.
+original**. A source it can't reach is one quiet line with Check again. The card reads
+the source each time the fork opens, and again after a save, Go back or a synced
+save, one read per plugin at a time.
 
 The merge is Git's three-way merge in the fork's repository. Its sides are trees
 of the files Agent Farm installs (plugin.yaml and its sections), plugin.yaml

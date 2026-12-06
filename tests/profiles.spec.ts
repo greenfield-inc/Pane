@@ -120,6 +120,7 @@ interface ProfilesFixture {
   upstream?: Record<string, PluginUpstream>;
   pullPreviews?: Record<string, PluginPullPreview>;
   proposals?: Record<string, PluginProposal>;
+  sourceFiles?: Record<string, Record<string, string>>;
 }
 
 function fixture(): ProfilesFixture {
@@ -521,6 +522,32 @@ test('once your copy matches its source, the card offers Go back to the original
   await expect(page.getByTestId('profiles-upstream-line')).toHaveText('Your copy matches greenfield-inc/skills now.');
   await page.getByTestId('profiles-upstream-go-back').click();
   await expect(page.getByTestId('profiles-return-sheet')).toBeVisible();
+});
+
+test('the card follows your saves: a save ends Undo pull, and saving the source\'s files offers Go back (T-164 Phase 5, QA F-2)', async ({ page }) => {
+  const source = '# Support\n\nFirst reply on new help-desk tickets, from the source.\n';
+  await openProfilesTab(page, { adjust: data => {
+    pullFixture(data);
+    if (data.upstream) data.upstream.dcouple = { ...data.upstream.dcouple, changes: 0, lastPull: { changes: 3, at: 1 } };
+    data.sourceFiles = { dcouple: { 'agents/support.md': source } };
+  } });
+  await openProfile(page, 'dcouple', 'support');
+  const card = page.getByTestId('profiles-upstream');
+  await expect(card).toHaveAttribute('data-kind', 'pulled');
+  await expect(page.getByTestId('profiles-undo-pull')).toBeVisible();
+  // A save after the pull: Undo pull can't put it back any more, so the card stops offering it.
+  await page.getByTestId('profiles-file-agents/support.md').click();
+  await page.getByTestId('profiles-edit').click();
+  await setEditorText(page, '# Support\n\nMine.\n');
+  await page.getByTestId('profiles-save').click();
+  await expect(page.getByTestId('profiles-undo-pull')).toHaveCount(0);
+  await expect(card).toHaveCount(0);
+  // Saving the source's files back: the copy matches, and Go back is offered without a reload.
+  await page.getByTestId('profiles-edit').click();
+  await setEditorText(page, source);
+  await page.getByTestId('profiles-save').click();
+  await expect(card).toHaveAttribute('data-kind', 'matches');
+  await expect(page.getByTestId('profiles-upstream-go-back')).toBeVisible();
 });
 
 test('Start a Session opens Create New with the profile in To, and leaves the To it remembers alone (T-164)', async ({ page }) => {
