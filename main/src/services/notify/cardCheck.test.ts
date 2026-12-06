@@ -126,6 +126,20 @@ describe('checking an approval card', () => {
     expect(agentFacingLinks(undefined)).toEqual([]);
   });
 
+  // Review F-2: a bracketed id needs a name before it, not only the action.
+  it('takes "the login timeout fix (#1698)" as named, and "Merge (#1698)" as bare', () => {
+    expect(bareIds('Merge the login timeout fix (#1698)?')).toEqual([]);
+    expect(bareIds('Merge (#1698)?')).toEqual(['#1698']);
+  });
+
+  // Review F-1: the check runs on the main process for every card, on fields of any length.
+  it('stays fast on a long pasted field with ids near its end', () => {
+    const long = `${'word '.repeat(40_000)}(the login fix #1698) and F-8 and Q-12 and #77`;
+    const started = performance.now();
+    expect(bareIds(long)).toEqual(['#1698', 'F-8', 'Q-12', '#77']);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
   it('throws the refusal as a PaneError with a code and next step', () => {
     expect(() => assertCard({ summaryPage, title: 'x'.repeat(161) })).toThrow(PaneError);
     expect(assertCard({ summaryPage, title: 'Ship it?', context: subtitle })).toEqual([]);

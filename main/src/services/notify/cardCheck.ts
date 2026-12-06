@@ -58,6 +58,21 @@ const DESCRIPTION_AFTER = /^\s*(?:\([^)]*[a-z]{3}[^)]*\)|[:\u2014\u2013]\s*\p{L}
 /** The title's leading Q-n, which a Session question carries by rule. */
 const QN_PREFIX = /^\s*Q-\d+\s*:\s*/u;
 
+/**
+ * How much text either side of an id is read for its name or description. The check runs on the
+ * main process for every card, on fields of any length: a fixed window keeps it linear in the text.
+ */
+const ID_CONTEXT_CHARS = 160;
+
+/** A name before a bracketed id, "the login fix (", is two words or more; "Merge (" is only an action. */
+function namesBefore(before: string): boolean {
+  const head = before.trimEnd();
+  if (!head.endsWith('(')) return false;
+  const inside = head.slice(0, -1);
+  const name = inside.slice(Math.max(inside.lastIndexOf('('), inside.lastIndexOf(')')) + 1);
+  return (name.match(/\p{L}{2,}/gu)?.length ?? 0) >= 2;
+}
+
 /** The ids in the text with nothing beside them saying what they are. */
 export function bareIds(text: string): string[] {
   const bare: string[] = [];
@@ -67,10 +82,11 @@ export function bareIds(text: string): string[] {
     if (prefix && (prefix !== prefix.toUpperCase() || NOT_ID_PREFIX.has(prefix))) continue;
     const several = /\d\D+\d/u.test(id) && !prefix && !id.startsWith('#');
     const start = match.index ?? 0;
-    const after = text.slice(start + id.length);
-    const before = text.slice(0, start);
+    const end = start + id.length;
+    const after = text.slice(end, end + ID_CONTEXT_CHARS);
+    const before = text.slice(Math.max(0, start - ID_CONTEXT_CHARS), start);
     // One id in brackets after its name, "the login fix (#1698)", is named; a list in brackets is not.
-    const namedBefore = /\p{L}[^()]*\(\s*$/u.test(before) && /^\s*\)/u.test(after);
+    const namedBefore = namesBefore(before) && /^\s*\)/u.test(after);
     if (!several && (namedBefore || DESCRIPTION_AFTER.test(after))) continue;
     bare.push(id);
   }
