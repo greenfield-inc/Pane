@@ -14,7 +14,7 @@ import { isAltGrAtSign } from '../../../../shared/terminal/terminalKeyPolicy';
 import { applyPaneTerminalKeyboard, createPaneTerminal } from '../../utils/paneTerminal';
 import { desktopTerminalHost } from '../../utils/paneTerminalDesktop';
 import {
-  canReadClipboard, clipboardContentFromEvent, pasteIntoTerminal, readClipboardContent, type TerminalPasteTarget,
+  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, type TerminalPasteTarget,
 } from '../../utils/terminalPaste';
 import { copyTerminalText, decodeOsc52Write } from '../../utils/terminalClipboard';
 import { sendTerminalInput } from '../../utils/terminalInput';
@@ -1251,11 +1251,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
               terminalRuntimeRef.current.handleClipboardError();
             });
           },
-          paste: () => {
-            if (!canReadClipboard()) return false;
-            void readClipboardContent().then(content => pasteIntoTerminal(content, pasteTarget));
-            return true;
-          },
+          paste: () => pasteFromApp(appPasteRequest(), pasteTarget.notify),
           clear: () => {
             xtermRef.current?.clear();
             if (!isReadOnlyHost()) window.electronAPI
@@ -1465,9 +1461,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             }
           }
 
-          // A browser paste event: right-click and Edit menu Paste, voice typing, text
-          // another app injects. (The paste key reads the clipboard itself; see the
-          // host's `paste` above.) Attached on the container in CAPTURE phase so it
+          // A browser paste event: the paste key (which asks the main process to paste;
+          // see the host's `paste` above), right-click and Edit menu Paste, voice typing,
+          // text another app injects. Attached on the container in CAPTURE phase so it
           // runs BEFORE xterm's textarea handler: a copied screenshot carries a
           // text/plain "[Image]" beside the bitmap, and xterm would paste that text.
           const handlePaste = (e: ClipboardEvent) => {

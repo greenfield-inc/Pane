@@ -135,7 +135,12 @@ export function resolveTerminalActionBindings(
   overrides: KeyboardShortcutOverrides,
   platform: KeyPlatform,
 ): TerminalActionBindings {
-  const chord = (id: TerminalActionId) => resolveEffectiveChord(id, overrides, platform);
+  // A terminal action takes one chord. A stored two-step key (the recorder refuses
+  // them now) could never fire, so the action keeps its default key instead.
+  const chord = (id: TerminalActionId) => {
+    const effective = resolveEffectiveChord(id, overrides, platform);
+    return effective?.includes(' ') ? resolveDefaultChord(id, platform) : effective;
+  };
   return {
     'terminal-copy': chord('terminal-copy'),
     'terminal-paste': chord('terminal-paste'),

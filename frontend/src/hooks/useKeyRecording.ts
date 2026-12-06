@@ -19,7 +19,8 @@ const RECORDER_COPY = {
   'bare-first-step': 'The first step of a two-step key needs Ctrl/⌘',
   'reserved-by-terminal': 'Reserved by the terminal (copy, paste, clear)',
   'bare-navigation-key': 'Add a modifier — that key alone is used for navigation and typing',
-} as const satisfies Record<ChordParseFailureReason | 'modifierOnly' | 'altgr' | 'cancelled' | 'unassigned' | 'reserved-by-terminal' | 'bare-navigation-key', string>;
+  'terminal-action-two-step': 'A terminal key is one press, not two steps',
+} as const satisfies Record<ChordParseFailureReason | 'modifierOnly' | 'altgr' | 'cancelled' | 'unassigned' | 'reserved-by-terminal' | 'bare-navigation-key' | 'terminal-action-two-step', string>;
 
 /** After a first chord with Ctrl/⌘, how long the recorder waits for a second step (D-250). */
 const SECOND_STEP_WAIT_MS = 1200;

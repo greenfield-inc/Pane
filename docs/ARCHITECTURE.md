@@ -92,7 +92,9 @@ Every terminal view builds xterm with `createPaneTerminal`
 tile and the remote web terminal. It sets the shared keyboard options and
 attaches the policy as xterm's key handler. Add a key rule to the policy and
 its test table (`frontend/src/utils/terminalKeyPolicy.test.ts`), not to a
-view. Pasting, from the paste key or a browser paste event, goes through
+view. The paste key asks the main process to paste into the focused terminal
+(`clipboard:paste-focused`), which raises the same browser paste event as the
+menus' Paste; every paste event goes through
 `frontend/src/utils/terminalPaste.ts`.
 
 Agent status (working, idle, blocked) is derived in

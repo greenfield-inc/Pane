@@ -62,9 +62,10 @@ export interface PaneTerminalHost {
   state(): PaneTerminalState;
   copySelection(text: string): void;
   /**
-   * Reads the clipboard and pastes it. Returns false when it cannot read the
-   * clipboard here; the key is then left to the browser, whose paste event
-   * xterm (or the view's paste listener) handles.
+   * Pastes the clipboard (the desktop app asks the main process to paste,
+   * which raises a paste event on the terminal). Returns false when the view
+   * cannot start a paste itself; the key is then left to the browser, whose
+   * paste event xterm (or the view's paste listener) handles.
    */
   paste(): boolean;
   clear(): void;

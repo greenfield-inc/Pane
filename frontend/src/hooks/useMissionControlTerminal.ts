@@ -25,11 +25,11 @@ import { loadTerminalCapabilities } from '../utils/terminalCapabilities';
 import { applyPaneTerminalKeyboard, createPaneTerminal } from '../utils/paneTerminal';
 import { desktopTerminalHost } from '../utils/paneTerminalDesktop';
 import {
-  canReadClipboard, clipboardContentFromEvent, pasteIntoTerminal, readClipboardContent, type TerminalPasteTarget,
+  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, type TerminalPasteTarget,
 } from '../utils/terminalPaste';
 import { copyTerminalText } from '../utils/terminalClipboard';
 import { sendTerminalInput } from '../utils/terminalInput';
-import { attachTerminalPaste, uploadToTerminal } from './useHostUploads';
+import { attachTerminalPaste, flushTerminalPaste, uploadToTerminal } from './useHostUploads';
 import { areKeyboardShortcutsEnabled } from '../stores/configStore';
 import { registerTerminalQueryHandlers } from '../utils/terminalQueries';
 import { subscribeToTerminalOutput } from '../services/terminalOutputBus';
@@ -461,11 +461,7 @@ export function useMissionControlTerminal({
       copySelection: text => {
         void copyTerminalText(text).catch(error => console.warn('[MissionControl] Copy failed:', error));
       },
-      paste: () => {
-        if (!canReadClipboard()) return false;
-        void readClipboardContent().then(content => pasteIntoTerminal(content, pasteTarget));
-        return true;
-      },
+      paste: () => pasteFromApp(appPasteRequest(), pasteTarget.notify),
       clear: () => {
         terminal.clear();
         if (typing()) void window.electronAPI.invoke('terminal:clearScrollback', panelId).catch(() => {});
@@ -491,9 +487,11 @@ export function useMissionControlTerminal({
       void pasteIntoTerminal(content, pasteTarget);
     };
     container.addEventListener('paste', handlePaste, { capture: true });
+    // A tile takes a finished upload's path only while it is typed into:
+    // otherwise its input is dropped, and the path must wait for the tab.
     const detachUploadPaste = attachTerminalPaste(panelId, text => {
       if (!disposed) terminal.paste(text);
-    });
+    }, typing);
 
     terminal.open(container);
     terminalRef.current = terminal;
@@ -755,8 +753,12 @@ export function useMissionControlTerminal({
     if (!terminal) return;
     terminal.options.disableStdin = !interactive;
     syncHelperTextareaFocusability(containerRef.current, interactive);
-    if (interactive) terminal.focus();
-  }, [interactive]);
+    if (interactive) {
+      terminal.focus();
+      // Paths of uploads that finished while no terminal took input.
+      if (panelId) flushTerminalPaste(panelId);
+    }
+  }, [interactive, panelId]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
