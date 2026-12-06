@@ -1,7 +1,7 @@
 import type { NotifyChoice, NotifyLink, NotifySubQuestion, NotifySummarySection } from '../../../../shared/types/notify';
 import type { TodoQuestionCard } from '../../../../shared/types/todos';
 import { admitCard, type CardFiles } from '../notify/cardAdmit';
-import type { CardFields } from '../notify/cardCheck';
+import { EXPLAINER_WARNING, type CardFields } from '../notify/cardCheck';
 import { firstSentence } from '../notify/cardTidy';
 
 /**
@@ -110,7 +110,10 @@ export function todoQuestionCard(input: TodoQuestionInput): TodoQuestionCardResu
   const warnings: string[] = [];
   if (hasCardFields(input.card)) {
     const admitted = admitCard(fields, { tidy: false, files: input.files });
-    warnings.push(...admitted.warnings);
+    // A to-do question can't carry links or a Summary page (todos ask and --escalate take only
+    // --title, --context and --choices or --questions), and Pane writes its Summary from the full
+    // text: the explainer warning would ask for something the asker can't give.
+    warnings.push(...admitted.warnings.filter(warning => warning !== EXPLAINER_WARNING));
     fields = admitted.card;
   } else {
     warnings.push('No --title or options: Pane wrote a short title and put the full text in the Summary. Pass --title, --context and --choices (as runpane notify takes them) so the person can decide from the card.');
