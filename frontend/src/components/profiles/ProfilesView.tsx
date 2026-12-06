@@ -293,6 +293,8 @@ export function ProfilesView() {
               {overview?.recovered?.map(recovery => <RecoveryNotice key={recovery.id} recovery={recovery} />)}
               {overview?.error && <p role="alert" className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-status-warning">{overview.error}</p>}
               {!overview && loading && <p className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-text-tertiary">Reading profiles…</p>}
+              {/* Outside the list: its buttons aren't list items (axe aria-required-children). */}
+              {overview && <div className="mx-auto max-w-[820px] px-6"><UpdatesBanner /></div>}
               {overview && <ProfileList plugins={overview.plugins} query={query} />}
             </div>
           </>
@@ -370,7 +372,6 @@ function ProfileList({ plugins, query }: { plugins: ProfilePlugin[]; query: stri
       {installed.length > 0 && (
         <>
           <div role="presentation" className={SECTION_HEADING} data-testid="profiles-installed-heading">Installed</div>
-          <UpdatesBanner />
           {installed.map(group => (
             <div key={group.owner} role="presentation" data-testid={`profiles-group-${group.owner}`}>
               <div role="presentation" className="mb-0.5 mt-2.5 px-2 text-[11.5px] text-text-tertiary" data-testid="profiles-group-label">{group.owner}</div>
