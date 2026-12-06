@@ -35,6 +35,7 @@ import { INSPECTOR_TAB_ROW, inspectorTabClass } from './inspectorTabStyle';
 import { escapeApprovalColumn, useLeaveOnClose } from './approvals/useSplitOverlay';
 import { useProjectViewActionsStore, type ProjectViewActions } from '../stores/projectViewActionsStore';
 import { announceTerminalReflow } from '../utils/terminalReflow';
+import { switchMark } from '../../../shared/switchMarks';
 import {
   activatePanelInLayout,
   addPanelToGroup,
@@ -342,6 +343,7 @@ export function SessionWorkspacePanels({
     let cancelled = false;
     setLoaded(false);
     setError(null);
+    switchMark('panels:start', { sessionId });
     void panelApi.loadPanelsForSession(sessionId).then(async saved => {
       if (cancelled) return;
       usePanelStore.getState().setPanels(sessionId, saved);
@@ -371,6 +373,7 @@ export function SessionWorkspacePanels({
       const agentNew = isProfilesEnabled(useConfigStore.getState().config) && stored?.version === 1 && !layoutPanelIds(base).has(agentPanelId);
       applyLayout(agentNew ? activatePanelInLayout(reconciled, agentPanelId) : reconciled);
       setLoaded(true);
+      switchMark('panels:loaded', { sessionId });
     }).catch(error => {
       if (!cancelled) setError(error instanceof Error ? error.message : 'Could not load Session tools');
     });

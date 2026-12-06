@@ -31,6 +31,7 @@ import { Tooltip } from './ui/Tooltip';
 import { UndoToast } from './ui/UndoToast';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
+import { SessionName } from './SessionName';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
 import { readDraggedSessionId, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import { dropOrder, stepOrder, type SessionDropTarget } from '../utils/sessionReorder';
@@ -49,6 +50,7 @@ import { moveMarkLabel } from '../utils/sessionMoveView';
 import { ProfileChangedDot, ProfileSwitchConfirm, SessionProfileMenuItems } from './SessionProfileMenu';
 import { profileSwitchText, type ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { plainProfileRef } from '../../../shared/agentProfiles';
+import { switchMark } from '../../../shared/switchMarks';
 
 interface OrchestrationSessionNavProps {
   compact?: boolean;
@@ -247,6 +249,7 @@ export function OrchestrationSessionNav({
   }, []);
 
   const openSession = useCallback(async (sessionId: string) => {
+    switchMark('open', { sessionId });
     // Navigation belongs to the click, never to the order of remote replies.
     void setActiveSession(null);
     navigateToPaneChat();
@@ -583,7 +586,7 @@ export function OrchestrationSessionNav({
         ) : profiles ? (
           <>
             {leading(loopName !== undefined ? <LoopMark loopName={loopName} /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text-primary">{label}</span>
+            <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
@@ -593,7 +596,7 @@ export function OrchestrationSessionNav({
         ) : (
           <>
             {loopName !== undefined ? <LoopMark loopName={loopName} /> : <SessionActivityDot session={session} paneIds={visiblePaneIds} />}
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text-primary">{label}</span>
+            <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
