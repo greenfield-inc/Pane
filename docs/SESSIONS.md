@@ -232,6 +232,45 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   *pick again*: the person picks a profile again. A list Pane can't read, or one with
   nothing from the profile's plugin yet (Pane's first start), marks nothing.
 
+### Browse profiles (Profiles on)
+
+**Browse profiles** on the Profiles tab opens its own view, with **Profiles** at
+the top to go back. It shows a card for every profile in your sources (photo,
+name, owner, one line, and Recommended or Installed tags), one **All sources ▾**
+menu that picks a source and holds **Add source**, and a search across sources.
+A card opens its preview: what it runs, its agents and skills, View files, and
+Install (Uninstall once installed). Your sources are Pane's own list
+(`main/src/services/agentFarm/catalog/knownProfileSources.json`), those you add,
+and those of plugins you installed.
+
+- Listing downloads nothing. A GitHub source is read through GitHub's API (as
+  gh's account when gh is signed in), cached per tree SHA with ETags in
+  `<PANE_DIR>/agent-farm/catalog/`, so a refresh of an unchanged source sends
+  only conditional requests. When GitHub's rate limit is used up, Browse shows
+  the cached listing and when it refreshes. Other Git hosts are read with a
+  partial clone (no file contents until a file is read).
+- A photo goes through the same SVG allowlist as a profile photo; one it
+  refuses (a script, say) shows the initials.
+- **Install** installs one profile: its plugin is fetched at one commit, checked
+  and installed by Agent Farm, and only that profile shows in Profiles and New.
+  Installing another profile of an installed plugin downloads nothing.
+- **Uninstall** hides one profile, here and on your other computers. Uninstalling
+  the plugin's last profile, or the plugin, removes its files; Pane's own plugin
+  can't be removed, only its profiles hidden. A running Session that uses the
+  profile keeps running from its snapshot, with Reload reading *profile gone*.
+  For a plugin you manage, its history is kept in
+  `<PANE_DIR>/agent-farm/forks/.removed/` for 30 days, and Install offers your
+  edits back.
+- **Add source** takes a GitHub URL, owner/repo or a folder link, and looks it
+  up before saving: it lists the plugins it found, says a repository is private
+  or doesn't exist naming the account Pane asked as, and keeps Add off for a
+  repository with no plugins. Added sources sync to your other computers.
+- The CLI has `runpane profiles install|uninstall <plugin/profile>` and
+  `runpane profiles sources list|add|remove`; their MCP tools need `yes: true`.
+
+With Profiles off, Browse is not shown, nothing is listed or fetched, no folder
+is made, and these commands refuse (`PROFILES_OFF`).
+
 With Profiles off, the menu has neither item, `orchestration-sessions:switch-profile`
 and `:reload-profile` refuse (`SESSION_PROFILE_UNSUPPORTED`), Pane reads no plugin for the changed mark, and rows show no amber dot.
 A Session tab whose profile Pane chose (its creation or a Switch, saved with
