@@ -16,7 +16,7 @@ const S = process.env.S, REPO = '/Users/tbrownio/repos/dcouple/pane';
 const shot = async (page, n) => { await page.screenshot({ path: path.join(S, n) }); console.log('shot', n); };
 const app = await electron.launch({
   args: [path.join(REPO, 'main/dist/main/src/index.js'), `--pane-dir=${S}/pane-dir`, `--user-data-dir=${S}/udd`],
-  cwd: REPO, env: { ...process.env, NODE_ENV: 'development', VITE_PORT: '4521' },
+  cwd: REPO, env: { ...process.env, NODE_ENV: 'development', VITE_PORT: '4521', PANE_DISABLE_LAUNCH_INTRO: '1' },
 });
 await app.evaluate(({ dialog }, repo) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] }); }, REPO);
 const page = await app.firstWindow();

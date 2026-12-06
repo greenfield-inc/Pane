@@ -21,7 +21,7 @@ Pane registers only when it detects the corresponding client, and it manages onl
 
 On Windows, Pane also registers inside each WSL distro that has a saved WSL repository. Agents there run the Windows Pane binary through WSL interop.
 
-The registered command is the Pane executable in Node mode (`ELECTRON_RUN_AS_NODE=1`) running a copy of the runpane CLI at `<Pane data dir>/mcp/runpane/dist/cli.js`. No Node.js or npm install is needed. Only packaged builds register; a development build never touches your agent config.
+The registered command is the Pane executable in Node mode (`ELECTRON_RUN_AS_NODE=1`) running a copy of the runpane CLI at `<Pane data dir>/mcp/runpane/dist/cli.js`. A client that drops `ELECTRON_RUN_AS_NODE` still gets the MCP server: the installed Pane, started with a script as its first argument, runs that script as Node and never opens a window. No Node.js or npm install is needed. Only packaged builds register; a development build never touches your agent config.
 
 To turn this off, open **Settings → AI & Agents** and switch off **Register Pane tools with Claude Code, Codex, and Cursor**. Pane then removes its entry from each config.
 

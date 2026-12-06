@@ -462,6 +462,40 @@ describe('RemotePaneClient', () => {
     await client.disconnect();
   });
 
+  it('retries at once after an attempt that Retry now found already in flight, instead of waiting out the backoff', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'profile-retry-mid-attempt',
+      label: 'Remote host',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, {
+      initialHandshakeTimeoutMs: 150,
+      onConnectionStateChange(status) {
+        connectionStates.push(status);
+      },
+    });
+    await client.connect({ retryOnInitialFailure: false });
+
+    // The host goes quiet: each attempt opens a stream that never says ready, then times out.
+    server.setEmitReadyEvent(false);
+    server.closeEventStream();
+    // The third stream is the second retry; the one after it would wait about 2 s.
+    await waitFor(() => server.getEventRequestCount() === 3, 3_000);
+
+    // The host is back while that attempt is still in flight, and something asks for a retry now.
+    server.setEmitReadyEvent(true);
+    const asked = Date.now();
+    await client.retryNow();
+    await waitFor(() => connectionStates.at(-1) === 'connected', 3_000);
+    expect(Date.now() - asked).toBeLessThan(1_000);
+
+    await client.disconnect();
+  });
+
   it('stays quiet while suspended for system sleep and reconnects on resume', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);
@@ -800,6 +834,40 @@ describe('RemotePaneClientController', () => {
     expect(controller.getConnectionState().status).toBe('restoring');
     controller.acknowledgeRestore(11, restoreId);
     await waitFor(() => controller.getConnectionState().status === 'connected');
+    await controller.switchToLocalMode();
+  });
+
+  it('sends the reads a restoring window makes, and still refuses a write until the workspace is restored', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    config.client = { mode: 'remote', activeProfileId: 'restoring', profiles: [
+      { id: 'restoring', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' },
+    ] };
+    const controller = createController();
+    let restoreId = 0;
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (channel === 'remote-daemon:resync-required') {
+          restoreId = decodeBoundary(payload, boundary.object({ restoreId: boundary.number })).restoreId;
+        }
+      } },
+    });
+    await waitFor(() => restoreId > 0);
+    expect(controller.getConnectionState().status).toBe('restoring');
+    const local = async () => { throw new Error('ran on this computer'); };
+
+    for (const channel of ['sessions:get-pane-order', 'sessions:get-resumable', 'archive:get-progress', 'ssh-hosts:list', 'terminal:get-shell-settings', 'pane-chat:intro-offer', 'sessions:set-active-session']) {
+      await expect(controller.invoke(channel, [], local)).resolves.toMatchObject({ channel });
+    }
+    // A write may name a tab of the machine the window just left, so it waits for the restore.
+    await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).rejects.toMatchObject({ code: 'ERR_REMOTE_OFFLINE' });
+
+    controller.acknowledgeRestore(10, restoreId);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).resolves.toMatchObject({ channel: 'terminal:saveSnapshot' });
     await controller.switchToLocalMode();
   });
 
@@ -1790,6 +1858,142 @@ describe('RemotePaneClient latency', () => {
     } finally {
       tls.setDefaultCACertificates(defaults);
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('sends reads to a key-pinned host over one TLS connection, and a write the host cannot run once over its own', async () => {
+    const fixtures = path.join(__dirname, '../relay/__fixtures__');
+    const cert = readFileSync(path.join(fixtures, 'computer.pem'), 'utf8');
+    const server = https.createServer({ cert, key: readFileSync(path.join(fixtures, 'computer.key'), 'utf8') }, (request, response) => {
+      request.resume().on('end', () => response.end(JSON.stringify({ ok: true, result: 'answered' })));
+    });
+    let handshakes = 0;
+    server.on('secureConnection', () => { handshakes += 1; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const { port } = server.address() as import('net').AddressInfo;
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(path.join(fixtures, 'ca.pem'), 'utf8')]);
+    const fingerprint = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64url');
+    const pinned = (pin: string) => new RemotePaneClient({
+      id: 'box', label: 'Box', token: 't', transport: 'http+sse', baseUrl: `https://75rnqtlvttepjja3.relay.test:${port}`,
+      relay: { computerId: '75rnqtlvttepjja3', fingerprint: pin },
+      tunnel: { kind: 'tailscale', tailscaleIp: '127.0.0.1', selected: true },
+    }, { dnsLookup: (_host, _options, callback) => callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), '', 4), requestTimeoutMs: 2_000 });
+    const client = pinned(fingerprint);
+    const stranger = pinned('another-key');
+    try {
+      for (const channel of ['config:get', 'sessions:get-all', 'orchestration-sessions:list']) {
+        await expect(client.invoke(channel, [])).resolves.toBe('answered');
+      }
+      expect(handshakes).toBe(1);
+      // No ready event said this host runs a write once per id, so losing it on a dead connection could not be retried.
+      await expect(client.invoke('panels:rename', ['panel', 'name'])).resolves.toBe('answered');
+      expect(handshakes).toBe(2);
+      // The shared connections check the key like any other: a host with another key gets no request.
+      await expect(stranger.invoke('terminal:setVisibility', ['panel', true, 'viewer'])).rejects.toMatchObject({ code: 'ERR_REMOTE_TRANSPORT' });
+    } finally {
+      await client.disconnect();
+      await stranger.disconnect();
+      tls.setDefaultCACertificates(defaults);
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+    }
+  });
+
+  it('sends a request again on a new connection when the host had closed the kept-alive one it went out on', async () => {
+    const fixtures = path.join(__dirname, '../relay/__fixtures__');
+    const cert = readFileSync(path.join(fixtures, 'computer.pem'), 'utf8');
+    let requests = 0;
+    const server = https.createServer({ cert, key: readFileSync(path.join(fixtures, 'computer.key'), 'utf8') }, (request, response) => {
+      requests += 1;
+      // The second request arrives on the connection the first one left open; the host closes it unanswered.
+      if (requests === 2) { request.socket.destroy(); return; }
+      request.resume().on('end', () => response.end(JSON.stringify({ ok: true, result: `answer ${requests}` })));
+    });
+    let handshakes = 0;
+    server.on('secureConnection', () => { handshakes += 1; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const { port } = server.address() as import('net').AddressInfo;
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(path.join(fixtures, 'ca.pem'), 'utf8')]);
+    const fingerprint = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64url');
+    const states: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'box', label: 'Box', token: 't', transport: 'http+sse', baseUrl: `https://75rnqtlvttepjja3.relay.test:${port}`,
+      relay: { computerId: '75rnqtlvttepjja3', fingerprint },
+      tunnel: { kind: 'tailscale', tailscaleIp: '127.0.0.1', selected: true },
+    }, {
+      dnsLookup: (_host, _options, callback) => callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), '', 4),
+      requestTimeoutMs: 2_000,
+      onConnectionStateChange: (status) => { states.push(status); },
+    });
+    try {
+      // Restore bookkeeping: not retried by its caller, so only this one new connection can save it.
+      const setVisibility = () => client.invoke('terminal:setVisibility', ['panel', true, 'viewer']);
+      await expect(setVisibility()).resolves.toBe('answer 1');
+      await expect(setVisibility()).resolves.toBe('answer 3');
+      expect(requests).toBe(3);
+      expect(handshakes).toBe(2);
+      // The lost try is not a failed request: nothing counted toward a reconnect.
+      expect(states).toEqual([]);
+    } finally {
+      await client.disconnect();
+      tls.setDefaultCACertificates(defaults);
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+    }
+  });
+
+  it('does not send a request again after this window closed the connection, and never shares a connection for a reply or an ack', async () => {
+    const fixtures = path.join(__dirname, '../relay/__fixtures__');
+    const cert = readFileSync(path.join(fixtures, 'computer.pem'), 'utf8');
+    const seen: string[] = [];
+    let holding: (() => void) | null = null;
+    const server = https.createServer({ cert, key: readFileSync(path.join(fixtures, 'computer.key'), 'utf8') }, (request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+        const { channel } = decodeBoundary(JSON.parse(Buffer.concat(chunks).toString('utf8')), boundary.object({ channel: boundary.string }));
+        seen.push(channel);
+        // The host has the visibility call and is still working on it when the window leaves.
+        if (seen.filter((name) => name === 'terminal:setVisibility').length === 2) { holding?.(); return; }
+        response.end(JSON.stringify({ ok: true, result: 'answered' }));
+      });
+    });
+    let handshakes = 0;
+    server.on('secureConnection', () => { handshakes += 1; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const { port } = server.address() as import('net').AddressInfo;
+    const defaults = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaults, readFileSync(path.join(fixtures, 'ca.pem'), 'utf8')]);
+    const fingerprint = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64url');
+    const client = new RemotePaneClient({
+      id: 'box', label: 'Box', token: 't', transport: 'http+sse', baseUrl: `https://75rnqtlvttepjja3.relay.test:${port}`,
+      relay: { computerId: '75rnqtlvttepjja3', fingerprint },
+      tunnel: { kind: 'tailscale', tailscaleIp: '127.0.0.1', selected: true },
+    }, { dnsLookup: (_host, _options, callback) => callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), '', 4), requestTimeoutMs: 2_000 });
+    try {
+      await expect(client.invoke('terminal:setVisibility', ['panel', true, 'viewer'])).resolves.toBe('answered');
+      expect(handshakes).toBe(1);
+      // A reply and an ack each change the host when they run, so each gets a connection nothing else reuses.
+      await expect(client.invoke('terminal:reply', ['panel', 'bytes'])).resolves.toBe('answered');
+      await expect(client.invoke('terminal:ack', ['panel', 12])).resolves.toBe('answered');
+      expect(handshakes).toBe(3);
+
+      const received = new Promise<void>((resolve) => { holding = resolve; });
+      const inFlight = client.invoke('terminal:setVisibility', ['panel', false, 'viewer']);
+      const failed = expect(inFlight).rejects.toBeInstanceOf(Error);
+      await received;
+      expect(handshakes).toBe(3);
+      await client.disconnect();
+      await failed;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(seen).toEqual(['terminal:setVisibility', 'terminal:reply', 'terminal:ack', 'terminal:setVisibility']);
+      expect(handshakes).toBe(3);
+    } finally {
+      await client.disconnect();
+      tls.setDefaultCACertificates(defaults);
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
     }
   });
 

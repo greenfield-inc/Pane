@@ -11,7 +11,7 @@ import { PathResolver } from '../utils/pathResolver';
 import type { Session } from '../types/session';
 import type { SessionManager } from './sessionManager';
 import type { ToolPanel } from '../../../shared/types/panels';
-import { TaskQueue } from './taskQueue';
+import { TaskQueue, describeInstallProgramNotRun, ignoredBuildsLines } from './taskQueue';
 import { WorktreeManager } from './worktreeManager';
 import { worktreePoolManager } from './worktreePoolManager';
 import { panelManager } from './panelManager';
@@ -45,7 +45,7 @@ beforeEach(async () => {
   vi.spyOn(panelManager, 'getPanelsForSession').mockReturnValue([]);
   vi.spyOn(worktreePoolManager, 'claimReserve').mockResolvedValue(null);
   vi.spyOn(worktreePoolManager, 'createReserve').mockResolvedValue();
-  vi.spyOn(worktreeFileSyncService, 'syncWorktree').mockResolvedValue({ failures: [], installCommand: null });
+  vi.spyOn(worktreeFileSyncService, 'syncWorktree').mockResolvedValue({ failures: [], installCommand: null, nodeModulesCopySkipped: false, installProgramNotRun: null });
   setPaneRuntime(partialMock({ eventSink: { send }, getConfigManager: () => partialMock({ getWorktreeFileSyncEntries: () => [] }) }));
   tempDir = mkdtempSync(path.join(tmpdir(), 'pane-creation-'));
   const repoPath = path.join(tempDir, 'repo');
@@ -255,7 +255,7 @@ describe('pane creation name reuse', () => {
       if (started.length === 2) admitSecond();
       if (started.length === 3) admitThird();
       return new Promise((resolve, reject) => {
-        const finish = (failure?: Error) => (failure ? reject(failure) : resolve({ failures: [], installCommand: null }));
+        const finish = (failure?: Error) => (failure ? reject(failure) : resolve({ failures: [], installCommand: null, nodeModulesCopySkipped: false, installProgramNotRun: null }));
         settle.push(finish);
         if (cleaningUp) finish();
       });
@@ -437,5 +437,116 @@ describe('pane creation name reuse', () => {
     expect(send).toHaveBeenCalledWith('session:creation-failed', {
       name: 'Feature', error: "Failed to create worktree: Base branch 'missing-branch' does not exist",
     });
+  });
+});
+
+describe('setup line for a skipped node_modules copy', () => {
+  const notCopying = 'Not copying node_modules: pnpm links it from its store during install';
+
+  /** Creates a Pane whose file sync reports `sync`, and returns the lines its terminal showed. */
+  async function setupLinesAfter(sync: Awaited<ReturnType<typeof worktreeFileSyncService.syncWorktree>>, installFailure?: Error): Promise<string[]> {
+    vi.spyOn(worktreeFileSyncService, 'syncWorktree').mockResolvedValue(sync);
+    const execAsync = runner.execAsync.bind(runner);
+    // The install itself is not under test: a real one would fetch packages.
+    vi.spyOn(runner, 'execAsync').mockImplementation((command, cwd, options) => (
+      command.endsWith(' install')
+        ? (installFailure ? Promise.reject(installFailure) : Promise.resolve({ stdout: '', stderr: '' }))
+        : execAsync(command, cwd, options)
+    ));
+    Object.assign(queueOptions.sessionManager, { updateSessionStatus: vi.fn() });
+    vi.spyOn(panelManager, 'getPanelsForSession').mockImplementation(sessionId => [
+      partialMock<ToolPanel>({ id: `terminal-${sessionId}`, sessionId, type: 'terminal' }),
+    ]);
+    vi.spyOn(terminalPanelManager, 'isTerminalInitialized').mockReturnValue(true);
+    const notices = vi.spyOn(terminalPanelManager, 'showNotice').mockImplementation(() => {});
+
+    const created = await createPane();
+    await queue.waitForSetup(created.id);
+    // SAFETY: setupLineWrites holds the line writes that waitForSetup does not await.
+    await Promise.allSettled([...testAccess<{ setupLineWrites: Map<string, Promise<void>> }>(queue).setupLineWrites.values()]);
+    // Only this Pane's terminal: a late line from an earlier test's Pane can still arrive here.
+    return notices.mock.calls.filter(([panelId]) => panelId === `terminal-${created.id}`).map(([, line]) => line);
+  }
+
+  it('says once that node_modules was not copied, before the install starts', async () => {
+    const lines = await setupLinesAfter({ failures: [], installCommand: 'pnpm install', nodeModulesCopySkipped: true, installProgramNotRun: null });
+
+    expect(lines.slice(0, 2)).toEqual([notCopying, 'Installing dependencies: pnpm install']);
+    expect(lines.filter(line => line === notCopying)).toHaveLength(1);
+  });
+
+  it.each([
+    ['pnpm install'],
+    ['bun install'],
+    ['npm install'],
+    [null],
+  ])('says nothing about the copy when it was not skipped (install: %s)', async (installCommand) => {
+    const lines = await setupLinesAfter({ failures: [], installCommand, nodeModulesCopySkipped: false, installProgramNotRun: null });
+
+    expect(lines.filter(line => line.startsWith('Not copying'))).toEqual([]);
+    expect(lines.filter(line => line.includes('did not run'))).toEqual([]);
+  });
+
+  it('shows the packages and the fix when the install ignored build scripts', async () => {
+    const failure = Object.assign(new Error('Command failed: pnpm install'), {
+      stdout: ' ERR_PNPM_IGNORED_BUILDS  Ignored build scripts: esbuild@0.21.5.\nRun "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.',
+      stderr: '',
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const lines = await setupLinesAfter({ failures: [], installCommand: 'pnpm install', nodeModulesCopySkipped: true, installProgramNotRun: null }, failure);
+
+    expect(lines.slice(-2)).toEqual([
+      'Dependency install failed: pnpm did not run the build scripts of esbuild, because nobody has approved them (ERR_PNPM_IGNORED_BUILDS)',
+      'To approve them, run pnpm approve-builds in a terminal, or list them in pnpm-workspace.yaml under allowBuilds (onlyBuiltDependencies in pnpm 10), then run pnpm install',
+    ]);
+  });
+
+  it('runs the install with an ordinary environment, so its own scripts behave as in a terminal', async () => {
+    await setupLinesAfter({ failures: [], installCommand: 'pnpm install', nodeModulesCopySkipped: true, installProgramNotRun: null });
+
+    const install = vi.mocked(runner.execAsync).mock.calls.find(([command]) => command === 'pnpm install');
+    // The executor names the package manager by full path; a lookup variable here would reach every lifecycle script.
+    expect(install).toBeDefined();
+    expect(install?.[2]?.env).toBeUndefined();
+  });
+
+  it('says that node_modules was copied because pnpm did not run, before the install starts', async () => {
+    const lines = await setupLinesAfter({ failures: [], installCommand: 'pnpm install', nodeModulesCopySkipped: false, installProgramNotRun: 'pnpm' });
+
+    expect(lines.slice(0, 2)).toEqual([
+      'pnpm did not run, so node_modules was copied. Check that pnpm is installed and on the PATH',
+      'Installing dependencies: pnpm install',
+    ]);
+  });
+
+  it('says which shell did not find pnpm in a WSL project, why, and how to make it visible there', () => {
+    expect(describeInstallProgramNotRun('pnpm', 'Ubuntu-24.04')).toEqual([
+      'pnpm did not run in the shell Pane uses for commands in Ubuntu-24.04, so node_modules was copied',
+      'That shell does not read your profile, so pnpm installed with nvm, fnm, Volta or in ~/.local/bin is not found there. Install Node and pnpm for the whole system (for example in /usr/local/bin): sudo corepack enable, or sudo npm i -g pnpm',
+    ]);
+  });
+});
+
+describe('setup lines for a pnpm install that ignored build scripts', () => {
+  const fix = 'To approve them, run pnpm approve-builds in a terminal, or list them in pnpm-workspace.yaml under allowBuilds (onlyBuiltDependencies in pnpm 10), then run pnpm install';
+
+  it.each([
+    [
+      'versions and a scoped name',
+      ' ERR_PNPM_IGNORED_BUILDS  Ignored build scripts: esbuild@0.21.5, @parcel/watcher@2.5.1, sharp.\nRun "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.',
+      'esbuild, @parcel/watcher, sharp',
+    ],
+    ['one package and the hint on the same line', 'ERR_PNPM_IGNORED_BUILDS Ignored build scripts: esbuild@0.21.5. Run "pnpm approve-builds".', 'esbuild'],
+    ['no package list', 'ERR_PNPM_IGNORED_BUILDS', 'some packages'],
+  ])('names the packages and the fix (%s)', (_name, output, packages) => {
+    expect(ignoredBuildsLines(output)).toEqual([
+      `Dependency install failed: pnpm did not run the build scripts of ${packages}, because nobody has approved them (ERR_PNPM_IGNORED_BUILDS)`,
+      fix,
+    ]);
+  });
+
+  it('leaves every other install failure alone', () => {
+    expect(ignoredBuildsLines('ERR_PNPM_OUTDATED_LOCKFILE Cannot install with "frozen-lockfile"')).toBeNull();
   });
 });

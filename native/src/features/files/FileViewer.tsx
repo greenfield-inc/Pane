@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useState, type ReactNode } from 'react';
-import { ActionSheetIOS, Alert, Image, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useMarkdown } from 'react-native-marked';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -10,9 +10,10 @@ import { filePreviewKind } from '@shared/utils/filePreview';
 
 import { useDaemon } from '@/daemon';
 import { monoFontFamily, useTheme } from '@/theme';
-import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { Button, ErrorState, Icon, showActionMenu, Skeleton, SkeletonSwap, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
+import { shareText } from '../share/share';
 import { StateScreen } from '../tabs/StateScreen';
 import { TabFooter } from '../tabs/TabFooter';
 import { fileViewer, formatSize, highlightLines, languageOf, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, parentOf, posixPath, type Token } from './files';
@@ -50,13 +51,16 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   const language = languageOf(path);
 
   const copyPath = () => void Clipboard.setStringAsync(path);
-  const openMenu = () => {
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions({ title: path, options: ['Copy path', 'Cancel'], cancelButtonIndex: 1 }, index => { if (index === 0) copyPath(); });
-    } else {
-      Alert.alert(name, path, [{ text: 'Cancel', style: 'cancel' }, { text: 'Copy path', onPress: copyPath }]);
-    }
-  };
+  // A file the phone read as text can leave it as text: to Notes, Mail, a chat.
+  const contents = text.data?.kind === 'text' ? text.data.content : undefined;
+  const openMenu = () => showActionMenu({
+    title: name,
+    message: path,
+    actions: [
+      { label: 'Copy path', icon: { ios: 'doc.on.doc', android: 'content_copy' }, onPress: copyPath },
+      ...(contents ? [{ label: 'Share file', icon: { ios: 'square.and.arrow.up', android: 'share' } as const, onPress: () => shareText({ title: name, text: contents }) }] : []),
+    ],
+  });
 
   const loading = lookingUp || (viewer === 'image' ? image.isPending : (viewer === 'code' || viewer === 'markdown') && text.isPending);
   // Preview and Source show while a Markdown file loads too, so the header stays put when it lands.

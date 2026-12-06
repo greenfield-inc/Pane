@@ -3,7 +3,7 @@
     "name": "Pane",
     "slug": "pane",
     "version": "1.3",
-    "runtimeVersion": "1.6",
+    "runtimeVersion": "1.20",
     "updates": {
       "url": "https://pane-native-updates-297294606300.us-central1.run.app/manifest",
       "checkAutomatically": "ON_LOAD",
@@ -19,7 +19,7 @@
     "backgroundColor": "#010409",
     "ios": {
       "bundleIdentifier": "com.dcouple.pane.mobile",
-      "supportsTablet": false,
+      "supportsTablet": true,
       "associatedDomains": [
         "applinks:runpane.net"
       ],
@@ -28,18 +28,25 @@
           "NSAllowsLocalNetworking": true
         },
         "ITSAppUsesNonExemptEncryption": false,
+        "NSSupportsLiveActivities": true,
         "NSLocalNetworkUsageDescription": "Pane connects to Pane on computers on your local network."
       },
-      "buildNumber": "21",
-      "appleTeamId": "FBM5YSF467"
+      "buildNumber": "29",
+      "appleTeamId": "FBM5YSF467",
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.dcouple.pane.mobile"
+        ]
+      }
     },
     "android": {
       "package": "com.dcouple.pane.mobile",
       "adaptiveIcon": {
         "backgroundColor": "#010409",
-        "foregroundImage": "./assets/images/adaptive-icon.png"
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "monochromeImage": "./assets/images/adaptive-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false,
+      "predictiveBackGestureEnabled": true,
       "versionCode": 8,
       "intentFilters": [
         {
@@ -54,6 +61,31 @@
           ],
           "category": [
             "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "SEND",
+          "data": [
+            {
+              "mimeType": "image/*"
+            },
+            {
+              "mimeType": "text/plain"
+            }
+          ],
+          "category": [
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "SEND_MULTIPLE",
+          "data": [
+            {
+              "mimeType": "image/*"
+            }
+          ],
+          "category": [
             "DEFAULT"
           ]
         }
@@ -99,25 +131,25 @@
       [
         "expo-notifications",
         {
-          "enableBackgroundRemoteNotifications": true
+          "enableBackgroundRemoteNotifications": true,
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#2563eb"
         }
       ],
       "@bacons/apple-targets",
+      "expo-background-task",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#ffffff",
+          "backgroundColor": "#010409",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 96,
-          "dark": {
-            "backgroundColor": "#010409",
-            "image": "./assets/images/splash-icon.png"
-          }
+          "imageWidth": 132
         }
       ],
       "./plugins/withQuietDevMenu",
       "./plugins/withLoopbackHttp",
-      "./plugins/withControllerInput"
+      "./plugins/withControllerInput",
+      "./plugins/withNavigationBarStyle"
     ],
     "experiments": {
       "typedRoutes": true,

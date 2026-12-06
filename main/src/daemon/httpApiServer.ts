@@ -5,7 +5,7 @@ import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import { pipeline } from 'stream/promises';
 import { constants as zlibConstants, createGzip, gzip } from 'zlib';
 import net, { type AddressInfo } from 'net';
-import WebSocket, { createWebSocketStream, type RawData, WebSocketServer } from 'ws';
+import WebSocket, { createWebSocketStream, WebSocketServer } from 'ws';
 import { createFanoutEventSink, noopPaneEventSink, type PaneEventSink } from '../core/eventSink';
 import type { ConfigManager } from '../services/configManager';
 import {
@@ -49,8 +49,9 @@ import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../share
 import type { BoundarySchema, JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { serializeJsonTransport } from './jsonTransport';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
-import type { VoiceStreamErrorCode } from '../../../shared/voice/deepgramLive';
-import { voiceKeyProblem } from '../../../shared/voice/voiceKeys';
+import { DEEPGRAM_LISTEN_ENDPOINT } from '../../../shared/voice/deepgramLive';
+import { relayDeepgramLive, savedDeepgramKey } from '../services/voiceStreamRelay';
+import { dictationLanguageOf } from '../../../shared/voice/deepgramLive';
 import { streamWorktreePreview } from '../services/mediaStream';
 import { confirmedSharers } from './relay/confirmedSharers';
 import { RecentWrites, type InvokeAnswer } from './recentWrites';
@@ -204,52 +205,9 @@ const DEFAULT_REMOTE_DAEMON_HEARTBEAT_INTERVAL_MS = 5_000;
 const REMOTE_VISIBILITY_VIEWER_STALE_MS = 15 * 60 * 1000;
 const MIN_GZIP_BODY_BYTES = 1024;
 const GZIP_HEADERS = { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } as const;
-const DEEPGRAM_LISTEN_ENDPOINT = 'wss://api.deepgram.com/v1/listen';
 const VOICE_DEEPGRAM_STREAM_PATH = '/voice/deepgram-stream';
 /** `/ports/<port>`: a WebSocket that carries raw TCP bytes to that host loopback port. */
 const PORT_STREAM_PATH = /^\/ports\/(\d{1,5})$/;
-const DEEPGRAM_STREAMING_KEYTERMS = [
-  'Doozy',
-  'Pane',
-  'Dcouple',
-  'Composio',
-  'Anthropic',
-  'Claude',
-  'Claude Opus',
-  'Claude Sonnet',
-  'GPT',
-  'GPT-5.5',
-  'GPT-5.5 medium',
-  'GPT-5.5 medium-high',
-  'Gemini',
-  'Gemini 3.1 Flash Lite',
-  'Postgres',
-  'PostgreSQL',
-  'Supabase',
-  'Next.js',
-  'TypeScript',
-  'JavaScript',
-  'useState',
-  'useEffect',
-  'useMemo',
-  'useCallback',
-  'gRPC',
-  'GraphQL',
-  'OAuth',
-  'JWT',
-  'Kubernetes',
-  'Cursor',
-  'Aider',
-  'Codex',
-  'OpenRouter',
-  'RAG',
-  'embeddings',
-  'BM25',
-  'SWE-bench',
-  'n8n',
-  'Tailwind',
-  'shadcn/ui',
-];
 const REMOTE_DAEMON_CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -350,7 +308,7 @@ const WORKSPACE_ONLY_CHANNEL_PREFIXES = ['runpane:machine:', 'runpane:glasses:',
 
 const WORKSPACE_LISTEN_HOST = '127.0.0.1';
 
-type RemoteHttpConfig = Pick<ReturnType<ConfigManager['getConfig']>, 'deepgramApiKey' | 'remoteDaemon' | 'machineId'>;
+type RemoteHttpConfig = Pick<ReturnType<ConfigManager['getConfig']>, 'deepgramApiKey' | 'voiceDictationLanguage' | 'remoteDaemon' | 'machineId'>;
 
 interface RemoteHttpConfigProvider {
   getConfig(): RemoteHttpConfig;
@@ -662,7 +620,8 @@ export class PaneRemoteHttpApiServer {
       return;
     }
 
-    const deepgramApiKey = firstNonEmpty(this.configManager.getConfig().deepgramApiKey, process.env.DEEPGRAM_API_KEY);
+    const config = this.configManager.getConfig();
+    const deepgramApiKey = savedDeepgramKey(config);
     if (!deepgramApiKey) {
       writeRawHttpError(socket, 503, 'Deepgram API key is not configured');
       return;
@@ -678,7 +637,7 @@ export class PaneRemoteHttpApiServer {
     const identity = glassesClient ? glassesIdentity(glassesClient) : auth?.ok ? this.admittedIdentity(request, auth, url) : null;
     wss.handleUpgrade(request, socket, head, (client) => {
       if (identity) this.trackAdmittedSocket(client, identity);
-      this.handleDeepgramProxySocket(client, deepgramApiKey);
+      relayDeepgramLive(client, deepgramApiKey, { endpoint: this.deepgramListenEndpoint, language: dictationLanguageOf(config) });
     });
   }
 
@@ -771,97 +730,6 @@ export class PaneRemoteHttpApiServer {
         clearInterval(this.admittedSocketCheckTimer);
         this.admittedSocketCheckTimer = null;
       }
-    });
-  }
-
-  private handleDeepgramProxySocket(client: WebSocket, deepgramApiKey: string): void {
-    /** Tells the client why its stream ended, in an Error frame with a code, then closes it. */
-    const refuse = (code: VoiceStreamErrorCode, message: string) => {
-      if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ type: 'Error', code, message }));
-      client.close(1011);
-    };
-    const fix = 'Fix it in Pane on this computer: Settings › Integrations › Voice transcription.';
-    const keyProblem = voiceKeyProblem('deepgramApiKey', deepgramApiKey);
-    if (keyProblem) {
-      refuse('ERR_VOICE_KEY_INVALID', `The Deepgram key saved on this computer can't be used. ${keyProblem.message} ${fix}`);
-      return;
-    }
-    const upstream = new WebSocket(buildDeepgramListenUrl(this.deepgramListenEndpoint), {
-      headers: {
-        Authorization: `Token ${deepgramApiKey}`,
-      },
-    });
-    const pendingMessages: Array<{ data: RawData; isBinary: boolean }> = [];
-    let closing = false;
-
-    const closeBoth = (received?: number, receivedReason?: Buffer) => {
-      if (closing) {
-        return;
-      }
-      closing = true;
-      // 1005, 1006 and 1015 only report a close that sent no code (a terminated socket); they can't be sent on.
-      const forwardable = received !== undefined && received !== 1005 && received !== 1006 && received !== 1015;
-      const code = forwardable ? received : undefined;
-      const reason = forwardable ? receivedReason : undefined;
-      if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        client.close(code, reason);
-      }
-      if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-        upstream.close(code, reason);
-      }
-    };
-
-    upstream.on('open', () => {
-      while (pendingMessages.length > 0 && upstream.readyState === WebSocket.OPEN) {
-        const message = pendingMessages.shift();
-        if (message) {
-          upstream.send(message.data, { binary: message.isBinary });
-        }
-      }
-    });
-    upstream.on('message', (data, isBinary) => {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(data, { binary: isBinary });
-      }
-    });
-    // Deepgram answers a refused key with an HTTP status instead of upgrading.
-    upstream.on('unexpected-response', (request, response) => {
-      request.destroy();
-      const status = response.statusCode ?? 0;
-      if (closing) return;
-      closing = true;
-      if (status === 401 || status === 403) refuse('ERR_VOICE_KEY_REJECTED', `Deepgram rejected the key saved on this computer (HTTP ${status}). ${fix}`);
-      else refuse('ERR_VOICE_UPSTREAM', `Deepgram refused the stream (HTTP ${status}).`);
-    });
-    upstream.on('error', (error) => {
-      if (closing) return;
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(JSON.stringify({
-          type: 'Error',
-          code: 'ERR_VOICE_UPSTREAM' satisfies VoiceStreamErrorCode,
-          message: `Deepgram streaming connection failed: ${error.message}`,
-        }));
-      }
-      closeBoth(1011);
-    });
-    upstream.on('close', (code, reason) => {
-      closeBoth(code, reason);
-    });
-
-    client.on('message', (data, isBinary) => {
-      if (upstream.readyState === WebSocket.OPEN) {
-        upstream.send(data, { binary: isBinary });
-        return;
-      }
-      if (upstream.readyState === WebSocket.CONNECTING) {
-        pendingMessages.push({ data, isBinary });
-      }
-    });
-    client.on('error', () => {
-      closeBoth(1011);
-    });
-    client.on('close', (code, reason) => {
-      closeBoth(code, reason);
     });
   }
 
@@ -2164,22 +2032,6 @@ function getHttpStatusText(statusCode: number): string {
   }
 }
 
-function buildDeepgramListenUrl(endpoint: string): string {
-  const url = new URL(endpoint);
-  url.searchParams.set('model', 'nova-3');
-  url.searchParams.set('language', 'en-US');
-  url.searchParams.set('smart_format', 'true');
-  url.searchParams.set('punctuate', 'true');
-  url.searchParams.set('interim_results', 'true');
-  url.searchParams.set('endpointing', '300');
-  url.searchParams.set('vad_events', 'true');
-  url.searchParams.set('tag', 'pane-pwa-voice');
-  for (const term of DEEPGRAM_STREAMING_KEYTERMS) {
-    url.searchParams.append('keyterm', term);
-  }
-  return url.toString();
-}
-
 function getClientLabelFromHeaders(request: IncomingMessage): string | null {
   return getSingleHeaderValue(request.headers['x-pane-client-label']);
 }
@@ -2253,10 +2105,6 @@ function getSingleString(value: string | null | undefined): string | null {
 
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-function firstNonEmpty(...values: Array<string | undefined>): string | undefined {
-  return values.map(value => value?.trim()).find(Boolean);
 }
 
 function isTcpAddress(address: string | AddressInfo | null): address is AddressInfo {
