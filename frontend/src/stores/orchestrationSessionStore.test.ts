@@ -241,13 +241,33 @@ describe('the sidebar cursor (T-87)', () => {
     expect(store.getState().quietSessionId).toBeUndefined();
   });
 
-  it('a settle by itself leaves the chat to main: one main started is not quiet, one still paused there is (#1777 review F-2)', async () => {
-    const chatWith = (status: 'idle' | 'stopped') => ({ success: true, data: { view: null, panels: [], layout: null, chat: { status } } });
-    const open = vi.fn().mockResolvedValueOnce(chatWith('idle')).mockResolvedValueOnce(chatWith('stopped'));
+  it('a settle by itself stays quiet unless main says it started the chat, even when a paused chat reads as idle (#1777 review F-2, F-5)', async () => {
+    const opened = (chatStarted: boolean) => ({ success: true, data: { view: null, panels: [], layout: null, chat: { status: 'idle' }, chatStarted } });
+    const open = vi.fn().mockResolvedValueOnce(opened(true)).mockResolvedValueOnce(opened(false));
     const store = await setupWithOpen(open);
     await store.getState().settle('b', null, { resume: false });
     expect(store.getState().quietSessionId).toBeUndefined();
+    // Auto-paused while idle: main kept it paused and its view still says idle. Enter or a click must still resume it.
     await store.getState().settle('a', null, { resume: false });
+    expect(store.getState().quietSessionId).toBe('a');
+  });
+
+  it('an older settle that main started does not clear a newer settle\'s quiet (A, B, A overlapping, #1777 review F-5)', async () => {
+    const firstA = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; chat: { status: string }; chatStarted: boolean } }>();
+    const lastA = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; chat: { status: string }; chatStarted: boolean } }>();
+    const open = vi.fn()
+      .mockReturnValueOnce(firstA.promise)
+      .mockResolvedValueOnce({ success: true, data: { view: null, panels: [], layout: null } })
+      .mockReturnValueOnce(lastA.promise);
+    const store = await setupWithOpen(open);
+    const first = store.getState().settle('a', null, { resume: false });
+    await store.getState().settle('b', null);
+    const last = store.getState().settle('a', null, { resume: false });
+    firstA.resolve({ success: true, data: { view: null, panels: [], layout: null, chat: { status: 'idle' }, chatStarted: true } });
+    await first;
+    expect(store.getState().quietSessionId).toBe('a');
+    lastA.resolve({ success: true, data: { view: null, panels: [], layout: null, chat: { status: 'idle' }, chatStarted: false } });
+    await last;
     expect(store.getState().quietSessionId).toBe('a');
   });
 

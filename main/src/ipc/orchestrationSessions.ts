@@ -209,6 +209,8 @@ export function registerOrchestrationSessionHandlers(
       // `resume: false` (the cursor settled by itself): a paused chat stays paused; Enter or a click resumes it.
       const start = resume !== false || view.panel.type !== 'chat' || !getChatTabManager().isPaused(view.panel.id);
       const result = openResult(view, options, start);
+      // What main decided, for a client that settled by itself and keeps the chat quiet until it knows (#1777 review F-5).
+      if (result.chat) result.chatStarted = start;
       // The list as it is now, after anything that changed while the view was read.
       if (select === true) result.list = await requireManager().list({ summary: true });
       return result;

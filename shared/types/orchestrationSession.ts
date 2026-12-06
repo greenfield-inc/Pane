@@ -309,6 +309,11 @@ export interface OrchestrationSessionOpenResult<TSession = unknown> {
   layout: SessionPanelLayout | null;
   /** The agent's chat with its newest messages, when the agent tab is a chat. */
   chat?: ChatTabView;
+  /**
+   * With a chat agent, `open` only: whether this open started it. False when the open said
+   * `resume: false` and main kept the chat paused; its view's status says nothing about that.
+   */
+  chatStarted?: boolean;
   /** With `select`: the Session list after saving the selection. */
   list?: OrchestrationSessionListResult<OrchestrationSessionSummary>;
 }
