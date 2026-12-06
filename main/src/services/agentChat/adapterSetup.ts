@@ -6,6 +6,7 @@ import { getShellPath } from '../../utils/shellPath';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { hostCommand } from './hostCommand';
 import { agentConfig } from '../../../../shared/agents';
+import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
 const checked = new Set<string>();
@@ -76,7 +77,7 @@ async function installedVersion(name: string, executable: string, { cwd, env }: 
   const next = `Check that \`${executable} --version\` runs in a terminal in this project, then start Chat again. Terminal agent tabs are not affected.`;
   let stdout: string;
   try {
-    ({ stdout } = await execFileAsync(command.executable, command.args, { cwd, env: env ?? { ...process.env, PATH: getShellPath() }, timeout: 15_000, maxBuffer: 64 * 1024, windowsHide: true, windowsVerbatimArguments: command.windowsVerbatimArguments }));
+    ({ stdout } = await execFileAsync(command.executable, command.args, { cwd, env: { ...(env ?? { ...process.env, PATH: getShellPath() }), ...windowsLookupGuardEnv(executable, cwd) }, timeout: 15_000, maxBuffer: 64 * 1024, windowsHide: true, windowsVerbatimArguments: command.windowsVerbatimArguments }));
   } catch (error) {
     throw new PaneError('CHAT_AGENT_VERSION_UNREADABLE', `Pane could not run ${name} at ${executable} to read its version: ${reasonOf(error)}. Chat did not start.`, next);
   }

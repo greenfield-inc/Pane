@@ -10,7 +10,7 @@ test('remote browser loads host HTML, assets and linked pages through the remote
   const paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-remote-browser-'));
   const app = await electron.launch({
     args: [path.resolve('tests/fixtures/remote-browser-main.cjs')],
-    env: { ...process.env, PANE_DIR: paneDir },
+    env: { ...process.env, PANE_DIR: paneDir, PANE_DISABLE_LAUNCH_INTRO: '1' },
   });
   try {
     const page = await app.firstWindow();

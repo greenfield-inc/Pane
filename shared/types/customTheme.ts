@@ -10,6 +10,7 @@ import {
 
 export { CUSTOM_THEME_ID, isThemeChoice, type ThemeChoice } from './appearance';
 import type { JsonValue } from '../validation/boundaryDecoder';
+import { getThemeCorners, type ThemeCorners, type WindowBase, windowBaseForCorners } from '../theme/themeCatalog';
 
 /**
  * The Custom theme: one file, custom-theme.json in Pane's data folder, that an
@@ -29,7 +30,19 @@ export interface CustomTheme {
   name?: string;
   colors: Record<string, string>;
   css?: string;
+  /** The shape the window base follows (sharp: the Hybrid, rounded: Layers); the base theme's when unset. */
+  corners?: ThemeCorners;
 }
+
+export const isThemeCorners = (value: JsonValue | undefined): value is ThemeCorners => value === 'sharp' || value === 'rounded';
+
+/** The shape a shown theme draws: the Custom theme's own corners, else its palette's. */
+export const shownThemeCorners = (palette: Theme, custom: CustomTheme | null | undefined): ThemeCorners =>
+  custom?.corners ?? getThemeCorners(palette);
+
+/** The window base (data-pane-base) a shown theme draws. */
+export const shownWindowBase = (palette: Theme, custom: CustomTheme | null | undefined): WindowBase =>
+  windowBaseForCorners(shownThemeCorners(palette, custom));
 
 /** What main knows about the file: the theme when it loaded, or why it was ignored. */
 export interface CustomThemeState {
@@ -75,6 +88,16 @@ export const THEME_COLOR_TOKENS = [
   '--color-interactive-on-tint',
   '--color-bg-chrome',
   '--color-bg-editor',
+  '--color-window-base',
+  '--color-window-wash',
+  '--color-platform',
+  '--color-platform-edge',
+  '--color-column',
+  '--color-field',
+  '--color-text-secondary-on-base',
+  '--color-text-tertiary-on-base',
+  '--color-glass',
+  '--color-glass-edge',
   '--color-text-primary',
   '--color-text-secondary',
   '--color-text-tertiary',
@@ -115,6 +138,11 @@ export const THEME_COLOR_TOKENS = [
   '--color-autopilot-subtle',
   '--color-autopilot-border',
   '--color-autopilot-on-tint',
+  // Snoozed to-dos (round 9).
+  '--color-status-snoozed',
+  '--color-status-snoozed-subtle',
+  '--color-status-snoozed-border',
+  '--color-status-snoozed-on-tint',
   // A phone's bezel, dark screen and loading skeleton in a device tab.
   '--color-device-bezel',
   '--color-device-screen',
@@ -191,6 +219,20 @@ export const THEME_COLOR_TOKENS = [
   '--color-machine-4',
   '--color-machine-5',
   '--color-machine-6',
+  '--color-machine-1-tint',
+  '--color-machine-2-tint',
+  '--color-machine-3-tint',
+  '--color-machine-4-tint',
+  '--color-machine-5-tint',
+  '--color-machine-6-tint',
+  '--color-avatar-1',
+  '--color-avatar-2',
+  '--color-avatar-3',
+  '--color-avatar-4',
+  '--color-avatar-5',
+  '--color-avatar-6',
+  '--color-avatar-7',
+  '--color-avatar-8',
   '--color-border-tertiary',
   '--color-interactive',
   '--color-terminal-selection-bg',
@@ -299,8 +341,11 @@ export function checkCustomTheme(raw: unknown): CustomThemeCheck {
   if (!base) {
     return refuse(`base ${JSON.stringify(raw.base ?? null)} is not a Pane theme. Use one of: ${Object.keys(THEME_CLASSES).join(', ')}.`);
   }
-  const unknownField = Object.keys(raw).find((key) => !['base', 'name', 'colors', 'css'].includes(key));
-  if (unknownField) return refuse(`"${unknownField}" is not a Custom theme field. The fields are base, name, colors and css.`);
+  const unknownField = Object.keys(raw).find((key) => !['base', 'name', 'colors', 'css', 'corners'].includes(key));
+  if (unknownField) return refuse(`"${unknownField}" is not a Custom theme field. The fields are base, name, colors, css and corners.`);
+  if (raw.corners !== undefined && !isThemeCorners(raw.corners)) {
+    return refuse(`corners ${JSON.stringify(raw.corners)} is not a shape. Use sharp (flat blocks, the Hybrid base) or rounded (rounded platforms, Layers).`);
+  }
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Optional JSON string field.
   if (raw.name !== undefined && (typeof raw.name !== 'string' || raw.name.length > 60)) return refuse('name must be text of 60 characters or fewer.');
   const colors: Record<string, string> = {};
@@ -323,6 +368,7 @@ export function checkCustomTheme(raw: unknown): CustomThemeCheck {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Narrowed above.
   if (typeof raw.name === 'string' && raw.name.trim()) theme.name = raw.name.trim();
   if (css.trim()) theme.css = css;
+  if (isThemeCorners(raw.corners)) theme.corners = raw.corners;
   return { ok: true, theme };
 }
 

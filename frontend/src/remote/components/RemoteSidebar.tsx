@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, MessageSquare, Monitor, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, RefreshCw, TerminalSquare, X } from 'lucide-react';
 import { useEffect, useMemo, type ReactNode } from 'react';
-import type { OrchestrationSessionRecord } from '../../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '../../../../shared/types/panels';
 import type { RemoteProjectWithSessions } from '../runtime/remoteRuntimeAdapter';
 import type { Session } from '../../types/session';
@@ -15,6 +15,9 @@ import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 import { useRemoteSidebarSectionsStore, type RemoteSidebarSection } from '../stores/remoteSidebarSectionsStore';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
 import { useRemoteExpandedSessionsStore } from '../stores/remoteExpandedSessionsStore';
+import { RemoteTodosEntry } from './RemoteTodos';
+import { useTodoSessionIds } from '../../stores/todosStore';
+import { isTodoSession } from '../../components/orchestrationSessionVisibility';
 
 /** Sidebar actions. Panes are the PWA's "sessions"; Sessions are orchestration Sessions. */
 export interface RemoteSidebarActions {
@@ -28,16 +31,24 @@ export interface RemoteSidebarActions {
   createPane: (project?: RemoteProjectWithSessions) => void;
   openSession: (sessionId: string) => void;
   createSession: () => void;
-  toggleSessionPinned: (session: OrchestrationSessionRecord) => void;
-  setSessionArchived: (session: OrchestrationSessionRecord, archived: boolean) => void;
-  setSessionPaused: (session: OrchestrationSessionRecord, paused: boolean) => void;
+  toggleSessionPinned: (session: OrchestrationSessionSummary) => void;
+  setSessionArchived: (session: OrchestrationSessionSummary, archived: boolean) => void;
+  setSessionPaused: (session: OrchestrationSessionSummary, paused: boolean) => void;
   reloadSessions: () => void;
   loadArchived: () => void;
   refresh: () => void;
 }
 
+/** The drawer's To-dos entry: whether To-dos is on screen, and how to open it. */
+interface RemoteSidebarTodos {
+  open: boolean;
+  onOpen: () => void;
+}
+
 interface RemoteSidebarProps {
   loading: boolean;
+  /** Hosts with To-dos show its entry first. */
+  todos?: RemoteSidebarTodos;
   /** A Pane or Session id whose pin, archive or restore is in flight. */
   actionId?: string | null;
   actions: RemoteSidebarActions;
@@ -57,6 +68,7 @@ export function RemoteSidebar({
   actions,
   selectedPane = null,
   onClose,
+  todos,
   className = 'flex w-80 shrink-0',
 }: RemoteSidebarProps) {
   const projects = useRemoteSessionStore(state => state.projects);
@@ -82,11 +94,14 @@ export function RemoteSidebar({
     () => getPinnedSessions([...paneById.values()], createProjectById(projects)),
     [paneById, projects],
   );
-  const activeSessions = useMemo(() => sessions.filter(session => session.archived !== true), [sessions]);
+  // A to-do's own Session lives under To-dos (D-409): no list here shows it (T-7).
+  const todoSessionIds = useTodoSessionIds();
+  const listedSessions = useMemo(() => sessions.filter(session => !isTodoSession(session, todoSessionIds)), [sessions, todoSessionIds]);
+  const activeSessions = useMemo(() => listedSessions.filter(session => session.archived !== true), [listedSessions]);
   const pinnedSessions = useMemo(() => activeSessions.filter(session => session.isPinned === true), [activeSessions]);
   const archivedSessions = useMemo(
-    () => sessions.filter(session => session.archived === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [sessions],
+    () => listedSessions.filter(session => session.archived === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [listedSessions],
   );
 
   // Each host has its own opened Sessions on this device.
@@ -104,7 +119,7 @@ export function RemoteSidebar({
   const selectedScope = useMemo(() => {
     if (!selectedPaneId || openSessionId) return null;
     const scopes: string[] = [];
-    const addSessionScopes = (list: OrchestrationSessionRecord[], placement: 'pinned' | 'sessions') => {
+    const addSessionScopes = (list: OrchestrationSessionSummary[], placement: 'pinned' | 'sessions') => {
       for (const session of list) {
         // A collapsed Session's Pane rows are hidden, so they cannot carry the highlight.
         if (!expandedSessionIds.has(session.id)) continue;
@@ -134,7 +149,7 @@ export function RemoteSidebar({
     />
   );
 
-  const sessionRow = (session: OrchestrationSessionRecord, placement: 'pinned' | 'sessions') => {
+  const sessionRow = (session: OrchestrationSessionSummary, placement: 'pinned' | 'sessions') => {
     const panes = session.associations
       .map(association => paneById.get(association.paneId))
       .filter((pane): pane is Session => pane !== undefined);
@@ -196,7 +211,7 @@ export function RemoteSidebar({
               type="button"
               disabled={actionId === session.id}
               onClick={() => actions.toggleSessionPinned(session)}
-              className={`${ROW_ACTION} ${session.isPinned ? 'text-interactive hover:text-interactive-hover' : 'text-text-muted hover:text-text-primary'}`}
+              className={`needs-full-access ${ROW_ACTION} ${session.isPinned ? 'text-interactive hover:text-interactive-hover' : 'text-text-muted hover:text-text-primary'}`}
               title={session.isPinned ? 'Unpin' : 'Pin'}
               aria-label={`Pin Session ${name}`}
               aria-pressed={session.isPinned === true}
@@ -225,7 +240,7 @@ export function RemoteSidebar({
                 <button
                   type="button"
                   disabled={actionId === session.id}
-                  className={`${ROW_ACTION} text-text-muted hover:text-text-primary`}
+                  className={`needs-full-access ${ROW_ACTION} text-text-muted hover:text-text-primary`}
                   title="More actions"
                   aria-label={`More actions for ${name}`}
                 >
@@ -277,6 +292,7 @@ export function RemoteSidebar({
       </div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+        {todos && <RemoteTodosEntry open={todos.open} onOpen={todos.onOpen} />}
         {hasPinned && (
           <SidebarSection section="pinned" label="Pinned" expanded={expanded.pinned} onToggle={toggleSection}>
             {pinnedSessions.map(session => sessionRow(session, 'pinned'))}
@@ -291,7 +307,7 @@ export function RemoteSidebar({
             expanded={expanded.sessions}
             onToggle={toggleSection}
             action={(
-              <button type="button" onClick={actions.createSession} className={SECTION_ACTION} title="New Session" aria-label="New Session">
+              <button type="button" onClick={actions.createSession} className={`needs-full-access ${SECTION_ACTION}`} title="New Session" aria-label="New Session">
                 <Plus className="h-3.5 w-3.5" />
               </button>
             )}
@@ -319,7 +335,7 @@ export function RemoteSidebar({
               type="button"
               onClick={() => actions.createPane()}
               disabled={projects.length === 0}
-              className={SECTION_ACTION}
+              className={`needs-full-access ${SECTION_ACTION}`}
               title="New Pane"
               aria-label="New Pane"
             >
@@ -340,7 +356,7 @@ export function RemoteSidebar({
                 <button
                   type="button"
                   onClick={() => actions.createPane(project)}
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary md:h-auto md:w-auto md:p-1"
+                  className="needs-full-access inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary md:h-auto md:w-auto md:p-1"
                   title={`New pane in ${project.name}`}
                   aria-label={`New pane in ${project.name}`}
                 >
@@ -462,7 +478,7 @@ function ArchivedRow({ label, detail, restoreLabel, icon, busy, onRestore }: Arc
         type="button"
         disabled={busy}
         onClick={onRestore}
-        className={`${ROW_ACTION} text-text-muted hover:text-status-success`}
+        className={`needs-full-access ${ROW_ACTION} text-text-muted hover:text-status-success`}
         title="Restore"
         aria-label={restoreLabel}
       >
@@ -525,7 +541,7 @@ function RemotePaneRow({
           type="button"
           disabled={busy}
           onClick={onTogglePinned}
-          className={`${ROW_ACTION} ${pane.isFavorite ? 'text-interactive hover:text-interactive-hover' : 'text-text-muted hover:text-text-primary'}`}
+          className={`needs-full-access ${ROW_ACTION} ${pane.isFavorite ? 'text-interactive hover:text-interactive-hover' : 'text-text-muted hover:text-text-primary'}`}
           title={pane.isFavorite ? 'Unpin' : 'Pin'}
           aria-label="Pin pane"
           aria-pressed={Boolean(pane.isFavorite)}
@@ -536,7 +552,7 @@ function RemotePaneRow({
           type="button"
           disabled={busy}
           onClick={onTogglePaused}
-          className={`${ROW_ACTION} text-text-muted hover:text-text-primary`}
+          className={`needs-full-access ${ROW_ACTION} text-text-muted hover:text-text-primary`}
           title={paused ? 'Resume' : 'Pause'}
           aria-label={paused ? 'Resume pane' : 'Pause pane'}
         >
@@ -546,7 +562,7 @@ function RemotePaneRow({
           type="button"
           disabled={busy}
           onClick={onArchive}
-          className={`${ROW_ACTION} text-text-muted hover:text-status-error`}
+          className={`needs-full-access ${ROW_ACTION} text-text-muted hover:text-status-error`}
           title="Archive"
           aria-label="Archive pane"
         >

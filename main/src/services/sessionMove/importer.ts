@@ -13,6 +13,9 @@ import { teammatePaneCaller, type PaneCommandRegistry } from '../../daemon/comma
 import type { AppServices } from '../../ipc/types';
 import { getAppDirectory } from '../../utils/appDirectory';
 import { getShellPath } from '../../utils/shellPath';
+import { paneAgentFarmProcess } from '../agentFarm/bundledAgentFarm';
+import { profilesOn } from '../agentFarm/profilesFeature';
+import { parseProfileListJson, profileListEntries } from '../agentFarm/agentFarmProfiles';
 import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
 import { getChatTabManager } from '../chatTabs';
@@ -22,12 +25,17 @@ import { thisMachineName } from '../approvals/approvalStore';
 import { isBinaryFile } from '../../utils/binaryFile';
 import { placeConversation, undoConversationPlacement, type PlacedConversation } from './conversations';
 import { addWorktree, applySnapshot, deleteRefs, importBundle, MoveGitError, placeBranch, snapshotMatches } from './gitSnapshot';
-import { moveManifestSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
-import { buildPathMap, mapPath, rewriteText, type PathMap } from './pathMap';
+import { moveManifestSchema, movedApprovals, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
+import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteLaunchCommand, rewriteText, type PathMap } from './pathMap';
+import { arrivingPreview, previewSourcePath, relativeInside, type MovedRoot } from './filePreviews';
+import { bindMovedApprovals } from './approvals';
+import type { MovedApproval } from '../notify/notifyService';
 import { MoveReceiver, type WriteRequest, type WriteResult } from './transfer';
-import { isRegeneratedSessionFile, isTextFile } from './sessionFolder';
-import { agentFarmProfileOf, movedLine } from './rules';
+import { isRegeneratedSessionFile, isTextFile, isVerbatimSessionFile } from './sessionFolder';
+import { unreadableSnapshots } from '../agentFarm/sessionSnapshot';
+import { agentFarmProfileOf, movedLine, profileChecks, tabAgentFarmLaunch } from './rules';
 import { MoveLedger, type CommitPlan, type JournalRecord, type LedgerEntry, type LedgerTab, type UndoStep } from './ledger';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
 
 const run = promisify(execFile);
 
@@ -64,6 +72,8 @@ export interface TargetStatus {
   approvals?: number;
   leftBehind?: string[];
   missingEnv?: string[];
+  /** File preview tabs the build didn't carry, each with why (T-42). */
+  previewsNotCarried?: string[];
   /** A failed start the source may ask for again. */
   retryable?: boolean;
   /** Durable proof the move was rolled back here (or never committed) and can never start: the source may release its copy. */
@@ -78,6 +88,8 @@ interface Job {
   lastWriteAt: number;
   manifest?: MoveManifest;
   map?: PathMap;
+  /** The folders the build placed here: its worktrees and the Session folder. */
+  roots?: string[];
   conversations: PlacedConversation[];
   /** Tabs to start, and their cwd here. */
   tabs: Array<{ paneId: string; tab: MoveTab; cwd: string }>;
@@ -98,7 +110,8 @@ interface Job {
 export interface ImporterTabs {
   getPanel(panelId: string): ToolPanel | undefined;
   getPanelsForSession(paneId: string): ToolPanel[];
-  createPanel(request: Parameters<typeof panelManager.createPanel>[0]): Promise<ToolPanel>;
+  /** `hostFileGrant` only for a file:// preview this Pane checked itself (see filePreviews.ts). */
+  createPanel(request: Parameters<typeof panelManager.createPanel>[0], options?: { hostFileGrant?: boolean }): Promise<ToolPanel>;
   deletePanel(panelId: string): Promise<void>;
   isTerminalInitialized(panelId: string): boolean;
   destroyTerminal(panelId: string): Promise<void>;
@@ -113,7 +126,7 @@ export interface ImporterTabs {
 const liveTabs: ImporterTabs = {
   getPanel: panelId => panelManager.getPanel(panelId),
   getPanelsForSession: paneId => panelManager.getPanelsForSession(paneId),
-  createPanel: request => panelManager.createPanel(request),
+  createPanel: (request, options) => panelManager.createPanel(request, options),
   deletePanel: async panelId => { await panelManager.deletePanel(panelId); },
   isTerminalInitialized: panelId => terminalPanelManager.isTerminalInitialized(panelId),
   destroyTerminal: async panelId => { await terminalPanelManager.destroyTerminal(panelId); },
@@ -144,12 +157,51 @@ function moveError(error: Error | string): MoveFailure {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
   return stdout.trim();
 }
 
 async function tryGit(cwd: string, args: string[]): Promise<string | null> {
   try { return await git(cwd, args); } catch { return null; }
+}
+
+/** Git's output as it printed it (NUL-separated lists keep a name's leading spaces). */
+async function gitRaw(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  return stdout;
+}
+
+/**
+ * Of the previewed source files under `sourceRoot`, those in the moved working tree (`snapshot`'s
+ * tree: tracked and untracked files as they were on the source, never ignored or deleted ones),
+ * each with its blob id, relative and `/`-separated.
+ */
+async function snapshotBlobs(worktree: string, snapshot: string, sourceRoot: string, previewPaths: readonly string[]): Promise<Map<string, string>> {
+  const wanted = previewPaths.map(file => relativeInside(sourceRoot, file)).filter((file): file is string => file !== null);
+  if (wanted.length === 0) return new Map();
+  const listed = await gitRaw(worktree, ['--literal-pathspecs', 'ls-tree', '-r', '-z', '--full-tree', snapshot, '--', ...wanted]);
+  const blobs = new Map<string, string>();
+  for (const entry of listed.split('\0')) {
+    // `<mode> blob <id>\t<path>`; a symlink (120000) or submodule is never a previewable file.
+    const match = /^100(?:644|755) blob ([0-9a-f]+)\t(.+)$/s.exec(entry);
+    if (match) blobs.set(match[2], match[1]);
+  }
+  return blobs;
+}
+
+/**
+ * The snapshot digests the moving Session and its tabs resolve from (#1762 F-7), read from the
+ * source's paths: the Session's own, and each Agent Farm tab's (its `--snapshot`, its chat launch's,
+ * or the one it was pinned).
+ */
+function referencedSnapshots(manifest: MoveManifest): Set<string> {
+  const root = manifest.sessionFolder.root;
+  const recordSnapshot = decodeOptionalBoundary(manifest.session.agentFarmSnapshot, boundary.string);
+  const folders = [
+    recordSnapshot ? path.join(root, ...recordSnapshot.split('/')) : undefined,
+    ...manifest.panes.flatMap(pane => pane.tabs.map(tab => tabAgentFarmLaunch(tab.state, root, recordSnapshot)?.folder)),
+  ];
+  return new Set(folders.flatMap(folder => folder ? [path.basename(folder)] : []));
 }
 
 /** `<executable> --version`, or null when it isn't installed here. */
@@ -162,10 +214,31 @@ export async function cliVersion(executable: string, args: string[] = ['--versio
   }
 }
 
-/** Agent Farm profile versions from `agent-farm profiles list`, by qualified name. */
-export async function agentFarmProfiles(): Promise<Record<string, string>> {
+/**
+ * Runs Pane's own Agent Farm (the bundled copy, Pane's config root) while Profiles is on, as chat
+ * launches and Pane's terminals do then; while it is off, `agent-farm` on PATH, as before T-63.
+ */
+async function runAgentFarm(args: string[], options: { cwd?: string; timeout: number; shellPath?: () => string }): Promise<{ stdout: string }> {
+  const env = { ...process.env, PATH: (options.shellPath ?? getShellPath)() };
+  if (!profilesOn()) return run(windowsProgramToStart('agent-farm', { cwd: options.cwd, path: env.PATH }), args, { cwd: options.cwd, env, timeout: options.timeout });
+  const agentFarm = paneAgentFarmProcess(getAppDirectory(), args, { env, profiles: true });
+  if (!agentFarm) throw new PaneError('ERR_MOVE_AGENT_FARM_MISSING', `This Pane build on ${thisMachineName()} lacks its bundled Agent Farm.`, `Reinstall Pane from runpane.com on ${thisMachineName()}, then check again.`);
+  return run(agentFarm.executable, agentFarm.args, { cwd: options.cwd, env: agentFarm.env, timeout: options.timeout, windowsHide: true });
+}
+
+/**
+ * Agent Farm profile versions from `agent-farm profiles list`, by qualified name. `shellPath` is the
+ * PATH it runs with. With Profiles on, Pane's own Agent Farm's `profiles list --json`, leaving out
+ * a profile that fails to resolve there (it cannot run); off, the person's own
+ * agent-farm answers and is read as before T-63.
+ */
+export async function agentFarmProfiles(shellPath: () => string = getShellPath): Promise<Record<string, string>> {
   try {
-    const { stdout } = await run('agent-farm', ['profiles', 'list'], { env: { ...process.env, PATH: getShellPath() }, timeout: 20_000 });
+    if (profilesOn()) {
+      const { stdout } = await runAgentFarm(['profiles', 'list', '--json'], { timeout: 20_000, shellPath });
+      return Object.fromEntries(profileListEntries(parseProfileListJson(stdout)).map(entry => [entry.ref, entry.version]));
+    }
+    const { stdout } = await runAgentFarm(['profiles', 'list'], { timeout: 20_000, shellPath });
     const profiles: Record<string, string> = {};
     for (const line of stdout.split('\n')) {
       const match = /^(\S+)\s.*\|\s*plugin\s+\S+\s+(\d[\w.-]*)/.exec(line.trim());
@@ -352,19 +425,14 @@ export class MoveImporter {
     const wantedProfiles = Object.entries(manifest.source.profiles);
     if (wantedProfiles.length) {
       const here = await agentFarmProfiles();
-      for (const [profile, version] of wantedProfiles) {
-        if (!here[profile]) {
-          checks.push({ id: `profile:${profile}`, level: 'block', title: `Agent Farm profile ${profile} isn't on ${machine}`, detail: `Tabs launched with it can't resume there. Install its plugin with agent-farm plugin install on ${machine}, then check again.` });
-        } else if (version && here[profile] !== version) {
-          checks.push({ id: `profile:${profile}`, level: 'warning', title: `${profile} is ${here[profile]} there, ${version} here`, detail: `Tabs resume with ${here[profile]}. Update Agent Farm on ${machine} to match.` });
-        } else {
-          installed.push(`Agent Farm ${profile}${version ? ` ${version}` : ''}`);
-        }
-      }
+      // T-110 (D-3): a profile the Session's snapshot holds runs from it here, whatever is installed.
+      const profileResult = profileChecks(manifest.source.profiles, here, manifest.source.snapshotProfiles ?? [], { machine, source: manifest.source.machine, snapshots: profilesOn() });
+      checks.push(...profileResult.checks);
+      installed.push(...profileResult.installed);
       // Agent Farm stops untrusted workspaces: each repository its tabs use must be trusted here.
       for (const found of repos.values()) {
         if (!found.found || !found.path) continue;
-        if (!found.pane.tabs.some(tab => agentFarmProfileOf(tabCommand(tab)))) continue;
+        if (!found.pane.tabs.some(tab => agentFarmProfileOf(tabCommand(tab), profilesOn()))) continue;
         const trust = await this.agentFarmTrust(found.path);
         if (trust === 'untrusted') {
           checks.push({ id: `trust:${found.path}`, level: 'block', title: `Agent Farm doesn't trust ${path.basename(found.path)} there`, detail: `Agent Farm stops untrusted workspaces. Trusting runs agent-farm workspace trust on ${machine}.`, fix: { kind: 'trust', label: 'Trust', path: found.path } });
@@ -389,7 +457,7 @@ export class MoveImporter {
 
   private async agentFarmTrust(repoPath: string): Promise<'trusted' | 'untrusted' | 'unknown'> {
     try {
-      const { stdout } = await run('agent-farm', ['workspace', 'show'], { cwd: repoPath, env: { ...process.env, PATH: getShellPath() }, timeout: 20_000 });
+      const { stdout } = await runAgentFarm(['workspace', 'show'], { cwd: repoPath, timeout: 20_000 });
       const trust = /"trust":\s*"([a-z-]+)"/.exec(stdout)?.[1];
       return trust === 'trusted' ? 'trusted' : trust ? 'untrusted' : 'unknown';
     } catch {
@@ -401,7 +469,7 @@ export class MoveImporter {
     this.refuseTeammate();
     if (fix.kind === 'trust') {
       try {
-        await run('agent-farm', ['workspace', 'trust'], { cwd: fix.path, env: { ...process.env, PATH: getShellPath() }, timeout: 60_000 });
+        await runAgentFarm(['workspace', 'trust'], { cwd: fix.path, timeout: 60_000 });
       } catch (error) {
         throw new PaneError('ERR_MOVE_TRUST_FAILED', `agent-farm workspace trust didn't finish in ${fix.path}: ${reasonOf(error)}`, `Run agent-farm workspace trust in ${fix.path} on ${thisMachineName()}, then check again.`);
       }
@@ -481,7 +549,7 @@ export class MoveImporter {
       case 'building':
         return { ...base, stage: 'building' };
       case 'built':
-        return { ...base, stage: 'built', approvals: plan?.approvals ?? 0, leftBehind: plan?.leftBehind ?? [], missingEnv: plan?.missingEnv ?? [] };
+        return { ...base, stage: 'built', approvals: plan?.approvals ?? 0, leftBehind: plan?.leftBehind ?? [], missingEnv: plan?.missingEnv ?? [], previewsNotCarried: plan?.previewsNotCarried ?? [] };
       case 'committed':
         // A start cut short by the restart finishes on its own; the source sees it starting meanwhile.
         void this.resumeCommitted(entry.moveId);
@@ -489,7 +557,7 @@ export class MoveImporter {
       case 'started': {
         const results = Object.entries(entry.done);
         const failedTabs = results.filter(([, result]) => result === 'failed').map(([id]) => plan?.tabs.find(tab => tab.id === id)?.title ?? id);
-        return { ...base, stage: 'started', resumed: results.filter(([, result]) => result === 'resumed').length, failedTabs, approvals: plan?.approvals ?? 0, leftBehind: plan?.leftBehind ?? [], missingEnv: plan?.missingEnv ?? [] };
+        return { ...base, stage: 'started', resumed: results.filter(([, result]) => result === 'resumed').length, failedTabs, approvals: plan?.approvals ?? 0, leftBehind: plan?.leftBehind ?? [], missingEnv: plan?.missingEnv ?? [], previewsNotCarried: plan?.previewsNotCarried ?? [] };
       }
       case 'rolledBack':
         return { ...base, stage: 'aborted', rolledBack: true, error: { message: `The move was rolled back on ${thisMachineName()}; it never started there.`, next: 'Start the move again.' } };
@@ -527,9 +595,11 @@ export class MoveImporter {
         throw new PaneError('ERR_MOVE_DIGEST_MISMATCH', `${file.path} is missing or doesn't match ${manifest.source.machine}'s copy.`, 'Nothing was set up here. Try the move again.');
       }
     }
-    // Open approvals don't move yet (the source refuses them); a package with any is refused here too.
-    if (manifest.approvals.length) {
-      throw new PaneError('ERR_MOVE_APPROVALS_OPEN', `${manifest.approvals.length} open approval${manifest.approvals.length === 1 ? '' : 's'} came with the move, and approvals can't move yet.`, 'Answer them on the other machine, then move again.');
+    // Waiting approvals move with the Session (T-44); a kind that can't move is refused before anything is built.
+    try {
+      movedApprovals(manifest.approvals);
+    } catch (error) {
+      throw new PaneError('ERR_MOVE_APPROVALS_INVALID', `An approval that came with the move can't be taken in here: ${reasonOf(error)}.`, 'Nothing was set up here. Answer it on the other machine, then move again.');
     }
     const members = manifest.panes.filter(pane => pane.role === 'member');
     job.status.panesTotal = members.length;
@@ -558,6 +628,9 @@ export class MoveImporter {
 
     // Panes: worktree on the same branch, uncommitted work reapplied and checked, then setup.
     const leftBehind: string[] = [];
+    // File previews (T-42) carry only files the move itself placed, listed before setup can add any.
+    const previewPaths = manifest.panes.flatMap(pane => pane.tabs.map(previewSourcePath)).filter((file): file is string => file !== null);
+    const movedRoots: MovedRoot[] = [];
     // Every Pane settles before the build goes on or fails, so clean-up never races a sibling still setting up.
     const settled = await Promise.allSettled(members.map(async pane => {
       step();
@@ -597,6 +670,11 @@ export class MoveImporter {
       if (!(await snapshotMatches(placement.worktreePath, imported.snapshot))) {
         throw new PaneError('ERR_MOVE_SNAPSHOT_MISMATCH', `The uncommitted work of Pane “${pane.name}” didn't come out the same on ${thisMachineName()}.`, 'Nothing was kept here. Try the move again.');
       }
+      const blobs = await snapshotBlobs(placement.worktreePath, imported.snapshot, pane.worktreePath, previewPaths);
+      movedRoots.push({
+        from: pane.worktreePath, to: placement.worktreePath, files: new Set(blobs.keys()),
+        same: async (relative, file) => blobs.get(relative) === await gitRaw(placement.worktreePath, ['hash-object', '--no-filters', '--', file]).then(out => out.trim(), () => null),
+      });
       for (const entry of pane.ignored) leftBehind.push(`${entry} in ${pane.name}`);
       step();
       // Moving a Session back: the archived Pane left here by the earlier move gives way to the
@@ -615,7 +693,7 @@ export class MoveImporter {
       this.journal(job, `Pane “${pane.name}”`, { kind: 'removePane', paneId: created.id });
       // Shown at once, the way a new Pane is (no reload), without taking focus; its own tabs follow.
       this.services.sessionManager.emitSessionCreated(created, { activateOnCreate: false, createDefaultTerminalOnCreate: false });
-      if (pane.layout) sessionsDb.setSessionPanelLayout(pane.id, rewriteText(map, pane.layout));
+      if (pane.layout) sessionsDb.setSessionPanelLayout(pane.id, rewriteJsonText(map, pane.layout));
       const ctx = this.services.sessionManager.getProjectContextByProjectId(placement.projectId);
       const project = this.projects().find(item => item.id === placement.projectId);
       if (ctx && project && this.services.taskQueue) {
@@ -636,14 +714,27 @@ export class MoveImporter {
     const backup = `${targetFolder}.pane-move-${moveId}`;
     this.journal(job, `the Session folder ${targetFolder}`, { kind: 'restoreFolder', target: targetFolder, backup: hadFolder ? backup : null });
     if (hadFolder) await fs.promises.rename(targetFolder, backup);
+    const executable = new Set(manifest.files.filter(file => file.executable).map(file => file.path));
     for (const relative of manifest.sessionFolder.files) {
       if (isRegeneratedSessionFile(relative)) continue;
       const source = this.receiver.filePath(moveId, `session/${relative}`);
       const target = path.join(targetFolder, ...relative.split('/'));
       await fs.promises.mkdir(path.dirname(target), { recursive: true });
-      const text = await readTextFile(source, relative);
+      const text = isVerbatimSessionFile(relative) ? null : await readTextFile(source, relative);
       if (text === null) await fs.promises.copyFile(source, target);
       else await fs.promises.writeFile(target, rewriteText(map, text));
+      // #1762 F-2: a script that ran there runs here; only execute bits, where it can be read.
+      // Behind Profiles, which brings the snapshots that hold such scripts; off, a move copies as it did.
+      if (profilesOn() && executable.has(`session/${relative}`)) {
+        const mode = (await fs.promises.stat(target)).mode & 0o777;
+        await fs.promises.chmod(target, mode | ((mode & 0o444) >> 2));
+      }
+    }
+    // T-110 (D-3): each Agent Farm snapshot the Session or a tab still resolves from must read here
+    // as it did there, or its agents would refuse to start; an old one nothing names can't block (#1762 F-7).
+    const brokenSnapshots = await unreadableSnapshots(targetFolder, referencedSnapshots(manifest));
+    if (brokenSnapshots.length) {
+      throw new PaneError('ERR_MOVE_SNAPSHOT_UNREADABLE', `The Session's Agent Farm snapshot ${brokenSnapshots[0].path} didn't arrive intact on ${thisMachineName()}: ${brokenSnapshots[0].problem}.`, `Nothing was changed on ${manifest.source.machine}. Reload the Session's profile there, then move it again.`);
     }
     const moved: SessionMoveRecord = {
       moveId, from: manifest.source.machine, to: thisMachineName(), at: new Date().toISOString(), paths: map.entries,
@@ -661,9 +752,12 @@ export class MoveImporter {
     if (existing?.move?.state === 'moved') job.replacedSession = existing;
     const arrivingMark: SessionMoveMark = { state: 'arriving', machine: manifest.source.machine, moveId, at: new Date().toISOString() };
     // SAFETY: the source's own OrchestrationSessionRecord with only its path strings rewritten; the store sanitises every field when it reads it back.
-    const arriving = JSON.parse(rewriteText(map, JSON.stringify(record))) as OrchestrationSessionRecord;
+    const arriving = JSON.parse(JSON.stringify(rewriteJson(map, record))) as OrchestrationSessionRecord;
     arriving.move = arrivingMark;
     arriving.associations = arriving.associations.filter(association => !association.machine);
+    // T-51 (W11): an older source doesn't refuse to move a to-do's Session; its to-do number names a
+    // different to-do here, so the arriving record keeps none (as moved cards keep no `todo`).
+    delete arriving.todoNumber;
     // Moving back: the copy that moved away keeps its owner Pane (archiving and recreating a live
     // Pane would let its teardown remove the arriving tabs); only its old tabs give way.
     step();
@@ -676,16 +770,31 @@ export class MoveImporter {
     // Tabs: the same IDs, titles, order and split, stopped and marked arriving; conversations filed here.
     job.status.detail = 'Filing conversations';
     const arrivingPause: TerminalPausedMark = { at: new Date().toISOString(), by: 'move', machine: manifest.source.machine, arriving: true };
+    movedRoots.push({ from: sourceFolder, to: targetFolder, files: new Set(manifest.sessionFolder.files.filter(relative => !isRegeneratedSessionFile(relative))) });
+    job.roots = movedRoots.map(root => root.to);
+    const previewsNotCarried: string[] = [];
     for (const pane of manifest.panes) {
       const paneId = pane.role === 'owner' ? arriving.internalSessionId : pane.id;
       const cwd = pane.role === 'owner' ? targetFolder : placements.get(pane.id)?.worktreePath;
       if (!cwd) continue;
       for (const tab of pane.tabs) {
-        const state = decodeBoundary(JSON.parse(rewriteText(map, JSON.stringify(tab.state))), boundary.jsonObject);
+        const state = decodeBoundary(rewriteJson(map, tab.state), boundary.jsonObject);
+        // A file preview is never left to the remote-edit guard: the build checks and grants it here, or leaves it behind.
+        const preview = await arrivingPreview(tab, movedRoots, manifest.source.machine);
+        if (preview?.kind === 'notCarried') {
+          previewsNotCarried.push(preview.note);
+          continue;
+        }
+        if (preview) state.currentUrl = preview.currentUrl;
         const paused: JsonObject = { at: arrivingPause.at, by: 'move', machine: manifest.source.machine, arriving: true };
         if (tab.type === 'terminal') {
           state.cwd = cwd;
           state.isInitialized = false;
+          // T-110 review F-11: a restore replays the command with --resume, so its --snapshot moves as one word.
+          for (const key of ['launchCommand', 'initialCommand'] as const) {
+            const command = decodeOptionalBoundary(tab.state[key], boundary.string);
+            if (command) state[key] = rewriteLaunchCommand(map, command);
+          }
           delete state.conversationReport;
           const { resumeDirectory } = readTabFields(state);
           if (resumeDirectory) state.resumeDirectory = mapPath(map, resumeDirectory) ?? cwd;
@@ -721,12 +830,12 @@ export class MoveImporter {
           initialState: { customState: state },
           metadata: tab.metadata,
           activate: false,
-        });
+        }, { hostFileGrant: preview?.kind === 'carried' });
         job.tabs.push({ paneId, tab, cwd });
       }
     }
     const owner = manifest.panes.find(pane => pane.role === 'owner');
-    if (owner?.layout) sessionsDb.setSessionPanelLayout(arriving.internalSessionId, rewriteText(map, owner.layout));
+    if (owner?.layout) sessionsDb.setSessionPanelLayout(arriving.internalSessionId, rewriteJsonText(map, owner.layout));
 
     step();
     // The incoming refs did their job once the branches are placed; the snapshot refs stay for Restore.
@@ -736,12 +845,12 @@ export class MoveImporter {
     }
     const missingEnv = manifest.source.envNames.filter(name => !this.envNamesHere().has(name));
     // Built: the plan goes on disk before the source hears it, so the start survives a restart here.
-    this.ledger.built(moveId, this.commitPlan(job, { leftBehind, missingEnv }));
-    job.status = { ...job.status, stage: 'built', detail: undefined, approvals: 0, leftBehind, missingEnv };
+    this.ledger.built(moveId, this.commitPlan(job, { leftBehind, missingEnv, previewsNotCarried }));
+    job.status = { ...job.status, stage: 'built', detail: undefined, approvals: manifest.approvals.length, leftBehind, missingEnv, previewsNotCarried };
   }
 
   /** What the start does, from the build's results, in a form that survives a restart. */
-  private commitPlan(job: Job, { leftBehind, missingEnv }: { leftBehind: string[]; missingEnv: string[] }): CommitPlan {
+  private commitPlan(job: Job, { leftBehind, missingEnv, previewsNotCarried }: Pick<CommitPlan, 'leftBehind' | 'missingEnv' | 'previewsNotCarried'>): CommitPlan {
     const manifest = job.manifest!;
     const orchestratorPanels = new Set(Object.values(decodeBoundary(manifest.session.panelIds ?? {}, boundary.jsonObject)));
     const tabs = job.tabs.map(({ tab }) => {
@@ -758,8 +867,23 @@ export class MoveImporter {
       told: tabs.filter(tab => orchestratorPanels.has(tab.id) || tab.working).map(tab => tab.id),
       movedLine: movedLine(manifest.source.machine, thisMachineName(), job.map!),
       setAside: [...job.setAside], leftovers: job.conversations.flatMap(placed => placed.leftovers),
-      approvals: 0, leftBehind, missingEnv,
+      approvals: manifest.approvals.length, leftBehind, missingEnv, previewsNotCarried,
+      // Shown here only once the move commits, with this machine's paths and bound to the tabs it made:
+      // until then the source may still roll it back.
+      approvalItems: this.boundApprovals(job).map(approval => toJsonObject(approval)),
     };
+  }
+
+  /** The move's approvals with this machine's paths, each bound to a tab this build made (approvals.ts). */
+  private boundApprovals(job: Job): MovedApproval[] {
+    const manifest = job.manifest!;
+    if (!manifest.approvals.length) return [];
+    const rewritten = manifest.approvals.map(approval => decodeBoundary(rewriteJson(job.map!, approval), boundary.jsonObject));
+    const ownerPaneId = decodeBoundary(manifest.session.internalSessionId, boundary.nonEmptyString);
+    const tabs = new Map(job.tabs.filter(({ tab }) => tab.type === 'terminal' || tab.type === 'chat').map(({ paneId, tab }) => [tab.id, paneId]));
+    return bindMovedApprovals(movedApprovals(rewritten), {
+      sessionId: String(manifest.session.id), sessionName: String(manifest.session.name ?? manifest.session.id), ownerPaneId, tabs, roots: job.roots ?? [],
+    });
   }
 
   private envNamesHere(): Set<string> {
@@ -926,7 +1050,9 @@ export class MoveImporter {
           title: panel.title, initialState: { customState: panel.customState },
           // SAFETY: the saved panel's own metadata, written by this Pane when it set the tab aside.
           metadata: JSON.parse(JSON.stringify(panel.metadata)) as ToolPanel['metadata'], activate: false,
-        });
+          // This machine's own tab, as this Pane saved it beside its own ledger: a file preview it
+          // showed was granted here, so putting it back is no remote grant, even when a remote abort runs it.
+        }, { hostFileGrant: panel.type === 'browser' });
         return;
       }
       case 'deletePanel':
@@ -1060,6 +1186,12 @@ export class MoveImporter {
     }
     for (const file of plan.leftovers) await fs.promises.rm(file, { force: true }).catch(error => console.warn("[SessionMove] A previous conversation copy wasn't removed:", error));
     await manager.setMoveMark(plan.sessionId, undefined, `Moved here from ${plan.source}.`);
+    // The approvals that came along wait here now; each answer goes to its tab once that tab is at its prompt.
+    // Once per move: a commit resumed after a restart never brings back a card handled here since.
+    if (plan.approvalItems?.length && !entry.approvalsTaken) {
+      this.services.notifyService?.adoptMovedApprovals(movedApprovals(plan.approvalItems));
+      this.ledger.approvalsTaken(moveId);
+    }
     const told = new Set(plan.told);
     const tell: Array<{ panelId: string; title: string; input: string }> = [];
     for (const tab of plan.tabs) {

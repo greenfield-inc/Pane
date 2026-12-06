@@ -1,12 +1,12 @@
 import type { ConfigManager } from '../services/configManager';
-import type { PtyHostSpawnOpts } from '../ptyHost/types';
+import type { PtyHostSpawnOpts, PtyHostSpawnResult } from '../ptyHost/types';
 import { noopPaneEventSink, type PaneEventSink } from './eventSink';
 
 export interface PaneWebviewContext {
   panelId: string;
   sessionId: string;
-  /** On a desktop showing another computer's Pane: each local tunnel port and the host port it reaches. */
-  ports?: ReadonlyArray<readonly [number, number]>;
+  /** The tab is this desktop's own copy of another computer's page an agent used: its page menu offers View live. */
+  viewLive?: boolean;
 }
 
 export interface PtyHandleLike {
@@ -28,7 +28,7 @@ export interface PtyHandleLike {
  * concerns. Those stay in the Electron adapter around the runtime.
  */
 export interface PtyHostRuntime {
-  spawn(opts: PtyHostSpawnOpts): Promise<{ ptyId: string; pid: number }>;
+  spawn(opts: PtyHostSpawnOpts): Promise<PtyHostSpawnResult>;
   write(ptyId: string, data: string): Promise<void>;
   resize(ptyId: string, cols: number, rows: number): Promise<void>;
   kill(ptyId: string, signal?: NodeJS.Signals): Promise<void>;

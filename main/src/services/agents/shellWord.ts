@@ -33,3 +33,19 @@ export function isPosixShell(shellType: string | undefined): boolean {
 function shellName(shellType: string | undefined): string {
   return (shellType ?? '').split(/[\\/]/).pop()?.toLowerCase().replace(/\.exe$/, '') ?? '';
 }
+
+/**
+ * Words as one command line for the shell that will read it: plain words bare, the rest quoted with
+ * quoteShellWord. Undefined when the shell can't keep one of them literal (cmd and `%` or `!`).
+ */
+export function shellCommandLine(words: readonly string[], shellType: string | undefined): string | undefined {
+  // cmd and PowerShell read `\` literally, so a Windows path needs quotes only for spaces and the like.
+  const bare = isPosixShell(shellType) || shellName(shellType) === 'fish' ? /^[\w@%+=:,./-]+$/ : /^[\w+=:./\\-]+$/;
+  const quoted: string[] = [];
+  for (const word of words) {
+    const rendered = word && bare.test(word) ? word : quoteShellWord(word, shellType);
+    if (rendered === undefined) return undefined;
+    quoted.push(rendered);
+  }
+  return quoted.join(' ');
+}

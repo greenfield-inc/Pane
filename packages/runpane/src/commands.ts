@@ -6,8 +6,9 @@ import {
   type RunpaneChannel,
   type RunpaneCommand
 } from './generated/contract';
-import { boundary, decodeBoundary, type JsonValue } from './boundaryDecoder';
+import { boundary, decodeBoundary } from './boundaryDecoder';
 import { RunpaneError } from './errors';
+import { isTodoCommand, todosDisabledError, todosOn, withoutTodoLines } from './todosFeature';
 import { BROWSER_BOOLEAN_FLAGS, BROWSER_VALUE_FLAGS, setBrowserFlag, type BrowserRequest } from './browser';
 
 export type { ArtifactFormat, InstallTarget, RunpaneAgent, RunpaneCommand };
@@ -47,10 +48,16 @@ export interface ParsedArgs {
   chat?: boolean;
   /** `--agent` with `--chat` naming an agent outside the terminal agents; the host decides whether it can run it. */
   chatAgent?: string;
+  /** `panels create --chat --full-access`: the composer's Full access, on before the first prompt. */
+  fullAccess?: boolean;
+  /** `panels create --chat --mode <mode>`: the composer's permission mode. `--model` and `--effort` arrive as handoffModel and handoffEffort. */
+  chatMode?: string;
   /** `--agent-farm <profile>`: start an Agent Farm profile in a chat tab. */
   agentFarm?: string;
   /** `--arg key=value`, repeatable: launch arguments for --agent-farm. */
   launchArgs?: Record<string, string>;
+  /** `panels create --parent <token>`: the Agent Farm parent token of a launch link started with --agent-farm (T-83 P3). */
+  agentFarmParent?: string;
   title?: string;
   url?: string;
   file?: string;
@@ -97,6 +104,7 @@ export interface ParsedArgs {
   themeId?: string;
   themeColors?: string;
   themeCss?: string;
+  themeCorners?: string;
   /** `runpane machine cleanup --kind`: checked against the contract's reclaim kinds when it runs. */
   kind?: string;
   timeoutMs?: number;
@@ -166,14 +174,14 @@ export interface ParsedArgs {
   summary?: string;
   summaryFile?: string;
   question?: string;
-  /** report `--outcome`: which of a profile step's declared outcomes happened (trimmed); implies `--state done`. */
-  reportOutcome?: string;
   /** panels conversation `--conversation`: the conversation (agent session) id the panel is on. */
   conversationId?: string;
   /** panels conversation `--source`: what started that conversation. */
   conversationSource?: ConversationSource;
   /** panels conversation `--hook`: read a SessionStart hook's stdin, silently. */
   hook?: boolean;
+  /** links create: print the https://runpane.com/open form of a start link. */
+  web?: boolean;
   /** panels create|submit, panes create `--wait`: block until that panel reports, misses its report, is blocked, or exits. */
   waitForResult?: boolean;
   /** `--timeout` with `--wait`: give up after this long (exit 124). */
@@ -183,6 +191,11 @@ export interface ParsedArgs {
    * Unset leaves it to the daemon, which expects one for work an agent sent.
    */
   expectReport?: boolean;
+  /** `sessions switch-profile` (T-171): the Agent Farm profile, its variant, the new-conversation consent and the stale-read guard. */
+  switchProfile?: string;
+  switchVariant?: string;
+  newConversation?: boolean;
+  expectedRevision?: number;
   /** inbox ack: clear every item of the Session. */
   all?: boolean;
   /** inbox ack: the item ids to clear. */
@@ -207,12 +220,17 @@ export interface ParsedArgs {
   /** `runpane notify`: the question fields as given; JSON ones are parsed and checked when it runs. */
   notifyUi?: string;
   notifyContext?: string;
+  /** `--headline`, `--subhead`: the card's small text, on notify and report --state blocked. */
+  notifyHeadline?: string;
+  notifySubhead?: string;
   notifyChoices?: string;
   notifyDetail?: string;
   notifyDetailLabel?: string;
   notifySuggestions?: string;
   notifyAction?: string;
   notifyLinks?: string;
+  /** `notify --check`: check the card and print it as Pane would post it, posting nothing. */
+  notifyCheck?: boolean;
   notifyRelays?: string;
   notifyAboutSession?: string;
   notifyQuestions?: string;
@@ -220,20 +238,45 @@ export interface ParsedArgs {
   notifyTook?: string;
   notifyTookAs?: string;
   notifyStatus?: string;
+  /** `notify --close <id|Q-n>`: the asker withdraws its own waiting card. */
+  notifyClose?: string;
   /** `notify --update <id|Q-n> --asked <text> --what-changed <text>` */
   notifyUpdate?: string;
   notifyAsked?: string;
   notifyWhatChanged?: string;
-  /** `runpane profiles show|launch <name>`: the profile's name. */
-  profileName?: string;
-  /** profiles launch `--harness`: one CLI (`cli` or `cli/model`) for every agent. */
-  profileHarness?: string;
-  /** profiles launch `--agent-harness <agent>=<cli>`: agent id → CLI, over the file's runs. */
-  agentHarness?: Assignments;
-  /** profiles launch `--command <cli>=<command>`: a CLI Pane doesn't know → the command that starts it. */
-  profileCommands?: Assignments;
-  /** profiles show `--yaml`: print the file text only. */
-  yaml?: boolean;
+  /** `runpane todos <verb>`: the words after the verb (the to-do, then a title, target, id or text). */
+  todoArgs?: string[];
+  /** `runpane reply` and `runpane messages <verb>`: the words after the command (the message id, then reply's text). */
+  messageArgs?: string[];
+  /** panels submit `--await-reply`: wait for the receiving agent's `runpane reply` and print it. */
+  awaitReply?: boolean;
+  /** panels submit `--for-person`: the text is the person's own words this agent passes on (Autopilot's relay). */
+  forPerson?: boolean;
+  /** todos create|update `--done-when`, repeatable; a JSON array of lines also works (the MCP tool's input). */
+  doneWhen?: string[];
+  /** todos create `--parent <T-n>`. */
+  todoParent?: string;
+  /** todos update `--check` / `--uncheck`: 1-based done-when lines. */
+  todoCheck?: number[];
+  todoUncheck?: number[];
+  /** todos attach `--label`. */
+  label?: string;
+  /** todos create `--no-start`. */
+  noStart?: boolean;
+  /** todos comment `--escalate`. */
+  escalate?: boolean;
+  /** todos review `--no-attachments <why>`. */
+  noAttachments?: string;
+  /** todos done `--person-said <words>`. */
+  personSaid?: string;
+  /** todos snooze `--until <time>`, as typed; the CLI reads it in its own zone. */
+  snoozeUntil?: string;
+  /** todos snooze `--remind-me`: a reminder card for the person instead of waking the agents. */
+  remindMe?: boolean;
+  /** todos list `--status <status>`. */
+  todoStatus?: string;
+  /** notify, report and agents start `--todo <T-n>`: the to-do it belongs to. */
+  todo?: string;
   /** loops: the loop id, its cron, and create's --paused. */
   loopId?: string;
   cron?: string;
@@ -259,9 +302,6 @@ export interface ParsedArgs {
   handoffNoteOnly?: boolean;
   remoteSetupArgs: string[];
 }
-
-/** `key=value` flags gathered into one map: profiles launch's --agent-harness and --command. */
-type Assignments = Record<string, string>;
 
 /** `runpane report --state`: what a worker says about its task. */
 type ReportState = 'ready' | 'blocked' | 'failed' | 'done';
@@ -293,26 +333,28 @@ const formatSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.artifactForm
 const channelSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.channels);
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/u;
-const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'workspace', 'lock', 'machine', 'loops', 'profiles', 'secrets', 'autopilot', 'devices', 'browser']);
+const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'workspace', 'lock', 'machine', 'loops', 'todos', 'messages', 'secrets', 'autopilot', 'devices', 'browser']);
 const LOCK_DURATION_PATTERN = /^(\d+)(ms|s|m|h)?$/u;
 const LOCK_DURATION_UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
 const MAX_LOCK_DURATION_MS = 86_400_000;
 
 const REMOTE_VALUE_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteValue.map((flag) => flag.name));
 const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolean.map((flag) => flag.name));
-/** The profiles commands that take the profile's name as their first word. */
-const PROFILE_NAME_COMMANDS = new Set(['profiles show', 'profiles launch']);
 /** Autopilot's commands that take a waiting item's id as their first word. */
 const AUTOPILOT_ITEM_COMMANDS = new Set(['autopilot answer', 'autopilot close', 'autopilot rewrite']);
 /** Flags only some commands own; on any other they are refused rather than ignored. */
 const FLAG_OWNERS = new Map<string, readonly string[]>([
+  ['--profile', ['sessions switch-profile']],
+  ['--variant', ['sessions switch-profile']],
+  ['--new-conversation', ['sessions switch-profile']],
+  ['--expect-revision', ['sessions switch-profile']],
   ['--relays', ['notify']],
   ['--about-session', ['notify']],
-  ['--questions', ['notify', 'report']],
-  ['--outcome', ['report']],
+  ['--questions', ['notify', 'report', 'todos ask', 'todos comment']],
   ['--took', ['notify']],
   ['--took-as', ['notify']],
-  ['--status', ['notify', 'update']],
+  ['--close', ['notify']],
+  ['--status', ['notify', 'update', 'todos list']],
   ['--update', ['notify']],
   ['--asked', ['notify']],
   ['--what-changed', ['notify']],
@@ -321,7 +363,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--approve', ['autopilot answer']],
   ['--deny', ['autopilot answer']],
   ['--because', ['autopilot answer']],
-  ['--reason', ['secrets request', 'secrets lease', 'autopilot close']],
+  ['--reason', ['secrets request', 'secrets lease', 'autopilot close', 'todos drop']],
   ['--id', ['secrets lease end']],
   ['--platform', ['devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close']],
   ['--device', ['devices open']],
@@ -331,13 +373,25 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--theme', ['theme set']],
   ['--colors', ['theme set']],
   ['--css', ['theme set']],
-  ['--kind', ['machine cleanup']],
+  ['--corners', ['theme set']],
+  ['--kind', ['machine cleanup', 'todos attach']],
+  ['--done-when', ['todos create', 'todos update']],
+  ['--parent', ['todos create', 'panels create']],
+  ['--check', ['todos update', 'notify']],
+  ['--uncheck', ['todos update']],
+  ['--label', ['todos attach']],
+  ['--no-start', ['todos create']],
+  ['--escalate', ['todos comment']],
+  ['--await-reply', ['panels submit']],
+  ['--for-person', ['panels submit']],
+  ['--no-attachments', ['todos review']],
+  ['--person-said', ['todos done']],
+  ['--until', ['todos snooze']],
+  ['--remind-me', ['todos snooze']],
+  ['--todo', ['notify', 'report', 'agents start']],
   ['--conversation', ['panels conversation']],
   ['--hook', ['panels conversation']],
-  ['--harness', ['profiles launch']],
-  ['--agent-harness', ['profiles launch']],
-  ['--command', ['profiles launch']],
-  ['--yaml', ['profiles show']],
+  ['--web', ['links create']],
 ]);
 const LOCAL_VALUE_FLAGS = createFlagSet(RUNPANE_CONTRACT.flags.localValue);
 const LOCAL_BOOLEAN_FLAGS = createFlagSet(RUNPANE_CONTRACT.flags.localBoolean);
@@ -406,7 +460,7 @@ export function parseRunpaneArgs(argv: string[]): ParsedArgs {
   const workspaceMachine = takeWorkspaceMachine(args);
   const matched = matchCommand(args);
   if (!matched) {
-    throw new Error(`Unknown command: ${first}\n\n${helpText()}`);
+    throw new Error(`Unknown command: ${first}\n\n${helpText(undefined, todosOn())}`);
   }
 
   args.splice(0, matched.tokens.length);
@@ -504,8 +558,12 @@ const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['panels submit', 
 
 function validateWaitForResultArgs(parsed: ParsedArgs): void {
   // `ask` bounds its one agent turn with --timeout.
-  if (parsed.waitTimeoutMs !== undefined && !parsed.waitForResult && parsed.command !== 'ask') {
-    throw new Error('--timeout only applies with --wait.');
+  if (parsed.awaitReply && parsed.waitForResult) {
+    throw new Error('Pass either --wait (the worker\'s report) or --await-reply (the receiving agent\'s runpane reply), not both.');
+  }
+  // `ask` bounds its one agent turn with --timeout; --await-reply and `messages wait` bound their wait for a reply.
+  if (parsed.waitTimeoutMs !== undefined && !parsed.waitForResult && !parsed.awaitReply && parsed.command !== 'ask' && parsed.command !== 'messages wait') {
+    throw new Error('--timeout only applies with --wait or --await-reply.');
   }
   if (!parsed.waitForResult) return;
   if (parsed.expectReport === false) {
@@ -575,10 +633,9 @@ function takeWorkspaceMachine(args: string[]): string | undefined {
 }
 
 /** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; Autopilot's answer, close and rewrite take one; link takes the link; profiles show and launch take the profile's name. */
-function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'profileName' | 'secretNames'> {
-  if (PROFILE_NAME_COMMANDS.has(command)) {
-    return args[0] !== undefined && !args[0].startsWith('-') ? { profileName: args.shift() ?? '' } : {};
-  }
+function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames'> {
+  if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
+  if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
   if (command === 'link') return args[0] !== undefined && !args[0].startsWith('-') ? { pairingLink: args.shift() ?? '' } : {};
   if (AUTOPILOT_ITEM_COMMANDS.has(command)) {
     return args[0] !== undefined && !args[0].startsWith('-') ? { item: args.shift() ?? '' } : {};
@@ -624,6 +681,33 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
   return {};
 }
 
+/**
+ * `runpane todos <verb>` words: every word that is not an option or an option's value, wherever it
+ * stands, and everything after `--` (for a title that starts with "-"). They leave `args`.
+ */
+const OPTION_TOKEN_PATTERN = /^--?[a-zA-Z][a-zA-Z0-9-]*(?:=[\s\S]*)?$/;
+
+function takeTodoWords(args: string[]): string[] {
+  const words: string[] = [];
+  const rest: string[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === '--') {
+      words.push(...args.slice(index + 1));
+      break;
+    }
+    // Only `-x`, `--flag` or `--flag=value` is an option: text such as "- fix the tests" (an MCP tool's positional input) is a word.
+    if (!OPTION_TOKEN_PATTERN.test(arg)) {
+      words.push(arg);
+      continue;
+    }
+    rest.push(arg);
+    if (LOCAL_VALUE_FLAGS.has(arg) && index + 1 < args.length) rest.push(args[++index]);
+  }
+  args.splice(0, args.length, ...rest);
+  return words;
+}
+
 /** Whether runpane itself was asked for JSON: a `--json` inside an exec command belongs to that command. */
 export function wantsJsonOutput(argv: string[]): boolean {
   try {
@@ -644,7 +728,6 @@ export function splitWorkspacePassThrough(argv: string[]): { machine: string; co
 }
 
 function validateReportArgs(parsed: ParsedArgs): void {
-  if (parsed.reportOutcome !== undefined) validateReportOutcome(parsed, parsed.reportOutcome);
   if (!parsed.reportState) {
     throw new Error(`runpane report requires --state <${REPORT_STATES.join('|')}>.`);
   }
@@ -657,25 +740,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   if (parsed.reportState !== 'blocked' && (parsed.notifyChoices !== undefined || parsed.notifyQuestions !== undefined)) {
     throw new Error('runpane report takes --choices and --questions only with --state blocked: they are the buttons on its question card.');
   }
-}
-
-/** `--outcome` ends a profile step, so it is a done report: it implies `--state done` and takes no question. */
-function validateReportOutcome(parsed: ParsedArgs, outcome: string): void {
-  if (parsed.reportState !== undefined && parsed.reportState !== 'done') {
-    throw new RunpaneError(
-      'ERR_REPORT_OUTCOME_STATE',
-      `runpane report --outcome ends the step as done, so it cannot be sent with --state ${parsed.reportState}. Nothing was reported.`,
-      `Run \`runpane report --outcome "${outcome}"\` without --state, or drop --outcome to report ${parsed.reportState}.`,
-    );
+  if (parsed.reportState !== 'blocked' && (parsed.notifyHeadline !== undefined || parsed.notifySubhead !== undefined)) {
+    throw new Error('runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.');
   }
-  if (parsed.question !== undefined) {
-    throw new RunpaneError(
-      'ERR_REPORT_OUTCOME_QUESTION',
-      'runpane report --outcome ends the step, and a --question would block it instead. Nothing was reported.',
-      'To ask something, run `runpane report --state blocked --question "<text>"`; once it is answered, run `runpane report --outcome <name>`.',
-    );
-  }
-  parsed.reportState = 'done';
 }
 
 function validateConversationArgs(parsed: ParsedArgs): void {
@@ -814,6 +881,11 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
     if (isLocalCommand && owners && !owners.includes(parsed.command)) {
       throw new Error(`${arg} is only valid with runpane ${owners.join(' or runpane ')}.`);
     }
+    // `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
+    if (parsed.command === 'notify' && arg === '--check') {
+      parsed.notifyCheck = true;
+      continue;
+    }
     // `notify --took <id|Q-n> answer|question`: the word after the id says how the reply was taken.
     if (parsed.command === 'notify' && arg === '--took') {
       parsed.notifyTook = readValue(args, ++index, arg, literalValues);
@@ -949,10 +1021,6 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
     parsed.closed = true;
     return;
   }
-  if (flag === '--yaml') {
-    parsed.yaml = true;
-    return;
-  }
   if (flag === '--launch') {
     parsed.launch = true;
     return;
@@ -967,6 +1035,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
   }
   if (flag === '--chat') {
     parsed.chat = true;
+    return;
+  }
+  if (flag === '--full-access') {
+    parsed.fullAccess = true;
     return;
   }
   if (flag === '--follow') {
@@ -1028,6 +1100,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
     parsed.hook = true;
     return;
   }
+  if (flag === '--web') {
+    parsed.web = true;
+    return;
+  }
   if (flag === '--fix') {
     if (parsed.command !== 'doctor') {
       throw new Error('--fix is only valid with runpane doctor.');
@@ -1041,6 +1117,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
   }
   if (flag === '--template') {
     parsed.handoffTemplate = true;
+    return;
+  }
+  if (flag === '--new-conversation') {
+    parsed.newConversation = true;
     return;
   }
   if (flag === '--expect-report' || flag === '--no-expect-report') {
@@ -1071,6 +1151,26 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
   }
   if (flag === '--paused') {
     parsed.paused = true;
+    return;
+  }
+  if (flag === '--no-start') {
+    parsed.noStart = true;
+    return;
+  }
+  if (flag === '--await-reply') {
+    parsed.awaitReply = true;
+    return;
+  }
+  if (flag === '--for-person') {
+    parsed.forPerson = true;
+    return;
+  }
+  if (flag === '--escalate') {
+    parsed.escalate = true;
+    return;
+  }
+  if (flag === '--remind-me') {
+    parsed.remindMe = true;
     return;
   }
   if (flag === '--next') {
@@ -1116,7 +1216,46 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     return;
   }
   if (flag === '--attach') {
-    (parsed.attachments ??= []).push(value);
+    (parsed.attachments ??= []).push(...(parsed.command === 'todos create' ? jsonLines(value) : [value]));
+    return;
+  }
+  if (flag === '--done-when') {
+    (parsed.doneWhen ??= []).push(...jsonLines(value));
+    return;
+  }
+  if (flag === '--parent') {
+    if (parsed.command === 'panels create') parsed.agentFarmParent = value;
+    else parsed.todoParent = value;
+    return;
+  }
+  if (flag === '--check' || flag === '--uncheck') {
+    const lines = parseDoneWhenLines(flag, value);
+    if (flag === '--check') (parsed.todoCheck ??= []).push(...lines);
+    else (parsed.todoUncheck ??= []).push(...lines);
+    return;
+  }
+  if (flag === '--label') {
+    parsed.label = value;
+    return;
+  }
+  if (flag === '--no-attachments') {
+    parsed.noAttachments = value;
+    return;
+  }
+  if (flag === '--person-said') {
+    parsed.personSaid = value;
+    return;
+  }
+  if (flag === '--until') {
+    parsed.snoozeUntil = value;
+    return;
+  }
+  if (flag === '--status' && parsed.command === 'todos list') {
+    parsed.todoStatus = value;
+    return;
+  }
+  if (flag === '--todo') {
+    parsed.todo = value;
     return;
   }
   if (flag === '--panel') {
@@ -1141,6 +1280,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--machine') {
     parsed.handoffMachine = value;
+    return;
+  }
+  if (flag === '--mode') {
+    parsed.chatMode = value;
     return;
   }
   if (flag === '--model') {
@@ -1196,6 +1339,18 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--tool-command') {
     parsed.toolCommand = value;
+    return;
+  }
+  if (flag === '--profile') {
+    parsed.switchProfile = value;
+    return;
+  }
+  if (flag === '--variant') {
+    parsed.switchVariant = value;
+    return;
+  }
+  if (flag === '--expect-revision') {
+    parsed.expectedRevision = parseNonNegativeIntegerFlag(flag, value);
     return;
   }
   if (flag === '--agent-farm') {
@@ -1308,6 +1463,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--css') {
     parsed.themeCss = value;
+    return;
+  }
+  if (flag === '--corners') {
+    parsed.themeCorners = value;
     return;
   }
   if (flag === '--kind') {
@@ -1510,18 +1669,6 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.question = value;
     return;
   }
-  if (flag === '--outcome') {
-    const outcome = value.trim();
-    if (!outcome) {
-      throw new RunpaneError(
-        'ERR_RUNPANE_INVALID_ARGUMENT',
-        '--outcome needs the name of one of the step\'s declared outcomes; it was empty. Nothing was reported.',
-        'Run `runpane report --outcome "<name>"` with an outcome the step declares, such as "plan ready".',
-      );
-    }
-    parsed.reportOutcome = outcome;
-    return;
-  }
   if (flag === '--conversation') {
     if (!CONVERSATION_ID_PATTERN.test(value)) {
       throw new Error('--conversation must be a conversation id: up to 256 letters, digits, ".", "_", ":" or "-", starting with a letter or digit.');
@@ -1563,6 +1710,14 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.notifyChoices = value;
     return;
   }
+  if (flag === '--headline') {
+    parsed.notifyHeadline = value;
+    return;
+  }
+  if (flag === '--subhead') {
+    parsed.notifySubhead = value;
+    return;
+  }
   if (flag === '--detail') {
     parsed.notifyDetail = value;
     return;
@@ -1599,6 +1754,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     setNotifyTookAs(parsed, value);
     return;
   }
+  if (flag === '--close') {
+    parsed.notifyClose = value;
+    return;
+  }
   if (flag === '--status') {
     parsed.notifyStatus = value;
     return;
@@ -1631,18 +1790,6 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.cron = value;
     return;
   }
-  if (flag === '--harness') {
-    parsed.profileHarness = value;
-    return;
-  }
-  if (flag === '--agent-harness') {
-    addAssignments(flag, value, parsed.agentHarness ??= {});
-    return;
-  }
-  if (flag === '--command') {
-    addAssignments(flag, value, parsed.profileCommands ??= {});
-    return;
-  }
   if (flag === '--item') {
     parsed.item = value;
     return;
@@ -1651,40 +1798,28 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   throw new Error(`Unknown option for ${parsed.command}: ${flag}`);
 }
 
-/**
- * `--agent-harness <agent>=<cli>` and `--command <cli>=<command>`: one `key=value` pair, or a JSON
- * object of them (what the MCP tool sends), added to the pairs given before.
- */
-function addAssignments(flag: string, value: string, into: Assignments): void {
-  const example = flag === '--command' ? '--command aider="aider --yes-always"' : '--agent-harness planner=claude/opus';
-  const invalid = (problem: string) => new RunpaneError(
-    'ERR_RUNPANE_INVALID_ARGUMENT',
-    `${flag} ${problem}. Nothing was launched.`,
-    `Pass ${flag} as key=value, such as \`${example}\`, once per key, or one JSON object of them.`,
-  );
-  const pairs: [string, string][] = [];
-  if (value.trim().startsWith('{')) {
-    try {
-      // SAFETY: JSON.parse returns JSON data, and decodeBoundary checks it is an object of strings.
-      const decoded = decodeBoundary(JSON.parse(value) as JsonValue, boundary.jsonObject);
-      for (const [key, text] of Object.entries(decoded)) pairs.push([key, decodeBoundary(text, boundary.string)]);
-    } catch {
-      throw invalid('must be a JSON object of strings when it starts with "{"');
-    }
-  } else {
-    const separator = value.indexOf('=');
-    if (separator === -1) throw invalid(`needs key=value; got "${value}"`);
-    pairs.push([value.slice(0, separator), value.slice(separator + 1)]);
-  }
-  for (const [key, text] of pairs) {
-    if (!key.trim() || !text.trim()) throw invalid(`needs a key and a value; got "${key}=${text}"`);
-    into[key.trim()] = text.trim();
-  }
-}
-
 function setNotifyTookAs(parsed: ParsedArgs, value: string): void {
   if (parsed.notifyTookAs !== undefined) throw new Error('Say answer or question once: after --took <id|Q-n>, or as --took-as.');
   parsed.notifyTookAs = value;
+}
+
+/** A JSON array of strings (what an MCP tool sends for a repeatable flag) as its items; any other text as itself. */
+function jsonLines(value: string): string[] {
+  if (!value.trimStart().startsWith('[')) return [value];
+  try {
+    return decodeBoundary(JSON.parse(value), boundary.array(boundary.string));
+  } catch {
+    return [value];
+  }
+}
+
+/** `--check 1,3`: 1-based done-when line numbers. */
+function parseDoneWhenLines(flag: string, value: string): number[] {
+  const items = splitList(value);
+  if (items.length === 0 || items.some((item) => !/^[0-9]+$/.test(item) || Number(item) < 1)) {
+    throw new Error(`${flag} takes done-when line numbers from 1, such as 2 or 1,3.`);
+  }
+  return items.map(Number);
 }
 
 function splitList(value: string): string[] {
@@ -1781,19 +1916,22 @@ function readValue(args: string[], index: number, flag: string, literalValues: S
   const clearable = REPO_SETTING_FLAGS.includes(flag);
   if (clearable && value === '') return value;
   const freeText = (clearable && !/^--[a-z][a-z-]*$/.test(value ?? ''))
-    || ['--text', '--content', '--prompt', '--initial-input', '--title', '--name', '--name-contains', '--because', '--reason', '--choice', '--asked', '--what-changed'].includes(flag);
+    || ['--text', '--content', '--prompt', '--initial-input', '--title', '--name', '--name-contains', '--because', '--reason', '--choice', '--asked', '--what-changed', '--done-when', '--no-attachments', '--person-said'].includes(flag);
   if (!value || (!freeText && value.startsWith('-') && value !== '-')) {
     throw new Error(`${flag} requires a value.`);
   }
   return value;
 }
 
-export function helpText(topic?: string): string {
+/** The help for a topic, or the overview. With To-dos off (`todos: false`) it carries no to-do text, and a `todos` topic refuses. */
+export function helpText(topic?: string, todos = true): string {
+  if (!todos && topic !== undefined && isTodoCommand(topic)) throw todosDisabledError();
   const helpTopics = RUNPANE_CONTRACT.help.npm;
   const topicLines = topic
     ? Object.entries(helpTopics).find(([key]) => key === topic)?.[1]
     : undefined;
-  return [...(topicLines ?? helpTopics.default), ...helpNotes(topic)].join('\n');
+  const lines = [...(topicLines ?? helpTopics.default), ...helpNotes(topic)];
+  return (todos ? lines : withoutTodoLines(lines)).join('\n');
 }
 
 /** The command's agent notes, for a command whose help carries them (the notify tool description's rules). */

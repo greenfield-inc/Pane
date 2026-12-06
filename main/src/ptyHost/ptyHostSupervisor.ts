@@ -50,6 +50,7 @@ import type {
   PtyHostEvent,
   PtyHostRequest,
   PtyHostSpawnOpts,
+  PtyHostSpawnResult,
 } from './types';
 import { boundary, decodeBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
@@ -521,14 +522,14 @@ export class PtyHostSupervisor extends EventEmitter {
    * posting before the host is attached. Registers a `PtyHandle` on success
    * so subsequent `data` / `exit` events can route by `ptyId`.
    */
-  async spawn(opts: PtyHostSpawnOpts): Promise<{ ptyId: string; pid: number }> {
+  async spawn(opts: PtyHostSpawnOpts): Promise<PtyHostSpawnResult> {
     await this.readyPromise;
     if (!this.rpcPort) {
       throw new Error('PTY_HOST_NOT_READY');
     }
     const req: Omit<PtyHostRequest, 'id'> = { method: 'spawn', args: opts };
     const result = await this.dispatcher.send(this.rpcPort, req);
-    const spawned = decodeBoundary(result, boundary.object({ ptyId: boundary.string, pid: boundary.number }));
+    const spawned = decodeBoundary(result, boundary.object({ ptyId: boundary.string, pid: boundary.number, bundledConpty: boundary.optional(boundary.boolean) }));
     const handle = new PtyHandle(spawned.ptyId, spawned.pid, this);
     this.liveHandles.set(spawned.ptyId, handle);
     return spawned;
