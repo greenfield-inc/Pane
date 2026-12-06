@@ -3347,7 +3347,7 @@ async function checkChatTabCreateParity() {
   assert.deepStrictEqual(npm[4], { paneId: 'pane-1', type: 'chat', chat: { agent: 'goose', initialInput: 'Fix it', fullAccess: true } });
   assert.deepStrictEqual(npm[5], { paneId: 'pane-1', type: 'chat', chat: { agent: 'claude', mode: 'plan', model: 'Opus 5.5', effort: 'high' } });
   // A terminal tab would drop them, so they are refused without --chat.
-  await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--full-access', '--yes'])), /--full-access set a chat tab's composer settings, so it needs --chat/);
+  await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--full-access', '--yes'])), (error) => error.code === 'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT' && /--full-access sets a chat tab's composer setting, so it needs --chat/.test(error.message));
   await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--mode', 'plan', '--model', 'opus', '--yes'])), /--mode, --model set a chat tab's composer settings, so they need --chat/);
   await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--parent', 'x/y@1', '--yes'])), /--parent is the Agent Farm parent token/);
   assert.throws(() => parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'goose', '--yes']), /Invalid --agent "goose"/);
@@ -3363,7 +3363,7 @@ refused = []
 for args in (["panels", "create", "--pane", "p", "--chat", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--arg", "a=b", "--yes"], ["panels", "create", "--pane", "p", "--agent", "goose", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--full-access", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--mode", "plan", "--model", "opus", "--yes"]):
     try:
         local_control.build_panel_create_request(parse_args(args))
-    except ValueError as error:
+    except (ValueError, local_control.RunpaneError) as error:
         refused.append(str(error))
 # A Pane from before the flags answers without \`chat\`: the CLI says the tab started on other settings.
 local_control.invoke_daemon = lambda *args, **kwargs: old_host
@@ -3375,7 +3375,7 @@ except local_control.RunpaneError as error:
     old = {"code": error.code, "message": str(error), "next": error.next}
 print(json.dumps({"built": built, "refused": refused, "old": old}))
 `));
-  assert.match(python.refused[3], /--full-access set a chat tab's composer settings, so it needs --chat/);
+  assert.match(python.refused[3], /--full-access sets a chat tab's composer setting, so it needs --chat/);
   assert.match(python.refused[4], /--mode, --model set a chat tab's composer settings, so they need --chat/);
 
   // The result says what was applied; a Pane from before the flags is an error, never a silent default.

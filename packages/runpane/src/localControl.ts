@@ -4793,7 +4793,8 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
 
   // A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
   const chatOnly = parsed.command === 'panels create' ? [parsed.fullAccess && '--full-access', parsed.chatMode && '--mode', parsed.handoffModel && '--model', parsed.handoffEffort && '--effort'].filter(Boolean) : [];
-  if (chatOnly.length) throw new Error(`${chatOnly.join(', ')} set a chat tab's composer settings, so ${chatOnly.length === 1 ? 'it needs' : 'they need'} --chat. For a terminal tab, put the agent's own flags in --tool-command.`);
+  const chatOnlyWording = chatOnly.length === 1 ? 'sets a chat tab\'s composer setting, so it needs' : 'set a chat tab\'s composer settings, so they need';
+  if (chatOnly.length) throw new RunpaneError('ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT', `${chatOnly.join(', ')} ${chatOnlyWording} --chat. No tab was created.`, 'Add --chat, or for a terminal tab put the agent\'s own flags in --tool-command.');
 
   return {
     paneId: parsed.paneId,

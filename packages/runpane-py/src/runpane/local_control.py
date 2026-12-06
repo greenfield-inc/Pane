@@ -2285,7 +2285,8 @@ def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
     # A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
     chat_only = [flag for flag, value in (("--full-access", parsed.full_access), ("--mode", parsed.chat_mode), ("--model", parsed.handoff_model), ("--effort", parsed.handoff_effort)) if value]
     if chat_only:
-        raise ValueError(f"{', '.join(chat_only)} set a chat tab's composer settings, so {'it needs' if len(chat_only) == 1 else 'they need'} --chat. For a terminal tab, put the agent's own flags in --tool-command.")
+        wording = "sets a chat tab's composer setting, so it needs" if len(chat_only) == 1 else "set a chat tab's composer settings, so they need"
+        raise RunpaneError("ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT", f"{', '.join(chat_only)} {wording} --chat. No tab was created.", "Add --chat, or for a terminal tab put the agent's own flags in --tool-command.")
 
     return {
         "paneId": parsed.pane_id,

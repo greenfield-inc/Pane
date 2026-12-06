@@ -7,7 +7,7 @@ import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
 import { app } from 'electron';
 import { ChatTabManager, type ChatTabLauncher, type ChatTabStore } from './manager';
-import { AgentChatLauncher, chatTabEnv, type ChatLaunchContext, type ChatProfileResolver } from './launch';
+import { AgentChatLauncher, chatTabEnv, fullAccessLaunch, type ChatLaunchContext, type ChatProfileResolver } from './launch';
 import { chatTabSecrets } from './secrets';
 import { decodeChatPanelState } from './state';
 import { databaseService } from '../database';
@@ -88,7 +88,8 @@ function scriptedAgentLauncher(): ChatTabLauncher | undefined {
   return {
     resolve: async (panel, state) => {
       const env = chatTabEnv(panel, state);
-      return { command: { executable: process.execPath, args: [script], cwd: state.cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1', SCRIPTED_AGENT_STORE: path.join(getAppDirectory(), 'scripted-agent') } } };
+      // Full access as the real launcher resolves it, so a tab opened with it behaves the same here.
+      return { command: { executable: process.execPath, args: [script], cwd: state.cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1', SCRIPTED_AGENT_STORE: path.join(getAppDirectory(), 'scripted-agent') } }, ...fullAccessLaunch(agentConfig(state.agent)?.chat, state.launch) };
     },
   };
 }
