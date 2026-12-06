@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
@@ -39,12 +39,49 @@ export function replyWithAttachments(text: string, attachments: readonly ReplyAt
   return [text.trim(), ...attachments.flatMap((attachment) => (attachment.path ? [attachment.path] : []))].filter(Boolean).join('\n');
 }
 
-/** Attachments kept by draft key, so paging away and back keeps them, as the words are kept. */
-const drafts = new Map<string, ReplyAttachment[]>();
+/**
+ * Attachments kept by draft key, outside any one mounted reply box (F-1): a copy still running when
+ * the person opens a reference and comes back lands in the box shown then, and paging away and back
+ * keeps the chips, as the words are kept.
+ */
+const drafts = new Map<string, readonly ReplyAttachment[]>();
+/** Chips removed while their copy ran (ids are unique across drafts): a copy that finishes anyway doesn't bring them back. */
+const removedIds = new Set<string>();
+const listeners = new Set<() => void>();
+const NO_ATTACHMENTS: readonly ReplyAttachment[] = [];
 
-/** Forgets a draft's attachments once its reply was sent. */
-function clearReplyAttachments(key: string): void {
-  drafts.delete(key);
+function draftAttachments(key: string): readonly ReplyAttachment[] {
+  return drafts.get(key) ?? NO_ATTACHMENTS;
+}
+
+function updateDraft(key: string, update: (current: readonly ReplyAttachment[]) => readonly ReplyAttachment[]): void {
+  const current = draftAttachments(key);
+  const next = update(current);
+  if (next === current) return;
+  if (next.length > 0) drafts.set(key, next);
+  else drafts.delete(key);
+  for (const listener of listeners) listener();
+}
+
+/** A copy's progress, by attachment id (ids are unique across drafts). */
+function noteProgress(id: string, progress: UploadProgress | null): void {
+  for (const [key, attachments] of drafts) {
+    if (!attachments.some((attachment) => attachment.id === id)) continue;
+    updateDraft(key, (current) => current.map((attachment) => (attachment.id === id ? { ...attachment, progress: progress ?? undefined } : attachment)));
+    return;
+  }
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** Test seam: forgets every draft's attachments. */
+export function resetReplyAttachmentsForTest(): void {
+  drafts.clear();
+  removedIds.clear();
+  for (const listener of listeners) listener();
 }
 
 export interface ReplyAttachments {
@@ -56,8 +93,8 @@ export interface ReplyAttachments {
   dismissProblems(): void;
   add(files: readonly File[]): void;
   remove(id: string): void;
-  /** After the reply went: the chips go, the copied files stay with the agent. */
-  clear(): void;
+  /** After the reply went: the chips it carried go (not ones added while it was sending); the copied files stay with the agent. */
+  clear(sent: readonly ReplyAttachment[]): void;
 }
 
 /**
@@ -66,7 +103,8 @@ export interface ReplyAttachments {
  * reply reaches the agent as text in its terminal. `save` stands in for the copy in tests.
  */
 export function useReplyAttachments(draftKey: string, target: { paneId: string } | { why: string }, save?: SaveChatFile): ReplyAttachments {
-  const [attachments, setAttachments] = useState<ReplyAttachment[]>(() => drafts.get(draftKey) ?? []);
+  const snapshot = useCallback(() => draftAttachments(draftKey), [draftKey]);
+  const attachments = useSyncExternalStore(subscribe, snapshot, snapshot);
   const [problems, setProblems] = useState<string[]>([]);
   const paneId = 'paneId' in target ? target.paneId : undefined;
   const adapter = useMemo(() => {
@@ -74,17 +112,8 @@ export function useReplyAttachments(draftKey: string, target: { paneId: string }
     const saveFile: SaveChatFile = save ?? ((file, onProgress, signal) => uploadFileToHost({
       invoke: (channel, args) => window.electronAPI.invoke(channel, ...args), file, sessionId: paneId, keepName: true, onProgress, signal,
     }));
-    const onProgress = (id: string, progress: UploadProgress | null) => setAttachments((current) => current.map((attachment) => (attachment.id === id ? { ...attachment, progress: progress ?? undefined } : attachment)));
-    return new ChatAttachmentAdapter({ images: false, saveFile, onProgress });
+    return new ChatAttachmentAdapter({ images: false, saveFile, onProgress: noteProgress });
   }, [paneId, save]);
-  const latest = useRef(attachments);
-  /** Chips removed while their copy ran: a copy that finishes anyway doesn't bring them back. */
-  const removed = useRef(new Set<string>());
-  useEffect(() => {
-    latest.current = attachments;
-    if (attachments.length > 0) drafts.set(draftKey, attachments);
-    else drafts.delete(draftKey);
-  }, [draftKey, attachments]);
 
   const add = (files: readonly File[]) => {
     if (files.length === 0) return;
@@ -93,33 +122,37 @@ export function useReplyAttachments(draftKey: string, target: { paneId: string }
       setProblems(['why' in target ? target.why : 'Nothing was attached.']);
       return;
     }
+    // Every write goes to the draft, never to this box's state: the box may be gone when the copy ends.
+    const key = draftKey;
     for (const file of files) {
       void (async () => {
         let id: string | undefined;
         try {
           for await (const pending of adapter.add({ file })) {
             id = pending.id;
-            if (removed.current.has(id)) return;
+            if (removedIds.has(id)) return;
             const path = pending.content?.flatMap((part) => (part.type === 'text' ? [part.text] : []))[0];
             const seen = id;
-            setAttachments((current) => current.some((attachment) => attachment.id === seen)
+            updateDraft(key, (current) => current.some((attachment) => attachment.id === seen)
               ? current.map((attachment) => (attachment.id === seen ? { ...attachment, path } : attachment))
               : [...current, { id: seen, name: file.name, file, path }]);
           }
         } catch (error) {
           const failed = id;
-          if (failed) setAttachments((current) => current.filter((attachment) => attachment.id !== failed));
+          if (failed) updateDraft(key, (current) => current.filter((attachment) => attachment.id !== failed));
           setProblems((current) => [...current, ipcErrorMessage(error, `${file.name} was not attached.`)]);
+        } finally {
+          if (id) removedIds.delete(id);
         }
       })();
     }
   };
 
   const remove = (id: string) => {
-    const attachment = latest.current.find((candidate) => candidate.id === id);
-    removed.current.add(id);
-    setAttachments((current) => current.filter((candidate) => candidate.id !== id));
-    // Stops a copy still running; the host deletes what arrived.
+    const attachment = draftAttachments(draftKey).find((candidate) => candidate.id === id);
+    if (attachment && !attachment.path) removedIds.add(id);
+    updateDraft(draftKey, (current) => current.filter((candidate) => candidate.id !== id));
+    // Stops a copy still running (whichever box started it); the host deletes what arrived.
     if (attachment && adapter && !attachment.path) {
       void adapter.remove({ id, type: 'file', name: attachment.name, contentType: attachment.file.type, file: attachment.file, status: { type: 'running', reason: 'uploading', progress: 0 } });
     }
@@ -132,9 +165,9 @@ export function useReplyAttachments(draftKey: string, target: { paneId: string }
     dismissProblems: () => setProblems([]),
     add,
     remove,
-    clear: () => {
-      clearReplyAttachments(draftKey);
-      setAttachments([]);
+    clear: (sent) => {
+      const ids = new Set(sent.map((attachment) => attachment.id));
+      updateDraft(draftKey, (current) => current.filter((attachment) => !ids.has(attachment.id)));
     },
   };
 }

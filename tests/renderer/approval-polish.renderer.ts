@@ -1,12 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
 
 declare global {
-  interface Window { approvalPolishTest: { commands: () => Array<{ type: string; id?: string; answer?: { picks?: string[]; text?: string } }>; invokes: () => Array<{ channel: string; args: unknown[] }> } }
+  interface Window { approvalPolishTest: { commands: () => Array<{ type: string; id?: string; answer?: { picks?: string[]; text?: string } }>; invokes: () => Array<{ channel: string; args: unknown[] }>; finishCopies: () => void } }
 }
 
 const commands = (page: Page) => page.evaluate(() => window.approvalPolishTest.commands());
 const invokes = (page: Page) => page.evaluate(() => window.approvalPolishTest.invokes());
 const box = (page: Page) => page.getByTestId('approval-reply-box');
+const paste = (page: Page, name: string) => box(page).evaluate((element, fileName) => {
+  const data = new DataTransfer();
+  data.items.add(new File(['png bytes'], fileName, { type: 'image/png' }));
+  element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+}, name);
 
 test.describe('the approval reply box is the chat composer (T-152)', () => {
   test.beforeEach(async ({ page }) => {
@@ -45,6 +50,20 @@ test.describe('the approval reply box is the chat composer (T-152)', () => {
     expect(start?.args[0]).toMatchObject({ sessionId: 'pane-approvals', fileName: 'shot.png', keepName: true });
     await page.getByTestId('approval-send').click();
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'Use this screenshot\n/Users/you/repos/app/worktrees/approvals/.pane/uploads/shot.png' }, version: 1 }]);
+  });
+
+  test('a copy that finishes while a reference is open is attached on coming back to Decide (F-1)', async ({ page }) => {
+    await page.goto('/renderer-tests/approval-polish.html?slowcopy');
+    await box(page).fill('See attached');
+    await paste(page, 'shot.png');
+    await expect(page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'true');
+    await page.getByRole('tab', { name: 'plan.md' }).click();
+    await page.evaluate(() => window.approvalPolishTest.finishCopies());
+    await page.getByRole('tab', { name: 'Decide' }).click();
+    await expect(page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.getByTestId('approval-send')).toBeEnabled();
+    await page.getByTestId('approval-send').click();
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'See attached\n/Users/you/repos/app/worktrees/approvals/.pane/uploads/shot.png' }, version: 1 }]);
   });
 
   test('a dropped file attaches; the + button opens the file picker', async ({ page }) => {

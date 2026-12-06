@@ -18,6 +18,7 @@ import '../src/index.css';
 const commands: NotifyCommand[] = [];
 const invokes: Array<{ channel: string; args: unknown[] }> = [];
 const uploads = new Map<string, { name: string; size: number }>();
+const heldCopies: Array<() => void> = [];
 const UPLOADS = '/Users/you/repos/app/worktrees/approvals/.pane/uploads';
 const invoke = async (channel: string, ...args: unknown[]) => {
   invokes.push({ channel, args });
@@ -28,7 +29,11 @@ const invoke = async (channel: string, ...args: unknown[]) => {
     return { receivedBytes: 0 };
   }
   if (channel === 'terminal:upload-chunk') return { receivedBytes: uploads.get(String(args[0]))?.size ?? 0 };
-  if (channel === 'terminal:upload-commit') return { filePath: `${UPLOADS}/${uploads.get(String(args[0]))?.name ?? 'file'}` };
+  if (channel === 'terminal:upload-commit') {
+    // ?slowcopy holds each copy's last step until the test lets it finish (F-1).
+    if (params.has('slowcopy')) await new Promise<void>((release) => { heldCopies.push(release); });
+    return { filePath: `${UPLOADS}/${uploads.get(String(args[0]))?.name ?? 'file'}` };
+  }
   return null;
 };
 const unsubscribe = () => undefined;
@@ -116,7 +121,7 @@ useConfigStore.setState({ config: {
 } as AppConfig });
 
 // SAFETY: tests/renderer/approval-polish.renderer.ts declares this hook's shape.
-Object.assign(window, { approvalPolishTest: { commands: () => commands, invokes: () => invokes } });
+Object.assign(window, { approvalPolishTest: { commands: () => commands, invokes: () => invokes, finishCopies: () => { for (const release of heldCopies.splice(0)) release(); } } });
 
 function Column() {
   const order = items.map((item) => item.id);

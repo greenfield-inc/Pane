@@ -416,7 +416,8 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
   // `chosen`: what goes, when it isn't the person's picks (⇧↩ sends the recommended options).
   const send = async (chosen: readonly string[] = picks) => {
     // Attached files go as their paths after the words, as a chat message carries them (T-152).
-    const typed = replyWithAttachments(text, attach.attachments);
+    const attached = attach.attachments;
+    const typed = replyWithAttachments(text, attached);
     if (sending || attach.copying || !canSend(item, chosen, typed)) return;
     const padded = questionsOf(item).map((_, at) => chosen[at] ?? '');
     const answer: NotifyAnswer = item.agentPrompt && chosen[0] ? { choice: chosen[0] } : typed ? { picks: padded, text: typed } : { picks: [...chosen] };
@@ -430,8 +431,9 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
     // Refused (machine offline, already answered, still reading): the words and picks stay.
     if (!accepted) return;
     // Only what was sent is cleared: words or picks changed while Send was pending stay in the box (F-15).
+    // Files attached while Send was pending weren't in the reply, so their chips stay (F-1).
+    attach.clear(attached);
     if (!clearSentDraft(draftKey, { picks, text })) return;
-    attach.clear();
     // Send closes a chat's column; the chat's status line says who reads it (P7, D-344).
     if (shown.current) onSent?.();
   };
