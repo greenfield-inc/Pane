@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { FolderOpen, MoreHorizontal, Navigation, Pause, Play, Plus, Shield } from 'lucide-react';
+import { newestFirst } from '../../../../shared/approvalOrder';
 import type { AutopilotSnapshot } from '../../../../shared/types/autopilot';
 import { cn } from '../../utils/cn';
 import { markAutopilotOpened, moveAutopilotStack, runAutopilot, shownStackEntry, useAutopilotStore, useRenderedItems } from '../../stores/autopilotStore';
@@ -188,7 +189,7 @@ function RunMenu({ snapshot, pending }: { snapshot: AutopilotSnapshot; pending: 
         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-dropdown mt-1 w-72 rounded-xl bg-surface-primary p-1.5 shadow-card ring-1 ring-border-secondary">
+        <div role="menu" className="pane-glass absolute right-0 top-full z-dropdown mt-1 w-72 p-1.5">
           {folder && (
             <button type="button" role="menuitem" className={item} title={folder} data-testid="autopilot-folder"
               onClick={() => { setOpen(false); void window.electronAPI.openExternal(`file://${folder}`); }}>
@@ -379,7 +380,7 @@ export function AutopilotView() {
 function StackWithApproval() {
   const open = useApprovalColumnStore((state) => state.open.autopilot);
   const items = useNotifyStore((state) => state.snapshot?.items);
-  const order = useMemo(() => (items ?? []).filter(countsAsWaiting).sort((a, b) => a.createdAt - b.createdAt).map((item) => item.id), [items]);
+  const order = useMemo(() => (items ?? []).filter(countsAsWaiting).sort(newestFirst).map((item) => item.id), [items]);
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1">
       <AutopilotStack />

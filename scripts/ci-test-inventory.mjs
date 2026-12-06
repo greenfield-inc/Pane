@@ -49,7 +49,7 @@ export const LANES = [
   ] } },
   { workflow: 'quality.yml', job: 'main-tests', run: 'pnpm --filter main exec vitest run --shard', list: { vitest: 'main' } },
   { workflow: 'quality.yml', job: 'cross-os-main-tests', run: 'pnpm --filter main exec vitest run --shard', list: { vitest: 'main' } },
-  { workflow: 'quality.yml', job: 'typecheck-lint', list: { named: ['scripts/ci-gate.test.mjs', 'scripts/ci-timings.test.mjs', 'scripts/pre-push.test.mjs', 'scripts/ci-test-inventory.test.mjs', 'scripts/todo-key-lint.test.mjs'] } },
+  { workflow: 'quality.yml', job: 'typecheck-lint', list: { named: ['scripts/ci-gate.test.mjs', 'scripts/ci-timings.test.mjs', 'scripts/pre-push.test.mjs', 'scripts/ci-test-inventory.test.mjs', 'scripts/todo-key-lint.test.mjs', 'scripts/ci-asc-build-number.test.mjs', 'scripts/ci-asc-testflight-external.test.mjs', 'scripts/verify-chat-adapters.test.mjs'] } },
   { workflow: 'quality.yml', job: 'functional-smoke-browser', run: 'playwright test --config=playwright.ci.minimal.config.ts', list: { playwright: 'playwright.ci.minimal.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-stabilizing', run: 'playwright test --config=playwright.ci.stabilizing.config.ts', list: { playwright: 'playwright.ci.stabilizing.config.ts' }, stabilizing: STABILIZING },
   { workflow: 'quality.yml', job: 'functional-smoke-webgl', run: 'playwright test --config=playwright.ci.webgl.config.ts', list: { playwright: 'playwright.ci.webgl.config.ts' } },
@@ -58,6 +58,7 @@ export const LANES = [
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.ci.stabilizing-electron.config.ts', list: { playwright: 'playwright.ci.stabilizing-electron.config.ts' }, stabilizing: 'stabilizing: todos-upgrade.spec.ts (R21, added by #1481) hung past its 180 s timeout once on main (run 44596759187) after passing 10 of 10 in probe #1610, cause not yet known; returns to the required Electron specs once it is found' },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.session-switch.config.ts', list: { playwright: 'playwright.session-switch.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
+  { workflow: 'quality.yml', job: 'cross-os-main-tests', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
   { workflow: 'quality.yml', job: 'runpane-wrapper-tests', list: { named: [
     'scripts/test-runpane-package-smoke.js',
     'scripts/test-runpane-contract.js',
@@ -80,6 +81,9 @@ export const LANES = [
   ] } },
   { workflow: 'quality.yml', job: 'relay-rust', run: 'cargo test --locked', list: { glob: /^(relay|direct)\/tests\/[^/]+\.rs$/ } },
   { workflow: 'quality.yml', job: 'relay-tests', list: { named: ['scripts/test-runpane-relay.js'] } },
+  // The phone app's local modules' Kotlin unit tests ride the Android dev client build, which runs
+  // when the native fingerprint changes: the only time their code can.
+  { workflow: 'native-android.yml', job: 'android', run: ':pane-content:testDebugUnitTest', list: { glob: /^native\/modules\/pane-content\/android\/src\/test\/.+\.kt$/ } },
   // Tests of the packaged app run in Linux Package Build, on pull requests that touch
   // packaging. That workflow is not part of CI result, so a pull request that touches
   // no packaging path can break them and still merge green.
@@ -90,6 +94,7 @@ export const LANES = [
 // list one that skips itself there (session-activity-real.spec.ts).
 export const NOT_IN_CI = {
   'tests/anim-evidence.spec.ts': 'Records before/after animation videos for a PR (pnpm anim:evidence); a capture rig, not a check.',
+  'tests/approval-switch-evidence.spec.ts': 'Records the approval switch motion frame by frame on a virtual clock (playwright -c playwright.approval-switch.config.ts); a capture rig, not a check.',
   'tests/anim-evidence-remote.spec.ts': 'Records the remote PWA animation videos for a PR (pnpm anim:evidence:remote); a capture rig, not a check.',
   'tests/panel-status-render-perf.spec.ts': 'Render-count measurement; needs PANE_REACT_SCAN=1 on the runner and the dev server.',
   'tests/session-output-perf.spec.ts': 'Render-count measurement; needs PANE_REACT_SCAN=1 on the runner and the dev server.',

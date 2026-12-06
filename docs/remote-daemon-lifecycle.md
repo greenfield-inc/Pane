@@ -23,7 +23,8 @@ This is the implementation checklist for Remote Pane setup, teardown, and runtim
 | --- | --- | --- |
 | Import connection and connect succeeds | Save the code as a route of its computer (or a new computer), activate it, set remote mode | Resync config, sessions, panels |
 | Import connection and connect fails | Save the route, keep current active runtime | No runtime resync |
-| Connect saved computer | Activate the computer before persisting remote mode | Resync config, sessions, panels |
+| Connect saved computer | Activate the computer before persisting remote mode. The connection checklist runs first, unless this desktop's own connection to that computer (`MachineConnections`) heard from it in the last 30 s; then the switch skips it and dials that connection's route first. A version difference never holds the switch: it is reported as `versionNotice` on the connection state. Config syncs wait until the switch has committed config, so a config write meanwhile can't close the switch's connection | Resync config, sessions, panels |
+| Press another computer while a switch is still checking | `remote-daemon:cancel-switch` stops the older switch before it closes the current connection, so the window stays where it was; the newer one runs. A switch already past the checks finishes | Only the newest press reports |
 | Change route on the active computer | Reopen the event stream on the new route; no runtime switch | Reconnect resync (no `hostChanged`) |
 | Switch to local runtime | Disconnect active remote client, save local mode | Resync config, sessions, panels, clear stale active session |
 | Remove inactive computer, or its last route | Remove the computer | No runtime resync |
@@ -44,7 +45,7 @@ This is the implementation checklist for Remote Pane setup, teardown, and runtim
 
 ## Terminal Input
 
-Desktop and browser clients send at most one terminal input request per panel at a time. Keys typed while a request is pending are combined into the next request, preserving their order without a separate round trip for every buffered key. A bare Escape always ends a combined request, because terminal apps read Escape followed by another key in the same write as an Alt shortcut. Different panels and other remote commands remain independent.
+Desktop and browser clients send at most one terminal input request per panel at a time. Keys typed while a request is pending are combined into the next request, preserving their order without a separate round trip for every buffered key. A bare Escape always ends a combined request, because terminal apps read Escape followed by another key in the same write as an Alt shortcut. A bare Enter always travels in a request of its own, because agents read a long write as a paste and keep an Enter inside it as a newline instead of submitting. It also goes no sooner than 30 ms plus 0.5 ms per character of the request before it (at most 2 s), because Codex gathers fast-arriving text as a paste and reads an Enter that comes before it has finished as a newline. The phone and web composers send their text, then a bare Enter. Different panels and other remote commands remain independent.
 
 Against a host that runs each request ID once (`deduplicatesRequestIds` in its `ready` event), each input request carries an ID. A request whose answer is lost, or that is caught by a reconnect or by the app going to the background, is resent with the same ID once the connection is back, and the queued input behind it follows in order. Callers are rejected once a request has waited five minutes for the connection.
 

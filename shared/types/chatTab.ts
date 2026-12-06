@@ -20,7 +20,19 @@ export type ChatTabLaunch =
    * one, otherwise through Pane answering each approval with the agent's "allow once".
    */
   | { kind: 'agent'; mode?: string; fullAccess?: true }
-  | { kind: 'profile'; profile: string; args?: Record<string, string> };
+  /**
+   * An Agent Farm profile. `fullAccess` applies only to Pane's plain profiles (pane/claude, pane/codex),
+   * which keep the permissions the agent had before Agent Farm ran it; every other profile sets its own.
+   * `fromSession`: Pane chose the profile from its Session's Agent Farm profile (T-63), not from a launch
+   * command, so the agent starts on its own again once Profiles is off.
+   * `parent`: the Agent Farm parent token (PLUGIN/NAME[:VARIANT]@LAUNCH-ID) of the agent that started
+   * this one from its launch links, passed as `--parent` at every start (T-83 P3; Profiles on only).
+   * `snapshot`: the Agent Farm snapshot folder it resolves from, passed as `--snapshot` at every start, so
+   * a restart runs the files it started with (T-110; Profiles on only). A Session's lead gets its Session's.
+   * `keepsAgentFarm`: the Session started through Agent Farm, so it keeps launching and resuming through
+   * Pane's own Agent Farm (and the same private CODEX_HOME) even once Profiles is off (D-510).
+   */
+  | { kind: 'profile'; profile: string; args?: Record<string, string>; parent?: string; snapshot?: string; fullAccess?: true; fromSession?: true; keepsAgentFarm?: true };
 
 /** Last known runtime state. `stopped` always carries a `problem` or an explicit stop. */
 export type ChatTabStatus = 'starting' | 'idle' | 'working' | 'blocked' | 'stopped';
@@ -33,7 +45,7 @@ export interface ChatTabProblem {
   message: string;
   next: string;
   /** `sign-in` opens a terminal tab running the agent's own login; `install` opens its install page. */
-  action?: 'sign-in' | 'install' | 'restart';
+  action?: 'sign-in' | 'install' | 'restart' | 'reload-profile';
   url?: string;
 }
 
@@ -61,6 +73,8 @@ export interface ChatPanelState {
   /** Orchestration identity, as on terminal agent tabs. */
   orchestrationSessionId?: string;
   sessionFolder?: string;
+  /** The Session's Agent Farm snapshot when the tab opened, exported as AGENT_FARM_SNAPSHOT (T-110, as on terminal tabs). */
+  agentFarmSnapshot?: string;
   /** Set on Autopilot's own chat tab (its run id): the control plane refuses its answers (D-66). */
   autopilotRunId?: string;
   agentReport?: TerminalAgentReport;
@@ -77,7 +91,60 @@ export interface ChatPanelState {
   paused?: TerminalPausedMark;
   /** How recent turns of `sessionId` ended, so the time rows survive the history replay of a restart. */
   turnTimes?: { sessionId: string; turns: ChatTurnTime[] };
+  /** A Reload or Switch profile waiting for the agent to finish its reply (T-63). */
+  relaunch?: ChatTabRelaunch;
+  /** Lines across the conversation where its profile changed, put back after a restart's replay (T-63). */
+  dividers?: ChatDivider[];
+  /**
+   * Set by a Reload or Switch that keeps the conversation, until the next start ends: when the agent can't
+   * load the conversation then, a new one starts and is given the transcript saved privately in `file`,
+   * in Pane's own chat-tabs folder (the fail-safe, T-63). The file is deleted once the start ends.
+   */
+  loadFallback?: { file: string };
 }
+
+/** A conversation saved for a new one to read (T-63): `transcript` is the file, absent when nothing was said. */
+export interface ChatConversationExport { transcript?: string }
+
+/** A launch change that waits for the agent to finish its reply: Reload or Switch profile (T-63). */
+export interface ChatTabRelaunch {
+  launch: ChatTabLaunch;
+  /** The divider drawn where it happened. */
+  divider: string;
+  /**
+   * Start a new conversation. `transcript`: the outgoing conversation, already saved, which the new one
+   * is given to read first. Absent only when the outgoing conversation had nothing in it: the tab never
+   * gives the new conversation its own earlier one in its place. `reason` says why it could not continue.
+   */
+  newConversation?: { transcript?: string; reason: string };
+}
+
+/**
+ * A line across the chat where the Session's profile changed (T-63). Saved with the tab so a restart's
+ * history replay puts it back after the message it followed.
+ */
+export interface ChatDivider {
+  /** The conversation it belongs to; absent until the new conversation it opens is created. */
+  sessionId?: string;
+  /** The message it follows, by the id the agent replays it with; absent: at the start (`leading`) or the end. */
+  after?: string;
+  /** Before the conversation's first message: a new conversation given a transcript. */
+  leading?: true;
+  text: string;
+  at: string;
+  /** The profile the tab runs from here on, and the one it ran before (`pane/<agent>` for the agent on its own); see `ChatDividerProfiles`. */
+  profile?: string;
+  previous?: string;
+}
+
+/**
+ * Who wrote the replies on each side of a divider (T-63 round 5): `profile` after it, `previous`
+ * before it, as profile refs. A divider saved without them leaves those replies without a photo.
+ */
+export type ChatDividerProfiles = Pick<ChatDivider, 'profile' | 'previous'>;
+
+/** The content of the transcript row a divider is drawn from. */
+export interface ChatDividerContent extends ChatDividerProfiles { type: 'pane_divider'; text: string; at: string }
 
 /** A turn's time row, saved after the id of the last message the turn created. */
 export interface ChatTurnTime { after: string; stopReason: string; startedAt: string; endedAt: string }
@@ -172,7 +239,19 @@ export interface ChatTabQuestion {
   toolCallId?: string;
 }
 
-export interface ChatTabCommand { name: string; description?: string; hint?: string }
+/** `skill`: the agent marks this entry as a skill; it runs anywhere in a message as `$name`. */
+export interface ChatTabCommand { name: string; description?: string; hint?: string; skill?: true }
+
+/** What the composer can mention in a tab. A host from before mentions sends none. */
+export interface ChatTabMentions {
+  /** @ lists the tab's folder (chat-tab:files). */
+  files?: true;
+  /** The tab's agent marks its skills, so $ and a mid-message / list them. */
+  skills?: true;
+}
+
+/** One chat-tab:files result: a path under the tab's folder, with `/`. Folders carry no trailing slash. */
+export interface ChatTabFile { path: string; isDirectory: boolean; changed?: true }
 
 /** A window onto the conversation: `start` messages come before `messages[0]` and are paged with chat-tab:history. */
 export interface ChatTabTranscript {
@@ -213,6 +292,7 @@ export interface ChatTabView {
   clearedAt?: string;
   /** Send now delivers into the running turn, which goes on with its subagents; absent, Send now stops the turn first. */
   sendNowSteers?: true;
+  mentions?: ChatTabMentions;
 }
 
 /** Tokens in the conversation's context and the size of its window. */
@@ -301,6 +381,8 @@ export interface ChatTabClient {
   resume(panelId: string, sessionId: string): Promise<void>;
   /** Closes the Switch to chat banner or note. */
   dismissBanner(panelId: string): Promise<void>;
+  /** The files and folders of the tab's own folder that match `query`, best first; the host picks the folder. */
+  files(panelId: string, query: string): Promise<ChatTabFile[]>;
   signIn(panelId: string): Promise<{ panelId: string }>;
   /** The agents the host can open as chat tabs (its catalog). */
   agents(): Promise<ChatAgentEntry[]>;

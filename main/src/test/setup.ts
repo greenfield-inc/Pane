@@ -103,6 +103,7 @@ export const panelManager = {
   getPanelsForSession: vi.fn((): ToolPanel[] => []),
   updatePanel: vi.fn(),
   commitPaused: vi.fn(),
+  commitProgramResume: vi.fn(async () => {}),
 };
 
 // Set up global test environment

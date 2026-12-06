@@ -45,6 +45,7 @@ import {
 import type { Project } from '../types/project';
 import { useTodosEnabled, useTodosStore } from '../stores/todosStore';
 import { openTodo } from './todos/todosNavigation';
+import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -135,8 +136,16 @@ async function reportFailure(title: string, request: Promise<{ success: boolean;
   }
 }
 
+const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set(['open', 'open-session', 'copy-path', 'pr']);
+
+function machineOpenOnly(item: SearchItem, machine: MachineRef): LauncherAction[] {
+  return machineActionsFor(item, { ...machine, readOnly: false }).filter((action) => READ_ONLY_ACTIONS.has(action.id));
+}
+
 /** A row from All machines: it opens on its machine, and pin and archive run there in place. */
 function machineActionsFor(item: SearchItem, machine: MachineRef): LauncherAction[] {
+  // A computer this one only watches: opening is all there is.
+  if (machine.readOnly) return machineOpenOnly(item, machine);
   const open = (target: Parameters<typeof openOnMachine>[1]) => () => afterLeavingSettings(() => void openOnMachine(machine.id, target));
   switch (item.kind) {
     case 'pane': {
@@ -170,6 +179,12 @@ function machineActionsFor(item: SearchItem, machine: MachineRef): LauncherActio
 
 function actionsFor(item: SearchItem, context: ActionContext): LauncherAction[] {
   if (item.machine) return machineActionsFor(item, item.machine);
+  // The window shows a computer it only watches: actions that change it are left out; the host refuses them anyway.
+  if (isReadOnlyHost()) return hostActionsFor(item, context).filter((action) => READ_ONLY_ACTIONS.has(action.id) || item.kind === 'command');
+  return hostActionsFor(item, context);
+}
+
+function hostActionsFor(item: SearchItem, context: ActionContext): LauncherAction[] {
   switch (item.kind) {
     case 'pane': {
       const { pane, prUrl } = item;
@@ -400,17 +415,21 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
     ? [...buildMachineSearchItems(machineViews), ...localItems.filter(item => item.kind === 'command')]
     : localItems,
   [isOpen, allMachines, machineViews, localItems]);
+  // Closing, the palette fades out over what it last showed, not "No results".
+  const [lastOpenItems, setLastOpenItems] = useState(items);
+  if (isOpen && lastOpenItems !== items) setLastOpenItems(items);
+  const shownItems = isOpen ? items : lastOpenItems;
 
   // Actions read their item from the current sources: a rename or pin shows at once, and a removed item leaves Actions.
-  const itemByKey = useMemo(() => new Map(items.map(item => [item.key, item])), [items]);
+  const itemByKey = useMemo(() => new Map(shownItems.map(item => [item.key, item])), [shownItems]);
   const actionsItem = actionsKey ? itemByKey.get(actionsKey) ?? null : null;
 
   const results = useMemo(() => {
     const start = performance.now();
-    const ranked = searchItems(items, { query, filter: chosenFilter });
+    const ranked = searchItems(shownItems, { query, filter: chosenFilter });
     performance.measure('pane:search', { start, end: performance.now() });
     return ranked;
-  }, [items, query, chosenFilter]);
+  }, [shownItems, query, chosenFilter]);
 
   const actions = useMemo(() => {
     if (!actionsItem) return [];
@@ -583,15 +602,14 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       isOpen={isOpen}
       onClose={onClose}
       initialFocusRef={inputRef}
-      // Cmd+Shift+P is a hundred-times-a-day reflex. Anything between the
-      // keystroke and a focused input reads as the app being slow, not as
-      // polish, so the launcher does not animate in.
-      instant
+      // Cmd+Shift+P is a hundred-times-a-day reflex: it fades in with its glass
+      // but is already showing on the frame after the key, and the input has
+      // focus at once (index.css, "Floating glass motion").
       closeOnEscape={!actionsItem}
       showCloseButton={false}
       size="xl"
       // Borderless, with twice the theme's modal radius: square themes stay square.
-      className="!max-w-[720px] !border-transparent !rounded-[calc(var(--modal-radius)*2)]"
+      className="pane-glass-palette !max-w-[720px]"
     >
       <div className="flex flex-shrink-0 items-center gap-3 pl-6 pr-4 pt-4">
         <input
@@ -623,7 +641,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       </div>
 
       {/* Actions keep the tab row's height, so the list never moves when ⌘K opens. */}
-      <div className="flex h-11 flex-shrink-0 items-center gap-1 border-b border-border-primary px-5 pb-2 pt-1" role="group" aria-label="Filter">
+      <div className="pane-glass-divider flex h-11 flex-shrink-0 items-center gap-1 border-b border-border-primary px-5 pb-2 pt-1" role="group" aria-label="Filter">
         {actionsItem ? (
           <span className="px-1.5 text-[13px] text-text-tertiary">Actions for {actionsItem.title}</span>
         ) : keyStatus && !recordingKey ? (
@@ -688,7 +706,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
         ) : rows.map(renderRow)}
       </div>
 
-      <div className="flex h-11 flex-shrink-0 items-center gap-5 border-t border-border-primary px-6 text-[13px] text-text-tertiary">
+      <div className="pane-glass-divider flex h-11 flex-shrink-0 items-center gap-5 border-t border-border-primary px-6 text-[13px] text-text-tertiary">
         {actionsItem ? (
           <span className="flex items-center gap-1.5">Back <Kbd size="xs">esc</Kbd></span>
         ) : (

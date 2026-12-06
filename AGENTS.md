@@ -43,6 +43,10 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
   data. `PANE_DIR` does not isolate Electron's browser profile; see
   [Running a dev build safely](CONTRIBUTING.md#running-a-dev-build-safely).
 - Never release, publish, deploy or migrate real data unless asked.
+- Start programs through `CommandRunner`/`CommandExecutor`. Where you must
+  call `spawn`, `execFile` or a PTY yourself in a project folder, name the
+  program with `main/src/utils/windowsProgram.ts` (never a bare `git` or
+  `cmd.exe`): Windows would run a file of that name from the repository.
 - No explicit `any`; blocking lint is the floor, with no broad suppressions
   ([docs/lint/anti-slop.md](docs/lint/anti-slop.md)).
 - Dependencies changed: run `pnpm run generate-notices` and commit `NOTICES`.

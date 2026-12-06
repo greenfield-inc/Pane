@@ -18,8 +18,13 @@ vi.mock('expo-router', () => ({ router: { back: () => undefined, push: () => und
 vi.mock('@/auth/hostsStore', () => ({ useHostsStore: (select: (state: { profiles: [] }) => unknown) => select({ profiles: [] }) }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1' } }) }));
 vi.mock('@/features/panes/PaneKit', () => ({ DialogSection: 'DialogSection', DialogSheet: 'DialogSheet', Notice: 'Notice', SheetButton: 'SheetButton' }));
-vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', useTheme: () => ({ radius: { lg: 12 }, colors: {} }) }));
+vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', useTheme: () => ({ radius: { lg: 12 }, colors: {}, typography: { footnote: { lineHeight: 16 } }, uiScale: 1 }) }));
 vi.mock('@/ui', () => ({ Icon: 'Icon', Skeleton: 'Skeleton', SkeletonSwap: 'SkeletonSwap', Text: 'Text', TextField: 'TextField' }));
+vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
+vi.mock('@/features/controller/ListeningBar', () => ({ ListeningBar: 'ListeningBar' }));
+vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
+vi.mock('@/features/voice/useVoiceDictation', () => ({ useVoiceDictation: () => ({ phase: 'idle', preview: '', audio: null, available: false }) }));
+vi.mock('@/features/voice/VoiceAudio', () => ({ VoiceAudio: 'VoiceAudio' }));
 
 const { shared, command } = vi.hoisted(() => {
   const secret: NotifyItem = {
@@ -98,7 +103,7 @@ describe('NotifySheet lease cards', () => {
     expect(byId('notify-approve')).toBeUndefined();
     expect(byId('notify-lease-approve-elsewhere')?.props.children).toBe('Approve on your computer: 1Password asks there.');
     (byId('notify-deny')?.props.onPress as () => void)();
-    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-lease', answer: { approved: false } }]);
+    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-lease', answer: { approved: false }, version: 1 }]);
   });
 });
 
@@ -124,7 +129,8 @@ describe('NotifySheet replies (P7)', () => {
     command.mutate.mockClear();
     const tree = elements(createElement(NotifySheet, { notifyId: 'q-trains' }));
     (byId(tree, 'notify-choice-0')[0]?.props.onPress as () => void)();
-    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-trains', answer: { choice: 'Yes, turn it on' } }]);
+    // q-trains is at its second version: the answer says which one the sheet showed.
+    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-trains', answer: { choice: 'Yes, turn it on' }, version: 2 }]);
   });
 
   it('shows each of several questions with its choices, and how the last reply was taken', () => {

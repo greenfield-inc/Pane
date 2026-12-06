@@ -5,19 +5,20 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { originLine } from '@shared/approvalReceipts';
 
 import { askerLine, questionDetail, type ApprovalList } from '@/features/approvals/approvals';
-import { openApproval } from '@/features/approvals/ApprovalScreen';
+import { NewBadge } from '@/features/approvals/NewBadge';
 import { WaitingCount } from '@/features/approvals/WaitingCount';
-import { MachineBadge } from '@/features/machines/MachineBadge';
 import { MachineMark } from '@/features/machines/MachineMark';
 import type { Machine } from '@/features/machines/machines';
+import { machineDetailName, machineRowWash } from '@/features/machines/machineTint';
 import { Notice } from '@/features/panes/PaneKit';
 import { describePermission } from '@/features/panes/permissions';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
-import { SwipeRow, swipeRowAccessibility } from '@/features/panes/SwipeRow';
+import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
 import { sinceLabel, type AllPane, type MachineFeed, type RecentRow, type WaitingRow } from './allMachinesList';
+import { Focusable } from '@/features/controller/Focusable';
 
 /** How far an unreachable machine's rows fade: the same as a disconnected home. */
 const STALE_OPACITY = 0.45;
@@ -30,6 +31,7 @@ export interface AllMachinesFeed extends MachineFeed {
 /** Pin, pause and archive on the machine the phone is on; other machines' rows don't swipe. */
 export interface CurrentMachineActions {
   openPane(paneId: string): void;
+  openSession(sessionId: string): void;
   togglePanePinned(paneId: string): void;
   archivePane(pane: { id: string; name: string }): void;
   toggleSessionPinned(sessionId: string, pinned: boolean): void;
@@ -39,25 +41,27 @@ export interface CurrentMachineActions {
 }
 
 /** Opens a Pane or Session row: here, or on its machine after switching there, like a notification tap. */
-export function openRecentRow(row: RecentRow, currentKey: string, actions: Pick<CurrentMachineActions, 'openPane'>, sayOffline: (machineKey: string, what: string) => void) {
+export function openRecentRow(row: RecentRow, currentKey: string, actions: Pick<CurrentMachineActions, 'openPane' | 'openSession'>, sayOffline: (machineKey: string, what: string) => void) {
   if (row.stale) return sayOffline(row.machineKey, row.type === 'pane' ? 'Pane' : 'Session');
   const here = row.machineKey === currentKey;
   if (row.type === 'pane') {
     if (here) actions.openPane(row.pane.id);
     else router.push({ pathname: '/open', params: { host: row.machineKey, paneId: row.pane.id } });
   } else if (here) {
-    router.push({ pathname: '/session/[sessionId]', params: { sessionId: row.session.id } });
+    actions.openSession(row.session.id);
   } else {
     router.push({ pathname: '/open', params: { host: row.machineKey, sessionId: row.session.id } });
   }
 }
 
+type ApprovalHref = { pathname: '/approval/[notifyId]'; params: { notifyId: string; list?: string } };
+
 /** Opens a question or permission request: here, or switching to its machine first. */
-export function openWaitingRow(row: WaitingRow, list: ApprovalList, currentKey: string) {
+export function openWaitingRow(row: WaitingRow, list: ApprovalList, currentKey: string, open: (href: ApprovalHref) => void = href => router.push(href)) {
   const here = row.machineKey === currentKey;
   if (row.type === 'question') {
     // The approval screen shows its machine's Session below the card, so another machine's switches first.
-    if (here) openApproval(row.item.id, list);
+    if (here) open({ pathname: '/approval/[notifyId]', params: list === 'waiting' ? { notifyId: row.item.id } : { notifyId: row.item.id, list } });
     else router.push({ pathname: '/open', params: { host: row.machineKey, notifyId: row.item.id, ...(list === 'waiting' ? {} : { list }) } });
   } else if (here) {
     router.push({ pathname: '/pane/[paneId]/permission', params: { paneId: row.request.sessionId, requestId: row.request.id } });
@@ -86,26 +90,45 @@ export function waitingRowText(row: WaitingRow): { title: string; detail: string
   return { title: askerLine(row.paneName, row.session), detail: permission.target ? `${permission.title}: ${permission.target}` : permission.title };
 }
 
-/** One row of All machines' every Pane and Session, newest first, with its machine's badge. */
-export function RecentRowView({ row, machine, currentKey, actions, onOpen }: {
+/** One row of All machines' every Pane and Session, newest first, tinted in its machine's colour. */
+export function RecentRowView({ row, waiting, fresh = 0, machine, named, currentKey, actions, onOpen, onOpenWaiting, at, idPrefix = 'all', inCard = false, background }: {
   row: RecentRow;
+  /** The time its detail shows: its last activity unless given. */
+  at?: number;
+  /** Starts its testIDs, so one row listed twice on a screen stays findable. */
+  idPrefix?: string;
+  /** A row in a card (Recent): it doesn't swipe. */
+  inCard?: boolean;
+  /** The platform under a row that swipes, so its actions stay hidden behind it; the page's by default. */
+  background?: string;
+  /** What waits on the person in a Session's row. */
+  waiting: number;
+  /** What waits on the person in the row's Session or Pane that the phone hasn't shown yet. */
+  fresh?: number;
   machine: Machine | undefined;
+  /** Starts the detail with the machine's name: for a list with no machine chips above it to pair a colour with a name. */
+  named?: boolean;
   currentKey: string;
   actions: CurrentMachineActions;
   onOpen: () => void;
+  /** A tap on a Session row's waiting count, on the machine the phone is on: opens the Session on its newest approval. */
+  onOpenWaiting?: (sessionId: string) => void;
 }) {
-  const time = sinceLabel(row.type === 'pane' ? row.pane.activeAt : row.activeAt, Date.now());
-  const swipes = row.machineKey === currentKey && !row.stale;
+  const time = sinceLabel(at ?? (row.type === 'pane' ? row.pane.activeAt : row.activeAt), Date.now());
+  const swipes = !inCard && row.machineKey === currentKey && !row.stale;
+  const machineName = named && machine ? machineDetailName(machine.name) : undefined;
   return row.type === 'pane' ? (
     <AllRow
-      testID={`all-pane-row-${row.key}`}
+      testID={`${idPrefix}-pane-row-${row.key}`}
       title={row.pane.name}
-      detail={[row.pane.repository, row.pane.session, time].filter(Boolean).join(' · ')}
-      label={paneLabel(row.pane, machine?.name)}
+      detail={[machineName, row.pane.repository, row.pane.session?.name, time].filter(Boolean).join(' · ')}
+      label={[paneLabel(row.pane, machine?.name), fresh > 0 ? `${fresh} new` : undefined].filter(Boolean).join(', ')}
       machine={machine}
       stale={row.stale}
       paused={Boolean(row.pane.paused)}
       leading={row.pane.paused ? <PausedBadge /> : <StatusBadge status={row.pane.status} />}
+      trailing={<NewBadge count={fresh} testID={`${idPrefix}-pane-new-${row.key}`} />}
+      background={background}
       onPress={onOpen}
       swipe={swipes ? {
         pinned: row.pane.pinned,
@@ -116,15 +139,16 @@ export function RecentRowView({ row, machine, currentKey, actions, onOpen }: {
     />
   ) : (
     <AllRow
-      testID={`all-session-row-${row.key}`}
+      testID={`${idPrefix}-session-row-${row.key}`}
       title={row.session.name || 'Untitled'}
-      detail={['Session', row.paneCount === 1 ? '1 Pane' : row.paneCount > 1 ? `${row.paneCount} Panes` : undefined, time].filter(Boolean).join(' · ')}
+      detail={[machineName, 'Session', row.paneCount === 1 ? '1 Pane' : row.paneCount > 1 ? `${row.paneCount} Panes` : undefined, time].filter(Boolean).join(' · ')}
       machine={machine}
       stale={row.stale}
-      label={[row.session.name || 'Untitled', 'Session', row.waiting > 0 ? `${row.waiting} waiting` : undefined, machine?.name].filter(Boolean).join(', ')}
+      label={[row.session.name || 'Untitled', 'Session', waiting > 0 ? `${waiting} waiting` : undefined, fresh > 0 ? `${fresh} new` : undefined, machine?.name].filter(Boolean).join(', ')}
       paused={Boolean(row.session.paused)}
       leading={row.session.paused ? <PausedBadge /> : <Icon ios="bubble.left" android="chat_bubble" size={12} />}
-      trailing={<WaitingCount testID={`all-session-waiting-${row.key}`} count={row.waiting} />}
+      trailing={<WaitingCount testID={`${idPrefix}-session-waiting-${row.key}`} count={waiting} fresh={fresh} onPress={onOpenWaiting && row.machineKey === currentKey && !row.stale ? () => onOpenWaiting(row.session.id) : undefined} />}
+      background={background}
       onPress={onOpen}
       swipe={swipes ? {
         pinned: Boolean(row.session.isPinned),
@@ -148,7 +172,7 @@ export function AllMachinesNotes({ feeds, machines, currentKey }: { feeds: reado
     <>
       {/* Home's connection bar already says why the machine the phone is on can't be reached. */}
       {allOffline(feeds) ? (
-        <View testID="all-machines-unreachable" style={[styles.unreachable, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.surfaceRaised }]}>
+        <View testID="all-machines-unreachable" style={[styles.unreachable, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.card }]}>
           <Text variant="headline">Can’t reach your machines</Text>
           <Text variant="subhead" tone="secondary">
             {`None of your ${feeds.length} machines answered. Is Tailscale on on this phone? Pane keeps trying.`}
@@ -175,7 +199,7 @@ export function allOffline(feeds: readonly AllMachinesFeed[]): boolean {
 }
 
 function paneLabel(pane: AllPane, machine: string | undefined): string {
-  return [pane.name, pane.repository, pane.session, pane.paused ? 'Paused' : statusPresentation[pane.status].label, machine].filter(Boolean).join(', ');
+  return [pane.name, pane.repository, pane.session?.name, pane.paused ? 'Paused' : statusPresentation[pane.status].label, machine].filter(Boolean).join(', ');
 }
 
 /** "9:14 AM" in the phone's own clock format. */
@@ -191,7 +215,7 @@ function OfflineNote({ machine, since, hasRows, onRetry }: { machine: Machine | 
     <View
       testID={`all-machines-offline-${name}`}
       accessibilityLiveRegion="polite"
-      style={[styles.offline, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.surfaceRaised }]}
+      style={[styles.offline, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.card }]}
     >
       {machine ? <MachineMark os={machine.os} slot={machine.slot} state="dimmed" size={16} /> : null}
       <Text variant="subhead" tone="secondary" style={styles.fill}>
@@ -214,8 +238,12 @@ function OfflineNote({ machine, since, hasRows, onRetry }: { machine: Machine | 
   );
 }
 
-/** A row of All machines: status, name, what it is, and its machine's badge. */
-function AllRow({ title, detail, below, spoken = [], label, machine, stale, paused = false, divided = false, leading, trailing, onPress, swipe, testID }: {
+/**
+ * A row of All machines: status, name and what it is. Its machine shows as a light wash of the
+ * machine's colour, so the title keeps the row's width; the spoken label names the machine, and so
+ * does the screen the row opens.
+ */
+function AllRow({ title, detail, below, spoken = [], label, machine, stale, paused = false, background, leading, trailing, onPress, swipe, testID }: {
   title: string;
   detail: string;
   /** A question's subtitle and reply status, under its detail. */
@@ -228,30 +256,35 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
   stale: boolean;
   /** Grays the title out. */
   paused?: boolean;
-  divided?: boolean;
+  /** Under a row that swipes. */
+  background?: string;
   leading: ReactNode;
-  /** Before the machine badge: a Session row's waiting count. */
+  /** At the row's end: a Session row's waiting count, or a Pane's "+N". */
   trailing?: ReactNode;
   onPress: () => void;
   swipe?: { pinned: boolean; onTogglePinned: () => void; onArchive: () => void; pause?: { paused: boolean; onToggle: () => void } };
   testID: string;
 }) {
   const theme = useTheme();
+  const accessibility = useSwipeRowAccessibility(swipe);
+  const menu = useRowMenu(title, onPress, swipe);
+  const wash = machine ? machineRowWash(theme.machine, machine.slot, theme.scheme) : null;
   const row = (
     <Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label ?? [title, paused ? 'Paused' : undefined, detail, ...spoken, machine?.name].filter(Boolean).join(', ')}
-      accessibilityHint={stale ? `${machine?.name ?? 'Its machine'} is offline` : undefined}
-      {...(swipe ? swipeRowAccessibility(swipe) : {})}
+      {...accessibility}
+      {...menu}
+      accessibilityHint={stale ? `${machine?.name ?? 'Its machine'} is offline` : menu.accessibilityHint}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
         { opacity: stale ? STALE_OPACITY : 1 },
-        swipe ? { backgroundColor: pressed ? theme.colors.selected : theme.colors.background } : pressed && { backgroundColor: theme.colors.surfacePressed },
+        swipe ? { backgroundColor: pressed ? theme.colors.selected : background ?? theme.colors.background } : pressed && { backgroundColor: theme.colors.surfacePressed },
       ]}
     >
-      {divided ? <View style={[styles.divider, { backgroundColor: theme.colors.border }]} /> : null}
+      {wash ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: wash }]} /> : null}
       <View style={styles.leading}>{leading}</View>
       <View style={styles.fill}>
         <Text variant="body" tone={paused ? 'muted' : 'primary'} numberOfLines={1}>{title}</Text>
@@ -259,12 +292,14 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
         {below}
       </View>
       {trailing}
-      {machine ? <MachineBadge machine={machine} /> : null}
     </Pressable>
   );
-  if (!swipe) return row;
   const rowId = testID.replace(/^all-(pane|session)-row-/, '');
-  return <SwipeRow testIDPrefix={testID.startsWith('all-pane') ? 'pane' : 'session'} id={rowId} {...swipe}>{row}</SwipeRow>;
+  return (
+    <Focusable onActivate={onPress}>
+      {swipe ? <SwipeRow testIDPrefix={testID.startsWith('all-pane') ? 'pane' : 'session'} id={rowId} {...swipe}>{row}</SwipeRow> : row}
+    </Focusable>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -274,7 +309,6 @@ const styles = StyleSheet.create({
   content: { padding: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 12, paddingVertical: 8 },
   leading: { width: 12, alignItems: 'center' },
-  divider: { position: 'absolute', top: 0, left: 36, right: 0, height: StyleSheet.hairlineWidth },
   offline: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 14, paddingVertical: 10 },
   unreachable: { marginHorizontal: 16, marginBottom: 8, padding: 16, gap: 6 },
   note: { marginHorizontal: 16, marginBottom: 8 },

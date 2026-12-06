@@ -17,14 +17,14 @@ const SCREEN_LINES = 300;
 const DIMMED_OPACITY = 0.55;
 
 /**
- * A paused terminal tab: the "Paused … · last screen" bar with Resume, over the tab's saved last
+ * A paused terminal tab: the "Paused … · last screen" bar with Resume (when the phone may), over the tab's saved last
  * screen, dimmed. It starts nothing on the host; only Resume does.
  */
 export function PausedTerminal({ panelId, mark, resuming, onResume }: {
   panelId: string;
   mark: TerminalPausedMark;
   resuming: boolean;
-  onResume: () => void;
+  onResume?: () => void;
 }) {
   const theme = useTheme();
   const scroll = useRef<ScrollView>(null);
@@ -34,14 +34,15 @@ export function PausedTerminal({ panelId, mark, resuming, onResume }: {
     <View testID="paused-terminal" style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
       <View
         testID="paused-bar"
-        style={[styles.bar, { backgroundColor: theme.colors.surfaceRaised, borderBottomColor: theme.colors.border }]}
+        // Its raised fill sets it apart from the terminal, with no line under it.
+        style={[styles.bar, { backgroundColor: theme.colors.surfaceRaised }]}
       >
         <PausedBadge />
         <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.label} accessibilityRole="header">
           <Text variant="footnote" style={styles.bold}>{pausedLabel(mark, Date.now())}</Text>
           <Text variant="footnote" tone="muted">{' · last screen'}</Text>
         </Text>
-        <Pressable
+        {onResume ? <Pressable
           testID="paused-resume"
           accessibilityRole="button"
           accessibilityLabel="Resume"
@@ -58,7 +59,7 @@ export function PausedTerminal({ panelId, mark, resuming, onResume }: {
               : <Icon ios="play.fill" android="play_arrow" size={11} color={theme.colors.onAccent} />}
           </View>
           <Text variant="caption" tone="onAccent">Resume</Text>
-        </Pressable>
+        </Pressable> : null}
       </View>
       <SkeletonSwap
         loading={screen.isPending}
@@ -88,7 +89,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   dimmed: { opacity: DIMMED_OPACITY },
   // The desktop banner: h-34 px-3.5, a pause glyph, the label, Resume on the right.
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingLeft: 14, paddingRight: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingLeft: 14, paddingRight: 8 },
   label: { flex: 1 },
   bold: { fontWeight: '600' },
   resume: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 28, paddingHorizontal: 10 },
