@@ -36,7 +36,7 @@ import { profilesEnabled, readProfilesSwitchFrom } from '../services/agentFarm/p
 import { applyManagedAgentsMdSetting } from '../services/agentContextManager';
 import type { AppConfig } from '../types/config';
 import { PaneChatManager } from '../services/paneChatManager';
-import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { hostSessionTerminals, OrchestrationSessionManager } from '../services/orchestrationSessionManager';
 import { SessionSnapshotService } from '../services/sessionSnapshots';
 import { hostSnapshotSources } from '../services/sessionSnapshotSources';
 import { TaskQueue } from '../services/taskQueue';
@@ -106,6 +106,10 @@ import { LoopManager } from '../services/loops/loopManager';
 import { TodoService } from '../services/todos/todoService';
 import { TodoStore } from '../services/todos/todoStore';
 import { createTodoHost } from '../services/todos/todoHost';
+import { AgentMessageService } from '../services/agentMessages/agentMessageService';
+import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
+import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
+import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { readTodosSwitchFrom, todosEnabled } from '../services/todos/todosFeature';
 import type { GitStatus } from '../types/session';
 import { AutoPauser } from '../services/autoPause';
@@ -413,6 +417,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     gitStatusManager,
   );
   orchestrationSessionManager.liveActivity.start();
+  // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
+  orchestrationSessionManager.attachTerminals(hostSessionTerminals());
   orchestrationSessionManager.watchProfileChanges();
   await orchestrationSessionManager.initialize().catch(error => {
     // Keep the rest of Pane available when a previously-written Session store
@@ -687,6 +693,26 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     lastCommits.set(paneId, commits);
     if (before !== undefined && commits > before && todosOn()) todoService.noteProgressForPane(paneId);
   });
+  // T-104: agent-to-agent messages. Every instance records and answers them; the housekeeping one also
+  // types replies that wait for a tab (after a restart, or a tab that was mid-turn), on idle and every few seconds.
+  const agentMessageService = new AgentMessageService(new AgentMessageStore(databaseService.getDb()), createAgentMessageHost(services, commandRegistry));
+  services.agentMessageService = agentMessageService;
+  daemonServices.agentMessageService = agentMessageService;
+  let agentMessagesChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  agentMessageService.on('changed', () => {
+    if (agentMessagesChangedTimer) return;
+    agentMessagesChangedTimer = setTimeout(() => {
+      agentMessagesChangedTimer = undefined;
+      getPaneEventSink().send(AGENT_MESSAGES_CHANGED_EVENT);
+    }, 150);
+  });
+  let agentMessageTimer: ReturnType<typeof setInterval> | undefined;
+  if (duties.housekeeping) {
+    agentMessageService.start();
+    const flushMessages = () => { void agentMessageService.flush().catch(error => logger.warn('[Messages] reply delivery failed', error instanceof Error ? error : undefined)); };
+    agentMessageTimer = setInterval(flushMessages, 3_000);
+    terminalPanelManager.on('agent-status', (change: { state: string }) => { if (change.state === 'idle') flushMessages(); });
+  }
   let todoTimer: ReturnType<typeof setInterval> | undefined;
   let todoLaunchTimer: ReturnType<typeof setTimeout> | undefined;
   if (duties.housekeeping) {
@@ -1146,6 +1172,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       loopManager.stop();
       clearInterval(todoTimer);
       clearTimeout(todoLaunchTimer);
+      clearInterval(agentMessageTimer);
       machineHealth.stop();
       finishedPanes.stop();
       autoPauser.stop();

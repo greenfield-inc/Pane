@@ -31,6 +31,7 @@ import { Tooltip } from './ui/Tooltip';
 import { UndoToast } from './ui/UndoToast';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
+import { SessionName } from './SessionName';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
 import { readDraggedSessionId, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import { dropOrder, stepOrder, type SessionDropTarget } from '../utils/sessionReorder';
@@ -49,6 +50,7 @@ import { moveMarkLabel } from '../utils/sessionMoveView';
 import { ProfileChangedDot, ProfileSwitchConfirm, SessionProfileMenuItems } from './SessionProfileMenu';
 import { profileSwitchText, type ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { plainProfileRef } from '../../../shared/agentProfiles';
+import { SESSION_CURSOR_ATTRIBUTE, cursorFollowEnabled, settleOnSession } from '../services/sessionCursor';
 import { switchMark } from '../../../shared/switchMarks';
 
 interface OrchestrationSessionNavProps {
@@ -253,7 +255,9 @@ export function OrchestrationSessionNav({
     void setActiveSession(null);
     navigateToPaneChat();
     try {
-      await select({ sessionId });
+      // With arrow keys opening Sessions (T-87), a click, Enter or Space settles: one open call.
+      if (cursorFollowEnabled()) await settleOnSession(sessionId);
+      else await select({ sessionId });
     } catch {
       // The store owns selection errors, including retries from the content view.
       // Keeping a second local copy would leave the sidebar error after recovery.
@@ -558,6 +562,8 @@ export function OrchestrationSessionNav({
         data-testid={rowId}
         data-sidebar-item
         data-sidebar-key={`session-${placement}-${session.id}`}
+        // The sidebar cursor shows this Session as it passes (T-87); an arriving one opens only once it has arrived.
+        {...{ [SESSION_CURSOR_ATTRIBUTE]: arriving ? undefined : session.id }}
         aria-current={isOpen ? 'page' : undefined}
         aria-label={isLegacy ? label : `Open Session ${session.name}${moveLabel ? ` (${moveLabel})` : ''}`}
         aria-disabled={arriving || undefined}
@@ -585,17 +591,17 @@ export function OrchestrationSessionNav({
         ) : profiles ? (
           <>
             {leading(loopName !== undefined ? <LoopMark loopName={loopName} /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text-primary">{label}</span>
+            <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
-            <SessionWorkingSpinner session={session} />
+            <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
             <SessionApprovalsCount sessionId={session.id} opensApprovals collapseWhenEmpty otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
         ) : (
           <>
             {loopName !== undefined ? <LoopMark loopName={loopName} /> : <SessionActivityDot session={session} paneIds={visiblePaneIds} />}
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text-primary">{label}</span>
+            <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
@@ -641,6 +647,9 @@ export function OrchestrationSessionNav({
               ? 'bg-[linear-gradient(var(--color-surface-selected),var(--color-surface-selected))]'
               : 'group-hover/orchestration-row:bg-[linear-gradient(var(--color-surface-hover),var(--color-surface-hover))]',
           )}>
+            {/* Profiles on: the row's trailing spinner sits under this slot, so the slot shows it again to hover.
+                The row's own spinner already announces the status, so this copy is decorative (T-163). */}
+            {profiles && <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} className="mr-1.5" decorative />}
             <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => { resumeChatOnOpen(session); void openSession(session.id); }} />
             <button
               type="button"

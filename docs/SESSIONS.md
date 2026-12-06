@@ -179,6 +179,66 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
   agent the Session ran before, so a profile variant comes back too. Both commands
   answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+- Agents and scripts on that computer run the same switch and reload with
+  `runpane sessions switch-profile --session <id|name> --profile <ref>` and
+  `runpane sessions reload-profile --session <id|name>` (MCP `sessions_switch_profile`,
+  `sessions_reload_profile`), logged with the agent as the source. The host reads
+  what the switch does itself, in place of the menu's choice, and refuses one that
+  starts a new conversation unless the caller passes `--new-conversation`
+  (`SESSION_PROFILE_NEEDS_CONFIRM`); `--expect-revision` refuses a Session that
+  changed since it was read. A lead that runs the command mid-reply restarts when
+  its reply ends, and the result says so (`applied`: `now` or `after-turn`).
+  `previous` is what to switch back to: for a Session without a profile, the
+  profile its lead tab really started.
+- A lead that runs in a terminal (Chat tabs off, or a Session that kept its
+  terminal) switches and reloads too, when it runs `agent-farm run` natively with
+  Agent Farm's own resume (T-171). Pane saves the change on the tab
+  (`pendingRelaunch`), waits for the end of the lead's turn (so a lead can switch
+  itself; `applied` is `after-turn`), then stops it as Pause does (Ctrl+C twice)
+  and starts it again. A Switch between Claude profiles restarts it as
+  `agent-farm run <profile> --snapshot <new snapshot> --resume <id> --switch-profile`
+  (Agent Farm 0.3.2): the conversation goes on under the new profile, Agent Farm
+  prints a new launch ID, and later restarts resume that ID without the flag.
+  Claude Code ignores a new system prompt on `--resume`, so Agent Farm 0.3.3
+  (which Pane bundles) hands every resumed Claude the profile's instructions
+  through a SessionStart hook, marked as replacing any earlier ones; a Reload
+  and a switch back to an earlier profile take effect the same way. A
+  Reload restarts it as `<its command> --resume <id> --reload` (without
+  `--snapshot`, which Agent Farm won't take with `--reload`; both land on the same
+  content-addressed snapshot in the Session folder). Before anything stops, Pane
+  runs `agent-farm run <profile> --snapshot <folder> --explain` and refuses a
+  profile that wouldn't start (`SESSION_PROFILE_UNSTARTABLE`). If the restarted
+  lead prints an Agent Farm `error:` line or exits within 20 seconds without
+  printing its `AGENT_FARM_SESSION_ID` line (no launch record, no saved
+  conversation), Pane puts the tab back on its old command and snapshot, runs it
+  again in the same conversation, restores the Session's profile, and logs
+  "Switch to X failed: <reason>; back on Y". Where Pane can't see the foreground
+  process (Windows and the pty host), the restart's command ends by printing
+  `PANE_RELAUNCH_EXIT=<nonce>:<code>`, so a shell failure counts as an exit too.
+  The command is written in the lead's own shell (cmd.exe and PowerShell quote
+  differently from zsh). A change saved before a quit applies at the next start;
+  the new launch ID and the end of the change are saved in one write, so a quit
+  right after never adds `--switch-profile` to the new launch. A lead with no
+  saved launch to resume refuses the change, since it couldn't keep the
+  conversation, and so does a lead that is restarting on its last change
+  (`SESSION_PROFILE_RELAUNCH`: try again once it has restarted). A switch that starts a new conversation (Claude to Codex, or
+  between Codex profiles) stays refused for a terminal lead, as does any switch of
+  a terminal that runs a wrapper, a custom resume command or WSL
+  (`SESSION_PROFILE_TERMINAL`): switch the Session to chat first, or start a new
+  Session. The menu greys out those rows and says why (`terminalLead` on the
+  Session's summary).
+- `sessions update` doesn't change a Session's profile: a `launchCommand` that runs
+  another Agent Farm profile than the one the agent starts with is refused with
+  `SESSION_PROFILE_USE_SWITCH`, naming the `switch-profile` command, and nothing
+  changes. A chat lead never reads the record's launch command again, so before
+  this the change was accepted and silently ignored. The same profile with other
+  `--arg`s is still a launch command change, and a terminal lead that
+  switch-profile can't switch (one that doesn't run through Agent Farm, a wrapper,
+  a custom resume, WSL) still takes an `agent-farm run` command as given. `sessions get` returns the profile the
+  agent really starts as `effectiveProfile` (`{ref, source}`, where `source` is
+  `agentProfile`, `lead-tab` for what its lead tab starts, or `agent` for the agent
+  on its own), and `launchCommandIgnored` (`{ref, next}`) when an older record's
+  launch command names a profile nothing starts.
 - If the agent can't load the conversation after a Reload or Switch, Pane starts
   a new one given the transcript, and the divider says so. It never drops the
   history silently. The transcript for that case is kept in Pane's own chat-tabs
@@ -198,11 +258,12 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   Switch profile, which take a new snapshot. The lead and tabs opened after that
   get it; agents already running keep theirs until they close. A Session whose
   lead runs in a terminal (a promoted or resumed conversation, WSL, a wrapper or
-  custom resume command, or Chat tabs off) gets a snapshot too. Its Reload profile
-  takes a new snapshot without restarting the lead, so only tabs opened afterwards
-  use it. The lead keeps the snapshot it started with, even across a Pane restart,
-  and its tab can't be closed: to run a lead on the new snapshot, start a new
-  Session. If a Reload or Switch can't save its snapshot, it changes nothing and
+  custom resume command, or Chat tabs off) gets a snapshot too. A terminal lead
+  that runs `agent-farm run` restarts on the new snapshot with Reload, as above.
+  Any other terminal lead's Reload takes a new snapshot without restarting the
+  lead (`applied`: `snapshot-only`), so only tabs opened afterwards use it; that
+  lead keeps the snapshot it started with, even across a Pane restart, and its tab
+  can't be closed: to run it on the new snapshot, start a new Session. If a Reload or Switch can't save its snapshot, it changes nothing and
   says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded."). If the snapshot
   can't be saved when the Session is created, the Session is still created
   without one. Its activity then says "No Agent Farm snapshot", and its agents
@@ -468,6 +529,19 @@ out of Pinned until it is restored. RunPane can set the same preference with
 `isPinned` (default false), and update JSON accepts it without changing the
 preference when omitted.
 
+**Arrow keys open chat Sessions** (Settings > Shortcuts, on by default). With a
+Session row focused, **↑** and **↓** show each chat Session as the cursor reaches
+it, and keyboard focus stays in the sidebar. A Session shown before paints at
+once; one not opened since Pane started shows its newest messages as they were
+saved, without starting its agent. The cursor *settles* when it rests on a row
+for a second, or you press **Enter** (which also moves focus into the message
+box), **Space**, start typing, or click into the Session: only then is the
+Session selected and its agent started. Passing over a Session never starts its
+agent or resumes a paused one; Enter or a click resumes it when **Resume a
+paused Pane when you open it** is on. Sessions whose agent runs in a terminal,
+Pane and project rows, the All machines view and a window showing another
+machine keep Enter. With the setting off, the arrows only move the cursor.
+
 Drag a Session up or down in Pinned, in Sessions, or in the compact rail to
 change its place; a line shows where it will land. With a Session row focused,
 **Alt+↑** and **Alt+↓** move it one place and a screen reader hears its new
@@ -479,6 +553,45 @@ start at the top. A host that has never saved an order lists Sessions newest
 first. A host running an older Pane cannot save an order: the list snaps back
 and the error says to update Pane on that host. Dragging a Session onto the
 workspace still tiles it.
+
+A Session's name is bold while its agent has a message you haven't read: its
+own agent finished a turn with text you can read, after you last opened the
+Session. That counts whatever started the turn (you, a worker's report, a
+`[From Pane …]`, watcher or Autopilot line). A turn that ends with no message
+(tool calls only, progress text followed by a tool call, or an empty reply to a
+watcher wake) does not bold it. Pane lines (status, approvals, to-dos,
+`[From Pane …]` messages), worker tabs and your own messages never bold it by
+themselves.
+
+Opening the Session clears the bold, and so does reading it beside its approval
+in Approvals, or coming back to the window while it is on screen. A reply that
+arrives while you are looking at it is read at once. A hover preview doesn't
+count as reading.
+
+How Pane knows a turn ended with text:
+- A chat Session checks the turn's last reply as the turn ends.
+- A Claude or Codex terminal Session reads the agent's own transcript, split
+  into turns at its own prompts (typed, queued or a task notification). Pane
+  judges the turns finished since it last looked, by the order of the rows, not
+  the clock: a turn still working never counts, and an empty turn never takes
+  the next turn's reply. If the transcript lands a moment after the turn ends,
+  Pane reads it again for a few seconds, and a reply counts only once a second
+  read agrees. With no transcript, the turn doesn't bold the Session. Pane saves
+  where it stopped reading with the Session, for each of the last 8 transcript
+  files, so a restart, or going back to an earlier conversation after `/clear`,
+  picks up there. A transcript made since Pane started and not read before (a
+  new Session, or an agent relaunched without resuming) is read from its start,
+  so its first reply bolds. Otherwise, when Pane has no such place (an older
+  transcript, one rewritten or replaced, or one it read earlier but no longer
+  keeps a place for), it starts at the transcript's end and counts nothing until
+  the agent's next turn: resumed history never bolds a Session.
+- Any other terminal agent has no transcript Pane can read, so each of its
+  finished turns counts as a message. That is a known limit.
+
+The Session's host keeps the order of its last reply and your last view, so the
+clock never decides: a reply in the same second as a view, or after the clock
+was set back, still reads right. The mark survives a restart and reads the same
+in This Mac and All machines.
 
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement
@@ -1383,6 +1496,8 @@ runpane sessions update --session <session-id-or-name> --from-json <path|-> --js
 runpane sessions pin --session <session-id-or-name> --json
 runpane sessions unpin --session <session-id-or-name> --json
 runpane sessions set-agent --session <session-id-or-name> --agent <agent> --json
+runpane sessions switch-profile --session <session-id-or-name> --profile <ref> [--new-conversation] --json
+runpane sessions reload-profile --session <session-id-or-name> --json
 runpane sessions associate --session <session-id-or-name> --pane <pane-id> --json
 runpane sessions detach --session <session-id-or-name> --pane <pane-id> --json
 ```

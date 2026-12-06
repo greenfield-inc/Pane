@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from .daemon_actions import confirm_mutation
 from .daemon_client import PaneDaemonClientError, invoke_daemon
 from .generated_contract import RUNPANE_CONTRACT
+from .messages import wait_for_message_reply
 from .notify import RunpaneError, parse_report_options
 
 
@@ -265,6 +266,63 @@ def run_sessions_set_agent(parsed: Any) -> int:
         pane_dir=parsed.pane_dir,
     )
     return print_session_result(result, parsed.json, "Updated agent for")
+
+
+# When a Switch or Reload takes effect, in words (T-171).
+PROFILE_APPLIED = {
+    "now": "its agent restarts on it now",
+    "after-turn": "its agent restarts on it when it finishes the reply it is in",
+    "snapshot-only": "its lead runs in a terminal that doesn't run through Agent Farm and keeps running as it is; tabs opened from now on take the new snapshot",
+}
+
+
+def run_sessions_switch_profile(parsed: Any) -> int:
+    if not parsed.switch_profile:
+        raise ValueError("runpane sessions switch-profile requires --profile <ref>, such as --profile greenfield/orchestrator.")
+    request: Dict[str, Any] = {
+        "selector": _session_selector(parsed),
+        "profile": parsed.switch_profile,
+        "newConversation": parsed.new_conversation is True,
+    }
+    if parsed.switch_variant:
+        request["variant"] = parsed.switch_variant
+    if parsed.agent:
+        request["agent"] = parsed.agent
+    if parsed.expected_revision is not None:
+        request["expectedRevision"] = parsed.expected_revision
+    result = invoke_daemon("runpane:sessions:switch-profile", [request], pane_dir=parsed.pane_dir)
+    if parsed.json:
+        print_json(result)
+        return 0
+    session = result.get("session") or {}
+    ref = (session.get("agentProfile") or {}).get("ref") or parsed.switch_profile
+    if result.get("effect") == "current":
+        print(f"{session.get('name')} ({session.get('id')}) already runs {ref}; nothing changed.")
+        return 0
+    conversation = "the conversation is kept" if result.get("effect") == "kept" else "a new conversation starts, given the old transcript"
+    print(f"Switched {session.get('name')} ({session.get('id')}) to {ref}: {conversation}, and {PROFILE_APPLIED.get(result.get('applied'), 'its agent restarts on it')}.")
+    previous = result.get("previous") or {}
+    if previous.get("ref"):
+        # Going back has the same effect as coming here: a new conversation needs the caller's word again (review #1863).
+        agent = f" --agent {previous.get('agent')}" if previous.get("agent") != session.get("agent") else ""
+        back = f"runpane sessions switch-profile --session {session.get('id')} --profile {previous.get('ref')}{agent}"
+        if result.get("effect") == "new-conversation":
+            print(f"  to switch back (another new conversation; pass --new-conversation only with the person's OK): {back} --new-conversation")
+        else:
+            print(f"  to switch back: {back}")
+    return 0
+
+
+def run_sessions_reload_profile(parsed: Any) -> int:
+    result = invoke_daemon("runpane:sessions:reload-profile", [{"selector": _session_selector(parsed)}], pane_dir=parsed.pane_dir)
+    if parsed.json:
+        print_json(result)
+        return 0
+    session = result.get("session") or {}
+    ref = (session.get("agentProfile") or {}).get("ref") or (session.get("effectiveProfile") or {}).get("ref")
+    on = f" on {ref}" if ref else ""
+    print(f"Reloaded {session.get('name')} ({session.get('id')}){on}: {PROFILE_APPLIED.get(result.get('applied'), 'its agent restarts on it')}.")
+    return 0
 
 
 def run_sessions_associate(parsed: Any) -> int:
@@ -714,6 +772,13 @@ def print_session_result(result: Dict[str, Any], as_json: bool, action: str) -> 
     print(f"{prefix}Session {session.get('name')} ({session.get('id')})")
     if result.get("panelId"):
         print(f"Panel: {result.get('panelId')}")
+    effective = session.get("effectiveProfile")
+    if effective:
+        source = {"agentProfile": "the Session's profile", "lead-tab": "what its lead tab starts"}.get(effective.get("source"), "the agent on its own")
+        print(f"Profile: {effective.get('ref')} ({source})")
+    ignored = session.get("launchCommandIgnored")
+    if ignored:
+        print(f"launchCommand names {ignored.get('ref')}, which nothing starts; to run it: {ignored.get('next')}")
     panes = result.get("panes")
     if panes:
         print(f"Archived {len(panes.get('archivedPaneIds', []))} Pane(s)")
@@ -1899,6 +1964,14 @@ def run_panels_submit(parsed: Any) -> int:
     result = invoke_daemon("runpane:panels:submit", [request], pane_dir=parsed.pane_dir)
     if parsed.wait_for_result and result.get("ok"):
         return wait_for_dispatch_result(parsed, result.get("paneId"), result.get("panelId"), result.get("generation"), result.get("epoch"))
+    if getattr(parsed, "await_reply", False) and result.get("ok"):
+        if not result.get("messageId"):
+            raise RunpaneError(
+                "ERR_AWAIT_REPLY_NOT_A_MESSAGE",
+                f"Pane sent the text to panel {result.get('panelId')}, but not as an agent-to-agent message, so there is no reply to wait for.",
+                "Run --await-reply from an agent's Pane tab (PANE_PANEL_ID set) to another agent's tab, without --source user.",
+            )
+        return wait_for_message_reply(parsed, result["messageId"])
 
     if parsed.json:
         print_json(result)
@@ -1912,6 +1985,8 @@ def run_panels_submit(parsed: Any) -> int:
             f"to panel {result.get('panelId')}.{verified}"
         )
         print_delivery(result.get("delivery"))
+        if result.get("messageId"):
+            print(f"Message {result['messageId']}: the reply comes back to this tab as \"reply: {result['messageId']} → …\".")
         if result.get("blocked"):
             print(f"Blocked: {result['blocked'].get('message')}")
         print_prompt_notes(result)
@@ -2142,6 +2217,7 @@ def build_panel_input_request(parsed: Any, command: str = "input") -> Dict[str, 
         **optional_value("interrupt", True if parsed.interrupt else None),
         **optional_value("source", parsed.source),
         **optional_value("expectReport", parsed.expect_report if command == "submit" else None),
+        **optional_value("personWords", True if command == "submit" and getattr(parsed, "for_person", False) else None),
     }
 
 

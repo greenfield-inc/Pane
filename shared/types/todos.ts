@@ -443,7 +443,8 @@ export interface RunpaneTodoAttachResult { ok: true; todo: string; attachment: R
 export interface RunpaneTodoDetachResult { ok: true; todo: string; detached: number }
 export interface RunpaneTodoAskResult { ok: true; todo: string; routedTo: 'requester' | 'person'; approvalId: string | null }
 export interface RunpaneTodoCommentResult { ok: true; todo: string; activityId: number }
-export interface RunpaneTodoReviewResult { ok: true; todo: RunpaneTodo; approvalId: string }
+/** `warnings`: what would make the review card decidable on its own (T-157); it was posted anyway. */
+export interface RunpaneTodoReviewResult { ok: true; todo: RunpaneTodo; approvalId: string; warnings?: string[] }
 export interface RunpaneTodoArchiveResult { ok: true; todo: string; archived: string[]; kept: Array<{ name: string; reason: string }>; sessionArchived: boolean }
 export interface RunpaneTodoStartResult { ok: true; todo: RunpaneTodo; queued: boolean }
 

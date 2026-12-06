@@ -392,8 +392,10 @@ test.describe('Approvals in the main window', () => {
     await reply.fill('Keep Redis, but only for now.');
     await column.getByTestId('approval-send').click();
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: [''], text: 'Keep Redis, but only for now.' }, version: 1 }]);
-    // Nothing else waits, so the column says so (T-88); opened again, the box is empty.
-    await expect(page.getByTestId('approval-caught-up')).toContainText('All caught up');
+    // Nothing else waits, so Approvals goes back to where you were (T-156); opened again, the box is empty.
+    await expect(page.getByTestId('approval-sent-toast')).toBeVisible();
+    await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+    await page.getByTestId('approvals-nav').click();
     await page.getByTestId('approvals-queue').getByTestId('approvals-row').filter({ hasText: 'Which session store' }).click();
     await expect(reply).toHaveValue('');
   });
@@ -402,9 +404,9 @@ test.describe('Approvals in the main window', () => {
 test.describe('Approvals newest first, one after another (T-88)', () => {
   // SAFETY: installElectronApiMock installs these test-only IPC controls on the page.
   const emit = (page: Page, snapshot: NotifySnapshot) => page.evaluate((next) => (window as MockWindow).__paneTestElectronMock.emitNotifySnapshot(next), snapshot);
-  const focusInColumn = (page: Page) => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"], [data-testid="approval-caught-up"]')));
+  const focusInColumn = (page: Page) => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')));
 
-  test('lists the newest first, and the keyboard answers one approval after another until all caught up', async ({ page }, testInfo) => {
+  test('lists the newest first, and the keyboard answers one approval after another, then goes back (T-156)', async ({ page }, testInfo) => {
     const snapshot = notifyFixture();
     snapshot.items = snapshot.items.filter(item => item.state === 'waiting');
     snapshot.queue = snapshot.items.map(item => item.id);
@@ -452,12 +454,10 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await expect.poll(() => commands(page)).toHaveLength(3);
     await emit(page, { ...snapshot, items: [{ ...options, state: 'answered' }, { ...approve, state: 'answered' }, { ...ask, state: 'sent', answerSummary: 'Pane 2.5: answer 1 approval after another' }], queue: [] });
 
-    // None left: all caught up, with Undo for the last one and the way back focused.
-    const caughtUp = page.getByTestId('approval-caught-up');
-    await expect(caughtUp).toContainText('All caught up');
-    await expect(caughtUp).toContainText('Sent “Pane 2.5: answer 1 approval after another” to docs-changelog');
-    await expect(caughtUp.getByRole('button', { name: 'Back to where you were' })).toBeFocused();
-    await page.screenshot({ path: testInfo.outputPath('t88-03-page-all-caught-up.png') });
+    // None left: straight back to where you were, and a toast says what was sent to whom (T-156).
+    await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+    await expect(page.getByTestId('approval-sent-toast')).toContainText('Sent “Pane 2.5: answer 1 approval after another” to docs-changelog');
+    await page.screenshot({ path: testInfo.outputPath('t156-03-page-back-with-toast.png') });
   });
 
   test('⇧↩ sends the recommended option and opens the next approval with focus kept (T-88)', async ({ page }, testInfo) => {
@@ -555,7 +555,8 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     // Main stamps the dismissal; the card still waits in Approvals.
     await emit(page, { ...snapshot, items: [{ ...options, dismissedAt: Date.now() }, approve] });
     await column.getByRole('button', { name: 'Dismiss' }).click();
-    await expect(page.getByTestId('approval-caught-up')).toContainText('All caught up');
+    // Dismissing answers nothing: Approvals stays, with no card open.
+    await expect(column).toHaveCount(0);
     await expect.poll(() => commands(page)).toEqual([{ type: 'dismiss', id: 'q-options' }, { type: 'dismiss', id: 'q-approve' }]);
     // Both still listed, to pick by hand.
     await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(2);
@@ -574,10 +575,9 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await column.getByRole('button', { name: 'Dismiss' }).click();
     await page.waitForTimeout(500);
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
-    await expect(page.getByTestId('approval-caught-up')).toHaveCount(0);
   });
 
-  test('review M-2: narrow, the last Send shows All caught up with its Undo and the way back focused', async ({ page }, testInfo) => {
+  test('T-156: the last Send goes back; Undo on its toast opens the approval again in Approvals', async ({ page }, testInfo) => {
     const snapshot = notifyFixture();
     snapshot.items = snapshot.items.filter(item => item.id === 'q-options');
     snapshot.queue = ['q-options'];
@@ -591,29 +591,12 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await expect.poll(() => commands(page)).toHaveLength(1);
     const [options] = snapshot.items;
     await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }], queue: [] });
-    const caughtUp = page.getByTestId('approval-caught-up');
-    await expect(caughtUp).toBeVisible();
-    await expect(caughtUp.getByRole('button', { name: 'Back to where you were' })).toBeFocused();
-    await page.screenshot({ path: testInfo.outputPath('t88-08-narrow-all-caught-up.png') });
-    await caughtUp.getByTestId('approval-sent-undo').click();
+    const toast = page.getByTestId('approval-sent-toast');
+    await expect(toast).toContainText('Sent “Keep Redis” to');
+    await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('t156-08-narrow-toast.png') });
+    await toast.getByTestId('approval-sent-toast-undo').click();
     await expect.poll(() => commands(page)).toContainEqual({ type: 'undo', id: 'q-options' });
-    await expect(column.getByTestId('approval-title')).toHaveText(options.title);
-  });
-
-  test('review S-1: an answer undone on another screen brings All caught up back to it', async ({ page }) => {
-    const snapshot = notifyFixture();
-    snapshot.items = snapshot.items.filter(item => item.id === 'q-options');
-    snapshot.queue = ['q-options'];
-    await boot(page, snapshot);
-    await page.getByTestId('approvals-nav').click();
-    const column = page.getByTestId('approval-column');
-    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
-    await page.keyboard.press('2');
-    await page.keyboard.press('ControlOrMeta+Enter');
-    const [options] = snapshot.items;
-    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }], queue: [] });
-    await expect(page.getByTestId('approval-caught-up')).toBeVisible();
-    // Undo on the phone: the same card waits again.
     await emit(page, snapshot);
     await expect(column.getByTestId('approval-title')).toHaveText(options.title);
   });
