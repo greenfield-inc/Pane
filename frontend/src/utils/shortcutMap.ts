@@ -254,14 +254,16 @@ export function labelForId(
   return getCatalogEntry(id)?.label ?? id;
 }
 
-export type RecordableChordResult = { ok: true } | { ok: false; reason: 'reserved-by-terminal' | 'bare-navigation-key' };
+export type RecordableChordResult = { ok: true } | { ok: false; reason: 'reserved-by-terminal' | 'bare-navigation-key' | 'terminal-action-two-step' };
 
 /**
  * Whether a person may record this binding. A named key with no modifier
  * (Tab, Enter, Space, arrows, paging, Home/End) would take focus movement
  * and typing app-wide, so only function keys may stand alone. Chords the
  * terminal owns (copy, paste, clear) are refused as a whole binding, though
- * ⌘K may start a two-step key.
+ * ⌘K may start a two-step key. A terminal action (copy, paste, clear, new
+ * line) takes one chord: the terminal decides each key as it is pressed, so a
+ * two-step key would never reach it.
  */
 export function isRecordableChord(
   chord: string,
@@ -270,6 +272,7 @@ export function isRecordableChord(
   const steps = bindingSteps(chord);
   const first = steps[0] ?? '';
   if (!first.includes('+') && !/^F\d{1,2}$/.test(first)) return { ok: false, reason: 'bare-navigation-key' };
+  if (options.terminalAction && steps.length > 1) return { ok: false, reason: 'terminal-action-two-step' };
   if (!options.terminalAction && chord !== options.ownDefault && steps.length === 1 && TERMINAL_RESERVED_CHORDS.has(chord)) {
     return { ok: false, reason: 'reserved-by-terminal' };
   }

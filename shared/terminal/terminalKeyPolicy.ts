@@ -27,7 +27,7 @@
  */
 import type { TerminalActionId } from '../constants/keyboardShortcuts';
 import type { TerminalActionBindings } from '../utils/keyboardBindings';
-import { chordFromKeyboardEvent, layoutKey, type KeyboardEventLike, type KeyPlatform } from '../utils/keyboardChords';
+import { chordFromKeyboardEvent, layoutKey, typedLetterChord, type KeyboardEventLike, type KeyPlatform } from '../utils/keyboardChords';
 
 export type TerminalPlatform = 'mac' | 'windows' | 'linux';
 
@@ -248,8 +248,11 @@ export function isAltGrAtSign(event: KeyboardEventLike): boolean {
 
 export function resolveTerminalKey(event: KeyboardEventLike, context: TerminalKeyContext): TerminalKeyDecision {
   const { pane } = context;
-  const chord = chordFromKeyboardEvent(event, terminalKeyPlatform(context.platform));
-  const action = terminalActionForChord(chord, context.bindings);
+  const keyPlatform = terminalKeyPlatform(context.platform);
+  const chord = chordFromKeyboardEvent(event, keyPlatform);
+  // A terminal action also answers to the letter the layout types (Ctrl+Shift+V on Dvorak, whose V is on the "." key).
+  const action = terminalActionForChord(chord, context.bindings)
+    ?? terminalActionForChord(typedLetterChord(event, keyPlatform), context.bindings);
   /** Pane takes a key only while a command it is bound to is enabled (#755, #1279). */
   const paneIfBound = pane.commandEnabled ? PANE : PROGRAM;
 

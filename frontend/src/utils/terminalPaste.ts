@@ -3,11 +3,10 @@
  * and Edit menu Paste, and anything else that raises a browser paste event
  * (voice typing, text another app injects).
  *
- * The paste key reads the clipboard itself (`readClipboardContent`) instead of
- * waiting for the browser to raise a paste event, so it does not depend on
- * which letter the keyboard layout types or on focus landing in xterm's hidden
- * text area. A paste event carries the same content (`clipboardContentFromEvent`).
- * Both end in `pasteIntoTerminal`.
+ * The terminal key policy decides which key pastes, so it does not depend on
+ * which letter the keyboard layout types. The key then asks the app to paste
+ * (`pasteFromApp`), which raises a browser paste event; every paste event is
+ * read by `clipboardContentFromEvent` and ends in `pasteIntoTerminal`.
  */
 import { toAgentPasteInput } from '../components/terminal/agentPasteInput';
 
@@ -62,51 +61,33 @@ export function clipboardContentFromEvent(event: PasteEventLike): ClipboardConte
   return { image: null, text };
 }
 
-/** The part of `navigator.clipboard` that is read; either method may be missing (plain http, older browsers). */
-export interface ClipboardReader {
-  read?(): Promise<ReadonlyArray<{ types: readonly string[]; getType(type: string): Promise<Blob> }>>;
-  readText?(): Promise<string>;
-}
-
-/** Whether the paste key can read the clipboard itself here. */
-export function canReadClipboard(clipboard: ClipboardReader | undefined = navigator.clipboard): boolean {
-  return Boolean(clipboard?.read || clipboard?.readText);
-}
+export const PASTE_FAILED_MESSAGE = 'Pane could not paste from the clipboard. Right-click the terminal and choose Paste.';
 
 /**
- * Reads the clipboard's image (if the browser exposes one) and text. Never
- * rejects: a clipboard that cannot be read is an empty one, and the caller
- * still asks the main process for an image.
+ * The paste key: asks the app to paste the clipboard into the focused
+ * terminal. That raises the same paste event as the Edit and right-click
+ * menus' Paste, so the key pastes whatever they do (text, a screenshot, an
+ * image file copied in Explorer or Finder) and takes the steps in
+ * `pasteIntoTerminal`. `requestPaste` is the app's paste (`appPasteRequest`);
+ * it is undefined where there is no app to ask (a browser), and the caller
+ * then leaves the key to the browser, which raises the event itself. A paste
+ * the app could not start is reported through `onFailure`.
  */
-export async function readClipboardContent(
-  clipboard: ClipboardReader | undefined = navigator.clipboard,
-): Promise<ClipboardContent> {
-  let image: File | null = null;
-  let text: string | null = null;
-  if (clipboard?.read) {
-    try {
-      for (const item of await clipboard.read()) {
-        const imageType = item.types.find(type => type.startsWith('image/'));
-        if (imageType && !image) {
-          const blob = await item.getType(imageType);
-          image = new File([blob], `image.${imageType.slice('image/'.length).split('+')[0]}`, { type: imageType });
-        }
-        if (text === null && item.types.includes('text/plain')) {
-          text = await (await item.getType('text/plain')).text();
-        }
-      }
-    } catch {
-      // Empty clipboard, a type the browser will not hand over, or no permission: try plain text below.
-    }
-  }
-  if (text === null && !image && clipboard?.readText) {
-    try {
-      text = await clipboard.readText();
-    } catch {
-      text = null;
-    }
-  }
-  return { image, text: text ?? '' };
+export function pasteFromApp(requestPaste: (() => Promise<void>) | undefined, onFailure: (message: string) => void): boolean {
+  if (!requestPaste) return false;
+  requestPaste().catch(() => {
+    onFailure(PASTE_FAILED_MESSAGE);
+  });
+  return true;
+}
+
+/** The main process's paste into this window's focused element (main/src/ipc/clipboard.ts), or undefined in a browser. */
+export function appPasteRequest(): (() => Promise<void>) | undefined {
+  const app = window.electron;
+  if (!app) return undefined;
+  return async () => {
+    await app.invoke('clipboard:paste-focused');
+  };
 }
 
 /**

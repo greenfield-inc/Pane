@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { decodeOsc52Write, terminalActionAccelerator } from './terminalClipboard';
+import { describe, expect, it, vi } from 'vitest';
+import { copyTerminalSelectionInPage, decodeOsc52Write, terminalActionAccelerator } from './terminalClipboard';
 
 describe('terminalActionAccelerator', () => {
   it('names the command modifier for the platform', () => {
@@ -30,5 +30,36 @@ describe('decodeOsc52Write', () => {
     expect(decodeOsc52Write('c;')).toBeNull();
     expect(decodeOsc52Write('c;not base64!')).toBeNull();
     expect(decodeOsc52Write('aGVsbG8=')).toBeNull();
+  });
+});
+
+// #1926 review S3: the remote web terminal's copy key.
+describe('copyTerminalSelectionInPage', () => {
+  it('writes the selection to the clipboard on a secure page', () => {
+    const writeText = vi.fn(async () => {});
+    const execCopy = vi.fn(() => true);
+    copyTerminalSelectionInPage('picked', { clipboard: { writeText }, execCopy });
+    expect(writeText).toHaveBeenCalledWith('picked');
+    expect(execCopy).not.toHaveBeenCalled();
+  });
+
+  it('runs the copy command of the browser over plain http, where there is no clipboard API', () => {
+    const execCopy = vi.fn(() => true);
+    copyTerminalSelectionInPage('picked', { clipboard: undefined, execCopy });
+    expect(execCopy).toHaveBeenCalledOnce();
+    copyTerminalSelectionInPage('picked', { clipboard: {}, execCopy });
+    expect(execCopy).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the copy command when the clipboard refuses the write', async () => {
+    const execCopy = vi.fn(() => true);
+    copyTerminalSelectionInPage('picked', { clipboard: { writeText: async () => { throw new Error('denied'); } }, execCopy });
+    await vi.waitFor(() => expect(execCopy).toHaveBeenCalledOnce());
+  });
+
+  it('does nothing without a selection', () => {
+    const execCopy = vi.fn(() => true);
+    copyTerminalSelectionInPage('', { clipboard: undefined, execCopy });
+    expect(execCopy).not.toHaveBeenCalled();
   });
 });
