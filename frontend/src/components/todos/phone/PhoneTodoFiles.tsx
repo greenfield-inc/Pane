@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type { AutopilotDocument } from '../../../../../shared/types/autopilot';
 import type { TodoAttachment } from '../../../../../shared/types/todos';
 import { mediaFileWords } from '../../../../../shared/utils/mediaFile';
 import { todosApi, useTodoDetail } from '../../../stores/todosStore';
 import { cn } from '../../../utils/cn';
-import { AutopilotWebPage } from '../../autopilot/AutopilotDocument';
+import { AutopilotWebPage, LocalFileDocument } from '../../autopilot/AutopilotDocument';
+import { RemoteFileCard } from '../../autopilot/FileCard';
+import { PdfDocument } from '../../autopilot/PdfDocument';
+import { isPdfSentAsText, outdatedPdfLine } from '../../autopilot/documentFiles';
 import { SkeletonSwap } from '../../ui/Skeleton';
 import { useNow } from '../../notify/useNow';
 import { relativeAge } from '../../notify/notifyFormat';
@@ -181,13 +184,36 @@ function FileAttachment({ attachment, machine }: { attachment: TodoAttachment; m
   }
   return (
     <SkeletonSwap loading={!doc} skeleton={<PhoneFileSkeleton label={attachment.label} />}>
-      {doc && <FileDoc doc={doc} label={attachment.label} />}
+      {doc && <FileDoc doc={doc} label={attachment.label} machine={machine} />}
     </SkeletonSwap>
   );
 }
 
-/** A read file, as a page (no scripts), text, an image, or why it can't show. */
-function FileDoc({ doc, label }: { doc: AutopilotDocument; label: string }) {
+/** A file's bytes for Download and Share, read from the to-do's machine when the person asks; `undefined` when it sent none (over 8 MiB). */
+async function readFileBytes(path: string): Promise<string | undefined> {
+  const api = todosApi();
+  if (!api) throw new Error('This screen has no connection to read the file through.');
+  const doc = await api.readDoc(path, { bytes: true });
+  if (doc.kind !== 'file' && doc.kind !== 'pdf') throw new Error('The computer did not send the file.');
+  return doc.data;
+}
+
+/** A PDF or another file that isn't text: the PDF drawn here when its bytes came, otherwise a card. Never text. */
+function FileOrPdf({ doc, label, machine }: { doc: Extract<AutopilotDocument, { kind: 'pdf' | 'file' }>; label: string; machine: string }) {
+  const { path } = doc;
+  const read = useCallback(() => readFileBytes(path), [path]);
+  // The desktop holds the file itself: its own viewer, or the system app.
+  if (todosApi()?.hostIsHere) return <LocalFileDocument doc={doc} label={label} />;
+  if (doc.kind === 'pdf' && doc.data !== undefined) return <PdfDocument data={doc.data} label={label} path={path} size={doc.size} machine={machine} />;
+  return <RemoteFileCard label={label} path={path} size={doc.size} machine={machine} read={read} />;
+}
+
+/** A read file, as a page (no scripts), text, an image, a PDF, a card for any other file, or why it can't show. */
+function FileDoc({ doc, label, machine }: { doc: AutopilotDocument; label: string; machine: string }) {
+  if (doc.kind === 'pdf' || doc.kind === 'file') return <FileOrPdf key={doc.path} doc={doc} label={label} machine={machine} />;
+  if (doc.kind === 'text' && isPdfSentAsText(doc.text)) {
+    return <p className="m-auto max-w-sm px-6 text-center text-[14px] text-text-secondary" role="status" data-testid="phone-files-missing">{outdatedPdfLine(label, machine)}</p>;
+  }
   if (doc.kind === 'html') {
     // Read as its text (the web app): shown with no scripts, forms or navigation. The desktop loads the file itself.
     return doc.html !== undefined

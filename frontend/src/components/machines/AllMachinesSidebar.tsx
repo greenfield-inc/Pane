@@ -249,8 +249,8 @@ function RowActions({ machine, outage, label, onMenu }: { machine: MachineRef; o
 }
 
 /**
- * Profiles on (T-63, D-526): a Session row isn't tinted, and names its machine with its mark at the
- * row's right end instead. The row's actions button sits over that 18px slot, so on hover or keyboard
+ * Profiles on (T-63, D-526): a Session or Pane row isn't tinted, and names its machine with its mark at
+ * the row's right end instead. The row's actions button sits over that 18px slot, so on hover or keyboard
  * focus the mark gives way to it and nothing else on the row is covered. A read-only machine's row has
  * no actions, so its mark stays.
  */
@@ -273,6 +273,17 @@ function paneLabel({ pane }: AllMachinesPane): string {
 /** What a tinted row's edge bar does for its machine's outage: pulses while it reconnects, dims once it is offline. */
 const tintPresence = (outage: OutagePhase | null) => (outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : undefined);
 
+/**
+ * How a Session or Pane row shows its machine. Profiles off: main's tint (#1901). Profiles on: no tint
+ * anywhere in the sidebar, the sidebar's own hover and selected shades, and the machine mark at the
+ * row's end (`MachineLabel`), as in build 19 (T-63, D-526).
+ */
+function rowLook(profiles: boolean, active: boolean, machine: MachineRef, run: MachineRun, outage: OutagePhase | null) {
+  return profiles
+    ? { className: active ? 'bg-surface-selected' : 'hover:bg-surface-hover' }
+    : { style: machineTintStyle(machine.slot), 'data-machine-run': run, 'data-machine-presence': tintPresence(outage), className: 'pane-machine-tint' };
+}
+
 /** ", reconnecting" or ", offline" after a row's spoken machine name, which its mark used to say. */
 const spokenOutage = (outage: OutagePhase | null) => { const said = markOutage(outage); return said ? `, ${said}` : ''; };
 
@@ -280,6 +291,8 @@ function PaneRow({ row, active, nested, run, onMenu, reorder }: { row: AllMachin
   const { pane, machine } = row;
   const label = paneLabel(row);
   const openMenu = (x: number, y: number) => { if (!machine.readOnly) onMenu({ x, y, machine, target: { kind: 'pane', row } }); };
+  const profiles = useConfigStore(state => isProfilesEnabled(state.config));
+  const tint = rowLook(profiles, active, machine, run, row.outage);
   return (
     <div
       data-testid="all-machines-pane-row"
@@ -287,11 +300,10 @@ function PaneRow({ row, active, nested, run, onMenu, reorder }: { row: AllMachin
       {...reorder?.drag}
       onKeyDown={reorder?.onKeyDown}
       onContextMenu={(event) => { event.preventDefault(); openMenu(event.clientX, event.clientY); }}
-      style={machineTintStyle(machine.slot)}
-      data-machine-run={run}
-      data-machine-presence={tintPresence(row.outage)}
+      {...tint}
       className={cn(
-        'pane-machine-tint group/row relative mx-2 flex w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-1 pr-2 text-left transition-colors',
+        tint.className,
+        'group/row relative mx-2 flex w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-1 pr-2 text-left transition-colors',
         nested ? 'pl-6' : 'pl-2',
       )}
       data-sidebar-selected={active || undefined}
@@ -325,6 +337,7 @@ function PaneRow({ row, active, nested, run, onMenu, reorder }: { row: AllMachin
       </div>
       {pane.isFavorite && <PinnedMark />}
       <RowActions machine={machine} outage={row.outage} label={label} onMenu={openMenu} />
+      {profiles && <MachineLabel machine={machine} outage={row.outage} />}
     </div>
   );
 }
@@ -359,10 +372,7 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
       onClick: open,
     }
     : { className: 'pointer-events-none' };
-  // Profiles off: main's tinted row (#1901). Profiles on: build 19's untinted row with its machine mark (D-526).
-  const tint = profiles
-    ? { className: active ? 'bg-surface-selected' : 'hover:bg-surface-hover' }
-    : { style: machineTintStyle(machine.slot), 'data-machine-run': run, 'data-machine-presence': tintPresence(row.outage), className: 'pane-machine-tint' };
+  const tint = rowLook(profiles, active, machine, run, row.outage);
   return (
     <div className="relative" data-row-key={row.key} {...reorder?.drag} onKeyDown={reorder?.onKeyDown}>
       <DropLine edge={reorder?.indicator ?? null} />

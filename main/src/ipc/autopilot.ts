@@ -17,6 +17,7 @@ import { readUpTo } from '../utils/boundedRead';
 import { registerMediaRoute } from '../services/mediaPreview';
 import { streamMediaFile } from '../services/mediaStream';
 import { mediaFileKind } from '../../../shared/utils/mediaFile';
+import { DOCUMENT_BYTES_LIMIT, isPdfFile, looksBinary } from '../../../shared/utils/documentFile';
 import { getPaneEventSink } from '../core/runtime';
 import { parseRewriteQuestion } from './notify';
 import { listTailnetMachines } from './workspaceAccess';
@@ -58,8 +59,11 @@ const answerSchema = boundary.union(
 const answerRequestSchema = boundary.object({ id: boundary.nonEmptyString, answer: answerSchema, because: boundary.nonEmptyString });
 const closeRequestSchema = boundary.object({ id: boundary.nonEmptyString, reason: boundary.nonEmptyString });
 const rewriteIdSchema = boundary.object({ id: boundary.nonEmptyString });
-/** The phone asks for an HTML page inline: it can't load the computer's file URL. */
-const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean) });
+/**
+ * The phone asks for an HTML page inline: it can't load the computer's file URL. With `bytes` it asks for a
+ * file's own bytes too, to save or hand to another app.
+ */
+const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean), bytes: boundary.optional(boundary.boolean) });
 
 const TEXT_LIMIT_BYTES = 2 * 1024 * 1024;
 const MIB = 1024 * 1024;
@@ -197,9 +201,9 @@ export function registerAutopilotHandlers(services: AutopilotServices, commandRe
   commandRegistry.register('autopilot:read-doc', (file: PaneCommandValue, options?: PaneCommandValue) => readDocument(
     manager,
     decodeBoundary(file, boundary.nonEmptyString),
-    { inline: decodeBoundary(options ?? {}, readDocOptionsSchema).inline === true, links: docLinks },
+    readDocOptions(options, docLinks),
   ));
-  // A linked audio or video file plays from here (readDocument's `media` url).
+  // A linked audio or video file plays, and a PDF shows, from here (readDocument's `media` and `pdf` url).
   registerMediaRoute(DOCUMENT_MEDIA_HOST, (request, url) => streamDocumentMedia(manager, request, url, docLinks));
 
   // runpane and the pane MCP.
@@ -329,7 +333,12 @@ function documentIsKnown(manager: Pick<AutopilotManager, 'snapshot'>, file: stri
     || (links?.() ?? []).includes(file);
 }
 
-/** The `pane-media://doc/<path>` route: this computer's desktop plays a linked audio or video file from it. */
+function readDocOptions(options: PaneCommandValue | undefined, links: () => string[]): ReadDocumentOptions {
+  const asked = decodeBoundary(options ?? {}, readDocOptionsSchema);
+  return { inline: asked.inline === true, bytes: asked.bytes === true, links };
+}
+
+/** The `pane-media://doc/<path>` route: this computer's desktop plays a linked audio or video file, or shows a PDF, from it. */
 const DOCUMENT_MEDIA_HOST = 'doc';
 
 function documentMediaUrl(file: string): string {
@@ -337,17 +346,42 @@ function documentMediaUrl(file: string): string {
 }
 
 /**
- * Streams an audio or video file `readDocument` would open, with byte ranges so the player can seek.
+ * Streams an audio or video file or a PDF `readDocument` would open, with byte ranges so the player can seek.
  * The route checks the same list `autopilot:read-doc` does, so it reaches no file the viewer couldn't already read.
  */
 export async function streamDocumentMedia(manager: Pick<AutopilotManager, 'snapshot'>, request: Request, url: URL, links?: () => string[]): Promise<Response> {
   let file: string;
   try { file = decodeURIComponent(url.pathname.slice(1)); } catch { return new Response(null, { status: 400 }); }
-  if (!mediaFileKind(file) || !documentIsKnown(manager, file, links)) return new Response(null, { status: 403 });
+  if (!(mediaFileKind(file) || isPdfFile(file)) || !documentIsKnown(manager, file, links)) return new Response(null, { status: 403 });
   return streamMediaFile(file, request);
 }
 
-export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: { inline?: boolean; links?: () => string[] } = {}): AutopilotDocument {
+export interface ReadDocumentOptions {
+  /** The asker can't read this computer's disk or streams (the phone, another machine): what it shows comes in the answer. */
+  inline?: boolean;
+  /** With `inline`: send the bytes of a file that only gets a card, so the asker can save it or hand it to another app. */
+  bytes?: boolean;
+  links?: () => string[];
+}
+
+/** The file's bytes in base64, or undefined when it holds more than a screen elsewhere is sent (or is gone). */
+function documentBytes(file: string): string | undefined {
+  try { return readUpTo(file, DOCUMENT_BYTES_LIMIT)?.toString('base64'); } catch { return undefined; }
+}
+
+/** True when the file's first 8 KiB aren't text. */
+function startsBinary(file: string, size: number): boolean {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const sample = Buffer.alloc(Math.min(size, 8192));
+    const read = fs.readSync(fd, sample, 0, sample.length, 0);
+    return looksBinary(sample.subarray(0, read), size > read);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: ReadDocumentOptions = {}): AutopilotDocument {
   if (!documentIsKnown(manager, file, options.links)) return { kind: 'missing', path: file, message: 'This file is not on Autopilot\'s stack.' };
   let stat: fs.Stats;
   try { stat = fs.statSync(file); } catch { return { kind: 'missing', path: file, message: `There is no file at ${file} any more.` }; }
@@ -363,7 +397,21 @@ export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: 
     if (stat.size > IMAGE_LIMIT_BYTES) return { kind: 'missing', path: file, message: `${path.basename(file)} is larger than 8 MiB; open it in Pane instead.` };
     return { kind: 'image', path: file, dataUrl: `data:${image};base64,${fs.readFileSync(file).toString('base64')}` };
   }
+  // A PDF is never read as text either (its bytes showed as garbage): this desktop streams it to its viewer, and
+  // another screen gets the bytes to draw it from, up to 8 MiB.
+  if (isPdfFile(file)) {
+    if (!options.inline) return { kind: 'pdf', path: file, size: stat.size, url: documentMediaUrl(file) };
+    const data = documentBytes(file);
+    return data === undefined ? { kind: 'pdf', path: file, size: stat.size } : { kind: 'pdf', path: file, size: stat.size, data };
+  }
   const html = /\.html?$/i.test(file);
+  // Nor is any other file that isn't text (an archive, a Word document): it gets a card, with its bytes only when asked.
+  let binary: boolean;
+  try { binary = !html && startsBinary(file, stat.size); } catch { return { kind: 'missing', path: file, message: `There is no file at ${file} any more.` }; }
+  if (binary) {
+    const data = options.inline && options.bytes ? documentBytes(file) : undefined;
+    return data === undefined ? { kind: 'file', path: file, size: stat.size } : { kind: 'file', path: file, size: stat.size, data };
+  }
   if (html && !options.inline) return { kind: 'html', url: pathToFileURL(file).toString(), path: file };
   // A page inlines its screenshots, so it may run to several MiB; another machine still reads it whole (T-76).
   // The message names the limit: another machine's viewer reads "larger than <n> MiB" as too large, not gone.

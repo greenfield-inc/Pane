@@ -6,6 +6,10 @@ import { guestColorSchemeScript } from './guestColorScheme';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { cn } from '../../utils/cn';
 import { formatBytes } from '../../../../shared/utils/formatBytes';
+import { documentFileSize, documentFileType } from '../../../../shared/utils/documentFile';
+import { FileCard, OpenWithSystemButton } from './FileCard';
+import { PdfDocument } from './PdfDocument';
+import { isPdfSentAsText, outdatedPdfLine } from './documentFiles';
 
 /**
  * A page shown in a stack tab keeps Pane's scrollbars (D-70): the theme's own scrollbar tokens,
@@ -182,7 +186,47 @@ function DocumentMedia({ doc, label }: { doc: Extract<AutopilotDocumentContent, 
   );
 }
 
-/** A document tab: an HTML file renders as a page, an image fits the space, audio and video play; any other file shows as text. */
+/** A file on this computer that Pane shows as a card: its type and size, and "Open with the system app". */
+function LocalFileCard({ path, label, size, line }: { path: string; label: string; size?: number; line?: string }) {
+  return <FileCard label={label} path={path} size={size} line={line}><OpenWithSystemButton path={path} /></FileCard>;
+}
+
+/**
+ * A PDF on this computer, in Chromium's own viewer, streamed from `pane-media:` (as the file preview
+ * embeds one). One the viewer can't show is a file card that opens with the system app.
+ */
+function LocalPdf({ doc, label }: { doc: Extract<AutopilotDocumentContent, { kind: 'pdf' }> & { url: string }; label: string }) {
+  const [failed, setFailed] = useState(false);
+  const card = <LocalFileCard path={doc.path} label={label} size={doc.size} line={`Pane can't show ${label} here. Open it with the system app.`} />;
+  if (failed) return card;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="autopilot-pdf-doc">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-secondary px-3 text-[12.5px] text-text-tertiary">
+        <span className="min-w-0 flex-1 truncate">{documentFileType(doc.path).words} · {documentFileSize(doc.size)}</span>
+        <button type="button" onClick={() => void window.electronAPI.openExternal(`file://${doc.path}`)} className="inline-flex shrink-0 items-center gap-1 text-text-secondary hover:text-text-primary" data-testid="autopilot-pdf-open">
+          Open with the system app <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+      <object data-find-empty="" data={doc.url} type="application/pdf" aria-label={label} onError={() => setFailed(true)} className="min-h-0 w-full flex-1">{card}</object>
+    </div>
+  );
+}
+
+/** A PDF or another file that isn't text, on this computer: the PDF in a viewer, anything else as a card that opens with the system app. */
+export function LocalFileDocument({ doc, label }: { doc: Extract<AutopilotDocumentContent, { kind: 'pdf' | 'file' }>; label: string }) {
+  if (doc.kind === 'pdf') {
+    const { url, data } = doc;
+    if (url) return <LocalPdf doc={{ ...doc, url }} label={label} />;
+    // Not how this computer's own desktop is answered, but a PDF that came as bytes still shows.
+    if (data) return <PdfDocument data={data} label={label} path={doc.path} size={doc.size} machine="this computer" />;
+  }
+  return <LocalFileCard path={doc.path} label={label} size={doc.size} />;
+}
+
+/**
+ * A document tab: an HTML file renders as a page, an image fits the space, audio and video play, a PDF opens in a
+ * viewer, and text shows as text. Any other file is a card, never its bytes as text.
+ */
 /**
  * `goneLine` replaces the missing-file message when the file isn't there at all (a to-do's attachment whose Pane
  * was archived, D-442): one line, and nothing to open outside.
@@ -204,6 +248,10 @@ export function AutopilotDocument({ path, label, goneLine }: { path: string; lab
   }
   if (content?.kind === 'missing') return <DocumentNotice path={content.path} label={label} message={content.message} />;
   if (content?.kind === 'media') return <DocumentMedia key={content.path} doc={content} label={label} />;
+  if (content?.kind === 'pdf' || content?.kind === 'file') return <LocalFileDocument key={content.path} doc={content} label={label} />;
+  if (content?.kind === 'text' && isPdfSentAsText(content.text)) {
+    return <LocalFileCard path={content.path} label={label} line={outdatedPdfLine(label, 'this computer')} />;
+  }
   return (
     <SkeletonSwap loading={!content} skeleton={
       <>
