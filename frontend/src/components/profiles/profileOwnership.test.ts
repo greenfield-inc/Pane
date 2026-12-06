@@ -22,6 +22,13 @@ describe('who an opened profile belongs to (T-164 states 4, 6, 7)', () => {
     expect(profileOwnership(greenfield, greenfield.profiles[0])).toMatchObject({ line: 'From Greenfield · read-only', about: [{ label: 'From', value: 'Pane (greenfield)' }, { label: 'Version', value: '0.1.10' }] });
   });
 
+  it('a source on this computer says so, with its path\'s tail (QA F2)', () => {
+    const local = plugin('tools', { managedBy: 'plugin', source: { repository: '/Users/me/src/tools', commit: 'c', path: 'plugin' } });
+    expect(profileOwnership(local, local.profiles[0])).toMatchObject({ line: 'From this computer · read-only', about: [{ label: 'From', value: 'a folder on this computer (src/tools)' }, { label: 'Version', value: '0.1.10' }] });
+    const fork = plugin('support', { managedBy: 'me', source: { repository: '/tmp/work/support.git', commit: 'c' } });
+    expect(profileOwnership(fork, fork.profiles[0]).line).toBe('Your copy, from a folder on this computer (work/support.git)');
+  });
+
   it('a profile made in Pane says Made by you once', () => {
     const standup = plugin('standup', { managedBy: 'me' });
     expect(profileOwnership(standup, standup.profiles[0])).toMatchObject({ kind: 'made', line: 'Made by you', readOnly: false });

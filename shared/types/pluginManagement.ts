@@ -56,29 +56,33 @@ export function repositoryName(repository: string): { owner: string; repo: strin
 /** The owner whose name the Profiles screen groups a plugin under: Greenfield for Pane's bundle and greenfield-inc. */
 export const GREENFIELD_OWNER = 'Greenfield';
 
+/** How the Profiles screen names a source on this computer: a local repository or folder. */
+export const LOCAL_OWNER = 'This computer';
+
+/** A local repository or folder as people read it (QA F2): "a folder on this computer (work/support.git)". */
+function folderLabel(location: string): string {
+  const parts = location.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+  const tail = parts.slice(-2).join('/');
+  return tail ? `a folder on this computer (${tail})` : 'a folder on this computer';
+}
+
 /**
  * Who a plugin is from, as the Installed group labels and the opened profile say it (P-9, simplified
  * design): Greenfield for Pane's bundle and greenfield-inc repositories, else the repository's owner,
- * else the repository or folder itself. Undefined when it has no source.
+ * else This computer for a local repository or folder. Undefined when it has no source.
  */
-/** A local repository or folder as people read it: its last folder, without .git. */
-function folderLabel(location: string): string {
-  const last = location.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? location;
-  return last.replace(/\.git$/, '') || location;
-}
-
 export function pluginOwner(management: Pick<PluginManagement, 'source'>, bundled: boolean): string | undefined {
   if (bundled) return GREENFIELD_OWNER;
   const repository = sourceRepository(management.source);
   if (repository) {
     const name = repositoryName(repository);
-    if (!name) return folderLabel(repository);
+    if (!name) return LOCAL_OWNER;
     return name.owner.toLowerCase() === 'greenfield-inc' ? GREENFIELD_OWNER : name.owner;
   }
-  return management.source && 'path' in management.source && management.source.path ? folderLabel(management.source.path) : undefined;
+  return management.source && 'path' in management.source && management.source.path ? LOCAL_OWNER : undefined;
 }
 
-/** `owner/repo` for a source's repository, or the repository itself when it isn't GitHub-style. */
+/** `owner/repo` for a GitHub-style repository; a local repository or folder says it is on this computer. */
 export function sourceLabel(source: PluginSource | undefined): string | undefined {
   const repository = sourceRepository(source);
   if (!repository) return source && 'path' in source && source.path ? folderLabel(source.path) : undefined;

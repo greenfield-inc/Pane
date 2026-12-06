@@ -1,4 +1,4 @@
-import { pluginOwner, sourceLabel } from '../../../../shared/types/pluginManagement';
+import { LOCAL_OWNER, pluginOwner, sourceLabel } from '../../../../shared/types/pluginManagement';
 import { pluginManagementOf, type ProfilePlugin, type ProfileSummary } from '../../../../shared/types/profileEditor';
 import { profileTitle } from './profileGroups';
 
@@ -23,7 +23,7 @@ export function profileOwnership(plugin: ProfilePlugin, profile: ProfileSummary)
     const owner = pluginOwner(management, plugin.bundled) ?? from ?? 'its source';
     return {
       kind: 'source',
-      line: `From ${owner} · read-only`,
+      line: `From ${owner === LOCAL_OWNER ? 'this computer' : owner} · read-only`,
       readOnly: true,
       about: [
         { label: 'From', value: plugin.bundled ? `Pane (${plugin.name})` : from ?? owner },
