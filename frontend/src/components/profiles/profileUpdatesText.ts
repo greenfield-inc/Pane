@@ -77,12 +77,14 @@ function pluginOfRef(ref: string): string {
 
 /** Sessions still on an old version of one of `plugins` (their profile changed since they took it). */
 export function sessionsKeepingOld(sessions: readonly UpdateSession[], plugins: readonly string[]): UpdateSession[] {
-  return sessions.filter(session => !session.archived && session.agentProfileChanged && session.agentProfile && plugins.includes(pluginOfRef(session.agentProfile.ref)));
+  const chosen = new Set(plugins);
+  return sessions.filter(session => !session.archived && session.agentProfileChanged && session.agentProfile && chosen.has(pluginOfRef(session.agentProfile.ref)));
 }
 
 /** Running Sessions that use one of `plugins`' profiles, which keep their version through an update. */
 export function sessionsUsing(sessions: readonly UpdateSession[], plugins: readonly string[]): UpdateSession[] {
-  return sessions.filter(session => !session.archived && session.agentProfile && plugins.includes(pluginOfRef(session.agentProfile.ref)));
+  const chosen = new Set(plugins);
+  return sessions.filter(session => !session.archived && session.agentProfile && chosen.has(pluginOfRef(session.agentProfile.ref)));
 }
 
 /** "Nightly overseer keeps its old version until you reload it." */

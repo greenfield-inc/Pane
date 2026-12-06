@@ -115,8 +115,9 @@ export function UpdatesBannerView({ updates, sessions, now, error, onCheck, onUp
   const [details, setDetails] = useState(false);
   const run = updates?.lastRun;
   const failed = run?.results.filter(result => !result.ok) ?? [];
-  const keeping = run ? sessionsKeepingOld(sessions, run.results.filter(result => result.ok).map(result => result.plugin)) : [];
-  const due = updates?.updates.filter(update => updates.pending.includes(update.plugin) && !update.failed) ?? [];
+  const keeping = run ? sessionsKeepingOld(sessions, run.results.flatMap(result => (result.ok ? [result.plugin] : []))) : [];
+  const pending = new Set(updates?.pending ?? []);
+  const due = updates?.updates.filter(update => pending.has(update.plugin) && !update.failed) ?? [];
   const notice = updates?.notice;
   return (
     <div className="pt-1" data-testid="profiles-updates">
@@ -353,7 +354,8 @@ function UpdateSheet({ plugins, all = false, onClose }: { plugins: string[]; all
   const confirmRef = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
-  const updates = (known ?? []).filter(entry => plugins.includes(entry.plugin));
+  const chosen = new Set(plugins);
+  const updates = (known ?? []).filter(entry => chosen.has(entry.plugin));
   const confirm = () => {
     setError(null);
     setWorking(true);
