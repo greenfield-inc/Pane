@@ -127,17 +127,16 @@ describe('ProgramStatusRecords', () => {
 
 describe('programStatusQueryReply', () => {
   it('is the bare reply, which repeats the query', () => {
-    expect(programStatusQueryReply('darwin')).toBe(PROGRAM_STATUS_QUERY_REPLY);
-    expect(programStatusQueryReply('linux')).toBe(PROGRAM_STATUS_QUERY_REPLY);
+    expect(programStatusQueryReply(false)).toBe(PROGRAM_STATUS_QUERY_REPLY);
   });
 
-  it('on Windows sends each character as a key press and release, which ConPTY hands to the program', () => {
+  it('for the ConPTY built into Windows, sends each character as a key press and release, which it hands to the program', () => {
     // oxlint-disable-next-line eslint/no-control-regex
-    const keys = [...programStatusQueryReply('win32').matchAll(/\x1b\[0;0;(\d+);([01]);0;1_/g)];
+    const keys = [...programStatusQueryReply(true).matchAll(/\x1b\[0;0;(\d+);([01]);0;1_/g)];
     const pressed = keys.filter(key => key[2] === '1').map(key => String.fromCharCode(Number(key[1]))).join('');
     const released = keys.filter(key => key[2] === '0').map(key => String.fromCharCode(Number(key[1]))).join('');
     expect(pressed).toBe(PROGRAM_STATUS_QUERY_REPLY);
     expect(released).toBe(PROGRAM_STATUS_QUERY_REPLY);
-    expect(keys.map(key => key[0]).join('')).toBe(programStatusQueryReply('win32'));
+    expect(keys.map(key => key[0]).join('')).toBe(programStatusQueryReply(true));
   });
 });

@@ -175,6 +175,7 @@
     "asar": true,
     "asarUnpack": [
       "node_modules/**/*.node",
+      "node_modules/@lydell/node-pty-win32-*/prebuilds/*/conpty/*",
       "main/dist/services/mcpPermissionBridge.js",
       "main/dist/services/mcpPermissionBridgeStandalone.js",
       "main/dist/services/**/*.js",

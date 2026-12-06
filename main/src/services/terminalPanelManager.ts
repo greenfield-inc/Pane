@@ -56,6 +56,7 @@ import { runpaneWaits, terminalMidTurn } from './agentStatus/midTurn';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
 import { getManifestForAgent } from './agentStatus/manifests';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
+import { paneStartsAgent, prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
 import { isProgramResumeCommand, newProgramResumeToken, PROGRAM_RESUME_TOKEN_ENV, ProgramResumeRecords } from './programResume/programResume';
 import { displayProgramResumeCommand, prepareProgramResumeLaunch } from './programResume/resumeLaunch';
 import type { AgentDetectionResult, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
@@ -402,6 +403,12 @@ interface TerminalProcess {
   alternateScreenBuffer: string;
   /** Authoritative xterm-compatible model of the live PTY byte stream. */
   screenEmulator?: RemoteTerminalEmulator;
+  /**
+   * Windows, when the PTY started on the ConPTY node-pty bundles: the main
+   * process answers `CSI c` and `CSI 6 n`, drops a renderer's answers to them,
+   * and writes the OSC 7501 reply plainly (ptyHost/bundledConpty.ts).
+   */
+  answersConsoleQueries?: boolean;
   /** Coalesces teardown callers and prevents callbacks from reviving a closing terminal. */
   destroying?: Promise<void>;
   /** Settles once what the destroyed terminal left running is gone or given up on. Never rejects. */
@@ -1719,8 +1726,23 @@ export class TerminalPanelManager extends EventEmitter {
     if (viewerId === undefined) return REPLY_DROPPED;
     if (this.normalizeVisibilityViewerId(viewerId) !== designated) return REPLY_DROPPED;
 
-    this.writeToTerminal(panelId, data);
+    this.writeViewerInput(panelId, data);
     return REPLY_DELIVERED;
+  }
+
+  /**
+   * Input from a viewer's terminal: keys, pastes, and its xterm.js's answers
+   * to requests the program or the console layer sent. On the bundled Windows
+   * ConPTY this manager has already answered the console requests from its own
+   * screen model (setupTerminalHandlers), so the viewer's answers to them are
+   * dropped. If that model is gone (its thread died), the viewer's answers
+   * are the only ones and go through.
+   */
+  writeViewerInput(panelId: string, input: string): void {
+    const terminal = this.terminals.get(panelId);
+    const answered = terminal?.answersConsoleQueries && terminal.screenEmulator?.isLive;
+    const data = answered ? withoutConsoleQueryAnswers(input) : input;
+    if (data) this.writeToTerminal(panelId, data);
   }
 
   acknowledgeBytes(panelId: string, bytesConsumed: number, viewerId?: string): void {
@@ -2231,6 +2253,12 @@ export class TerminalPanelManager extends EventEmitter {
     let launchResolution: CliLaunchResolution | undefined;
     let launchStatePersistedBeforeSpawn = false;
     const commandAgent = resolveAgentTypeFromCommand(initialCommand);
+    // Whether Pane starts an agent here. Saved with the tab once its PTY has
+    // started, so that an agent detected in it later cannot change the answer
+    // (ptyHost/bundledConpty.ts).
+    const startsAgent = paneStartsAgent(existingState, Boolean(commandAgent));
+    const agentLaunchUnsaved = startsAgent && existingState.agentLaunch !== initialCommand;
+    if (agentLaunchUnsaved) existingState = { ...existingState, agentLaunch: initialCommand };
     const directNativeOpenCode = (Boolean(existingState.orchestrationSessionId)
       && (existingState.agentType === 'opencode' || commandAgent === 'opencode'))
       || (existingState.launchMode !== 'wrapped'
@@ -2374,6 +2402,12 @@ export class TerminalPanelManager extends EventEmitter {
 
     let ptyProcess: pty.IPty;
     let ptyHostId: string | undefined;
+    // Windows: the ConPTY that passes `CSI c` and `CSI 6 n` through, which this
+    // manager answers in setupTerminalHandlers (see ptyHost/bundledConpty.ts).
+    // A plain Git Bash tab keeps the built-in one. True once the PTY has
+    // started on the bundled one, false when it fell back.
+    const wantsBundledConpty = prefersBundledConpty({ gitBash: !isWSL && shellType === 'gitbash', startsAgent });
+    let bundledConpty = false;
 
     if (usePtyHost && supervisor) {
       // Flag-on path: spawn via ptyHost UtilityProcess. Critical invariant:
@@ -2388,7 +2422,9 @@ export class TerminalPanelManager extends EventEmitter {
         rows: spawnRows,
         env: spawnEnv,
         name: 'xterm-256color',
+        bundledConpty: wantsBundledConpty,
       });
+      bundledConpty = spawned.bundledConpty === true;
       const handle = supervisor.getHandle(spawned.ptyId);
       if (!handle) {
         throw new Error(`[ptyHost] supervisor returned ptyId=${spawned.ptyId} but getHandle() was undefined`);
@@ -2397,13 +2433,20 @@ export class TerminalPanelManager extends EventEmitter {
       ptyHostId = spawned.ptyId;
     } else {
       // Flag-off path: legacy direct pty.spawn. Unchanged behavior.
-      ptyProcess = pty.spawn(shellPath, shellArgs, {
+      const options = {
         name: 'xterm-256color',
         cols: spawnCols,
         rows: spawnRows,
         cwd: spawnCwd,
         env: spawnEnv,
-      });
+      };
+      if (wantsBundledConpty) {
+        const started = spawnOnBundledConpty(pty.spawn, shellPath, shellArgs, options);
+        ptyProcess = started.pty;
+        bundledConpty = started.bundledConpty;
+      } else {
+        ptyProcess = pty.spawn(shellPath, shellArgs, options);
+      }
     }
 
     // Another initialization can finish while the ptyHost spawn is awaited.
@@ -2419,6 +2462,7 @@ export class TerminalPanelManager extends EventEmitter {
       pty: ptyProcess,
       ptyId: ptyHostId,
       isPtyHost: usePtyHost,
+      answersConsoleQueries: bundledConpty,
       panelId: panel.id,
       sessionId: panel.sessionId,
       scrollbackBuffer: '',
@@ -2473,6 +2517,13 @@ export class TerminalPanelManager extends EventEmitter {
     if (projectEnv.warnings.length > 0) {
       this.scheduleAfterShellPrompt(ptyProcess, () => {
         for (const warning of projectEnv.warnings) this.showNotice(panel.id, warning);
+      });
+    }
+
+    if (agentLaunchUnsaved) {
+      panel.state.customState = { ...terminalCustomState(panel.state), agentLaunch: initialCommand };
+      void panelManager.updatePanel(panel.id, { state: panel.state }).catch(error => {
+        console.warn(`[TerminalPanelManager] Failed to save how panel ${panel.id} was launched:`, error);
       });
     }
 
@@ -2634,9 +2685,22 @@ export class TerminalPanelManager extends EventEmitter {
     if (terminal.screenEmulator) terminal.screenEmulator.onProgramStatusQuery = () => {
       if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying) return;
       try {
-        terminal.pty.write(programStatusQueryReply(process.platform));
+        terminal.pty.write(programStatusQueryReply(process.platform === 'win32' && !terminal.answersConsoleQueries));
       } catch (error) {
         console.warn(`[TerminalPanelManager] Could not answer an OSC 7501 query in ${terminal.panelId}:`, error);
+      }
+    };
+    // The bundled Windows ConPTY passes `CSI c` and `CSI 6 n` to the terminal,
+    // and asks them itself (before the shell starts, after a resize) and waits.
+    // Answering here, off the same parsed stream as the OSC 7501 query above,
+    // keeps the answers in the order they were asked and works with no
+    // renderer attached. A renderer's own answer is dropped in writeToTerminal.
+    if (terminal.screenEmulator && terminal.answersConsoleQueries) terminal.screenEmulator.onConsoleQuery = (answer) => {
+      if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying) return;
+      try {
+        terminal.pty.write(answer);
+      } catch (error) {
+        console.warn(`[TerminalPanelManager] Could not answer a console query in ${terminal.panelId}:`, error);
       }
     };
     if (terminal.screenEmulator) terminal.screenEmulator.onProgramResumeReport = (body) => {

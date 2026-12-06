@@ -857,7 +857,7 @@ export function registerPanelHandlers(
   
   commandRegistry.register('panels:send-terminal-input', async (panelId: string, data: string) => {
     try {
-      await terminalPanelManager.writeToTerminal(panelId, data);
+      await terminalPanelManager.writeViewerInput(panelId, data);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to send terminal input:', error);
@@ -872,7 +872,7 @@ export function registerPanelHandlers(
   commandRegistry.register('terminal:input', async (panelId: string, data: string) => {
     // Desktop, phone and remote web all type through here, so it is always a person.
     getMobilePushSender(services.configManager).observeInput(panelId, data);
-    return terminalPanelManager.writeToTerminal(panelId, data);
+    return terminalPanelManager.writeViewerInput(panelId, data);
   });
   
   // A reply to a query the agent asked its terminal, from a viewer that may not

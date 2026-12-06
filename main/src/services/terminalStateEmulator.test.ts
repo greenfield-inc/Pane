@@ -287,6 +287,50 @@ describe('TerminalStateEmulator', () => {
     emulator.dispose();
   });
 
+  it('answers a primary device-attributes request, in order with an OSC 7501 query', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    const asked: string[] = [];
+    emulator.onProgramStatusQuery = () => asked.push('7501');
+    emulator.onConsoleQuery = answer => asked.push(answer);
+    emulator.write('\x1b]7501;?\x1b\\\x1b[c');
+    emulator.write('\x1b[0c');
+    // A tertiary request and a primary answer are not requests for this.
+    emulator.write('\x1b[=c\x1b[?1;2c\x1b[1c');
+    await emulator.waitForIdle();
+    expect(asked).toEqual(['7501', '\x1b[?1;2c', '\x1b[?1;2c']);
+    emulator.dispose();
+  });
+
+  it('answers a cursor-position request with where the cursor is when it is asked', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    const answers: string[] = [];
+    emulator.onConsoleQuery = answer => answers.push(answer);
+    emulator.write('\x1b[6n$ ls\x1b[6n\r\nab\x1b[6n');
+    await emulator.waitForIdle();
+    expect(answers).toEqual(['\x1b[1;1R', '\x1b[1;5R', '\x1b[2;3R']);
+
+    // After a resize the answer follows the reflowed screen, as the bundled ConPTY expects.
+    emulator.write('\r\n' + 'w'.repeat(30));
+    emulator.resize(20, 5);
+    emulator.write('\x1b[6n');
+    await emulator.waitForIdle();
+    expect(answers.at(-1)).toBe('\x1b[4;11R');
+    emulator.dispose();
+  });
+
+  it('answers the other requests the built-in Windows ConPTY answers itself, in the order asked', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    const answers: string[] = [];
+    emulator.onConsoleQuery = answer => answers.push(answer);
+    // What a full-screen program asks at start: secondary attributes, status, DEC cursor, then primary attributes.
+    emulator.write('ab\x1b[>c\x1b[5n\x1b[?6n\x1b[c');
+    // Requests with other parameters, and a background-colour request, are not these.
+    emulator.write('\x1b[>1c\x1b[?15n\x1b[3n\x1b]11;?\x1b\\');
+    await emulator.waitForIdle();
+    expect(answers).toEqual(['\x1b[>0;276;0c', '\x1b[0n', '\x1b[?1;3R', '\x1b[?1;2c']);
+    emulator.dispose();
+  });
+
   it('ends OSC 7501 running records at a new shell prompt and every record at a full reset', async () => {
     const emulator = new TerminalStateEmulator(40, 5);
     emulator.write('\x1b]7501;state=done:id=lint\x1b\\\x1b]7501;state=working:id=build\x1b\\');
