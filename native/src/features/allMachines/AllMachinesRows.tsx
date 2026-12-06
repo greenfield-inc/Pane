@@ -7,9 +7,9 @@ import { originLine } from '@shared/approvalReceipts';
 import { askerLine, questionDetail, type ApprovalList } from '@/features/approvals/approvals';
 import { NewBadge } from '@/features/approvals/NewBadge';
 import { WaitingCount } from '@/features/approvals/WaitingCount';
-import { MachineBadge } from '@/features/machines/MachineBadge';
 import { MachineMark } from '@/features/machines/MachineMark';
 import type { Machine } from '@/features/machines/machines';
+import { machineDetailName, machineRowWash } from '@/features/machines/machineTint';
 import { Notice } from '@/features/panes/PaneKit';
 import { describePermission } from '@/features/panes/permissions';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
@@ -90,39 +90,45 @@ export function waitingRowText(row: WaitingRow): { title: string; detail: string
   return { title: askerLine(row.paneName, row.session), detail: permission.target ? `${permission.title}: ${permission.target}` : permission.title };
 }
 
-/** One row of All machines' every Pane and Session, newest first, with its machine's badge. */
-export function RecentRowView({ row, waiting, fresh = 0, machine, currentKey, actions, onOpen, at, idPrefix = 'all', card }: {
+/** One row of All machines' every Pane and Session, newest first, tinted in its machine's colour. */
+export function RecentRowView({ row, waiting, fresh = 0, machine, named, currentKey, actions, onOpen, onOpenWaiting, at, idPrefix = 'all', inCard = false, background }: {
   row: RecentRow;
   /** The time its detail shows: its last activity unless given. */
   at?: number;
   /** Starts its testIDs, so one row listed twice on a screen stays findable. */
   idPrefix?: string;
-  /** Set for a row in a card: it doesn't swipe, and `divided` draws the hairline above it. */
-  card?: { divided: boolean };
+  /** A row in a card (Recent): it doesn't swipe. */
+  inCard?: boolean;
+  /** The platform under a row that swipes, so its actions stay hidden behind it; the page's by default. */
+  background?: string;
   /** What waits on the person in a Session's row. */
   waiting: number;
   /** What waits on the person in the row's Session or Pane that the phone hasn't shown yet. */
   fresh?: number;
   machine: Machine | undefined;
+  /** Starts the detail with the machine's name: for a list with no machine chips above it to pair a colour with a name. */
+  named?: boolean;
   currentKey: string;
   actions: CurrentMachineActions;
   onOpen: () => void;
+  /** A tap on a Session row's waiting count, on the machine the phone is on: opens the Session on its newest approval. */
+  onOpenWaiting?: (sessionId: string) => void;
 }) {
   const time = sinceLabel(at ?? (row.type === 'pane' ? row.pane.activeAt : row.activeAt), Date.now());
-  const swipes = !card && row.machineKey === currentKey && !row.stale;
-  const divided = card?.divided;
+  const swipes = !inCard && row.machineKey === currentKey && !row.stale;
+  const machineName = named && machine ? machineDetailName(machine.name) : undefined;
   return row.type === 'pane' ? (
     <AllRow
       testID={`${idPrefix}-pane-row-${row.key}`}
       title={row.pane.name}
-      detail={[row.pane.repository, row.pane.session?.name, time].filter(Boolean).join(' · ')}
+      detail={[machineName, row.pane.repository, row.pane.session?.name, time].filter(Boolean).join(' · ')}
       label={[paneLabel(row.pane, machine?.name), fresh > 0 ? `${fresh} new` : undefined].filter(Boolean).join(', ')}
       machine={machine}
       stale={row.stale}
       paused={Boolean(row.pane.paused)}
       leading={row.pane.paused ? <PausedBadge /> : <StatusBadge status={row.pane.status} />}
       trailing={<NewBadge count={fresh} testID={`${idPrefix}-pane-new-${row.key}`} />}
-      divided={divided}
+      background={background}
       onPress={onOpen}
       swipe={swipes ? {
         pinned: row.pane.pinned,
@@ -135,14 +141,14 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, currentKey, ac
     <AllRow
       testID={`${idPrefix}-session-row-${row.key}`}
       title={row.session.name || 'Untitled'}
-      detail={['Session', row.paneCount === 1 ? '1 Pane' : row.paneCount > 1 ? `${row.paneCount} Panes` : undefined, time].filter(Boolean).join(' · ')}
+      detail={[machineName, 'Session', row.paneCount === 1 ? '1 Pane' : row.paneCount > 1 ? `${row.paneCount} Panes` : undefined, time].filter(Boolean).join(' · ')}
       machine={machine}
       stale={row.stale}
       label={[row.session.name || 'Untitled', 'Session', waiting > 0 ? `${waiting} waiting` : undefined, fresh > 0 ? `${fresh} new` : undefined, machine?.name].filter(Boolean).join(', ')}
       paused={Boolean(row.session.paused)}
       leading={row.session.paused ? <PausedBadge /> : <Icon ios="bubble.left" android="chat_bubble" size={12} />}
-      trailing={<WaitingCount testID={`${idPrefix}-session-waiting-${row.key}`} count={waiting} fresh={fresh} />}
-      divided={divided}
+      trailing={<WaitingCount testID={`${idPrefix}-session-waiting-${row.key}`} count={waiting} fresh={fresh} onPress={onOpenWaiting && row.machineKey === currentKey && !row.stale ? () => onOpenWaiting(row.session.id) : undefined} />}
+      background={background}
       onPress={onOpen}
       swipe={swipes ? {
         pinned: Boolean(row.session.isPinned),
@@ -166,7 +172,7 @@ export function AllMachinesNotes({ feeds, machines, currentKey }: { feeds: reado
     <>
       {/* Home's connection bar already says why the machine the phone is on can't be reached. */}
       {allOffline(feeds) ? (
-        <View testID="all-machines-unreachable" style={[styles.unreachable, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.surfaceRaised }]}>
+        <View testID="all-machines-unreachable" style={[styles.unreachable, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.card }]}>
           <Text variant="headline">Can’t reach your machines</Text>
           <Text variant="subhead" tone="secondary">
             {`None of your ${feeds.length} machines answered. Is Tailscale on on this phone? Pane keeps trying.`}
@@ -209,7 +215,7 @@ function OfflineNote({ machine, since, hasRows, onRetry }: { machine: Machine | 
     <View
       testID={`all-machines-offline-${name}`}
       accessibilityLiveRegion="polite"
-      style={[styles.offline, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.surfaceRaised }]}
+      style={[styles.offline, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.card }]}
     >
       {machine ? <MachineMark os={machine.os} slot={machine.slot} state="dimmed" size={16} /> : null}
       <Text variant="subhead" tone="secondary" style={styles.fill}>
@@ -232,8 +238,12 @@ function OfflineNote({ machine, since, hasRows, onRetry }: { machine: Machine | 
   );
 }
 
-/** A row of All machines: status, name, what it is, and its machine's badge. */
-function AllRow({ title, detail, below, spoken = [], label, machine, stale, paused = false, divided = false, leading, trailing, onPress, swipe, testID }: {
+/**
+ * A row of All machines: status, name and what it is. Its machine shows as a light wash of the
+ * machine's colour, so the title keeps the row's width; the spoken label names the machine, and so
+ * does the screen the row opens.
+ */
+function AllRow({ title, detail, below, spoken = [], label, machine, stale, paused = false, background, leading, trailing, onPress, swipe, testID }: {
   title: string;
   detail: string;
   /** A question's subtitle and reply status, under its detail. */
@@ -246,9 +256,10 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
   stale: boolean;
   /** Grays the title out. */
   paused?: boolean;
-  divided?: boolean;
+  /** Under a row that swipes. */
+  background?: string;
   leading: ReactNode;
-  /** Before the machine badge: a Session row's waiting count, or a Pane's "+N". */
+  /** At the row's end: a Session row's waiting count, or a Pane's "+N". */
   trailing?: ReactNode;
   onPress: () => void;
   swipe?: { pinned: boolean; onTogglePinned: () => void; onArchive: () => void; pause?: { paused: boolean; onToggle: () => void } };
@@ -257,6 +268,7 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
   const theme = useTheme();
   const accessibility = useSwipeRowAccessibility(swipe);
   const menu = useRowMenu(title, onPress, swipe);
+  const wash = machine ? machineRowWash(theme.machine, machine.slot, theme.scheme) : null;
   const row = (
     <Pressable
       testID={testID}
@@ -269,10 +281,10 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
       style={({ pressed }) => [
         styles.row,
         { opacity: stale ? STALE_OPACITY : 1 },
-        swipe ? { backgroundColor: pressed ? theme.colors.selected : theme.colors.background } : pressed && { backgroundColor: theme.colors.surfacePressed },
+        swipe ? { backgroundColor: pressed ? theme.colors.selected : background ?? theme.colors.background } : pressed && { backgroundColor: theme.colors.surfacePressed },
       ]}
     >
-      {divided ? <View style={[styles.divider, { backgroundColor: theme.colors.border }]} /> : null}
+      {wash ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: wash }]} /> : null}
       <View style={styles.leading}>{leading}</View>
       <View style={styles.fill}>
         <Text variant="body" tone={paused ? 'muted' : 'primary'} numberOfLines={1}>{title}</Text>
@@ -280,7 +292,6 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
         {below}
       </View>
       {trailing}
-      {machine ? <MachineBadge machine={machine} /> : null}
     </Pressable>
   );
   const rowId = testID.replace(/^all-(pane|session)-row-/, '');
@@ -298,7 +309,6 @@ const styles = StyleSheet.create({
   content: { padding: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 12, paddingVertical: 8 },
   leading: { width: 12, alignItems: 'center' },
-  divider: { position: 'absolute', top: 0, left: 36, right: 0, height: StyleSheet.hairlineWidth },
   offline: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 14, paddingVertical: 10 },
   unreachable: { marginHorizontal: 16, marginBottom: 8, padding: 16, gap: 6 },
   note: { marginHorizontal: 16, marginBottom: 8 },

@@ -261,7 +261,11 @@ test('notify types its inputs, so a model passes choices as objects, and needs n
   assert.equal(choices.maxItems, 9);
   assert.equal(choices.items.type, 'object');
   assert.deepEqual(choices.items.required, ['label']);
-  assert.deepEqual(Object.keys(choices.items.properties).sort(), ['detail', 'label', 'recommended', 'was']);
+  assert.deepEqual(Object.keys(choices.items.properties).sort(), ['detail', 'label', 'recommended', 'short', 'was']);
+  assert.equal(choices.items.properties.short.maxLength, 12);
+  const { headline, subhead } = notify.inputSchema.properties;
+  assert.equal(headline.maxLength, 40);
+  assert.equal(subhead.maxLength, 80);
   assert.equal(questions.type, 'array');
   assert.equal(questions.minItems, 2);
   assert.equal(questions.maxItems, 4);

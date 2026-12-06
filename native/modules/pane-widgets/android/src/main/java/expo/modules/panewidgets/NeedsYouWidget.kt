@@ -32,12 +32,17 @@ class NeedsYouWidget : GlanceAppWidget() {
   override val sizeMode = SizeMode.Responsive(WidgetSizes.all)
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
-    provideSnapshotContent(context) { snapshot, now, layout -> NeedsYou(snapshot, now, layout) }
+    provideSnapshotContent(context, id) { snapshot, now, layout -> NeedsYou(snapshot, now, layout) }
   }
 }
 
 class NeedsYouWidgetReceiver : GlanceAppWidgetReceiver() {
   override val glanceAppWidget: GlanceAppWidget = NeedsYouWidget()
+
+  override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    super.onDeleted(context, appWidgetIds)
+    AppearanceStore.forget(context, appWidgetIds)
+  }
 }
 
 @Composable
@@ -78,7 +83,7 @@ private fun footerText(snapshot: WidgetSnapshot, freshness: Freshness, withReady
 }
 
 /** "offline-collapse asks: Merge #1812? 4 minutes ago. Opens the approval." */
-private fun questionSpoken(question: Question, now: Long): String =
+internal fun questionSpoken(question: Question, now: Long): String =
   if (question.terminal) {
     "${question.from} is waiting in its terminal: ${question.question} Opens the Pane."
   } else {
@@ -292,9 +297,12 @@ private fun QuestionCard(question: Question, now: Long, questionLines: Int) {
   }
 }
 
-/** A further question on one line: diamond, who asks, the question in muted text, and "Open". */
+/**
+ * A further question on one line: diamond, who asks, the question in muted text, and "Open". Recent
+ * Panes set to Pinned lists what waits outside the pins with it.
+ */
 @Composable
-private fun QuestionRow(question: Question, now: Long) {
+internal fun QuestionRow(question: Question, now: Long) {
   Box(modifier = GlanceModifier.fillMaxWidth().padding(bottom = 3.dp)) {
     Row(
       modifier = GlanceModifier

@@ -364,10 +364,13 @@ class PanelManager {
         return;
       }
       if (panel.type === 'terminal' && updates.state?.customState) {
-        // Only Pause and Resume write the pause mark; a stale renderer or remote snapshot keeps it.
+        // Only Pause and Resume write the pause mark, and only commitProgramResume writes the
+        // resume record; a stale renderer or remote snapshot keeps both.
         // SAFETY: This database row belongs to the terminal panel above.
         const current = databaseService.getPanel(panelId)?.state.customState as TerminalPanelState | undefined;
-        updates = { ...updates, state: { ...updates.state, customState: { ...updates.state.customState, paused: current?.paused } } };
+        // SAFETY: An update to a terminal panel carries terminal state.
+        const customState: TerminalPanelState = { ...(updates.state.customState as TerminalPanelState), paused: current?.paused, programResume: current?.programResume };
+        updates = { ...updates, state: { ...updates.state, customState } };
       } else if (panel.type === 'browser' && updates.state?.customState) {
         // Only main writes who drives a tab, its page size and what agents did on it (ipc/browser.ts); the tab's own URL saves keep them.
         // SAFETY: This database row belongs to the browser panel above.
@@ -436,6 +439,24 @@ class PanelManager {
       if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_PANEL_PAUSE_NOT_SAVED', `Tab ${panel.title} could not be ${mark ? 'paused' : 'resumed'}: its saved state was not written.`, 'Check the Pane log for a storage error, then try again.');
       panel.state = splitPanelBufferState(state).state;
       this.sendRendererEvent('panel:updated', panel);
+    });
+  }
+
+  /**
+   * Saves or removes the command a program in the tab reported for resuming it (OSC 7577).
+   * Normal panel updates keep the saved record, so a snapshot taken before a program cleared
+   * its record, or before Pane used it, can never bring it back.
+   */
+  async commitProgramResume(panelId: string, record: TerminalPanelState['programResume']): Promise<void> {
+    await withLock(`panel-update-${panelId}`, async () => {
+      const panel = this.getPanel(panelId);
+      if (!panel || panel.type !== 'terminal') return;
+      // SAFETY: The terminal panel type was checked above; customState is its persisted terminal state.
+      // The database removes a key only when it is present and undefined.
+      const customState: TerminalPanelState = { ...((panel.state.customState ?? {}) as TerminalPanelState), programResume: record };
+      const state = { ...panel.state, customState };
+      if (!databaseService.updatePanel(panelId, { state })) return;
+      panel.state = splitPanelBufferState(state).state;
     });
   }
 

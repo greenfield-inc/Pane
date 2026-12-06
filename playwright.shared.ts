@@ -27,6 +27,8 @@ export function getPlaywrightServerEnv(
   extraEnv: PlaywrightServerEnvironment = {},
 ): PlaywrightServerEnvironment {
   return {
+    // A fresh PANE_DIR's first launch plays the launch animation over the app; tests start past it.
+    PANE_DISABLE_LAUNCH_INTRO: '1',
     ...extraEnv,
     PORT: String(port),
     VITE_PORT: String(port),

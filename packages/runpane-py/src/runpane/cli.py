@@ -166,6 +166,8 @@ REPORT_STATES = ["ready", "blocked", "failed", "done"]
 NOTIFY_VALUE_FLAGS = {
     "--ui": "notify_ui",
     "--context": "notify_context",
+    "--headline": "notify_headline",
+    "--subhead": "notify_subhead",
     "--choices": "notify_choices",
     "--detail": "notify_detail",
     "--detail-label": "notify_detail_label",
@@ -395,6 +397,9 @@ class ParsedArgs:
     # `runpane notify`: the question fields as given; JSON ones are parsed and checked when it runs.
     notify_ui: Optional[str] = None
     notify_context: Optional[str] = None
+    # `--headline`, `--subhead`: the card's small text, on notify and report --state blocked.
+    notify_headline: Optional[str] = None
+    notify_subhead: Optional[str] = None
     notify_choices: Optional[str] = None
     notify_detail: Optional[str] = None
     notify_detail_label: Optional[str] = None
@@ -919,6 +924,8 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError('runpane report --state blocked requires --question "<what you need answered>".')
     if parsed.report_state != "blocked" and (parsed.notify_choices is not None or parsed.notify_questions is not None):
         raise ValueError("runpane report takes --choices and --questions only with --state blocked: they are the buttons on its question card.")
+    if parsed.report_state != "blocked" and (parsed.notify_headline is not None or parsed.notify_subhead is not None):
+        raise ValueError("runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.")
 
 
 def validate_conversation_args(parsed: ParsedArgs) -> None:

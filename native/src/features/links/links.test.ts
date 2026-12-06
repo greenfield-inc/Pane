@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
-import { isComputerPush, isPushForPane, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
+import { isComputerPush, isPushForPane, linkHref, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
 
 const work: RemotePaneConnectionProfile = { id: 'Work Mac:http://127.0.0.1:42157:abcd1234', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157', token: 't', transport: 'http+sse' };
 const home: RemotePaneConnectionProfile = { id: 'Home:https://home.tail.ts.net:efgh5678', label: 'Home', baseUrl: 'https://home.tail.ts.net', token: 't', transport: 'http+sse' };
@@ -86,6 +86,23 @@ describe('parseNotifyPush', () => {
     expect(parseNotifyPush(payload)).toEqual({
       host: home.id, notifyId: 'q2', ui: 'options', choices: ['Yes', 'No', 'Later'], title: 'docs', body: 'docs has a question', tag: 'abc123', clear: false,
     });
+  });
+
+  it('reads the version an alert was raised for from the end of its event id, or as the alert Android drew kept it', () => {
+    const push = (data: Record<string, unknown>) => parseNotifyPush({ data: { hostProfileId: work.id, notifyId: 'q1', ...data } });
+    expect(push({ eventId: 'notify:q1:ask:1:v3' })?.version).toBe(3);
+    expect(push({ notifyVersion: '2' })?.version).toBe(2);
+    // A computer from before versions were sent, and anything that is not a whole version.
+    expect(push({ eventId: 'notify:q1:ask:1' })).not.toHaveProperty('version');
+    expect(push({ eventId: 'notify:q1:clear' })).not.toHaveProperty('version');
+    expect(push({ eventId: 'notify:ask:2:v9:ask:1' })).not.toHaveProperty('version');
+    expect(push({ notifyVersion: 'two' })).not.toHaveProperty('version');
+    expect(push({ notifyVersion: '0' })).not.toHaveProperty('version');
+  });
+
+  it('reads who asked from a desktop that sends it (S-6)', () => {
+    const data = { hostProfileId: home.id, notifyId: 'q2', notifyUi: 'approve', notifyTitle: 'Run migration 0042?', notifySubtitle: 'rate-limit-retries', notifyBody: 'Adds one column.' };
+    expect(parseNotifyPush({ data })).toMatchObject({ title: 'Run migration 0042?', subtitle: 'rate-limit-retries', body: 'Adds one column.' });
   });
 
   it('reads both platforms\' silent clear', () => {
@@ -181,12 +198,24 @@ describe('parseIncomingLink', () => {
   it('opens Home, on one of its four counts when the link names it', () => {
     expect(parseIncomingLink('pane://home')).toEqual({ type: 'home' });
     expect(parseIncomingLink('pane://home?tile=needs')).toEqual({ type: 'home', tile: 'needs' });
+    expect(parseIncomingLink('pane://home?tile=pinned')).toEqual({ type: 'home', tile: 'pinned' });
     expect(parseIncomingLink('pane://home?tile=everything')).toEqual({ type: 'home' });
     expect(parseIncomingLink('pane://home/elsewhere')).toEqual({ type: 'route' });
   });
 
+  it('opens All panes from a widget on a build from before Pinned replaced Ready', () => {
+    expect(parseIncomingLink('pane://home?tile=ready')).toEqual({ type: 'home', tile: 'all' });
+  });
+
   it('opens the Recent list', () => {
     expect(parseIncomingLink('pane://recent')).toEqual({ type: 'recent' });
+  });
+
+  it('opens New Pane, on the computer the link names', () => {
+    expect(parseIncomingLink('pane://new?host=studio-mac')).toEqual({ type: 'new', host: 'studio-mac' });
+    expect(parseIncomingLink('pane://new?host=a%20b')).toEqual({ type: 'new', host: 'a b' });
+    expect(parseIncomingLink('pane://new')).toEqual({ type: 'new' });
+    expect(parseIncomingLink('pane://new/thing')).toEqual({ type: 'route' });
   });
 
   it('leaves other links alone', () => {
@@ -242,6 +271,8 @@ describe('a push tap', () => {
     expect(openRoute({ notifyId: 'q1', paneId: 'worker' })).toEqual({ pathname: '/approval/[notifyId]', params: { notifyId: 'q1', paneId: 'worker' } });
     expect(openRoute({ notifyId: 'q1' })).toEqual({ pathname: '/approval/[notifyId]', params: { notifyId: 'q1' } });
     expect(openRoute({ notifyId: 'q1', list: 'stale' })).toEqual({ pathname: '/approval/[notifyId]', params: { notifyId: 'q1', list: 'stale' } });
+    // Another computer's Autopilot bar on All.
+    expect(openRoute({ autopilot: '1' })).toEqual({ pathname: '/autopilot' });
     expect(openRoute({ sessionId: 's1' })).toEqual({ pathname: '/session/[sessionId]', params: { sessionId: 's1' } });
     expect(openRoute({ paneId: 'p', panelId: 'x' })).toEqual({ pathname: '/pane/[paneId]', params: { paneId: 'p', panelId: 'x' } });
     expect(openRoute({})).toBeNull();
@@ -260,7 +291,28 @@ describe('placeHref', () => {
     expect(placeHref({ type: 'recent' })).toBe('/?sheet=recent');
   });
 
+  it('routes New Pane links through Home, which opens the sheet with the computer', () => {
+    expect(placeHref({ type: 'new', host: 'a b' })).toBe('/?sheet=new&host=a%20b');
+    expect(placeHref({ type: 'new' })).toBe('/?sheet=new');
+  });
+
   it('marks a computer link so Home shows that computer alone', () => {
     expect(openHref({ host: 'devbox', only: true })).toBe('/open?host=devbox&only=1');
+  });
+});
+
+describe('linkHref', () => {
+  it('turns every link a hold-menu item carries into the route it opens', () => {
+    const href = (link: string) => linkHref(parseIncomingLink(link));
+    expect(href('pane://home?tile=needs')).toBe('/?tile=needs');
+    expect(href('pane://home')).toBe('/');
+    expect(href('pane://approval/q%201?host=box')).toBe('/open?host=box&notifyId=q%201');
+    expect(href('pane://pane/p1?host=box')).toBe('/open?host=box&paneId=p1');
+    expect(href('pane://new?host=box')).toBe('/?sheet=new&host=box');
+    expect(href('pane://glasses')).toBe('/settings/glasses');
+  });
+
+  it('leaves a link it does not know to Expo Router', () => {
+    expect(linkHref(parseIncomingLink('pane://somewhere-else'))).toBeNull();
   });
 });

@@ -4,7 +4,7 @@ import type { DiffScope } from './gitDiff';
 import { boundary, decodeOptionalBoundary } from '../validation/boundaryDecoder';
 import type { BoundaryCursor, BoundarySchema } from '../validation/boundaryDecoder';
 import type { ConfiguredAgentId } from '../agents';
-import type { NotifyChoice, NotifySubQuestion } from './notify';
+import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { DeviceDriver } from './devices';
 
 /**
@@ -62,6 +62,8 @@ export interface TerminalAgentReport {
   choices?: NotifyChoice[];
   /** A blocked report's several questions (`--questions`), each with its own buttons. */
   questions?: NotifySubQuestion[];
+  /** A blocked report's small text (`--headline`, `--subhead`, or needs_you.compact), as notify takes it. */
+  compact?: NotifyCompact;
   /** To-dos (D-408): `--todo T-14`, the to-do the report (and its question) is about. */
   todo?: string;
   /**
@@ -209,6 +211,12 @@ export interface TerminalPanelState {
   preserveLaunchCommand?: boolean;
   customResume?: CustomCommandResume | null;
   customResumeStarted?: boolean;
+  /**
+   * The command this tab's program asked to be resumed with (OSC 7577), and
+   * the account that accepted it. Kept until the program clears it or exits,
+   * the tab is closed, or Pane has tried it once.
+   */
+  programResume?: { argv: string[]; cwd?: string; pid: number; time: number; user: string };
   /** The SSH config alias this terminal connects to, for tabs opened from the SSH view. */
   sshHost?: string;
 

@@ -64,7 +64,7 @@ private fun Slot(letter: Char, modifier: GlanceModifier) {
 @Composable
 private fun Hollow() {
   Box(modifier = GlanceModifier.fillMaxWidth().height(5.dp).background(Palette.neutral.alpha(0.6f)).padding(1.dp)) {
-    Spacer(GlanceModifier.fillMaxSize().background(Ink.container))
+    Spacer(GlanceModifier.fillMaxSize().background(Ink.containerSolid))
   }
 }
 
