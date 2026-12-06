@@ -8,7 +8,7 @@ import yaml from 'js-yaml';
 import { reasonOf } from '../../../../shared/paneError';
 import { sourceLabel, type PluginManagement, type PluginMigrationMove, type PluginSource } from '../../../../shared/types/pluginManagement';
 import type { ProfileSyncRecord } from '../../../../shared/types/profileSync';
-import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
 import { BUNDLED_AGENT_FARM_PLUGINS, installedState, type BundledAgentFarm } from './bundledAgentFarm';
 import { pluginFiles } from './profileEditor';
@@ -191,21 +191,62 @@ function forkManifest(content: string, source?: JsonObject[string]): string | un
   return yaml.dump(rest, { lineWidth: -1 });
 }
 
+/**
+ * A fork's `plugin.yaml` reads without the pack's `checksums` (P-2), while the installed file keeps
+ * them (P-15: the pass never changes an installed file). The fork's own config gives `/plugin.yaml` a
+ * Git clean filter that drops the `checksums:` block, so `git status` and `git diff` in a fork show
+ * only what changed after it was made, for any Git, with no helper to remember. This is that filter's
+ * sed program, and `stripManifestChecksums` is the same edit in TypeScript, which writes the
+ * committed copy so both agree byte for byte: the `checksums:` line and the indented lines under
+ * it, up to the next top-level key, are removed; every other byte stays.
+ */
+const CHECKSUMS_FILTER = "sed -e '/^checksums:/,/^[^[:space:]]/{' -e '/^checksums:/d' -e '/^[[:space:]]/d' -e '}'";
+
+export function stripManifestChecksums(text: string): string {
+  const lines = text.split('\n');
+  const kept: string[] = [];
+  let inBlock = false;
+  for (const [index, line] of lines.entries()) {
+    if (inBlock && index > 0 && /^\S/.test(line)) inBlock = false;
+    if (!inBlock && line.startsWith('checksums:')) { inBlock = true; continue; }
+    if (inBlock && /^\s/.test(line)) continue;
+    kept.push(line);
+  }
+  return kept.join('\n');
+}
+
+/** Whether two plugin.yaml texts say the same, ignoring checksums, formatting and key order. */
+function sameManifest(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return false;
+  const read = (text: string) => {
+    let value: JsonValue | undefined;
+    try { value = decodeOptionalBoundary(yaml.load(text), boundary.json); }
+    catch { return undefined; }
+    return value === undefined ? undefined : JSON.stringify(sortKeys(value));
+  };
+  const left = read(a);
+  return left !== undefined && left === read(b);
+}
+
+function sortKeys(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  const object = decodeOptionalBoundary(value, boundary.jsonObject);
+  if (!object) return value;
+  return Object.fromEntries(Object.entries(object).sort(([x], [y]) => x.localeCompare(y)).map(([key, entry]) => [key, sortKeys(entry)]));
+}
+
 /** The installed plugin.yaml's `source`, which its pack added. */
 async function installedManifestSource(pluginRoot: string): Promise<JsonObject[string] | undefined> {
   try { return decodeOptionalBoundary(yaml.load(await fs.readFile(path.join(pluginRoot, 'plugin.yaml'), 'utf8')), boundary.jsonObject)?.source; }
   catch { return undefined; }
 }
 
-/** Copies the files Agent Farm reads from `from` into `to`, plugin.yaml as a fork keeps it. */
-async function copyPluginFiles(from: string, to: string, files: string[], source?: JsonObject[string]): Promise<void> {
+/** Copies the files Agent Farm reads from `from` into `to`, with `manifest` as plugin.yaml when given. */
+async function copyPluginFiles(from: string, to: string, files: string[], manifest?: string): Promise<void> {
   for (const file of files) {
     const target = path.join(to, ...file.split('/'));
     await fs.mkdir(path.dirname(target), { recursive: true });
-    if (file === 'plugin.yaml') {
-      const manifest = forkManifest(await fs.readFile(path.join(from, 'plugin.yaml'), 'utf8'), source);
-      if (manifest !== undefined) { await fs.writeFile(target, manifest); continue; }
-    }
+    if (file === 'plugin.yaml' && manifest !== undefined) { await fs.writeFile(target, manifest); continue; }
     await fs.copyFile(path.join(from, ...file.split('/')), target);
   }
 }
@@ -261,17 +302,28 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
         log(`[Profiles] Pane couldn't fetch ${plugin}'s base ${pristine.commit.slice(0, 7)} from ${pristine.fetch} (${reasonOf(error)}), so its fork starts from your files alone.`);
       }
     }
+    // Your plugin.yaml as the fork keeps it: the installed bytes less the checksums block, exactly what
+    // the clean filter reads from the work tree.
+    const installedManifest = await fs.readFile(path.join(pluginRoot, 'plugin.yaml'), 'utf8').catch(() => undefined);
+    const yourManifest = installedManifest === undefined ? undefined : stripManifestChecksums(installedManifest);
     if (base) {
       const pristineFolder = path.join(build, 'base');
-      await copyPluginFiles(base, pristineFolder, await sectionFiles(base), source);
+      // The base's plugin.yaml with the installed `source` added; when it says what yours says (you
+      // didn't edit plugin.yaml), the same bytes as yours, so the second commit shows only your edits.
+      const pristineManifest = forkManifest(await fs.readFile(path.join(base, 'plugin.yaml'), 'utf8').catch(() => ''), source);
+      await copyPluginFiles(base, pristineFolder, await sectionFiles(base), sameManifest(pristineManifest, yourManifest) ? yourManifest : pristineManifest);
       await commit(pristineFolder, `${plugin}${version ? ` ${version}` : ''} as installed${management.base?.commit ? ` (${management.base.commit.slice(0, 7)})` : ''}`);
     }
     const yours = path.join(build, 'yours');
-    await copyPluginFiles(pluginRoot, yours, await pluginFiles(pluginRoot));
+    await copyPluginFiles(pluginRoot, yours, await pluginFiles(pluginRoot), yourManifest);
     await commit(yours, base ? `Your edits to ${plugin}, kept when Profiles moved it to Mine` : `${plugin} as it was when Profiles moved it to Mine`);
     await run(['config', 'core.worktree', pluginRoot]);
+    await run(['config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER]);
+    await fs.mkdir(path.join(building, 'info'), { recursive: true });
+    await fs.writeFile(path.join(building, 'info', 'attributes'), '/plugin.yaml filter=pane-checksums\n');
     await fs.rename(building, gitDir);
-    // The fork's own index matches its HEAD, so `git status` there shows only what changes after this.
+    // The fork's own index matches its HEAD and the filter leaves checksums out, so `git status` there
+    // shows only what changes after this.
     await git(['--git-dir', gitDir, 'read-tree', 'HEAD'], { isolated: true });
     return true;
   } catch (error) {

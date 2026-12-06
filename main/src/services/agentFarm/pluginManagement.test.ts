@@ -9,7 +9,7 @@ import { pluginOwner, repositoryName, sourceLabel } from '../../../../shared/typ
 import { pluginManagementOf } from '../../../../shared/types/profileEditor';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm } from './bundledAgentFarm';
-import { forkGitDir, runGit, type GitRunner } from './pluginManagement';
+import { forkGitDir, runGit, stripManifestChecksums, type GitRunner } from './pluginManagement';
 import { ProfileEditor } from './profileEditor';
 import { ProfileSyncHost } from './profileSync';
 import { forgetSyncedEdit, readProfileSync } from './profileSyncFile';
@@ -157,14 +157,57 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
 
     // No installed file changed: no update was installed, and the forks live beside the plugins.
     expect(snapshot(path.join(configRoot, 'plugins'))).toEqual(before);
+    // The installed plugin.yaml keeps its checksums, yet the fork's status is clean (QA F1): its clean
+    // filter reads plugin.yaml without them. The same holds with your own Git config.
+    expect(readFileSync(path.join(configRoot, 'plugins', 'support', 'plugin.yaml'), 'utf8')).toContain('checksums');
+    for (const plugin of ['support', 'standup']) {
+      expect(await runGit(['--git-dir', forkGitDir(configRoot, plugin), 'status', '--porcelain'], { isolated: true })).toBe('');
+      expect(await runGit(['--git-dir', forkGitDir(configRoot, plugin), 'status', '--porcelain'], { isolated: false })).toBe('');
+    }
 
     // The list shows it, with the notice naming both plugins that moved to Mine.
     const editor = new ProfileEditor({ paneDir, machine: () => 'studio', bundle });
     const overview = await editor.list();
     const managed = Object.fromEntries(overview.plugins.map(plugin => [plugin.name, pluginManagementOf(plugin).managedBy]));
     expect(managed).toEqual({ greenfield: 'plugin', orchestra: 'plugin', standup: 'me', support: 'me' });
-    expect(overview.migration).toEqual({ moved: [{ plugin: 'standup', reason: 'no-source' }, { plugin: 'support', reason: 'edited', from: 'support' }] });
+    expect(overview.migration).toEqual({ moved: [{ plugin: 'standup', reason: 'no-source' }, { plugin: 'support', reason: 'edited', from: expect.stringMatching(/^a folder on this computer \(pane-plugin-management-\w+\/support\.git\)$/) }] });
   }, 60_000);
+
+  it('a fork shows only what changes after it was made: plugin.yaml edits count, checksums never do (QA F1)', async () => {
+    const { paneDir, configRoot } = await fixture();
+    await host(paneDir).migrate();
+    const fork = forkGitDir(configRoot, 'support');
+    const manifest = path.join(configRoot, 'plugins', 'support', 'plugin.yaml');
+    const installed = readFileSync(manifest, 'utf8');
+    // A checksum changing (Agent Farm rewrote the block) is not your change.
+    writeFileSync(manifest, installed.replace(/(checksums:\n\s+\S+: )\S+/, '$1deadbeef'));
+    expect(readFileSync(manifest, 'utf8')).not.toBe(installed);
+    expect(await runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).toBe('');
+    // Your edit to plugin.yaml is, and its diff is that line alone.
+    writeFileSync(manifest, installed.replace('version: 0.1.10', 'version: 0.2.0'));
+    expect((await runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).trim()).toBe('M plugin.yaml');
+    const diff = await runGit(['--git-dir', fork, 'diff', '-U0', '--no-color'], { isolated: true });
+    expect(diff.split('\n').filter(line => /^[-+][^-+]/.test(line))).toEqual(['-version: 0.1.10', '+version: 0.2.0']);
+  }, 60_000);
+
+  it('strips a checksums block exactly as the fork\'s sed filter does', async () => {
+    const samples = [
+      'name: x\nversion: 0.1.0\nchecksums:\n  a.md: 1\n  b/c.md: 2\nsource:\n  repository: r\n',
+      'name: x\nchecksums:\n  a.md: 1\n',
+      'checksums: {a: 1}\nname: x\n',
+      'name: x\nversion: 0.1.0\n',
+      'name: x\nchecksums:\n  a.md: 1\n\n  b.md: 2\nother: y\n',
+    ];
+    const dir = tempDir();
+    await git(dir, ['init', '-q', '--initial-branch=main']);
+    await git(dir, ['config', 'filter.pane-checksums.clean', "sed -e '/^checksums:/,/^[^[:space:]]/{' -e '/^checksums:/d' -e '/^[[:space:]]/d' -e '}'"]);
+    writeFileSync(path.join(dir, '.gitattributes'), '/plugin.yaml filter=pane-checksums\n');
+    for (const sample of samples) {
+      writeFileSync(path.join(dir, 'plugin.yaml'), sample);
+      const blob = (await git(dir, ['hash-object', '-w', '--path', 'plugin.yaml', 'plugin.yaml'])).trim();
+      expect(await git(dir, ['cat-file', '-p', blob])).toBe(stripManifestChecksums(sample));
+    }
+  });
 
   it('changes nothing on a second pass, and shows no second notice once the first is dismissed', async () => {
     const { paneDir, configRoot } = await fixture();
@@ -299,9 +342,10 @@ describe('plugin management records and older Panes (P-3)', () => {
     expect(pluginOwner({ source: { repository: 'https://github.com/dcouple/orchestra', commit: 'c' } }, false)).toBe('dcouple');
     expect(pluginOwner({}, false)).toBeUndefined();
     expect(sourceLabel({ repository: 'https://github.com/dcouple/orchestra.git', commit: 'c' })).toBe('dcouple/orchestra');
-    // A local repository or folder reads as its folder's name, not the whole path.
-    expect(sourceLabel({ repository: '/Users/me/plugins/support.git', commit: 'c' })).toBe('support');
-    expect(pluginOwner({ source: { repository: '/Users/me/plugins/support.git/', commit: 'c' } }, false)).toBe('support');
-    expect(sourceLabel({ path: 'C:\\plugins\\standup' })).toBe('standup');
+    // A local repository or folder says it is on this computer, with its path's tail (QA F2).
+    expect(sourceLabel({ repository: '/Users/me/plugins/support.git', commit: 'c' })).toBe('a folder on this computer (plugins/support.git)');
+    expect(pluginOwner({ source: { repository: '/Users/me/plugins/support.git/', commit: 'c' } }, false)).toBe('This computer');
+    expect(sourceLabel({ path: 'C:\\plugins\\standup' })).toBe('a folder on this computer (plugins/standup)');
+    expect(pluginOwner({ source: { path: '/Users/me/standup' } }, false)).toBe('This computer');
   });
 });
