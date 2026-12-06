@@ -480,7 +480,9 @@ export class ProfileCatalogService {
     await git(['--git-dir', gitDir, 'config', 'core.worktree', root], { isolated: true });
     await fs.rm(root, { recursive: true, force: true });
     await fs.mkdir(root, { recursive: true });
-    await git(['--git-dir', gitDir, '--work-tree', root, 'checkout', '-f', 'HEAD', '--', '.'], { cwd: root, isolated: true });
+    // The fork's plugin.yaml filter is required and has only a clean side (it drops the pack's checksums);
+    // a required filter with no smudge stops a checkout, and writing files back changes nothing, so `cat`.
+    await git(['--git-dir', gitDir, '--work-tree', root, '-c', 'filter.pane-checksums.smudge=cat', 'checkout', '-f', 'HEAD', '--', '.'], { cwd: root, isolated: true });
     await git(['--git-dir', gitDir, 'read-tree', 'HEAD'], { isolated: true });
     await fs.rm(path.join(folder, `${plugin}.json`), { force: true });
   }
