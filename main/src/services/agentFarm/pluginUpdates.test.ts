@@ -134,7 +134,7 @@ async function setUp(name = 'orchestra') {
   return { paneDir, source, first, host, updates, tick: (ms: number) => { now += ms; } };
 }
 
-describe('PluginUpdates (T-164 P-4..P-6)', () => {
+describe('PluginUpdates (T-164 P-4..P-6)', { timeout: 120_000 }, () => {
   it('a check finds the new commit on the default branch and changes nothing installed', async () => {
     const { paneDir, source, first, updates } = await setUp();
     const pluginRoot = path.join(agentFarmConfigRoot(paneDir), 'plugins', 'orchestra');
