@@ -116,18 +116,34 @@ can assign a worker.
 ## The requester
 
 A to-do's orchestrator asks its requester first, with
-`runpane todos ask T-n "<question>"`:
+`runpane todos ask T-n "<question>"`. Asking an agent requester is plain
+text typed into its tab, never an approval: Approvals cards are only for
+questions to a person. Card fields (`--title`, `--context` and `--choices` or
+`--questions`, the JSON `runpane notify` takes) belong only where the person
+is asked: `todos comment --escalate`, and `todos ask` when the requester is
+you or its Session is gone. Pane checks them as it checks notify's: it refuses
+a title over 160 characters or with a line break and two recommended options,
+and prints the softer misses as warnings on stderr. Given on a `todos ask` to
+an agent requester, they are ignored with a warning.
 
 - When the requester is an orchestrator, Pane types the question into its tab
   when it is idle. Its answer (`runpane todos comment T-n "<answer>"`) comes
   back to the to-do's orchestrator. If it can't settle the question, it runs
-  `runpane todos comment T-n --escalate "<why>"` and the question comes to
-  you.
+  `runpane todos comment T-n "<why>" --escalate --title … --context …
+  --choices …` and the question comes to you as that card. Only the
+  requester's own tab can escalate with card fields: from any other tab Pane
+  refuses them and posts nothing.
+- A question that comes to you has a short title, a one- or two-sentence
+  subtitle and the options it was given. When nobody gave a title, Pane writes
+  one from the question's first sentence (never the whole text). The whole
+  question, and the requester's reason when it escalated, are in the card's
+  Summary.
 - When the requester is you, or the requesting Session is gone, the question
   comes to you as an approval linked to the to-do. Your answer, picked or
   typed, is typed into the tab that asked as `[From the person, via To-dos
-  T-n] Answer to your question: …`, or into the to-do's orchestrator when the
-  question came from outside a tab.
+  T-n] Answer to your question: …` (a pick with a note reads `<pick> (note:
+  <note>)`, and several questions' picks keep their order, joined by ` · `),
+  or into the to-do's orchestrator when the question came from outside a tab.
 
 The requester also gets one line when the to-do asks for review, is done, is
 dropped, or is stuck.
@@ -419,9 +435,17 @@ the desktop, and its approvals through `notify:remote-snapshot` and
 ## Review, accept, done
 
 1. When every done-when check is met, the orchestrator runs
-   `runpane todos review T-n --summary "<what to look at>"`. Pane raises a
-   review approval listing the attachments, and the to-do reads Waiting on
-   you. Asking again replaces the open review card, so only one waits.
+   `runpane todos review T-n --summary $'<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>'`
+   (`$'…'` turns each `\n` into a line break; inside plain double quotes it stays two characters).
+   Pane raises a review approval whose subtitle is that summary, so you can
+   decide from the card alone: a plain headline of what was built, `Try it:`
+   with steps to follow, and `Accept means:` with which PRs merge, in what
+   order, and what blocks them, in words. Its References show the five most
+   useful attachments, each once (the plan, the newest PR and the explainer
+   first), and "+N more" opens the to-do's page. Pane warns the orchestrator
+   about a missing part or an id with nothing saying what it is (T-n, Q-n,
+   D-n, #n). The to-do reads Waiting on you. Asking again replaces the open
+   review card, so only one waits.
 2. You choose **Accept** or **Ask for changes**. Asking for changes sends your
    note back and returns the to-do to In progress. Commenting in the to-do's
    chat instead does the same, and closes the review card.
@@ -692,8 +716,8 @@ runpane todos detach T-n <attachment-id>
 runpane todos show T-n
 runpane todos list [--all] [--status waiting|working|queued|snoozed|idle|done|dropped]
 runpane todos assign T-n [--panel <tab-id>]
-runpane todos ask T-n "<question>"
-runpane todos comment T-n "<text>" [--escalate]
+runpane todos ask T-n "<question>" [--title <text>] [--context <text>] [--choices <json>|--questions <json>]   # card fields only when the requester is you
+runpane todos comment T-n "<text>" [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]]
 runpane todos review T-n [--summary <text>] [--no-attachments "<why>"]
 runpane todos done T-n [--person-said "<their words>"]
 runpane todos drop T-n [--reason <text>]

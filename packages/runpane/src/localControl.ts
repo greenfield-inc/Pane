@@ -10,6 +10,7 @@ import { confirmMutation } from './daemonActions';
 import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { parseReportOptions, type NotifyChoice, type NotifySubQuestion } from './notify';
+import { waitForMessageReply } from './messages';
 import {
   CONVERSATION_ID_PATTERN,
   CONVERSATION_SOURCES,
@@ -66,6 +67,7 @@ interface OrchestrationSessionRecord {
   name: string;
   /** The name is still the default `New chat`; the Session agent renames it once. */
   nameIsDefault?: boolean;
+  move?: { state: 'arriving' | 'moving' | 'moved'; machine: string; moveId: string; at: string };
   archived?: boolean;
   isPinned?: boolean;
   /** Set while the Session's chat and every Pane in it are paused. */
@@ -73,6 +75,12 @@ interface OrchestrationSessionRecord {
   agent: RunpaneAgent;
   /** The Agent Farm profile the Session's agent runs (`pane/claude` is Claude on its own) and its plugin's content hash; absent for a Session that starts its agent directly. */
   agentProfile?: { ref: string; hash: string };
+  /** The profile the Session's agent really starts with, and where that comes from (T-171). */
+  effectiveProfile?: { ref: string; source: 'agentProfile' | 'lead-tab' | 'agent' };
+  /** The launch command names another profile than `effectiveProfile`, which nothing starts; `next` switches to it. */
+  launchCommandIgnored?: { ref: string; next: string };
+  /** The lead runs in a terminal; `refused` says why it can't change profile (T-171 PR B). */
+  terminalLead?: { refused?: string };
   internalSessionId: string;
   /** Each agent's Session panel id, keyed by agent id; older Pane versions send fewer agents. */
   panelIds: JsonObject;
@@ -114,6 +122,35 @@ interface RunpaneSessionResult {
 
 interface SessionSelectorValue {
   sessionId: string;
+}
+
+/** What `sessions switch-profile` sends the daemon (T-171). */
+interface SessionProfileSwitchRequest {
+  selector: SessionSelectorValue;
+  profile: string;
+  variant?: string;
+  agent?: RunpaneAgent;
+  newConversation: boolean;
+  expectedRevision?: number;
+}
+
+/** `sessions switch-profile` (T-171). */
+interface RunpaneSessionProfileSwitchResult {
+  ok: true;
+  session: OrchestrationSessionRecord;
+  /** What the Session ran before: switch back to it to undo. */
+  previous: { agent: RunpaneAgent; ref?: string };
+  effect: 'current' | 'kept' | 'new-conversation';
+  applied: 'now' | 'after-turn';
+  generation?: number;
+}
+
+/** `sessions reload-profile` (T-171). */
+interface RunpaneSessionProfileReloadResult {
+  ok: true;
+  session: OrchestrationSessionRecord;
+  applied: 'now' | 'after-turn' | 'snapshot-only';
+  generation?: number;
 }
 
 interface OrchestrationPanelOverview {
@@ -948,6 +985,12 @@ interface PanelInputRequest {
   source?: 'user' | 'agent';
   /** panels submit only. */
   expectReport?: boolean;
+  /** panels submit only: type nothing unless an agent, not the shell, has the foreground. */
+  agentOnly?: boolean;
+  /** panels submit `--await-reply`: Pane holds the reply for this call from before the message is typed. */
+  awaitReply?: boolean;
+  /** panels submit `--for-person`: the person's own words, passed on; no reply line. */
+  personWords?: boolean;
 }
 
 interface PanelInputResult {
@@ -1024,6 +1067,8 @@ interface PanelSubmitResult {
   /** Epoch of the pre-dispatch journal position. */
   epoch?: string;
   ok: boolean;
+  /** T-104: the message's id when an agent's tab sent it to another agent's tab. */
+  messageId?: string;
   generation?: number;
   panelId: string;
   paneId?: string;
@@ -1576,11 +1621,20 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   id: boundary.nonEmptyString,
   name: boundary.nonEmptyString,
   nameIsDefault: boundary.optional(boundary.boolean),
+  move: boundary.optional(boundary.object({
+    state: boundary.enumeration('arriving', 'moving', 'moved'),
+    machine: boundary.nonEmptyString,
+    moveId: boundary.nonEmptyString,
+    at: boundary.nonEmptyString,
+  })),
   archived: boundary.optional(boundary.boolean),
   isPinned: boundary.optional(boundary.boolean),
   paused: boundary.optional(pausedMarkSchema),
   agent: agentSchema,
   agentProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, hash: boundary.string })),
+  effectiveProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, source: boundary.enumeration('agentProfile', 'lead-tab', 'agent') })),
+  launchCommandIgnored: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, next: boundary.nonEmptyString })),
+  terminalLead: boundary.optional(boundary.object({ refused: boundary.optional(boundary.nonEmptyString) })),
   internalSessionId: boundary.nonEmptyString,
   panelIds: boundary.jsonObject,
   launchCommand: boundary.optional(boundary.string),
@@ -1616,6 +1670,20 @@ export const runpaneSessionResultSchema: BoundarySchema<RunpaneSessionResult> = 
     keptPanes: boundary.array(boundary.object({ paneId: boundary.nonEmptyString, name: boundary.string, code: archiveBlockCodeSchema })),
     failedPanes: boundary.array(boundary.object({ paneId: boundary.nonEmptyString, name: boundary.string, error: boundary.string })),
   })),
+});
+const runpaneSessionProfileSwitchResultSchema: BoundarySchema<RunpaneSessionProfileSwitchResult> = boundary.object({
+  ok: boundary.literal(true),
+  session: orchestrationSessionRecordSchema,
+  previous: boundary.object({ agent: agentSchema, ref: boundary.optional(boundary.nonEmptyString) }),
+  effect: boundary.enumeration('current', 'kept', 'new-conversation'),
+  applied: boundary.enumeration('now', 'after-turn'),
+  generation: boundary.optional(boundary.number),
+});
+const runpaneSessionProfileReloadResultSchema: BoundarySchema<RunpaneSessionProfileReloadResult> = boundary.object({
+  ok: boundary.literal(true),
+  session: orchestrationSessionRecordSchema,
+  applied: boundary.enumeration('now', 'after-turn', 'snapshot-only'),
+  generation: boundary.optional(boundary.number),
 });
 const orchestrationPanelOverviewSchema = boundary.object({
   panelId: boundary.nonEmptyString,
@@ -2125,6 +2193,7 @@ export const panelSubmitResultSchema: BoundarySchema<PanelSubmitResult> = bounda
   nextCommand: boundary.optional(boundary.string),
   epoch: boundary.optional(boundary.string),
   generation: boundary.optional(boundary.number),
+  messageId: boundary.optional(boundary.string),
 });
 const panelSubmitComposerResultSchema: BoundarySchema<PanelSubmitComposerResult> = boundary.object({
   ok: boundary.boolean,
@@ -2585,12 +2654,14 @@ export async function runSessionsCreate(parsed: ParsedArgs): Promise<number> {
   return printSessionResult(result, parsed.json, 'Created');
 }
 
-export async function runSessionsGet(parsed: ParsedArgs): Promise<number> {
-  const selector = sessionSelectorFromParsed(parsed);
-  const result = await invokeDaemon('runpane:sessions:get', [selector], runpaneSessionResultSchema, {
+export function readNamedSession(parsed: ParsedArgs): Promise<RunpaneSessionResult> {
+  return invokeDaemon('runpane:sessions:get', [sessionSelectorFromParsed(parsed)], runpaneSessionResultSchema, {
     paneDir: parsed.paneDir,
   });
-  return printSessionResult(result, parsed.json, '');
+}
+
+export async function runSessionsGet(parsed: ParsedArgs): Promise<number> {
+  return printSessionResult(await readNamedSession(parsed), parsed.json, '');
 }
 
 export async function runSessionsUpdate(parsed: ParsedArgs): Promise<number> {
@@ -2616,6 +2687,54 @@ export async function runSessionsSetAgent(parsed: ParsedArgs): Promise<number> {
     paneDir: parsed.paneDir,
   });
   return printSessionResult(result, parsed.json, 'Updated agent for');
+}
+
+/** When a Switch or Reload takes effect, in words (T-171). */
+const PROFILE_APPLIED = {
+  now: 'its agent restarts on it now',
+  'after-turn': 'its agent restarts on it when it finishes the reply it is in',
+  'snapshot-only': 'its lead runs in a terminal that doesn\'t run through Agent Farm and keeps running as it is; tabs opened from now on take the new snapshot',
+} as const satisfies Record<RunpaneSessionProfileReloadResult['applied'], string>;
+
+export async function runSessionsSwitchProfile(parsed: ParsedArgs): Promise<number> {
+  const selector = sessionSelectorFromParsed(parsed);
+  if (!parsed.switchProfile) throw new Error('runpane sessions switch-profile requires --profile <ref>, such as --profile greenfield/orchestrator.');
+  const request: SessionProfileSwitchRequest = { selector, profile: parsed.switchProfile, newConversation: parsed.newConversation === true };
+  if (parsed.switchVariant) request.variant = parsed.switchVariant;
+  if (parsed.agent) request.agent = parsed.agent;
+  if (parsed.expectedRevision !== undefined) request.expectedRevision = parsed.expectedRevision;
+  const result = await invokeDaemon('runpane:sessions:switch-profile', [request], runpaneSessionProfileSwitchResultSchema, { paneDir: parsed.paneDir });
+  if (parsed.json) {
+    printJson(result);
+    return 0;
+  }
+  const ref = result.session.agentProfile?.ref ?? parsed.switchProfile;
+  if (result.effect === 'current') {
+    console.log(`${result.session.name} (${result.session.id}) already runs ${ref}; nothing changed.`);
+    return 0;
+  }
+  const conversation = result.effect === 'kept' ? 'the conversation is kept' : 'a new conversation starts, given the old transcript';
+  console.log(`Switched ${result.session.name} (${result.session.id}) to ${ref}: ${conversation}, and ${PROFILE_APPLIED[result.applied]}.`);
+  if (result.previous.ref) {
+    // Going back has the same effect as coming here: a new conversation needs the caller's word again (review #1863).
+    const back = `runpane sessions switch-profile --session ${result.session.id} --profile ${result.previous.ref}${result.previous.agent !== result.session.agent ? ` --agent ${result.previous.agent}` : ''}`;
+    console.log(result.effect === 'new-conversation'
+      ? `  to switch back (another new conversation; pass --new-conversation only with the person's OK): ${back} --new-conversation`
+      : `  to switch back: ${back}`);
+  }
+  return 0;
+}
+
+export async function runSessionsReloadProfile(parsed: ParsedArgs): Promise<number> {
+  const selector = sessionSelectorFromParsed(parsed);
+  const result = await invokeDaemon('runpane:sessions:reload-profile', [{ selector }], runpaneSessionProfileReloadResultSchema, { paneDir: parsed.paneDir });
+  if (parsed.json) {
+    printJson(result);
+    return 0;
+  }
+  const ref = result.session.agentProfile?.ref ?? result.session.effectiveProfile?.ref;
+  console.log(`Reloaded ${result.session.name} (${result.session.id})${ref ? ` on ${ref}` : ''}: ${PROFILE_APPLIED[result.applied]}.`);
+  return 0;
 }
 
 export async function runSessionsAssociate(parsed: ParsedArgs): Promise<number> {
@@ -3069,6 +3188,10 @@ function printSessionResult(result: RunpaneSessionResult, json: boolean, action:
   const prefix = action ? `${action} ` : '';
   console.log(`${prefix}${result.session.name} (${result.session.id})`);
   if (result.panelId) console.log(`  panel: ${result.panelId}`);
+  const effective = result.session.effectiveProfile;
+  if (effective) console.log(`  profile: ${effective.ref} (${effective.source === 'agentProfile' ? 'the Session\'s profile' : effective.source === 'lead-tab' ? 'what its lead tab starts' : 'the agent on its own'})`);
+  const ignored = result.session.launchCommandIgnored;
+  if (ignored) console.log(`  launchCommand names ${ignored.ref}, which nothing starts; to run it: ${ignored.next}`);
   if (result.panes) {
     console.log(`  archived ${result.panes.archivedPaneIds.length} Pane(s)`);
     for (const pane of result.panes.keptPanes) console.log(`  kept open: ${pane.name} (${pane.paneId}) ${pane.code}; check it with \`runpane panes archive --pane ${pane.paneId} --dry-run\``);
@@ -4253,6 +4376,16 @@ export async function runPanelsSubmit(parsed: ParsedArgs): Promise<number> {
   if (parsed.waitForResult && result.ok) {
     return waitForDispatchResult(parsed, { paneId: result.paneId, panelId: result.panelId, since: result.generation, epoch: result.epoch });
   }
+  if (parsed.awaitReply && result.ok) {
+    if (!result.messageId) {
+      throw new RunpaneError(
+        'ERR_AWAIT_REPLY_NOT_A_MESSAGE',
+        `Pane sent the text to panel ${result.panelId}, but not as an agent-to-agent message, so there is no reply to wait for.`,
+        'Run --await-reply from an agent\'s Pane tab (PANE_PANEL_ID set) to another agent\'s tab, without --source user.',
+      );
+    }
+    return waitForMessageReply(parsed, result.messageId);
+  }
 
   if (parsed.json) {
     printJson(result);
@@ -4261,6 +4394,7 @@ export async function runPanelsSubmit(parsed: ParsedArgs): Promise<number> {
     const verified = result.verifiedSubmitted ? ' verified' : ' unverified';
     console.log(`${verb} ${result.inputBytes} byte${result.inputBytes === 1 ? '' : 's'} via ${result.sequenceName} to panel ${result.panelId}.${verified}`);
     printDelivery(result.delivery);
+    if (result.messageId) console.log(`Message ${result.messageId}: the reply comes back to this tab as "reply: ${result.messageId} → …".`);
     if (result.blocked) {
       console.log(`Blocked: ${result.blocked.message}`);
     }
@@ -4574,6 +4708,7 @@ export function buildPanelInputRequest(parsed: ParsedArgs, command: 'input' | 's
     interrupt: parsed.interrupt || undefined,
     source: parsed.source === 'user' || parsed.source === 'agent' ? parsed.source : undefined,
     expectReport: command === 'submit' ? parsed.expectReport : undefined,
+    personWords: command === 'submit' && parsed.forPerson ? true : undefined,
   };
 }
 

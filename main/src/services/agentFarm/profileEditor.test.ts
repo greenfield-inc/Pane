@@ -312,8 +312,8 @@ describe('ProfileEditor: Pane\'s own plugins (A-3)', () => {
     const orchestrator = greenfield!.profiles.find(profile => profile.name === 'orchestrator')!;
     const subagents = orchestrator.tree.find(node => node.kind === 'folder' && node.label === 'Subagents');
     const links = subagents?.kind === 'folder' ? subagents.children.flatMap(node => (node.kind === 'subagent' ? [node] : [])) : [];
-    // J3: 13 launch links plus advisor, and no process-cleanup.
-    expect(links.filter(link => link.mode === 'launch')).toHaveLength(13);
+    // J3: 14 launch links (greenfield 0.1.1, in Agent Farm 0.3.2, adds ui-motion) plus advisor, and no process-cleanup.
+    expect(links.filter(link => link.mode === 'launch')).toHaveLength(14);
     expect(links.map(link => link.alias)).toContain('advisor');
     expect(links.map(link => link.alias)).not.toContain('process-cleanup');
     // Reviewer links implementer, whose own reviewer link is the cycle back.

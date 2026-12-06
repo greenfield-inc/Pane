@@ -2,10 +2,11 @@ import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
 import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { PausedGlyph } from '../ui/AgentStatusDot';
-import { SessionActivityIcon } from '../SessionActivity';
+import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { ProfileChangedDot } from '../SessionProfileMenu';
+import { SessionName } from '../SessionName';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
 import { RenameDialog } from '../CompactSessionMenu';
@@ -269,6 +270,10 @@ function MachineLabel({ machine, outage }: { machine: MachineRef; outage: Outage
   );
 }
 
+function paneLabel({ pane }: AllMachinesPane): string {
+  return pane.gitStatus?.prTitle || pane.name || 'Untitled';
+}
+
 /** What a tinted row's edge bar does for its machine's outage: pulses while it reconnects, dims once it is offline. */
 const tintPresence = (outage: OutagePhase | null) => (outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : undefined);
 
@@ -288,7 +293,7 @@ const spokenOutage = (outage: OutagePhase | null) => { const said = markOutage(o
 
 function PaneRow({ row, active, nested, run, onMenu, reorder }: { row: AllMachinesPane; active: boolean; nested: boolean; run: MachineRun; onMenu: (menu: RowMenu) => void; reorder?: RowReorder }) {
   const { pane, machine } = row;
-  const label = pane.gitStatus?.prTitle || pane.name || 'Untitled';
+  const label = paneLabel(row);
   const openMenu = (x: number, y: number) => { if (!machine.readOnly) onMenu({ x, y, machine, target: { kind: 'pane', row } }); };
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
   const tint = rowLook(profiles, active, machine, run, row.outage);
@@ -362,8 +367,24 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
   // The sidebar cursor shows this Session as it passes when it can show it here (T-116); other rows keep Enter.
   const instant = useRowShowsInstantly(machine.id) && !arriving;
   const windowMachine = useWindowMachineId();
+  // The row and its working spinner open the same way. Another of the owner's machines, shown from
+  // the mirror: engage it there, the view kept on screen (T-132).
+  const open = () => {
+    if (arriving) return;
+    if (instant && machine.id !== windowMachine) engageRemoteSession({ machineId: machine.id, sessionId: session.id }, 'click');
+    else void openOnMachine(machine.id, { kind: 'session', id: session.id, name: session.name });
+  };
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
   const spinning = profiles && !dimmed && row.activity === 'working';
+  // A working spinner sits above the row's open button, so hovering it shows its count and Panes; a click still opens the row (T-163).
+  const workingIconProps = row.activity === 'working'
+    ? {
+      working: row.workingPanes,
+      names: <WorkingPaneNames names={row.panes.flatMap(pane => pane.status === 'working' ? [paneLabel(pane)] : [])} />,
+      className: 'relative z-10',
+      onClick: open,
+    }
+    : { className: 'pointer-events-none' };
   const tint = rowLook(profiles, active, machine, run, row.outage);
   return (
     <div className="relative" data-row-key={row.key} {...reorder?.drag} onKeyDown={reorder?.onKeyDown}>
@@ -386,12 +407,7 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
           data-sidebar-item
           data-sidebar-key={`machine-session-${row.key}`}
           {...sessionCursorAttributes(machine.id, instant ? session.id : undefined)}
-          onClick={() => {
-            if (arriving) return;
-            // Another of the owner's machines, shown from the mirror: engage it there, the view kept on screen (T-132).
-            if (instant && machine.id !== windowMachine) engageRemoteSession({ machineId: machine.id, sessionId: session.id }, 'click');
-            else void openOnMachine(machine.id, { kind: 'session', id: session.id, name: session.name });
-          }}
+          onClick={open}
           aria-current={active ? 'page' : undefined}
           aria-disabled={arriving || undefined}
           title={arriving ? `${moveLabel}: it opens once it has arrived` : undefined}
@@ -435,15 +451,17 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
             </button>
             {dimmed
               ? <PausedGlyph size="sm" className="pointer-events-none flex-shrink-0" />
-              : <SessionActivityIcon state={row.activity} className="pointer-events-none" />}
+              : <SessionActivityIcon state={row.activity} {...workingIconProps} />}
           </>
         )}
-        <span className={cn('pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
+        {dimmed
+          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px] text-text-muted">{session.name}</span>
+          : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
         {profiles && session.isPinned && <PinnedMark />}
         {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), then the machine mark,
             which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
         {profiles && !dimmed && <ProfileChangedDot session={session} />}
-        {spinning && <SessionActivityIcon state="working" neutral className="pointer-events-none" />}
+        {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : (
@@ -452,9 +470,8 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
               sessionId={session.id}
               machineId={machine.id}
               collapseWhenEmpty={profiles}
-              otherwise={row.workingPanes > 0
-                ? <span className="text-[12px] tabular-nums text-text-secondary">{row.workingPanes} working</span>
-                : row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
+              // While Panes work the spinner alone says so, its count on hover (T-163); else the Session's Pane count.
+              otherwise={row.workingPanes === 0 && row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
             />
           </span>
         )}

@@ -10,6 +10,8 @@ import type { Loop, LoopSchedulePreview } from './loop';
 import type {
   OrchestrationSessionArchivedPanes,
   OrchestrationSessionOverview,
+  OrchestrationSessionProfileReload,
+  OrchestrationSessionProfileSwitch,
   OrchestrationSessionRecord,
 } from './orchestrationSession';
 
@@ -42,6 +44,16 @@ export interface RunpaneSessionResult {
   internalSessionId?: string;
   /** On `sessions update` with `archived: true`: what happened to each associated Pane. */
   panes?: OrchestrationSessionArchivedPanes;
+}
+
+/** `runpane sessions switch-profile` (T-171): what the switch did, and `previous` to switch back to. */
+export interface RunpaneSessionProfileSwitchResult extends OrchestrationSessionProfileSwitch {
+  ok: true;
+}
+
+/** `runpane sessions reload-profile` (T-171). */
+export interface RunpaneSessionProfileReloadResult extends OrchestrationSessionProfileReload {
+  ok: true;
 }
 
 export interface RunpaneSessionOverviewResult extends OrchestrationSessionOverview {
@@ -1525,6 +1537,12 @@ export interface RunpanePanelSubmitRequest {
   source?: 'user' | 'agent';
   /** The sender waits for a `runpane report`: journal `agent.report.missing` if the agent goes ready or exits without one. */
   expectReport?: boolean;
+  /** Write only while an agent, not the tab's shell, has the foreground; otherwise type nothing and return blocked (`agents send --session`). */
+  agentOnly?: boolean;
+  /** Pane's own line (an owed answer, a to-do message, a reply): never an agent-to-agent message, so it gets no M-n reply line. */
+  fromPane?: boolean;
+  /** `--for-person`: the person's own words an agent passes on (Autopilot's relay); sent as the person's, with no reply line. */
+  personWords?: boolean;
 }
 
 export type RunpanePanelVerification = 'observed' | 'unverifiable';
@@ -1566,6 +1584,8 @@ export interface RunpanePanelSubmitResult {
   warnings?: RunpanePromptWarning[];
   /** The report Pane now waits for (`expectReport`); absent when nothing was sent. */
   expectedReport?: TerminalExpectedReport;
+  /** T-104: the message's id when one agent's tab sent it to another; its reply comes back with `runpane reply`. */
+  messageId?: string;
   nextCommand?: string;
 }
 

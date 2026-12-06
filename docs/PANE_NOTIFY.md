@@ -47,17 +47,30 @@ is none the tab says so rather than open another Session's Q-n of that name. A
 card asked from outside Pane has no such place, so only a link by id opens
 another approval from it.
 
-Pane builds each approval's **Summary** from these fields (D-225), unless the
-asker linked its own `.html` Summary page (a worker's `--summary-file`, or
-`summary` in its `needs_you`). Agents write a card to read on its own: a
+Agents make sure the person has at least one HTML page that explains the
+decision. A card approving a plan, design or other HTML page that already
+explains it links that page. Otherwise it carries its own `.html` **Summary**
+page written for the person: a worker's `--summary-file`, or `summary` in a
+`needs_you` (a status file's, or one passed as `context`). It says what is
+being decided, the current state, what each option does, the risk of waiting
+and the recommendation, with images inlined and no scripts. Without one, Pane
+builds the Summary from these fields (D-225). Agents write a card to decide on
+its own, for a reader who never saw the Session: each item named by what it
+is, not only its id; the current state, what each option does and the risk of
+waiting; the system or document it changes, linked. It has a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
 on why it matters (up to 240 characters), 2 to 4 choices each with what it does
 (`detail`) and exactly one `recommended`, and links to every reference: files,
-PRs and other approvals. Every way of asking goes through one check
+PRs and other approvals. Its links are what the person reviews (PRs, HTML
+pages, mock-ups, screenshots), not files written for agents (Markdown briefs,
+status JSON, logs, handoff notes, review findings) unless the decision needs
+one. Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
 characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss, which `runpane notify` and
-`runpane report` print. A file the title, context, a question or an option
+and returns a warning for each softer miss (among them no Summary page and no
+linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
+`.txt` files), which `runpane
+notify` and `runpane report` print. A file the title, context, a question or an option
 names by absolute, `~/` or drive path (whole when it is in backticks or
 quotes, so spaces are fine) but no link opens is attached as a link, with a
 warning; when the card's 6 links are full it is refused instead
@@ -373,7 +386,12 @@ asker stopped waiting").
   accent only while it has focus, as a split's does. By keyboard, each
   question is one Tab stop: ↑ ↓ move and pick, Space picks the focused
   option, Tab goes to the next question and then the reply box, and ⌘↩ sends
-  from anywhere in the approval. With nothing picked or typed, ⇧↩ sends each
+  from anywhere in the approval. J and K move a highlight to the next and
+  previous option of the focused question without picking it, stopping at the
+  ends; it starts on the recommended option (else the first), and ↩ on an
+  option sends each question's pick, else its highlighted option, so ↩ with no
+  J or K sends what ⇧↩ would. J, K and ↩ never act in a text field or with
+  ⌘, Ctrl or ⌥ held. With nothing picked or typed, ⇧↩ sends each
   question's recommended option (its chip reads "Recommended · ⇧↩ sends");
   nothing starts picked, so it is the person's own key. When a question has no
   recommendation it sends nothing and says which. It never fires in a text
@@ -407,15 +425,22 @@ asker stopped waiting").
   Session, and a worker's or a Pane's item shows the tab that asked.
 - **The strip**: with Show outside Pane on, while Pane isn't in front, a borderless card at the bottom
   center of the screen with the pointer. It never takes keyboard focus when it
-  appears; click a choice to answer, or click its text field to type. After
+  appears; click a choice to answer, or click its text field to type. With
+  the pointer on it (or after a click), number keys answer, J and K move a
+  highlight between the choices (from the recommended one, stopping at the
+  ends) and ↩ sends the highlighted one. After
   you answer, it shows "Sent to <agent>" with **Undo** for 3 seconds before
   the agent gets it. Only one strip is ever on screen, oldest question first.
   **Open in Pane** brings Pane to the front on Approvals with that item
   selected.
 - **The round**: press ⌃⇧Space (Ctrl+Shift+Space on Windows and Linux) from
   any other app for a centered panel that works through the queue by
-  keyboard: nothing starts chosen; number keys or arrows choose, ↵ sends,
-  → skips, Tab adds a note (a note with no pick goes as a reply on its own),
+  keyboard: nothing starts chosen; number keys or arrows choose, J and K
+  move a highlight without choosing (stopping at the ends), and ↵ sends the
+  choice, else the highlighted one (it starts on the recommended choice, else
+  the first). A held ↵ answers once, and with a note typed and nothing chosen
+  ↵ never sends the highlight: → skips, Tab adds a note (a note with no pick
+  goes as a reply on its own),
   Esc closes.
 - **The menu bar or tray icon** shows an amber dot while questions wait. Its
   menu lists them and holds Show outside Pane, Pause for 1 hour, a way into

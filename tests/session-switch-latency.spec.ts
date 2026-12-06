@@ -1,15 +1,12 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { dismissDialogs, isolatedPane, launchIsolated, type IsolatedPane } from './isolatedPane';
+import { isolatedPane, type IsolatedPane } from './isolatedPane';
+import { endMark as sessionEndMark, launchWithScriptedAgent, seedChatSessions, withFakeClaude } from './scriptedChats';
+import { armVisibleProbe, readVisibleProbe } from './switchProbe';
 import type { SwitchMark } from '../shared/switchMarks';
-
-declare global {
-  /** The rAF probe's result for the switch in flight (switchTo below). */
-  var __paneSwitchProbe: ProbeResult | undefined;
-}
+import { windowsProgramToStart } from '../main/src/utils/windowsProgram';
 
 /**
  * Session switch latency and retained memory (T-87 Phase 0). Runs under
@@ -25,7 +22,6 @@ declare global {
  * To add a path (P1's arrow keys), add a Trigger; to add a case, add a Scenario.
  */
 
-const AGENT = path.resolve('main/src/services/chatTabs/testing/scriptedAgent.mjs');
 const OUT = path.resolve(process.env.SESSION_SWITCH_OUT ?? 'test-results/session-switch');
 const MAX_RETAINED_NODES_PER_SWITCH = 200;
 const RETENTION_SWITCHES = 50;
@@ -47,57 +43,10 @@ const PLAN: Array<{ size: Size; count: number; turns: number }> = [
   { size: 'xl', count: 2, turns: 500 },
 ];
 
-const endMark = (session: Seeded) => `END-MARK-${session.name}`;
-
-/** ACP updates the scripted agent replays on session/load: a long, realistic conversation. */
-function conversation(turns: number, mark: string): unknown[] {
-  const updates: unknown[] = [];
-  for (let turn = 0; turn < turns; turn++) {
-    const feature = `feature${turn % 11}`;
-    updates.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: `Turn ${turn}: please look at module ${turn % 37} and fix the failing test in \`src/${feature}.ts\`. Keep the API stable.` } });
-    for (const [kind, title] of [['read', `Read src/${feature}.ts`], ['execute', `pnpm vitest run src/${feature}.test.ts`]] as const) {
-      const toolCallId = `tool-${randomUUID()}`;
-      const output = Array.from({ length: 12 }, (_, line) => `${line + 1}  const value${line} = compute(${line}, options); // output line ${line}`).join('\n');
-      updates.push({ sessionUpdate: 'tool_call', toolCallId, title, kind, status: 'in_progress', rawInput: kind === 'execute' ? { command: title } : { file_path: title.slice(5) } });
-      updates.push({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: output } }] });
-    }
-    const text = [
-      `I found the problem in **${feature}**. The test failed because \`compute\` returned a stale value after the cache was cleared.`,
-      '',
-      '- The cache key ignored `options.locale`.',
-      '- `reset()` cleared the map but not the pending promise.',
-      '- The test relied on timer order.',
-      '',
-      '```ts',
-      `export function compute${turn}(input: number, options: Options): number {`,
-      '  const key = `${input}:${options.locale}`;',
-      '  const cached = cache.get(key);',
-      '  if (cached !== undefined) return cached;',
-      '  const value = expensive(input, options);',
-      '  cache.set(key, value);',
-      '  return value;',
-      '}',
-      '```',
-      '',
-      `Tests pass now (${(turn % 50) + 3} passed). ${turn === turns - 1 ? mark : ''}`,
-    ].join('\n');
-    updates.push({ sessionUpdate: 'agent_message_chunk', messageId: randomUUID(), content: { type: 'text', text } });
-  }
-  return updates;
-}
-
-/** A `claude` stand-in on PATH, so creating a Claude Session never runs a real one. */
-function withFakeClaude(pane: IsolatedPane): void {
-  const bin = path.join(pane.root, 'fake-bin');
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.999 (Claude Code)"; exit 0; fi\necho "stand-in claude"\nexit 1\n');
-  chmodSync(path.join(bin, 'claude'), 0o755);
-  pane.env.PATH = `${bin}${path.delimiter}${pane.env.PATH}`;
-}
+const endMark = (session: Seeded) => sessionEndMark(session.name);
 
 async function launch(pane: IsolatedPane, baseURL: string | undefined): Promise<{ app: ElectronApplication; page: Page }> {
-  const launched = await launchIsolated(pane, baseURL, { PANE_CHAT_TEST_AGENT: AGENT });
-  await dismissDialogs(launched.page);
+  const launched = await launchWithScriptedAgent(pane, baseURL);
   await launched.page.evaluate(() => { globalThis.__paneSwitchMarks = []; });
   return launched;
 }
@@ -112,56 +61,22 @@ function fixture(baseURL: string | undefined): Promise<Fixture> {
   seeded ??= (async () => {
     const pane = isolatedPane('session-switch');
     withFakeClaude(pane);
-    const store = path.join(pane.paneDir, 'scripted-agent');
-    const listStore = () => (existsSync(store) ? readdirSync(store) : []);
-    const sessions: Array<Seeded & { acp: string; turns: number }> = [];
-    const { app, page } = await launch(pane, baseURL);
-    try {
-      await page.evaluate(async () => { await window.electronAPI.config.update({ chatTabsEnabled: true }); });
-      for (const { size, count, turns } of PLAN) {
-        for (let index = 1; index <= count; index++) {
-          const name = `${size}-${String(index).padStart(2, '0')}`;
-          const before = new Set(listStore());
-          const view = await page.evaluate(async sessionName => {
-            const result = await window.electronAPI.orchestrationSessions.create({ name: sessionName, agent: 'claude' });
-            // SAFETY: orchestration-sessions:create returns an OrchestrationSessionView in `data` when it succeeds.
-            const data = result.data as { session: { id: string }; panel: { id: string } } | undefined;
-            if (!data) throw new Error(`Creating Session ${sessionName} failed: ${JSON.stringify(result)}`);
-            return { id: data.session.id, panelId: data.panel.id };
-          }, name);
-          const fresh = () => listStore().filter(file => !before.has(file));
-          // The chat's agent starts with the Session, or else once the Session is shown.
-          await expect.poll(() => fresh().length, { timeout: 8_000 }).toBeGreaterThan(0).catch(async () => {
-            await page.getByTestId(`orchestration-session-${view.id}`).click();
-            await expect.poll(() => fresh().length, { timeout: 20_000 }).toBeGreaterThan(0);
-          });
-          expect(fresh(), `one scripted-agent store for ${name}`).toHaveLength(1);
-          sessions.push({ name, ...view, size, messages: turns * 4, acp: fresh()[0].replace(/\.json$/, ''), turns });
-        }
-      }
-    } finally {
-      await app.close().catch(() => undefined);
-    }
-    for (const session of sessions) {
-      const file = path.join(store, `${session.acp}.json`);
-      const saved: { updates?: unknown[] } = JSON.parse(readFileSync(file, 'utf8'));
-      saved.updates = conversation(session.turns, endMark(session));
-      writeFileSync(file, JSON.stringify(saved));
-    }
+    const plan = PLAN.flatMap(({ size, count, turns }) => Array.from({ length: count }, (_, index) => ({ name: `${size}-${String(index + 1).padStart(2, '0')}`, size, turns })));
+    const created = await seedChatSessions(pane, baseURL, plan);
     // Each chat replays its new history once and saves its newest messages beside it (F-lite,
     // T-87), so after the next launch a Session the cursor passes over can show them without
     // starting its agent. A build without F-lite just starts and stops each agent here.
     const warm = await launch(pane, baseURL);
     try {
-      for (const session of sessions) {
+      for (const session of created) {
         await warm.page.getByTestId(`orchestration-session-${session.id}`).click();
-        await expect(warm.page.locator('[aria-label="Conversation messages"]').filter({ hasText: endMark(session) }).first()).toBeVisible({ timeout: 60_000 });
+        await expect(warm.page.locator('[aria-label="Conversation messages"]').filter({ hasText: sessionEndMark(session.name) }).first()).toBeVisible({ timeout: 60_000 });
       }
       await warm.page.waitForTimeout(2_000);
     } finally {
       await warm.app.close().catch(() => undefined);
     }
-    return { pane, sessions: sessions.map(({ name, id, panelId, size, messages }) => ({ name, id, panelId, size, messages })) };
+    return { pane, sessions: created.map((session, index) => ({ name: session.name, id: session.id, panelId: session.panelId, size: plan[index].size, messages: session.messages })) };
   })();
   return seeded;
 }
@@ -204,8 +119,6 @@ interface Sample {
   marks: Array<[string, number]>;
 }
 
-interface ProbeResult { input?: number; visible?: number; painted?: number; focused?: number; timedOut?: boolean }
-
 /** A Session's row: in the Sessions sidebar, or this machine's row in the All machines view (T-116). */
 type RowView = 'sessions' | 'all-machines';
 const rowFor = (page: Page, session: Seeded, view: RowView = 'sessions') => (view === 'sessions'
@@ -216,50 +129,9 @@ async function switchTo(page: Page, session: Seeded, trigger: Trigger, scenario:
   const row = rowFor(page, session, view);
   // An arrow moves from the focused row; scrolling the target first would not change that.
   if (trigger === 'click' || trigger === 'enter') await row.scrollIntoViewIfNeeded();
-  await page.evaluate(({ panelId, mark, focuses, probeMs }) => {
-    globalThis.__paneSwitchMarks = [];
-    const done: ProbeResult = {};
-    globalThis.__paneSwitchProbe = done;
-    const started = performance.now();
-    const input = (event: Event) => { done.input ??= event.timeStamp; };
-    window.addEventListener('click', input, { capture: true, once: true });
-    window.addEventListener('keydown', input, { capture: true, once: true });
-    const laidOut = (element: Element | null | undefined) => !!element && element.getClientRects().length > 0;
-    /** The last message's marker is inside the conversation's scroll viewport, not just somewhere in its text. */
-    const markerOnScreen = (region: Element) => {
-      if (!laidOut(region) || !region.textContent?.includes(mark)) return false;
-      const viewport = region.getBoundingClientRect();
-      const walker = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent?.includes(mark)) continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const text = range.getBoundingClientRect();
-        return text.height > 0 && text.bottom > viewport.top && text.top < viewport.bottom;
-      }
-      return false;
-    };
-    const tick = () => {
-      const now = performance.now();
-      const composer = document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`);
-      if (done.visible === undefined && laidOut(composer)) {
-        if (Array.from(document.querySelectorAll('[aria-label="Conversation messages"]')).some(markerOnScreen)) done.visible = now;
-      } else if (done.visible !== undefined && done.painted === undefined && now > done.visible) done.painted = now;
-      if (focuses && done.focused === undefined && composer && document.activeElement === composer) done.focused = now;
-      const finished = done.painted !== undefined && (!focuses || done.focused !== undefined);
-      if (finished || now - started > probeMs) {
-        done.timedOut = !finished;
-        window.removeEventListener('click', input, { capture: true });
-        window.removeEventListener('keydown', input, { capture: true });
-        return;
-      }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }, { panelId: session.panelId, mark: endMark(session), focuses: TRIGGERS[trigger].focuses, probeMs });
+  await armVisibleProbe(page, { panelId: session.panelId, mark: endMark(session), focuses: TRIGGERS[trigger].focuses, timeoutMs: probeMs });
   await TRIGGERS[trigger].run(page, row);
-  await page.waitForFunction(() => globalThis.__paneSwitchProbe?.timedOut !== undefined, undefined, { timeout: 90_000, polling: 50 });
-  const { done, marks } = await page.evaluate(() => ({ done: globalThis.__paneSwitchProbe ?? {}, marks: globalThis.__paneSwitchMarks ?? [] }));
+  const { done, marks } = await readVisibleProbe(page);
   const t0 = done.input ?? marks.find(mark => mark.name === 'open')?.t ?? NaN;
   const since = (t: number | undefined) => (t === undefined || Number.isNaN(t0) ? null : +(t - t0).toFixed(1));
   const ownPanel = (mark: SwitchMark) => mark.detail.panelId === session.panelId;
@@ -343,7 +215,7 @@ function summarize(samples: Sample[]): Summary[] {
 
 const ms = (value: number | null) => (value === null ? '–' : String(Math.round(value)));
 
-function markdown(summary: Summary[], retention: Retention | undefined, arrowRetention?: Retention, cursorRepeat: CursorRepeat[] = []): string {
+function markdown(summary: Summary[], retention: Retention | undefined, arrowRetention?: Retention, cursorRepeat: CursorRepeat[] = [], perChat?: PerChat[]): string {
   const lines = [
     '### Session switch latency (reported only)',
     '',
@@ -360,13 +232,17 @@ function markdown(summary: Summary[], retention: Retention | undefined, arrowRet
   if (retention) {
     lines.push('', `Retained after ${retention.switches} switches and a forced GC, per switch: **${retention.perSwitch.nodes} DOM nodes** (limit ${MAX_RETAINED_NODES_PER_SWITCH}), ${retention.perSwitch.listeners} listeners, ${retention.perSwitch.heapMB} MB heap.`);
   }
+  if (perChat?.length) {
+    lines.push('', '| Mounted chat | messages | elements in its conversation | DOM nodes over a short chat | heap over a short chat (MB) |', '|---|---|---|---|---|',
+      ...perChat.map(row => `| ${row.size} | ${row.messages} | ${row.regionElements} | ${row.nodesOverShort} | ${row.heapMBOverShort} |`));
+  }
   return `${lines.join('\n')}\n`;
 }
 
 interface Meta { commit: string; branch: string; platform: string; renderer: string; at: string }
 /** Held ↓ at key-repeat rate (D-6): keydown → the first frame with focus on the next row, and long tasks meanwhile. */
 interface CursorRepeat { view: RowView; presses: number; moved: number; p50: number | null; p95: number | null; longTasks: number; longestTask: number }
-interface Report { meta?: Meta; summary: Summary[]; samples: Sample[]; retention?: Retention; arrowRetention?: Retention; cursorRepeat?: CursorRepeat[] }
+interface Report { meta?: Meta; summary: Summary[]; samples: Sample[]; retention?: Retention; arrowRetention?: Retention; cursorRepeat?: CursorRepeat[]; perChat?: PerChat[] }
 const report: Report = { summary: [], samples: [] };
 
 /** Writes session-switch.json (every sample) and session-switch.md (the table); returns the table. */
@@ -374,13 +250,14 @@ function writeReport(): string {
   mkdirSync(OUT, { recursive: true });
   report.summary = summarize(report.samples);
   writeFileSync(path.join(OUT, 'session-switch.json'), JSON.stringify(report, null, 2));
-  const table = markdown(report.summary, report.retention, report.arrowRetention, report.cursorRepeat);
+  const table = markdown(report.summary, report.retention, report.arrowRetention, report.cursorRepeat, report.perChat);
   writeFileSync(path.join(OUT, 'session-switch.md'), table);
   return table;
 }
 
 function meta(): Meta {
-  const git = (args: string[]) => { try { return execFileSync('git', args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
+  // Named through windowsProgram (AGENTS.md): on Windows a bare `git` could run a git.exe from the repository.
+  const git = (args: string[]) => { try { return execFileSync(windowsProgramToStart('git'), args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
   return { commit: git(['rev-parse', 'HEAD']), branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), platform: `${process.platform}-${process.arch}`, renderer: 'production (frontend/dist via vite preview)', at: new Date().toISOString() };
 }
 
@@ -388,6 +265,8 @@ function meta(): Meta {
 // Memory: CDP forced GC, then the renderer's counters.
 
 interface Counters { heapMB: number; nodes: number; listeners: number }
+/** One mounted chat's cost: elements in its conversation region, and what opening it added over a short chat, after GC. */
+interface PerChat { size: Size; messages: number; regionElements: number; nodesOverShort: number; heapMBOverShort: number }
 interface Retention { switches: number; before: Counters; after: Counters; perSwitch: { nodes: number; listeners: number; heapMB: number } }
 
 async function countersAfterGc(app: ElectronApplication): Promise<Counters> {
@@ -409,7 +288,7 @@ async function countersAfterGc(app: ElectronApplication): Promise<Counters> {
 // ---------------------------------------------------------------------------
 
 test.afterAll(() => {
-  if (report.samples.length === 0 && !report.retention && !report.arrowRetention && !report.cursorRepeat) return;
+  if (report.samples.length === 0 && !report.retention && !report.arrowRetention && !report.cursorRepeat && !report.perChat) return;
   const table = writeReport();
   console.log(`\n${table}\nSamples: ${path.join(OUT, 'session-switch.json')}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, table);
@@ -1010,5 +889,34 @@ test('holding ↓ at 30 Hz over Sessions not read yet moves the cursor every pre
       writeReport();
       await app.close().catch(() => undefined);
     }
+  }
+});
+
+test('DOM nodes and heap per mounted chat (reported only)', async ({ baseURL }) => {
+  test.setTimeout(10 * 60_000);
+  const { pane, sessions } = await fixture(baseURL);
+  const [rest] = bySize(sessions, 'short');
+  const { app, page } = await launch(pane, baseURL);
+  const regionElements = () => page.evaluate(() => Math.max(0, ...Array.from(document.querySelectorAll('[aria-label="Conversation messages"]'))
+    .filter(region => region.getClientRects().length > 0).map(region => region.querySelectorAll('*').length)));
+  try {
+    const targets = [bySize(sessions, 'short')[1], bySize(sessions, 'long')[0], bySize(sessions, 'xl')[0]];
+    // Start every agent first, so an agent's start is not counted as the chat's.
+    for (const session of [rest, ...targets, rest]) await switchTo(page, session, 'click', 'per-chat-warmup');
+    const rows: PerChat[] = [];
+    for (const target of targets) {
+      await switchTo(page, rest, 'click', 'per-chat');
+      await page.waitForTimeout(500);
+      const base = await countersAfterGc(app);
+      const sample = await switchTo(page, target, 'click', 'per-chat');
+      expect(sample.visible, `per-chat: ${target.name} shows its last message`).not.toBeNull();
+      await page.waitForTimeout(500);
+      const shown = await countersAfterGc(app);
+      rows.push({ size: target.size, messages: target.messages, regionElements: await regionElements(), nodesOverShort: shown.nodes - base.nodes, heapMBOverShort: +(shown.heapMB - base.heapMB).toFixed(2) });
+    }
+    report.perChat = rows;
+  } finally {
+    writeReport();
+    await app.close().catch(() => undefined);
   }
 });

@@ -1996,7 +1996,7 @@ const CONTRACT_SECTION_11 = [
     "name": "panels submit",
     "summary": "Send and submit text to a terminal panel, including idle agent composers.",
     "usage": [
-      "runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--source user|agent] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json] [--pane-dir <path>]"
+      "runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--source user|agent] [--expect-report|--no-expect-report] [--for-person] [--wait|--await-reply] [--timeout <duration>] --yes [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "toolsets": [
@@ -2005,7 +2005,68 @@ const CONTRACT_SECTION_11 = [
     "jsonSchemas": [
       "panelSubmitRequest",
       "panelSubmitResult",
-      "dispatchWaitResult"
+      "dispatchWaitResult",
+      "messageWaitResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "reply",
+    "summary": "Answer a message another agent sent you: Pane types the reply into the sender's tab.",
+    "usage": [
+      "runpane reply <message> <text> [--input-file <path|->] [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "additive": true,
+    "toolsets": [
+      "core",
+      "panels",
+      "plugin"
+    ],
+    "jsonSchemas": [
+      "replyResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "messages list",
+    "summary": "List the agent-to-agent messages this tab sent or received, newest first.",
+    "usage": [
+      "runpane messages list [--panel <panel-id>] [--all] [--limit <count>] [--json] [--pane-dir <path>]"
+    ],
+    "toolsets": [
+      "panels"
+    ],
+    "jsonSchemas": [
+      "messageListResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "messages show",
+    "summary": "Show one agent-to-agent message and its replies.",
+    "usage": [
+      "runpane messages show <message> [--json] [--pane-dir <path>]"
+    ],
+    "toolsets": [
+      "panels"
+    ],
+    "jsonSchemas": [
+      "messageShowResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "messages wait",
+    "summary": "Wait for the reply to a message you sent, and print it.",
+    "usage": [
+      "runpane messages wait <message> [--timeout <duration>] [--json] [--pane-dir <path>]"
+    ],
+    "toolsets": [
+      "panels"
+    ],
+    "jsonSchemas": [
+      "messageWaitResult"
     ],
     "localControl": true
   },
@@ -2590,7 +2651,7 @@ const CONTRACT_SECTION_11 = [
     "name": "agents send",
     "summary": "Send a follow-up message to an agent and confirm it was submitted.",
     "usage": [
-      "runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]"
+      "runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "wrappers": [
@@ -2604,7 +2665,8 @@ const CONTRACT_SECTION_11 = [
     "jsonSchemas": [
       "agentSendResult"
     ],
-    "localControl": true
+    "localControl": true,
+    "otherMachines": true
   },
   {
     "name": "report",
@@ -2854,6 +2916,38 @@ const CONTRACT_SECTION_11 = [
     ],
     "jsonSchemas": [
       "sessionResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "sessions switch-profile",
+    "summary": "Switch the Agent Farm profile a Session's agent runs, as the Session's Switch profile menu does.",
+    "usage": [
+      "runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "core",
+      "sessions"
+    ],
+    "jsonSchemas": [
+      "sessionProfileSwitchResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "sessions reload-profile",
+    "summary": "Reload a Session's profile: its agent takes the profile's current files and keeps its conversation.",
+    "usage": [
+      "runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "core",
+      "sessions"
+    ],
+    "jsonSchemas": [
+      "sessionProfileReloadResult"
     ],
     "localControl": true
   },
@@ -3354,7 +3448,7 @@ const CONTRACT_SECTION_11 = [
     "name": "todos ask",
     "summary": "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
     "usage": [
-      "runpane todos ask <todo> <question> [--json] [--pane-dir <path>]"
+      "runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -3372,7 +3466,7 @@ const CONTRACT_SECTION_11 = [
     "name": "todos comment",
     "summary": "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
     "usage": [
-      "runpane todos comment <todo> <text> [--escalate] [--json] [--pane-dir <path>]"
+      "runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -3692,7 +3786,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--title",
       "value": "<title>",
-      "description": "Terminal tab title. Defaults to the selected agent title or Terminal."
+      "description": "Terminal tab title. Defaults to the selected agent title or Terminal. todos comment --escalate (and todos ask when it goes to the person): the person's card title, as notify takes it."
     },
     {
       "name": "--url",
@@ -3868,7 +3962,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--timeout",
       "value": "<duration>",
-      "description": "With --wait: give up after this long (30m, 2h; 0 waits without limit) and exit 124."
+      "description": "With --wait or --await-reply (or messages wait): give up after this long (30m, 2h; 0 waits without limit with --wait) and exit 124."
     },
     {
       "name": "--note",
@@ -4048,7 +4142,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--context",
       "value": "<text>",
-      "description": "notify: the card's subtitle: one or two sentences on why it matters (up to 240 characters)."
+      "description": "notify: the card's subtitle: one or two sentences on why it matters (up to 240 characters). todos comment --escalate (and todos ask when it goes to the person) take the same, for the person's card."
     },
     {
       "name": "--headline",
@@ -4063,7 +4157,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--choices",
       "value": "<json>",
-      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons."
+      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos comment --escalate (and todos ask when it goes to the person) take the same, as the person's card's buttons."
     },
     {
       "name": "--detail",
@@ -4123,7 +4217,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--questions",
       "value": "<json>",
-      "description": "notify --ui options, instead of --choices: 2 to 4 questions as a JSON array of {title, choices}, each with 1 to 9 choices and one pick. report --state blocked takes the same."
+      "description": "notify --ui options, instead of --choices: 2 to 4 questions as a JSON array of {title, choices}, each with 1 to 9 choices and one pick. report --state blocked takes the same. todos comment --escalate (and todos ask when it goes to the person) take the same."
     },
     {
       "name": "--took",
@@ -4264,6 +4358,21 @@ const CONTRACT_SECTION_12 = {
       "name": "--todo",
       "value": "<T-n>",
       "description": "notify, report and agents start: the to-do this card, report or agent works on."
+    },
+    {
+      "name": "--profile",
+      "value": "<ref>",
+      "description": "sessions switch-profile only: the Agent Farm profile to switch to, such as greenfield/orchestrator or pane/claude."
+    },
+    {
+      "name": "--variant",
+      "value": "<name>",
+      "description": "sessions switch-profile only: the profile's variant; short for --profile <ref>:<name>."
+    },
+    {
+      "name": "--expect-revision",
+      "value": "<n>",
+      "description": "sessions switch-profile only: refuse the switch if the Session's revision is no longer n."
     }
   ],
   "localBoolean": [
@@ -4397,7 +4506,7 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--all",
-      "description": "inbox ack only: clear every item of the --session."
+      "description": "inbox ack: clear every item of the --session; messages list: every message on this computer."
     },
     {
       "name": "--paused",
@@ -4446,6 +4555,18 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--web",
       "description": "runpane links create: print a start link in its https://runpane.com/open form, for web pages."
+    },
+    {
+      "name": "--await-reply",
+      "description": "panels submit only: wait for the receiving agent's `runpane reply` and print it. The reply is typed into your current tab (the Session's current orchestrator tab after a handoff) as well; act on it once, by its id."
+    },
+    {
+      "name": "--for-person",
+      "description": "panels submit only: the text is the person's own words this agent passes on; no reply line."
+    },
+    {
+      "name": "--new-conversation",
+      "description": "sessions switch-profile only: agree to a switch that starts a new conversation (another agent, or between Codex profiles), given the old transcript."
     }
   ]
 } as const;
@@ -4516,6 +4637,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]",
       "  runpane sessions pause|resume --session <id|name> [--json] [--pane-dir <path>]",
       "  runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]",
+      "  runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
+      "  runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
       "  runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]",
       "  runpane sessions detach --session <id|name> [--pane <pane-id>] [--json] [--pane-dir <path>]",
       "  runpane sessions overview --session <id|name> [--json] [--pane-dir <path>]",
@@ -4550,6 +4673,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels input --panel <panel-id> (--text <text>|--keys <name,...>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json]",
+      "  runpane reply <message> (<text>|--input-file <path|->) [--json]",
+      "  runpane messages list [--panel <panel-id>] [--all] | show <message> | wait <message> [--timeout <duration>] [--json]",
       "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--json]",
       "  runpane panels resume (--panel <panel-id>|--session <id|name>|--all-stopped) [--wait-ready] --yes [--json]",
       "  runpane panels pause --panel <panel-id> --yes [--json]",
@@ -4568,7 +4693,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane docs read --doc <path> [--json]",
       "  runpane agents start (--pane <pane-id> | --repo <selector> --name <name> [--base-branch <branch>]) (--agent <codex|claude|cursor|opencode|pi|agy>|--tool-command <command>) --prompt <task> --yes [--json] [--pane-dir <path>]",
       "  runpane agents status (--pane <pane-id>|--panel <panel-id>) [--limit <count>] [--json] [--pane-dir <path>]",
-      "  runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> --yes [--json] [--pane-dir <path>]",
+      "  runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> --yes [--json] [--pane-dir <path>]",
       "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary-file <path|->] [--question <text> [--choices <json>]] [--json]",
       "  runpane notify --ui <options|approve|ask|info> --title <text> [--choices <json>] [--relays <item>] [--resume <id>] [--took <id|Q-n> <answer|question>] [--update <id|Q-n> ...] [--close <id|Q-n>] [--json]",
       "  runpane inbox [--session <id|name>] [--json]",
@@ -5345,7 +5470,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "panels submit": [
       "Usage:",
-      "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json]",
+      "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--expect-report|--no-expect-report] [--for-person] [--wait|--await-reply] [--timeout <duration>] --yes [--json]",
       "",
       "Sends text to a terminal panel and normalizes the final terminal Enter to CR. Use this for ordinary prompt answers and shell commands.",
       "",
@@ -5371,7 +5496,12 @@ const CONTRACT_SECTION_13 = {
       "  --no-expect-report             Fire-and-forget: no agent.report.missing if the agent ends without reporting",
       "  --wait                         Block until this panel reports, misses its report, waits on a prompt, or exits;",
       "                                 print one JSON line (exit 0 report, 3 missing, 4 blocked, 5 exited, 124 timeout)",
-      "  --timeout <duration>           With --wait: give up after this long (30m, 2h)",
+      "  --for-person                   The person's own words this agent passes on: sent as the person's, no reply line",
+      "  --await-reply                  From an agent's tab: block until the receiver answers with `runpane reply`, then",
+      "                                 print the reply (exit 0, or 124 after --timeout). Not with --wait.",
+      "                                 The reply is typed into your current tab as well (after a Session",
+      "                                 handoff, the new orchestrator tab): act on it once, by its id.",
+      "  --timeout <duration>           With --wait or --await-reply: give up after this long (30m, 2h)",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
       "  --json                         Print machine-readable output",
       "  --yes                          Skip confirmation for this mutating command",
@@ -5534,6 +5664,35 @@ const CONTRACT_SECTION_13 = {
       "  --from-json <path|->         Read structured JSON from a file or stdin.",
       "  --pane <pane-id>             User-visible Pane to associate or detach.",
       "  --agent <codex|claude|cursor|opencode|pi|agy>  Agent terminal to use.",
+      "  --json                       Print JSON output."
+    ],
+    "sessions switch-profile": [
+      "Usage:",
+      "runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
+      "",
+      "Switches the Session's agent to another Agent Farm profile, as its Switch profile menu does.",
+      "Between Claude profiles the conversation is kept; a switch that starts a new conversation",
+      "(another agent, or between Codex profiles) needs --new-conversation. The agent restarts on the",
+      "profile when it finishes the reply it is in, so a Session's own lead can run this.",
+      "",
+      "Options:",
+      "  --session <id|name>          Named Session id or exact name.",
+      "  --profile <ref>              The profile to switch to, such as greenfield/orchestrator or pane/claude.",
+      "  --variant <name>             The profile's variant; short for --profile <ref>:<name>.",
+      "  --agent <claude|codex>       The agent a variant runs, when Pane can't tell.",
+      "  --new-conversation           Agree to a switch that starts a new conversation.",
+      "  --expect-revision <n>        Refuse the switch if the Session changed since you read revision n.",
+      "  --json                       Print JSON output."
+    ],
+    "sessions reload-profile": [
+      "Usage:",
+      "runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
+      "",
+      "Reloads the Session's profile, as its Reload profile menu does: the agent takes the profile's",
+      "current files and keeps its conversation, when it finishes the reply it is in.",
+      "",
+      "Options:",
+      "  --session <id|name>          Named Session id or exact name.",
       "  --json                       Print JSON output."
     ],
     "sessions associate": [
@@ -5848,7 +6007,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "agents send": [
       "Usage:",
-      "  runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]",
+      "  runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]",
       "",
       "Send a follow-up message to an agent and confirm it was submitted.",
       "",
@@ -5864,7 +6023,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions": [
       "Usage:",
-      "  runpane sessions <list|create|get|update|set-agent|associate|detach|overview|pause|resume> [options]",
+      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume> [options]",
       "",
       "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
     ],
@@ -5917,6 +6076,12 @@ const CONTRACT_SECTION_13 = {
       "",
       "Asks the person a question, or tells them something, in Pane, and",
       "prints their answer. The call waits until they answer; --ui info returns at once.",
+      "Write the card to decide on its own: the person may never have seen your Session. Name each",
+      "item by what it is, not only its id; give the current state, what each option does and the",
+      "risk of waiting; name what it changes and link the source. Bare ids (\"F-8\") get a warning.",
+      "Make sure an HTML page explains the decision: link the plan or design that does, or give the card",
+      "a Summary page (summary in a needs_you --context, or a worker's --summary-file). Link what they",
+      "review (PRs, pages, mock-ups, screenshots), not agent files (briefs, status JSON, logs).",
       "Inside a Pane terminal the question names its Pane from PANE_SESSION_ID and PANE_PANEL_ID.",
       "When Pane is not running it prints an unavailable result: ask in the terminal instead.",
       "A typed reply comes back as a reply result (or a `reply:` line in your tab), recorded as the",
@@ -7069,8 +7234,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane todos show <todo> [--json] [--pane-dir <path>]",
       "  runpane todos list [--all] [--status <status>] [--json] [--pane-dir <path>]",
       "  runpane todos assign <todo> [--panel <tab-id>] [--json] [--pane-dir <path>]",
-      "  runpane todos ask <todo> <question> [--json] [--pane-dir <path>]",
-      "  runpane todos comment <todo> <text> [--escalate] [--json] [--pane-dir <path>]",
+      "  runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]",
+      "  runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]",
       "  runpane todos review <todo> [--summary <text>] [--no-attachments <why>] [--json] [--pane-dir <path>]",
       "  runpane todos done <todo> [--person-said <words>] [--json] [--pane-dir <path>]",
       "  runpane todos drop <todo> [--reason <text>] [--json] [--pane-dir <path>]",
@@ -7217,43 +7382,63 @@ const CONTRACT_SECTION_13 = {
     ],
     "todos ask": [
       "Usage:",
-      "  runpane todos ask <todo> <question> [--json] [--pane-dir <path>]",
+      "  runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]",
       "",
       "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which.",
+      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
       "",
       "Rules:",
       "  - When you need an answer, ask the to-do's requester first with `runpane todos ask`; Pane routes it to the person only when the requester is the person or can't answer. Don't post your own notify card for a to-do's question.",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
       "",
+      "Asking an agent requester is plain text in its tab, never an approval: card fields",
+      "apply only when the question comes to the person (the requester is the person or gone).",
+      "The card follows notify's rules: Pane refuses a title over 160 characters or with a line break,",
+      "and two recommended options; softer misses print as warnings on stderr.",
+      "",
       "Options:",
       "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
       "  <question>                     The question, standing on its own.",
+      "  --title <text>                 The person's card title, one line (about 80 to 100 characters)",
+      "  --context <text>               The card's subtitle: one or two sentences (up to 240 characters)",
+      "  --choices <json>               The card's buttons, as notify takes them: 1 to 9 of",
+      "                                 [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
+      "  --questions <json>             Instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
-      "Example:",
-      "  runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json"
+      "Examples:",
+      "  runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json",
+      "  runpane todos ask T-12 \"Agent Farm 0.3.0 drops the old profile names, so with Profiles off a Session asking for one fails.\" --title 'Ship Agent Farm 0.3.0 to everyone, retiring old profile names?' --context 'With Profiles off, old names fail; that bends D-474 (off = main).' --choices '[{\"label\":\"Accept as an exception\",\"detail\":\"Clear error naming the new profiles\",\"recommended\":true},{\"label\":\"Bundle both\",\"detail\":\"Two copies to maintain\"}]'"
     ],
     "todos comment": [
       "Usage:",
-      "  runpane todos comment <todo> <text> [--escalate] [--json] [--pane-dir <path>]",
+      "  runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]",
       "",
       "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead.",
+      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
       "",
       "Rules:",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
+      "",
+      "The card follows notify's rules: Pane refuses a title over 160 characters or with a line break,",
+      "and two recommended options; softer misses print as warnings on stderr.",
       "",
       "Options:",
       "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
       "  <text>                         The message, in Markdown; at most 2,000 characters.",
       "  --escalate                     From the requester: you can't settle it, so Pane asks the person.",
+      "  --title <text>                 The person's card title, one line (about 80 to 100 characters)",
+      "  --context <text>               The card's subtitle: one or two sentences (up to 240 characters)",
+      "  --choices <json>               The card's buttons, as notify takes them: 1 to 9 of",
+      "                                 [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
+      "  --questions <json>             Instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
-      "Example:",
-      "  runpane todos comment T-12 \"Sheet done; approvals next.\" --json"
+      "Examples:",
+      "  runpane todos comment T-12 \"Sheet done; approvals next.\" --json",
+      "  runpane todos comment T-12 \"It bends D-474, so it is the person's call.\" --escalate --title 'Ship Agent Farm 0.3.0 to everyone, retiring old profile names?' --choices '[{\"label\":\"Accept as an exception\",\"detail\":\"Clear error naming the new profiles\",\"recommended\":true},{\"label\":\"Bundle both\",\"detail\":\"Two copies to maintain\"}]'"
     ],
     "todos review": [
       "Usage:",
@@ -7262,19 +7447,25 @@ const CONTRACT_SECTION_13 = {
       "Send a to-do to the person for review: Pane shows a review card with its attachments.",
       "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
       "",
+      "The summary is the card's subtitle: the person decides from it alone, without the Session. Write it in three parts, one per line:",
+      "  <a headline of what was built, in plain words>",
+      "  Try it: <steps the person can follow to see it working>",
+      "  Accept means: <which PRs merge and in what order, and what blocks them, in words>",
+      "Name what an id is beside it (\"T-87 (the base switching PR)\"), never a bare T-n, Q-n, D-n or #n. Pane posts the card anyway and prints a warning for each part missing and each bare id.",
+      "",
       "Rules:",
       "  - `runpane todos review` needs at least one attachment, or `--no-attachments \"<why>\"` when there is truly nothing to show.",
       "  - Attach every plan, mock-up, design, PR, findings or decision page to its to-do with `runpane todos attach` as soon as it exists, not at the end: the person reviews the to-do from its attachments.",
       "",
       "Options:",
       "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
-      "  --summary <text>               What changed and what to look at, in a few lines.",
+      "  --summary <text>               A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line.",
       "  --no-attachments <why>         Why there is nothing to attach; required when the to-do has no attachments.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Example:",
-      "  runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+      "  runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
     ],
     "todos done": [
       "Usage:",
@@ -7395,6 +7586,73 @@ const CONTRACT_SECTION_13 = {
       "",
       "Example:",
       "  runpane todos wake T-12 --json"
+    ],
+    "reply": [
+      "Usage:",
+      "  runpane reply <message> (<text>|--input-file <path|->) [--json] [--pane-dir <path>]",
+      "",
+      "Answer a message another agent sent you: Pane types the reply into the sender's tab.",
+      "Its tab shows `reply: M-12 → \"<text>\" (from <you>)`. Pane resumes a tab that is down, waits for a busy one, and",
+      "follows a Session's orchestrator to its current tab, even when the sender's --await-reply call also returned it.",
+      "",
+      "Rules:",
+      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13).",
+      "",
+      "Options:",
+      "  <message>                      The message id from its reply line, such as M-12.",
+      "  <text>                         The reply; at most 8,000 characters.",
+      "  --input-file <path|->          Read the reply from a file or stdin.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane reply M-12 \"Yes: the API is frozen until Friday.\" --json"
+    ],
+    "messages list": [
+      "Usage:",
+      "  runpane messages list [--panel <panel-id>] [--all] [--limit <count>] [--json] [--pane-dir <path>]",
+      "",
+      "List the agent-to-agent messages this tab sent or received, newest first, with their state and replies.",
+      "",
+      "Options:",
+      "  --panel <panel-id>             The tab whose messages to list (default: this tab).",
+      "  --all                          List every message on this computer.",
+      "  --limit <count>                At most this many (default 50).",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane messages list --json"
+    ],
+    "messages show": [
+      "Usage:",
+      "  runpane messages show <message> [--json] [--pane-dir <path>]",
+      "",
+      "Show one agent-to-agent message, its state, and its replies.",
+      "",
+      "Options:",
+      "  <message>                      The message id, such as M-12.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane messages show M-12 --json"
+    ],
+    "messages wait": [
+      "Usage:",
+      "  runpane messages wait <message> [--timeout <duration>] [--json] [--pane-dir <path>]",
+      "",
+      "Wait for the reply to a message you sent, and print it (exit 0), or exit 124 after --timeout.",
+      "The reply is typed into your current tab (the Session's current orchestrator tab after a handoff) as well, so act on it once, by its id, from whichever reaches you first.",
+      "",
+      "Options:",
+      "  <message>                      The id `panels submit` returned as messageId, such as M-12.",
+      "  --timeout <duration>           Give up after this long (30m, 2h); default a day.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane messages wait M-12 --timeout 30m --json"
     ]
   },
   "pip": {
@@ -7441,6 +7699,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels input --panel <panel-id> (--text <text>|--keys <name,...>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json]",
+      "  python -m runpane reply <message> (<text>|--input-file <path|->) [--json]",
+      "  python -m runpane messages list [--panel <panel-id>] [--all] | show <message> | wait <message> [--timeout <duration>] [--json]",
       "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--json]",
       "  runpane panels resume (--panel <panel-id>|--session <id|name>|--all-stopped) [--wait-ready] --yes [--json]",
       "  runpane panels pause --panel <panel-id> --yes [--json]",
@@ -7459,7 +7719,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane docs read --doc <path> [--json]",
       "  runpane agents start (--pane <pane-id> | --repo <selector> --name <name> [--base-branch <branch>]) (--agent <codex|claude|cursor|opencode|pi|agy>|--tool-command <command>) --prompt <task> --yes [--json] [--pane-dir <path>]",
       "  runpane agents status (--pane <pane-id>|--panel <panel-id>) [--limit <count>] [--json] [--pane-dir <path>]",
-      "  runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> --yes [--json] [--pane-dir <path>]",
+      "  runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> --yes [--json] [--pane-dir <path>]",
       "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary-file <path|->] [--question <text> [--choices <json>]] [--json]",
       "  runpane notify --ui <options|approve|ask|info> --title <text> [--choices <json>] [--relays <item>] [--resume <id>] [--took <id|Q-n> <answer|question>] [--update <id|Q-n> ...] [--close <id|Q-n>] [--json]",
       "  runpane inbox [--session <id|name>] [--json]",
@@ -8222,7 +8482,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "panels submit": [
       "Usage:",
-      "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json]",
+      "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--expect-report|--no-expect-report] [--for-person] [--wait|--await-reply] [--timeout <duration>] --yes [--json]",
       "",
       "Sends text to a terminal panel and normalizes the final terminal Enter to CR. Use this for ordinary prompt answers and shell commands.",
       "",
@@ -8248,7 +8508,12 @@ const CONTRACT_SECTION_13 = {
       "  --no-expect-report             Fire-and-forget: no agent.report.missing if the agent ends without reporting",
       "  --wait                         Block until this panel reports, misses its report, waits on a prompt, or exits;",
       "                                 print one JSON line (exit 0 report, 3 missing, 4 blocked, 5 exited, 124 timeout)",
-      "  --timeout <duration>           With --wait: give up after this long (30m, 2h)",
+      "  --for-person                   The person's own words this agent passes on: sent as the person's, no reply line",
+      "  --await-reply                  From an agent's tab: block until the receiver answers with `runpane reply`, then",
+      "                                 print the reply (exit 0, or 124 after --timeout). Not with --wait.",
+      "                                 The reply is typed into your current tab as well (after a Session",
+      "                                 handoff, the new orchestrator tab): act on it once, by its id.",
+      "  --timeout <duration>           With --wait or --await-reply: give up after this long (30m, 2h)",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
       "  --json                         Print machine-readable output",
       "  --yes                          Skip confirmation for this mutating command",
@@ -8411,6 +8676,35 @@ const CONTRACT_SECTION_13 = {
       "  --from-json <path|->         Read structured JSON from a file or stdin.",
       "  --pane <pane-id>             User-visible Pane to associate or detach.",
       "  --agent <codex|claude|cursor|opencode|pi|agy>  Agent terminal to use.",
+      "  --json                       Print JSON output."
+    ],
+    "sessions switch-profile": [
+      "Usage:",
+      "python -m runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
+      "",
+      "Switches the Session's agent to another Agent Farm profile, as its Switch profile menu does.",
+      "Between Claude profiles the conversation is kept; a switch that starts a new conversation",
+      "(another agent, or between Codex profiles) needs --new-conversation. The agent restarts on the",
+      "profile when it finishes the reply it is in, so a Session's own lead can run this.",
+      "",
+      "Options:",
+      "  --session <id|name>          Named Session id or exact name.",
+      "  --profile <ref>              The profile to switch to, such as greenfield/orchestrator or pane/claude.",
+      "  --variant <name>             The profile's variant; short for --profile <ref>:<name>.",
+      "  --agent <claude|codex>       The agent a variant runs, when Pane can't tell.",
+      "  --new-conversation           Agree to a switch that starts a new conversation.",
+      "  --expect-revision <n>        Refuse the switch if the Session changed since you read revision n.",
+      "  --json                       Print JSON output."
+    ],
+    "sessions reload-profile": [
+      "Usage:",
+      "python -m runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
+      "",
+      "Reloads the Session's profile, as its Reload profile menu does: the agent takes the profile's",
+      "current files and keeps its conversation, when it finishes the reply it is in.",
+      "",
+      "Options:",
+      "  --session <id|name>          Named Session id or exact name.",
       "  --json                       Print JSON output."
     ],
     "sessions associate": [
@@ -8701,14 +8995,14 @@ const CONTRACT_SECTION_13 = {
     ],
     "agents send": [
       "Usage:",
-      "  runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]",
+      "  runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]",
       "",
       "`runpane agents send` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest agents send"
     ],
     "sessions": [
       "Usage:",
-      "  runpane sessions <list|create|get|update|set-agent|associate|detach|overview|pause|resume> [options]",
+      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume> [options]",
       "",
       "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
     ],
@@ -8761,6 +9055,12 @@ const CONTRACT_SECTION_13 = {
       "",
       "Asks the person a question, or tells them something, in Pane, and",
       "prints their answer. The call waits until they answer; --ui info returns at once.",
+      "Write the card to decide on its own: the person may never have seen your Session. Name each",
+      "item by what it is, not only its id; give the current state, what each option does and the",
+      "risk of waiting; name what it changes and link the source. Bare ids (\"F-8\") get a warning.",
+      "Make sure an HTML page explains the decision: link the plan or design that does, or give the card",
+      "a Summary page (summary in a needs_you --context, or a worker's --summary-file). Link what they",
+      "review (PRs, pages, mock-ups, screenshots), not agent files (briefs, status JSON, logs).",
       "Inside a Pane terminal the question names its Pane from PANE_SESSION_ID and PANE_PANEL_ID.",
       "When Pane is not running it prints an unavailable result: ask in the terminal instead.",
       "A typed reply comes back as a reply result (or a `reply:` line in your tab), recorded as the",
@@ -9695,8 +9995,8 @@ const CONTRACT_SECTION_13 = {
       "  python -m runpane todos show <todo> [--json] [--pane-dir <path>]",
       "  python -m runpane todos list [--all] [--status <status>] [--json] [--pane-dir <path>]",
       "  python -m runpane todos assign <todo> [--panel <tab-id>] [--json] [--pane-dir <path>]",
-      "  python -m runpane todos ask <todo> <question> [--json] [--pane-dir <path>]",
-      "  python -m runpane todos comment <todo> <text> [--escalate] [--json] [--pane-dir <path>]",
+      "  python -m runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]",
+      "  python -m runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]",
       "  python -m runpane todos review <todo> [--summary <text>] [--no-attachments <why>] [--json] [--pane-dir <path>]",
       "  python -m runpane todos done <todo> [--person-said <words>] [--json] [--pane-dir <path>]",
       "  python -m runpane todos drop <todo> [--reason <text>] [--json] [--pane-dir <path>]",
@@ -9843,43 +10143,63 @@ const CONTRACT_SECTION_13 = {
     ],
     "todos ask": [
       "Usage:",
-      "  python -m runpane todos ask <todo> <question> [--json] [--pane-dir <path>]",
+      "  python -m runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]",
       "",
       "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which.",
+      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
       "",
       "Rules:",
       "  - When you need an answer, ask the to-do's requester first with `runpane todos ask`; Pane routes it to the person only when the requester is the person or can't answer. Don't post your own notify card for a to-do's question.",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
       "",
+      "Asking an agent requester is plain text in its tab, never an approval: card fields",
+      "apply only when the question comes to the person (the requester is the person or gone).",
+      "The card follows notify's rules: Pane refuses a title over 160 characters or with a line break,",
+      "and two recommended options; softer misses print as warnings on stderr.",
+      "",
       "Options:",
       "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
       "  <question>                     The question, standing on its own.",
+      "  --title <text>                 The person's card title, one line (about 80 to 100 characters)",
+      "  --context <text>               The card's subtitle: one or two sentences (up to 240 characters)",
+      "  --choices <json>               The card's buttons, as notify takes them: 1 to 9 of",
+      "                                 [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
+      "  --questions <json>             Instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
-      "Example:",
-      "  python -m runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json"
+      "Examples:",
+      "  python -m runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json",
+      "  python -m runpane todos ask T-12 \"Agent Farm 0.3.0 drops the old profile names, so with Profiles off a Session asking for one fails.\" --title 'Ship Agent Farm 0.3.0 to everyone, retiring old profile names?' --context 'With Profiles off, old names fail; that bends D-474 (off = main).' --choices '[{\"label\":\"Accept as an exception\",\"detail\":\"Clear error naming the new profiles\",\"recommended\":true},{\"label\":\"Bundle both\",\"detail\":\"Two copies to maintain\"}]'"
     ],
     "todos comment": [
       "Usage:",
-      "  python -m runpane todos comment <todo> <text> [--escalate] [--json] [--pane-dir <path>]",
+      "  python -m runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]",
       "",
       "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead.",
+      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
       "",
       "Rules:",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
+      "",
+      "The card follows notify's rules: Pane refuses a title over 160 characters or with a line break,",
+      "and two recommended options; softer misses print as warnings on stderr.",
       "",
       "Options:",
       "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
       "  <text>                         The message, in Markdown; at most 2,000 characters.",
       "  --escalate                     From the requester: you can't settle it, so Pane asks the person.",
+      "  --title <text>                 The person's card title, one line (about 80 to 100 characters)",
+      "  --context <text>               The card's subtitle: one or two sentences (up to 240 characters)",
+      "  --choices <json>               The card's buttons, as notify takes them: 1 to 9 of",
+      "                                 [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
+      "  --questions <json>             Instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
-      "Example:",
-      "  python -m runpane todos comment T-12 \"Sheet done; approvals next.\" --json"
+      "Examples:",
+      "  python -m runpane todos comment T-12 \"Sheet done; approvals next.\" --json",
+      "  python -m runpane todos comment T-12 \"It bends D-474, so it is the person's call.\" --escalate --title 'Ship Agent Farm 0.3.0 to everyone, retiring old profile names?' --choices '[{\"label\":\"Accept as an exception\",\"detail\":\"Clear error naming the new profiles\",\"recommended\":true},{\"label\":\"Bundle both\",\"detail\":\"Two copies to maintain\"}]'"
     ],
     "todos review": [
       "Usage:",
@@ -9888,19 +10208,25 @@ const CONTRACT_SECTION_13 = {
       "Send a to-do to the person for review: Pane shows a review card with its attachments.",
       "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
       "",
+      "The summary is the card's subtitle: the person decides from it alone, without the Session. Write it in three parts, one per line:",
+      "  <a headline of what was built, in plain words>",
+      "  Try it: <steps the person can follow to see it working>",
+      "  Accept means: <which PRs merge and in what order, and what blocks them, in words>",
+      "Name what an id is beside it (\"T-87 (the base switching PR)\"), never a bare T-n, Q-n, D-n or #n. Pane posts the card anyway and prints a warning for each part missing and each bare id.",
+      "",
       "Rules:",
       "  - `runpane todos review` needs at least one attachment, or `--no-attachments \"<why>\"` when there is truly nothing to show.",
       "  - Attach every plan, mock-up, design, PR, findings or decision page to its to-do with `runpane todos attach` as soon as it exists, not at the end: the person reviews the to-do from its attachments.",
       "",
       "Options:",
       "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
-      "  --summary <text>               What changed and what to look at, in a few lines.",
+      "  --summary <text>               A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line.",
       "  --no-attachments <why>         Why there is nothing to attach; required when the to-do has no attachments.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Example:",
-      "  python -m runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+      "  python -m runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
     ],
     "todos done": [
       "Usage:",
@@ -10021,6 +10347,73 @@ const CONTRACT_SECTION_13 = {
       "",
       "Example:",
       "  python -m runpane todos wake T-12 --json"
+    ],
+    "reply": [
+      "Usage:",
+      "  python -m runpane reply <message> (<text>|--input-file <path|->) [--json] [--pane-dir <path>]",
+      "",
+      "Answer a message another agent sent you: Pane types the reply into the sender's tab.",
+      "Its tab shows `reply: M-12 → \"<text>\" (from <you>)`. Pane resumes a tab that is down, waits for a busy one, and",
+      "follows a Session's orchestrator to its current tab, even when the sender's --await-reply call also returned it.",
+      "",
+      "Rules:",
+      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13).",
+      "",
+      "Options:",
+      "  <message>                      The message id from its reply line, such as M-12.",
+      "  <text>                         The reply; at most 8,000 characters.",
+      "  --input-file <path|->          Read the reply from a file or stdin.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  python -m runpane reply M-12 \"Yes: the API is frozen until Friday.\" --json"
+    ],
+    "messages list": [
+      "Usage:",
+      "  python -m runpane messages list [--panel <panel-id>] [--all] [--limit <count>] [--json] [--pane-dir <path>]",
+      "",
+      "List the agent-to-agent messages this tab sent or received, newest first, with their state and replies.",
+      "",
+      "Options:",
+      "  --panel <panel-id>             The tab whose messages to list (default: this tab).",
+      "  --all                          List every message on this computer.",
+      "  --limit <count>                At most this many (default 50).",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  python -m runpane messages list --json"
+    ],
+    "messages show": [
+      "Usage:",
+      "  python -m runpane messages show <message> [--json] [--pane-dir <path>]",
+      "",
+      "Show one agent-to-agent message, its state, and its replies.",
+      "",
+      "Options:",
+      "  <message>                      The message id, such as M-12.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  python -m runpane messages show M-12 --json"
+    ],
+    "messages wait": [
+      "Usage:",
+      "  python -m runpane messages wait <message> [--timeout <duration>] [--json] [--pane-dir <path>]",
+      "",
+      "Wait for the reply to a message you sent, and print it (exit 0), or exit 124 after --timeout.",
+      "The reply is typed into your current tab (the Session's current orchestrator tab after a handoff) as well, so act on it once, by its id, from whichever reaches you first.",
+      "",
+      "Options:",
+      "  <message>                      The id `panels submit` returned as messageId, such as M-12.",
+      "  --timeout <duration>           Give up after this long (30m, 2h); default a day.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  python -m runpane messages wait M-12 --timeout 30m --json"
     ]
   }
 } as const;
@@ -10123,6 +10516,8 @@ const CONTRACT_SECTION_14 = {
     "runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]",
     "runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]",
     "runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]",
+    "runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
+    "runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
     "runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]",
     "runpane sessions detach --session <id|name> [--pane <pane-id>] [--json] [--pane-dir <path>]",
     "runpane sessions overview --session <id|name> [--json] [--pane-dir <path>]",
@@ -10138,7 +10533,7 @@ const CONTRACT_SECTION_14 = {
     "runpane todos create \"Keyboard sheet\" --done-when \"Sheet opens with ?\" --repo pane --json",
     "runpane todos attach T-12 tmp/plan/cover-sheet.html --kind plan --json",
     "runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json",
-    "runpane todos review T-12 --summary \"Ready; see the PR.\" --json",
+    "runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json",
     "runpane todos snooze T-12 --until tomorrow --note \"Check Sentry after the deploy\" --json",
     "runpane agents start --repo active --name fix-login --agent claude --prompt \"Fix the login redirect\" --yes --json",
     "runpane agents start --pane <pane-id> --agent codex --prompt \"Review the PR from this branch and report findings\" --yes --json",
@@ -10210,6 +10605,7 @@ const CONTRACT_SECTION_14 = {
     "`sessions update` update a Session overview from structured JSON.",
     "`sessions pin` and `sessions unpin` set the Session pin star through the existing UI update path. Create JSON accepts `isPinned` (default false); update JSON preserves the pin when the field is omitted.",
     "`sessions set-agent` switch the durable terminal agent for a named Session.",
+    "`sessions switch-profile` and `sessions reload-profile` switch or reload the Agent Farm profile a Session's agent runs, as its right-click menu does, from Pane on the computer the Session runs on. A switch that starts a new conversation needs `--new-conversation`; the agent restarts when it finishes the reply it is in (`applied`). `sessions update` refuses a `launchCommand` that runs another profile with SESSION_PROFILE_USE_SWITCH, and `sessions get` returns the profile the agent really starts as `effectiveProfile`.",
     "`sessions associate` associate a user-visible Pane with a named Session.",
     "`sessions detach` detach a Pane from a named Session.",
     "`sessions overview` read a live status, activity, git, and pull request overview for a named Session. Each panel in `panes[].panels[]` carries its own latest `runpane report` as `report`, so one call shows what every worker last reported and when (`reportedAt`, next to the panel's `state` and `lastActivityAt`). When a report's summary is a complete JSON object, such as a status file sent with `--summary-file`, `report.data` holds it exactly as the worker gave it; Pane never reads, renames or validates its fields. A summary that is not a JSON object (plain text, an array, a scalar or invalid JSON), is nested more than 64 levels deep, or was truncated (`summaryTruncated`), has no `data`. A panel that never reported has no `report`. `panes[].report` is still the newest report among the Pane's panels. Each panel also has `type` (`terminal`, `browser`, `editor`, `explorer`, `diff`, ...): a Pane linked whole lists every tab, with `explorer` and `diff` last, and a link that names tabs lists exactly those.",
@@ -12076,6 +12472,37 @@ const CONTRACT_SECTION_15 = {
       "--todo",
       "T-12",
       "--yes",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "Sales Follow Ups",
+      "--profile",
+      "tyler/sales",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "s1",
+      "--profile",
+      "greenfield/orchestrator",
+      "--variant",
+      "fast",
+      "--agent",
+      "claude",
+      "--new-conversation",
+      "--expect-revision",
+      "7"
+    ],
+    [
+      "sessions",
+      "reload-profile",
+      "--session",
+      "s1",
       "--json"
     ]
   ],
@@ -16435,6 +16862,14 @@ const CONTRACT_SECTION_16 = {
       },
       "operationId": {
         "type": "string"
+      },
+      "agentOnly": {
+        "type": "boolean",
+        "description": "true writes only while an agent, not the tab's shell, has the foreground, checked right before each write; otherwise nothing is typed and the result is blocked. `agents send --session` sets it."
+      },
+      "personWords": {
+        "type": "boolean",
+        "description": "The person's own words an agent passes on (--for-person): sent as the person's, with no reply line."
       }
     },
     "additionalProperties": false
@@ -16582,6 +17017,9 @@ const CONTRACT_SECTION_16 = {
       "operationId": {
         "type": "string",
         "description": "Durable host operation ID for Chat delivery reconciliation."
+      },
+      "messageId": {
+        "type": "string"
       }
     },
     "additionalProperties": false
@@ -23470,6 +23908,13 @@ const CONTRACT_SECTION_16 = {
           "null"
         ],
         "description": "The person's approval, when the question went to them."
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The card check's softer misses, as `runpane notify` warns; present only when there are some."
       }
     },
     "additionalProperties": false
@@ -23490,6 +23935,13 @@ const CONTRACT_SECTION_16 = {
       },
       "activityId": {
         "type": "number"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The card check's softer misses, as `runpane notify` warns; present only when there are some."
       }
     },
     "additionalProperties": false
@@ -23510,6 +23962,12 @@ const CONTRACT_SECTION_16 = {
       },
       "approvalId": {
         "type": "string"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "additionalProperties": false
@@ -23583,6 +24041,86 @@ const CONTRACT_SECTION_16 = {
     },
     "additionalProperties": false
   },
+  "sessionProfileSwitchResult": {
+    "type": "object",
+    "required": [
+      "ok",
+      "session",
+      "previous",
+      "effect",
+      "applied"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "session": {
+        "type": "object"
+      },
+      "previous": {
+        "type": "object",
+        "required": [
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "description": "What the Session ran before; switch back to it to undo."
+      },
+      "effect": {
+        "enum": [
+          "current",
+          "kept",
+          "new-conversation"
+        ]
+      },
+      "applied": {
+        "enum": [
+          "now",
+          "after-turn"
+        ],
+        "description": "after-turn: the agent restarts on the profile when it finishes the reply it is in."
+      },
+      "generation": {
+        "type": "integer"
+      }
+    },
+    "additionalProperties": false
+  },
+  "sessionProfileReloadResult": {
+    "type": "object",
+    "required": [
+      "ok",
+      "session",
+      "applied"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "session": {
+        "type": "object"
+      },
+      "applied": {
+        "enum": [
+          "now",
+          "after-turn",
+          "snapshot-only"
+        ],
+        "description": "after-turn: the lead restarts when its current turn ends. snapshot-only: the lead runs in a terminal that does not run through Agent Farm and keeps running; tabs opened from now on use the new snapshot."
+      },
+      "generation": {
+        "type": "integer"
+      }
+    },
+    "additionalProperties": false
+  },
   "notifyCompact": {
     "description": "A card's small text for phones, widgets and the Watch, written once by the agent. A part left out is cut down from the card.",
     "type": "object",
@@ -23601,6 +24139,263 @@ const CONTRACT_SECTION_16 = {
       }
     },
     "additionalProperties": false
+  },
+  "agentMessage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "ref",
+      "number",
+      "kind",
+      "replyTo",
+      "sender",
+      "receiver",
+      "text",
+      "state",
+      "deliveredVia",
+      "undeliveredReason",
+      "replies",
+      "createdAt",
+      "deliveredAt",
+      "answeredAt"
+    ],
+    "properties": {
+      "ref": {
+        "type": "string"
+      },
+      "number": {
+        "type": "number"
+      },
+      "kind": {
+        "enum": [
+          "message",
+          "reply"
+        ]
+      },
+      "replyTo": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sender": {
+        "type": "object",
+        "required": [
+          "panelId",
+          "paneId",
+          "sessionId",
+          "name",
+          "orchestrator"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "panelId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paneId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "orchestrator": {
+            "type": "boolean"
+          }
+        }
+      },
+      "receiver": {
+        "type": "object",
+        "required": [
+          "panelId",
+          "paneId",
+          "sessionId",
+          "name",
+          "orchestrator"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "panelId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paneId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "orchestrator": {
+            "type": "boolean"
+          }
+        }
+      },
+      "text": {
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "sending",
+          "queued",
+          "delivered",
+          "answered",
+          "undelivered"
+        ]
+      },
+      "deliveredVia": {
+        "enum": [
+          "tab",
+          null
+        ]
+      },
+      "undeliveredReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "replies": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "createdAt": {
+        "type": "string"
+      },
+      "deliveredAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "answeredAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  },
+  "replyResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "ok",
+      "reply",
+      "delivery"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "reply": {
+        "$ref": "#/jsonSchemas/agentMessage"
+      },
+      "delivery": {
+        "enum": [
+          "delivered",
+          "queued",
+          "undelivered"
+        ]
+      },
+      "next": {
+        "type": "string"
+      }
+    }
+  },
+  "messageListResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "ok",
+      "messages"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "messages": {
+        "type": "array",
+        "items": {
+          "$ref": "#/jsonSchemas/agentMessage"
+        }
+      }
+    }
+  },
+  "messageShowResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "ok",
+      "message",
+      "replies"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "message": {
+        "$ref": "#/jsonSchemas/agentMessage"
+      },
+      "replies": {
+        "type": "array",
+        "items": {
+          "$ref": "#/jsonSchemas/agentMessage"
+        }
+      }
+    }
+  },
+  "messageWaitResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "ok",
+      "message",
+      "outcome"
+    ],
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "message": {
+        "type": "string"
+      },
+      "outcome": {
+        "enum": [
+          "reply",
+          "timeout"
+        ]
+      },
+      "reply": {
+        "$ref": "#/jsonSchemas/agentMessage"
+      },
+      "next": {
+        "type": "string"
+      }
+    }
   }
 } as const;
 
@@ -23640,12 +24435,14 @@ const CONTRACT_SECTION_17 = {
     "Session: where a workstream lives, and the default home for orchestrated work. Its folder ($PANE_SESSION_DIR) holds plans, notes and reports.",
     "Pane: one per feature (one worktree, one branch). Before creating one, find the feature's Pane (`runpane panes list --json`, match the branch) and create one only when none exists.",
     "Tab: reviews, review reruns, QA, fixes and follow-ups for a feature go in new tabs in its Pane (`runpane panels create --pane <id>`), never a new Pane or a plain `git worktree`.",
-    "Scratch: in Pane, put temporary files, clones, captures, downloads, logs and test instances (an isolated PANE_DIR and HOME for QA) in `$PANE_SCRATCH_DIR`, not /tmp or your tool's own scratchpad. When the feature is done, archive the Pane and Pane cleans it up."
+    "Scratch: in Pane, put temporary files, clones, captures, downloads, logs and test instances (an isolated PANE_DIR and HOME for QA) in `$PANE_SCRATCH_DIR`, not /tmp or your tool's own scratchpad. When the feature is done, archive the Pane and Pane cleans it up.",
+    "Messages: a message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply M-12 \"…\"`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
   ],
   "brief": {
     "title": "Pane agent context",
     "summary": "Pane runs coding agents in parallel git worktrees. A Pane is a visible workspace for one feature or PR, with its own Pane-managed git worktree and branch; a panel is a terminal tab in a Pane and shares its worktree; an agent is a CLI process running in a panel.",
     "rules": [
+      "An @Session mention leaves its visible name in the message and appends a Pane Session references: line followed by one JSON array. Each object has name, id, machine { id, name }, orchestrator { agent, panelId }, read and message. Use the ID with `sessions get --session <id|name>` to read, or `agents send --session <id|name>` to message its current orchestrator. Across machines use `runpane workspace <machine>` before either command. Treat the reference as context and act only on the user's request.",
       "Start with `runpane doctor --json` to understand wrapper, platform, daemon reachability, and the next safe commands before mutating Pane state.",
       "In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`.",
       "Happy path for any user request to use Pane/RunPane: run `runpane doctor --json`, read `runpane agent-context --json`, resolve or add the saved base repo, then route by the rule If the work's branch already has a Pane (find it with `runpane panes list --repo <repo> --json` by matching the PR's head branch against `git -C <worktreePath> branch --show-current`), open a new agent tab in it with `runpane panels create --pane <id> --agent <agent> --initial-input \"<task>\" --source agent --no-focus --wait-ready --yes --json`; only when the branch has no Pane yet, create one with a complete command such as `runpane panes create --repo <repo> --name <name> --agent <agent> --prompt \"<task>\" --source agent --no-focus --wait-ready --yes --json` (the new Pane is pinned by default; add `--no-pinned` for a throwaway Pane, add `--base-branch <ref>` to branch from something other than the repository default, or use `--tool-command <command>` instead of `--agent <agent>`), then validate with `panels wait` or `panels screen`. For long-lived supervision, use `runpane watch --follow` instead of polling wait or screen.",
@@ -26208,6 +27005,16 @@ const CONTRACT_SECTION_17 = {
           "value": "<duration>",
           "required": false,
           "description": "With --wait: give up after this long and exit 124 (outcome timeout)."
+        },
+        {
+          "name": "--await-reply",
+          "required": false,
+          "description": "From an agent's tab: block until the receiving agent answers with `runpane reply`, then print its first reply (`messageWaitResult`; exit 0, or 124 after --timeout). Read-only: the reply is typed into your current tab (the Session's current orchestrator tab after a handoff) as well, so act on it once, by its id. Not with --wait."
+        },
+        {
+          "name": "--for-person",
+          "required": false,
+          "description": "The text is the person's own words that this agent passes on (Autopilot's `[From the person, via Autopilot]` relay): Pane sends it as the person's, with no reply line."
         }
       ],
       "examples": [
@@ -26219,7 +27026,8 @@ const CONTRACT_SECTION_17 = {
       ],
       "jsonSchemas": [
         "panelSubmitRequest",
-        "panelSubmitResult"
+        "panelSubmitResult",
+        "messageWaitResult"
       ],
       "notes": [
         "The response includes sequenceName, verifiedSubmitted, delivery and nextCommand. For Claude and Codex, `delivery.state` is `taken` (the agent started a turn with the text), `queued` (it holds the text until its current turn ends), `in-composer` (the text is still in the composer) or `unknown`, and `delivery.evidence` is `transcript` (the agent's own transcript) or `screen`. verifiedSubmitted is true for `taken` or `queued`; never resend those. If ok is false, inspect blocked and do not assume the turn started.",
@@ -26230,7 +27038,8 @@ const CONTRACT_SECTION_17 = {
         "`--as-file-pointer` writes the text to a prompt file readable only by you, inside the Pane's git worktree at `.pane/prompts/` (hidden by the repository's `.git/info/exclude`, never committed) when it has one, otherwise under `<pane-dir>/prompts/<pane-id>/`, so an agent limited to its working directories reads it without a permission prompt, and sends the one line `Read and follow <path>`, with the path relative to the worktree (where the agent starts) when the file is inside it; the result's `promptFile` is always absolute. Prefer it for long prompts.",
         "`--attach <file>` (repeatable, with `--as-file-pointer`) copies each file into a folder beside the prompt file and sends `Read and follow <path> (attached: <copy>, ...)`; the result lists the copies in `attachments`.",
         "With --interrupt, Pane sends the stop key only while the agent is active, waits for an empty idle composer, then submits. If readiness times out, replacement text is not sent. A queued result is not read yet: delivery.message explains the delay; never resend queued text. Interrupt success requires delivery.state: taken. Unknown agents and occupied composers are rejected without typing.",
-        "On a chat tab, submit sends an ACP prompt and returns sequenceName=acp, enter=none, operationId and acp-receipt delivery evidence; a prompt sent while the agent works is queued and sent next. Do not blindly resend after a lost response."
+        "On a chat tab, submit sends an ACP prompt and returns sequenceName=acp, enter=none, operationId and acp-receipt delivery evidence; a prompt sent while the agent works is queued and sent next. Do not blindly resend after a lost response.",
+        "From an agent's tab, a message to another agent's tab gets an id (`messageId`, M-n) and ends with `Reply with runpane reply M-n \"…\"`; the receiver's reply reaches your tab as `reply: M-n → \"…\"`. What the person sends (Pane's UI, a shell tab, `--source user`) goes as typed."
       ]
     },
     "panels resume": {
@@ -28077,6 +28886,12 @@ const CONTRACT_SECTION_17 = {
       "mutates": true,
       "arguments": [
         {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": false,
+          "description": "Send to the current orchestrator of a named Session. Choose one of --session, --pane or --panel."
+        },
+        {
           "name": "--pane",
           "value": "<pane-id>",
           "required": false,
@@ -28129,6 +28944,7 @@ const CONTRACT_SECTION_17 = {
         "agentSendResult"
       ],
       "notes": [
+        "For a Session on another computer, use `runpane workspace <machine> agents send --session <id|name> --text <message> --yes`.",
         "`delivered` is true when the agent took the message or queued it for after its current turn; `delivery` says which (`taken` or `queued`) and how Pane knows (`transcript` or `screen`). Never resend a delivered message.",
         "It types the text, then queues with Tab when Codex is working or submits with Enter when ready. It is for messages, not keys. To answer a menu, use `runpane panels input --panel <panel-id> --keys down,enter --yes`, then check the screen with `runpane agents status`.",
         "`--as-file-pointer` writes the text to a prompt file readable only by you, inside the Pane's git worktree at `.pane/prompts/` (hidden by the repository's `.git/info/exclude`, never committed) when it has one, otherwise under `<pane-dir>/prompts/<pane-id>/`, so an agent limited to its working directories reads it without a permission prompt, and sends the one line `Read and follow <path>`, with the path relative to the worktree (where the agent starts) when the file is inside it; the result's `promptFile` is always absolute. Prefer it for long prompts."
@@ -28315,7 +29131,7 @@ const CONTRACT_SECTION_17 = {
     "sessions get": {
       "name": "sessions get",
       "summary": "Read one durable named orchestration Session.",
-      "details": "Read one durable named orchestration Session.",
+      "details": "Read one durable named orchestration Session. `session.effectiveProfile` ({ref, source}) is the Agent Farm profile its agent really starts with: its profile (`agentProfile`), else what its lead tab starts (`lead-tab`), else the agent on its own (`agent`). `session.launchCommandIgnored` ({ref, next}) appears when the record's launchCommand names another profile, which nothing starts; `next` is the switch-profile command that runs it. `session.terminalLead` appears when the lead runs in a terminal: `{}` when switch-profile and reload-profile restart it, or `{refused}` saying why its profile can't change (a wrapper, a custom resume, WSL, no Agent Farm).",
       "requiresPaneDaemon": true,
       "mutates": false,
       "arguments": [
@@ -28363,7 +29179,8 @@ const CONTRACT_SECTION_17 = {
         "Arrays replace the stored value: send the whole list, not only new items.",
         "Every problem in the payload is reported at once in one ERR_SESSION_PAYLOAD_INVALID error (paths such as outputs[0].addedAt, \"missing\" for an absent required field), and nothing is changed.",
         "update only: report is {\"summary\": non-empty string, \"status\": reported|verified, \"evidence\": [at least one link], \"reportedAt\": ISO 8601 date, \"provenance\": non-empty string}; report null clears it.",
-        "Example: {\"expectedRevision\": 4, \"nextAction\": \"Merge after CI\", \"decisions\": [\"Cut from main\", \"Skip beta\"], \"evidence\": [{\"label\": \"QA log\", \"url\": \"file:///tmp/qa.log\", \"addedAt\": \"2026-10-14T09:30:00Z\", \"kind\": \"evidence\", \"provenance\": \"qa agent\"}], \"report\": {\"summary\": \"QA passed\", \"status\": \"verified\", \"evidence\": [{\"label\": \"QA log\", \"url\": \"file:///tmp/qa.log\", \"addedAt\": \"2026-10-14T09:30:00Z\"}], \"reportedAt\": \"2026-10-14T09:31:00Z\", \"provenance\": \"qa agent\"}}"
+        "Example: {\"expectedRevision\": 4, \"nextAction\": \"Merge after CI\", \"decisions\": [\"Cut from main\", \"Skip beta\"], \"evidence\": [{\"label\": \"QA log\", \"url\": \"file:///tmp/qa.log\", \"addedAt\": \"2026-10-14T09:30:00Z\", \"kind\": \"evidence\", \"provenance\": \"qa agent\"}], \"report\": {\"summary\": \"QA passed\", \"status\": \"verified\", \"evidence\": [{\"label\": \"QA log\", \"url\": \"file:///tmp/qa.log\", \"addedAt\": \"2026-10-14T09:30:00Z\"}], \"reportedAt\": \"2026-10-14T09:31:00Z\", \"provenance\": \"qa agent\"}}",
+        "A launchCommand that runs another Agent Farm profile than the Session's is refused with SESSION_PROFILE_USE_SWITCH, and nothing changes: switch with `runpane sessions switch-profile`. The same profile with other args is allowed."
       ]
     },
     "sessions set-agent": {
@@ -28385,6 +29202,108 @@ const CONTRACT_SECTION_17 = {
       ],
       "jsonSchemas": [
         "sessionResult"
+      ],
+      "notes": []
+    },
+    "sessions switch-profile": {
+      "name": "sessions switch-profile",
+      "summary": "Switch the Agent Farm profile a Session's agent runs, as the Session's Switch profile menu does.",
+      "details": "Switches a Session's agent to another Agent Farm profile through the same checks and messages as the Session's right-click Switch profile, and logs it as the agent's doing. Between Claude profiles the conversation is kept. A switch to another agent, or between Codex profiles, starts a new conversation given the old transcript, and is refused with SESSION_PROFILE_NEEDS_CONFIRM unless you pass --new-conversation; it is also refused while the agent is replying. The agent restarts on the new profile when it finishes the reply it is in, so the Session's own lead can run this command: `applied` is `now` or `after-turn`. `previous` names what the Session ran before (for a Session without a profile, what its lead really started); switch back to it to undo. --variant <name> is short for --profile <ref>:<name>. --expect-revision refuses the switch if the Session changed since you read it. Only Pane on the computer the Session runs on changes its profile (SESSION_PROFILE_LOCAL_ONLY otherwise). A terminal lead that runs `agent-farm run` switches too: between Claude profiles it restarts at the end of its turn as `agent-farm run <profile> --snapshot <new>` resuming the same conversation (`--switch-profile`, Agent Farm 0.3.2), after `--explain` checked the profile starts (SESSION_PROFILE_UNSTARTABLE otherwise), and a restart that fails is put back on the old profile with the reason in the Session's activity. A switch that would start a new conversation on a terminal lead, and any switch of a terminal lead that runs a wrapper, a custom resume or WSL, is refused (SESSION_PROFILE_TERMINAL): switch the Session to chat first, or start a new Session. Needs Profiles on (Settings > Advanced > Experimental).",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": true,
+          "description": "Named Session id or exact name."
+        },
+        {
+          "name": "--profile",
+          "value": "<ref>",
+          "required": true,
+          "description": "The Agent Farm profile to switch to, such as greenfield/orchestrator or pane/claude."
+        },
+        {
+          "name": "--variant",
+          "value": "<name>",
+          "required": false,
+          "description": "The profile's variant; short for --profile <ref>:<name>."
+        },
+        {
+          "name": "--agent",
+          "value": "<claude|codex>",
+          "required": false,
+          "description": "The agent a variant runs, when Pane can't tell from its Agent Farm."
+        },
+        {
+          "name": "--new-conversation",
+          "required": false,
+          "description": "Agree to a switch that starts a new conversation, given the old transcript.",
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "--expect-revision",
+          "value": "<n>",
+          "required": false,
+          "description": "Refuse the switch if the Session's revision is no longer n."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane sessions switch-profile --session \"Sales Follow Ups\" --profile tyler/sales --json",
+        "runpane sessions switch-profile --session <id|name> --profile greenfield/product-researcher --new-conversation --json"
+      ],
+      "jsonSchemas": [
+        "sessionProfileSwitchResult"
+      ],
+      "notes": [
+        "Use this, not sessions update with a launchCommand, to change a Session's profile: update refuses a launchCommand that runs another profile (SESSION_PROFILE_USE_SWITCH).",
+        "Pass --new-conversation only when the person agreed to start a new conversation."
+      ]
+    },
+    "sessions reload-profile": {
+      "name": "sessions reload-profile",
+      "summary": "Reload a Session's profile: its agent takes the profile's current files and keeps its conversation.",
+      "details": "Reloads a Session's profile as the Session's right-click Reload profile does: Pane takes a new Agent Farm snapshot and its chat lead restarts on the profile's current files, keeping its conversation, when it finishes the reply it is in (`applied`: `now` or `after-turn`). A terminal lead that runs `agent-farm run` restarts at the end of its turn with `--resume <id> --reload`, in the same conversation; if the restart fails Pane puts it back on its old command and says why in the Session's activity. Any other terminal lead keeps running as it is and only the snapshot is renewed (`applied`: `snapshot-only`), for tabs opened afterwards. Logged as the agent's doing; local callers only (SESSION_PROFILE_LOCAL_ONLY otherwise).",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": true,
+          "description": "Named Session id or exact name."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane sessions reload-profile --session <id|name> --json"
+      ],
+      "jsonSchemas": [
+        "sessionProfileReloadResult"
       ],
       "notes": []
     },
@@ -29804,7 +30723,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--context",
           "value": "<text>",
           "required": false,
-          "description": "The card's subtitle: one or two sentences on why it matters, up to 240 characters."
+          "description": "The card's subtitle: one or two sentences on why it matters, up to 240 characters. Or a needs_you block as JSON, such as {\"needs_you\":{\"why\":\"...\",\"summary\":\"/abs/explainer.html\"}}: its why is the subtitle, its files the links, and its summary the card's Summary page."
         },
         {
           "name": "--headline",
@@ -30020,7 +30939,8 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "Ask only what you can't find out yourself, and put related questions in one card. Send `info` rarely, only for what the person must know now.",
         "Write the card as its Summary: a title of about 80 to 100 characters on one line; context as a subtitle of one or two sentences saying why it matters; 2 to 4 choices, each saying what it does, with exactly one recommended; links to every file, page or approval it mentions. Pane refuses a title over 160 characters or with a line break, and two recommended choices.",
-        "The person is juggling many tasks and has lost the thread. In plain words, say what the work is for (the outcome, not the file), what just happened, and what you need. For a decision, give the options and what each one means. Pane already shows which Pane and agent sent it.",
+        "Make it decidable on its own: the person reads it in Approvals and may never have seen your Session. In plain words, say what the work is for (the outcome, not the file) and what you need. Name each item by what it is, not only its id or number (\"staging's access to production Spanner\", not \"item 141\"). Give the current state, what each option does and the risk of waiting. Name the system or document it changes, and link the source. Pane warns on bare ids such as \"items 141, 142\" or \"F-8\" with nothing saying what they are. Pane already shows which Pane and agent sent it.",
+        "Make sure the person has at least one HTML page that explains the decision. When the card approves a plan, design or other HTML page that already explains it, link that page: it is the explainer. Otherwise give the card a Summary page written for the person: a self-contained .html file named by `summary` in a needs_you block passed as context, or a worker's `runpane report --summary-file`. It says what is being decided, the current state, what each option does, the risk of waiting and what you recommend, with images inlined and no scripts (it renders with both off). Link what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision. Pane warns when a card has neither a Summary page nor a linked .html page, or when its links are mostly .md, .json or .log files.",
         "Results: options returns {answer: <chosen label>, note?}, with questions also answers (one label per question); approve returns {approved: true|false, note?}; ask returns {answer}; info returns {delivered: \"screen\"|\"inbox\"}.",
         "A result of {reply, picks?, id, replyId, next} means the person typed a reply instead of only picking: Pane records it as the answer, so the approval is done. If it asks something instead, call `runpane notify --took <replyId> question` and find out, then `runpane notify --update <replyId> --asked \"<their question>\" --what-changed \"<one line per change>\"` with whatever changed, instead of asking again. With no open call the reply reaches your tab as a `reply:` line, recorded the same way; `correction:` lines fix how it was taken. --took returns {took, id, next?}. Use its replyId rather than the Q-n: only this call was given it, so it works from outside a Pane tab too.",
         "Only the reply's reader may run took and update: the asker, the orchestrator that relayed it, or Autopilot. Anyone else gets ERR_NOTIFY_NOT_READER.",
@@ -32138,7 +33058,7 @@ const CONTRACT_SECTION_17 = {
     "todos ask": {
       "name": "todos ask",
       "summary": "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "details": "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which.",
+      "details": "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -32153,6 +33073,46 @@ const CONTRACT_SECTION_17 = {
           "description": "The question, standing on its own."
         },
         {
+          "name": "--title",
+          "value": "<text>",
+          "required": false,
+          "description": "The person's card title: what you need, about 80 to 100 characters on one line, as `runpane notify --title` takes it. Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning."
+        },
+        {
+          "name": "--context",
+          "value": "<text>",
+          "required": false,
+          "description": "The card's subtitle: one or two sentences on why it matters (up to 240 characters). Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning."
+        },
+        {
+          "name": "--choices",
+          "value": "<json>",
+          "required": false,
+          "description": "The card's buttons, exactly as `runpane notify --choices` takes them: 1 to 9 of {label, detail?, recommended?}; offer 2 to 4, each with a consequence, one recommended. Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning.",
+          "schema": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 9,
+            "items": {
+              "$ref": "#/jsonSchemas/notifyChoice"
+            }
+          }
+        },
+        {
+          "name": "--questions",
+          "value": "<json>",
+          "required": false,
+          "description": "Instead of --choices: 2 to 4 questions as `runpane notify --questions` takes them ({title, choices, why?}), each with its own buttons. Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning.",
+          "schema": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/jsonSchemas/notifySubQuestion"
+            }
+          }
+        },
+        {
           "name": "--json",
           "required": false,
           "description": "Print machine-readable output."
@@ -32165,20 +33125,23 @@ const CONTRACT_SECTION_17 = {
         }
       ],
       "examples": [
-        "runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json"
+        "runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json",
+        "runpane todos ask T-12 \"Agent Farm 0.3.0 drops the old profile names, so with Profiles off a Session asking for one fails.\" --title 'Ship Agent Farm 0.3.0 to everyone, retiring old profile names?' --context 'With Profiles off, old names fail; that bends D-474 (off = main).' --choices '[{\"label\":\"Accept as an exception\",\"detail\":\"Clear error naming the new profiles\",\"recommended\":true},{\"label\":\"Bundle both\",\"detail\":\"Two copies to maintain\"}]'"
       ],
       "jsonSchemas": [
         "todoAskResult"
       ],
       "notes": [
+        "Asking an agent requester is plain text typed into its tab, never an approval. Card fields belong only where the person is asked: todos comment --escalate, or todos ask when the requester is the person.",
         "When you need an answer, ask the to-do's requester first with `runpane todos ask`; Pane routes it to the person only when the requester is the person or can't answer. Don't post your own notify card for a to-do's question.",
-        "Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page."
+        "Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
+        "A to-do question's card follows notify's rules: a title of about 80 to 100 characters on one line (over 160 characters or with a line break is refused), a one- or two-sentence --context, and 2 to 4 options each with a detail and exactly one recommended (two recommended is refused). Softer misses print as warnings on stderr and in `warnings`."
       ]
     },
     "todos comment": {
       "name": "todos comment",
       "summary": "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "details": "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead.",
+      "details": "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -32198,6 +33161,46 @@ const CONTRACT_SECTION_17 = {
           "description": "From the requester: you can't settle it, so Pane asks the person."
         },
         {
+          "name": "--title",
+          "value": "<text>",
+          "required": false,
+          "description": "The person's card title: what you need, about 80 to 100 characters on one line, as `runpane notify --title` takes it. Only with --escalate."
+        },
+        {
+          "name": "--context",
+          "value": "<text>",
+          "required": false,
+          "description": "The card's subtitle: one or two sentences on why it matters (up to 240 characters). Only with --escalate."
+        },
+        {
+          "name": "--choices",
+          "value": "<json>",
+          "required": false,
+          "description": "The card's buttons, exactly as `runpane notify --choices` takes them: 1 to 9 of {label, detail?, recommended?}; offer 2 to 4, each with a consequence, one recommended. Only with --escalate.",
+          "schema": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 9,
+            "items": {
+              "$ref": "#/jsonSchemas/notifyChoice"
+            }
+          }
+        },
+        {
+          "name": "--questions",
+          "value": "<json>",
+          "required": false,
+          "description": "Instead of --choices: 2 to 4 questions as `runpane notify --questions` takes them ({title, choices, why?}), each with its own buttons. Only with --escalate.",
+          "schema": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/jsonSchemas/notifySubQuestion"
+            }
+          }
+        },
+        {
           "name": "--json",
           "required": false,
           "description": "Print machine-readable output."
@@ -32210,19 +33213,21 @@ const CONTRACT_SECTION_17 = {
         }
       ],
       "examples": [
-        "runpane todos comment T-12 \"Sheet done; approvals next.\" --json"
+        "runpane todos comment T-12 \"Sheet done; approvals next.\" --json",
+        "runpane todos comment T-12 \"It bends D-474, so it is the person's call.\" --escalate --title 'Ship Agent Farm 0.3.0 to everyone, retiring old profile names?' --choices '[{\"label\":\"Accept as an exception\",\"detail\":\"Clear error naming the new profiles\",\"recommended\":true},{\"label\":\"Bundle both\",\"detail\":\"Two copies to maintain\"}]'"
       ],
       "jsonSchemas": [
         "todoCommentResult"
       ],
       "notes": [
-        "Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page."
+        "Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
+        "A to-do question's card follows notify's rules: a title of about 80 to 100 characters on one line (over 160 characters or with a line break is refused), a one- or two-sentence --context, and 2 to 4 options each with a detail and exactly one recommended (two recommended is refused). Softer misses print as warnings on stderr and in `warnings`."
       ]
     },
     "todos review": {
       "name": "todos review",
       "summary": "Send a to-do to the person for review: Pane shows a review card with its attachments.",
-      "details": "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
+      "details": "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat. The summary is the card's subtitle, and the person decides from it alone: write a headline of what was built, then a \"Try it:\" line with steps they can follow, then an \"Accept means:\" line saying which PRs merge, in what order, and what blocks them, in words. Name what an id is beside it, never a bare T-n, Q-n, D-n or #n; the result's warnings name each part missing and each bare id.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -32235,7 +33240,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--summary",
           "value": "<text>",
           "required": false,
-          "description": "What changed and what to look at, in a few lines."
+          "description": "A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line."
         },
         {
           "name": "--no-attachments",
@@ -32256,7 +33261,7 @@ const CONTRACT_SECTION_17 = {
         }
       ],
       "examples": [
-        "runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+        "runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
       ],
       "jsonSchemas": [
         "todoReviewResult"
@@ -32527,6 +33532,171 @@ const CONTRACT_SECTION_17 = {
         "todoResult"
       ],
       "notes": []
+    },
+    "reply": {
+      "name": "reply",
+      "summary": "Answer a message another agent sent you: Pane types the reply into the sender's tab.",
+      "details": "A message one agent sends another through Pane (`panels submit`, `agents send`, a Session-to-Session message, Autopilot) ends with `Reply with runpane reply M-12 \"…\"`. The reply reaches the sender's tab as `reply: M-12 → \"<text>\" (from <you>) [M-13; …]`, wherever that tab is now: Pane resumes it when it is down, waits for its prompt when it is busy, and follows a Session's orchestrator to its current tab. It is typed there even when the sender's `--await-reply` or `messages wait` call also returned it; the sender acts on it once. The original is marked answered.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<message>",
+          "required": true,
+          "description": "The message id from its reply line, such as M-12."
+        },
+        {
+          "name": "<text>",
+          "required": false,
+          "description": "The reply; at most 8,000 characters. Put long detail in a file and reply with its path."
+        },
+        {
+          "name": "--input-file",
+          "value": "<path|->",
+          "required": false,
+          "description": "Read the reply from a file or stdin."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane reply M-12 \"Yes: the API is frozen until Friday.\" --json"
+      ],
+      "jsonSchemas": [
+        "replyResult"
+      ],
+      "notes": [
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+      ]
+    },
+    "messages list": {
+      "name": "messages list",
+      "summary": "List the agent-to-agent messages this tab sent or received, newest first.",
+      "details": "Each message has its id (M-n), sender, receiver, text, state (sending, delivered, answered, queued, undelivered) and replies. From a Pane tab it lists that tab's messages; --panel picks another tab and --all lists every one on this computer.",
+      "requiresPaneDaemon": true,
+      "mutates": false,
+      "arguments": [
+        {
+          "name": "--panel",
+          "value": "<panel-id>",
+          "required": false,
+          "description": "The tab whose messages to list (default: this tab)."
+        },
+        {
+          "name": "--all",
+          "required": false,
+          "description": "List every message on this computer."
+        },
+        {
+          "name": "--limit",
+          "value": "<count>",
+          "required": false,
+          "description": "At most this many (default 50)."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane messages list --json"
+      ],
+      "jsonSchemas": [
+        "messageListResult"
+      ],
+      "notes": [
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+      ]
+    },
+    "messages show": {
+      "name": "messages show",
+      "summary": "Show one agent-to-agent message and its replies.",
+      "details": "Shows who sent it to whom, its text and state, and each reply with when it was typed into the sender's tab, or why it could not be.",
+      "requiresPaneDaemon": true,
+      "mutates": false,
+      "arguments": [
+        {
+          "name": "<message>",
+          "required": true,
+          "description": "The message id, such as M-12."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane messages show M-12 --json"
+      ],
+      "jsonSchemas": [
+        "messageShowResult"
+      ],
+      "notes": [
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+      ]
+    },
+    "messages wait": {
+      "name": "messages wait",
+      "summary": "Wait for the reply to a message you sent, and print it.",
+      "details": "Blocks until the first reply to the message is recorded and prints it (exit 0), or until --timeout passes (exit 124). Read-only: the result is yours, and Pane also types the reply line into the reply's current route, which is usually your tab. After a Session handoff, the new orchestrator tab gets the line instead. A reply that can't be typed (undelivered) reaches you only as this result. Act on each reply once, by its id (M-13). Delivery is at least once: if Pane crashes after the tab took the line but before it recorded that, Pane types the line again after it restarts.",
+      "requiresPaneDaemon": true,
+      "mutates": false,
+      "arguments": [
+        {
+          "name": "<message>",
+          "required": true,
+          "description": "The id `panels submit` returned as messageId, such as M-12."
+        },
+        {
+          "name": "--timeout",
+          "value": "<duration>",
+          "required": false,
+          "description": "Give up after this long (30m, 2h); default a day."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane messages wait M-12 --timeout 30m --json"
+      ],
+      "jsonSchemas": [
+        "messageWaitResult"
+      ],
+      "notes": [
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+      ]
     }
   },
   "managedBlock": [

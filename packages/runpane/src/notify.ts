@@ -389,6 +389,38 @@ export function parseReportOptions(title: string, choices: string | undefined, q
   }
 }
 
+/** `runpane todos ask` and `todos comment --escalate` (T-147): the card fields notify takes. */
+export interface TodoCardFields {
+  title?: string;
+  context?: string;
+  choices?: NotifyChoice[];
+  questions?: NotifySubQuestion[];
+}
+
+/**
+ * Those flags with notify's own checks on the same JSON; Pane checks the card itself (a title
+ * over 160 characters or with a line break, two recommended options) as it does notify's.
+ */
+export function parseTodoCardFlags(given: Pick<NotifyQuestionFlags, 'title' | 'context' | 'choices' | 'questions'>, next: string): TodoCardFields {
+  const card: TodoCardFields = {};
+  try {
+    if (given.title !== undefined) {
+      if (!given.title.trim()) throw invalid('title', 'title is empty: give one line saying what you need, or leave --title out.');
+      card.title = given.title;
+    }
+    if (given.context !== undefined) card.context = given.context;
+    if (given.choices !== undefined && given.questions !== undefined) {
+      throw invalid('questions', 'questions asks several questions in place of choices; give choices or questions, not both.');
+    }
+    if (given.choices !== undefined) card.choices = parseChoices(parseJson(given.choices), 'choices', 'choices', false);
+    if (given.questions !== undefined) card.questions = parseQuestions(given.questions, false);
+  } catch (error) {
+    if (error instanceof RunpaneError) throw new RunpaneError(error.code, error.message, next);
+    throw error;
+  }
+  return card;
+}
+
 /**
  * Who is asking, from the Pane terminal's environment, and for MCP clients whose tool calls time
  * out, how soon to return `waiting`. Shared with `runpane secrets request`.

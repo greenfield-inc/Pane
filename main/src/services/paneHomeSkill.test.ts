@@ -82,7 +82,7 @@ describe('Pane home skill', () => {
 
   it('tells a Session worker to report blocked and an orchestrator to post in the background', () => {
     const skill = buildPaneHomeSkill().replace(/\s+/g, ' ');
-    expect(PANE_MANAGED_SKILL_MARKER).toBe('<!-- pane-managed-skill v4 -->');
+    expect(PANE_MANAGED_SKILL_MARKER).toBe('<!-- pane-managed-skill v5 -->');
     expect(skill).toContain("A worker in a Session** (`PANE_SESSION_DIR` is set and `PANE_ORCHESTRATION_SESSION_ID` isn't");
     expect(skill).toContain("doesn't call `notify`. Run `runpane report --state blocked --question '<question>'`");
     expect(skill).toContain('Start the question with its Q-n when your orchestrator gave you one');

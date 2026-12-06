@@ -14,6 +14,7 @@ import { runAsk, runModels } from './ask';
 import { runLinksCreate } from './links';
 import { runNotify } from './notify';
 import { runTodos } from './todos';
+import { runMessages } from './messages';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
 import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, runSecretsList, runSecretsRequest, runSecretsSet } from './secrets';
@@ -80,6 +81,8 @@ import {
   runLoopsSave,
   runLoopsSetEnabled,
   runSessionsSetAgent,
+  runSessionsSwitchProfile,
+  runSessionsReloadProfile,
   runSessionsUpdate,
   runSessionsPin,
   runReposAdd,
@@ -168,7 +171,7 @@ export async function main(argv: string[]): Promise<number> {
 /** Commands that run on this machine only; everything else is a daemon call another machine can answer. */
 const THIS_MACHINE_ONLY = new Set<string>([
   'help', 'setup', 'install', 'update', 'version', 'doctor', 'daemon repair', 'agent-context', 'mcp',
-  'docs search', 'docs read', 'agents start', 'agents send', 'handoff', 'relay',
+  'docs search', 'docs read', 'agents start', 'handoff', 'relay',
   // These pick their own machine with --machine (or --all).
   'ask', 'models',
   // Workspace commands pick their own machine; `workspace state` is a daemon call and passes through.
@@ -334,6 +337,8 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions set-agent': async (parsed, _telemetryContext) => {
     return runSessionsSetAgent(parsed);
   },
+  'sessions switch-profile': async (parsed) => runSessionsSwitchProfile(parsed),
+  'sessions reload-profile': async (parsed) => runSessionsReloadProfile(parsed),
   'sessions associate': async (parsed, _telemetryContext) => {
     return runSessionsAssociate(parsed);
   },
@@ -445,6 +450,10 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'panels submit': async (parsed, _telemetryContext) => {
     return runPanelsSubmit(parsed);
   },
+  'reply': async (parsed) => runMessages(parsed),
+  'messages list': async (parsed) => runMessages(parsed),
+  'messages show': async (parsed) => runMessages(parsed),
+  'messages wait': async (parsed) => runMessages(parsed),
   'panels submit-composer': async (parsed, _telemetryContext) => {
     return runPanelsSubmitComposer(parsed);
   },

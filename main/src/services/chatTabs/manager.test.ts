@@ -5,6 +5,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import { applyChatTabEvent, CHAT_FULL_ACCESS_CONTROL, type ChatPanelState, type ChatTabEvent, type ChatTabView } from '../../../../shared/types/chatTab';
+import { sessionMentionPrompt } from '../../../../shared/sessionMentions';
 import { PaneError } from '../../../../shared/paneError';
 import { newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
@@ -212,6 +213,52 @@ describe('chat tab manager', () => {
     expect(replyText(view)).toBe('You said: hello');
     const followed = events().filter(event => event.generation === viewer.generation).reduce((current, event) => applyChatTabEvent(current, event).transcript, viewer);
     expect(followed.messages).toEqual(view.transcript!.messages);
+  });
+
+  it('says, as the turn ends, whether it ended with text the person can read, whatever started it (T-117 D-1)', { timeout: 30_000 }, async () => {
+    const statuses: PanelAgentStatusEvent[] = [];
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const endOf = async (operationId: string, text: string) => {
+      const before = statuses.length;
+      manager.send('p1', { operationId, text });
+      await expect.poll(() => manager.receipt('p1', operationId)?.state).toBe('completed');
+      await expect.poll(() => statuses.slice(before).some(event => event.state === 'idle')).toBe(true);
+      return statuses.slice(before).find(event => event.state === 'idle');
+    };
+
+    // A Pane line starts the turn; the agent answers in words.
+    expect((await endOf('op-1', '[From Pane, Workers] T-12 reported ready'))?.turnEndedWithText).toBe(true);
+    // A watcher wake answered with tool calls only.
+    expect((await endOf('op-2', 'quiet'))?.turnEndedWithText).toBe(false);
+    // Progress text before a tool call is not how the turn ended.
+    expect((await endOf('op-3', 'progress'))?.turnEndedWithText).toBe(false);
+    // The next reply in words counts again, though the turn marker rows sit between them.
+    expect((await endOf('op-4', 'hello'))?.turnEndedWithText).toBe(true);
+  });
+
+  it('passes a picked Session reference to the agent alongside the visible message', async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const typed = 'Summarize @Omni Chat + MMS';
+    manager.send('p1', { operationId: 'plain-mention', text: typed });
+    await expect.poll(() => manager.receipt('p1', 'plain-mention')?.state).toBe('completed');
+    const before = replyText(manager.view('p1'));
+    expect(before).toBe(`You said: ${typed}`);
+
+    const text = sessionMentionPrompt(typed, [{
+      id: 'omni', name: 'Omni Chat + MMS', machine: { id: 'local', name: 'This computer' },
+      orchestrator: { agent: 'claude', panelId: 'omni-chat' },
+    }], 'local');
+    manager.send('p1', { operationId: 'mention', text });
+    await expect.poll(() => manager.receipt('p1', 'mention')?.state).toBe('completed');
+    const received = replyText(manager.view('p1')).slice(before.length + 1);
+    expect(received).toBe(`You said: ${typed}\n\nPane Session references:\n[{"id":"omni","name":"Omni Chat + MMS","machine":{"id":"local","name":"This computer"},"orchestrator":{"agent":"claude","panelId":"omni-chat"},"read":"runpane sessions get --session 'omni' --json","message":"runpane agents send --session 'omni' --text '<message>' --yes"}]`);
+    if (process.env.PANE_VERIFY_DIR) {
+      writeFileSync(path.join(process.env.PANE_VERIFY_DIR, 'scripted-agent-receipt.json'), JSON.stringify({ before, after: received }));
+    }
   });
 
   it('tells viewers when it has finished starting, so they fetch the replayed history', async () => {
