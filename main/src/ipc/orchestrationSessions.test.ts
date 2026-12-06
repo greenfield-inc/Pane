@@ -249,3 +249,18 @@ describe('orchestration-sessions:switch-profile and reload-profile', () => {
     expect(switchProfile).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('orchestration-sessions:open on a paused chat (#1781 review F-2)', () => {
+  it('a quiet open (resume: false) keeps a paused chat paused, and starts one that is not', async () => {
+    const { openStartsAgent } = await import('./orchestrationSessions');
+    expect(openStartsAgent(false, 'chat', () => true)).toBe(false);
+    expect(openStartsAgent(false, 'chat', () => false)).toBe(true);
+  });
+
+  it('an explicit open resumes a paused chat, and a terminal agent always starts', async () => {
+    const { openStartsAgent } = await import('./orchestrationSessions');
+    expect(openStartsAgent(true, 'chat', () => true)).toBe(true);
+    expect(openStartsAgent(undefined, 'chat', () => true)).toBe(true);
+    expect(openStartsAgent(false, 'terminal', () => true)).toBe(true);
+  });
+});

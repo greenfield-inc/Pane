@@ -108,6 +108,15 @@ const detachSchema = boundary.object({
   paneId: boundary.optional(boundary.nonEmptyString),
 });
 
+/**
+ * Whether `orchestration-sessions:open` starts the Session's agent. `resume: false` (the cursor
+ * settled by itself, or a tile showing a quiet landing): a paused chat stays paused, whatever its
+ * view's status says; Enter or a click resumes it (#1781 review F-2). Anything else starts it.
+ */
+export function openStartsAgent(resume: boolean | undefined, panelType: string, chatPaused: () => boolean): boolean {
+  return resume !== false || panelType !== 'chat' || !chatPaused();
+}
+
 export function registerOrchestrationSessionHandlers(
   ipcMain: IpcMain,
   services: AppServices,
@@ -206,8 +215,7 @@ export function registerOrchestrationSessionHandlers(
       const { select, resume } = decodeBoundary(openOptions ?? {}, openOptionsSchema);
       if (select === true) await requireManager().select(selector);
       const view = await requireManager().getView(selector);
-      // `resume: false` (the cursor settled by itself): a paused chat stays paused; Enter or a click resumes it.
-      const start = resume !== false || view.panel.type !== 'chat' || !getChatTabManager().isPaused(view.panel.id);
+      const start = openStartsAgent(resume, view.panel.type, () => getChatTabManager().isPaused(view.panel.id));
       const result = openResult(view, options, start);
       // What main decided, for a client that settled by itself and keeps the chat quiet until it knows (#1777 review F-5).
       if (result.chat) result.chatStarted = start;
