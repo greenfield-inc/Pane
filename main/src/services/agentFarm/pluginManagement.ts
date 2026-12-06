@@ -150,11 +150,16 @@ async function installedCommit(git: GitRunner, checkout: { top: string; commit: 
     let same = true;
     for (const [file, blob] of blobs) {
       if (checksums[file] === undefined) { same = false; break; }
-      const key = `${blob} ${file}`;
-      // Checked out as the checkout does (line endings, filters), as Agent Farm copied it.
-      const hash = hashes.get(key) ?? createHash('sha256').update(await run(['cat-file', '--filters', `${commit}:${prefix}${file}`])).digest('hex');
-      hashes.set(key, hash);
-      if (hash !== checksums[file]) { same = false; break; }
+      // As committed, or checked out as the checkout does (line endings, filters): a checkout's files
+      // can be in either form, and Agent Farm copied them as they were.
+      for (const form of ['blob', '--filters']) {
+        const key = `${form} ${blob} ${file}`;
+        const hash = hashes.get(key) ?? createHash('sha256').update(await run(['cat-file', form, form === 'blob' ? blob : `${commit}:${prefix}${file}`])).digest('hex');
+        hashes.set(key, hash);
+        if (hash === checksums[file]) break;
+        if (form === '--filters') same = false;
+      }
+      if (!same) break;
     }
     if (same) return commit;
   }
