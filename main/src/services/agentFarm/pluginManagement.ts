@@ -1,0 +1,264 @@
+import { execFile } from 'child_process';
+import { randomBytes } from 'crypto';
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import { promisify } from 'util';
+import yaml from 'js-yaml';
+import { reasonOf } from '../../../../shared/paneError';
+import { sourceLabel, type PluginManagement, type PluginMigrationMove, type PluginSource } from '../../../../shared/types/pluginManagement';
+import type { ProfileSyncRecord } from '../../../../shared/types/profileSync';
+import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
+import { BUNDLED_AGENT_FARM_PLUGINS, installedState, type BundledAgentFarm } from './bundledAgentFarm';
+import { pluginFiles } from './profileEditor';
+
+/**
+ * Who manages each installed plugin (T-164 rev 2, P-1, P-2, P-15), worked out once per plugin when
+ * the Profiles switch is on, and each fork's Git history. Profile sync (profileSync.ts) calls
+ * `classifyPlugin` for every record that has no `managedBy` yet, under its lock, and keeps the answer
+ * on the record in sync.json. Nothing here installs, updates or rewrites a plugin's files: a fork's
+ * repository lives beside them, in `<PANE_DIR>/agent-farm/forks/<plugin>.git`, with the installed
+ * plugin folder as its work tree.
+ */
+
+const execFileAsync = promisify(execFile);
+const BUNDLED: readonly string[] = BUNDLED_AGENT_FARM_PLUGINS;
+/** The folders of a plugin Agent Farm reads, besides plugin.yaml: what a pristine copy is made of. */
+const SECTIONS = ['profiles', 'agents', 'skills', 'instructions', 'references'];
+/** How long fetching a fork's base may take before the fork starts from your files alone. */
+const FETCH_TIMEOUT_MS = 30_000;
+const GIT_TIMEOUT_MS = 60_000;
+/** Who a fork's own commits are by: Pane, never the person's Git identity. */
+const COMMITTER = { name: 'Pane', email: 'profiles@pane.invalid' };
+
+/** Runs git and returns its stdout; `isolated` leaves out the person's own Git config (hooks, signing, identity). */
+export type GitRunner = (args: string[], options: { cwd?: string; isolated: boolean; index?: string; timeoutMs?: number }) => Promise<string>;
+
+export const runGit: GitRunner = async (args, { cwd, isolated, index, timeoutMs }) => {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  // A Pane terminal's own repository must never leak in.
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR']) delete env[name];
+  if (isolated) {
+    env.GIT_CONFIG_NOSYSTEM = '1';
+    env.GIT_CONFIG_GLOBAL = os.devNull;
+    env.GIT_AUTHOR_NAME = COMMITTER.name;
+    env.GIT_AUTHOR_EMAIL = COMMITTER.email;
+    env.GIT_COMMITTER_NAME = COMMITTER.name;
+    env.GIT_COMMITTER_EMAIL = COMMITTER.email;
+  }
+  if (index) env.GIT_INDEX_FILE = index;
+  const { stdout } = await execFileAsync(windowsProgramToStart('git', { cwd }), args, { cwd, env, timeout: timeoutMs ?? GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  return stdout;
+};
+
+export interface PluginManagementContext {
+  configRoot: string;
+  /** The bundled Agent Farm, whose plugins folder holds the pristine copy of Pane's own plugins. */
+  bundle?: BundledAgentFarm | null;
+  git?: GitRunner;
+  log?: (message: string) => void;
+}
+
+/** A fork's Git directory. */
+export function forkGitDir(configRoot: string, plugin: string): string {
+  return path.join(configRoot, 'forks', `${plugin}.git`);
+}
+
+const receiptSchema = boundary.object({
+  version: boundary.string,
+  source: boundary.optional(boundary.object({ repository: boundary.optional(boundary.string), commit: boundary.optional(boundary.string), path: boundary.optional(boundary.string) })),
+});
+
+type Receipt = { version: string; source?: { repository?: string; commit?: string; path?: string } };
+
+async function readReceipt(configRoot: string, plugin: string): Promise<Receipt | undefined> {
+  try { return decodeOptionalBoundary(JSON.parse(await fs.readFile(path.join(configRoot, '.plugins', `${plugin}.json`), 'utf8')), receiptSchema); }
+  catch { return undefined; }
+}
+
+/** What a pristine copy of the plugin is read from, when the source has one. */
+type Pristine = { from: 'bundle'; folder: string } | { from: 'git'; fetch: string; commit: string; path?: string };
+
+interface Classified {
+  management: PluginManagement;
+  /** For a plugin that became yours: what the notice says about it. */
+  move?: PluginMigrationMove;
+  pristine?: Pristine;
+}
+
+/** The working copy's toplevel, origin and HEAD, when `folder` is inside a Git checkout that has an origin. */
+async function checkoutOf(git: GitRunner, folder: string): Promise<{ top: string; origin: string; commit: string } | undefined> {
+  if (!(await fs.stat(folder).catch(() => undefined))?.isDirectory()) return undefined;
+  try {
+    const top = (await git(['rev-parse', '--show-toplevel'], { cwd: folder, isolated: false })).trim();
+    const origin = (await git(['remote', 'get-url', 'origin'], { cwd: folder, isolated: false })).trim();
+    const commit = (await git(['rev-parse', 'HEAD'], { cwd: folder, isolated: false })).trim();
+    return top && origin && commit ? { top, origin, commit } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The version in a plugin.yaml, if it has one. */
+async function manifestVersion(file: string): Promise<string | undefined> {
+  try { return decodeOptionalBoundary(yaml.load(await fs.readFile(file, 'utf8')), boundary.object({ version: boundary.string }))?.version; }
+  catch { return undefined; }
+}
+
+/**
+ * Who manages one installed plugin (P-15): Pane's own plugin is managed by it unless you edited it;
+ * a plugin packed from a repository is managed by its source while its files match the receipt; a
+ * plugin installed from a Git checkout uses that checkout's origin the same way; anything else (made
+ * in Pane, a plain folder) is yours, with no source. An edited plugin becomes yours, with its base
+ * the version it was installed at. Profiles listed are every profile it has now.
+ */
+export async function classifyPlugin(context: PluginManagementContext, plugin: string, record: ProfileSyncRecord | undefined): Promise<Classified> {
+  const { configRoot } = context;
+  const git = context.git ?? runGit;
+  const receipt = await readReceipt(configRoot, plugin);
+  const version = receipt?.version ?? '';
+  const bundled = BUNDLED.includes(plugin);
+  // Pane's own plugin: your copy once sync recorded it as a save of files (an edit here, or one that arrived).
+  const edited = bundled ? record?.state === 'saved' : await installedState(configRoot, plugin) === 'edited';
+  let source: PluginSource | undefined;
+  let pristine: Pristine | undefined;
+  const recorded = receipt?.source;
+  if (recorded?.repository && recorded.commit) {
+    source = recorded.path ? { repository: recorded.repository, commit: recorded.commit, path: recorded.path } : { repository: recorded.repository, commit: recorded.commit };
+    pristine = { from: 'git', fetch: recorded.repository, commit: recorded.commit, path: recorded.path };
+  } else if (recorded?.path) {
+    const checkout = bundled ? undefined : await checkoutOf(git, recorded.path);
+    if (checkout) {
+      const inside = path.relative(checkout.top, await fs.realpath(recorded.path).catch(() => recorded.path ?? '')).split(path.sep).join('/');
+      source = inside && inside !== '.' ? { repository: checkout.origin, commit: checkout.commit, path: inside } : { repository: checkout.origin, commit: checkout.commit };
+      // Read from the checkout itself, so no network is needed.
+      pristine = { from: 'git', fetch: checkout.top, commit: checkout.commit, path: inside && inside !== '.' ? inside : undefined };
+    } else if (bundled) {
+      source = { path: recorded.path };
+    }
+  }
+  if (bundled && context.bundle) {
+    // Pane still ships the version you have, so its copy is your fork's base (P-15).
+    const folder = path.join(context.bundle.root, 'plugins', plugin);
+    if (version && await manifestVersion(path.join(folder, 'plugin.yaml')) === version) pristine = { from: 'bundle', folder };
+    else if (pristine?.from !== 'git') pristine = undefined;
+  }
+  if (!edited && (bundled || (source && 'repository' in source))) {
+    const profiles = (await pluginFiles(path.join(configRoot, 'plugins', plugin)).catch(() => []))
+      .map(file => /^profiles\/([a-z][a-z0-9_-]*)\.yaml$/.exec(file)?.[1]).filter((name): name is string => !!name);
+    const management: PluginManagement = { managedBy: 'plugin', profiles };
+    if (source) management.source = source;
+    return { management };
+  }
+  if (!source || (!bundled && !('repository' in source))) {
+    return { management: { managedBy: 'me' }, move: { plugin, reason: 'no-source' } };
+  }
+  const management: PluginManagement = { managedBy: 'me', source };
+  management.base = 'commit' in source ? { version, commit: source.commit } : { version };
+  const from = bundled ? 'Pane' : sourceLabel(source);
+  return { management, move: from ? { plugin, reason: 'edited', from } : { plugin, reason: 'edited' }, pristine };
+}
+
+/** plugin.yaml as a fork keeps it: without the pack's checksums (P-2), so the first edit still validates. */
+function forkManifest(content: string, source?: JsonObject[string]): string | undefined {
+  let data: JsonObject | undefined;
+  try { data = decodeOptionalBoundary(yaml.load(content), boundary.jsonObject); }
+  catch { return undefined; }
+  if (!data) return undefined;
+  const { checksums: _checksums, ...rest } = data;
+  // A pack adds where it came from; the pristine copy says the same, so the base differs from your files only by your edits.
+  if (source !== undefined && rest.source === undefined) rest.source = source;
+  return yaml.dump(rest, { lineWidth: -1 });
+}
+
+/** The installed plugin.yaml's `source`, which its pack added. */
+async function installedManifestSource(pluginRoot: string): Promise<JsonObject[string] | undefined> {
+  try { return decodeOptionalBoundary(yaml.load(await fs.readFile(path.join(pluginRoot, 'plugin.yaml'), 'utf8')), boundary.jsonObject)?.source; }
+  catch { return undefined; }
+}
+
+/** Copies the files Agent Farm reads from `from` into `to`, plugin.yaml as a fork keeps it. */
+async function copyPluginFiles(from: string, to: string, files: string[], source?: JsonObject[string]): Promise<void> {
+  for (const file of files) {
+    const target = path.join(to, ...file.split('/'));
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    if (file === 'plugin.yaml') {
+      const manifest = forkManifest(await fs.readFile(path.join(from, 'plugin.yaml'), 'utf8'), source);
+      if (manifest !== undefined) { await fs.writeFile(target, manifest); continue; }
+    }
+    await fs.copyFile(path.join(from, ...file.split('/')), target);
+  }
+}
+
+/** The files of a pristine folder Agent Farm reads: its sections and plugin.yaml, links left out. */
+async function sectionFiles(root: string): Promise<string[]> {
+  return (await pluginFiles(root)).filter(file => file === 'plugin.yaml' || SECTIONS.includes(file.split('/')[0]));
+}
+
+/**
+ * Makes a fork's Git repository for a plugin you manage, if it has none (P-2): `forks/<plugin>.git`,
+ * with the installed plugin folder as its work tree. With a pristine copy it starts with two commits,
+ * the base as it was installed and then your files; without one (no source, or the source can't be
+ * reached), with your files alone. The plugin's files aren't touched. Built aside and moved into
+ * place, so a pass that stops halfway leaves no fork and the next one starts again. Returns whether
+ * it made one; a failure is logged and left for the next pass.
+ */
+export async function ensureFork(context: PluginManagementContext, plugin: string, management: PluginManagement, pristine?: Pristine): Promise<boolean> {
+  const { configRoot } = context;
+  const git = context.git ?? runGit;
+  const log = context.log ?? ((message: string) => console.warn(message));
+  const gitDir = forkGitDir(configRoot, plugin);
+  if (await fs.stat(gitDir).then(() => true, () => false)) return false;
+  const pluginRoot = path.join(configRoot, 'plugins', plugin);
+  if (!(await fs.lstat(pluginRoot).catch(() => undefined))?.isDirectory()) return false;
+  const build = path.join(configRoot, 'forks', `.build-${plugin}-${randomBytes(4).toString('hex')}`);
+  const building = path.join(build, 'repo.git');
+  const index = path.join(build, 'index');
+  const run = (args: string[], cwd?: string) => git(['--git-dir', building, ...args], { cwd, isolated: true, index });
+  // Run inside the folder committed, so paths are read against it.
+  const commit = async (folder: string, message: string) => {
+    await run(['--work-tree', folder, 'add', '-A'], folder);
+    await run(['--work-tree', folder, '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '--allow-empty', '-m', message], folder);
+  };
+  try {
+    await fs.mkdir(build, { recursive: true });
+    await git(['init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
+    await run(['config', 'core.bare', 'false']);
+    const version = management.base?.version ?? '';
+    const source = await installedManifestSource(pluginRoot);
+    let base: string | undefined;
+    if (pristine?.from === 'bundle') {
+      base = pristine.folder;
+    } else if (pristine?.from === 'git') {
+      try {
+        // Your Git config stays in (credentials, proxies) for the fetch only; a prompt never waits.
+        await git(['--git-dir', building, 'fetch', '-q', '--depth', '1', '--no-tags', pristine.fetch, pristine.commit], { isolated: false, timeoutMs: FETCH_TIMEOUT_MS });
+        const fetched = path.join(build, 'fetched');
+        await fs.mkdir(fetched, { recursive: true });
+        await git(['--git-dir', building, '--work-tree', fetched, 'checkout', pristine.commit, '--', pristine.path ?? '.'], { cwd: fetched, isolated: true, index: path.join(build, 'fetch-index') });
+        base = pristine.path ? path.join(fetched, ...pristine.path.split('/')) : fetched;
+      } catch (error) {
+        log(`[Profiles] Pane couldn't fetch ${plugin}'s base ${pristine.commit.slice(0, 7)} from ${pristine.fetch} (${reasonOf(error)}), so its fork starts from your files alone.`);
+      }
+    }
+    if (base) {
+      const pristineFolder = path.join(build, 'base');
+      await copyPluginFiles(base, pristineFolder, await sectionFiles(base), source);
+      await commit(pristineFolder, `${plugin}${version ? ` ${version}` : ''} as installed${management.base?.commit ? ` (${management.base.commit.slice(0, 7)})` : ''}`);
+    }
+    const yours = path.join(build, 'yours');
+    await copyPluginFiles(pluginRoot, yours, await pluginFiles(pluginRoot));
+    await commit(yours, base ? `Your edits to ${plugin}, kept when Profiles moved it to Mine` : `${plugin} as it was when Profiles moved it to Mine`);
+    await run(['config', 'core.worktree', pluginRoot]);
+    await fs.rename(building, gitDir);
+    // The fork's own index matches its HEAD, so `git status` there shows only what changes after this.
+    await git(['--git-dir', gitDir, 'read-tree', 'HEAD'], { isolated: true });
+    return true;
+  } catch (error) {
+    log(`[Profiles] Pane couldn't make ${plugin}'s fork history in ${gitDir} (${reasonOf(error)}); its files are unchanged, and it tries again at the next start.`);
+    return false;
+  } finally {
+    await fs.rm(build, { recursive: true, force: true }).catch(() => undefined);
+  }
+}

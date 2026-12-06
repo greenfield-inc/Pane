@@ -1,0 +1,278 @@
+import { execFile } from 'child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
+import { promisify } from 'util';
+import { afterEach, describe, expect, it } from 'vitest';
+import { managedByOf, profileSyncRecordSchema } from '../../../../shared/types/profileSync';
+import { pluginOwner, repositoryName, sourceLabel } from '../../../../shared/types/pluginManagement';
+import { pluginManagementOf } from '../../../../shared/types/profileEditor';
+import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm } from './bundledAgentFarm';
+import { forkGitDir, runGit, type GitRunner } from './pluginManagement';
+import { ProfileEditor } from './profileEditor';
+import { ProfileSyncHost } from './profileSync';
+import { forgetSyncedEdit, readProfileSync } from './profileSyncFile';
+
+const execFileAsync = promisify(execFile);
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  // Real path: Agent Farm records an installed folder's real path (/private/var/… on macOS).
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'pane-plugin-management-')));
+  temporary.push(dir);
+  return dir;
+}
+
+const bundle = bundledAgentFarm();
+if (!bundle) throw new Error('Expected the pinned @greenfieldco/agent-farm package');
+
+async function agentFarm(paneDir: string, args: string[]): Promise<string> {
+  const run = bundledAgentFarmProcess(bundle!, args, agentFarmConfigRoot(paneDir));
+  return (await execFileAsync(run.executable, run.args, { env: run.env })).stdout;
+}
+
+/** Git with no personal config, for the fixtures. */
+async function git(cwd: string, args: string[]): Promise<string> {
+  return runGit(args, { cwd, isolated: true });
+}
+
+function writeFiles(root: string, files: Record<string, string>): void {
+  for (const [relative, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    writeFileSync(path.join(root, relative), content);
+  }
+}
+
+function pluginFiles(name: string, marker: string) {
+  return {
+    'plugin.yaml': `name: ${name}\nversion: 0.1.10\ncli_major: 0\n`,
+    'profiles/overseer.yaml': 'agent: overseer\n',
+    'agents/overseer.md': `---\nharness: claude\nmodel: claude-opus-5-5\ndescription: Watches a fleet\n---\n\n# Overseer\n\nMarker: ${marker}\n`,
+    'skills/refunds/SKILL.md': '---\nname: refunds\ndescription: Refund tickets\n---\n\nRefunds.\n',
+  };
+}
+
+/**
+ * A plugin in a Git repository whose origin is `origin`, packed (source: {repository, commit}) and
+ * installed with the real Agent Farm, as a plugin from GitHub would be. Returns the packed commit.
+ */
+async function installPacked(paneDir: string, name: string, origin: string): Promise<{ commit: string; checkout: string }> {
+  const checkout = path.join(tempDir(), name);
+  writeFiles(checkout, pluginFiles(name, 'APPLE'));
+  await git(checkout, ['init', '-q', '--initial-branch=main']);
+  await git(checkout, ['add', '-A']);
+  await git(checkout, ['commit', '-q', '--no-verify', '-m', 'first']);
+  await git(checkout, ['remote', 'add', 'origin', origin]);
+  const commit = (await git(checkout, ['rev-parse', 'HEAD'])).trim();
+  const packed = path.join(tempDir(), 'pack');
+  await agentFarm(paneDir, ['plugin', 'pack', checkout, packed]);
+  await agentFarm(paneDir, ['plugin', 'install', packed]);
+  return { commit, checkout };
+}
+
+/** Every file under a folder, with its bytes, to compare before and after. */
+function snapshot(root: string): Map<string, string> {
+  const files = new Map<string, string>();
+  const visit = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else files.set(path.relative(root, full), readFileSync(full).toString('base64'));
+    }
+  };
+  visit(root);
+  return files;
+}
+
+function host(paneDir: string, extra: { enabled?: () => boolean; git?: GitRunner } = {}): ProfileSyncHost {
+  return new ProfileSyncHost({ paneDir, machine: () => 'a-id', name: () => 'studio', bundle, ...extra });
+}
+
+/**
+ * The fixture from Phase 1's validation list: unedited greenfield, one packed plugin from dcouple,
+ * one packed plugin you edited (its source a local bare repository), and one made in Pane.
+ */
+async function fixture(): Promise<{ paneDir: string; configRoot: string; editedCommit: string; before: Map<string, string> }> {
+  const paneDir = tempDir();
+  const configRoot = agentFarmConfigRoot(paneDir);
+  const status = await installBundledAgentFarm({ paneDir, bundle, log: () => undefined });
+  expect(status.state).toBe('ready');
+  await installPacked(paneDir, 'orchestra', 'https://github.com/dcouple/orchestra.git');
+  // The edited plugin's source holds the packed commit, as GitHub would, so its base can be fetched.
+  const source = await bareRepository('support');
+  const { commit: editedCommit, checkout } = await installPacked(paneDir, 'support', source);
+  await git(checkout, ['push', '-q', 'origin', 'main']);
+  const writer = path.join(configRoot, 'plugins', 'support', 'agents', 'overseer.md');
+  writeFileSync(writer, readFileSync(writer, 'utf8').replace('Marker: APPLE', 'Marker: MINE'));
+  // Made in Pane: installed from a folder that isn't a Git checkout.
+  const made = path.join(tempDir(), 'standup');
+  writeFiles(made, { 'plugin.yaml': 'name: standup\nversion: 0.1.0\ncli_major: 0\n', 'profiles/standup.yaml': 'agent: standup\n', 'agents/standup.md': '---\nharness: claude\nmodel: claude-opus-5-5\ndescription: Morning summary\n---\n\n# Standup\n' });
+  await agentFarm(paneDir, ['plugin', 'install', made]);
+  rmSync(made, { recursive: true, force: true });
+  return { paneDir, configRoot, editedCommit, before: snapshot(path.join(configRoot, 'plugins')) };
+}
+
+/** An empty bare repository standing in for a source on GitHub. */
+async function bareRepository(name: string): Promise<string> {
+  const origin = path.join(tempDir(), `${name}.git`);
+  await git(path.dirname(origin), ['init', '-q', '--bare', '--initial-branch=main', origin]);
+  return origin;
+}
+
+async function commitCount(gitDir: string): Promise<number> {
+  return Number((await runGit(['--git-dir', gitDir, 'rev-list', '--count', 'HEAD'], { isolated: true })).trim());
+}
+
+describe('plugin management (T-164 P-15): the migration pass', () => {
+  it('classifies each plugin, forks the edited one with two commits, leaves every installed file as it was, and notices once', async () => {
+    const { paneDir, configRoot, editedCommit, before } = await fixture();
+    await host(paneDir).migrate();
+
+    const records = (await readProfileSync(configRoot)).plugins;
+    // Unedited greenfield keeps no record (Pane's own plugin syncs only once you change it): managed by its plugin.
+    expect(records.greenfield).toBeUndefined();
+    expect(records.orchestra).toMatchObject({ state: 'saved', managedBy: 'plugin', source: { repository: 'https://github.com/dcouple/orchestra.git' }, profiles: ['overseer'] });
+    expect(records.orchestra?.base).toBeUndefined();
+    expect(records.support).toMatchObject({ state: 'saved', managedBy: 'me', source: { commit: editedCommit }, base: { version: '0.1.10', commit: editedCommit } });
+    expect(records.standup).toMatchObject({ state: 'saved', managedBy: 'me' });
+    expect(records.standup?.source).toBeUndefined();
+
+    // The edited plugin's fork: the pristine base, then your files; the diff between them is only your edit.
+    const fork = forkGitDir(configRoot, 'support');
+    expect(await commitCount(fork)).toBe(2);
+    expect((await runGit(['--git-dir', fork, 'diff', '--name-only', 'HEAD~1', 'HEAD'], { isolated: true })).trim()).toBe('agents/overseer.md');
+    expect(await runGit(['--git-dir', fork, 'show', 'HEAD~1:agents/overseer.md'], { isolated: true })).toContain('Marker: APPLE');
+    // Its plugin.yaml has no pack checksums from the first commit on.
+    expect(await runGit(['--git-dir', fork, 'show', 'HEAD~1:plugin.yaml'], { isolated: true })).not.toContain('checksums');
+    expect((await runGit(['--git-dir', fork, 'config', 'core.worktree'], { isolated: true })).trim()).toBe(path.join(configRoot, 'plugins', 'support'));
+    // Made in Pane: a history of one commit, your files.
+    expect(await commitCount(forkGitDir(configRoot, 'standup'))).toBe(1);
+    // Plugins managed by their source have no fork.
+    expect(existsSync(forkGitDir(configRoot, 'orchestra'))).toBe(false);
+    expect(existsSync(forkGitDir(configRoot, 'greenfield'))).toBe(false);
+
+    // No installed file changed: no update was installed, and the forks live beside the plugins.
+    expect(snapshot(path.join(configRoot, 'plugins'))).toEqual(before);
+
+    // The list shows it, with the notice naming both plugins that moved to Mine.
+    const editor = new ProfileEditor({ paneDir, machine: () => 'studio', bundle });
+    const overview = await editor.list();
+    const managed = Object.fromEntries(overview.plugins.map(plugin => [plugin.name, pluginManagementOf(plugin).managedBy]));
+    expect(managed).toEqual({ greenfield: 'plugin', orchestra: 'plugin', standup: 'me', support: 'me' });
+    expect(overview.migration).toEqual({ moved: [{ plugin: 'standup', reason: 'no-source' }, { plugin: 'support', reason: 'edited', from: expect.stringContaining('support.git') }] });
+  }, 60_000);
+
+  it('changes nothing on a second pass, and shows no second notice once the first is dismissed', async () => {
+    const { paneDir, configRoot } = await fixture();
+    await host(paneDir).migrate();
+    const syncFile = readFileSync(path.join(configRoot, 'sync.json'), 'utf8');
+    const heads = await Promise.all(['support', 'standup'].map(plugin => runGit(['--git-dir', forkGitDir(configRoot, plugin), 'rev-parse', 'HEAD'], { isolated: true })));
+    const editor = new ProfileEditor({ paneDir, machine: () => 'studio', bundle });
+    await editor.dismissMigration();
+
+    await host(paneDir).migrate();
+    expect(readFileSync(path.join(configRoot, 'sync.json'), 'utf8')).toBe(syncFile);
+    expect(await Promise.all(['support', 'standup'].map(plugin => runGit(['--git-dir', forkGitDir(configRoot, plugin), 'rev-parse', 'HEAD'], { isolated: true })))).toEqual(heads);
+    expect((await editor.list()).migration).toBeUndefined();
+  }, 60_000);
+
+  it('does nothing while the Profiles switch is off: no new folders, sync.json untouched', async () => {
+    const { paneDir, configRoot } = await fixture();
+    const entries = readdirSync(configRoot).sort();
+    await host(paneDir, { enabled: () => false }).migrate();
+    expect(readdirSync(configRoot).sort()).toEqual(entries);
+    expect(existsSync(path.join(configRoot, 'sync.json'))).toBe(false);
+    expect(existsSync(path.join(configRoot, 'forks'))).toBe(false);
+  }, 60_000);
+
+  it('keeps the edits when the source can\'t be reached: the fork starts from your files alone', async () => {
+    const paneDir = tempDir();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    // Never pushed, so the packed commit isn't in the source.
+    const { commit } = await installPacked(paneDir, 'support', await bareRepository('support'));
+    const writer = path.join(configRoot, 'plugins', 'support', 'agents', 'overseer.md');
+    writeFileSync(writer, readFileSync(writer, 'utf8').replace('Marker: APPLE', 'Marker: MINE'));
+    const logs: string[] = [];
+    await new ProfileSyncHost({ paneDir, machine: () => 'a-id', name: () => 'studio', bundle, log: message => logs.push(message) }).migrate();
+    expect((await readProfileSync(configRoot)).plugins.support).toMatchObject({ managedBy: 'me', base: { commit } });
+    expect(await commitCount(forkGitDir(configRoot, 'support'))).toBe(1);
+    expect(logs.join('\n')).toContain('starts from your files alone');
+  }, 60_000);
+
+  it('leaves no half-made fork when git fails, and makes it on the next pass', async () => {
+    const paneDir = tempDir();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    const made = path.join(tempDir(), 'standup');
+    writeFiles(made, { 'plugin.yaml': 'name: standup\nversion: 0.1.0\ncli_major: 0\n', 'profiles/standup.yaml': 'agent: standup\n', 'agents/standup.md': '---\nharness: claude\nmodel: claude-opus-5-5\n---\n\n# Standup\n' });
+    await agentFarm(paneDir, ['plugin', 'install', made]);
+    const failing: GitRunner = async (args, options) => {
+      if (args.includes('commit')) throw new Error('disk full');
+      return runGit(args, options);
+    };
+    await host(paneDir, { git: failing }).migrate();
+    expect((await readProfileSync(configRoot)).plugins.standup).toMatchObject({ managedBy: 'me' });
+    expect(existsSync(forkGitDir(configRoot, 'standup'))).toBe(false);
+    expect(readdirSync(path.join(configRoot, 'forks'))).toEqual([]);
+    await host(paneDir).migrate();
+    expect(await commitCount(forkGitDir(configRoot, 'standup'))).toBe(1);
+  }, 60_000);
+
+  it('an edited greenfield becomes yours, its base the version Pane ships', async () => {
+    const paneDir = tempDir();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    expect((await installBundledAgentFarm({ paneDir, bundle, log: () => undefined })).state).toBe('ready');
+    const plugin = path.join(configRoot, 'plugins', 'greenfield');
+    const profile = readdirSync(path.join(plugin, 'profiles')).sort()[0];
+    const edited = path.join(plugin, 'profiles', profile);
+    writeFileSync(edited, `${readFileSync(edited, 'utf8')}# mine\n`);
+    const before = snapshot(plugin);
+    await host(paneDir).migrate();
+    const record = (await readProfileSync(configRoot)).plugins.greenfield;
+    expect(record).toMatchObject({ state: 'saved', managedBy: 'me', base: { version: expect.any(String) } });
+    const fork = forkGitDir(configRoot, 'greenfield');
+    expect(await commitCount(fork)).toBe(2);
+    expect((await runGit(['--git-dir', fork, 'diff', '--name-only', 'HEAD~1', 'HEAD'], { isolated: true })).trim()).toBe(`profiles/${profile}`);
+    expect(snapshot(plugin)).toEqual(before);
+    expect((await new ProfileEditor({ paneDir, machine: () => 'studio', bundle }).list()).migration).toEqual({ moved: [{ plugin: 'greenfield', reason: 'edited', from: 'Pane' }] });
+  }, 60_000);
+
+  it('Restore makes Pane\'s plugin managed by it again', async () => {
+    const configRoot = tempDir();
+    writeFileSync(path.join(configRoot, 'sync.json'), JSON.stringify({ version: 1, plugins: { greenfield: { state: 'saved', hash: 'h', savedAt: 5, machine: 'a', managedBy: 'me', base: { version: '0.1.1' } } }, computers: {} }));
+    await forgetSyncedEdit(configRoot, 'greenfield');
+    const record = (await readProfileSync(configRoot)).plugins.greenfield;
+    expect(record).toMatchObject({ state: 'pane', managedBy: 'plugin' });
+    expect(record?.base).toBeUndefined();
+  });
+});
+
+describe('plugin management records and older Panes (P-3)', () => {
+  it('an older Pane reads a new record by its state: managed by you is a save of files', () => {
+    // The record schema before T-164: the four fields, nothing else.
+    const olderSchema = boundary.object({ state: boundary.enumeration('saved', 'pane', 'deleted'), hash: boundary.string, savedAt: boundary.number, machine: boundary.string });
+    const mine = { state: 'saved', hash: 'h', savedAt: 1, machine: 'a', managedBy: 'me', source: { repository: 'https://github.com/dcouple/orchestra.git', commit: 'c' }, base: { version: '0.1.10', commit: 'c' } };
+    expect(decodeBoundary(JSON.parse(JSON.stringify(mine)), olderSchema)).toEqual({ state: 'saved', hash: 'h', savedAt: 1, machine: 'a' });
+    expect(decodeBoundary(mine, profileSyncRecordSchema)).toMatchObject({ managedBy: 'me', base: { commit: 'c' } });
+  });
+
+  it('a record from an older Pane maps pane to managed by its plugin and saved to you', () => {
+    expect(managedByOf({ state: 'pane' })).toBe('plugin');
+    expect(managedByOf({ state: 'saved' })).toBe('me');
+    expect(managedByOf({ state: 'saved', managedBy: 'plugin' })).toBe('plugin');
+  });
+
+  it('names owners and sources as the Profiles screen groups them', () => {
+    expect(repositoryName('https://github.com/dcouple/orchestra.git')).toEqual({ owner: 'dcouple', repo: 'orchestra' });
+    expect(repositoryName('git@github.com:greenfield-inc/skills.git')).toEqual({ owner: 'greenfield-inc', repo: 'skills' });
+    expect(repositoryName('/Users/me/plugins/x.git')).toBeUndefined();
+    expect(pluginOwner({}, true)).toBe('Greenfield');
+    expect(pluginOwner({ source: { repository: 'https://github.com/greenfield-inc/skills', commit: 'c' } }, false)).toBe('Greenfield');
+    expect(pluginOwner({ source: { repository: 'https://github.com/dcouple/orchestra', commit: 'c' } }, false)).toBe('dcouple');
+    expect(pluginOwner({}, false)).toBeUndefined();
+    expect(sourceLabel({ repository: 'https://github.com/dcouple/orchestra.git', commit: 'c' })).toBe('dcouple/orchestra');
+  });
+});

@@ -14,7 +14,9 @@ import {
   isNewerSave,
   profileSyncApplyRequestSchema,
   profileSyncRecordSchema,
+  managementOf,
   sameSave,
+  withManagement,
   type ProfileSyncApplyRequest,
   type ProfileSyncApplyResult,
   type ProfileSyncChunk,
@@ -24,6 +26,7 @@ import {
   type ProfileSyncState,
 } from '../../../../shared/types/profileSync';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import type { PluginMigrationMove } from '../../../../shared/types/pluginManagement';
 import { fileDigest } from '../../../../packages/runpane/src/checkedCopy';
 import { MoveReceiver, writeRequestSchema, type WriteRequest, type WriteResult } from '../sessionMove/transfer';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
@@ -39,6 +42,8 @@ import {
   type BundledAgentFarm,
 } from './bundledAgentFarm';
 import { agentFarmReason, checkRelative, writeAtomic } from './profileEditor';
+import { classifyPlugin, ensureFork, forkGitDir, type GitRunner } from './pluginManagement';
+import { migrationRan, recordMigration } from './pluginMigrationState';
 import { readProfileSync, writeProfileSync, type ProfileSyncFileData } from './profileSyncFile';
 
 const gzip = promisify(zlib.gzip);
@@ -197,6 +202,20 @@ export interface ProfileSyncHostOptions {
    * change here is refused if the switch went off meanwhile (review F-11). Absent: always on.
    */
   enabled?: () => boolean;
+  /** Runs git for forks' histories (T-164 P-2); tests pass one that counts or fails. */
+  git?: GitRunner;
+  log?: (message: string) => void;
+}
+
+/**
+ * A new save of a plugin with its record's management fields carried over (T-164). Pane's own
+ * plugin follows its state: once your copy of it is a save of files it is yours, and once Restore
+ * makes it Pane's version again it is managed by its plugin.
+ */
+function keepManagement(next: ProfileSyncRecord, previous: ProfileSyncRecord, bundled: boolean): ProfileSyncRecord {
+  const kept = withManagement(next, previous);
+  if (!bundled || kept.managedBy === undefined || next.state === previous.state) return kept;
+  return { ...kept, managedBy: next.state === 'pane' ? 'plugin' : 'me' };
 }
 
 /** What a computer whose Profiles switch is off answers to every profile sync call. */
@@ -430,7 +449,9 @@ export class ProfileSyncHost {
         data.plugins[name] = { state, hash, savedAt: contents.changedAt || this.now(), machine };
         changed = true;
       } else if (record.state === 'deleted' || record.hash !== hash || record.state !== state) {
-        data.plugins[name] = { state, hash, savedAt: Math.max(justSaved ? this.now() : contents.changedAt || this.now(), record.savedAt + 1), machine };
+        const next = { state, hash, savedAt: Math.max(justSaved ? this.now() : contents.changedAt || this.now(), record.savedAt + 1), machine };
+        // A new save keeps who manages the plugin (T-164); a plugin that came back after a deletion is classified again.
+        data.plugins[name] = record.state === 'deleted' ? next : keepManagement(next, record, BUNDLED.includes(name));
         changed = true;
       }
     }
@@ -443,8 +464,49 @@ export class ProfileSyncHost {
       data.plugins[name] = { state: 'deleted', hash: '', savedAt: Math.max(justSaved ? this.now() : receiptsChangedAt || this.now(), record.savedAt + 1), machine };
       changed = true;
     }
+    // Who manages each plugin (T-164 P-15) is worked out on a full refresh, so the first pass sees every plugin.
+    if (!only && await this.classifyUnlocked(data, names)) changed = true;
     if (changed) await writeProfileSync(this.configRoot, data);
     return data;
+  }
+
+  /**
+   * Gives every installed plugin without a `managedBy` its management state (T-164 P-15), on its
+   * record, without changing the save itself (its time, hash and computer stay, so nothing is sent
+   * because of it), and makes the fork history of each plugin you manage that has none yet (P-2).
+   * The first pass here leaves the "moved to Mine" notice; plugins classified later, such as one made
+   * in Pane, add nothing to it. Nothing installs, and no plugin file changes. Returns whether a record changed.
+   */
+  private async classifyUnlocked(data: ProfileSyncFileData, names: string[]): Promise<boolean> {
+    const context = { configRoot: this.configRoot, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, git: this.options.git, log: this.options.log };
+    const firstPass = !await migrationRan(this.configRoot);
+    const moved: PluginMigrationMove[] = [];
+    let changed = false;
+    for (const name of names) {
+      const record = data.plugins[name];
+      if (!record || record.state === 'deleted') continue;
+      if (record.managedBy === undefined) {
+        const { management, move, pristine } = await classifyPlugin(context, name, record);
+        data.plugins[name] = { ...record, ...management };
+        changed = true;
+        if (move && firstPass) moved.push(move);
+        if (management.managedBy === 'me') await ensureFork(context, name, management, pristine);
+      } else if (record.managedBy === 'me' && !await present(forkGitDir(this.configRoot, name))) {
+        // A plugin that became yours elsewhere (it arrived from another computer) starts its history here.
+        await ensureFork(context, name, managementOf(record));
+      }
+    }
+    if (firstPass) await recordMigration(this.configRoot, moved, this.now());
+    return changed;
+  }
+
+  /**
+   * The management pass (T-164 P-15), run when the Profiles switch is on at start and when it is
+   * turned on: brings the records up to date, classifying every plugin that has no management state.
+   * Idempotent; off, it does nothing.
+   */
+  async migrate(): Promise<void> {
+    await this.lock.run(async () => { if (this.on()) await this.refreshUnlocked(false); });
   }
 
   private on(): boolean {

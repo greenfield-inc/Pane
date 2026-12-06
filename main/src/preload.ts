@@ -450,6 +450,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     setDetails: (plugin: string, profile: string, details: { title: string; description: string }): Promise<IPCResponse> => ipcRenderer.invoke('profiles:set-details', plugin, profile, details),
     parseYaml: (source: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:parse-yaml', source),
     dismissRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-recovery', id),
+    dismissMigration: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-migration'),
     openRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:open-recovery', id),
     syncStatus: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-status'),
     syncNow: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-now'),
