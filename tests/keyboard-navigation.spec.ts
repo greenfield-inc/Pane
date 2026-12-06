@@ -372,7 +372,8 @@ test('the palette shows a command\'s key, and its Actions change it, reset it an
   // ⌘B is Toggle Sidebar: refused, and recording carries on.
   await page.keyboard.press('ControlOrMeta+b');
   await expect(page.getByTestId('palette-key-recorder')).toContainText('Toggle Sidebar');
-  await page.keyboard.press('ControlOrMeta+Shift+Enter');
+  // A free key (⌘⇧↩ is Expand or Collapse Tab).
+  await page.keyboard.press('ControlOrMeta+Alt+Enter');
   await expect(page.getByTestId('palette-key-status')).toContainText('Maximize');
   await input.fill('>maximize');
   await expect(page.getByRole('option', { name: /Maximize or Restore Focused Region/ }).first()).toContainText(/Enter|↩/);

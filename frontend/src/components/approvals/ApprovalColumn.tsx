@@ -39,6 +39,9 @@ import { copyTerminalText } from '../../utils/terminalClipboard';
 import { isMac, isWindows } from '../../utils/platformUtils';
 import { showActionError } from '../../stores/errorStore';
 import { notifyReadsFilesHere } from '../../stores/notifyStore';
+import { ExpandableRegion } from '../expand/ExpandableRegion';
+import { ExpandButton } from '../expand/ExpandButton';
+import { approvalExpandId } from '../../stores/expandedTabStore';
 import {
   askedBy, canSend, cardChip, replyBeingRead, cardTabs, dotTone, markedQuestions, previousVersion, questionsOf, recommendedAnswer, replyLine,
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
@@ -215,6 +218,8 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
     if (event.target instanceof Element && event.target.closest(DECIDE_ROOT)) return;
     sendRecommendedFromCard.current?.(event);
   };
+  // A page, file or the Summary can expand to fill the main content (T-161); the Decide tab and a link to another approval can't.
+  const expandId = tab && canExpand(tab) ? approvalExpandId(surface, item?.id ?? itemId, tab.key) : undefined;
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
 
@@ -242,7 +247,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
         dots={pager.map((id) => dotTone(byId.get(id), id === itemId))}
         chip={cardChip(item)}
       />
-      <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} menuFor={menuFor} />
+      <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} menuFor={menuFor} trailing={expandId && <ExpandButton id={expandId} className="mr-2 self-center" />} />
       {sentBefore && <SentBefore item={sentBefore} left={left} onUndo={() => { runNotify({ type: 'undo', id: sentBefore.id }); select(sentBefore.id); }} />}
       <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className="relative min-h-0 flex-1 overflow-hidden">
         {surface !== 'approvals' && <FindBar panelId={approvalFindId(surface)} />}
@@ -252,8 +257,9 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
             // A new version starts afresh: its options may have changed under the picks.
             : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onSent={onSent} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} fromCard={sendRecommendedFromCard} />
         )}
-        {tab?.kind === 'summary' && <SummaryTab key={item.id} item={item} />}
-        {tab?.kind === 'link' && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={'approval' in tab.link ? resolveApprovalLink(items ?? [], item, tab.link.approval) : undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
+        {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Summary: ${item.title}`}><SummaryTab key={item.id} item={item} /></ExpandableRegion>}
+        {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
+        {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} /></ExpandableRegion>}
         {tab?.kind === 'origin' && (renderOrigin?.(item) ?? <p className="p-6 text-[13px] text-text-tertiary">Asked in {item.source.name}.</p>)}
       </ApprovalCardMotion>
     </div>
@@ -350,7 +356,12 @@ function tabIcon(tab: CardTab) {
   return null;
 }
 
-function TabBar({ tabs, active, focused, onPick, menuFor }: { tabs: CardTab[]; active: string; focused?: boolean; onPick: (key: string) => void; menuFor?: (tab: CardTab) => DropdownItem[] }) {
+/** A page, file or the Summary: what can expand to fill the main content (T-161). */
+function canExpand(tab: CardTab): boolean {
+  return tab.kind === 'summary' || (tab.kind === 'link' && !('approval' in tab.link));
+}
+
+function TabBar({ tabs, active, focused, onPick, menuFor, trailing }: { tabs: CardTab[]; active: string; focused?: boolean; onPick: (key: string) => void; menuFor?: (tab: CardTab) => DropdownItem[]; trailing?: ReactNode }) {
   return (
     // Tabs wrap onto a second row rather than scroll out of sight in a narrow column.
     <div role="tablist" aria-label="Approval" className="flex min-h-10 shrink-0 flex-wrap items-stretch border-b border-border-primary" data-testid="approval-tabs">
@@ -381,6 +392,7 @@ function TabBar({ tabs, active, focused, onPick, menuFor }: { tabs: CardTab[]; a
           ? <Dropdown key={tab.key} className="contents" contextMenu menuLabel={`${tab.label} actions`} width="sm" trigger={button} items={items} />
           : button;
       })}
+      {trailing && <span className="ml-auto flex items-center">{trailing}</span>}
     </div>
   );
 }
