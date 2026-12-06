@@ -517,6 +517,8 @@ describe('review fixes (#1916 review)', () => {
     await runGit(['add', '-A'], { cwd: repo, isolated: true });
     await runGit([...author, 'commit', '-q', '-m', 'Link'], { cwd: repo, isolated: true });
     const configRoot = agentFarmConfigRoot(tempDir());
-    await expect(installPluginFromSource({ configRoot, bundle }, { repository: repo, path: 'p' })).rejects.toMatchObject({ code: 'PLUGIN_INVALID', message: expect.stringMatching(/link/) });
+    // Git on Windows checks a link out as a file holding its target, which is refused as no mapping; elsewhere it is refused as a link.
+    const refused = process.platform === 'win32' ? { code: 'PLUGIN_INVALID' } : { code: 'PLUGIN_INVALID', message: expect.stringMatching(/link/) };
+    await expect(installPluginFromSource({ configRoot, bundle }, { repository: repo, path: 'p' })).rejects.toMatchObject(refused);
   }, 60_000);
 });
