@@ -25,11 +25,21 @@ function isExplainer(attachment: TodoAttachment): boolean {
   return /explain/iu.test(`${attachment.label} ${attachment.target}`);
 }
 
-/** One key per file or page: a URL without its fragment or trailing slash, a path as given. */
+/**
+ * One key per file or page: a URL without its fragment or trailing slash, a path as given. Only a
+ * URL's scheme and host ignore case; its path and query keep it, so two pages differing there stay two (F-4).
+ */
 function targetKey(target: string): string {
   const trimmed = target.trim();
   if (!/^https?:/iu.test(trimmed)) return trimmed;
-  return trimmed.replace(/#.*$/u, '').replace(/\/+$/u, '').toLowerCase();
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return trimmed.replace(/#.*$/u, '').replace(/\/+$/u, '');
+  }
+  // URL lowercases the scheme and host itself.
+  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/u, '')}${url.search}`;
 }
 
 /** Each target once, its newest attachment kept. */
@@ -51,7 +61,8 @@ function toLink(attachment: TodoAttachment): NotifyLink {
 
 /**
  * The newest plan, the newest PR and the newest explainer lead, so a run of PRs never pushes the
- * plan off the card; the rest follow by rank, newest first within each.
+ * plan off the card; then decisions and designs, newest first; then the rest by recency, older
+ * plans and PRs among them (F-5).
  */
 export function reviewLinks(groups: readonly TodoAttachmentGroup[], max = NOTIFY_LINKS_MAX): ReviewLinks {
   const all = distinct(groups).sort((a, b) => rank(a) - rank(b) || b.addedAt - a.addedAt || a.id - b.id);
@@ -59,7 +70,13 @@ export function reviewLinks(groups: readonly TodoAttachmentGroup[], max = NOTIFY
     const lead = all.find(attachment => rank(attachment) === wanted);
     return lead ? [lead] : [];
   });
-  const ordered = [...leads, ...all.filter(attachment => !leads.includes(attachment))];
+  const rest = all.filter(attachment => !leads.includes(attachment));
+  const byRecency = (a: TodoAttachment, b: TodoAttachment) => b.addedAt - a.addedAt || a.id - b.id;
+  const ordered = [
+    ...leads,
+    ...rest.filter(attachment => rank(attachment) === 3).sort(byRecency),
+    ...rest.filter(attachment => rank(attachment) !== 3).sort(byRecency),
+  ];
   const shown = ordered.slice(0, max);
   return { links: shown.map(toLink), more: all.length - shown.length };
 }
