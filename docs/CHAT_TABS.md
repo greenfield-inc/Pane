@@ -846,11 +846,13 @@ the source commit. Pane checks the result against the receipt, commits it as
 "Back to managed by <owner>", and records the plugin as managed by its source
 again; the fork's history keeps your edits. Go back is one transaction: the
 source is fetched and packed first, then, with list reads held off, Pane reads
-the fork's HEAD and refs and whether the plugin and receipt exist (a read that
-fails for any reason but "not found" stops it with nothing changed), moves the
+the fork's HEAD and refs (each ref file read itself, not through Git, which can
+print nothing for one it can't read) and reads the plugin and receipt (a read
+that fails for any reason but "not found" stops it with nothing changed), moves the
 plugin and its receipt aside into `drafts/`, and keeps them there until the
 receipt check and the history are written. A failure puts back the history,
-then the receipt, then the folder last; if any of that fails, the folder is
+removes an install marker naming the plugin (so the next start can't take your
+folder for Pane's half-install), then the receipt, then the folder last; if any of that fails, the folder is
 still in `drafts/` and the error (`PROFILE_RETURN_ROLLBACK`) names it.
 Restore's reinstall of greenfield does the same with `pane-restore/`
 (`AGENT_FARM_RESTORE_ROLLBACK`), and the next start never removes that copy. A Go back

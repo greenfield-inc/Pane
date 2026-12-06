@@ -105,6 +105,7 @@ function computer(name: string, id: string, paneDir = tempDir(), run?: AgentFarm
     paneDir,
     machine: () => name,
     bundle,
+    run,
     git,
     exclusive: (plugin, work) => host.exclusive(plugin, work),
     steady: work => host.steady(work),
@@ -660,11 +661,9 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('me');
   });
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a failed Go back never removes a receipt it couldn\'t read (review round 3 MF-1)', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('Go back with a receipt it can\'t read stops after the fetch, before it moves anything, and the receipt stays (review round 3 MF-1, round 4 SF-2)', async () => {
     const { checkout } = await publishOrchestra();
-    const broken = { fetch: false };
-    const git: GitRunner = (args, options) => broken.fetch && args.includes('fetch') ? Promise.reject(new Error('fatal: could not read from remote repository')) : runGit(args, options);
-    const a = computer('studio', 'a-id', tempDir(), undefined, git);
+    const a = computer('studio', 'a-id');
     await installOrchestra(a.paneDir, checkout);
     const configRoot = agentFarmConfigRoot(a.paneDir);
     const root = path.join(configRoot, 'plugins', 'orchestra');
@@ -673,16 +672,81 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     writeFileSync(path.join(root, OVERSEER), readFileSync(path.join(root, OVERSEER), 'utf8').replace('APPLE', 'EDITED'));
     await a.host.migrate();
     const receiptBytes = readFileSync(receipt, 'utf8');
+    const yours = snapshot(root);
 
-    broken.fetch = true;
     chmodSync(receipt, 0o000);
     try {
-      await expect(a.editor.returnToSource('orchestra')).rejects.toMatchObject({ code: 'PROFILE_SOURCE_UNREACHABLE' });
+      await expect(a.editor.returnToSource('orchestra')).rejects.toMatchObject({ code: 'PROFILE_RETURN_FAILED', message: expect.stringContaining('Nothing was changed') });
     } finally {
       if (existsSync(receipt)) chmodSync(receipt, 0o644);
     }
-    expect(existsSync(receipt)).toBe(true);
     expect(readFileSync(receipt, 'utf8')).toBe(receiptBytes);
+    expect(snapshot(root)).toEqual(yours);
+    expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.managedBy).toBe('me');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('Go back stops, nothing changed, on a ref file Git can\'t read, where Git itself would print nothing and succeed (review round 4 SF-2)', async () => {
+    const { checkout } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    await installOrchestra(a.paneDir, checkout);
+    await a.host.migrate();
+    await a.editor.fork('orchestra');
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    const root = path.join(configRoot, 'plugins', 'orchestra');
+    await a.editor.save('orchestra', [{ path: OVERSEER, content: readFileSync(path.join(root, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: MINE') }]);
+    const refFile = path.join(forkGitDir(configRoot, 'orchestra'), 'refs', 'pane', 'installed-receipt');
+    expect(existsSync(refFile)).toBe(true);
+    const refBytes = readFileSync(refFile, 'utf8');
+    const yours = snapshot(root);
+
+    chmodSync(refFile, 0o000);
+    try {
+      await expect(a.editor.returnToSource('orchestra')).rejects.toMatchObject({ code: 'PROFILE_RETURN_FAILED', message: expect.stringContaining('Nothing was changed') });
+    } finally {
+      chmodSync(refFile, 0o644);
+    }
+    expect(readFileSync(refFile, 'utf8')).toBe(refBytes);
+    expect(snapshot(root)).toEqual(yours);
+    expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('me');
+  });
+
+  it('greenfield\'s Go back keeps your folder aside when the install marker can\'t be removed, so the next start never removes it (review round 4 MF-1)', async () => {
+    const failing = { install: false };
+    const run: AgentFarmRunner = process => failing.install && process.args.includes('install') ? Promise.reject(new Error('install failed')) : runAgentFarm(process);
+    const a = computer('studio', 'a-id', tempDir(), run);
+    expect((await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined })).state).toBe('ready');
+    await a.host.migrate();
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    const root = path.join(configRoot, 'plugins', 'greenfield');
+    const marker = path.join(configRoot, 'pane-installing.json');
+    await a.editor.fork('greenfield');
+    const profile = (await a.editor.list()).plugins.find(plugin => plugin.name === 'greenfield')?.profiles[0];
+    if (!profile) throw new Error('Expected a greenfield profile');
+    await a.editor.save('greenfield', [{ path: profile.entry, content: `${readFileSync(path.join(root, profile.entry), 'utf8')}\nYours now.\n` }]);
+    const yours = snapshot(root);
+
+    // The reinstall fails, and the marker it wrote can't be removed.
+    failing.install = true;
+    const rm = fsPromises.rm.bind(fsPromises);
+    const spy = vi.spyOn(fsPromises, 'rm').mockImplementation(async (target, options) => {
+      if (String(target) === marker) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      return rm(target, options);
+    });
+    let refused: unknown;
+    try {
+      refused = await a.editor.returnToSource('greenfield').catch((error: PaneError) => error);
+    } finally {
+      spy.mockRestore();
+      failing.install = false;
+    }
+    expect(refused).toMatchObject({ code: 'PROFILE_RETURN_ROLLBACK' });
+    expect(existsSync(marker)).toBe(true);
+    const kept = /kept in (\S+)\./.exec(refused instanceof PaneError ? refused.message : '')?.[1] ?? '';
+    expect(snapshot(path.join(kept, 'plugin'))).toEqual(yours);
+
+    // The next start removes the live half-install the marker names; your folder stays aside.
+    await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined });
+    expect(snapshot(path.join(kept, 'plugin'))).toEqual(yours);
   });
 
   it('Restore that can\'t put greenfield\'s receipt back keeps your edited folder aside, and the next start never removes it (review round 3 MF-2)', async () => {

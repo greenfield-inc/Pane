@@ -4,7 +4,7 @@ import path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { pluginOwner, sourceLabel, type PluginManagement, type PluginSource } from '../../../../shared/types/pluginManagement';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { bundledAgentFarmProcess, installedState, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
+import { bundledAgentFarmProcess, clearInstallMarker, installedState, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
 import { EXACT_BYTES, forkGitDir, runGit, stripManifestChecksums, setChecksumsFilter, type GitRunner } from './pluginManagement';
 import { pluginFiles } from './profileEditor';
 
@@ -207,7 +207,21 @@ export async function commitSynced(context: PluginForkContext, plugin: string, m
 /** Whether a fork has the installed commit Return puts back without the network. */
 export async function hasInstalledCommit(context: PluginForkContext, plugin: string): Promise<boolean> {
   const gitDir = forkGitDir(context.configRoot, plugin);
-  return await present(gitDir) && await forkGit(context, gitDir, plugin)(['rev-parse', '--verify', '-q', INSTALLED_REF]).then(() => true, () => false);
+  return await exists(gitDir) && await readRef(context, plugin, INSTALLED_REF) !== undefined;
+}
+
+/**
+ * A fork's ref, read exactly: undefined only when neither a loose ref file nor a packed-refs line
+ * names it. A ref file Git can't read throws, where Git itself may warn, print nothing and succeed,
+ * which would read as absent (review round 4 SF-2).
+ */
+async function readRef(context: PluginForkContext, plugin: string, name: string): Promise<string | undefined> {
+  const gitDir = forkGitDir(context.configRoot, plugin);
+  const notFound = (error: Error) => { if (decodeOptionalBoundary(error, errorCodeSchema)?.code === 'ENOENT') return undefined; throw error; };
+  const loose = await fs.readFile(path.join(gitDir, ...name.split('/')), 'utf8').catch(notFound);
+  if (loose !== undefined) return (await forkGit(context, gitDir, plugin)(['rev-parse', '--verify', name])).trim();
+  const packed = await fs.readFile(path.join(gitDir, 'packed-refs'), 'utf8').catch(notFound);
+  return packed?.split('\n').find(line => line.endsWith(` ${name}`))?.split(' ')[0];
 }
 
 /**
@@ -260,7 +274,9 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
   catch (error) {
     throw historyFailed(plugin, context, reasonOf(error), `${plugin} didn't go back: your latest changes would have been lost`, 'Check that the folder can be written, then try again. Your copy is as it was.');
   }
-  const installed = await hasInstalledCommit(context, plugin);
+  const installed = await hasInstalledCommit(context, plugin).catch((error: Error) => {
+    throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't read ${plugin}'s history to go back (${reasonOf(error)}). Nothing was changed.`, 'Check that its history folder can be read, then try again.');
+  });
   const source = management.source && 'repository' in management.source ? management.source : undefined;
   if (!bundled && !installed && !source) {
     throw new PaneError('PROFILE_NO_SOURCE', `${plugin} has no source to go back to: it was made in Pane or installed from a folder, so it's yours.`, 'Keep editing it, or uninstall it from Profiles.');
@@ -301,16 +317,20 @@ async function returnLive(context: PluginForkContext, plugin: string, management
   const run = forkGit(context, gitDir, plugin);
   const root = pluginRoot(context.configRoot, plugin);
   const receipt = receiptPath(context.configRoot, plugin);
-  // An absent ref prints nothing; a ref Git can't read fails, and stops Go back (review round 3 MF-1).
-  const ref = async (name: string) => (await run(['for-each-ref', '--format=%(objectname)', name])).trim() || undefined;
+  // Refs read exactly, and the receipt and folder read, not just found: anything Pane can't read
+  // stops Go back before it changes anything (review round 3 MF-1, round 4 SF-2).
   const read = async () => {
     const fork = await exists(gitDir);
+    const receiptFile = await exists(receipt);
+    if (receiptFile) await fs.readFile(receipt);
+    const folder = await exists(root);
+    if (folder) await fs.readdir(root);
     return {
       head: fork ? (await run(['rev-parse', '--verify', 'HEAD'])).trim() : undefined,
-      installed: fork ? await ref(INSTALLED_REF) : undefined,
-      receipt: fork ? await ref(INSTALLED_RECEIPT_REF) : undefined,
-      plugin: await exists(root),
-      receiptFile: await exists(receipt),
+      installed: fork ? await readRef(context, plugin, INSTALLED_REF) : undefined,
+      receipt: fork ? await readRef(context, plugin, INSTALLED_RECEIPT_REF) : undefined,
+      plugin: folder,
+      receiptFile,
     };
   };
   const before = await read().catch((error: Error) => {
@@ -360,6 +380,10 @@ async function returnLive(context: PluginForkContext, plugin: string, management
           await run(value ? ['update-ref', name, value] : ['update-ref', '-d', name]);
         }
       }
+      // An install marker naming the plugin (greenfield's reinstall writes one) would make the next
+      // start remove the live folder as Pane's half-install: it goes before your folder comes back,
+      // and if it can't, your folder stays aside (review round 4 MF-1).
+      await clearInstallMarker(context.configRoot, plugin);
       // A live path is removed only when it is this attempt's: yours was moved aside, or wasn't
       // there. One that never moved (its move failed) is yours and stays.
       if (moved.receipt || !before.receiptFile) await fs.rm(receipt, { force: true });

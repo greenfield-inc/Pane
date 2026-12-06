@@ -697,6 +697,22 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
   return status;
 }
 
+/**
+ * Removes the unfinished-install marker when it names `name`, so the next start doesn't take that
+ * plugin's live folder for Pane's half-install and remove it. Throws when the marker can't be read
+ * or removed: a caller about to put an edited folder back then keeps it aside (T-185 round 4 MF-1).
+ */
+export async function clearInstallMarker(configRoot: string, name: string): Promise<void> {
+  const marker = path.join(configRoot, INSTALLING_FILE);
+  let text: string;
+  try { text = await fs.readFile(marker, 'utf8'); }
+  catch (error) {
+    if (decodeOptionalBoundary(error, boundary.object({ code: boundary.string }))?.code === 'ENOENT') return;
+    throw error;
+  }
+  if (text.includes(`"${name}"`)) await fs.rm(marker);
+}
+
 /** The `plugin install` arguments for a bundled plugin: no name installs the package's default, greenfield. */
 function bundledInstallArgs(name: string): string[] {
   return name === 'greenfield' ? ['plugin', 'install'] : ['plugin', 'install', name];
