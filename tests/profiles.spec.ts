@@ -282,7 +282,8 @@ test('the list shows every profile Agent Farm lists, by title, pinned first, and
   await expect(rows.nth(1)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('profiles-title')).toHaveText('Orchestrator');
-  await expect(page.getByTestId('profiles-subtitle')).toHaveText('Coordinate planners, implementers and reviewers for one workstream. · Your copy, from Pane');
+  await expect(page.getByTestId('profiles-subtitle')).toHaveText('Coordinate planners, implementers and reviewers for one workstream.');
+  await expect(page.getByTestId('profiles-ownership')).toHaveText('Your copy, from Pane');
   await expect(page.getByTestId('profiles-tree-cover')).toHaveAttribute('aria-selected', 'true');
 });
 
@@ -384,14 +385,24 @@ test('an opened profile says who it belongs to: From its source and read-only, M
   await expect(page.getByTestId('profiles-about-from')).toHaveText('dcouple/orchestra');
   await expect(page.getByTestId('profiles-about-version')).toHaveText('0.1.10');
   await expect(page.getByTestId('profiles-about-used-by')).toHaveText('No Sessions');
+  // About is a right column beside the cover (state 4), and read-only keeps Edit details (rev 2 P-14).
+  const cover = await page.getByTestId('profiles-cover-main-agent').boundingBox();
+  const about = await page.getByTestId('profiles-about').boundingBox();
+  expect(about!.x).toBeGreaterThan(cover!.x + cover!.width);
+  await expect(page.getByTestId('profiles-edit-details')).toBeVisible();
+  await expect(page.getByTestId('profiles-start-session')).toBeVisible();
+  await expect(page.getByTestId('profiles-title-fork')).toHaveCount(0);
   await page.getByTestId('profiles-file-agents/overseer.md').click();
+  // A file, not the cover: no About column.
+  await expect(page.getByTestId('profiles-about')).toHaveCount(0);
   await expect(page.getByTestId('profiles-path')).toHaveText('agents/overseer.md');
   await expect(page.getByTestId('profiles-edit')).toHaveCount(0);
   await shot(page, 'profiles-state-4-light');
-  // Greenfield's own cover file shows About in one line above it, with its Session.
+  // Greenfield's own cover file has About beside it too, with its Session.
   await openProfile(page, 'greenfield', 'orchestrator');
   await expect(page.getByTestId('profiles-ownership')).toHaveText('From Greenfield · read-only');
-  await expect(page.getByTestId('profiles-about')).toHaveText('From Pane (greenfield) · Version 0.1.0 · Used by 1 Session');
+  await expect(page.getByTestId('profiles-about-from')).toHaveText('Pane (greenfield)');
+  await expect(page.getByTestId('profiles-about-used-by')).toHaveText('1 Session');
   // Made in Pane.
   await openProfile(page, 'standup', 'standup');
   await expect(page.getByTestId('profiles-ownership')).toHaveText('Made by you');
@@ -405,10 +416,25 @@ test('an opened profile says who it belongs to: From its source and read-only, M
   await expect(page.getByTestId('profiles-about-copied-from')).toHaveText('greenfield-inc/skills');
   await expect(page.getByTestId('profiles-about-based-on')).toHaveText('0.1.10 · 31eeb54');
   await expect(page.getByTestId('profiles-about-copied-with-it')).toHaveText('Writer');
+  // The fork mark beside a fork's name (state 7).
+  await expect(page.getByTestId('profiles-title-fork')).toBeVisible();
   await page.getByTestId('profiles-file-agents/support.md').click();
   await expect(page.getByTestId('profiles-edit')).toBeVisible();
   await page.getByTestId('profiles-tree-cover').click();
   await shot(page, 'profiles-state-7-fork-light');
+});
+
+test('Start a Session opens Create New with the profile in To, and leaves the To it remembers alone (T-164)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: managedFixture });
+  await page.getByTestId('profile-row-greenfield-business').click();
+  await page.getByTestId('profiles-start-session').click();
+  const dialog = page.getByTestId('create-new-page');
+  await expect(dialog.getByRole('combobox', { name: 'To', exact: true })).toHaveValue(/Business/);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  // Opened the usual way, Create New starts on the To it remembers, not on this profile.
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(page.getByTestId('create-new-page').getByRole('combobox', { name: 'To', exact: true })).not.toHaveValue(/Business/);
 });
 
 for (const theme of ['light', 'dark']) {
@@ -650,7 +676,7 @@ test('Edit details saves the title and description through Agent Farm, leaving g
   await page.getByTestId('profiles-details-save').click();
   await expect(page.getByTestId('profiles-title')).toHaveText('Blog writer');
   // Still Pane's own copy: no ", edited", and nothing to restore.
-  await expect(page.getByTestId('profiles-subtitle')).toHaveText('Drafts posts in my voice, then cuts a third. · Your copy, from Pane');
+  await expect(page.getByTestId('profiles-subtitle')).toHaveText('Drafts posts in my voice, then cuts a third.');
   await expect(page.getByTestId('profiles-restore')).toHaveCount(0);
   await backToList(page);
   await expect(page.getByTestId('profile-row-greenfield-seo')).toContainText('Blog writer');
@@ -1144,12 +1170,14 @@ test('Markdown, a cover file and a generated cover share one centred 56rem colum
     return { width: box.width, offCentre: Math.abs((box.x + box.width / 2) - (outer.x + outer.width / 2)) };
   });
   const filePane = page.getByTestId('profiles-editor-pane');
+  // A profile's own cover shares its pane with About (T-164), so it centres in what's left.
+  const coverArea = page.getByTestId('profiles-cover-area');
 
   // A cover file: the frame leaves the page's own 32 px margins, so its text runs 56rem wide.
   await page.getByTestId('profile-row-greenfield-orchestrator').click();
   const frame = page.getByTestId('profiles-html-preview');
   await expect(page.frameLocator('[data-testid="profiles-html-preview"]').getByRole('heading', { name: 'Greenfield orchestrator' })).toBeVisible();
-  const frameBox = await column(frame, filePane);
+  const frameBox = await column(frame, coverArea);
   expect(frameBox.width).toBeCloseTo(60 * 16, 0);
   expect(frameBox.offCentre).toBeLessThan(2);
   const textWidth = await frame.evaluate(element => {
@@ -1169,7 +1197,7 @@ test('Markdown, a cover file and a generated cover share one centred 56rem colum
 
   // The cover Pane makes for a profile without a cover file.
   await openProfile(page, 'greenfield', 'business');
-  const generated = await column(page.getByTestId('profiles-cover-column'), filePane);
+  const generated = await column(page.getByTestId('profiles-cover-column'), coverArea);
   expect(generated.width).toBeCloseTo(56 * 16, 0);
   expect(generated.offCentre).toBeLessThan(2);
 });

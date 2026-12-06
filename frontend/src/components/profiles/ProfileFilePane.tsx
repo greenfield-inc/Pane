@@ -35,7 +35,7 @@ function useSessionsOnPlugin(plugin: ProfilePlugin): number {
  * in Edit. The changed-on-disk notice (profileDiskSync.ts) shows here either way. ⌘F searches the
  * preview with Pane's find, and the source in Edit with the editor's own, as in a file tab.
  */
-export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenTab, searchRef, readOnly = false, about, aboutLine }: {
+export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenTab, searchRef, readOnly = false, aside }: {
   plugin: ProfilePlugin;
   profile: ProfileSummary;
   file: string;
@@ -48,10 +48,8 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
   searchRef: RefObject<HTMLDivElement | null>;
   /** Managed by its source (T-164): files preview without Edit. */
   readOnly?: boolean;
-  /** About, at the end of the profile's generated cover. */
-  about?: ReactNode;
-  /** About in one line, above the profile's own cover file. */
-  aboutLine?: ReactNode;
+  /** A right column beside the profile's own cover page: its About (T-164 states 4, 6, 7). */
+  aside?: ReactNode;
 }) {
   const overview = useProfilesStore(state => state.overview);
   const open = useProfilesStore(state => state.open);
@@ -142,7 +140,7 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
       />
     );
   } else if (cover && !path) {
-    body = <GeneratedCover plugin={plugin.name} profile={profile} subagent={subagent} onOpenSubagent={id => onShow(id, `cover:${id}`)} onOpenTab={onOpenTab} about={subagent ? undefined : about} />;
+    body = <GeneratedCover plugin={plugin.name} profile={profile} subagent={subagent} onOpenSubagent={id => onShow(id, `cover:${id}`)} onOpenTab={onOpenTab} />;
   } else if (saved === undefined || !path) body = <div className="flex-1" />;
   else {
     const kind = previewKind(path);
@@ -183,7 +181,6 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
         )}
       </div>
       {coverNote && <div className="shrink-0 border-b border-border-primary px-4 py-1.5 text-[12px] text-text-secondary" data-testid="profiles-cover-note">{coverNote}</div>}
-      {cover && path && !subagent && !editing && aboutLine}
       {path && onDisk !== undefined && (
         <div role="status" data-testid="profiles-disk-changed" className="flex shrink-0 items-center gap-3 border-b border-status-warning/30 bg-status-warning/10 px-4 py-2 text-[13px] text-text-primary">
           <span className="min-w-0 flex-1">
@@ -198,7 +195,12 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
         </div>
       )}
       <div ref={searchRef} tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col focus:outline-none" data-testid="profiles-file-body">
-        {body}
+        {cover && !subagent && !editing && aside ? (
+          <div className="flex min-h-0 flex-1">
+            <div className="flex min-w-0 flex-1 flex-col" data-testid="profiles-cover-area">{body}</div>
+            {aside}
+          </div>
+        ) : body}
         <FindBar panelId={PROFILES_FIND_ID} />
       </div>
       {saveError && <p role="alert" className="border-t border-border-primary px-4 py-2 text-[12.5px] text-status-error" data-testid="profiles-save-error">{saveError}</p>}

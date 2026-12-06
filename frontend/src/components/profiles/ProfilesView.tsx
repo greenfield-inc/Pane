@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, GitFork, ImageIcon, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, GitFork, ImageIcon, MessageSquarePlus, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import { DEFAULT_AGENT_ID, agentLabel, configuredAgent } from '../../../../shared/agents';
 import { plainProfileAgents } from '../../../../shared/agentProfiles';
 import { MAX_PROFILE_PHOTO_BYTES, PROFILE_NAME_PATTERN, type ProfileNewFileKind, type ProfilePlugin, type ProfileRecovery, type ProfileSubagentNode, type ProfileSummary } from '../../../../shared/types/profileEditor';
@@ -9,6 +9,7 @@ import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionS
 import { profilePhotoSource, useProfilesStore } from '../../stores/profilesStore';
 import { usePausableDismiss } from '../../hooks/usePausableDismiss';
 import { cn } from '../../utils/cn';
+import { requestOpenNewSession } from '../../utils/openNewSession';
 import { requestOpenSettings } from '../../utils/openSettings';
 import { profileDisplayName } from '../../utils/profileAvatar';
 import { Modal } from '../ui/Modal';
@@ -399,33 +400,25 @@ function ProfilesFooter() {
 }
 
 /**
- * About (T-164 states 4, 6, 7): where a profile is from, its version and the Sessions using it, or
- * that you made it. `compact` is one line, above a cover file of the plugin's own.
+ * About (T-164 states 4, 6, 7): a right column beside the profile's cover page, saying where it is
+ * from, its version and the Sessions using it, or that you made it.
  */
-function ProfileAbout({ plugin, profile, compact = false }: { plugin: ProfilePlugin; profile: ProfileSummary; compact?: boolean }) {
+function ProfileAbout({ plugin, profile }: { plugin: ProfilePlugin; profile: ProfileSummary }) {
   const ownership = profileOwnership(plugin, profile);
   const used = useSessionsByProfile().get(profile.ref) ?? 0;
   const rows = [...ownership.about, { label: 'Used by', value: used ? `${used} Session${used === 1 ? '' : 's'}` : 'No Sessions' }];
-  if (compact) {
-    return (
-      <div className="shrink-0 border-b border-border-primary px-4 py-1.5 text-[12px] text-text-secondary" data-testid="profiles-about">
-        {rows.map(row => `${row.label} ${row.value}`).join(' · ')}
-      </div>
-    );
-  }
   return (
-    <section className="mt-6" data-testid="profiles-about">
-      {/* The generated cover's section heading (ProfilePreviews' CoverSection). */}
-      <h3 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wide text-text-tertiary">About</h3>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-[13px]">
+    <aside className="w-60 shrink-0 overflow-y-auto border-l border-border-primary px-5 py-5" aria-label="About" data-testid="profiles-about">
+      <h3 className="mb-3 text-[13px] font-semibold text-text-primary">About</h3>
+      <dl className="flex flex-col gap-3 text-[13px]">
         {rows.map(row => (
-          <div key={row.label} className="contents">
-            <dt className="text-text-tertiary">{row.label}</dt>
+          <div key={row.label}>
+            <dt className="text-[12px] text-text-tertiary">{row.label}</dt>
             <dd className="min-w-0 break-words text-text-primary" data-testid={`profiles-about-${row.label.toLowerCase().replace(/\s+/g, '-')}`}>{row.value}</dd>
           </div>
         ))}
       </dl>
-    </section>
+    </aside>
   );
 }
 
@@ -465,7 +458,7 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
 
   return (
     <>
-      <div className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-border-primary px-4">
+      <div className="flex h-[62px] shrink-0 items-center gap-2.5 border-b border-border-primary px-4">
         {/* Back to the list, as Esc does (build 17 feedback 4). */}
         <button
           type="button"
@@ -479,14 +472,20 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
         </button>
         <PhotoMenu profile={profile} notify={notify} />
         <span className="flex min-w-0 flex-col leading-tight">
-          <span className="truncate text-[15px] font-semibold" data-testid="profiles-title">{titleOf(profile)}</span>
-          <span className="truncate text-[11.5px] text-text-tertiary" data-testid="profiles-subtitle">
-            {profile.description || runsOn(profile)}
-            {' · '}<span data-testid="profiles-ownership" data-ownership={ownership.kind}>{ownership.line}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-[15px] font-semibold" data-testid="profiles-title">{titleOf(profile)}</span>
+            {ownership.kind === 'fork' && <GitFork className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-label="Your copy" data-testid="profiles-title-fork" />}
           </span>
+          <span className="truncate text-[11.5px] text-text-secondary" data-testid="profiles-subtitle">{profile.description || runsOn(profile)}</span>
+          <span className="truncate text-[11.5px] text-text-tertiary" data-testid="profiles-ownership" data-ownership={ownership.kind}>{ownership.line}</span>
         </span>
         <PinButton profile={profile} pinned={isPinned(pins, profile.ref)} />
         <span className="flex-1" />
+        {/* Create New, with this profile in To. */}
+        <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-start-session" onClick={() => requestOpenNewSession(`profile:${profile.ref}`)}>
+          <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />Start a Session
+        </button>
+        {/* Edit details edits Pane's own title, description and photo, never the plugin's files, so read-only profiles keep it (rev 2 P-14). */}
         <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-edit-details" onClick={() => setDetails(true)}>
           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit details
         </button>
@@ -523,8 +522,7 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
           onOpenTab={openTab}
           searchRef={findSearch}
           readOnly={ownership.readOnly}
-          about={<ProfileAbout plugin={plugin} profile={profile} />}
-          aboutLine={<ProfileAbout plugin={plugin} profile={profile} compact />}
+          aside={<ProfileAbout plugin={plugin} profile={profile} />}
         />
         <ProfileTree plugin={plugin.name} profile={profile} file={file} selectedId={selectedId} onSelect={show} onOpenTab={openTab} />
       </div>

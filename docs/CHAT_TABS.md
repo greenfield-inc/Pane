@@ -709,9 +709,13 @@ unless Agent Farm accepts it, and Sessions using the plugin then show the change
 dot. Saving greenfield makes it your copy this way, and **Restore
 Pane's version** reinstalls the bundled copy and makes it managed by Pane again.
 An opened profile says whose it is under its name: "Made by you", "Your copy,
-from <source>", or "From <owner> · read-only", and its cover's **About** lists
-where it came from, its version and the Sessions using it. A read-only profile
-shows no Edit or New. A new
+from <source>" (with a fork mark beside the name), or "From <owner> · read-only".
+A source on this computer reads "a folder on this computer (<last two folders>)",
+and a GitHub one `owner/repo`. Beside its cover page, an **About** column lists
+where it came from, its version and the Sessions using it. **Start a Session**
+opens Create New with the profile in To, without changing the To it remembers. A
+read-only profile shows no Edit or New; **Edit details** stays, since it changes
+only Pane's own title, description and photo. A new
 profile is a plugin installed with `agent-farm plugin install`, since Agent Farm
 finds plugins by their receipts. `run` writes its launch bundle to
 `<worktree>/.agent-farm/generated`, which Pane hides from git through
@@ -780,8 +784,13 @@ A plugin that becomes yours gets a fork at `<PANE_DIR>/agent-farm/forks/<plugin>
 whose work tree is the installed plugin folder: one commit of the pristine
 version (from Pane's bundle, or fetched from the source with your Git config,
 read-only, 30 s) and one of your files, so `git diff HEAD~1` shows only your
-edit. Commits store `plugin.yaml` without the pack's `checksums`, so `git status`
-there lists `plugin.yaml` as changed. If the pristine version can't be fetched
+edit. Commits store `plugin.yaml` without the pack's `checksums`, while the
+installed file keeps them. The fork's own config gives `/plugin.yaml` a clean
+filter (`filter.pane-checksums.clean`, a `sed` that drops the `checksums:` block,
+in `info/attributes`), so plain `git status` and `git diff` there show only what
+changed after the fork was made: an edit to `plugin.yaml` counts, a rewritten
+checksum never does. Code that reads a fork uses Git as it is, with no helper of
+its own. If the pristine version can't be fetched
 the fork starts from your files alone. Nothing installed changes, no update is
 installed, and the change is written without a new save time, so it doesn't
 sync by itself. The Profiles tab shows one notice listing the plugins that

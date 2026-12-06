@@ -220,7 +220,7 @@ export function CreateNewPage(props: NewDialogProps) {
   return host ? createPortal(<CreateNewPageContent {...props} />, host) : null;
 }
 
-function CreateNewPageContent({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose, initialMode, fromProject }: NewDialogProps) {
+function CreateNewPageContent({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose, initialMode, initialTo, fromProject }: NewDialogProps) {
   const formId = useId();
   const nameId = useId();
   const messageId = useId();
@@ -365,7 +365,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     profilesUnavailable,
     pins,
   }), [environment, wsl, profilesRead, profilesUnavailable, pins]);
-  const [toKey, setToKey] = useState<string | null>(() => rememberedTo());
+  const [toKey, setToKey] = useState<string | null>(() => initialTo ?? rememberedTo());
   const startKey = `agent:${config?.defaultOrchestratorAgent ?? ''}`;
   const usable = (choice: SessionChoice | undefined) => choice && !choice.disabledReason ? choice : undefined;
   // While the profiles are still being read, a remembered profile shows as itself rather than

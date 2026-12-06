@@ -224,7 +224,7 @@ function LinkedAgentFacts({ subagent, onOpenTab }: {
  * The cover Pane makes when a profile or subagent has no cover file: its title, description,
  * agent and model, what its identity says, and its subagents, skills and references.
  */
-export function GeneratedCover({ plugin, profile, subagent, onOpenSubagent, onOpenTab, about }: {
+export function GeneratedCover({ plugin, profile, subagent, onOpenSubagent, onOpenTab }: {
   plugin: string;
   profile: ProfileSummary;
   /** The subagent this cover is for; absent for the profile itself. */
@@ -232,8 +232,6 @@ export function GeneratedCover({ plugin, profile, subagent, onOpenSubagent, onOp
   onOpenSubagent: (id: string) => void;
   /** Opens a launch or process subagent in a tab (T-83 P4). */
   onOpenTab: (node: ProfileSubagentNode) => void;
-  /** The profile's About (T-164), after what it runs. */
-  about?: ReactNode;
 }) {
   const identity = subagent ? subagent.identity : profile.entry || undefined;
   const text = useFileText(plugin, identity);
@@ -271,7 +269,8 @@ export function GeneratedCover({ plugin, profile, subagent, onOpenSubagent, onOp
           <MarkdownPreview content={body} />
         </CoverSection>
       )}
-      {about !== undefined && runs && (
+      {/* What it runs (T-164 states 4, 6, 7), on the profile's own cover. */}
+      {!subagent && runs && (
         <CoverSection title="What it runs">
           <p className="text-[13px] text-text-primary" data-testid="profiles-cover-main-agent"><span className="text-text-tertiary">Main agent</span> · {runs}</p>
         </CoverSection>
@@ -291,7 +290,6 @@ export function GeneratedCover({ plugin, profile, subagent, onOpenSubagent, onOp
           <div className="flex flex-wrap gap-1.5">{facts.references.map(item => <Chip key={item}>{item}</Chip>)}</div>
         </CoverSection>
       )}
-      {about}
       </div>
     </div>
   );
