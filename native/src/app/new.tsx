@@ -22,15 +22,15 @@ type Kind = 'session' | 'pane';
 
 /**
  * Home's + (and a repository's own +): one sheet for a Session or a Pane. The toggle picks which,
- * the machine row picks where (starting on the machine picked in home's chips, or under All on the
- * last machine New created on), and the form below
+ * the machine row picks where (starting on the machine a link names as `host`, else the machine
+ * picked in home's chips, or under All the last machine New created on), and the form below
  * is that machine's. Create goes straight to the picked machine; then the phone switches there and
  * opens what it made.
  */
 function NewSheet() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ kind?: Kind; projectId?: string }>();
+  const params = useLocalSearchParams<{ kind?: Kind; projectId?: string; host?: string }>();
   const machines = useMachines();
   const lastNew = useMachinePrefs(state => state.lastNew);
   const allPref = useMachinePrefs(state => state.all);
@@ -43,8 +43,8 @@ function NewSheet() {
   // Home's All, as home reads it: shown only with two or more saved machines.
   const all = allPref && machines.filter(candidate => candidate.profile).length >= 2;
   // Worked out on every render until the person picks, so a last pick read from storage after the
-  // sheet opened still applies.
-  const start = startingNewMachine({ saved, all, lastNew, fromRepository: projectId !== undefined });
+  // sheet opened still applies. The hold menu's New Pane names a computer as `host`.
+  const start = startingNewMachine({ saved, all, lastNew, named: params.host, fromRepository: projectId !== undefined });
   const [pickedKey, setPickedKey] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>(params.kind ?? 'session');
   const machine = saved.find(candidate => candidate.key === (pickedKey ?? start.key)) ?? current ?? saved[0];
@@ -71,7 +71,6 @@ function NewSheet() {
   return (
     <ScrollView
       testID="new-sheet"
-      style={{ backgroundColor: theme.colors.surface }}
       contentContainerStyle={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 20) }]}
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets

@@ -1,3 +1,4 @@
+import { isReadStateChange } from '../../../shared/sessionUnread';
 import { isReadOnlyHost } from './readOnlyHostStore';
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
@@ -5,7 +6,7 @@ import type { TodoAction, TodoActionResult, TodoCreateInput, TodoDetail, TodoLis
 import { isMac } from '../utils/platformUtils';
 import { LOCAL_MACHINE_ID, type MachineCommand, type MachineConnectionsEvent, type MachineEventChannel, type MachineState } from '../../../shared/types/machineConnections';
 import { otherMachines } from '../components/todos/todoList';
-import { approvalsByTodo, emptyTodoScope, todoApprovalScope, type TodoApprovalScope } from '../components/todos/sessionTodos';
+import { approvalsByTodo, emptyTodoScope, todoApprovalScope, type TodoApprovalScope } from '../../../shared/sessionTodos';
 import { machineOfItem, todoKey, todoRefOn, type TodoKey } from '../../../shared/todoKey';
 import { sessionTodoEntries } from '../components/todos/sessionTodosList';
 import type { TodoEntry } from '../components/todos/todoList';
@@ -52,8 +53,11 @@ export interface TodosApi {
   act: (action: TodoAction) => Promise<TodosAnswer<TodoActionResult>>;
   /** `todos:changed`: something on the host changed its to-dos. Returns the unsubscribe. */
   onChanged: (listener: () => void) => () => void;
-  /** An attached file or a description's image, read from the to-do's machine (an HTML page as its text where the app can't load a file URL). */
-  readDoc: (path: string) => Promise<AutopilotDocument>;
+  /**
+   * An attached file or a description's image, read from the to-do's machine (an HTML page as its text where the app can't load a file URL).
+   * `bytes` asks the web app's host for a non-text file's bytes too, to download or share; the desktop opens the file itself and ignores it.
+   */
+  readDoc: (path: string, options?: { bytes?: boolean }) => Promise<AutopilotDocument>;
   /** A web address, outside the app. */
   openUrl: (url: string) => void;
   /** Absent where the app can't pick or save a file (the web app): 📎 then stays out of the composer. */
@@ -479,7 +483,8 @@ export function useTodosMachines(): void {
     const onEvent = (event: MachineConnectionsEvent) => {
       if (event.type === 'machines') applyMachines(event.machines);
       else if (event.type === 'resync') schedule(event.machineId);
-      else if (REMOTE_TODO_EVENTS.has(event.channel)) schedule(event.machineId);
+      // A Session's read state (a view, a reply) never changes how its to-dos read.
+      else if (REMOTE_TODO_EVENTS.has(event.channel) && !isReadStateChange(event)) schedule(event.machineId);
     };
     const unsubscribe = api.onEvent(onEvent);
     // The settings can arrive after the machines: which computer this window shows decides who is listed (T-8).

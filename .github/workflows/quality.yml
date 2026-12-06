@@ -241,7 +241,7 @@ jobs:
     # result, which runs it every time at the end of the critical path.
     - name: Test the CI result gate and the pre-push hook
       if: ${{ !cancelled() }}
-      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/todo-key-lint.test.mjs scripts/ci-asc-build-number.test.mjs
+      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/todo-key-lint.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight-external.test.mjs scripts/verify-chat-adapters.test.mjs
 
     # Every tracked test file runs in a lane of this workflow (or another
     # workflow), or is listed with its reason in scripts/ci-test-inventory.mjs.
@@ -503,6 +503,54 @@ jobs:
       env:
         PANE_DIR: ${{ runner.temp }}/pane-stabilizing-electron
         PANE_ELECTRON_E2E: '1'
+
+    # Session switch latency against the production renderer (frontend/dist), on
+    # shard 2, which has no stabilizing step. Timing is reported only, in the job
+    # summary and the uploaded samples; its hard checks (DOM kept per switch, one
+    # chat mount per switch, Enter focus) fail the job.
+    - name: Build production renderer for the switch benchmark
+      id: session-switch-build
+      if: ${{ !cancelled() && matrix.shard == 2 }}
+      run: pnpm build:frontend
+
+    # Runs after an unrelated journey failure, but never on a renderer that failed to build.
+    - name: Run Session switch benchmark
+      id: session-switch
+      if: ${{ !cancelled() && matrix.shard == 2 && steps.session-switch-build.outcome == 'success' }}
+      run: xvfb-run -a pnpm test:session-switch --output=test-results/session-switch-playwright
+      env:
+        PANE_DIR: ${{ runner.temp }}/pane-session-switch
+        SESSION_SWITCH_OUT: test-results/session-switch
+
+    - name: Upload Session switch samples
+      if: ${{ !cancelled() && matrix.shard == 2 }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: session-switch-latency
+        path: test-results/session-switch/
+        retention-days: 30
+        if-no-files-found: ignore
+
+    # Another machine's Sessions over a 50 ms link (T-116): two isolated Panes and
+    # scripts/flapping-link-proxy.mjs, on the renderer built above. Timing is
+    # reported only; its hard checks (the link works, Enter moves the window to the
+    # row's machine, a cut link shows as offline) fail the job.
+    - name: Run remote Session switch rig
+      id: remote-switch
+      if: ${{ !cancelled() && matrix.shard == 2 && steps.session-switch-build.outcome == 'success' }}
+      run: xvfb-run -a pnpm test:remote-switch --output=test-results/remote-switch-playwright
+      env:
+        PANE_DIR: ${{ runner.temp }}/pane-remote-switch
+        REMOTE_SWITCH_OUT: test-results/remote-session-switch
+
+    - name: Upload remote Session switch samples
+      if: ${{ !cancelled() && matrix.shard == 2 }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: remote-session-switch
+        path: test-results/remote-session-switch/
+        retention-days: 30
+        if-no-files-found: ignore
 
     # Traces and screenshots of failed Electron journeys, to diagnose a failure
     # without rerunning it.

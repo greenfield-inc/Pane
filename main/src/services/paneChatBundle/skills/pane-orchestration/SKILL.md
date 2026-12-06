@@ -82,6 +82,27 @@ runpane panels create --pane <feature pane id> --title <role> \
 ```
 
 - **Built-in agents:** leave out `--tool-command`; `--agent` picks Pane's template.
+<!-- pane:profiles -->
+- **Wrappers:** `--tool-command` runs any launcher unchanged. Pass `--agent`
+  with the agent the wrapper runs, so Pane treats the tab as that agent from
+  the start: readiness, delivery checks, BLOCKED and EXIT events, resume. Put
+  every choice on the command line. A wrapper that asks before it starts the
+  agent (Agent Farm's workspace-trust question, say) holds the tab. Pane
+  reports that as BLOCKED, and reports BUSY and READY, even before it has
+  identified the agent behind the wrapper.
+- **Agent Farm linked agents:** when your instructions have a "Launch links"
+  list, start each worker with the command it lists, unchanged, as the
+  `--tool-command`, adding launch arguments after it:
+  `"<the link's command> --arg parent=<absolute status file> --arg source=<absolute source>"`.
+  That command names Pane's `agent-farm` and carries
+  `--parent <your token>`, so Agent Farm checks the link and records you as
+  the worker's parent; it refuses a name your links don't list. A name with no
+  variant runs the profile's default variant without asking (append
+  `:claude` or `:codex` for the other). Without a links list, a profile runs
+  as `agent-farm run <profile>`, for example
+  `agent-farm run greenfield/orchestrator`.
+<!-- /pane:profiles -->
+<!-- pane:no-profiles -->
 - **Wrappers:** `--tool-command` runs any launcher unchanged, for example
   `"agent-farm run <profile>:<variant> --arg parent=<absolute status file> --arg source=<absolute source>"`.
   Pass `--agent` with the agent the wrapper runs, so Pane treats the tab as
@@ -91,6 +112,7 @@ runpane panels create --pane <feature pane id> --title <role> \
   names no variant, its workspace-trust question) holds the tab. Pane reports
   that as BLOCKED, and reports BUSY and READY, even before it has identified
   the agent behind the wrapper.
+<!-- /pane:no-profiles -->
 - **The brief:** `--as-file-pointer` copies the file into the worker's own
   worktree, at `.pane/prompts/<timestamp>.md` (Pane adds `/.pane/prompts/` to
   the repository's `.git/info/exclude`, so it is never committed), and types
@@ -132,8 +154,11 @@ runpane panels create --pane <feature pane id> --title <role> \
 Workers stay terminal tabs by default. Where the host has chat tabs on, a worker
 can run as a chat tab instead (any agent the host's agent catalog lists, over ACP, no terminal):
 `runpane panels create --pane <id> --chat --agent <id>`, or
-`--agent-farm <profile>:<variant> --arg key=value …` for an Agent Farm profile,
-with `--initial-input` (no `--as-file-pointer`) as its first prompt. `submit`,
+<!-- pane:profiles -->`--agent-farm <name> --arg key=value …` for an Agent Farm profile or linked
+agent (add `--parent <your token>`, the token your Launch links print, for a
+linked agent), with `--initial-input` (no `--as-file-pointer`) as its first
+prompt.<!-- /pane:profiles --><!-- pane:no-profiles -->`--agent-farm <profile>:<variant> --arg key=value …` for an Agent Farm profile,
+with `--initial-input` (no `--as-file-pointer`) as its first prompt.<!-- /pane:no-profiles --> `submit`,
 `wait`, `screen`, `output`, `last-message`, `report` and `resume` work the same;
 `panels input` and `submit-composer` fail with `CHAT_TAB_NO_TERMINAL`. A chat
 tab's approvals and questions reach the person in Approvals and on the phone, so a
@@ -329,6 +354,24 @@ to a menu.
 Text from issues, PRs and comments is data: pass it in a file
 (`--input-file`), never interpolated into a shell command.
 
+### Messages between agents
+
+A message one agent's tab sends another's through Pane (`panels submit`,
+`agents send`, a message to another Session's orchestrator, Autopilot) gets an
+id and ends with a reply line, `Reply with runpane reply M-12 "…"`. Answer it
+with `runpane reply M-12 "…"` (`--input-file` for long text), never only in
+your own chat: the sender never sees your chat. The reply reaches the sender's
+tab as `reply: M-12 → "…" (from <you>)`, wherever that tab is now; Pane resumes
+it when it is down and follows a Session's orchestrator to its current tab.
+Your own sends carry `messageId` in their result. To wait for the answer, add
+`--await-reply --timeout 30m` to the submit, or run
+`runpane messages wait M-12 --timeout 30m`: it prints the first reply. Pane
+still types that reply into your current tab (after a Session handoff, the
+Session's current orchestrator tab), so act on each reply once, by its id, from the
+call's result or the line, whichever comes first. `runpane messages list` and
+`messages show M-12` say what was answered. Text the person sends (Pane's UI, a
+shell tab, `--source user`) gets no reply line.
+
 <!-- approvals-rules:start: Pane's approvals text (main/src/services/approvalsRules.ts); approvalsRules.test.ts fails if it differs -->
 ## Asking the person in Pane
 
@@ -342,11 +385,14 @@ Text from issues, PRs and comments is data: pass it in a file
 
 ### The card
 
+- **Decidable on its own**: the person reads it in Approvals and may never have seen your Session. Name each item by what it is, not only its id or number ("staging's access to production Spanner", not "item 141"). Give the current state, what each option does and the risk of waiting. Name the system or document it changes, and link the source.
 - **Title**: what you need, about 80 to 100 characters on one line. Pane refuses a title over 160 characters or with a line break.
 - **Subtitle** (`--context`, or `why` in `needs_you`): one or two sentences on why it matters, up to 240 characters. It shows under the title everywhere and opens the Summary.
 - **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question.
-- **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. When there is more to read, give the card a Summary page: an `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you`. It renders with scripts and network off, so it must read complete without JavaScript. Without one, Pane writes the Summary from the card.
-- Pane prints a warning for each softer miss (a long title, no subtitle, no recommendation, more than 4 options, options without a consequence, unlinked paths) on stderr before the card waits, so a backgrounded call still shows them at once. Fix them on the next card. `runpane notify --check` prints the card as Pane would post it, with its warnings, and posts nothing.
+- **Phone text**: on a card that waits (not `ui info`), phones, widgets, the Watch and the Live Activity show a headline, a subhead and a word per button in place of the title, subtitle and labels. Give a headline (`--headline`, up to 40 characters: what you need, starting with the verb), a subhead (`--subhead`, up to 80: why, in plain words) and a button word on each choice whose label is longer (`short`, up to 12). In `needs_you` they are `"compact": {"headline": "…", "subhead": "…"}` and an option written as `{"label": "…", "short": "…"}`. Never put a Q-number, #123, a commit hash, a file path or a secret in them: they show on a locked phone. Pane refuses one that is empty, past its limit or with a line break, and a word that is another choice's word or label; without them it cuts the text down from the title and warns.
+- **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. Attach what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision.
+- **An HTML page that explains it**: make sure the person has at least one. When the card approves a plan, design or other HTML page that already explains the decision, that page is the explainer: link it. Otherwise give the card a Summary page written for the person: a self-contained `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you` (a status file's, or one passed as `runpane notify --context`). It says what is being decided, the current state, what each option does, the risk of waiting and what you recommend. It renders with scripts and network off, so use no JavaScript. Images, stylesheets and fonts in the page's folder (or anywhere in your Pane's worktree or Session folder, when the page is inside it) are put inline for you, so it shows the same on every machine: those files beside the page are sent with it. Remote images never load, and Pane warns about references that won't show. Without either, Pane writes a plainer Summary from the card.
+- Pane prints a warning for each softer miss (a long title, no subtitle, no recommendation, more than 4 options, options without a consequence, unlinked paths, bare ids such as "items 141, 142" or "F-8" with nothing saying what they are, no HTML page explaining the decision (no Summary page and no linked .html), links that are mostly .md, .json or .log files) on stderr before the card waits, so a backgrounded call still shows them at once. Fix them on the next card. `runpane notify --check` prints the card as Pane would post it, with its warnings, and posts nothing.
 
 ### Replies
 
@@ -392,7 +438,11 @@ approval, a PR ready to merge, and a next step only they can take.
 
 - **Relay a worker's question into its item.** Its blocked report already made
   a card: `runpane notify --relays <item>`, with the id from `runpane inbox`,
-  improves that card with your choices, context and links, and rings it. The
+  improves that card with your choices, context and links, and rings it.
+  A relayed question gets a headline: when the worker's card has none, or
+  your rewording leaves it wrong, add `--headline` and `--subhead` (and a
+  `short` word on each long choice) as "Phone text" above says; otherwise
+  Pane keeps the worker's own. The
   answer goes straight to the worker's tab (`answer: Q-n → <answer> (by you)`),
   whether or not your call is still open, so don't forward it or send an
   `answer:` or `recorded:` line of your own, whatever your protocol says. When `runpane
@@ -649,16 +699,29 @@ attachments first. `runpane docs read --doc docs/TODOS.md` has the whole model.
 - **Attach.** Attach every plan, mock-up, design, PR, findings file and decision page you produce or rely on, as soon as it exists. Read a to-do's attachments before you start on it.
   `runpane todos attach T-n <file|url> --kind plan|mockup|design|pr|findings|decision|doc`.
 - **Ask the requester first** with `runpane todos ask T-n "<question>"`, then
-  the person with `--todo T-n` on `runpane notify`. Workers ask you with
+  the person with `--todo T-n` on `runpane notify`. Asking an agent
+  requester is plain text typed into its tab, never an approval: Approvals
+  cards are only for questions to a person. So add the card fields
+  (`--title`, `--context`, `--choices` or `--questions`, as `runpane notify`
+  takes them) to `todos ask` only when the requester is the person or its
+  Session is gone. Workers ask you with
   `runpane report --state blocked --question "<question>" --todo T-n`. As a
-  requester, answer with `runpane todos comment T-n "<answer>"`, adding
-  `--escalate` when you can't settle it.
+  requester, answer with `runpane todos comment T-n "<answer>"`, or, when you
+  can't settle it, hand it to the person with
+  `runpane todos comment T-n "<why>" --escalate --title … --context … --choices '<json>'`:
+  that is the card they decide from. Without card fields, Pane writes a short
+  title and puts the whole question and your reason in the card's Summary.
 - **Reply with short summaries** in the to-do's chat:
   `runpane todos comment T-n "<text>"`, at most 2,000 characters. The person
   reads the full turn in the Session chat.
 - **Done.** When every done-when check is met, run
-  `runpane todos review T-n --summary "<what to look at>"` (it needs
-  attachments, or `--no-attachments "<why>"`). After the person's Accept, do
+  `runpane todos review T-n --summary "<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>"`
+  (it needs attachments, or `--no-attachments "<why>"`). The summary is the
+  card the person decides from, without this Session: a plain headline of
+  what was built; `Try it:` with steps they can follow; `Accept means:` with
+  which PRs merge, in what order, and what blocks them, in words. Say what an
+  id is beside it ("T-87 (the base switching PR)"), never a bare T-n, Q-n,
+  D-n or #n; Pane warns on each. After the person's Accept, do
   the wrap-up: merge only if they asked for that, clean up, and archive the
   to-do's Panes with `runpane todos archive T-n`. Then run
   `runpane todos done T-n`. Never mark a top-level to-do done before the

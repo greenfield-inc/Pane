@@ -65,6 +65,7 @@ export class Tray {
 
 export const Menu = {
   buildFromTemplate: vi.fn(() => ({})),
+  setApplicationMenu: vi.fn(),
 };
 
 export const nativeImage = {
@@ -103,6 +104,7 @@ export const panelManager = {
   getPanelsForSession: vi.fn((): ToolPanel[] => []),
   updatePanel: vi.fn(),
   commitPaused: vi.fn(),
+  commitProgramResume: vi.fn(async () => {}),
 };
 
 // Set up global test environment

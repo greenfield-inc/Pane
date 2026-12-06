@@ -135,6 +135,8 @@ runpane sessions update --session <id|name> --from-json <path|-> [--json] [--pan
 runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]
+runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]
+runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]
 runpane sessions detach --session <id|name> [--pane <pane-id>] [--json] [--pane-dir <path>]
 runpane sessions overview --session <id|name> [--json] [--pane-dir <path>]
@@ -150,7 +152,7 @@ runpane loops run --loop <loop-id> --yes --json
 runpane todos create "Keyboard sheet" --done-when "Sheet opens with ?" --repo pane --json
 runpane todos attach T-12 tmp/plan/cover-sheet.html --kind plan --json
 runpane todos ask T-12 "Should the sheet list chat shortcuts too?" --json
-runpane todos review T-12 --summary "Ready; see the PR." --json
+runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\nTry it: press ? in a chat.\nAccept means: the sheet PR merges; nothing blocks it.' --json
 runpane todos snooze T-12 --until tomorrow --note "Check Sentry after the deploy" --json
 runpane agents start --repo active --name fix-login --agent claude --prompt "Fix the login redirect" --yes --json
 runpane agents start --pane <pane-id> --agent codex --prompt "Review the PR from this branch and report findings" --yes --json
@@ -232,7 +234,7 @@ For `panes create --wait-ready` (and `panels create`, `panes adopt --launch`), r
 
 `runpane panels close --panel <panel-id>` closes a tab exactly like closing it in Pane (a terminal tab's process stops) and never archives the Pane or touches its worktree. Only a tab an agent opened with `--source agent` can close; Pane records that opener, and `panels list` shows it as `openedBy`. It refuses, without closing, the person's tabs and every tab from before Pane recorded openers (`opened-by-user`), permanent tabs (`permanent`), an agent mid-turn or waiting for an answer (`agent-busy`), unsent composer text or unsaved editor edits (`unsent-input`), and a live tab whose input Pane cannot read, such as agents other than Claude and Codex or chat tabs (`input-unknown`). A refusal prints `{ ok: false, closed: false, refused: { code, message, next } }` and exits 1. A tab id that no longer exists returns `alreadyClosed: true`. `--dry-run` reports `wouldClose` and any refusal without closing. `--force` closes the tab anyway, as its close button does, for a stuck tab or one the person asked to close (`forced: true`); only a permanent tab still stays.
 
-`runpane panels list` lists tool panels inside one Pane session. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.
+`runpane panels list` lists tool panels inside one Pane session. A chat tab carries `chat`, its composer settings as its settings row shows them: `fullAccess` (Pane's Full access switch is on, or the agent is in a permission mode that never asks) and, while its agent runs, the current `mode`, `model` and `effort`. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.
 
 `runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.
 
@@ -266,6 +268,8 @@ The desktop app treats one consumer name specially: while a `runpane watch --as 
 
 `sessions set-agent` switch the durable terminal agent for a named Session.
 
+`sessions switch-profile` and `sessions reload-profile` switch or reload the Agent Farm profile a Session's agent runs, as its right-click menu does, from Pane on the computer the Session runs on. A switch that starts a new conversation needs `--new-conversation`; the agent restarts when it finishes the reply it is in (`applied`). `sessions update` refuses a `launchCommand` that runs another profile with SESSION_PROFILE_USE_SWITCH, and `sessions get` returns the profile the agent really starts as `effectiveProfile`.
+
 `sessions associate` associate a user-visible Pane with a named Session.
 
 `sessions detach` detach a Pane from a named Session.
@@ -296,7 +300,7 @@ The orchestrator guide prescribes submit without `--wait`, followed by its named
 
 `runpane panels resume --panel <panel-id>` restarts a stopped terminal panel in place, keeping its panel id: an agent panel relaunches with its resume command (Claude `--resume <session>`, `codex resume <session>`, Agent Farm `agent-farm run <profile> --resume <id>` with the ID Agent Farm printed; the result's `agentSessionId` names it), the same restart the app runs when it shows the panel, without taking focus. A running panel is left alone (`action: "already-running"`); one whose agent exited back to its shell is stopped, and resume runs its saved command again in that shell (`action: "resumed"`). If that command exits at once, `--wait-ready` returns `ok: false` with `reason.code: "command-exited"` and the error line it printed. `--panel` also resumes a paused tab. `--session <id|name>` or `--all-stopped` resumes every stopped agent panel in that scope and skips paused ones, `--concurrency` at a time (default 3), then, with `--wait-ready`, waits on the resumed panels together, and returns `{ resumed, alreadyRunning, failed, notReady, items[] }` with each panel's own result, readiness, and blocker or error. After a Pane restart, or once an agent exits back to its shell, stopped panels report `running: false` (`initialized` stays true while the shell lives) in `panels list`, `panels screen`, and `panels wait` (which returns `stopped: true` instead of timing out), and `nextCommand` points at `panels resume`. `runpane watch` reports them as `panel.stopped` (`STOPPED ...`) when `--kinds` lists that kind; other consumers and `workspace state` see `agent.unknown` with `running: false`, never `agent.ready`.
 
-`runpane panels pause --panel <panel-id>`, `panes pause --pane <pane-id>` and `sessions pause --session <id|name>` pause a tab, a Pane, or a Session's chat and Panes: Pane stops each terminal tab the way quitting does, without asking, keeps its agent's conversation, and marks it paused. Pause leaves a chat tab running: `panels pause --panel` on one fails with `ERR_RUNPANE_CHAT_NOT_PAUSABLE`, and `panes pause` and `sessions pause` leave its agent running and count it in `chatTabsNotPaused`. A paused terminal tab stays stopped through clicks, app restarts and updates until `panels resume --panel`, `panes resume` or `sessions resume` restarts it in its saved conversation. Each returns `{ action, scope, panelIds, unchanged, failed, chatTabsNotPaused, message, nextCommand }`. `panes list` reports a Pane's `paused` mark (`{ at, by: "manual" | "auto" | "move", idleHours?, machine? }`; `move` while its Session moves to another machine) and `inactiveSince`, the latest terminal output or input or chat agent activity in its tabs, or the last time the person selected it; `panels list` reports each tab's `paused`. Auto-pause also stops the agent of a chat tab idle for `chatIdleReleaseMinutes` (30 by default); opening the tab or sending it a message resumes it, and it reports no `panel.paused`. `runpane watch` reports `panel.paused` (`PAUSED ...`) and `panel.unpaused` (`UNPAUSED ...`) under `--follow`, to a Session-scoped watch, or when `--kinds` lists them.
+`runpane panels pause --panel <panel-id>`, `panes pause --pane <pane-id>` and `sessions pause --session <id|name>` pause a tab, a Pane, or a Session's chat and Panes: Pane stops each terminal tab the way quitting does, without asking, keeps its agent's conversation, and marks it paused. Pause leaves a chat tab running: `panels pause --panel` on one fails with `ERR_RUNPANE_CHAT_NOT_PAUSABLE`, and `panes pause` and `sessions pause` leave its agent running and count it in `chatTabsNotPaused`. A paused terminal tab stays stopped through clicks, app restarts and updates until `panels resume --panel`, `panes resume` or `sessions resume` restarts it in its saved conversation. Each returns `{ action, scope, panelIds, unchanged, failed, chatTabsNotPaused, message, nextCommand }`. `panes list` reports a Pane's `paused` mark (`{ at, by: "manual" | "auto" | "move", idleHours?, machine? }`; `move` while its Session moves to another machine) and `inactiveSince`, the latest terminal output or input or chat agent activity in its tabs, or the last time the person selected it; `panels list` reports each tab's `paused`. Auto-pause also stops the agent of a chat tab idle for `chatIdleReleaseMinutes` (30 by default); opening the tab or sending it a message resumes it, `panes resume` and `sessions resume` restart it with the scope's paused terminal tabs, and it reports no `panel.paused`. A Session whose chat tab auto-pause paused reports `paused` in `sessions list` once every Pane in it is paused too. `runpane watch` reports `panel.paused` (`PAUSED ...`) and `panel.unpaused` (`UNPAUSED ...`) under `--follow`, to a Session-scoped watch, or when `--kinds` lists them.
 
 `runpane panels last-message --panel <panel-id>` reads a Claude or Codex agent's last reply from its transcript (up to `--limit` characters, default 20,000, keeping the end and reporting `truncated`). It never scrapes the screen: without a transcript it prints `{ ok: false, reason: "transcript-unavailable" }` and exits 1.
 
@@ -375,7 +379,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `browser evaluate`: Pane's browser, shared with the person, signed in as them. Run JavaScript in the page and return its value.
 - `browser upload`: Pane's browser, shared with the person, signed in as them. Put files from your worktree into a file input, or into the file picker the page opened.
 - `theme read`: Show Pane's own theme: what is selected, the Custom theme, every colour token with its current value, the stable selectors, and the guide for restyling Pane.
-- `theme set`: Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens and CSS) and select it, or switch to another theme. Pane restyles within a second.
+- `theme set`: Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens, CSS and its shape) and select it, or switch to another theme. Pane restyles within a second.
 - `theme reset`: Delete the Custom theme and go back to the theme it was built on.
 - `panes list`: List Pane sessions in a saved repository.
 - `panes cost`: Report estimated token cost per Pane, with per-model breakdown and cache efficiency.
@@ -407,6 +411,10 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `panels screen`: Read a compact current-screen view from a terminal panel.
 - `panels input`: Send input bytes to a terminal panel.
 - `panels submit`: Send and submit text to a terminal panel, including idle agent composers.
+- `reply`: Answer a message another agent sent you: Pane types the reply into the sender's tab.
+- `messages list`: List the agent-to-agent messages this tab sent or received, newest first.
+- `messages show`: Show one agent-to-agent message and its replies.
+- `messages wait`: Wait for the reply to a message you sent, and print it.
 - `panels submit-composer`: Submit an agent composer using the panel-appropriate key sequence.
 - `panels wait`: Wait for a terminal panel to initialize, become ready/idle, or contain text.
 - `panels resume`: Restart a stopped terminal panel in place, resuming its agent's conversation.
@@ -452,6 +460,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `sessions get`: Read one durable named orchestration Session.
 - `sessions update`: Update a Session overview from structured JSON; isPinned sets the UI pin star.
 - `sessions set-agent`: Switch the durable terminal agent for a named Session.
+- `sessions switch-profile`: Switch the Agent Farm profile a Session's agent runs, as the Session's Switch profile menu does.
+- `sessions reload-profile`: Reload a Session's profile: its agent takes the profile's current files and keeps its conversation.
 - `sessions associate`: Associate a user-visible Pane with a named Session.
 - `sessions detach`: Detach a Pane from a named Session.
 - `sessions overview`: Read a live status, activity, git, and pull request overview for a named Session.
@@ -548,7 +558,7 @@ runpane browser dialog [--tab <tab-id>] (--accept|--dismiss) [--text <text>] [--
 runpane browser evaluate [--tab <tab-id>] --expression <js> [--ref <ref>] [--json] [--pane-dir <path>]
 runpane browser upload [--tab <tab-id>] [--ref <ref>] --paths <paths> [--json] [--pane-dir <path>]
 runpane theme read [--json] [--pane-dir <path>]
-runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json] [--pane-dir <path>]
+runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json] [--pane-dir <path>]
 runpane theme set --theme <id> [--json] [--pane-dir <path>]
 runpane theme reset [--json] [--pane-dir <path>]
 runpane panes list [--repo <selector>] [--json] [--pane-dir <path>]
@@ -586,7 +596,11 @@ runpane panels list --pane <pane-id> [--json] [--pane-dir <path>]
 runpane panels output --panel <panel-id> [--limit <count>] [--json] [--pane-dir <path>]
 runpane panels screen --panel <panel-id> [--limit <count>] [--json] [--pane-dir <path>]
 runpane panels input --panel <panel-id> (--text <text>|--keys <name,...>|--input-file <path|->) [--source user|agent] --yes [--json] [--pane-dir <path>]
-runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--source user|agent] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json] [--pane-dir <path>]
+runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--source user|agent] [--expect-report|--no-expect-report] [--for-person] [--wait|--await-reply] [--timeout <duration>] --yes [--json] [--pane-dir <path>]
+runpane reply <message> <text> [--input-file <path|->] [--json] [--pane-dir <path>]
+runpane messages list [--panel <panel-id>] [--all] [--limit <count>] [--json] [--pane-dir <path>]
+runpane messages show <message> [--json] [--pane-dir <path>]
+runpane messages wait <message> [--timeout <duration>] [--json] [--pane-dir <path>]
 runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json] [--pane-dir <path>]
 runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json] [--pane-dir <path>]
 runpane panels resume --panel <panel-id> [--wait-ready] [--ready-timeout-ms <ms>] --yes [--json] [--pane-dir <path>]
@@ -620,12 +634,12 @@ runpane docs search --query <text> [--limit <count>] [--json]
 runpane docs read --doc <path> [--json]
 runpane agents start (--pane <pane-id> | --repo <selector> --name <name> [--base-branch <branch>]) (--agent <codex|claude|cursor|opencode|pi|agy>|--tool-command <command>) --prompt <task> --yes [--todo <T-n>] [--json] [--pane-dir <path>]
 runpane agents status (--pane <pane-id>|--panel <panel-id>) [--limit <count>] [--json] [--pane-dir <path>]
-runpane agents send (--pane <pane-id>|--panel <panel-id>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]
-runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]
-runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]
+runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]
+runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]
+runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]
 runpane notify --took <id|Q-n> <answer|question> [--status <text>] [--json] [--pane-dir <path>]
 runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]
-runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]
+runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]
 runpane notify --resume <id> [--json] [--pane-dir <path>]
 runpane inbox [--session <id|name>] [--json] [--pane-dir <path>]
 runpane inbox ack <item-id>... [--decision <D-n>] [--session <id|name>] [--json] [--pane-dir <path>]
@@ -642,6 +656,8 @@ runpane sessions create --from-json <path|-> [--json] [--pane-dir <path>]
 runpane sessions get --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions update --session <id|name> --from-json <path|-> [--json] [--pane-dir <path>]
 runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]
+runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]
+runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]
 runpane sessions detach --session <id|name> [--pane <pane-id>] [--json] [--pane-dir <path>]
 runpane sessions overview --session <id|name> [--json] [--pane-dir <path>]
@@ -671,8 +687,8 @@ runpane todos detach <todo> <attachment> [--json] [--pane-dir <path>]
 runpane todos show <todo> [--json] [--pane-dir <path>]
 runpane todos list [--all] [--status <status>] [--json] [--pane-dir <path>]
 runpane todos assign <todo> [--panel <tab-id>] [--json] [--pane-dir <path>]
-runpane todos ask <todo> <question> [--json] [--pane-dir <path>]
-runpane todos comment <todo> <text> [--escalate] [--json] [--pane-dir <path>]
+runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]
+runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]
 runpane todos review <todo> [--summary <text>] [--no-attachments <why>] [--json] [--pane-dir <path>]
 runpane todos done <todo> [--person-said <words>] [--json] [--pane-dir <path>]
 runpane todos drop <todo> [--reason <text>] [--json] [--pane-dir <path>]
@@ -872,6 +888,8 @@ These flags are consumed by local daemon-control commands:
 --epoch <epoch>
 --ui <options|approve|ask|info>
 --context <text>
+--headline <text>
+--subhead <text>
 --choices <json>
 --detail <text>
 --detail-label <text>
@@ -880,6 +898,7 @@ These flags are consumed by local daemon-control commands:
 --links <json>
 --content <text>
 --agent-farm <profile>
+--mode <mode>
 --arg <key=value>
 --item <id>
 --relays <item>
@@ -897,6 +916,7 @@ These flags are consumed by local daemon-control commands:
 --because <why>
 --colors <json>
 --css <text>
+--corners <sharp|rounded>
 --theme <id>
 --search <text>
 --platform <ios|android>
@@ -904,7 +924,7 @@ These flags are consumed by local daemon-control commands:
 --wait-ms <milliseconds>
 --kind <kind>
 --done-when <text>
---parent <T-n>
+--parent <T-n|token>
 --check <n,...>
 --uncheck <n,...>
 --label <label>
@@ -912,6 +932,9 @@ These flags are consumed by local daemon-control commands:
 --person-said <words>
 --until <time>
 --todo <T-n>
+--profile <ref>
+--variant <name>
+--expect-revision <n>
 --json
 --wait-ready
 --no-focus
@@ -947,6 +970,7 @@ These flags are consumed by local daemon-control commands:
 --all
 --paused
 --chat
+--full-access
 --next
 --approve
 --deny
@@ -957,6 +981,9 @@ These flags are consumed by local daemon-control commands:
 --escalate
 --remind-me
 --web
+--await-reply
+--for-person
+--new-conversation
 ```
 
 `runpane doctor --json`, `runpane repos list`, `runpane panes ...`, and `runpane panels ...` commands use or describe the local framed daemon socket/pipe for a running Pane app. `--pane-dir` points the wrapper at a non-default Pane data directory, such as `PANE_DIR=~/.pane_test` in development. `runpane agent-context` is local/offline and can be used before Pane is running. `agent-context` and `version` accept and ignore `--pane-dir`, so one `--pane-dir` can be passed to every runpane command. In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`. From WSL, if the user runs Windows Pane, use Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane`), which reaches the Windows named-pipe daemon through WSL interop; older Pane builds need `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane ...'`.

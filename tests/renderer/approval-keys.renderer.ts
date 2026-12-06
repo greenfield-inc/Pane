@@ -66,7 +66,7 @@ test.describe('the approval column (D-381)', () => {
     await expect(option(page, 1, 'Yes, a small dot Recommended')).toBeFocused();
     await page.keyboard.press('Space');
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'Yes, a small dot'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'Yes, a small dot'] }, version: 1 }]);
   });
 
   test('⌘↩ sends once from the reply box, with the words', async ({ page }) => {
@@ -100,7 +100,7 @@ test.describe('the approval column (D-381)', () => {
     await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
     await option(page, 1, 'No marker').focus();
     await page.keyboard.press('Shift+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] }, version: 1 }]);
   });
 
   test('⇧↩ does nothing special once the person picked: ⌘↩ sends their pick (T-88)', async ({ page }) => {
@@ -141,7 +141,7 @@ test.describe('the approval column (D-381)', () => {
     await expect(question(page, 0).getByTestId('approval-recommended')).toHaveText(RECOMMENDED_SENDS);
     await page.getByRole('tab', { name: 'Decide' }).focus();
     await page.keyboard.press('Shift+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] }, version: 1 }]);
   });
 
   test('⇧↩ from the card region itself sends (T-88)', async ({ page }) => {
@@ -159,6 +159,75 @@ test.describe('the approval column (D-381)', () => {
     await page.keyboard.press('Shift+Enter');
     await page.waitForTimeout(200);
     expect((await commands(page)).filter((command) => command.type === 'answer')).toEqual([]);
+  });
+
+  test('J/K move the highlight within the focused question, stop at the ends, and pick nothing (T-113)', async ({ page }) => {
+    // The highlight starts on the recommended option, the group's one Tab stop.
+    const first = option(page, 0, '⌘/ everywhere Recommended');
+    await expect(first).toHaveAttribute('data-highlighted', 'true');
+    await expect(first).toHaveAttribute('tabindex', '0');
+    await page.getByTestId('approval-title').click();
+    await page.keyboard.press('j');
+    await expect(option(page, 0, '? outside text fields only')).toBeFocused();
+    await expect(option(page, 0, '? outside text fields only')).toHaveAttribute('data-highlighted', 'true');
+    await page.keyboard.press('j');
+    await page.keyboard.press('j');
+    // Stops at the last.
+    await expect(option(page, 0, 'Both')).toBeFocused();
+    await page.keyboard.press('k');
+    await page.keyboard.press('k');
+    await page.keyboard.press('k');
+    // Stops at the first.
+    await expect(first).toBeFocused();
+    await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+    // Tab moves to the next question, where J/K are its own.
+    await page.keyboard.press('Tab');
+    await expect(option(page, 1, 'Yes, a small dot Recommended')).toBeFocused();
+    await page.keyboard.press('j');
+    await expect(option(page, 1, 'No marker')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(first).toBeFocused();
+    expect(await commands(page)).toEqual([]);
+  });
+
+  test('Enter on an option sends each question\'s pick, else its highlighted option (T-113)', async ({ page }) => {
+    await option(page, 0, '⌘/ everywhere Recommended').focus();
+    await page.keyboard.press('j');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('j');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['? outside text fields only', 'No marker'] }, version: 1 }]);
+  });
+
+  test('Enter with no J/K sends what ⇧↩ would (T-113)', async ({ page }) => {
+    await option(page, 0, '⌘/ everywhere Recommended').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] }, version: 1 }]);
+  });
+
+  // Review F-2: a highlight isn't a pick, so it never joins a typed reply.
+  test('Enter on an option with a reply typed sends the words and only the person\'s own picks (T-113)', async ({ page }) => {
+    await page.getByTestId('approval-reply-box').fill('only if undoable');
+    await option(page, 0, '⌘/ everywhere Recommended').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    const [sent] = await commands(page);
+    expect(sent.answer?.text).toBe('only if undoable');
+    expect((sent.answer?.picks ?? []).filter(Boolean)).toEqual([]);
+  });
+
+  test('J/K and Enter with ⌘ or Ctrl held do nothing of theirs (T-113)', async ({ page }) => {
+    await option(page, 0, '⌘/ everywhere Recommended').focus();
+    await page.keyboard.press('Control+j');
+    await page.keyboard.press('Alt+k');
+    await expect(option(page, 0, '⌘/ everywhere Recommended')).toBeFocused();
+    await page.keyboard.press('Alt+Enter');
+    await page.waitForTimeout(200);
+    expect(await commands(page)).toEqual([]);
+  });
+
+  test('the hint names J, K and ↩ (T-113)', async ({ page }) => {
+    await expect(page.getByTestId('approval-reply-hint')).toContainText('J K move, ↩ sends');
   });
 
   test('the palette\'s Next and Previous Approval page the approval shown', async ({ page }) => {

@@ -60,6 +60,7 @@
     "@xterm/addon-fit": "0.12.0-beta.299",
     "@xterm/xterm": "6.1.0-beta.302",
     "esbuild": "0.25.7",
+    "pdfjs-dist": "6.5.438",
     "typescript": "~6.0.3",
     "vitest": "3.2.6"
   }

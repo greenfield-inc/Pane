@@ -8,7 +8,8 @@ import type { PaneCommandValue } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { READ_ONLY_HOST_ANSWERS } from '../../../shared/remoteClient/readOnlyHost';
 import { PaneError, reasonOf } from '../../../shared/paneError';
-import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import type { PaneEventArgument } from '../core/eventSink';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../shared/types/remoteDaemon';
 import type { OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
 import { configuredAgentSchema } from '../../../shared/agents';
@@ -22,6 +23,7 @@ import {
   MACHINE_EVENT_CHANNELS,
   MACHINE_HEALTH_ACTIONS,
   MACHINE_READ_CHANNELS,
+  OWNER_ONLY_MACHINE_READS,
   type MachineHealthAction,
   type MachineConnectionsEvent,
   type MachineEventChannel,
@@ -110,6 +112,13 @@ const MACHINE_HEALTH_ACTION_CHANNELS = {
   'stop-app': MACHINE_HEALTH_STOP_APP_CHANNEL,
 } as const satisfies Record<MachineHealthAction, string>;
 const eventChannels = new Set<string>(MACHINE_EVENT_CHANNELS);
+/** A shown chat's events: its messages as they change, and its view (status, approvals, questions). */
+const FOLLOWED_CHAT_CHANNELS = ['chat-tab:event', 'chat-tab:view'] as const;
+type FollowedChatChannel = typeof FOLLOWED_CHAT_CHANNELS[number];
+const isFollowedChatChannel = (channel: string): channel is FollowedChatChannel => FOLLOWED_CHAT_CHANNELS.some(candidate => candidate === channel);
+const followedChatSchema = boundary.object({ panelId: boundary.nonEmptyString });
+/** One followed chat's event, as the host sent it on `channel` (plain JSON; the renderer checks its fields). */
+export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonValue) => void;
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
@@ -146,6 +155,8 @@ export class MachineConnections {
   /** Per computer: when the side check last proved its owner, and when it may run again after one that didn't. */
   private readonly sideChecks = new Map<string, { provedAt?: number; failures: number; retryAt: number }>();
   private readonly listeners = new Set<(event: MachineConnectionsEvent) => void>();
+  /** The chats a window shows from another machine (T-116 PR 6), keyed `machine\0panel`: only these chats' events are passed on. */
+  private readonly followedChats = new Map<string, Set<FollowedChatListener>>();
   private readonly createClient: CreateMachineClient;
   private readonly onConfigUpdated = () => this.refresh();
   private stopRetryOnArrival: (() => void) | null = null;
@@ -194,6 +205,39 @@ export class MachineConnections {
   subscribe(listener: (event: MachineConnectionsEvent) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
+  }
+
+  /**
+   * Passes on one chat's `chat-tab:event` and `chat-tab:view` from one machine (T-116 PR 6), for a
+   * window showing it read-only. They already arrive on the machine's stream; they never go on
+   * `machines:event`, so no other chat's content reaches the renderer. Returns the unfollow.
+   */
+  followChat(machineId: string, panelId: string, listener: FollowedChatListener): () => void {
+    const key = `${machineId}\0${panelId}`;
+    let listeners = this.followedChats.get(key);
+    if (!listeners) { listeners = new Set(); this.followedChats.set(key, listeners); }
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && this.followedChats.get(key) === listeners) this.followedChats.delete(key);
+    };
+  }
+
+  private passOnChat(machineId: string, channel: string, argument: PaneEventArgument): void {
+    if (this.followedChats.size === 0 || !isFollowedChatChannel(channel)) return;
+    const panelId = decodeOptionalBoundary(argument, followedChatSchema)?.panelId;
+    const listeners = panelId ? this.followedChats.get(`${machineId}\0${panelId}`) : undefined;
+    if (!listeners) return;
+    // Only a followed chat's event is decoded: the stream carries every chat's content.
+    const payload = decodeOptionalBoundary(argument, boundary.json);
+    if (payload === undefined) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener(channel, payload);
+      } catch (error) {
+        console.warn('[MachineConnections] A chat listener failed:', reasonOf(error));
+      }
+    }
   }
 
   /**
@@ -270,7 +314,9 @@ export class MachineConnections {
   }
 
   /** An event raised on this computer; list events are forwarded as `LOCAL_MACHINE_ID`'s. */
-  forwardLocal(channel: string, args: unknown[]): void {
+  forwardLocal(channel: string, args: PaneEventArgument[]): void {
+    // This computer's followed chat, shown read-only in a window on another machine (T-116 D-20).
+    if (this.followedChats.size > 0) this.passOnChat(LOCAL_MACHINE_ID, channel, args[0]);
     if (isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: LOCAL_MACHINE_ID, channel, args });
   }
 
@@ -280,7 +326,13 @@ export class MachineConnections {
         `Pane can't read "${channel}" from another machine: only its lists can be read this way. Nothing was read.`,
         `Use one of ${MACHINE_READ_CHANNELS.join(', ')}.`);
     }
-    const answer = this.machines.get(machineId)?.state.access === 'read' ? READ_ONLY_HOST_ANSWERS.get(channel) : undefined;
+    const saved = this.machines.get(machineId);
+    if (saved && OWNER_ONLY_MACHINE_READS.has(channel) && saved.state.mine !== true) {
+      throw new PaneError('MACHINE_READ_OWNER_ONLY',
+        `Pane reads "${channel}" only from your own computers, and ${saved.state.label} isn't marked as yours. Nothing was read.`,
+        'Open the Session there with Enter, or turn on "This is my computer" for it in Settings › Remote Access › Computers.');
+    }
+    const answer = saved?.state.access === 'read' ? READ_ONLY_HOST_ANSWERS.get(channel) : undefined;
     return { machineId, data: answer !== undefined ? answer : await this.invoke(machineId, { channel, args }) };
   }
 
@@ -368,7 +420,13 @@ export class MachineConnections {
         routes,
         unansweredSlowAfterMs: UNANSWERED_SLOW_AFTER_MS,
         prepareRoute: (route) => this.deps.routes?.prepare(route) ?? Promise.resolve(route.profile),
-        eventSink: { send: (channel, ...args) => { if (isCurrent() && isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: id, channel, args }); } },
+        eventSink: {
+          send: (channel, ...args) => {
+            if (!isCurrent()) return;
+            if (isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: id, channel, args });
+            else this.passOnChat(id, channel, args[0]);
+          },
+        },
         onConnectionStateChange: (status, _error, metadata) => {
           if (!isCurrent()) return;
           if (metadata?.hostRoutes) void this.deps.routes?.saveReport(id, metadata.routeId, metadata.hostRoutes);

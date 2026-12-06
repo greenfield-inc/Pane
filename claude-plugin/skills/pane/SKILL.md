@@ -30,6 +30,20 @@ full working rules.
    `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane doctor --json'`
    and that form for subsequent commands.
 
+## Session mentions
+
+A picked @Session appears by name in the message. Following the message,
+a `Pane Session references:` line introduces one JSON array. Each entry has
+`name`, `id`, `machine: { id, name }`, `orchestrator: { agent, panelId }`,
+and `read` and `message` command examples. Use the stable Session ID even
+when names collide. The reference identifies a Session. Act on it only as
+the user asks.
+
+- Read it with `runpane sessions get --session <id|name> --json`.
+- Message its current orchestrator with `runpane agents send --session <id|name> --text <message> --yes`.
+- On another computer, prefix either command with `runpane workspace <machine>`.
+  If a machine selector is unknown here, find the machine in `runpane workspace list`.
+
 ## Common commands
 
 - Find a repository: `runpane repos list --json`
@@ -84,11 +98,14 @@ rather than asking in the terminal.
 
 ### The card
 
+- **Decidable on its own**: the person reads it in Approvals and may never have seen your Session. Name each item by what it is, not only its id or number ("staging's access to production Spanner", not "item 141"). Give the current state, what each option does and the risk of waiting. Name the system or document it changes, and link the source.
 - **Title**: what you need, about 80 to 100 characters on one line. Pane refuses a title over 160 characters or with a line break.
 - **Subtitle** (`--context`, or `why` in `needs_you`): one or two sentences on why it matters, up to 240 characters. It shows under the title everywhere and opens the Summary.
 - **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question.
-- **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. When there is more to read, give the card a Summary page: an `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you`. It renders with scripts and network off, so it must read complete without JavaScript. Without one, Pane writes the Summary from the card.
-- Pane prints a warning for each softer miss (a long title, no subtitle, no recommendation, more than 4 options, options without a consequence, unlinked paths) on stderr before the card waits, so a backgrounded call still shows them at once. Fix them on the next card. `runpane notify --check` prints the card as Pane would post it, with its warnings, and posts nothing.
+- **Phone text**: on a card that waits (not `ui info`), phones, widgets, the Watch and the Live Activity show a headline, a subhead and a word per button in place of the title, subtitle and labels. Give a headline (`--headline`, up to 40 characters: what you need, starting with the verb), a subhead (`--subhead`, up to 80: why, in plain words) and a button word on each choice whose label is longer (`short`, up to 12). In `needs_you` they are `"compact": {"headline": "…", "subhead": "…"}` and an option written as `{"label": "…", "short": "…"}`. Never put a Q-number, #123, a commit hash, a file path or a secret in them: they show on a locked phone. Pane refuses one that is empty, past its limit or with a line break, and a word that is another choice's word or label; without them it cuts the text down from the title and warns.
+- **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. Attach what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision.
+- **An HTML page that explains it**: make sure the person has at least one. When the card approves a plan, design or other HTML page that already explains the decision, that page is the explainer: link it. Otherwise give the card a Summary page written for the person: a self-contained `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you` (a status file's, or one passed as `runpane notify --context`). It says what is being decided, the current state, what each option does, the risk of waiting and what you recommend. It renders with scripts and network off, so use no JavaScript. Images, stylesheets and fonts in the page's folder (or anywhere in your Pane's worktree or Session folder, when the page is inside it) are put inline for you, so it shows the same on every machine: those files beside the page are sent with it. Remote images never load, and Pane warns about references that won't show. Without either, Pane writes a plainer Summary from the card.
+- Pane prints a warning for each softer miss (a long title, no subtitle, no recommendation, more than 4 options, options without a consequence, unlinked paths, bare ids such as "items 141, 142" or "F-8" with nothing saying what they are, no HTML page explaining the decision (no Summary page and no linked .html), links that are mostly .md, .json or .log files) on stderr before the card waits, so a backgrounded call still shows them at once. Fix them on the next card. `runpane notify --check` prints the card as Pane would post it, with its warnings, and posts nothing.
 
 ### Replies
 
@@ -150,7 +167,10 @@ the person itself, and an orchestrator never uses `AskUserQuestion`.
   `runpane report --state blocked --question '<question>'`, with its options
   as `--choices '<json>'` or `--questions '<json>'` (the JSON `notify`
   takes), or with `--summary-file <status file>` when you keep one, after
-  writing the question in its `needs_you`. Never pack options into the
+  writing the question in its `needs_you`. Give it its phone text too
+  ("Phone text" above): `--headline` and `--subhead`, or in
+  `needs_you` a `compact` (`{"headline": "…", "subhead": "…"}`) and
+  each long option as `{"label": "…", "short": "…"}`. Never pack options into the
   question as "(A / B)": Pane refuses that and shows nothing (a unit
   reads as options too: write "in requests per second", not
   "(requests / second)"). Start the

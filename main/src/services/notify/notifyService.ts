@@ -337,6 +337,7 @@ export class NotifyService {
         statusLabel: `${entry.paneName} status`,
         choices: entry.report?.choices,
         questions: entry.report?.questions,
+        compact: entry.report?.compact,
       });
       const source: NotifySource = { paneId: entry.paneId, panelId: entry.panelId, name: machine ? `${entry.paneName} on ${machine}` : entry.paneName, agent: agentName(entry.agentType) };
       if (session) source.session = { id: entry.sessionId, name: session.name, paneId: session.paneId };
@@ -351,6 +352,7 @@ export class NotifyService {
         context: card.context,
         choices: card.choices,
         questions: card.questions,
+        compact: card.compact,
         asSent: card.asSent,
         todo: this.workerTodo(entry.panelId, entry.report?.todo, machine),
         ...summaryFiles(entry.report?.summaryPath, card.summaryPage),
@@ -474,7 +476,7 @@ export class NotifyService {
     if (update !== undefined) {
       return this.queue.update(reader, update, {
         asked: asked ?? '', whatChanged: whatChanged ?? '',
-        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links,
+        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links, compact: question.compact,
       }, returnAfterMs, signal);
     }
     // D-79: in a Pane Session only the orchestrator asks the person; a worker asks its orchestrator.
@@ -503,6 +505,20 @@ export class NotifyService {
       return this.queue.storedCard({ update: request.update, reader: { paneId: source.paneId, panelId: source.panelId } });
     }
     return request.relays ? this.queue.storedCard({ relays: request.relays }) : undefined;
+  }
+
+  /**
+   * Where the item this request leaves serving came from: the stored item an --update or --relays
+   * changes (it keeps its source), else the new card's source as the queue files it. Its scope is
+   * what the item's pages load from when served, so the post-time check uses the same (T-181).
+   */
+  servedFrom(request: NotifyRequest): Pick<NotifyItem, 'source' | 'connected'> {
+    const source = this.describeSource(request.caller);
+    const stored = request.update !== undefined
+      ? this.queue.storedItem({ update: request.update, reader: { paneId: source.paneId, panelId: source.panelId } })
+      : request.relays ? this.queue.storedItem({ relays: request.relays }) : undefined;
+    if (stored) return stored;
+    return { source: this.queue.filedSource(source), connected: source.autopilot ? this.aboutSession(request.aboutSession) : undefined };
   }
 
   /** Autopilot's own item links to the Session it's about, or to its chat (D-168). */

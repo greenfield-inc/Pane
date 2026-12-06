@@ -1,19 +1,25 @@
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { listWSLDistributions } from '../utils/wslUtils';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { IpcMain } from 'electron';
 import { readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import type {
   OrchestrationAssociationInput,
   OrchestrationSessionArchiveResult,
+  OrchestrationSessionOpenResult,
   OrchestrationSessionListOptions,
   OrchestrationSessionSelector,
+  OrchestrationSessionView,
 } from '../../../shared/types/orchestrationSession';
+import type { Session } from '../types/session';
+import { getChatTabManager } from '../services/chatTabs';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
 import { previewOrchestrationSessionArchive, updateOrchestrationSession } from './runpane';
-import { clientShowsChatTab } from './panels';
+import { clientShowsChatTab, panelsForClient, storedPanelLayout } from './panels';
+import { refuseRemoteProfileChange } from './sessionProfileCaller';
 import {
   decodeOrchestrationSessionPayload,
   orchestrationExpectedRevisionSchema,
@@ -21,8 +27,22 @@ import {
   orchestrationReportSchema,
   orchestrationTextArraySchema,
   orchestrationTextSchema,
+  orchestrationAgentProfileSchema,
 } from '../services/orchestrationSessionPayload';
 import { configuredAgentSchema } from '../../../shared/agents';
+import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
+
+const profileRefSchema = boundary.refine(boundary.nonEmptyString, value => PROFILE_REF_PATTERN.test(value), 'expected an Agent Farm profile such as greenfield/orchestrator');
+const profileSwitchSchema = boundary.object({
+  ref: profileRefSchema,
+  agent: boundary.optional(configuredAgentSchema),
+  expect: boundary.object({ agent: configuredAgentSchema, ref: boundary.optional(profileRefSchema), effect: boundary.enumeration('kept', 'new-conversation') }),
+});
+
+
+const openOptionsSchema = boundary.object({ select: boundary.optional(boundary.boolean), resume: boundary.optional(boundary.boolean) });
+/** Newest chat messages an open or peek returns, as the desktop's chat viewer reads them. */
+const OPEN_CHAT_LIMIT = 200;
 
 const selectorSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),
@@ -37,6 +57,7 @@ const createSchema = boundary.object({
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
+  agentProfile: orchestrationAgentProfileSchema,
   openingPrompt: boundary.optional(orchestrationTextSchema),
   profile: boundary.optional(orchestrationTextSchema),
   goal: boundary.optional(orchestrationTextSchema),
@@ -87,14 +108,28 @@ const detachSchema = boundary.object({
   paneId: boundary.optional(boundary.nonEmptyString),
 });
 
+/**
+ * Whether `orchestration-sessions:open` starts the Session's agent. `resume: false` (the cursor
+ * settled by itself, or a tile showing a quiet landing): a paused chat stays paused, whatever its
+ * view's status says; Enter or a click resumes it (#1781 review F-2). Anything else starts it.
+ */
+export function openStartsAgent(resume: boolean | undefined, panelType: string, chatPaused: () => boolean): boolean {
+  return resume !== false || panelType !== 'chat' || !chatPaused();
+}
+
 export function registerOrchestrationSessionHandlers(
   ipcMain: IpcMain,
   services: AppServices,
   commandRegistry: PaneCommandRegistry,
 ): void {
   const manager = services.orchestrationSessionManager;
+  // Where a new Session can run here, and what Create New (T-63) needs to know before it sends a
+  // first message: whether a terminal agent can take it on its launch line (PowerShell and cmd can't)
+  // and whether chat tabs, which can, are on.
   commandRegistry.register('orchestration-sessions:runtimes', async () => invokeSafely(async () => ({
     distributions: process.platform === 'win32' ? await listWSLDistributions().catch(() => []) : [],
+    promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
+    chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
   })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {
@@ -143,6 +178,54 @@ export function registerOrchestrationSessionHandlers(
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:get');
 
+  /**
+   * One call per Session shown (T-87), for the desktop's sidebar cursor. Each returns
+   * the view, the tabs, the stored layout and the chat, which a client read one after
+   * another before. `peek` only reads: it never creates a tab, saves anything or starts
+   * an agent. `open` is `get` plus the same, starting the chat's agent as `chat-tab:get`
+   * does, and saving the selection when `select` is set.
+   */
+  const openResult = (
+    view: OrchestrationSessionView<Session> | null,
+    options: PaneCommandValue | undefined,
+    start: boolean,
+  ): OrchestrationSessionOpenResult<Session> => {
+    if (!view) return { view: null, panels: [], layout: null };
+    if (view.panel.type === 'chat' && !clientShowsChatTab(options, view.agent)) {
+      throw new PaneError('CHAT_TAB_CLIENT_OUTDATED', 'This Session runs as a chat, which this version of Pane on your phone can\'t open.', 'Update Pane on your phone, then open the Session again.');
+    }
+    const internalId = view.internalSession.id;
+    const result: OrchestrationSessionOpenResult<Session> = {
+      view,
+      panels: panelsForClient(internalId, options),
+      layout: storedPanelLayout(internalId),
+    };
+    if (view.panel.type === 'chat') result.chat = getChatTabManager().view(view.panel.id, OPEN_CHAT_LIMIT, start);
+    return result;
+  };
+
+  commandRegistry.register('orchestration-sessions:peek', async (value: PaneCommandValue, options?: PaneCommandValue) => {
+    return invokeSafely(async () => openResult(await requireManager().peekView(decodeSelector(value)), options, false));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:peek');
+
+  commandRegistry.register('orchestration-sessions:open', async (value: PaneCommandValue, options?: PaneCommandValue, openOptions?: PaneCommandValue) => {
+    return invokeSafely(async () => {
+      const selector = decodeSelector(value);
+      const { select, resume } = decodeBoundary(openOptions ?? {}, openOptionsSchema);
+      if (select === true) await requireManager().select(selector);
+      const view = await requireManager().getView(selector);
+      const start = openStartsAgent(resume, view.panel.type, () => getChatTabManager().isPaused(view.panel.id));
+      const result = openResult(view, options, start);
+      // What main decided, for a client that settled by itself and keeps the chat quiet until it knows (#1777 review F-5).
+      if (result.chat) result.chatStarted = start;
+      // The list as it is now, after anything that changed while the view was read.
+      if (select === true) result.list = await requireManager().list({ summary: true });
+      return result;
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:open');
+
   commandRegistry.register('orchestration-sessions:update', async (value: PaneCommandValue, update?: PaneCommandValue) => {
     return invokeSafely(async () => {
       const input = decodeOrchestrationSessionPayload(update, updateSchema, 'update');
@@ -186,6 +269,23 @@ export function registerOrchestrationSessionHandlers(
     ));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:set-agent');
+
+  // T-63: Switch profile and Reload profile from the Session's right-click menu.
+  commandRegistry.register('orchestration-sessions:switch-profile', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(() => {
+      refuseRemoteProfileChange('The Session was not switched.');
+      return requireManager().switchProfile(decodeSelector(value), decodeBoundary(request, profileSwitchSchema));
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:switch-profile');
+
+  commandRegistry.register('orchestration-sessions:reload-profile', async (value: PaneCommandValue) => {
+    return invokeSafely(() => {
+      refuseRemoteProfileChange('Nothing was reloaded.');
+      return requireManager().reloadProfile(decodeSelector(value));
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:reload-profile');
 
   commandRegistry.register('orchestration-sessions:associate', async (value: PaneCommandValue, association?: PaneCommandValue) => {
     const decoded = association === undefined

@@ -12,7 +12,19 @@
  */
 import { create } from 'zustand';
 import { useNavigationStore } from '../stores/navigationStore';
+import { useProfilesStore } from '../stores/profilesStore';
 import { holdCursorThroughSwitch, machineSwitchInFlight, releaseSwitchCursorHold } from './switchCursorHold';
+import {
+  SESSION_CURSOR_ATTRIBUTE,
+  SESSION_CURSOR_MACHINE_ATTRIBUTE,
+  cursorFollowEnabled,
+  pauseSessionCursor,
+  pendingCursorSession,
+  settleSessionCursor,
+  showSessionAtCursor,
+  windowMachineId,
+} from './sessionCursor';
+import { engageKey, engageRemoteSession, holdRemoteText, onEngageSwitch, takesTyping, useRemoteEngage } from './remoteEngage';
 import {
   sidebarListKey,
   stepStop,
@@ -490,6 +502,12 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
     sidebarCursor = next;
     next.focus({ preventScroll: false });
     next.scrollIntoView({ block: 'nearest' });
+    // Arrow keys open chat Sessions (T-87): the row's Session shows, and focus stays here.
+    if (cursorFollowEnabled()) {
+      const sessionId = next.getAttribute(SESSION_CURSOR_ATTRIBUTE);
+      if (sessionId) showSessionAtCursor(sessionId, next.getAttribute(SESSION_CURSOR_MACHINE_ATTRIBUTE) ?? undefined);
+      else pauseSessionCursor();
+    }
   };
 
   switch (sidebarListKey(event.key)) {
@@ -565,6 +583,8 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
     case 'Escape': {
       // In Approvals, Esc goes back to where you were before Approvals (D-251).
       if (useNavigationStore.getState().activeView === 'notify') return;
+      // On an open profile, Esc returns to the Profiles list, as it does from the tab (#1789 review F-5).
+      if (useNavigationStore.getState().activeView === 'profiles' && useProfilesStore.getState().place.level === 'profile') return;
       event.preventDefault();
       releaseCursorHold?.();
       releaseSwitchCursorHold();
@@ -573,9 +593,37 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
       else focusMainArea();
       return;
     }
-    default:
+    default: {
+      // Typing on another machine's Session row starts its message (T-132): the key goes into that
+      // Session's box, which takes focus, and the Session engages there.
+      const machineId = item.getAttribute(SESSION_CURSOR_MACHINE_ATTRIBUTE);
+      const sessionId = item.getAttribute(SESSION_CURSOR_ATTRIBUTE);
+      if (event.key.length === 1 && cursorFollowEnabled() && sessionId && machineId && takesTyping({ machineId, sessionId }, windowMachineId())) {
+        event.preventDefault();
+        const target = { machineId, sessionId };
+        holdRemoteText(target, (useRemoteEngage.getState().held[engageKey(target)]?.text ?? '') + event.key);
+        engageRemoteSession(target, 'type');
+        return;
+      }
+      // Typing on the row settles what the cursor shows (T-87); the key keeps its own meaning.
+      if (event.key.length === 1 && pendingCursorSession()) settleSessionCursor();
+    }
   }
 }
+
+// A switch a 1 s rest started keeps the cursor in the list as Enter's does (D-6), and leaves it
+// there when it lands: the person was only looking (T-132).
+onEngageSwitch((cause) => {
+  if (cause !== 'rest') return;
+  const switching = machineSwitchInFlight();
+  if (!switching || !sidebarCursor?.isConnected || document.activeElement !== sidebarCursor) return;
+  holdCursorThroughSwitch({
+    switching,
+    cursor: () => sidebarCursor,
+    findByKey: key => document.querySelector<HTMLElement>(`[data-sidebar-key="${CSS.escape(key)}"]`),
+    onLanded: () => undefined,
+  });
+});
 
 // --- Enter goes to the chat (D-328) ---
 

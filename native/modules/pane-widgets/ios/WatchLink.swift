@@ -3,8 +3,9 @@ import WatchConnectivity
 
 /// Pane's link to its app on a paired Apple Watch (native/targets/watch).
 ///
-/// Out: the status snapshot, cut down to what the watch draws. The watch has
-/// no token and never talks to a computer: this is its only data. Each
+/// Out: the status snapshot, cut down to what the watch draws and to a size
+/// WatchConnectivity takes (WatchPayload.swift). The watch has no token and
+/// never talks to a computer: this is its only data. Each
 /// snapshot replaces the last one waiting to be delivered
 /// (`updateApplicationContext`), so a watch out of range gets only the newest
 /// when it is back. When what the watch face shows changes and a Pane
@@ -88,9 +89,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
   // MARK: Snapshot out
 
   func send(_ json: String) {
-    guard let cut = WatchLink.forWatch(json, number: WatchLink.nextNumber()) else {
+    guard let cut = WatchPayload.cut(json, number: WatchLink.nextNumber()) else {
       NSLog("[watch] The snapshot was not sent to the watch: it is not the JSON the widgets use. The watch keeps its last one.")
       return
+    }
+    if let dropped = cut.dropped {
+      NSLog("[watch] The snapshot was over %ld bytes, so the watch gets it without its Recents rows and its last %ld question(s)%@. Its counts are whole.", WatchPayload.largestPayload, dropped.questions, dropped.fits ? "" : ", and it is still too large")
     }
     lock.lock()
     latest = cut.json
@@ -127,34 +131,6 @@ final class WatchLink: NSObject, WCSessionDelegate {
     let next = max(Int64(Date().timeIntervalSince1970 * 1000), last + 1)
     defaults.set(NSNumber(value: next), forKey: numberKey)
     return next
-  }
-
-  /// The snapshot with only the fields the watch reads
-  /// (native/targets/_shared/WatchSnapshot.swift), and what its face shows.
-  /// The rest (every Pane's name and link, each computer's history) stays on
-  /// the phone (links, computers, history, all but six Panes of a kind): the
-  /// watch has no use for it, and a smaller message is surer
-  /// to fit WatchConnectivity's limit.
-  static func forWatch(_ json: String, number: Int64) -> (json: String, face: String)? {
-    guard let root = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return nil }
-    var cut: [String: Any] = ["seq": NSNumber(value: number)]
-    for key in ["version", "updatedAt", "state"] { cut[key] = root[key] }
-    if let unreachable = root["unreachable"] as? [String: Any] { cut["unreachable"] = ["since": unreachable["since"] ?? ""] }
-    let counts = root["counts"] as? [String: Any] ?? [:]
-    cut["counts"] = ["needs": counts["needs"] ?? NSNull(), "working": counts["working"] ?? NSNull(), "ready": counts["ready"] ?? NSNull()]
-    let waiting = (root["waiting"] as? [[String: Any]] ?? []).map { question -> [String: Any] in
-      var kept: [String: Any] = [:]
-      for key in ["id", "kind", "from", "question", "at", "quick", "options", "reply"] { kept[key] = question[key] }
-      return kept
-    }
-    cut["waiting"] = waiting
-    // The watch app's Recents: a name and a time for the first few Panes of each kind.
-    for key in ["working", "ready"] {
-      cut[key] = (root[key] as? [[String: Any]] ?? []).prefix(6).map { row in ["name": row["name"] ?? "", "at": row["at"] ?? 0] }
-    }
-    guard let data = try? JSONSerialization.data(withJSONObject: cut), let text = String(data: data, encoding: .utf8) else { return nil }
-    let face = ["needs", "working", "ready"].map { "\(counts[$0] ?? "-")" }.joined(separator: "/") + "/" + (waiting.first?["id"] as? String ?? "")
-    return (text, face)
   }
 
   // MARK: Answers in
@@ -203,6 +179,14 @@ final class WatchLink: NSObject, WCSessionDelegate {
   /// The watch sent an answer and waits for the result. The system launches
   /// Pane in the background for this when it is not running.
   func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+    // Launched in the background for this message: nothing has started JavaScript yet.
+    Task { @MainActor in PaneBackgroundStart.startIfNeeded() }
+    // The watch app's Status screen checks the link: answered here, without
+    // JavaScript, so it tells a dead link from an app that is slow to start.
+    if message["ping"] != nil {
+      NSLog("[watch] The watch checked the link. JavaScript is %@.", onAnswer == nil ? "not listening yet" : "listening")
+      return replyHandler(["status": "pong", "listening": onAnswer != nil])
+    }
     guard
       let answer = message["answer"] as? [String: Any],
       let token = answer["token"] as? String, !token.isEmpty,
@@ -217,6 +201,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
     lock.unlock()
     // The same tap delivered twice is one tap: the first delivery's reply answers it.
     if known { return }
+    NSLog("[watch] A tap arrived from the watch (%@). JavaScript is %@.", value.hasPrefix("text:") ? "text" : value.hasPrefix("choice:") ? "choice" : value, onAnswer == nil ? "not listening yet" : "listening")
     onAnswer?()
     DispatchQueue.global().asyncAfter(deadline: .now() + WatchLink.tapTimeout) { [weak self] in self?.expire(token) }
   }

@@ -14,8 +14,16 @@ export interface NotifyChoice {
   label: string;
   detail?: string;
   recommended?: boolean;
+  /** The choice's button word on phones and the Watch, up to 12 characters; Pane checks it. */
+  short?: string;
   /** `--update` only: the label it had before it was reworded. */
   was?: string;
+}
+
+/** `--headline` and `--subhead`: the card's small text for phones, widgets and the Watch; Pane checks the limits. */
+export interface NotifyCompact {
+  headline?: string;
+  subhead?: string;
 }
 
 export interface NotifySubQuestion {
@@ -45,6 +53,7 @@ export interface NotifyQuestion {
   suggestions?: string[];
   action?: NotifyAction;
   links?: NotifyLink[];
+  compact?: NotifyCompact;
 }
 
 /** The question flags as given; JSON ones are text until checked. */
@@ -59,6 +68,8 @@ export interface NotifyQuestionFlags {
   suggestions?: string;
   action?: string;
   links?: string;
+  headline?: string;
+  subhead?: string;
 }
 
 export interface NotifyRequest extends Partial<Omit<NotifyQuestion, 'ui'>> {
@@ -124,13 +135,14 @@ const ACTION_EXPECTED = 'action must be a JSON object with a non-empty "label" a
 const QUESTIONS_EXPECTED = 'questions must be a JSON array of 2 to 4 questions, such as [{"title":"Release notes","choices":[{"label":"Ship"},{"label":"Hold"}]},{"title":"Intel build","choices":[{"label":"Include"},{"label":"Skip"}]}].';
 const LINKS_EXPECTED = 'links must be a JSON array of links, such as [{"label":"Notes","path":"docs/RELEASE.md"},{"label":"PR #1","url":"https://github.com/org/repo/pull/1"},{"label":"Q-19","approval":"Q-19"}].';
 /** The question fields `--update` may change; the approval keeps its ui and the rest. */
-const UPDATE_FIELDS = new Set(['title', 'context', 'choices', 'questions', 'links']);
+const UPDATE_FIELDS = new Set(['title', 'context', 'choices', 'questions', 'links', 'headline', 'subhead']);
 const NOTIFY_UNAVAILABLE_NEXT = 'Ask in the terminal instead.';
 
 const choiceSchema = boundary.object({
   label: boundary.nonEmptyString,
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  short: boundary.optional(boundary.string),
   was: boundary.optional(boundary.nonEmptyString),
 });
 const subQuestionSchema = boundary.object({ title: boundary.nonEmptyString, choices: boundary.json, why: boundary.optional(boundary.string) });
@@ -192,6 +204,8 @@ function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: str
     suggestions: parsed.notifySuggestions,
     action: parsed.notifyAction,
     links: parsed.notifyLinks,
+    headline: parsed.notifyHeadline,
+    subhead: parsed.notifySubhead,
   };
   const others: NotifyOtherFlags = {
     relays: parsed.notifyRelays,
@@ -282,7 +296,7 @@ function buildTookRequest(given: NotifyQuestionFlags, others: NotifyOtherFlags, 
 function buildUpdateRequest(update: string, given: NotifyQuestionFlags, others: NotifyOtherFlags): Omit<NotifyRequest, 'caller'> {
   if (!update.trim()) throw invalid('update', "update must be the approval's id or Q-n, such as --update Q-20.");
   const extra = givenFields({ ...given, ...others }, (field) => UPDATE_FIELDS.has(field) || field === 'update' || field === 'asked' || field === 'whatChanged');
-  if (extra.length > 0) throw invalid('update', `update changes only title, context, choices, questions and links, and keeps the approval's ui; remove ${extra.join(', ')}.`);
+  if (extra.length > 0) throw invalid('update', `update changes only title, context, choices, questions, links, headline and subhead, and keeps the approval's ui; remove ${extra.join(', ')}.`);
   if (!others.whatChanged?.trim()) throw invalid('whatChanged', 'whatChanged is required with update: one line per change, such as "Added: it can be undone from Settings".');
   if (given.title !== undefined && !given.title.trim()) throw invalid('title', 'title must be non-empty text; leave it out to keep the current one.');
   if (given.choices !== undefined && given.questions !== undefined) throw invalid('questions', 'questions asks several questions in place of choices; give choices or questions, not both.');
@@ -294,7 +308,18 @@ function buildUpdateRequest(update: string, given: NotifyQuestionFlags, others: 
   if (given.choices !== undefined) request.choices = parseChoices(parseJson(given.choices), 'choices', 'choices', true);
   if (given.questions !== undefined) request.questions = parseQuestions(given.questions, true);
   if (given.links !== undefined) request.links = parseLinks(given.links);
+  const compact = compactOf(given);
+  if (compact) request.compact = compact;
   return request;
+}
+
+/** `--headline` and `--subhead`, when given. Pane checks their limits, so both CLIs and the MCP tool refuse alike. */
+function compactOf(given: Pick<NotifyQuestionFlags, 'headline' | 'subhead'>): NotifyCompact | undefined {
+  if (given.headline === undefined && given.subhead === undefined) return undefined;
+  const compact: NotifyCompact = {};
+  if (given.headline !== undefined) compact.headline = given.headline;
+  if (given.subhead !== undefined) compact.subhead = given.subhead;
+  return compact;
 }
 
 /** Checks a question's fields, for notify and for Autopilot's rewrite of an item. */
@@ -328,6 +353,11 @@ export function parseNotifyQuestion(given: NotifyQuestionFlags): NotifyQuestion 
   if (given.suggestions !== undefined) question.suggestions = parseSuggestions(given.suggestions);
   if (given.action !== undefined) question.action = decodeOr(parseJson(given.action), actionSchema, invalid('action', ACTION_EXPECTED));
   if (given.links !== undefined) question.links = parseLinks(given.links);
+  const compact = compactOf(given);
+  if (compact) {
+    if (ui === 'info') throw invalid('headline', 'headline and subhead are for a card that waits (ui options, approve or ask), not ui info.');
+    question.compact = compact;
+  }
   return question;
 }
 
@@ -335,6 +365,7 @@ export function parseNotifyQuestion(given: NotifyQuestionFlags): NotifyQuestion 
 export interface ReportOptions {
   choices?: NotifyChoice[];
   questions?: NotifySubQuestion[];
+  compact?: NotifyCompact;
 }
 
 const REPORT_OPTIONS_NEXT = 'Fix the JSON and run runpane report again, such as '
@@ -344,15 +375,50 @@ const REPORT_OPTIONS_NEXT = 'Fix the JSON and run runpane report again, such as 
  * `runpane report --state blocked --choices|--questions`: notify's own checks on the same JSON, so
  * a report's card takes exactly what an options card takes. Undefined when neither was given.
  */
-export function parseReportOptions(title: string, choices: string | undefined, questions: string | undefined): ReportOptions | undefined {
-  if (choices === undefined && questions === undefined) return undefined;
+export function parseReportOptions(title: string, choices: string | undefined, questions: string | undefined, compact: NotifyCompact = {}): ReportOptions | undefined {
+  const small = compactOf(compact);
+  if (choices === undefined && questions === undefined) return small ? { compact: small } : undefined;
   try {
     const parsed = parseNotifyQuestion({ ui: 'options', title, choices, questions });
-    return parsed.questions ? { questions: parsed.questions } : { choices: parsed.choices };
+    const options: ReportOptions = parsed.questions ? { questions: parsed.questions } : { choices: parsed.choices };
+    if (small) options.compact = small;
+    return options;
   } catch (error) {
     if (error instanceof RunpaneError) throw new RunpaneError(error.code, error.message, REPORT_OPTIONS_NEXT);
     throw error;
   }
+}
+
+/** `runpane todos ask` and `todos comment --escalate` (T-147): the card fields notify takes. */
+export interface TodoCardFields {
+  title?: string;
+  context?: string;
+  choices?: NotifyChoice[];
+  questions?: NotifySubQuestion[];
+}
+
+/**
+ * Those flags with notify's own checks on the same JSON; Pane checks the card itself (a title
+ * over 160 characters or with a line break, two recommended options) as it does notify's.
+ */
+export function parseTodoCardFlags(given: Pick<NotifyQuestionFlags, 'title' | 'context' | 'choices' | 'questions'>, next: string): TodoCardFields {
+  const card: TodoCardFields = {};
+  try {
+    if (given.title !== undefined) {
+      if (!given.title.trim()) throw invalid('title', 'title is empty: give one line saying what you need, or leave --title out.');
+      card.title = given.title;
+    }
+    if (given.context !== undefined) card.context = given.context;
+    if (given.choices !== undefined && given.questions !== undefined) {
+      throw invalid('questions', 'questions asks several questions in place of choices; give choices or questions, not both.');
+    }
+    if (given.choices !== undefined) card.choices = parseChoices(parseJson(given.choices), 'choices', 'choices', false);
+    if (given.questions !== undefined) card.questions = parseQuestions(given.questions, false);
+  } catch (error) {
+    if (error instanceof RunpaneError) throw new RunpaneError(error.code, error.message, next);
+    throw error;
+  }
+  return card;
 }
 
 /**
@@ -534,12 +600,18 @@ export async function runNotify(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   if (parsed.notifyCheck) {
     const checked = await checkNotifyCard(request, parsed.paneDir);
     if (!checked) throw new RunpaneError('ERR_NOTIFY_CHECK_UNAVAILABLE', 'This Pane can\'t check a card without posting it (it is not running, or is older than this runpane). Nothing was shown to the person.', 'Start or update Pane (runpane update), then run runpane notify --check again.');
-    console.log(parsed.json ? JSON.stringify(checked, null, 2) : describeNotifyCheck(checked));
+    const older = droppedCompactWarning(request, checked);
+    const shown = older ? { ...checked, warnings: [...checked.warnings, older] } : checked;
+    console.log(parsed.json ? JSON.stringify(shown, null, 2) : describeNotifyCheck(shown));
     return 0;
   }
   // The call waits on the person, often in the background: say what Pane changed or would warn
   // about now, on stderr, rather than after they answer.
-  if (asks) for (const warning of (await checkNotifyCard(request, parsed.paneDir))?.warnings ?? []) process.stderr.write(`Warning: ${warning}\n`);
+  if (asks) {
+    const checked = await checkNotifyCard(request, parsed.paneDir);
+    const older = checked ? droppedCompactWarning(request, checked) : undefined;
+    for (const warning of [...checked?.warnings ?? [], ...(older ? [older] : [])]) process.stderr.write(`Warning: ${warning}\n`);
+  }
   let result: NotifyResult;
   try {
     result = await invokeDaemon('runpane:notify', [request], notifyResultSchema, { paneDir: parsed.paneDir, timeoutMs: Infinity });
@@ -564,13 +636,68 @@ interface NotifyCheckResult {
   /** Pane's normalized request, without the caller: printed as Pane returned it. */
   card: JsonObject;
   warnings: string[];
+  /** The small text phones, widgets and the Watch show, each part the agent's or cut down. Absent from an older Pane. */
+  small?: CompactText;
 }
+
+interface CompactPart {
+  text: string;
+  from: 'agent' | 'cut';
+}
+
+/** The CLI's copy of shared/approvalCompact.ts's CompactText, which this package cannot import. */
+interface CompactText {
+  headline: CompactPart;
+  subhead?: CompactPart;
+  words: CompactPart[];
+  open: string | null;
+}
+
+const compactPartSchema = boundary.object({ text: boundary.string, from: boundary.enumeration('agent', 'cut') });
+const compactTextSchema = boundary.object({
+  headline: compactPartSchema,
+  subhead: boundary.optional(compactPartSchema),
+  words: boundary.array(compactPartSchema),
+  open: boundary.nullable(boundary.string),
+});
 
 const notifyCheckSchema: BoundarySchema<NotifyCheckResult> = boundary.object({
   check: boundary.literal(true),
   card: boundary.jsonObject,
   warnings: boundary.array(boundary.string),
+  small: boundary.optional(compactTextSchema),
 });
+
+/** What a checked card says about its small text: whether Pane kept `compact`, and each choice's `short`. */
+const shortChoiceSchema = boundary.object({ short: boundary.optional(boundary.string) });
+const keptSmallTextSchema = boundary.object({
+  compact: boundary.optional(boundary.json),
+  choices: boundary.optional(boundary.array(shortChoiceSchema)),
+  questions: boundary.optional(boundary.array(boundary.object({ choices: boundary.optional(boundary.array(shortChoiceSchema)) }))),
+});
+
+/** Whether any choice, of any question, has a `short`. */
+function hasShort(card: { choices?: Array<{ short?: string }>; questions?: Array<{ choices?: Array<{ short?: string }> }> }): boolean {
+  return [...card.choices ?? [], ...(card.questions ?? []).flatMap(question => question.choices ?? [])].some(choice => choice.short !== undefined);
+}
+
+/**
+ * An older Pane drops --headline, --subhead and short without a word (it reads only the fields it
+ * knows), so the card is posted without them: say so, rather than let the asker believe phones show them.
+ */
+function droppedCompactWarning(request: NotifyRequest, checked: NotifyCheckResult): string | undefined {
+  if (request.compact === undefined && !hasShort(request)) return undefined;
+  let kept = false;
+  try {
+    const card = decodeBoundary(checked.card, keptSmallTextSchema);
+    kept = card.compact !== undefined || hasShort(card);
+  } catch {
+    // A card this runpane can't read is one whose fields it can't vouch for: it says nothing.
+    return undefined;
+  }
+  if (kept) return undefined;
+  return 'This Pane is older than this runpane and does not keep --headline, --subhead or "short": the card is posted without them, and phones show its title and labels. Update Pane (runpane update) to use them.';
+}
 
 /** The parts of a checked card its one-screen summary shows. */
 const checkedCardSchema = boundary.object({
@@ -601,6 +728,19 @@ function describeNotifyCheck(checked: NotifyCheckResult): string {
     `Checked, not posted: ${card.title ?? card.update ?? ''}`,
     ...(card.context ? [`Context: ${card.context}`] : []),
     ...(links.length ? ['Links:', ...links] : []),
+    ...(checked.small ? describeSmallText(checked.small) : []),
     ...(warnings.length ? warnings.map(warning => `Warning: ${warning}`) : ['No warnings.']),
   ].join('\n');
+}
+
+/** The small text, each part marked as the agent's or as cut down by Pane. */
+function describeSmallText(small: CompactText): string[] {
+  const mark = (part: CompactPart) => `${part.text}  (${part.from === 'agent' ? "agent's" : 'cut down'})`;
+  return [
+    'Small text (phones, widgets, the Watch):',
+    `  Headline: ${mark(small.headline)}`,
+    `  Subhead:  ${small.subhead ? mark(small.subhead) : '(none: the card has no context)'}`,
+    ...(small.words.length ? [`  Buttons:  ${small.words.map(mark).join(' · ')}`] : []),
+    ...(small.open ? [`  Open:     ${small.open} (where the buttons don't fit)`] : []),
+  ];
 }

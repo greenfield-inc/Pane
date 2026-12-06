@@ -5,6 +5,7 @@ import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
 import { SessionSnapshotService } from '../services/sessionSnapshots';
 import { PaneError } from '../../../shared/paneError';
 import type { AppServices } from './types';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 
 describe('orchestration-sessions:create', () => {
   it('passes a requested pin and blank-name intent through to the new Session', async () => {
@@ -21,6 +22,25 @@ describe('orchestration-sessions:create', () => {
     await registry.invokeRemote('orchestration-sessions:create', [{ name: 'New chat', nameFromFirstMessage: true, agent: 'codex', isPinned: true }]);
 
     expect(create.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ name: 'New chat', nameFromFirstMessage: true, isPinned: true }));
+  });
+});
+
+describe('orchestration-sessions:runtimes', () => {
+  it('says whether a terminal launch line can carry a first message and whether chat tabs are on (T-63, F-4)', async () => {
+    const posix = vi.spyOn(terminalPanelManager, 'launchShellIsPosix').mockReturnValue(false);
+    const registry = new PaneCommandRegistry();
+    registerOrchestrationSessionHandlers(
+      // SAFETY: The handlers only call ipcMain.handle, and this test invokes the registry directly.
+      { handle: () => undefined } as IpcMain,
+      // SAFETY: The runtimes channel reads only configManager.getConfig.
+      { configManager: { getConfig: () => ({ chatTabsEnabled: true }) } } as AppServices,
+      registry,
+    );
+
+    const result = await registry.invokeRemote('orchestration-sessions:runtimes', []);
+
+    expect(result).toEqual({ success: true, data: expect.objectContaining({ promptAtLaunch: false, chatTabs: true }) });
+    posix.mockRestore();
   });
 });
 
@@ -191,5 +211,56 @@ describe('orchestration-sessions:snapshots', () => {
 
     expect(snapshots).not.toHaveBeenCalled();
     expect(result).toEqual({ success: false, error: expect.stringContaining('since') });
+  });
+});
+
+// Review F-1: Switch and Reload profile are the desktop menu's, and a switch carries what the person agreed to.
+describe('orchestration-sessions:switch-profile and reload-profile', () => {
+  function registerWith(manager: { switchProfile?: () => Promise<object>; reloadProfile?: () => Promise<object> }): PaneCommandRegistry {
+    const registry = new PaneCommandRegistry();
+    registerOrchestrationSessionHandlers(
+      // SAFETY: The handlers only call ipcMain.handle, and this test invokes the registry directly.
+      { handle: () => undefined } as IpcMain,
+      // SAFETY: These channels read only orchestrationSessionManager.switchProfile and reloadProfile.
+      { orchestrationSessionManager: manager } as AppServices,
+      registry,
+    );
+    return registry;
+  }
+  const request = { ref: 'greenfield/reviewer', agent: 'codex', expect: { agent: 'claude', ref: 'pane/claude', effect: 'new-conversation' } };
+
+  it('refuses a remote caller and changes nothing', async () => {
+    const switchProfile = vi.fn(async () => ({}));
+    const reloadProfile = vi.fn(async () => ({}));
+    const registry = registerWith({ switchProfile, reloadProfile });
+    expect(await registry.invokeRemote('orchestration-sessions:switch-profile', [{ sessionId: 's' }, request])).toMatchObject({ success: false, error: expect.stringContaining('only from Pane on the computer it runs on. The Session was not switched.') });
+    expect(await registry.invokeRemote('orchestration-sessions:reload-profile', [{ sessionId: 's' }])).toMatchObject({ success: false, error: expect.stringContaining('Nothing was reloaded.') });
+    expect(switchProfile).not.toHaveBeenCalled();
+    expect(reloadProfile).not.toHaveBeenCalled();
+  });
+
+  it('passes a local switch with its consent through, and refuses one without it', async () => {
+    const switchProfile = vi.fn(async () => ({}));
+    const registry = registerWith({ switchProfile });
+    expect(await registry.invoke('orchestration-sessions:switch-profile', [{ sessionId: 's' }, request])).toMatchObject({ success: true });
+    expect(switchProfile).toHaveBeenCalledWith({ sessionId: 's' }, request);
+    expect(await registry.invoke('orchestration-sessions:switch-profile', [{ sessionId: 's' }, 'greenfield/reviewer'])).toMatchObject({ success: false });
+    expect(await registry.invoke('orchestration-sessions:switch-profile', [{ sessionId: 's' }, { ref: 'greenfield/reviewer' }])).toMatchObject({ success: false });
+    expect(switchProfile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('orchestration-sessions:open on a paused chat (#1781 review F-2)', () => {
+  it('a quiet open (resume: false) keeps a paused chat paused, and starts one that is not', async () => {
+    const { openStartsAgent } = await import('./orchestrationSessions');
+    expect(openStartsAgent(false, 'chat', () => true)).toBe(false);
+    expect(openStartsAgent(false, 'chat', () => false)).toBe(true);
+  });
+
+  it('an explicit open resumes a paused chat, and a terminal agent always starts', async () => {
+    const { openStartsAgent } = await import('./orchestrationSessions');
+    expect(openStartsAgent(true, 'chat', () => true)).toBe(true);
+    expect(openStartsAgent(undefined, 'chat', () => true)).toBe(true);
+    expect(openStartsAgent(false, 'terminal', () => true)).toBe(true);
   });
 });

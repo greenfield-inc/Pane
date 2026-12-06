@@ -16,11 +16,24 @@ struct PaneWatchApp: App {
     // Set before anything else runs: the system may have started the app in
     // the background only to run an answer button's intent.
     WatchAnswerRoute.sender = { question, value in
-      await MainActor.run { PaneWatchModel.shared.sending = true }
+      await MainActor.run {
+        let model = PaneWatchModel.shared
+        model.sending = true
+        model.say(value == "open" ? "Asking your iPhone…" : "Sending your answer…", .busy, for: nil)
+      }
       let outcome = await PaneWatchDelegate.answer(question: question, value: value)
       await MainActor.run {
-        PaneWatchModel.shared.sending = false
-        PaneWatchModel.shared.answer = WatchAnswerRecord(question: question, outcome: outcome, at: Date())
+        let model = PaneWatchModel.shared
+        model.sending = false
+        model.answer = WatchAnswerRecord(question: question, outcome: outcome, at: Date())
+        if outcome.sent {
+          model.say("Answer sent", .good)
+        } else if outcome.status == "opened" {
+          model.say("Look at your iPhone", .good)
+        } else {
+          model.say(outcome.message.isEmpty ? "Not sent" : outcome.message, .bad, for: 10)
+        }
+        WKInterfaceDevice.current().play(outcome.sent || outcome.status == "opened" ? .success : .failure)
       }
       return outcome
     }
@@ -51,6 +64,55 @@ final class PaneWatchModel: ObservableObject {
   @Published var sending = false
   /// The last answer tapped and what became of it.
   @Published var answer = WatchAnswerStore.load()
+  /// The line pinned to the bottom of every screen: what the last tap is
+  /// doing or what became of it. No tap in the app is without one.
+  @Published var flash: WatchFlash?
+  /// The iPhone is in reach of the watch.
+  @Published var reachable = false
+
+  /// Shows `text` at the bottom of the screen, for `seconds` or until the
+  /// next line replaces it. Main thread only.
+  func say(_ text: String, _ tone: WatchFlash.Tone, for seconds: TimeInterval? = 6) {
+    let flash = WatchFlash(text: text, tone: tone)
+    self.flash = flash
+    guard let seconds else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+      if self?.flash == flash { self?.flash = nil }
+    }
+  }
+
+  /// Sends `value` for a question, or `open` for a Pane, exactly as the
+  /// Smart Stack card's button does. Main thread only.
+  func send(_ value: String, to id: String) {
+    WatchLog.note("tap: \(value.hasPrefix("text:") ? "text" : value) for \(id)")
+    guard !sending else { return say("Still sending the last one…", .busy) }
+    WKInterfaceDevice.current().play(.click)
+    // Said here too, before the task starts: the tap must show at once.
+    say(value == "open" ? "Asking your iPhone…" : "Sending your answer…", .busy, for: nil)
+    Task { await PaneAnswerIntent.run(question: id, value: value) }
+  }
+
+  /// Checks the link to the iPhone and says what it found. Main thread only.
+  func checkLink() {
+    WatchLog.note("tap: check the iPhone link")
+    WKInterfaceDevice.current().play(.click)
+    say("Checking your iPhone…", .busy, for: nil)
+    Task {
+      let result = await PaneWatchDelegate.ping()
+      await MainActor.run { PaneWatchModel.shared.say(result.text, result.ok ? .good : .bad, for: 10) }
+    }
+  }
+}
+
+/// One line at the bottom of the screen.
+struct WatchFlash: Equatable {
+  /// `busy` draws a spinner; `plain` is a fact that is neither good nor bad.
+  enum Tone { case busy, good, bad, plain }
+
+  var text: String
+  var tone: Tone
+  /// Two lines with the same words are still two lines.
+  var id = UUID()
 }
 
 final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegate {
@@ -66,21 +128,22 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
       save(demo, snapshot: WatchSnapshot.decode(Data(demo.utf8)))
     }
     #endif
-    guard WCSession.isSupported() else { return }
+    guard WCSession.isSupported() else {
+      WatchLog.note("launch: this watch has no link to an iPhone")
+      return
+    }
+    WatchLog.note("launch: starting the link to the iPhone")
     WCSession.default.delegate = self
     WCSession.default.activate()
     #if DEBUG
     // `-paneAnswer <value>` taps the top question's button with that value at
-    // launch, to check the hop to the iPhone without a finger.
+    // launch, and `-paneCheck` taps "Check my iPhone", to check the hop to
+    // the iPhone without a finger. Both make the call their button makes.
     let arguments = ProcessInfo.processInfo.arguments
     if let flag = arguments.firstIndex(of: "-paneAnswer"), arguments.indices.contains(flag + 1), let top = WatchSnapshotStore.load().waiting.first {
-      let value = arguments[flag + 1]
-      Task {
-        _ = try? await PaneAnswerIntent(question: top.id, value: value).perform()
-        let record = WatchAnswerStore.load()
-        NSLog("[pane-watch] -paneAnswer %@: %@ %@", value, record?.outcome.status ?? "no record", record?.outcome.message ?? "")
-      }
+      model.send(arguments[flag + 1], to: top.id)
     }
+    if arguments.contains("-paneCheck") { model.checkLink() }
     #endif
   }
 
@@ -91,26 +154,103 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
   /// because one delivered hours later could approve something the person
   /// has since thought better of.
   static func answer(question: String, value: String) async -> WatchAnswerOutcome {
-    guard WCSession.isSupported() else { return .unreachable }
+    WatchLog.note("send: checking the link")
+    guard await linkReady() else { return .unreachable }
     let session = WCSession.default
-    // A background launch for a button reaches here before the session is up.
-    for _ in 0..<50 where !(session.activationState == .activated && session.isReachable) {
-      try? await Task.sleep(nanoseconds: 100_000_000)
-    }
-    guard session.activationState == .activated, session.isReachable else { return .unreachable }
     let message: [String: Any] = ["answer": ["token": UUID().uuidString, "question": question, "value": value]]
+    WatchLog.note("send: handed to the iPhone, waiting for its reply")
     return await withCheckedContinuation { continuation in
       let once = Once(continuation)
       session.sendMessage(message, replyHandler: { reply in
+        WatchLog.note("send: the iPhone replied \(reply["status"] as? String ?? "without a status")")
         guard let status = reply["status"] as? String else { return once.resume(.noReply) }
         once.resume(WatchAnswerOutcome(status: status, message: reply["message"] as? String ?? ""))
       }, errorHandler: { error in
         // The message never left, or the iPhone went away before replying.
         let code = (error as? WCError)?.code
+        WatchLog.note("send: failed, \(describe(error))")
         once.resume(code == .notReachable || code == .companionAppNotInstalled ? .unreachable : .noReply)
       })
       // The iPhone answers within 25 seconds (WatchLink.swift); past that, stop waiting.
-      DispatchQueue.global().asyncAfter(deadline: .now() + 30) { once.resume(.noReply) }
+      DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
+        once.resume(.noReply) { WatchLog.note("send: no reply from the iPhone in 30 seconds") }
+      }
+    }
+  }
+
+  /// Waits up to three seconds for the link: a launch for a card's button
+  /// reaches here before the session is up. False when the iPhone is out of
+  /// reach, with the reason in the log.
+  private static func linkReady() async -> Bool {
+    guard WCSession.isSupported() else {
+      WatchLog.note("link: this watch has no link to an iPhone")
+      return false
+    }
+    let session = WCSession.default
+    for _ in 0..<30 where !(session.activationState == .activated && session.isReachable) {
+      try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    if session.activationState == .activated && session.isReachable { return true }
+    WatchLog.note("link: not ready, \(linkState())")
+    return false
+  }
+
+  /// The link's state in words, for the log and the Status screen.
+  static func linkState() -> String {
+    guard WCSession.isSupported() else { return "no link on this watch" }
+    let session = WCSession.default
+    let active: String
+    switch session.activationState {
+    case .activated: active = "started"
+    case .inactive: active = "starting"
+    default: active = "not started"
+    }
+    return "link \(active), iPhone \(session.isReachable ? "in reach" : "out of reach"), Pane \(session.isCompanionAppInstalled ? "installed" : "not installed") on the iPhone"
+  }
+
+  private static func describe(_ error: Error) -> String {
+    let error = error as NSError
+    return "\(error.domain) \(error.code): \(error.localizedDescription)"
+  }
+
+  /// Asks the iPhone app for a one-word reply, which it gives without its
+  /// JavaScript: it tells a dead link from an app that is slow to start.
+  static func ping() async -> (ok: Bool, text: String) {
+    guard await linkReady() else { return (false, "iPhone not reachable. Bring it near, unlocked once since it restarted.") }
+    let started = Date()
+    return await withCheckedContinuation { continuation in
+      let once = FirstOnly()
+      let finish: (Bool, String) -> Void = { ok, text in
+        guard once.take() else { return }
+        WatchLog.note("check: \(text)")
+        continuation.resume(returning: (ok, text))
+      }
+      WCSession.default.sendMessage(["ping": true], replyHandler: { reply in
+        let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+        if reply["status"] as? String == "pong" {
+          finish(true, "Pane on your iPhone answered in \(seconds) s.")
+        } else {
+          // An iPhone app from before this check answers "refused" to anything it does not know.
+          finish(true, "Your iPhone answered in \(seconds) s. Update Pane there for the newest watch support.")
+        }
+      }, errorHandler: { error in
+        finish(false, "Your iPhone did not answer: \(describe(error))")
+      })
+      DispatchQueue.global().asyncAfter(deadline: .now() + 15) { finish(false, "Your iPhone did not answer in 15 seconds.") }
+    }
+  }
+
+  /// True for the first caller only: a reply, an error and a timeout race.
+  private final class FirstOnly: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+
+    func take() -> Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      if taken { return false }
+      taken = true
+      return true
     }
   }
 
@@ -124,12 +264,15 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
       self.continuation = continuation
     }
 
-    func resume(_ outcome: WatchAnswerOutcome) {
+    /// `first` runs only when this call is the one that resumed it.
+    func resume(_ outcome: WatchAnswerOutcome, first: (() -> Void)? = nil) {
       lock.lock()
       let waiting = continuation
       continuation = nil
       lock.unlock()
-      waiting?.resume(returning: outcome)
+      guard let waiting else { return }
+      first?()
+      waiting.resume(returning: outcome)
     }
   }
 
@@ -184,9 +327,11 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
     let saved = WatchSnapshotStore.load().seq
     let ahead = Int64((Date().timeIntervalSince1970 + 3600) * 1000)
     guard snapshot.seq >= saved || saved > ahead else {
+      WatchLog.note("status: an older one arrived and was ignored")
       DispatchQueue.main.async { self.finishTasksWhenDelivered() }
       return
     }
+    WatchLog.note("status: received (\(snapshot.state.rawValue), \(snapshot.waiting.count) waiting)")
     save(json, snapshot: snapshot)
   }
 
@@ -194,9 +339,20 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
 
   func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
     // What the iPhone sent last while this app was not running.
+    WatchLog.note("link: \(PaneWatchDelegate.linkState())\(error.map { ", error \($0.localizedDescription)" } ?? "")")
     let latest = session.receivedApplicationContext
     if !latest.isEmpty { receive(latest) }
-    DispatchQueue.main.async { self.finishTasksWhenDelivered() }
+    let reachable = session.isReachable
+    DispatchQueue.main.async {
+      self.model.reachable = reachable
+      self.finishTasksWhenDelivered()
+    }
+  }
+
+  func sessionReachabilityDidChange(_ session: WCSession) {
+    let reachable = session.isReachable
+    WatchLog.note("link: iPhone \(reachable ? "in reach" : "out of reach")")
+    DispatchQueue.main.async { self.model.reachable = reachable }
   }
 
   func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {

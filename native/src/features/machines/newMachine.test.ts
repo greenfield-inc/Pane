@@ -43,4 +43,16 @@ describe('startingNewMachine', () => {
     expect(startingNewMachine({ saved: [macbook], all: false, lastNew: 'macbook' })).toEqual({ key: 'macbook', fromLastPick: true });
     expect(startingNewMachine({ saved: [macbook], all: false, lastNew: null })).toEqual({ key: 'macbook', fromLastPick: false });
   });
+
+  it('starts on a reachable machine a link names, over the sidebar machine and the last pick', () => {
+    const build = machine('build');
+    expect(startingNewMachine({ saved: [macbook, miniCurrent, build], all: false, lastNew: 'macbook', named: 'build' })).toEqual({ key: 'build', fromLastPick: false });
+    expect(startingNewMachine({ saved: [macbook, miniCurrent, build], all: true, lastNew: 'macbook', named: 'build' })).toEqual({ key: 'build', fromLastPick: false });
+  });
+
+  it('leaves the usual pick when the named machine is offline or not one New can create on', () => {
+    const offline = machine('build', { state: 'dimmed', selectable: false });
+    expect(startingNewMachine({ saved: [macbook, miniCurrent, offline], all: false, lastNew: 'macbook', named: 'build' })).toEqual({ key: 'mini', fromLastPick: false });
+    expect(startingNewMachine({ saved: [macbook, miniCurrent], all: true, lastNew: 'macbook', named: 'gone' })).toEqual({ key: 'macbook', fromLastPick: true });
+  });
 });

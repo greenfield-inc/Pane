@@ -22,22 +22,27 @@ test.describe("Notify's round", () => {
     await round.getByRole('textbox', { name: 'Note' }).fill('only for the webhook tests');
     await round.getByRole('option', { name: /Start lease/ }).click();
     await round.getByRole('button', { name: /Send to Claude/ }).click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { approved: true } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { approved: true }, version: 1 }]);
   });
 
-  test('opens with nothing picked; Enter sends nothing until a pick or a typed reply', async ({ page }) => {
+  test('opens with nothing picked; a typed reply goes on its own, and Enter with nothing typed sends the highlighted choice', async ({ page }) => {
     await open(page, 'surface=round');
     const round = page.getByTestId('notify-round');
     await expect(round.getByRole('option', { selected: true })).toHaveCount(0);
-    await expect(round.getByRole('button', { name: 'Pick a choice' })).toBeDisabled();
-    await page.keyboard.press('Enter');
-    expect(await commands(page)).toEqual([]);
+    // T-113: the highlight starts on the recommended choice; it is not a pick (D-385).
+    await expect(round.locator('[aria-current="true"]')).toHaveText(/Postgres table/);
 
     await page.keyboard.press('Tab');
     await round.getByRole('textbox', { name: 'Note' }).fill('Which one supports revoking a session?');
     await expect(round.getByRole('button', { name: /Send to Claude/ })).toBeEnabled();
     await page.keyboard.press('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Which one supports revoking a session?' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Which one supports revoking a session?' }, version: 1 }]);
+  });
+
+  test('Enter with nothing picked or typed sends the highlighted (recommended) choice (T-113)', async ({ page }) => {
+    await open(page, 'surface=round');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { choice: 'Postgres table' }, version: 1 }]);
   });
 
   test('an approval with no Y or N sends a typed reply on its own', async ({ page }) => {
@@ -47,7 +52,7 @@ test.describe("Notify's round", () => {
     await page.keyboard.press('Tab');
     await round.getByRole('textbox', { name: 'Note' }).fill('Is staging empty right now?');
     await round.getByRole('button', { name: /Send to Claude/ }).click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Is staging empty right now?' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Is staging empty right now?' }, version: 1 }]);
   });
 
   test('a question that takes only its options still needs a pick', async ({ page }) => {
@@ -71,7 +76,7 @@ test.describe('Notify card', () => {
     await page.getByPlaceholder(/Add a note for Claude/).fill('Which one supports revoking a session?');
     await expect(send).toBeEnabled();
     await send.click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Which one supports revoking a session?' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Which one supports revoking a session?' }, version: 1 }]);
   });
 
   test('a pick with a note sends both', async ({ page }) => {
@@ -79,7 +84,7 @@ test.describe('Notify card', () => {
     await page.getByRole('button', { name: /Keep Redis/ }).click();
     await page.getByPlaceholder(/Add a note for Claude/).fill('only for now');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: ['Keep Redis'], text: 'only for now' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: ['Keep Redis'], text: 'only for now' }, version: 1 }]);
   });
 
   test('a lease card sends a bare approval on Start lease, stays busy while 1Password asks, and Decline declines', async ({ page }) => {
@@ -90,12 +95,12 @@ test.describe('Notify card', () => {
     const start = card.getByRole('button', { name: /Start lease/ });
     const box = await start.boundingBox();
     await start.click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { approved: true } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { approved: true }, version: 1 }]);
     await expect(start).toHaveAttribute('aria-busy', 'true');
     // The spinner sits in a box the idle button already held.
     expect(await start.boundingBox()).toEqual(box);
     await card.getByRole('button', { name: /Decline/ }).click();
-    await expect.poll(async () => (await commands(page)).at(-1)).toEqual({ type: 'answer', id: 'q1', answer: { approved: false } });
+    await expect.poll(async () => (await commands(page)).at(-1)).toEqual({ type: 'answer', id: 'q1', answer: { approved: false }, version: 1 });
   });
 });
 
@@ -113,7 +118,7 @@ test.describe("Notify card's Enter", () => {
       await card.getByText('Which session store should the refactor use?').click();
       await expect(card.getByPlaceholder(/Add a note for Claude/)).not.toBeFocused();
       await page.keyboard.press('Enter');
-      await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Which one supports revoking a session?' } }]);
+      await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Which one supports revoking a session?' }, version: 1 }]);
     });
   }
 
@@ -147,7 +152,7 @@ test.describe("Notify card's Enter", () => {
     await card.getByText('Which session store should the refactor use?').click();
     await page.keyboard.press('2');
     await page.keyboard.press('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: ['Keep Redis'], text: 'only for now' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: ['Keep Redis'], text: 'only for now' }, version: 1 }]);
   });
 });
 

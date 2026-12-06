@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import UIKit
 import WidgetKit
 
 /// Hands the home-screen widgets their data. JavaScript builds one status
@@ -8,18 +9,56 @@ import WidgetKit
 /// reads it, asks iOS to redraw the widgets, and sends it to Pane on a paired
 /// Apple Watch (WatchLink.swift). The snapshot holds names and counts only: no
 /// token ever goes into the shared folder or to the watch. Answers tapped on
-/// the watch come back through here for JavaScript to send.
+/// the watch come back through here for JavaScript to send. The snapshot's
+/// `menu` becomes the hold menu on Pane's icon (HoldMenu.swift), and a tapped
+/// item's link comes back the same way. The Live Activity board is started,
+/// updated and ended through here too (LiveBoard.swift).
 public class PaneWidgetsModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PaneWidgets")
 
     // An answer arrived from the watch. It carries nothing: JavaScript asks
     // for the taps, so one that arrived before anything listened is not lost.
-    Events("onWatchAnswer")
+    Events("onWatchAnswer", "onMenuLink", "onLiveBoardToken")
 
     OnCreate {
       WatchLink.shared.onAnswer = { [weak self] in self?.sendEvent("onWatchAnswer", [:]) }
       WatchLink.shared.start()
+      // Like a watch answer, the event carries nothing: JavaScript takes the link.
+      HoldMenu.onLink = { [weak self] in self?.sendEvent("onMenuLink", [:]) }
+      // Like the others, the event carries nothing: JavaScript asks for the tokens.
+      LiveBoard.shared.onToken = { [weak self] in self?.sendEvent("onLiveBoardToken", [:]) }
+      LiveBoard.shared.start()
+    }
+
+    // The Live Activity board (LiveBoard.swift). JavaScript decides what it
+    // shows and when; these carry it out.
+    AsyncFunction("liveBoardSupported") { () -> Bool in
+      LiveBoard.supported
+    }
+
+    AsyncFunction("liveBoardBlockedBy") { () -> String? in
+      LiveBoard.blockedBy
+    }
+
+    AsyncFunction("showLiveBoard") { (json: String, kind: String, alert: Bool) in
+      try await LiveBoard.shared.show(json, kind: kind, alert: alert)
+    }
+
+    AsyncFunction("endLiveBoard") { (lingerMs: Double) in
+      await LiveBoard.shared.end(lingerMs: lingerMs)
+    }
+
+    AsyncFunction("takeLiveBoardEnd") { () -> String? in
+      LiveBoard.shared.takeEnd()
+    }
+
+    AsyncFunction("liveBoardTokens") { () -> [String: String] in
+      LiveBoard.shared.tokens()
+    }
+
+    AsyncFunction("takeMenuLink") { () -> String? in
+      HoldMenu.take()
     }
 
     AsyncFunction("takeWatchAnswers") { () -> [[String: String]] in
@@ -34,6 +73,7 @@ public class PaneWidgetsModule: Module {
       try PaneWidgetSnapshotFile.write(json)
       WidgetCenter.shared.reloadAllTimelines()
       WatchLink.shared.send(json)
+      HoldMenu.apply(snapshotJSON: json)
     }
 
     // Whether anything draws from the snapshot: a Pane widget on the home
@@ -67,6 +107,17 @@ public class PaneWidgetsModule: Module {
   }
 }
 
+/// Starts the link to the watch as the app launches, before JavaScript runs.
+/// A tap on the watch can launch Pane in the background; the tap is held
+/// (WatchLink.swift) until JavaScript asks for it, so it must not depend on
+/// how soon this module is created.
+public class PaneWidgetsAppDelegate: ExpoAppDelegateSubscriber {
+  public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    WatchLink.shared.start()
+    return true
+  }
+}
+
 /// The snapshot file in the app group the app shares with its widget
 /// extension. The group, folder and file name must match `SnapshotStore` in
 /// native/targets/widgets/Snapshot.swift.
@@ -84,6 +135,14 @@ enum PaneWidgetSnapshotFile {
     let directory = container.appendingPathComponent(folder, isDirectory: true)
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      // It holds Pane names, approval questions and each computer's last
+      // answer: kept out of iCloud and computer backups, as Android keeps
+      // its copy in the no-backup folder. Set on every write, so a folder
+      // made by an older build is covered too.
+      var excluded = URLResourceValues()
+      excluded.isExcludedFromBackup = true
+      var folder = directory
+      try folder.setResourceValues(excluded)
       // Readable after the first unlock, so lock-screen widgets can draw
       // while the phone is locked.
       try Data(json.utf8).write(

@@ -132,7 +132,12 @@ function CurrentDock({ snapshot }: { snapshot: AutopilotSnapshot }) {
   // Its machine can't be reached: nothing to answer, so no card.
   if (item.unreachable) {
     const [row] = offlineRows(withMachineLabels([item], machines));
-    return row ? <p className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2 text-[12.5px] text-text-tertiary" data-testid="autopilot-dock-offline">{offlineRowText(row)}</p> : null;
+    // A pill of its own: the dock floats over the conversation, which shows only around it (T-137).
+    return row ? (
+      <div className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2">
+        <p className="w-fit max-w-full rounded-lg bg-surface-primary px-2 py-0.5 text-[12.5px] text-text-tertiary" data-testid="autopilot-dock-offline">{offlineRowText(row)}</p>
+      </div>
+    ) : null;
   }
   return (
     <div className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2" data-testid="autopilot-dock">
@@ -189,7 +194,7 @@ function RunMenu({ snapshot, pending }: { snapshot: AutopilotSnapshot; pending: 
         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-dropdown mt-1 w-72 rounded-xl bg-surface-primary p-1.5 shadow-card ring-1 ring-border-secondary">
+        <div role="menu" className="pane-glass absolute right-0 top-full z-dropdown mt-1 w-72 p-1.5">
           {folder && (
             <button type="button" role="menuitem" className={item} title={folder} data-testid="autopilot-folder"
               onClick={() => { setOpen(false); void window.electronAPI.openExternal(`file://${folder}`); }}>
@@ -329,7 +334,7 @@ export function AutopilotView() {
   const fresh = snapshot.state === 'stopped' && snapshot.stack.entries.length === 0;
 
   return (
-    <div ref={viewBox.ref} className={cn('autopilot-view flex min-h-0 min-w-0 flex-1 bg-bg-primary', reveal && 'skeleton-reveal')} data-testid="autopilot-view" data-state={snapshot.state}>
+    <div ref={viewBox.ref} className={cn('autopilot-view flex min-h-0 min-w-0 flex-1 bg-bg-primary', reveal && 'skeleton-reveal')} data-testid="autopilot-view" data-state={snapshot.state} data-expand-stage>
       <section aria-label="Autopilot chat"
         className={cn('relative flex min-h-0 flex-col border-r border-border-primary', chatSized ? 'shrink-0' : 'w-[44%] min-w-[340px] max-w-[720px]')}
         style={chatSized ? { width: chatResize.renderedPx } : undefined}>

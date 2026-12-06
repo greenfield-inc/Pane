@@ -47,17 +47,62 @@ is none the tab says so rather than open another Session's Q-n of that name. A
 card asked from outside Pane has no such place, so only a link by id opens
 another approval from it.
 
-Pane builds each approval's **Summary** from these fields (D-225), unless the
-asker linked its own `.html` Summary page (a worker's `--summary-file`, or
-`summary` in its `needs_you`). Agents write a card to read on its own: a
+Agents make sure the person has at least one HTML page that explains the
+decision. A card approving a plan, design or other HTML page that already
+explains it links that page. Otherwise it carries its own `.html` **Summary**
+page written for the person: a worker's `--summary-file`, or `summary` in a
+`needs_you` (a status file's, or one passed as `context`). It says what is
+being decided, the current state, what each option does, the risk of waiting
+and the recommendation, with images inlined and no scripts. Without one, Pane
+builds the Summary from these fields (D-225). When the machine that holds the approval sends a
+linked `.html` page or the Summary page to a screen (another machine, the web
+app, the phone, or the Summary on the same Mac), it puts the page's relative
+images, `srcset`, stylesheets (`<link>`, `@import` with its conditions), CSS
+`url()` and fonts inline as `data:` URIs (`main/src/services/pageAssets/`), so
+eligible files beside the page are sent with it. It reads only files in the
+page's own folder, or, when the page is inside the worktree of the Pane that
+asked or that approval's Session folder, anywhere in that folder. The scope is
+the approval's own: a screen asks for a linked file by its approval
+(`autopilot:read-doc` with `approval`), and only that approval's links are
+served; a to-do's attachment, Autopilot's own page or a read that names no
+approval gets its folder only. The post-time check uses the scope of the item
+that will be served (the card an `--update` changes keeps its own). Links are
+followed, and the file read is the one that was checked: opened without
+following a final link and bound to the checked file (same identity, size and
+modification time) before a byte is read, a regular file, read no further than
+its size. A stylesheet is read only from a `.css` file: a `<link>` or
+`@import` that lands on any other file is left out unread. A `srcset` is parsed
+only up to the page's reference limit, and the rest stays as written. `http(s)`,
+`data:` and `#` references and `<script src>` are left alone. A page that would
+pass 16 MiB first leaves out a stylesheet too large for it alone, then
+downscales images wider than 1600 px to at most 1600 px (macOS's thumbnailer,
+which keeps the work off the main thread, may give 1024 px), within pixel
+limits, largest first, then
+replaces the largest that still don't fit with a placeholder naming the file,
+why, and the machine; a page whose own HTML is over 16 MiB still opens only on
+that machine. Waiting for a turn and downscaling share a budget of about 7
+seconds per request, inside the 10 a viewer waits: an image not downscaled by
+then is a placeholder saying so, a page that never got its turn goes as
+written, and neither result is cached. At post time Pane warns about each reference that won't show, with
+its reason: outside those folders, missing, not a regular file, too large, a
+stylesheet, font or media file left out, remote in a Summary, a placeholder, or
+a page sent without its files because even placeholders don't fit. Agents write a card to decide on
+its own, for a reader who never saw the Session: each item named by what it
+is, not only its id; the current state, what each option does and the risk of
+waiting; the system or document it changes, linked. It has a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
 on why it matters (up to 240 characters), 2 to 4 choices each with what it does
 (`detail`) and exactly one `recommended`, and links to every reference: files,
-PRs and other approvals. Every way of asking goes through one check
+PRs and other approvals. Its links are what the person reviews (PRs, HTML
+pages, mock-ups, screenshots), not files written for agents (Markdown briefs,
+status JSON, logs, handoff notes, review findings) unless the decision needs
+one. Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
 characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss, which `runpane notify` and
-`runpane report` print. A file the title, context, a question or an option
+and returns a warning for each softer miss (among them no Summary page and no
+linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
+`.txt` files), which `runpane
+notify` and `runpane report` print. A file the title, context, a question or an option
 names by absolute, `~/` or drive path (whole when it is in backticks or
 quotes, so spaces are fine) but no link opens is attached as a link, with a
 warning; when the card's 6 links are full it is refused instead
@@ -74,6 +119,29 @@ checked card and posts nothing. An old paragraph card (the whole question in its
 with no buttons) is first split by fixed rules into a title, options and
 links (`cardTidy.ts`); the card reads "Tidied by Pane" and **Show as sent**
 shows what the agent sent.
+
+**Phone text.** On a card that waits (not `ui info`), small surfaces (the
+phone alert, widgets, the Watch and the Live Activity) show three short pieces in place of the title, `context` and
+choice labels: a headline (`--headline`, up to 40 characters: what is needed,
+starting with the verb), a subhead (`--subhead`, up to 80: why) and a button
+word on each choice (`short`, up to 12). A worker's status file gives them as
+`needs_you.compact` (`{"headline": "…", "subhead": "…"}`) and an option written
+as `{"label": "…", "short": "…"}`; `runpane report --state blocked` takes the
+same flags, and an orchestrator adds them to a relayed question with
+`--relays <item> --headline … --subhead …` when the worker's card has none.
+They show on a locked phone, so agents are told never to put a Q-number,
+`#123`, a commit hash, a file path or a secret in them. Pane refuses one past
+its limit, empty or with a line break, and a word that is another choice's
+word or label (`ERR_NOTIFY_COMPACT`, in `compactCheck.ts`); it warns on a
+missing headline, ids in the headline or subhead, a headline that is only the
+title's first words, and, on a card with 1 to 3 choices, a long label with no
+word. A card without them gets
+text cut down from its title, `context` and labels by one shared function
+(`shared/approvalCompact.ts`), and `runpane notify --check` prints the small
+text marked as the agent's or as cut down. A button word answers for its
+choice, so a phone that sends "Fix first" records "Fix focus, then merge". The
+approvals rules ("Phone text") and the `notify` tool's notes carry this, with
+a good and a bad headline.
 
 **Which card.** Pane's approvals text (`main/src/services/approvalsRules.ts`,
 "Asking the person in Pane") is the one rule every Pane text carries: Claude's
@@ -350,7 +418,12 @@ asker stopped waiting").
   accent only while it has focus, as a split's does. By keyboard, each
   question is one Tab stop: ↑ ↓ move and pick, Space picks the focused
   option, Tab goes to the next question and then the reply box, and ⌘↩ sends
-  from anywhere in the approval. With nothing picked or typed, ⇧↩ sends each
+  from anywhere in the approval. J and K move a highlight to the next and
+  previous option of the focused question without picking it, stopping at the
+  ends; it starts on the recommended option (else the first), and ↩ on an
+  option sends each question's pick, else its highlighted option, so ↩ with no
+  J or K sends what ⇧↩ would. J, K and ↩ never act in a text field or with
+  ⌘, Ctrl or ⌥ held. With nothing picked or typed, ⇧↩ sends each
   question's recommended option (its chip reads "Recommended · ⇧↩ sends");
   nothing starts picked, so it is the person's own key. When a question has no
   recommendation it sends nothing and says which. It never fires in a text
@@ -384,15 +457,22 @@ asker stopped waiting").
   Session, and a worker's or a Pane's item shows the tab that asked.
 - **The strip**: with Show outside Pane on, while Pane isn't in front, a borderless card at the bottom
   center of the screen with the pointer. It never takes keyboard focus when it
-  appears; click a choice to answer, or click its text field to type. After
+  appears; click a choice to answer, or click its text field to type. With
+  the pointer on it (or after a click), number keys answer, J and K move a
+  highlight between the choices (from the recommended one, stopping at the
+  ends) and ↩ sends the highlighted one. After
   you answer, it shows "Sent to <agent>" with **Undo** for 3 seconds before
   the agent gets it. Only one strip is ever on screen, oldest question first.
   **Open in Pane** brings Pane to the front on Approvals with that item
   selected.
 - **The round**: press ⌃⇧Space (Ctrl+Shift+Space on Windows and Linux) from
   any other app for a centered panel that works through the queue by
-  keyboard: nothing starts chosen; number keys or arrows choose, ↵ sends,
-  → skips, Tab adds a note (a note with no pick goes as a reply on its own),
+  keyboard: nothing starts chosen; number keys or arrows choose, J and K
+  move a highlight without choosing (stopping at the ends), and ↵ sends the
+  choice, else the highlighted one (it starts on the recommended choice, else
+  the first). A held ↵ answers once, and with a note typed and nothing chosen
+  ↵ never sends the highlight: → skips, Tab adds a note (a note with no pick
+  goes as a reply on its own),
   Esc closes.
 - **The menu bar or tray icon** shows an amber dot while questions wait. Its
   menu lists them and holds Show outside Pane, Pause for 1 hour, a way into
@@ -539,6 +619,19 @@ question asked, What changed, who changed it and when. An item keeps at most 10
 versions; older ones fold into the oldest. They live in the item's saved JSON,
 so older items simply have none.
 
+**An answer names the version it was given to.** Every screen that answers (the
+desktop's cards, the web app, the phone, its alert buttons, the Apple Watch, the
+glasses) sends the item's `version` as it showed it (`notifyAnswerCommand` in
+`shared/types/notify.ts`; 1 until the first `--update`). The machine that holds
+the item refuses an answer for any other version with `ERR_NOTIFY_CHANGED`:
+"This question changed: <who> updated it after the version you answered (you
+saw version 1, it is now version 2). Nothing was sent. Review the new version,
+then answer again." So a card that was still showing the old words can't
+approve the new ones. The item keeps waiting, and the screen reads it again. An
+answer with no version is taken as before: that is a phone or computer from
+before versions were sent, and `runpane autopilot answer`, which is recorded as
+Autopilot's and can be overridden.
+
 **What the approval shows:**
 
 | State | Shows |
@@ -684,8 +777,14 @@ the agent:
   first tab, before its references and its Session's tabs and chat. A question still waiting after
   about 90 seconds sends one alert to every phone signed
   in to the host in the Pane app with notifications allowed and **Needs
-  Input** on. The alert is titled with the Pane's name and says only "<Pane>
-  has a question" (the folder name for a call from outside Pane); updates
+  Input** on. The alert reads the card's headline, who asked (the Pane's
+  name, or the folder name for a call from outside Pane; on iPhone the line
+  under the title), then its subhead, with up to three buttons carrying the
+  choices' button words; a card with more choices or several questions has no
+  buttons and its text ends with "Open · 4 choices" or "Open · 4 questions".
+  The headline, subhead and words are the agent's (`--headline`, `--subhead`,
+  `short`) or cut down from the card, and a button word answers for its
+  choice. Every card's headline is sent, a secret's included; updates
   (`info`) send none. When the question is answered elsewhere or its agent
   stops waiting, the host sends a silent update so the phone can remove the
   alert, and an Undo makes it alert again. The host needs its usual phone

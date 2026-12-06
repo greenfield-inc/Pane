@@ -75,7 +75,7 @@ import { requestOpenSettings } from '../utils/openSettings';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import type { Project } from '../types/project';
 import { devLog, renderLog } from '../utils/console';
-import { isChatTabsEnabled, isMissionControlEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
+import { isChatTabsEnabled, isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { leaveTodos } from './todos/todosNavigation';
 import { configuredIde } from '../../../shared/utils/ideCommands';
 import { cycleIndex } from '../utils/arrayUtils';
@@ -88,6 +88,8 @@ import { LoopsView } from './loops/LoopsView';
 import { LivePreviewPrompt } from './LivePreviewPrompt';
 import { ApprovalsView } from './approvals/ApprovalsView';
 import { TodosView } from './todos/TodosView';
+import { ProfilesView } from './profiles/ProfilesView';
+import { leaveProfiles } from './profiles/profilesNavigation';
 import { LoopRunHeader, LoopRunsRail } from './loops/LoopRunChrome';
 import { CUSTOM_COMMAND_KEYS, type CustomCommandId } from '../../../shared/constants/keyboardShortcuts';
 import { useRegionActions } from '../hooks/useRegionNavigation';
@@ -136,6 +138,11 @@ export const SessionView = memo(() => {
   }, [activeView, config, missionControlEnabled, navigateToSessions]);
   // To-dos is opt-in too (T-39): turned off while open, it goes back to where you were.
   const todosOn = isTodosEnabled(config);
+  // Profiles is behind its switch too (D-474): turned off while open, it goes back to where you were.
+  const profilesOn = isProfilesEnabled(config);
+  useEffect(() => {
+    if (config && !profilesOn && activeView === 'profiles') leaveProfiles();
+  }, [activeView, config, profilesOn]);
   useEffect(() => {
     if (config && !todosOn && activeView === 'todos') leaveTodos();
   }, [activeView, config, todosOn]);
@@ -1971,6 +1978,10 @@ export const SessionView = memo(() => {
     return <TodosView />;
   }
 
+  if (activeView === 'profiles' && profilesOn) {
+    return <ProfilesView />;
+  }
+
   if (activeView === 'autopilot') {
     return <AutopilotView />;
   }
@@ -2035,7 +2046,7 @@ export const SessionView = memo(() => {
         />
 
         {/* Content area: center panels + right detail */}
-        <div ref={sessionContentBox.ref} className="pane-session-content relative flex-1 flex flex-row min-h-0 min-w-0">
+        <div ref={sessionContentBox.ref} className="pane-session-content relative flex-1 flex flex-row min-h-0 min-w-0" data-expand-stage>
           {swappedLayoutRendered && defaultTerminalPanel ? (
             <>
               {/* SWAPPED LAYOUT: Center column with panels on top, horizontal detail panel on bottom */}
@@ -2082,6 +2093,7 @@ export const SessionView = memo(() => {
 
               {/* Right column: terminal at full height — outer wrapper clips, inner stays fixed width so xterm doesn't reflow */}
               <div
+                data-expand-keep
                 className={`pane-terminal-rail flex-shrink-0 overflow-visible relative ${rightTerminalResize.renderedPx > 0 ? 'border-l border-border-primary' : ''}`}
                 style={{ width: `${rightTerminalResize.renderedPx}px` }}
               >

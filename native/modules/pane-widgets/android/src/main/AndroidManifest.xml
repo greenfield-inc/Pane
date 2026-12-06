@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Lets Android 16 promote the board's notification to a Live Update (LiveUpdate.kt). Not a runtime permission. -->
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <application>
     <!-- The three home-screen widgets. Each is exported because the launcher, another app, sends its updates. -->
     <receiver
@@ -48,5 +50,10 @@
         <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
       </intent-filter>
     </activity>
+
+    <!-- The Live Update was swiped away. Only the notification's own delete intent sends it. -->
+    <receiver
+      android:name="expo.modules.panewidgets.LiveUpdateDismissReceiver"
+      android:exported="false" />
   </application>
 </manifest>

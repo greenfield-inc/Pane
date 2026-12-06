@@ -164,6 +164,7 @@ export class ConfigManager extends EventEmitter {
       runScript: undefined,
       ...DEFAULT_APPEARANCE,
       highContrast: false,
+      reduceTransparency: false,
       terminalFontFamily: 'Geist Mono',
       terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
       terminalPowerMode: 'performance',
@@ -175,6 +176,7 @@ export class ConfigManager extends EventEmitter {
       autopilotEnabled: false,
       notesEnabled: false,
       todosEnabled: false,
+      sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
       keepAwakeWhilePluggedIn: false,
@@ -212,6 +214,7 @@ export class ConfigManager extends EventEmitter {
       remoteDaemon: createDefaultRemoteDaemonConfig(),
       keyboardShortcutsEnabled: true,
       commandPaletteShortcutEnabled: true,
+      arrowKeysOpenSessions: true,
       // A fresh install starts on the VS Code keymap, so it has nothing to be told.
       keymapNotice: 'seen',
       terminalShortcuts: [

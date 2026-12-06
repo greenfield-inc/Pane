@@ -1,6 +1,6 @@
 import { prepareNotifyForQuit } from '../ipc/notify';
 import { getChatTabManager } from '../services/chatTabs';
-import { getRunpaneShimState, installRunpaneShimBestEffort, writeBrowserShim } from '../services/runpaneShim';
+import { getRunpaneShimState, installRunpaneShimBestEffort, syncAgentFarmShim, writeBrowserShim } from '../services/runpaneShim';
 import { DEFAULT_BROWSER_SETTINGS } from '../../../shared/types/browser';
 import { BUNDLED_MCP_HTTP_MODULE, PaneMcpEndpoint, setPaneMcpEndpoint, type PaneMcpHttpModule } from '../services/paneMcpEndpoint';
 import { tabListener } from '../services/tabListener';
@@ -31,11 +31,12 @@ import { WorktreeNameGenerator } from '../services/worktreeNameGenerator';
 import { RunCommandManager } from '../services/runCommandManager';
 import { VersionChecker } from '../services/versionChecker';
 import { SkillCacheManager } from '../services/skillCacheManager';
-import { installBundledAgentFarm } from '../services/agentFarm/bundledAgentFarm';
+import { agentFarmConfigRoot, agentFarmTelemetrySync, bundledAgentFarm, installBundledAgentFarm } from '../services/agentFarm/bundledAgentFarm';
+import { profilesEnabled, readProfilesSwitchFrom } from '../services/agentFarm/profilesFeature';
 import { applyManagedAgentsMdSetting } from '../services/agentContextManager';
 import type { AppConfig } from '../types/config';
 import { PaneChatManager } from '../services/paneChatManager';
-import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { hostSessionTerminals, OrchestrationSessionManager } from '../services/orchestrationSessionManager';
 import { SessionSnapshotService } from '../services/sessionSnapshots';
 import { hostSnapshotSources } from '../services/sessionSnapshotSources';
 import { TaskQueue } from '../services/taskQueue';
@@ -105,6 +106,10 @@ import { LoopManager } from '../services/loops/loopManager';
 import { TodoService } from '../services/todos/todoService';
 import { TodoStore } from '../services/todos/todoStore';
 import { createTodoHost } from '../services/todos/todoHost';
+import { AgentMessageService } from '../services/agentMessages/agentMessageService';
+import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
+import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
+import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { readTodosSwitchFrom, todosEnabled } from '../services/todos/todosFeature';
 import type { GitStatus } from '../types/session';
 import { AutoPauser } from '../services/autoPause';
@@ -310,7 +315,22 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   // Terminals launched below find this build's runpane first on PATH.
   // Their BROWSER follows Settings > Links (pane-browser).
   const openLinksIn = () => ({ ...DEFAULT_BROWSER_SETTINGS, ...configManager.getConfig().browser }).openLinksIn;
-  installRunpaneShimBestEffort(getAppDirectory(), openLinksIn());
+  // While Profiles is on (T-63), their `agent-farm` is the Agent Farm bundled with this build, on
+  // Pane's own config root; while it is off, whatever is on PATH, as before.
+  readProfilesSwitchFrom(() => configManager.getConfig());
+  const agentFarmBundle = bundledAgentFarm();
+  const agentFarmShim = (config: AppConfig) => profilesEnabled(config) && agentFarmBundle ? { entry: agentFarmBundle.entry, configRoot: agentFarmConfigRoot(getAppDirectory()) } : undefined;
+  installRunpaneShimBestEffort(getAppDirectory(), openLinksIn(), agentFarmShim(configManager.getConfig()));
+  let shimHadProfiles = profilesEnabled(configManager.getConfig());
+  configManager.on('config-updated', (config: AppConfig) => {
+    if (profilesEnabled(config) === shimHadProfiles) return;
+    try {
+      syncAgentFarmShim(agentFarmShim(config));
+      shimHadProfiles = profilesEnabled(config);
+    } catch (error) {
+      logger.warn(`[runpane] Could not ${profilesEnabled(config) ? 'add' : 'remove'} the agent-farm command in Pane's terminals after Profiles was turned ${profilesEnabled(config) ? 'on' : 'off'}; Pane tries again at the next settings change and the next start.`, error instanceof Error ? error : undefined);
+    }
+  });
   configManager.on('config-updated', () => {
     // A shim Pane can't write keeps the last choice; the setting still saves and other listeners still run.
     try {
@@ -356,7 +376,23 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   });
   // Bundled Agent Farm: set up greenfield and the other bundled plugins in Pane's own Agent Farm
   // config root, without delaying startup. It never touches the person's own Agent Farm.
-  void installBundledAgentFarm({ paneDir: getAppDirectory(), log: message => logger.info(message) });
+  // While Profiles is on, Agent Farm telemetry stays off unless Settings › AI & Agents turns it on for
+  // this computer; while it is off (undefined), Agent Farm's own default decides, as before T-63.
+  // Startup and every settings change write through one queue that ends on the latest config
+  // (review F-6). Launches decide from the saved switches too, so an off that settings.json missed
+  // still holds; a failed write is retried at the next config change and the next start.
+  const telemetrySync = agentFarmTelemetrySync(getAppDirectory(), () => {
+    const config = configManager.getConfig();
+    return profilesEnabled(config) ? config.agentFarmTelemetry === true : undefined;
+  }, {
+    onError: (error, wanted) => {
+      const what = wanted === undefined ? 'hand Agent Farm telemetry back to what it was before Profiles' : `turn Agent Farm telemetry ${wanted ? 'on' : 'off'}`;
+      const launches = wanted === true ? 'Launches stay unrecorded' : wanted === false ? 'Launches still stay unrecorded, since they follow the saved switch' : 'Launches follow Agent Farm\'s own setting';
+      logger.warn(`[AgentFarm] Could not ${what} in its settings.json. ${launches}; Pane tries again at the next settings change and the next start.`, error instanceof Error ? error : undefined);
+    },
+  });
+  void installBundledAgentFarm({ paneDir: getAppDirectory(), profiles: profilesEnabled(configManager.getConfig()), syncTelemetry: () => telemetrySync.sync(), log: message => logger.info(message) });
+  configManager.on('config-updated', () => { void telemetrySync.sync(); });
   if (configManager.getConfig().agentContext?.cleanupPending && configManager.getConfig().agentContext?.managedAgentsMd !== true) {
     // Retry until all saved repositories are available, without delaying startup.
     const migrationConfig = configManager.getConfig();
@@ -381,6 +417,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     gitStatusManager,
   );
   orchestrationSessionManager.liveActivity.start();
+  // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
+  orchestrationSessionManager.attachTerminals(hostSessionTerminals());
+  orchestrationSessionManager.watchProfileChanges();
   await orchestrationSessionManager.initialize().catch(error => {
     // Keep the rest of Pane available when a previously-written Session store
     // cannot be read. Session APIs retry and return the exact failure instead
@@ -654,6 +693,26 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     lastCommits.set(paneId, commits);
     if (before !== undefined && commits > before && todosOn()) todoService.noteProgressForPane(paneId);
   });
+  // T-104: agent-to-agent messages. Every instance records and answers them; the housekeeping one also
+  // types replies that wait for a tab (after a restart, or a tab that was mid-turn), on idle and every few seconds.
+  const agentMessageService = new AgentMessageService(new AgentMessageStore(databaseService.getDb()), createAgentMessageHost(services, commandRegistry));
+  services.agentMessageService = agentMessageService;
+  daemonServices.agentMessageService = agentMessageService;
+  let agentMessagesChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  agentMessageService.on('changed', () => {
+    if (agentMessagesChangedTimer) return;
+    agentMessagesChangedTimer = setTimeout(() => {
+      agentMessagesChangedTimer = undefined;
+      getPaneEventSink().send(AGENT_MESSAGES_CHANGED_EVENT);
+    }, 150);
+  });
+  let agentMessageTimer: ReturnType<typeof setInterval> | undefined;
+  if (duties.housekeeping) {
+    agentMessageService.start();
+    const flushMessages = () => { void agentMessageService.flush().catch(error => logger.warn('[Messages] reply delivery failed', error instanceof Error ? error : undefined)); };
+    agentMessageTimer = setInterval(flushMessages, 3_000);
+    terminalPanelManager.on('agent-status', (change: { state: string }) => { if (change.state === 'idle') flushMessages(); });
+  }
   let todoTimer: ReturnType<typeof setInterval> | undefined;
   let todoLaunchTimer: ReturnType<typeof setTimeout> | undefined;
   if (duties.housekeeping) {
@@ -1113,6 +1172,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       loopManager.stop();
       clearInterval(todoTimer);
       clearTimeout(todoLaunchTimer);
+      clearInterval(agentMessageTimer);
       machineHealth.stop();
       finishedPanes.stop();
       autoPauser.stop();

@@ -1,11 +1,17 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
+import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from '../../frontend/src/components/CreateOrchestrationSessionDialog';
+import { useAllMachinesStore } from '../../frontend/src/stores/allMachinesStore';
+import type { OrchestrationSessionSummary } from '../../shared/types/orchestrationSession';
 import { LinkPopoverHost } from '../../frontend/src/components/links/LinkPopover';
 import { RealDictation } from './real-dictation';
 import { useDictationStore } from '../../frontend/src/stores/dictationStore';
-import type { AgentChatConfigOption } from '../../shared/types/agentChat';
-import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
+import type { AgentChatConfigOption, AgentChatMessage } from '../../shared/types/agentChat';
+import { SessionApprovalCards } from '../../frontend/src/components/approvals/SessionApprovalCards';
+import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
+import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
+import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
@@ -46,6 +52,29 @@ if (params.has('long')) {
   const messages = view.transcript!.messages;
   view.transcript!.messages = [...Array.from({ length: 4 }, (_, round) => messages.map(message => ({ ...message, id: `${message.id}:${round}` }))).flat(), ...messages];
 }
+// ?turns=N: a long conversation of N turns (a request, then a markdown reply naming "Reply n", every fifth after reading a file); ?window=M
+// mounts only its newest M messages, the rest paged in with Earlier messages (chat-tab:history).
+const turnCount = Number(params.get('turns') ?? 0);
+const everyMessage: AgentChatMessage[] = Array.from({ length: turnCount }, (_, turn) => [
+  { id: `user:t${turn}`, role: 'user' as const, parts: [{ type: 'text' as const, text: `Request ${turn}: look at module ${turn % 7}.` }] },
+  { id: `a:t${turn}`, role: 'assistant' as const, parts: [...(turn % 5 === 0 ? [{ type: 'tool' as const, id: `tool:t${turn}`, title: `Read src/module${turn}.ts`, kind: 'read' as const, status: 'completed' as const, locations: [{ path: `/repo/src/module${turn}.ts` }] }] : []), { type: 'text' as const, text: `Reply ${turn}: the **module** is fine.\n\n- one\n- two\n\n\`\`\`ts\nconst value${turn} = ${turn};\n\`\`\`\n\n${turn % 3 === 0 ? 'A longer paragraph that wraps across a couple of lines in a narrow column, so turns differ in height. '.repeat(3) : 'Short.'}` }] },
+]).flat();
+if (turnCount) {
+  const windowSize = Number(params.get('window') ?? everyMessage.length);
+  view.transcript = { panelId: 'composer', generation: 1, revision: 0, start: everyMessage.length - windowSize, messages: everyMessage.slice(-windowSize) };
+  view.messageCount = everyMessage.length;
+}
+// ?times=1: each agent turn ends with Pane's turn marker, a few minutes apart, so turns show their finish time (T-138).
+if (params.has('times')) {
+  const assistants = view.transcript!.messages.filter(message => message.role === 'assistant');
+  const at = (index: number) => new Date(Date.now() - (assistants.length - index) * 7 * 60_000);
+  view.transcript!.messages = view.transcript!.messages.map(message => {
+    const index = assistants.indexOf(message);
+    if (index < 0) return message;
+    const end = at(index);
+    return { ...message, parts: [...message.parts, { type: 'content', content: { type: 'pane_turn', stopReason: 'end_turn', startedAt: new Date(end.getTime() - 60_000).toISOString(), endedAt: end.toISOString() } }] };
+  });
+}
 // ?permission=1: an approval docked above the composer.
 if (params.has('permission')) {
   view.permissions = [{ id: 'perm', generation: 1, title: 'Run pnpm test', toolCall: { kind: 'execute', title: 'pnpm test', rawInput: { command: 'pnpm test' } }, options: [option('allow', 'Allow once'), option('always', 'Always allow'), option('reject', 'Reject')].map(({ value, name }) => ({ optionId: value, name, kind: value === 'reject' ? 'reject_once' : value === 'always' ? 'allow_always' : 'allow_once' })) }];
@@ -68,6 +97,24 @@ declare global { interface Window { qaResumed: string[]; qaDismissed: number } }
 window.qaResumed = [];
 window.qaDismissed = 0;
 const stateListeners = new Set<(next: ChatTabView) => void>();
+const eventListeners = new Set<(event: ChatTabEvent) => void>();
+// window.qaStream(text): the agent writes `text` at the end of the conversation, as a new reply or onto the one it is writing.
+declare global { interface Window { qaStream: (text: string, fresh?: boolean) => void } }
+let revision = 0;
+window.qaStream = (text, fresh = false) => {
+  const transcript = view.transcript!;
+  if (fresh) {
+    const id = `stream:${revision}`;
+    everyMessage.push({ id, role: 'assistant', parts: [] });
+  }
+  const message = everyMessage.at(-1)!;
+  message.parts = [{ type: 'text', text: (message.parts[0]?.type === 'text' ? message.parts[0].text : '') + text }];
+  transcript.messages = everyMessage.slice(transcript.start);
+  revision += 1;
+  transcript.revision = revision;
+  const event: ChatTabEvent = { panelId: 'composer', generation: 1, revision, index: everyMessage.length - 1, change: { type: 'append', id: message.id, role: 'assistant', part: { type: 'text', text } } };
+  eventListeners.forEach(listener => listener(event));
+};
 // ?queue=2: messages waiting behind a running turn (D-211); ?cleared=1: the conversation started fresh with /clear.
 const queued = Number(params.get('queue') ?? 0);
 view.queue = Array.from({ length: queued }, (_, index) => ({ operationId: `q${index + 1}`, text: ['Also run the linter before you push', 'Then open a draft PR'][index] ?? `Queued ${index + 1}`, queuedAt: '2026-11-08T10:00:00.000Z', stored: true }));
@@ -147,7 +194,7 @@ const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async () => [], send: async (_panel, request) => {
+  get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
     window.qaSent.push(request);
     if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
     if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
@@ -156,7 +203,7 @@ const client: ChatTabClient = {
   receipt: async () => { if (sendParam === 'lost') throw new Error('The connection to the host dropped.'); return undefined; },
   unqueue: async (_panel, id) => { window.qaCalls.push(`unqueue:${id}`); }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
   editQueued: async (_panel, id, text) => { window.qaCalls.push(`edit:${id}:${text}`); }, clear: async () => { window.qaCalls.push('clear'); }, stopTask: async (_panel, id) => { window.qaCalls.push(`stopTask:${id}`); }, cancel: async () => {}, permission: async () => {}, answer: async (_panel, _id, response) => { window.qaAnswers.push(response); }, restart: async () => {}, signIn: async () => ({ panelId: 'composer' }),
-  configure: async (_panel, id, value) => { window.qaCalls.push(`configure:${id}:${value}`); }, onEvent: () => () => {},
+  configure: async (_panel, id, value) => { window.qaCalls.push(`configure:${id}:${value}`); }, onEvent: callback => { eventListeners.add(callback); return () => eventListeners.delete(callback); },
   onState: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
   files: async (_panel, query) => {
     window.qaQueries.push(query);
@@ -185,6 +232,32 @@ if (params.has('links')) {
     openExternal: async (url: string) => { window.qaOpened.push(`external ${url}`); return { success: true }; },
   } });
 }
+// ?approval=ready|reading|asking|taken: a Session chat's dock with an approval and the status line
+// above it: "Updated · ready again" (info), your reply being read (muted), the asker getting more
+// context (warning), or taken as your answer (success; the card itself is gone).
+const approvalKind = params.get('approval');
+const REPLY_STATES = { reading: 'reading', asking: 'question', taken: 'answer' } as const;
+const replyState = Object.entries(REPLY_STATES).find(([kind]) => kind === approvalKind)?.[1];
+let approval: NotifyItem | undefined;
+if (approvalKind) {
+  approval = {
+    id: 'ready', ui: 'options', title: 'Sprint 3 tracker: move 3 overdue security fixes to Mon 11/30?',
+    context: 'Due Tue 11/24 and untouched since 11/22. Yes changes only the due dates, no code.',
+    questions: [{ title: 'Move them?', choices: [{ label: 'Yes' }, { label: 'No' }] }],
+    source: { name: 'orchestrator', agent: 'Claude', paneId: 'sp', panelId: 'o1', session: { id: 's1', name: 'Sprint Planner', paneId: 'sp', orchestrator: true } },
+    state: approvalKind === 'taken' ? 'answered' : 'waiting', createdAt: Date.now() - 2 * 86_400_000, originKind: 'orchestrator', version: 2,
+    links: [{ label: 'Tracker', url: 'https://example.com/tracker' }, { label: 'Plan', url: 'https://example.com/plan' }],
+  };
+  if (approvalKind === 'ready') approval.readyAgain = Date.now() - 60_000;
+  if (replyState) approval.reply = { id: 'r1', text: 'Yes, move them', at: Date.now() - 60_000, state: replyState, reader: { kind: 'orchestrator', name: 'the Sprint Planner orchestrator' } };
+}
+if (approval) {
+  useNotifyStore.setState({ snapshot: {
+    settings: DEFAULT_NOTIFY_SETTINGS, items: [approval], queue: [approval.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
+    shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
+  } });
+}
+const dock = approval ? <SessionApprovalCards sessionId="s1" chatPanelId="composer" /> : undefined;
 // ?dictation=<state>: the composer's mic as the desktop draws it, in one state of a recording; window.qaDictation(state)
 // moves it to another. A press on the mic, or Esc while listening, is kept in qaCalls as "dictate:<panel>".
 type DictationState = Partial<ReturnType<typeof useDictationStore.getState>>;
@@ -221,13 +294,26 @@ const dictationParam = params.get('dictation');
 // (the test supplies the microphone, the voice service and window.electronAPI).
 const realDictation = dictationParam === 'real';
 if (dictationParam && !realDictation) window.qaDictation(dictationParam);
+declare global { interface Window { qaCreatedSession?: SessionCreateRequest } }
+if (params.has('sessions')) {
+  const omni: OrchestrationSessionSummary = {
+    id: 'omni', name: 'Omni Chat + MMS', agent: 'claude', internalSessionId: 'omni-pane',
+    panelIds: { claude: 'omni-chat', codex: 'omni-codex', cursor: 'omni-cursor', opencode: 'omni-opencode', agy: 'omni-agy' },
+    goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+    associations: [], revision: 1, createdAt: minutesAgo(10), updatedAt: minutesAgo(2),
+  };
+  useAllMachinesStore.setState({
+    machines: [{ id: 'studio', label: 'Studio', kind: 'remote', status: 'online', offlineSince: null }],
+    snapshots: { studio: { sessions: [omni], projects: [], statuses: [], activity: [], notify: null, permissions: [] } },
+  });
+}
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
 const render = (mounted: boolean) => root.render(<StrictMode>
   <div className="bg-bg-secondary" style={{ height: '100vh', display: 'flex' }}>
     <div data-testid="column" className="bg-bg-primary" style={{ width, height: '100%', borderRight: '1px solid var(--color-border-primary)' }}>
-      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} />}
+      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} />}
     </div>
   </div>
   <LinkPopoverHost />
@@ -239,4 +325,6 @@ window.qaSwitchAway = async () => {
   await new Promise(resolve => setTimeout(resolve, 50));
   render(true);
 };
-render(true);
+if (params.has('newSession')) {
+  root.render(<CreateOrchestrationSessionDialog isOpen onClose={() => {}} onCreate={async request => { window.qaCreatedSession = request; }} />);
+} else render(true);

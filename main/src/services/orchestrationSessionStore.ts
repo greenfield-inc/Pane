@@ -1,4 +1,5 @@
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
+import { sessionAgentProfileSchema } from '../../../shared/types/agentFarmProfiles';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -101,6 +102,9 @@ const activitySchema: BoundarySchema<OrchestrationActivity> = boundary.object({
   panelId: boundary.optional(boundary.nonEmptyString),
 });
 
+/** A Session's Agent Farm snapshot, relative to its folder (T-110). */
+const SNAPSHOT_PATH = boundary.refine(boundary.nonEmptyString, value => /^\.agent-farm\/snapshots\/[^/\\.][^/\\]*$/.test(value), 'expected .agent-farm/snapshots/<digest>');
+
 const sessionSchema = boundary.object({
   runtime: boundary.optional(boundary.enumeration('windows', 'wsl')),
   wslDistribution: boundary.optional(boundary.nonEmptyString),
@@ -117,6 +121,14 @@ const sessionSchema = boundary.object({
   archived: boundary.optional(boundary.boolean),
   archivedAt: boundary.optional(boundary.string),
   isPinned: boundary.optional(boundary.boolean),
+  agentRepliedAt: boundary.optional(boundary.string),
+  readState: boundary.optional(boundary.object({ clock: boundary.number, viewed: boundary.number, replied: boundary.number })),
+  replyCursors: boundary.optional(boundary.object({
+    panelId: boundary.nonEmptyString,
+    cursors: boundary.array(boundary.object({
+      file: boundary.nonEmptyString, id: boundary.string, offset: boundary.number, fresh: boundary.optional(boundary.boolean),
+    })),
+  })),
   todoNumber: boundary.optional(boundary.refine(boundary.number, value => Number.isInteger(value) && value > 0, 'expected a to-do number')),
   agent: paneChatAgentSchema,
   launchCommand: boundary.optional(boundary.string),
@@ -124,6 +136,9 @@ const sessionSchema = boundary.object({
   resume: boundary.optional(boundary.nonEmptyString),
   openingPrompt: boundary.optional(boundary.nonEmptyString),
   profile: boundary.optional(boundary.string),
+  agentProfile: boundary.optional(sessionAgentProfileSchema),
+  startedThrough: boundary.optional(boundary.enumeration('agent-farm', 'direct')),
+  agentFarmSnapshot: boundary.optional(SNAPSHOT_PATH),
   internalSessionId: boundary.nonEmptyString,
   // One panel id per configured agent, rebuilt in sanitizeSession.
   panelIds: boundary.jsonObject,
@@ -429,6 +444,10 @@ function sanitizeSession(value: JsonValue, index: number, problems: string[]): O
     problems.push(`${label}: dropped the WSL distribution of a native Session`);
     delete fields.wslDistribution;
   }
+  // A Session whose profile can't be read starts its agent directly, as before T-63, rather than being dropped.
+  if (fields.agentProfile !== undefined && !decodes(fields.agentProfile, sessionAgentProfileSchema, `${label} agent profile`, problems)) delete fields.agentProfile;
+  // A snapshot path that can't be read is dropped: the Session runs as one from before T-110 until its next Reload.
+  if (fields.agentFarmSnapshot !== undefined && !decodes(fields.agentFarmSnapshot, SNAPSHOT_PATH, `${label} Agent Farm snapshot`, problems)) delete fields.agentFarmSnapshot;
   try {
     const session = decodeBoundary(fields, sessionSchema);
     // Each agent keeps its saved panel id. A Session saved before an agent joined gets that

@@ -9,7 +9,9 @@ import type { AgentChatPermission, AgentChatReceipt } from '../../../../shared/t
 import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTab';
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
 import { rejectOption } from '../../../../shared/chatTabPermissions';
-import { chatTabViewer, type ChatTabViewer } from '../../../../shared/chatTabViewer';
+import { chatTabViewer, firstPaintWindow, type ChatTabViewer } from '../../../../shared/chatTabViewer';
+import { switchMark } from '../../../../shared/switchMarks';
+import { useSessionShow } from '../../contexts/SessionShowContext';
 import { toAssistantMessage } from '../agentChat/convertMessage';
 import type { ActiveMachine } from '../../stores/activeMachineStore';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
@@ -18,12 +20,14 @@ import { ChatProblem } from './ChatProblem';
 import { ChatQuestionCard } from './ChatQuestionCard';
 import { ChatPermissionCard } from './ChatPermissionCard';
 import { ChatTurnView, WorkerNoteLine, type ChatTurnActions } from './ChatTurns';
-import { ChatBlocksContext, type ChatRendering } from './chatRendering';
+import { ChatBlocksContext, type ChatPhoto, type ChatRendering } from './chatRendering';
+import { replyAuthors } from './replyAuthors';
 import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
 import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
+import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
 import { ChatQueue } from './ChatQueue';
@@ -43,8 +47,16 @@ import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
 import { conversationMarkdown } from '../../../../shared/chatTabMarkdown';
 import { FindBar } from '../find/FindBar';
 import { useSurfaceFind } from '../find/surfaceFind';
-import { takeLaunchDraft } from '../../utils/launchOutline';
+import { useFindBarOpen } from '../find/findController';
+import { leftAway, useTurnWindow } from './turnWindow';
+import { takeLaunchDraft, type LaunchDraft } from '../../utils/launchOutline';
+import { acceptChatDraft, chatTabShown, declineChatDraft, draftConflicts, draftNoteStays, handOverChatDraft, pendingSendStep, rememberDraftNote, rememberedDraftNote, sendDeadline, type DraftNote } from '../../utils/chatDraftHandover';
+import { useWindowLink } from '../../stores/windowLink';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
+import { AgentMessagesContext, useAgentMessageRecords, useAgentMessagesView } from './agentMessagesContext';
+import { routedTexts, sentMessagesByTurn } from '../../../../shared/agentMessagePresentation';
+import { approvalsTypedInto } from '../../../../shared/notifyTabLines';
+import { selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
 import '../agentChat/agentChat.css';
 import './chatTab.css';
 import { noteSendConfirmed, useControllerTarget } from '../../controller/controllerTargets';
@@ -95,6 +107,28 @@ function ScrollToLatest({ viewer, hasNewer, follow }: { viewer: ChatTabViewer; h
   return <button type="button" disabled={isAtBottom && !hasNewer} onClick={() => void jump()} className="chat-latest" aria-label="Scroll to latest message"><ArrowDown className="h-4 w-4" /></button>;
 }
 
+/**
+ * The dock (cards, status row, input) floats over the conversation, which shows through the
+ * gaps around it (T-137). The conversation pads its end by the dock's height so its last line
+ * scrolls fully above it, and the input may grow to 40% of the chat's height.
+ */
+function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const footer = footerRef.current;
+    if (!root || !footer) return;
+    const measure = () => {
+      root.style.setProperty('--chat-dock-height', `${footer.offsetHeight}px`);
+      root.style.setProperty('--chat-height', `${root.clientHeight}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    observer.observe(footer);
+    return () => observer.disconnect();
+  }, [rootRef, footerRef]);
+}
+
 interface ScrollAnchor {
   /** Rows on screen, nearest the middle first, each with its offset from the viewport's top. */
   rows: Array<{ id: string; offset: number }>;
@@ -133,6 +167,18 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
   newer.current = hasNewer;
   const record = useCallback(() => { if (viewport.current) anchor.current = readAnchor(viewport.current, newer.current); }, [viewport]);
   const previous = useRef({ start, length });
+  /** The row just placed, held there for about 10 frames: assistant-ui sees the same prepend a commit later and moves the scroll by the height change, which is wrong when the window also trimmed its newest end. */
+  const held = useRef<{ id: string; offset: number; frames: number } | undefined>(undefined);
+  const hold = useCallback(() => {
+    const element = viewport.current;
+    const row = held.current;
+    if (!element || !row) return false;
+    const target = element.querySelector<HTMLElement>(`[data-anchor-id="${CSS.escape(row.id)}"]`);
+    if (!target) return false;
+    const drift = target.getBoundingClientRect().top - element.getBoundingClientRect().top - row.offset;
+    if (Math.abs(drift) >= 1) element.scrollTop += drift;
+    return true;
+  }, [viewport]);
   useLayoutEffect(() => {
     const element = viewport.current;
     const moved = previous.current.start !== start || (previous.current.length > length);
@@ -142,6 +188,7 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
         const target = element.querySelector<HTMLElement>(`[data-anchor-id="${CSS.escape(row.id)}"]`);
         if (!target) continue;
         element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - row.offset;
+        held.current = { id: row.id, offset: row.offset, frames: 10 };
         break;
       }
       record();
@@ -149,6 +196,32 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
     // Not re-read otherwise: right after new content renders, a chat that follows the
     // live end has not scrolled yet, and reading then would mistake it for a reader.
   }, [viewport, start, length, record]);
+  // Every commit while held, and each frame until the hold ends: put the row back. A gesture ends the hold.
+  useLayoutEffect(() => { if (held.current) hold(); });
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    let frame = 0;
+    const tick = () => {
+      const row = held.current;
+      if (!row) return;
+      hold();
+      row.frames -= 1;
+      if (row.frames <= 0) { held.current = undefined; record(); return; }
+      frame = requestAnimationFrame(tick);
+    };
+    const onScroll = () => { if (held.current && !hold()) held.current = undefined; };
+    const release = () => { held.current = undefined; };
+    // Capture: on the viewport itself it runs before the turn window's own listener, which would otherwise render the wrong turns for the moved position first.
+    element.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    for (const gesture of ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const) element.addEventListener(gesture, release, { passive: true });
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      element.removeEventListener('scroll', onScroll, { capture: true });
+      for (const gesture of ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const) element.removeEventListener(gesture, release);
+    };
+  }, [viewport, hold, record, start, length]);
   return record;
 }
 
@@ -182,6 +255,8 @@ export interface ChatTabPanelProps {
   stoppedNotice?: ReactNode;
   /** Above the composer, below the conversation: such as Autopilot's answer receipts. */
   dock?: ReactNode;
+  /** A Session's own tab: Reload profile, offered when Agent Farm refused the Session's snapshot (T-110). */
+  onReloadProfile?: () => Promise<void>;
   /**
    * Offers /clear (a fresh conversation in this tab). Off for Autopilot, whose conversation
    * holds what Start told it; a fresh one would carry on without it.
@@ -194,6 +269,16 @@ export interface ChatTabPanelProps {
    * of `workers`; Autopilot passes the workers of every Session it walks.
    */
   working?: readonly WorkingAgent[];
+  /** The agent's photo beside its replies, or with its name at the top of a narrow chat (T-63 round 5). */
+  photo?: ChatPhoto;
+  /**
+   * Shown read-only from another machine (T-116 PR 6): nothing here acts on the chat. The message
+   * box reads `placeholder` and takes no text; with `note` instead, the note replaces it; with
+   * `composer`, that box replaces it (PR 7: typing there engages the Session on its machine).
+   */
+  watchOnly?: { placeholder: string } | { note: ReactNode } | { composer: ReactNode };
+  /** Shown instead of "Earlier messages" when they exist but can't be read from here yet (another machine's chat, D-19). */
+  earlierNote?: ReactNode;
 }
 
 /** The most text one paste puts in the composer, in UTF-16 units (about 1 MiB). */
@@ -221,19 +306,30 @@ function TurnsSkeleton() {
   </>;
 }
 
-export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, clearable = true, pr, working: workingOverride }: ChatTabPanelProps) {
+export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo, watchOnly, earlierNote }: ChatTabPanelProps) {
   const viewer: ChatTabViewer = useMemo(() => chatTabViewer(client, panelId), [client, panelId]);
+  // A Session the sidebar cursor only shows (T-87): its chat reads never start the agent,
+  // and it paints the window the Session's one open or peek call returned.
+  const show = useSessionShow();
+  const primed = show.entry?.chat?.panelId === panelId ? show.entry.chat : undefined;
+  useMemo(() => {
+    viewer.setStartOnRead(show.startsAgents);
+    // Only passed over by the cursor: the newest 30 first, so a key repeat never waits on 200 (D-6); its own read brings the rest.
+    if (primed && show.entry) viewer.prime(show.peeking ? firstPaintWindow(primed) : primed, show.entry.readAt);
+  }, [viewer, show.startsAgents, show.peeking, show.entry, primed]);
   const catalog = useChatAgents(client);
   const snapshot = useSyncExternalStore(viewer.subscribe, viewer.snapshot, viewer.snapshot);
   const view = snapshot.view;
   const [busy, setBusy] = useState(false);
   /** Paged with Earlier or Newer messages: stay put until the reader scrolls back to the live end, even once the window reaches it. */
-  const [paged, setPaged] = useState(false);
+  const [paged, setPaged] = useState(() => leftAway(panelId));
   /** "Continue a past conversation", from /resume or the Switch to chat banner's "Pick another" (D-277). */
   const [picking, setPicking] = useState(false);
   const loadConversations = useCallback(() => client.conversations(panelId), [client, panelId]);
   const resumeConversation = useCallback((sessionId: string) => client.resume(panelId, sessionId), [client, panelId]);
   const messages = useMemo(() => snapshot.transcript?.messages ?? [], [snapshot.transcript?.messages]);
+  useEffect(() => { switchMark('chat:mount', { panelId }); }, [panelId]);
+  useLayoutEffect(() => { switchMark('chat:commit', { panelId, n: messages.length }); }, [panelId, messages.length]);
   const followLiveEnd = useRef<(() => void) | undefined>(undefined);
   /** The sent message's transcript ID: when the host's copy of it renders, the chat follows the live end once more. */
   const followSent = useRef<string | undefined>(undefined);
@@ -255,7 +351,31 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   };
   const working = view?.status === 'working' || view?.status === 'blocked';
   const turns = useMemo(() => chatTurns(messages, { running: working }), [messages, working]);
+  // The tab's profile names the newest replies only when the window shows the live end of the conversation
+  // the view describes, and it is the profile this run of the agent started with: a Switch publishes its
+  // launch before the agent restarts, and the restart's view before its replayed transcript (QA #1789).
+  const [runProfile, setRunProfile] = useState({ generation: view?.generation, current: photo?.current });
+  // Taken at a new run, or once the profile is first known (Profiles' config can load after the chat).
+  if (runProfile.generation !== view?.generation || (!runProfile.current && photo?.current)) setRunProfile({ generation: view?.generation, current: photo?.current });
+  const liveEnd = !snapshot.hasNewer && view?.status !== 'starting' && snapshot.transcript?.generation === view?.generation;
+  const trusted = liveEnd ? runProfile.current : undefined;
+  const authors = useMemo(() => photo ? replyAuthors(turns, trusted) : undefined, [photo, trusted, turns]);
+  // Only the turns on screen render (T-87 Phase 2); every turn while find is open, since it searches the page.
+  const listRef = useRef<HTMLDivElement>(null);
+  const findOpen = useFindBarOpen(panelId);
+  const turnWindow = useTurnWindow({ chatId: panelId, turns, viewportRef, listRef, all: findOpen, follows: !snapshot.hasNewer && !paged });
   const waiting = useMemo(() => waitingToolIds(view?.permissions, view?.questions), [view?.permissions, view?.questions]);
+  // T-105: messages this tab sent and received (M-n), for their senders, state and replies.
+  // Read far enough back to cover the oldest turn loaded, which moves when the reader pages back.
+  const oldestTurnStart = turns.find(turn => turn.startedAt)?.startedAt;
+  const agentMessageRecords = useAgentMessageRecords(panelId, oldestTurnStart);
+  const sentByTurn = useMemo(() => sentMessagesByTurn(turns, agentMessageRecords.records, panelId), [turns, agentMessageRecords, panelId]);
+  const routed = useMemo(() => routedTexts(turns.flatMap(turn => [turn.user, ...turn.items.flatMap(item => item.type === 'user' ? [item.message] : [])]
+    .flatMap(message => message ? [message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')] : []))), [turns]);
+  // T-133: the approvals whose `answer:` / `reply:` lines Pane types into this tab, so those lines show as Pane's.
+  const notifyItems = useNotifyStore(selectNotifyItems);
+  const approvals = useMemo(() => approvalsTypedInto(notifyItems, panelId), [notifyItems, panelId]);
+  const agentMessages = useAgentMessagesView(panelId, agentMessageRecords, sentByTurn, routed, approvals);
   const notes = useMemo(() => workerNotes(turns, workers ?? []), [turns, workers]);
   const agentsWorking = useMemo(() => workingOverride ?? workingAgents(workers), [workingOverride, workers]);
   const [copies, setCopies] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
@@ -276,7 +396,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const stopped = view?.status === 'stopped';
-  const readOnly = useReadOnlyHost();
+  const readOnly = useReadOnlyHost() || watchOnly !== undefined;
   const disabled = !connected || stopped || !view || readOnly;
   // Reading a chat starts no agent for a read-only viewer, so one nobody opened has no transcript to wait for.
   const notRunning = readOnly && !snapshot.transcript && !view?.problem && (view?.status === 'idle' || view?.status === 'stopped');
@@ -303,6 +423,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const actionsRef = useRef<HTMLDivElement>(null);
   const phone = usePhoneWidth(actionsRef);
   const footerRef = useRef<HTMLDivElement>(null);
+  useDockSize(findRootRef, footerRef);
   /** The bar's "2 queued": brings the queue into view and puts focus on its first row. */
   const showQueue = () => {
     const queue = footerRef.current?.querySelector<HTMLElement>('.chat-queue');
@@ -315,6 +436,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     viewer.setPendingDelivery(undefined);
     viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
     if (receipt.state === 'failed') return false;
+    composerMenu.clearPicks();
     viewer.setDraft('');
     runtime.thread.composer.setText('');
     noteSendConfirmed(panelId);
@@ -372,7 +494,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (viewer.snapshot().hasNewer) await viewer.jumpToLatest();
       requestAnimationFrame(() => followLiveEnd.current?.());
       const operationId = crypto.randomUUID();
-      const request: ChatTabSend = { operationId, text, images: imageParts };
+      const request: ChatTabSend = { operationId, text: composerMenu.prompt(text), images: imageParts };
       // Send now only means something while a turn runs; otherwise it is a plain send.
       if (now && working) request.now = true;
       followSent.current = operationId;
@@ -451,15 +573,29 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // The launch outline's message box (index.html) hands over as this tab first paints: its text and
   // caret, focus when it had it, and an Enter pressed before the chat loaded, which sends that text
   // once (D-62) if the chat can send it soon after; an edit or a chat that stays unable drops it.
-  const launchSend = useRef<{ text: string; until: number } | null>(null);
+  const launchSend = useRef<{ text: string; until: number; expiredNote?: string } | null>(null);
+  // Why a handed-over text is in the box unsent. It stays until that text is edited or sent, not
+  // only until the chat's next read clears its error (QA 1781 F-2, D-22).
+  const [draftNote, setShownDraftNote] = useState<DraftNote | null>(() => rememberedDraftNote(panelId));
+  // Remembered per tab, so a remount (a reconnect redraws the chat) keeps showing it.
+  const setDraftNote = useCallback((note: DraftNote | null) => {
+    rememberDraftNote(panelId, note);
+    setShownDraftNote(note);
+  }, [panelId]);
+  const linkUp = useWindowLink(state => state.up);
   /** Re-runs the launch send check: the handover can land after mount, once the box settles, and the send window closes. */
   const [launchTick, setLaunchTick] = useState(0);
+  const watching = watchOnly !== undefined;
   useLayoutEffect(() => {
+    // A chat shown read-only from another machine takes no draft: the live chat there does (T-132).
+    if (watching) return undefined;
     const input = () => document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`);
-    return takeLaunchDraft(panelId, input, draft => {
+    const take = (draft: LaunchDraft) => {
+      switchMark('chat:draft', { panelId, status: draft.send ? 'send' : 'text' });
       viewer.setDraft(draft.text);
       runtime.thread.composer.setText(draft.text);
-      if (draft.send) launchSend.current = { text: draft.text, until: Date.now() + LAUNCH_SEND_MS };
+      if (draft.send) launchSend.current = { text: draft.text, until: sendDeadline(draft, LAUNCH_SEND_MS), expiredNote: draft.expiredNote };
+      setDraftNote(draft.note ? { text: draft.text, note: draft.note } : null);
       setLaunchTick(tick => tick + 1);
       const box = input();
       if (!box) return;
@@ -468,23 +604,64 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (!draft.focused) return;
       box.focus({ preventScroll: true });
       box.setSelectionRange(draft.selectionStart, draft.selectionEnd);
-    });
-  }, [panelId, runtime, viewer]);
+    };
+    // What was typed into this Session on another machine while the window switched here (T-132).
+    // It never replaces a draft the person left here, nor goes out with that draft's attachments:
+    // the box stays as it was, and the typed text is kept unsent beside the Session (#1781 review F-1).
+    const takeHandedOver = (draft: LaunchDraft) => {
+      const box = runtime.thread.composer.getState();
+      const attachments = Math.max(box.attachments.length, draftAttachments.get(viewer)?.length ?? 0);
+      if (draftConflicts(draft.text, { text: box.text || viewer.snapshot().draft, attachments })) {
+        switchMark('chat:draft', { panelId, status: 'declined' });
+        declineChatDraft(panelId, draft);
+        return;
+      }
+      take(draft);
+    };
+    const stopAccepting = acceptChatDraft(panelId, takeHandedOver);
+    const stopLaunch = takeLaunchDraft(panelId, input, take);
+    return () => {
+      stopAccepting();
+      stopLaunch();
+      // An Enter still waiting to send outlives this instance (a reconnect redraws the chat): the
+      // next one to show this tab sends it, once.
+      const pending = launchSend.current;
+      if (pending && pending.until > Date.now()) {
+        launchSend.current = null;
+        handOverChatDraft(panelId, { text: pending.text, selectionStart: pending.text.length, selectionEnd: pending.text.length, focused: false, send: true, sendBy: pending.until });
+      }
+    };
+  }, [panelId, runtime, setDraftNote, viewer, watching]);
+  // The live chat painted: an engage waiting on it lets the mirror's view go (T-132).
+  const painted = !watching && view !== undefined;
+  useLayoutEffect(() => {
+    if (painted) chatTabShown(panelId);
+  }, [painted, panelId]);
   useEffect(() => {
     const pending = launchSend.current;
     if (!pending) return;
-    if (Date.now() > pending.until || runtime.thread.composer.getState().text !== pending.text) {
+    const step = pendingSendStep(pending, { edited: runtime.thread.composer.getState().text !== pending.text, now: Date.now(), sendDisabled, linkUp });
+    if (step === 'edited' || step === 'expired') {
+      switchMark('chat:draft-send', { panelId, status: step });
       launchSend.current = null;
+      // The Enter pressed before the chat could send is not lost silently: the text stays, with why (T-132).
+      if (step === 'expired') setDraftNote({ text: pending.text, note: pending.expiredNote ?? 'Not sent: the chat could not take your message in time (its connection may have dropped). It is still here; press Enter to send it.' });
       return;
     }
-    if (sendDisabled) {
+    if (step === 'wait') {
       // Re-checked when the window closes, so a chat that never becomes able to send never sends.
       const timer = setTimeout(() => setLaunchTick(tick => tick + 1), pending.until - Date.now() + 1);
       return () => clearTimeout(timer);
     }
     launchSend.current = null;
+    switchMark('chat:draft-send', { panelId, status: 'sent' });
     void runtime.thread.composer.send();
-  }, [runtime, sendDisabled, launchTick]);
+  }, [runtime, sendDisabled, linkUp, launchTick, setDraftNote, viewer]);
+  useEffect(() => {
+    if (!draftNote) return undefined;
+    const composer = runtime.thread.composer;
+    return composer.subscribe(() => { if (!draftNoteStays(draftNote, composer.getState().text)) setDraftNote(null); });
+  }, [draftNote, runtime, setDraftNote]);
   // Every refusal is shown (assistant-ui's own paste and picker swallow them), and a file
   // that failed while copying leaves no chip behind.
   useEffect(() => runtime.thread.composer.unstable_on('attachmentAddError', event => {
@@ -551,6 +728,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const requestClear = () => {
     if (disabled) return;
     // The command is taken: the draft and its command menu go, so they never cover the question below.
+    composerMenu.clearPicks();
     viewer.setDraft('');
     runtime.thread.composer.setText('');
     if (working) setConfirmClear(true);
@@ -561,6 +739,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     catch (error) { viewer.setError(ipcErrorMessage(error, 'Pane did not say why.')); return false; }
   };
   function openPicker() {
+    composerMenu.clearPicks();
     viewer.setDraft('');
     runtime.thread.composer.setText('');
     setPicking(true);
@@ -572,12 +751,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const composerMenu = useComposerMenu({
     client, panelId, view, draft: snapshot.draft, commands, skills, input: inputRef,
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
-    runPaneCommand: openPicker,
+    runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
   const menuOpen = !!composerMenu.menu;
 
   return <AssistantRuntimeProvider runtime={runtime}><CopyProgressContext.Provider value={copies}>
-    <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
+    <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
       <FindBar panelId={panelId} />
       {dragging && <div className="chat-drop" aria-hidden>
         <div className="chat-drop-card">
@@ -592,33 +771,47 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         restart={!readOnly && !(stoppedNotice && stopped)}
         onRestart={() => void act(() => client.restart(panelId))}
         onSignIn={() => void act(() => client.signIn(panelId))}
-        onInstall={url => void window.electronAPI?.openExternal(url)} />}
+        onInstall={url => void window.electronAPI?.openExternal(url)}
+        onReloadProfile={onReloadProfile ? () => void act(onReloadProfile) : undefined} />}
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
       {snapshot.error && <div role="alert" className="chat-alert">{snapshot.error}</div>}
+      {draftNote && <div role="alert" className="chat-alert" data-testid="chat-draft-note">{draftNote.note}</div>}
       {picking && <ConversationPicker load={loadConversations} onResume={resumeConversation} onClose={() => setPicking(false)} />}
       {!!attachProblems.length && <div role="alert" className="chat-alert chat-attach-alert">
         <ul>{attachProblems.map((problem, index) => <li key={index}>{problem}</li>)}</ul>
         <button type="button" className="chat-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setAttachProblems([])}><X className="h-3.5 w-3.5" /></button>
       </div>}
       {turns.length > 0 && <div className="chat-header-bar">
+        {/* A narrow chat has no room beside its replies: the photo and name sit here instead (chatTab.css). */}
+        {photo?.current && <div className="chat-header-who" data-testid="chat-header-who">{photo.avatar(photo.current, 22)}{photo.heading}</div>}
         {clearable && <button type="button" className="needs-full-access chat-copy chat-copy-all" disabled={disabled} title="Start a fresh conversation in this tab (/clear)" onClick={requestClear}>
           <Eraser className="h-3.5 w-3.5" aria-hidden /><span>Clear</span>
         </button>}
         <ChatCopyButton label="Copy conversation" className="chat-copy chat-copy-all" showLabel text={copyConversation} />
       </div>}
-      <ThreadPrimitive.Viewport ref={viewportRef} onScroll={onViewportScroll} aria-label="Conversation messages" role="region" className="chat-viewport" scrollToBottomOnRunStart={false} autoScroll={!snapshot.hasNewer && !paged}>
+      <ThreadPrimitive.Viewport ref={viewportRef} onScroll={onViewportScroll} aria-label="Conversation messages" role="region" className="chat-viewport" scrollToBottomOnRunStart={false} scrollToBottomOnInitialize={!turnWindow.restoredAway} autoScroll={!snapshot.hasNewer && !paged}>
         <div className="chat-column">
-          {(snapshot.transcript?.start ?? 0) > 0 && <button type="button" className="chat-button chat-button-outline self-center" disabled={snapshot.loadingEarlier} onClick={() => { recordAnchor(); setPaged(true); void viewer.loadEarlier(); }}>
+          {(snapshot.transcript?.start ?? 0) > 0 && earlierNote && <p role="status" className="chat-notice self-center" data-testid="chat-earlier-note">{earlierNote}</p>}
+          {(snapshot.transcript?.start ?? 0) > 0 && !earlierNote && <button type="button" className="chat-button chat-button-outline self-center" disabled={snapshot.loadingEarlier} onClick={() => { recordAnchor(); setPaged(true); void viewer.loadEarlier(); }}>
             {snapshot.loadingEarlier ? 'Loading…' : `Earlier messages (${snapshot.transcript?.start})`}
           </button>}
           {view?.clearedAt && (snapshot.transcript?.start ?? 0) === 0 && <ClearedDivider at={view.clearedAt} />}
           {notRunning && <p role="status" className="chat-notice">This chat isn’t running. Its messages show here once its owner opens it.</p>}
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
-            <ChatBlocksContext.Provider value={rendering}><ChatReferencesContext.Provider value={references}>
-              {turns.map(turn => <ChatTurnView key={turn.id} turn={turn} latest={turn === turns.at(-1)} waiting={waiting} actions={actions} />)}
-            </ChatReferencesContext.Provider></ChatBlocksContext.Provider>
+            <ChatBlocksContext.Provider value={rendering}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
+              {turns.length > 0 && <div ref={listRef} className="chat-turns">
+                {turnWindow.before > 0 && <div key="before" aria-hidden style={{ height: turnWindow.before }} />}
+                {turns.slice(turnWindow.range.start, turnWindow.range.end).map((turn, offset) => {
+                  const index = turnWindow.range.start + offset;
+                  return <div key={turn.id} className="chat-turn-row" data-turn-key={turn.id} data-turn-index={index} data-gap={index > 0 || undefined}>
+                    <ChatTurnView turn={turn} latest={turn === turns.at(-1)} waiting={waiting} actions={actions} photo={photo} author={authors?.get(turn.id)} />
+                  </div>;
+                })}
+                {turnWindow.after > 0 && <div key="after" aria-hidden style={{ height: turnWindow.after }} />}
+              </div>}
+            </AgentMessagesContext.Provider></ChatReferencesContext.Provider></ChatBlocksContext.Provider>
           </SkeletonSwap>
           {notes.map(note => <WorkerNoteLine key={note.worker.paneId} note={note} onOpen={actions.onOpenWorker} />)}
           {snapshot.hasNewer && <button type="button" className="chat-button chat-button-outline self-center" disabled={snapshot.loadingNewer} onClick={() => { recordAnchor(); setPaged(true); void viewer.loadNewer(); }}>
@@ -651,16 +844,16 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         {view && <ChatStatusBar context={view.context} tasks={view.tasks}
           queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} onClear={clearable && !disabled ? requestClear : undefined}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
-        {readOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
+        {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
-        <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
+        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords} aria-label={`Message ${agentName}`}
-            placeholder={dictation.phase === 'listening' ? 'Listening…' : placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
+          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+            placeholder={dictation.phase === 'listening' ? 'Listening…' : (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             // Pasted images and files attach through attachFiles, which shows any refusal.
             addAttachmentOnPaste={false}
             onPaste={event => {
@@ -678,8 +871,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             onChange={event => { composerMenu.changed(event.target, PASTE_INPUTS.has('inputType' in event.nativeEvent ? String(event.nativeEvent.inputType) : '')); viewer.setDraft(event.target.value); }}
             onSelect={event => composerMenu.caretMoved(event.currentTarget)}
             onKeyDown={event => {
-              // Keys that pick an IME candidate are the input method's.
-              if (event.nativeEvent.isComposing) return;
+              // Keys that pick an IME candidate are the input method's. Safari reports the commit
+              // Enter with isComposing false and keyCode 229, as assistant-ui's own guard knows.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               // Esc ends a recording before it means anything else; the words heard go into the box.
               if (event.key === 'Escape' && dictation.phase === 'listening') {
                 event.preventDefault();
@@ -710,7 +904,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
                 void runtime.thread.composer.send();
                 return;
               }
-              composerMenu.keyDown(event);
+              if (composerMenu.keyDown(event)) return;
+              // Bullet lists: Enter continues one and Tab indents it; off a bullet, both keep their usual meaning.
+              const box = event.currentTarget;
+              const bullet = !event.altKey && !event.metaKey && !event.ctrlKey && !box.readOnly
+                ? bulletKey(box.value, box.selectionStart, box.selectionEnd, event.key, event.shiftKey) : undefined;
+              if (bullet) {
+                event.preventDefault();
+                typeBulletEdit(box, bullet);
+              }
             }}
             className="chat-input" />
           </div>
@@ -733,7 +935,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
                 : <ComposerPrimitive.Send aria-label="Send message" title="Send message" className="chat-send"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>}
             </div>
           </div>
-        </ComposerPrimitive.Root>
+        </ComposerPrimitive.Root>}
       </div>
     </ThreadPrimitive.Root>
   </CopyProgressContext.Provider></AssistantRuntimeProvider>;

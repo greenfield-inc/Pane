@@ -88,6 +88,8 @@ import type { SessionManager } from './services/sessionManager';
 import type { ConfigManager } from './services/configManager';
 import {
   activePaneChords,
+  appZoomForInput,
+  applyAppZoom,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
   isWindowCloseInput,
@@ -142,6 +144,7 @@ import { worktreePoolManager } from './services/worktreePoolManager';
 import { removePaneFsmonitorConfig } from './services/gitPerformanceConfig';
 import { usageManager } from './services/usage/usageManager';
 import { SharedCredentialSync } from './services/sharedCredentialSync';
+import { profileSync } from './ipc/profiles';
 import { startSecretLeases } from './services/secretLeaseRuntime';
 import { MachineConnections, remoteMachineAccess } from './services/machineConnections';
 import { MachineMirror } from './services/machineMirror';
@@ -149,6 +152,7 @@ import { readTailscaleStatus, tailnetLoginMatches, tailnetRelayKey } from './ser
 import { MACHINE_MIRROR_FOLDER } from '../../shared/types/machineMirror';
 import { RemoteMemberEvents } from './services/remoteMemberEvents';
 import { registerMachineConnectionHandlers } from './ipc/machineConnections';
+import { registerMachineMirrorHandlers, type MachineMirrorHandlers } from './ipc/machineMirror';
 import { followSavedMachines, prepareNotifyForQuit } from './ipc/notify';
 import { LeaderboardService } from './services/leaderboardService';
 import { registerLeaderboardHandlers } from './ipc/leaderboard';
@@ -295,6 +299,8 @@ export let configManager: ConfigManager;
 let sharedCredentialSync: SharedCredentialSync | null = null;
 /** This computer's copy of the chat Sessions on the owner's other machines (T-116 PR 5). */
 let machineMirror: MachineMirror | null = null;
+/** Told once the mirror exists, so windows that subscribed earlier hear it (review SF-2). */
+let machineMirrorHandlers: MachineMirrorHandlers | null = null;
 let machineConnections: MachineConnections | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
@@ -739,7 +745,15 @@ async function createWindow() {
         isBrowserTab,
         findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
       }, keySequence);
-      if (forwarded.length === 0) return;
+      if (forwarded.length === 0) {
+        // ⌘= / ⌘- / ⌘⇧0 in a page zoom Pane's window, not the page (T-125).
+        const zoom = appZoomForInput(input, configManager.getConfig());
+        if (zoom && mainWindow && !mainWindow.isDestroyed()) {
+          event.preventDefault();
+          applyAppZoom(mainWindow.webContents, zoom);
+        }
+        return;
+      }
 
       event.preventDefault();
       if (input.key === 'Escape') {
@@ -877,12 +891,13 @@ async function createWindow() {
   // (⌘H remapped, the ⌘M of ⌘K ⌘M) from the menu. We intercept at
   // before-input-event, where preventDefault also stops menu shortcuts, and
   // re-emit the key as a DOM keydown via IPC so the renderer's hotkey system sees it.
+  // View › Zoom's keys are answered here too, on this window (appZoomForInput).
   const menuKeys = createMenuKeyState();
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const config = configManager.getConfig();
-    if (!areKeyboardShortcutsEnabled(config)) return;
-    const takeFromMenu = menuKeyTakenFromWindow(input, config, menuKeys);
-    if (input.type === 'keyDown' && (isWindowCloseInput(input) || takeFromMenu)) {
+    const shortcutsOn = areKeyboardShortcutsEnabled(config);
+    const takeFromMenu = shortcutsOn && menuKeyTakenFromWindow(input, config, menuKeys);
+    if (input.type === 'keyDown' && shortcutsOn && (isWindowCloseInput(input) || takeFromMenu)) {
       event.preventDefault();
       mainWindow?.webContents.send('synthetic-keydown', {
         key: input.key,
@@ -892,6 +907,13 @@ async function createWindow() {
         shiftKey: input.shift,
         altKey: input.alt,
       });
+      return;
+    }
+    // Main zooms the window itself: the menu never matches a plain ⌘= (appZoomForInput).
+    const zoom = appZoomForInput(input, config);
+    if (zoom && mainWindow) {
+      event.preventDefault();
+      applyAppZoom(mainWindow.webContents, zoom);
     }
   });
 
@@ -1319,7 +1341,15 @@ async function initializeServices() {
       relayKey: (tailnet, secret) => tailnetRelayKey(tailnet, secret, readTailscaleStatus),
     },
   });
-  registerMachineConnectionHandlers(ipcMain, machineConnections);
+  registerMachineConnectionHandlers(ipcMain, machineConnections, {
+    // A Session started with a profile on another computer runs that computer's copy, brought up to date first.
+    beforeCreateSession: (machineId, plugin) => profileSync()?.bringCurrent(plugin, machineId) ?? Promise.resolve(),
+  });
+  // This computer's own Sessions list beside the mirrored machines, for its rows in a window showing another machine (T-116 D-20).
+  machineMirrorHandlers = registerMachineMirrorHandlers(ipcMain, () => machineMirror, machineConnections, {
+    index: async () => (await paneDaemonHost?.services.sessionSnapshots?.index()) ?? [],
+    snapshot: async sessionId => paneDaemonHost?.services.sessionSnapshots?.snapshot(sessionId),
+  });
   // A switch to a machine this connection heard from in the last 30 s skips the connection checklist.
   remotePaneClientController.setRecentAnswers((computerId, ms) => machineConnections?.answeredWithin(computerId, ms) ?? null);
   // The window reached a machine its background connection still counts as offline: that connection retries now.
@@ -1499,6 +1529,9 @@ if (launchRemoteSetup) {
       installApplicationMenu({
         isPackaged: app.isPackaged,
         onAction: sendMenuAction,
+        onZoom: (zoom) => {
+          if (mainWindow && !mainWindow.isDestroyed()) applyAppZoom(mainWindow.webContents, zoom);
+        },
         paneChords: activePaneChords(config),
         settingsAccelerator: settingsMenuAccelerator(config),
         resetCustomTheme: configManager ? {
@@ -1720,9 +1753,12 @@ if (launchRemoteSetup) {
         read: (machineId, channel, args) => connections.read(machineId, channel, args),
       },
     });
+    machineMirrorHandlers?.mirrorReady();
     void machineMirror.start().catch(error => console.warn('[Machine mirror] Could not start:', error));
     sharedCredentialSync = new SharedCredentialSync(configManager, machineConnections);
     sharedCredentialSync.start();
+    // Every profile save reaches your other computers, and a computer that was away catches up (T-63 PR 6).
+    profileSync()?.start(machineConnections);
     // Secret leases: renewal reminders, and pushing a lease again to a machine that lost it.
     startSecretLeases({ configManager, machines: machineConnections, notifyQueue: () => paneDaemonHost?.services.notifyService?.queue, packaged: app.isPackaged });
   }
@@ -1770,6 +1806,7 @@ if (launchRemoteSetup) {
   usageManager.stop();
   void sharedCredentialSync?.stop();
   void machineMirror?.stop();
+  profileSync()?.stop();
   void machineConnections?.stop();
 
   // Guard against multiple shutdown attempts

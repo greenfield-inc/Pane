@@ -27,8 +27,12 @@ import { normalizeAppearance } from '../../../shared/types/appearance';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { statusCard } from '../services/notify/workerContext';
 import { admitCard } from '../services/notify/cardAdmit';
+import { assertCompact, compactWarnings, staleHeadlineWarning } from '../services/notify/compactCheck';
+import { compactText, keepShorts, type CompactText } from '../../../shared/approvalCompact';
 import { checkCard, fitLinks, type CardFields } from '../services/notify/cardCheck';
 import { summaryPage } from '../services/notify/summaryPage';
+import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
+import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
 import { NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
@@ -68,8 +72,11 @@ const choiceSchema = boundary.object({
   label: boundary.nonEmptyString,
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  short: boundary.optional(boundary.string),
   was: boundary.optional(boundary.string),
 });
+/** The agent's small text (D-28); its limits are checked in compactCheck.ts, with the reason. */
+const compactSchema = boundary.object({ headline: boundary.optional(boundary.string), subhead: boundary.optional(boundary.string) });
 const subQuestionSchema = boundary.object({ title: boundary.string, choices: boundary.array(choiceSchema), why: boundary.optional(boundary.string) });
 const sessionSchema = boundary.object({
   id: boundary.nonEmptyString,
@@ -91,6 +98,7 @@ const notifyRequestSchema = boundary.object({
   secret: boundary.optional(boundary.object({ project: boundary.string, name: boundary.string })),
   lease: boundary.optional(boundary.object({ project: boundary.string, names: boundary.array(boundary.string) })),
   links: boundary.optional(boundary.array(linkInputSchema)),
+  compact: boundary.optional(compactSchema),
   resume: boundary.optional(boundary.nonEmptyString),
   took: boundary.optional(boundary.string),
   tookAs: boundary.optional(boundary.enumeration('answer', 'question')),
@@ -128,9 +136,11 @@ const answerSchema = boundary.union(
   }),
   boundary.object({ text: boundary.string }),
 );
+/** `version`: the item's version on the screen that answered; absent from a sender that predates it. */
+const answerCommandSchema = boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema, version: boundary.optional(boundary.number) });
 const idCommand = <const T extends string>(type: T) => boundary.object({ type: boundary.literal(type), id: boundary.nonEmptyString });
 const notifyCommandSchema = boundary.union(
-  boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema }),
+  answerCommandSchema,
   idCommand('undo'),
   idCommand('dismiss'),
   idCommand('skip'),
@@ -163,9 +173,10 @@ const rewriteQuestionSchema = boundary.object({
   detailLabel: boundary.optional(boundary.string),
   suggestions: boundary.optional(boundary.array(boundary.string)),
   links: boundary.optional(boundary.array(linkSchema)),
+  compact: boundary.optional(compactSchema),
 });
 const notifyRemoteCommandSchema = boundary.union(
-  boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema }),
+  answerCommandSchema,
   boundary.object({ type: boundary.literal('open-link'), id: boundary.nonEmptyString, index: boundary.number, paneId: boundary.optional(boundary.nonEmptyString) }),
   idCommand('undo'),
   idCommand('dismiss'),
@@ -225,6 +236,7 @@ const todoLinkSchema = boundary.object({
   title: boundary.string,
   kind: boundary.optional(boundary.enumeration('review', 'stuck', 'question', 'reminder')),
   installId: boundary.optional(boundary.string),
+  moreAttachments: boundary.optional(boundary.number),
 });
 /**
  * A card's to-do link, read on its own (T-51): one this Pane can't read (a newer machine's kind, say) leaves the
@@ -245,6 +257,7 @@ const notifyItemSchema = boundary.object({
   summaryPage: boundary.optional(boundary.string),
   machineHealth: machineHealthField,
   statusFile: boundary.optional(boundary.string),
+  summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
   optionsOnly: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
@@ -265,6 +278,7 @@ const notifyItemSchema = boundary.object({
   leaseError: boundary.optional(boundary.string),
   leaseAttempt: boundary.optional(boundary.number),
   links: boundary.optional(boundary.array(linkSchema)),
+  compact: boundary.optional(compactSchema),
   source: boundary.object({
     paneId: boundary.optional(boundary.string),
     panelId: boundary.optional(boundary.string),
@@ -410,7 +424,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     if (!tabTakesText(status, agentInForeground)) return 'busy';
   }
   try {
-    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false }]);
+    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
     const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit)), boundary.object({ ok: boundary.optional(boundary.boolean) }));
     return result?.ok === false ? 'busy' : 'delivered';
   } catch (error) {
@@ -602,6 +616,18 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       : [];
   };
 
+  // The folders an approval's pages may load files from (D-1): its Pane's worktree and its Session's folder.
+  const scopeLookup: ScopeLookup = { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath };
+  // C (T-181): a card's .html links and Summary page, checked for references that won't show on another machine.
+  const pageWarningsFor = async (request: NotifyRequest, stored: CardFields | undefined): Promise<string[]> => {
+    if (request.resume || request.took !== undefined || request.close !== undefined) return [];
+    if (!request.links?.length && !request.summaryPage) return [];
+    // The scope of the item that will be served: the card an --update or --relays changes, else the new card as it is filed.
+    const scopes = approvalScopes(notify.servedFrom(request), scopeLookup);
+    // A check that fails says nothing: it is advice, never a reason to refuse the card.
+    return cardPageWarnings({ links: request.links }, { known: stored, summaryPage: request.summaryPage, scopes }).catch(() => []);
+  };
+
   commandRegistry.register('runpane:notify', async (request: PaneCommandValue): Promise<NotifyResult> => {
     const parsed = parseNotifyRequest(request);
     const todoRef = decodeOptionalBoundary(request, boundary.object({ todo: boundary.optional(boundary.string) }))?.todo?.trim();
@@ -610,8 +636,13 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     // A secret card writes the owner's secret store, so a teammate cannot post one.
     if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
     if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
-    const warnings = [...admitNotifyCard(parsed, notify.storedCard(parsed)), ...loopInfoWarning(parsed)];
+    const stored = notify.storedCard(parsed);
+    const warnings = [...admitNotifyCard(parsed, stored), ...loopInfoWarning(parsed)];
+    // The CLIs print these from runpane:notify:check before the card waits; here they ride with the
+    // result, so the card posts at once (in the order cards were sent) while its pages are read.
+    const pages = pageWarningsFor(parsed, stored);
     const result = await notify.ask(parsed, paneCommandSignal());
+    warnings.push(...await pages);
     // A card that wasn't shown (a worker's, sent back to its orchestrator) has nothing to warn about.
     return warnings.length && !('unavailable' in result) ? { ...result, warnings } : result;
   });
@@ -622,9 +653,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     const teammate = teammatePaneCaller();
     if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
     if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
-    const warnings = [...admitNotifyCard(parsed, notify.storedCard(parsed)), ...loopInfoWarning(parsed)];
+    const stored = notify.storedCard(parsed);
+    const warnings = [...admitNotifyCard(parsed, stored), ...loopInfoWarning(parsed), ...await pageWarningsFor(parsed, stored)];
     const { caller: _caller, returnAfterMs: _after, ...card } = parsed;
-    return { check: true, card, warnings };
+    const small = smallTextOf(parsed, stored);
+    return small ? { check: true, card, warnings, small } : { check: true, card, warnings };
   });
 
   commandRegistry.register('notify:remote-snapshot', async () => notify.sharedState());
@@ -634,7 +667,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     const theme = decodeOptionalBoundary(options ?? {}, boundary.object({ theme: boundary.optional(boundary.enumeration('light', 'dark')) }))?.theme ?? 'light';
     const item = notify.queue.snapshot().items.find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
     if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Summary to show. Nothing was changed.`, 'Open the approval again from Approvals.');
-    return summaryPage(item, theme);
+    return summaryPage(item, theme, approvalScopes(item, scopeLookup));
   });
   commandRegistry.register('notify:remote-command', async (command: PaneCommandValue, sender: PaneCommandValue) => {
     // A Mac names itself "studio.local" on its event stream; cards call it "studio".
@@ -902,30 +935,41 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
 /**
  * The card check every way of asking reaches (P3): a new card, a relayed one and an update are
  * tidied when they are old paragraph cards, refused for the two clear mistakes and warned on the
- * rest. Leaves the request as Pane posts it and returns the warnings. Info and secret cards, and
- * calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
+ * rest. Leaves the request as Pane posts it and returns the warnings. Info, secret and lease cards
+ * (Pane words a lease), and calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
  * --update or --relays call changes: the new version is checked as it will stand (its fields over
- * the stored ones, its links or else the stored links), and only paths it adds are checked.
+ * the stored ones, its links or else the stored links, its Summary page or else the stored one),
+ * and only paths it adds are checked.
  */
 function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] {
   if (request.resume || request.took !== undefined || request.close !== undefined) return [];
   if (request.update !== undefined) {
     if (!stored) {
       // No card to change (the update itself says why): only the update's own fields can be checked.
-      if (request.title === undefined && !request.choices && !request.questions) return [];
-      const { refusal } = checkCard({ title: request.title ?? '', choices: request.choices, questions: request.questions });
+      if (request.title === undefined && !request.choices && !request.questions && !request.compact) return [];
+      const own = { title: request.title ?? '', choices: request.choices, questions: request.questions, compact: request.compact };
+      const { refusal } = checkCard(own);
       if (refusal) throw new PaneError(refusal.code, refusal.message, refusal.next);
+      assertCompact(own);
       return [];
     }
-    const admitted = admitCard(revisionOf(stored, request), { tidy: false, known: stored });
+    // A reworded choice keeps its button word unless the update gives a new one (S-9).
+    if (request.choices) request.choices = keepShorts(stored.choices, request.choices);
+    const revised = revisionOf(stored, request);
+    assertCompact(revised);
+    const admitted = admitCard(revised, { tidy: false, known: stored });
     // Files it names join the card's links; without --links the update keeps the card's own.
     if (admitted.attached.length) request.links = admitted.card.links;
-    return admitted.fileWarnings;
+    // Only what the update gives is warned on again; a title changed under a kept headline always is.
+    const given = request.compact !== undefined || request.choices !== undefined || request.questions !== undefined;
+    return [...admitted.fileWarnings, ...(given ? compactWarnings(revised, { asks: false }) : []), ...staleHeadlineWarning(stored, revised, request.compact?.headline !== undefined)];
   }
-  if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.title === undefined) return [];
+  if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.lease || request.title === undefined) return [];
   // Only a card asked in words (or with options it hasn't got) is tidied into buttons.
   const tidy = request.ui === 'ask' || request.ui === 'options';
-  const fields = stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links };
+  const fields: CardFields = stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links, summaryPage: request.summaryPage };
+  if (!stored && request.compact) fields.compact = request.compact;
+  assertCompact(fields);
   const admitted = admitCard(fields, { tidy, known: stored });
   // Files the card's text names are attached as links; a relay without --links keeps the worker's.
   if (admitted.attached.length) request.links = admitted.card.links;
@@ -943,7 +987,17 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
     if (card.links) request.links = card.links;
     request.asSent = admitted.asSent;
   }
-  return admitted.warnings;
+  // A lease card's words are Pane's own, not the agent's: it isn't asked for a headline.
+  const small = request.lease ? [] : compactWarnings({ ...admitted.card, compact: fields.compact });
+  return [...admitted.warnings, ...small];
+}
+
+/** `--check`: the small text of the card as Pane would post it (after admitNotifyCard), or undefined for a call that asks nothing. */
+function smallTextOf(request: NotifyRequest, stored: CardFields | undefined): CompactText | undefined {
+  if (request.resume || request.took !== undefined || request.close !== undefined) return undefined;
+  if (request.update !== undefined) return stored ? compactText(revisionOf(stored, request)) : undefined;
+  if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.title === undefined) return undefined;
+  return compactText(stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, compact: request.compact });
 }
 
 /**
@@ -963,6 +1017,11 @@ function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   }
   const links = request.links ?? stored.links;
   if (links) card.links = links;
+  // Each part given replaces that part; the other is kept.
+  const compact = request.compact || stored.compact ? { ...stored.compact, ...request.compact } : undefined;
+  if (compact) card.compact = compact;
+  const summaryPage = request.summaryPage ?? stored.summaryPage;
+  if (summaryPage) card.summaryPage = summaryPage;
   return card;
 }
 
@@ -1033,6 +1092,7 @@ function parseNotifyRequest(value: PaneCommandValue): NotifyRequest {
     throw invalid(`${request.choices ? 'choices' : 'questions'} only goes with ui: options, not ${ui}.`);
   }
   if (request.choices?.some(choice => choice.was !== undefined)) throw invalid('was only goes with update: it names a reworded choice\'s old label.');
+  if (request.compact && (ui === 'info' || ui === 'secret')) throw invalid(`compact (--headline, --subhead) only goes with ui options, approve or ask, not ${ui}.`);
   if (request.detail !== undefined && ui !== 'approve') throw invalid(`detail only goes with ui: approve, not ${ui}.`);
   if (request.detailLabel !== undefined && request.detail === undefined) throw invalid('detailLabel needs detail: it labels the button that shows it.');
   // Code points, as the CLIs count them.
@@ -1112,6 +1172,22 @@ function checkQuestions(questions: NonNullable<NotifyRequest['questions']>): voi
     if (question.title.length > MAX_TEXT) throw invalid(`questions[${index}].title takes up to ${MAX_TEXT} characters.`);
     checkChoices(question.choices, `questions[${index}].choices`);
   });
+}
+
+/** The card fields another command takes exactly as notify does (T-147: `todos ask`, `todos comment --escalate`). */
+export const askedCardFields = {
+  title: boundary.optional(boundary.string),
+  context: boundary.optional(boundary.string),
+  choices: boundary.optional(boundary.array(choiceSchema)),
+  questions: boundary.optional(boundary.array(subQuestionSchema)),
+};
+
+/** Notify's own checks on those fields; card rules (title length, one recommended) are admitCard's. */
+export function checkCardFields(fields: { title?: string; context?: string; choices?: NotifyRequest['choices']; questions?: NotifyRequest['questions'] }): void {
+  if ((fields.title?.length ?? 0) > MAX_TEXT || (fields.context?.length ?? 0) > MAX_TEXT) throw invalid(`title and context take up to ${MAX_TEXT} characters.`);
+  if (fields.choices && fields.questions) throw invalid('pass choices or questions, not both.');
+  if (fields.choices) checkChoices(fields.choices, 'choices');
+  if (fields.questions) checkQuestions(fields.questions);
 }
 
 /** Autopilot's rewrite takes the same checks as any notify call. */
