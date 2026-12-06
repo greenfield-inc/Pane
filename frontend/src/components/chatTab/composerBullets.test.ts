@@ -40,8 +40,18 @@ describe('bullet lists in the chat input', () => {
     expect(press('', 'Enter')).toBeUndefined();
   });
 
-  it('Enter with a selection is left alone', () => {
-    expect(press('- [one]', 'Enter')).toBeUndefined();
+  it('Enter over a selection on a bullet replaces it and continues the list, never sending (review F-1)', () => {
+    expect(press('- [draft] for editing', 'Enter')).toBe('- \n- |for editing');
+    expect(press('- draft for [editing]', 'Enter')).toBe('- draft for \n- |');
+    expect(press('- [one]', 'Enter')).toBe('|');
+  });
+
+  it('Enter over a selection reaching into a bullet keeps the draft with a line break', () => {
+    expect(press('pl[ain\n- a]b', 'Enter')).toBe('pl\n|b');
+  });
+
+  it('Enter over a selection with no bullet is left alone, so it still sends', () => {
+    expect(press('[hello]', 'Enter')).toBeUndefined();
   });
 
   it('Enter with the caret before the marker inserts a plain line break', () => {
@@ -57,8 +67,13 @@ describe('bullet lists in the chat input', () => {
     expect(press('- a\n - b|', 'Tab', true)).toBe('- a\n- b|');
   });
 
-  it('Shift-Tab on an unindented bullet changes nothing but still keeps focus in the input', () => {
-    expect(press('- a|', 'Tab', true)).toBe('- a|');
+  it('Shift-Tab on an unindented bullet is left alone, so focus can leave the input (review F-3)', () => {
+    expect(press('- a|', 'Tab', true)).toBeUndefined();
+    expect(press('[- a\n- b]', 'Tab', true)).toBeUndefined();
+  });
+
+  it('Shift-Tab over a selection outdents the lines that have an indent', () => {
+    expect(press('[- a\n  - b]', 'Tab', true)).toBe('[- a\n- b]');
   });
 
   it('Tab indents every bullet line in a selection', () => {
