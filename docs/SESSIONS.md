@@ -258,10 +258,12 @@ and those of plugins you installed.
 - **Install** installs one profile: its plugin is fetched, checked and
   installed by Agent Farm, and only that profile shows in Profiles and New.
   Install takes exactly the files the preview showed: the preview sends its
-  source, the plugin's folder and that folder's Git tree (and the commit when
-  Pane knows it, which is fetched itself), and a fetch whose folder differs is
-  refused (`PROFILE_SOURCE_CHANGED`) until you refresh and look again. From the
-  CLI, Install takes the plugin as Pane lists it now. Installing another profile of an installed plugin downloads
+  source, the plugin's folder, that folder's Git tree and the commit it was
+  listed at (Pane reads a GitHub branch's commit with its tree), Install fetches
+  that commit, and a fetch whose folder differs is refused
+  (`PROFILE_SOURCE_CHANGED`) until you refresh and look again. Browse refuses a
+  download without that identity; from the CLI, Install takes the plugin as
+  Pane lists it now. Installing another profile of an installed plugin downloads
   nothing.
 - **Uninstall** hides one profile, here and on your other computers. Uninstalling
   the plugin's last profile, or the plugin (**Uninstall <plugin>** in the
