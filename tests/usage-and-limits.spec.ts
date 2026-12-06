@@ -313,6 +313,34 @@ test('the Resources page switches to Usage & Limits and starts on Resources each
   await expect(view.getByRole('button', { name: 'Ask an agent to clean up' })).toBeVisible();
 });
 
+for (const theme of ['light-rounded', 'dark']) {
+  test(`the Resources toggle marks the selected side without resizing, in ${theme}`, async ({ page }, testInfo) => {
+    await installElectronApiMock(page, {
+      initialProjects: [project], initialUsageReport: report, activeProjectId: project.id,
+      initialConfig: { theme, appearanceMode: 'fixed' },
+    });
+    await page.setViewportSize({ width: 1_600, height: 900 });
+    await gotoApp(page);
+    await page.getByTestId('resources-button').click();
+    const view = page.getByTestId('resources-view');
+    const resources = view.getByRole('button', { name: 'Resources', exact: true });
+    const usage = view.getByRole('button', { name: 'Usage & Limits', exact: true });
+    const boxes = [await resources.boundingBox(), await usage.boundingBox()];
+    await expect(resources).toHaveCSS('font-weight', '600');
+    await expect(usage).toHaveCSS('font-weight', '400');
+    await capture(page, testInfo, `toggle-${theme}-resources.png`);
+
+    await usage.click();
+
+    await expect(usage).toHaveAttribute('aria-pressed', 'true');
+    await expect(resources).toHaveAttribute('aria-pressed', 'false');
+    await expect(usage).toHaveCSS('font-weight', '600');
+    expect([await resources.boundingBox(), await usage.boundingBox()]).toEqual(boxes);
+    await expect(view.getByText('6.1M', { exact: true }).first()).toBeVisible();
+    await capture(page, testInfo, `toggle-${theme}-usage.png`);
+  });
+}
+
 test('shows sortable per-pane costs, model breakdowns, and unattributed usage', async ({ page }, testInfo) => {
   await installElectronApiMock(page, {
     initialProjects: [project],

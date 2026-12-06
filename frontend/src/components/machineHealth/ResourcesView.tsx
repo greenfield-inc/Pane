@@ -560,9 +560,13 @@ function SideSwitch({ side, onSelect }: { side: ResourcesSide; onSelect: (side: 
     <div role="group" aria-label="Page view" className="inline-flex divide-x divide-border-primary overflow-hidden rounded-md border border-border-primary">
       {SIDES.map(option => (
         <button key={option.side} type="button" aria-pressed={side === option.side} onClick={() => onSelect(option.side)}
-          className={cn('h-9 whitespace-nowrap px-3 text-xl font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive',
-            side === option.side ? 'bg-surface-tertiary text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
-          {option.label}
+          className={cn('grid h-9 place-items-center whitespace-nowrap px-3 text-xl outline-none focus-visible:ring-2 focus-visible:ring-inset',
+            side === option.side
+              ? 'bg-interactive font-semibold text-text-on-interactive focus-visible:ring-text-on-interactive'
+              : 'font-normal text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:ring-interactive')}>
+          <span className="col-start-1 row-start-1">{option.label}</span>
+          {/* Holds the selected weight's width, so selecting an option shifts nothing. */}
+          <span className="invisible col-start-1 row-start-1 font-semibold" aria-hidden="true">{option.label}</span>
         </button>
       ))}
     </div>
