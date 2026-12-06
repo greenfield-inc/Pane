@@ -184,7 +184,7 @@ interface ElectronAPI {
     addSource: (input: string) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileSourceLookup>>;
     removeSource: (input: string) => Promise<IPCResponse<{ removed: string }>>;
     /** Installs one profile (P-12, Q-4); `restore` brings a kept fork's edits back. */
-    install: (ref: string, options?: { restore?: boolean }) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileInstallResult>>;
+    install: (ref: string, options?: import('../../../shared/types/profileCatalog').ProfileInstallOptions) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileInstallResult>>;
     /** Uninstalls one profile (`plugin/profile`) or a whole plugin (its name). */
     uninstall: (ref: string) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileUninstallResult>>;
   };

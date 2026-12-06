@@ -1,4 +1,4 @@
-import type { ProfileCatalog, ProfileCatalogProfile, ProfileCatalogSource, ProfileSourceLookup } from '../../../../../shared/types/profileCatalog';
+import type { ProfileCatalog, ProfileCatalogPlugin, ProfileCatalogProfile, ProfileCatalogSource, ProfileInstallExpect, ProfileRemovedFork, ProfileSourceLookup } from '../../../../../shared/types/profileCatalog';
 import { pluginManagementOf, type ProfilesOverview } from '../../../../../shared/types/profileEditor';
 import { profileDisplayName } from '../../../utils/profileAvatar';
 
@@ -141,4 +141,29 @@ export function uninstallTargetFor(overview: ProfilesOverview | null, ref: strin
   const title = profileName ? shown.find(entry => entry.ref === ref)?.title : plugin.name;
   if (!title) return undefined;
   return { ref, title, plugin: plugin.name, shown, mine: pluginManagementOf(plugin).managedBy === 'me', bundled: plugin.bundled };
+}
+
+/**
+ * What the preview's Install sends, so main installs exactly the plugin it shows (#1916 review): its
+ * source, folder and folder tree, and the source's commit when Pane knows it. Undefined when the
+ * listing doesn't say its tree; main then refuses and asks for a refresh.
+ */
+export function installExpect(catalog: ProfileCatalog, profile: ProfileCatalogProfile): ProfileInstallExpect | undefined {
+  const plugin = catalog.plugins.find(entry => entry.name === profile.plugin && entry.source === profile.source);
+  if (!plugin?.tree) return undefined;
+  const expect: ProfileInstallExpect = { source: plugin.source, path: plugin.path, tree: plugin.tree };
+  const commit = catalog.sources.find(source => source.key === plugin.source)?.commit;
+  if (commit) expect.commit = commit;
+  return expect;
+}
+
+/**
+ * The preview's main action: bring your edits back (a kept fork, offered until its restore is saved,
+ * even once a restore stopped part way left the plugin installed), Uninstall, or Install.
+ */
+export function previewAction(profile: ProfileCatalogProfile, plugin: ProfileCatalogPlugin | undefined, kept: ProfileRemovedFork | undefined): 'restore' | 'uninstall' | 'install' {
+  if (kept?.restoring) return 'restore';
+  if (profile.installed) return 'uninstall';
+  if (kept && plugin?.installedVersion === undefined) return 'restore';
+  return 'install';
 }

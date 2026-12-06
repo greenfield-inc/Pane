@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ProfileCatalog, ProfileCatalogProfile } from '../../../../../shared/types/profileCatalog';
-import { catalogFooter, catalogPicture, lookupText, refreshedLine, runsAs, sourceProblems, visibleProfiles } from './browseProfiles';
+import { catalogFooter, catalogPicture, installExpect, lookupText, previewAction, refreshedLine, runsAs, sourceProblems, visibleProfiles } from './browseProfiles';
 import { CatalogCard } from './BrowseProfilesView';
 import { useProfileCatalogStore } from '../../../stores/profileCatalogStore';
 
@@ -69,6 +69,31 @@ describe('Browse profiles cards (T-164 state 5)', () => {
   it('says what a profile runs', () => {
     expect(runsAs({ harness: 'claude', model: 'opus', effort: 'high' })).toBe('claude · opus · high effort');
     expect(runsAs({})).toBe('');
+  });
+});
+
+describe('Browse profiles preview Install (#1916 review)', () => {
+  it('sends the source, folder and folder tree the preview shows, and the commit when known', () => {
+    const catalog: ProfileCatalog = {
+      ...CATALOG,
+      sources: CATALOG.sources.map(source => (source.key === 'github.com/acme/agent-plugins' ? { ...source, commit: 'c0ffee1' } : source)),
+      plugins: CATALOG.plugins.map(plugin => (plugin.name === 'acme-support' ? { ...plugin, tree: 'a1a1a1' } : plugin)),
+    };
+    const billing = catalog.profiles.find(entry => entry.ref === 'acme-support/billing');
+    if (!billing) throw new Error('Expected billing');
+    expect(installExpect(catalog, billing)).toEqual({ source: 'github.com/acme/agent-plugins', path: 'plugins/acme-support', tree: 'a1a1a1', commit: 'c0ffee1' });
+    // A listing that doesn't say its tree sends none, and main refuses.
+    expect(installExpect(CATALOG, billing)).toBeUndefined();
+  });
+
+  it('keeps offering your edits back while a restore is unfinished, even with the plugin installed', () => {
+    const billing = profile('acme-support/billing', { installed: true });
+    const installed = { ...CATALOG.plugins[1], installedVersion: '0.2.0' };
+    const kept = { plugin: 'acme-support', removedAt: NOW, expiresAt: NOW + 1 };
+    expect(previewAction(billing, installed, { ...kept, restoring: true })).toBe('restore');
+    expect(previewAction(billing, installed, kept)).toBe('uninstall');
+    expect(previewAction(profile('acme-support/billing'), CATALOG.plugins[1], kept)).toBe('restore');
+    expect(previewAction(profile('acme-support/billing'), CATALOG.plugins[1], undefined)).toBe('install');
   });
 });
 

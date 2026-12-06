@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, ExternalLink, MoreHorizontal, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
-import type { ProfileCatalog, ProfileCatalogProfile, ProfileCatalogSource, ProfileSourceLookup } from '../../../../../shared/types/profileCatalog';
+import type { ProfileCatalog, ProfileCatalogProfile, ProfileCatalogSource, ProfileInstallOptions, ProfileSourceLookup } from '../../../../../shared/types/profileCatalog';
 import { useProfileCatalogStore } from '../../../stores/profileCatalogStore';
 import { useProfilesStore } from '../../../stores/profilesStore';
 import { cn } from '../../../utils/cn';
@@ -10,7 +10,7 @@ import { Button } from '../../ui/Button';
 import { Dropdown, DropdownMenuItem, type DropdownItem } from '../../ui/Dropdown';
 import { TODOS_HEADER_BUTTON } from '../../todos/todoStyles';
 import { ProfileAvatar } from '../ProfileAvatar';
-import { catalogFooter, catalogPicture, catalogTitle, lookupText, refreshedLine, runsAs, sourceProblems, uninstallTargetFor, visibleProfiles, type UninstallTarget } from './browseProfiles';
+import { catalogFooter, catalogPicture, catalogTitle, installExpect, lookupText, previewAction, refreshedLine, runsAs, sourceProblems, uninstallTargetFor, visibleProfiles, type UninstallTarget } from './browseProfiles';
 import { UninstallProfileDialog } from './UninstallProfileDialog';
 
 /**
@@ -200,13 +200,19 @@ function CatalogPreview({ profile, catalog, onClose, notify }: { profile: Profil
   const kept = catalog.removedForks.find(fork => fork.plugin === profile.plugin);
   const working = busy === profile.ref;
   const runs = runsAs(profile);
+  const action = previewAction(profile, plugin, kept);
   // The whole plugin (P-12): in the preview's overflow menu, for an installed plugin that isn't Pane's own.
   const pluginTarget = plugin?.installedVersion !== undefined ? uninstallTargetFor(overview, profile.plugin) : undefined;
 
   const run = async (restore?: boolean) => {
     setError(null);
     try {
-      const result = await install(profile.ref, restore ? { restore: true } : undefined);
+      // Exactly the plugin this preview shows: main refuses a fetch whose folder differs from it.
+      const options: ProfileInstallOptions = {};
+      const expect = installExpect(catalog, profile);
+      if (expect) options.expect = expect;
+      if (restore) options.restore = true;
+      const result = await install(profile.ref, options);
       notify(`Installed ${catalogTitle(profile)}${result.restored ? ' with your edits' : ''}. Pick it in New, or start a Session from its page.`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -279,7 +285,7 @@ function CatalogPreview({ profile, catalog, onClose, notify }: { profile: Profil
             </button>
           )}
           <span className="flex-1" />
-          {profile.installed ? (
+          {action === 'uninstall' ? (
             <Button
               type="button"
               variant="secondary"
@@ -294,7 +300,7 @@ function CatalogPreview({ profile, catalog, onClose, notify }: { profile: Profil
             >
               Uninstall
             </Button>
-          ) : kept && !plugin?.installedVersion ? (
+          ) : action === 'restore' ? (
             <>
               <Button type="button" variant="secondary" size="sm" disabled={working} onClick={() => { void run(false); }} data-testid="profiles-browse-install-fresh">Install without edits</Button>
               <Button type="button" size="sm" disabled={working} onClick={() => { void run(true); }} data-testid="profiles-browse-install-restore">{working ? 'Installing…' : 'Install with my edits'}</Button>

@@ -1438,7 +1438,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       });
       const catalog = {
         sources: [{ repository: 'https://github.com/acme/agent-plugins', key: acme, label: 'acme/agent-plugins', owner: 'acme', kind: 'added' as const, branch: 'main', refreshedAt: Date.now() }],
-        plugins: [{ name: 'acme-support', version: '0.2.0', path: 'plugins/acme-support', source: acme, profiles: ['billing', 'disputes'] }],
+        plugins: [{ name: 'acme-support', version: '0.2.0', path: 'plugins/acme-support', source: acme, profiles: ['billing', 'disputes'], tree: '5e1f00d5e1f00d5e1f00d5e1f00d5e1f00d5e1f0' }],
         profiles: [catalogProfile('billing', 'Billing', 'Refunds and invoices', { skills: ['refunds', 'tone'], recommended: true }), catalogProfile('disputes', 'Disputes', 'Chargebacks and disputes')],
         github: { signedIn: true, remaining: 4962, limit: 5000 },
         removedForks: [],
@@ -1668,12 +1668,16 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           catalog.profiles = catalog.profiles.filter(entry => entry.source !== key);
           return ok({ removed: key });
         },
-        install: (ref: string) => {
+        install: (ref: string, options?: { expect?: { source: string; path: string; tree: string } }) => {
           const entry = catalog.profiles.find(item => item.ref === ref);
           if (!entry) return Promise.resolve({ success: false, error: `None of your sources lists ${ref}.` });
+          // As main does: a preview's Install names exactly the plugin it showed (#1916 review).
+          const listedPlugin = catalog.plugins.find(item => item.name === entry.plugin);
+          if (options?.expect?.tree !== listedPlugin?.tree || options?.expect?.source !== entry.source || options?.expect?.path !== listedPlugin?.path) {
+            return Promise.resolve({ success: false, error: 'The plugin has changed since Browse profiles listed it, so Pane didn\'t install what you haven\'t seen. Nothing was installed.' });
+          }
           entry.installed = true;
           // The plugin is now in Profiles too, managed by its source, showing the profiles installed.
-          const listedPlugin = catalog.plugins.find(item => item.name === entry.plugin);
           if (listedPlugin) Object.assign(listedPlugin, { installedVersion: '0.2.0' });
           const installed = catalog.profiles.filter(item => item.plugin === entry.plugin && item.installed);
           state.overview.plugins = state.overview.plugins.filter(item => item.name !== entry.plugin);

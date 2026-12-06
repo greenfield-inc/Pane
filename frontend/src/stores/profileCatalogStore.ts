@@ -5,6 +5,7 @@ import {
   profileSourceLookupSchema,
   profileUninstallResultSchema,
   type ProfileCatalog,
+  type ProfileInstallOptions,
   type ProfileInstallResult,
   type ProfileSourceLookup,
   type ProfileUninstallResult,
@@ -37,7 +38,7 @@ interface ProfileCatalogState {
   select: (ref: string | null) => void;
   setQuery: (query: string) => void;
   setSource: (source: string) => void;
-  install: (ref: string, options?: { restore?: boolean }) => Promise<ProfileInstallResult>;
+  install: (ref: string, options?: ProfileInstallOptions) => Promise<ProfileInstallResult>;
   uninstall: (ref: string) => Promise<ProfileUninstallResult>;
   lookup: (input: string) => Promise<ProfileSourceLookup>;
   addSource: (input: string) => Promise<ProfileSourceLookup>;
