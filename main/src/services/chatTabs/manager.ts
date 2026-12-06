@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { mkdir, rename, writeFile } from 'fs/promises';
 import path from 'path';
 import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, SessionInfo, SessionUpdate } from '@agentclientprotocol/sdk';
 import type { AgentState, PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
@@ -18,7 +19,7 @@ import { SentMessages } from './sentMessages';
 import { agentContent, contentTexts, promptContent, type PromptBody } from './skillDispatch';
 import { agentConfig, agentLabel } from '../../../../shared/agents';
 import { dividerProfiles, launchProfileRef } from '../../../../shared/agentProfiles';
-import { chatPausedViewSchema } from '../../../../shared/types/chatTabDecoders';
+import { chatPausedViewSchema, type ChatPausedView } from '../../../../shared/types/chatTabDecoders';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { sessionMovingError } from '../../../../shared/types/sessionMove';
 import { promptForAgent } from '../../../../shared/types/paneChat';
@@ -93,6 +94,8 @@ export interface ChatTabManagerOptions {
 interface Tab {
   /** The public generation: viewers drop any state older than the newest they saw, so it only grows. */
   generation: number;
+  /** Whether the last turn that ended ended with text the person can read; sent with the next idle status, then forgotten. */
+  turnEndedWithText?: boolean;
   /** The live runtime's generation; 0 once released, so late callbacks from a stopped runtime are ignored. */
   run: number;
   runtime?: ChatTabRuntime;
@@ -131,9 +134,27 @@ interface Tab {
   switching?: Promise<void>;
   /** `stop` is ending the agent; a start or a Reload or Switch waits for it (review F-6). */
   stopping?: Promise<void>;
+  /** A save of the newest window to `recent.json` is due (F-lite). */
+  recentTimer?: ReturnType<typeof setTimeout>;
+  /** The save of `recent.json` in flight; saves run one at a time, and close waits for it. */
+  recentSaving?: Promise<void>;
+  /** `recent.json` was read for this tab already (found or not). */
+  recentRead?: boolean;
+  /**
+   * The newest window `recent.json` held, shown only by a view of a tab whose agent has not
+   * started since launch (the sidebar cursor's peek). History, export and last-message
+   * readers never see it, so what they answer does not depend on where the sidebar went.
+   */
+  recent?: ChatTabTranscript;
+  /** close() ran: nothing is saved for this tab any more. */
+  closed?: boolean;
 }
 
 const DEFAULT_VIEW_LIMIT = 200;
+/** How long after a tab goes idle its newest window is saved (F-lite). */
+const RECENT_SAVE_DELAY_MS = 1000;
+/** Makes each `recent.json` temporary file name unique within this process. */
+let recentWrites = 0;
 /** Time rows kept per conversation; older turns lose theirs after a restart. */
 const TURN_TIMES_LIMIT = 200;
 const RECEIPT_LIMIT = 256;
@@ -172,6 +193,8 @@ export class ChatTabManager {
     const state = this.required(panelId);
     const tab = this.tab(panelId);
     if (start && !readOnlyPaneCaller() && !tab.runtime && !tab.starting && state.status !== 'stopped') void this.ensure(panelId).catch(() => undefined);
+    // A tab whose agent is not running shows the newest messages it saved (F-lite), without starting it.
+    if (!tab.transcript && !tab.held) this.loadRecent(panelId, tab);
     return this.snapshot(panelId, state, tab, limit);
   }
 
@@ -199,6 +222,11 @@ export class ChatTabManager {
     if (!tab.held) return tab.transcript?.last(role, accept);
     const found = [...(tab.held?.messages ?? [])].reverse().find(message => message.role === role && accept(message));
     return found && structuredClone(found);
+  }
+
+  /** Whether the tab is paused (its agent stopped by a pause, not a problem). */
+  isPaused(panelId: string): boolean {
+    return this.options.store.state(panelId)?.paused !== undefined;
   }
 
   /** The tab's status as agent status (sidebar, tabs, runpane), without starting it. */
@@ -844,7 +872,14 @@ export class ChatTabManager {
     await this.end(tab);
     tab.transcript?.dispose();
     this.bodies.clear(panelId);
-    try { rmSync(this.pausedFile(panelId), { force: true }); } catch (error) { console.warn(`[ChatTabs] ${panelId}: could not remove its paused view:`, error); }
+    clearTimeout(tab.recentTimer);
+    tab.recentTimer = undefined;
+    tab.closed = true;
+    // A save already writing finishes first, so it cannot put the file back after it is removed.
+    await tab.recentSaving?.catch(() => undefined);
+    for (const file of [this.pausedFile(panelId), this.recentFile(panelId)]) {
+      try { rmSync(file, { force: true }); } catch (error) { console.warn(`[ChatTabs] ${panelId}: could not remove ${path.basename(file)}:`, error); }
+    }
     this.tabs.delete(panelId);
     this.options.onClosed?.(panelId);
   }
@@ -887,6 +922,12 @@ export class ChatTabManager {
     tab.generation = tab.run = this.lastGeneration = Math.max(Date.now(), this.lastGeneration + 1);
     // Viewers keep seeing the conversation while the restart replays it.
     if (tab.transcript && tab.transcript.count() > 0) tab.held = tab.transcript.snapshot(DEFAULT_VIEW_LIMIT);
+    else if (!tab.held) {
+      // The first start since launch shows the saved window while the agent replays, as a restart does.
+      this.loadRecent(panelId, tab);
+      tab.held = tab.recent;
+    }
+    tab.recent = undefined;
     tab.transcript?.dispose();
     tab.transcript = undefined;
     tab.notice = undefined;
@@ -1177,6 +1218,8 @@ export class ChatTabManager {
   /** Ends a turn in the transcript and saves its time row, so a restart's replay shows it again. */
   private endTurn(panelId: string, tab: Tab, marker: TurnMarker): ChatTabEvent | undefined {
     const ended = tab.transcript?.endTurn(marker);
+    // Taken now, before the marker row and before the next prompt drains: the idle status carries it.
+    if (!tab.loading) tab.turnEndedWithText = ended?.endedWithText ?? false;
     const saved = ended?.saved;
     // A turn that ends while history replays is the agent's own, already saved: its rows come back from the replay.
     if (saved && !tab.loading) {
@@ -1199,6 +1242,61 @@ export class ChatTabManager {
     } catch (error) {
       // Only the look after a Pane restart depends on it; the tab still pauses and resumes.
       console.warn(`[ChatTabs] ${panelId}'s paused view was not saved: ${reasonOf(error)}`);
+    }
+  }
+
+  private recentFile(panelId: string): string { return path.join(this.options.spoolDirectory, safeName(panelId), 'recent.json'); }
+
+  /**
+   * F-lite (T-87): the newest window of a replayed conversation, saved beside the tab's
+   * spool each time it goes idle, so a reader can show a tab whose agent is not running
+   * (a Session the sidebar cursor passes over) without starting it. Read-only for every
+   * reader; the agent's own session store stays authoritative and replaces it on start.
+   */
+  private saveRecentSoon(panelId: string, tab: Tab): void {
+    if (tab.recentTimer) return;
+    tab.recentTimer = setTimeout(() => {
+      tab.recentTimer = undefined;
+      const previous = tab.recentSaving ?? Promise.resolve();
+      const saving = previous.then(() => this.saveRecent(panelId, tab));
+      tab.recentSaving = saving;
+      void saving.finally(() => { if (tab.recentSaving === saving) tab.recentSaving = undefined; });
+    }, RECENT_SAVE_DELAY_MS);
+    tab.recentTimer.unref?.();
+  }
+
+  private async saveRecent(panelId: string, tab: Tab): Promise<void> {
+    const sessionId = this.options.store.state(panelId)?.acpSessionId;
+    const transcript = tab.transcript;
+    if (tab.closed || !sessionId || !transcript || !replayed(tab) || transcript.count() === 0) return;
+    const file = this.recentFile(panelId);
+    const saved: ChatPausedView = { sessionId, held: boundedWindow(transcript.snapshot(DEFAULT_VIEW_LIMIT)) };
+    if (tab.shown) saved.shown = tab.shown;
+    try {
+      await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      // Written whole, then renamed: a reader never sees half a file.
+      const temporary = `${file}.${process.pid}.${++recentWrites}.tmp`;
+      await writeFile(temporary, JSON.stringify(saved), { mode: 0o600 });
+      await rename(temporary, file);
+    } catch (error) {
+      // Only a peek at a stopped tab reads it; the conversation itself is unaffected.
+      console.warn(`[ChatTabs] ${panelId}'s recent messages were not saved: ${reasonOf(error)}`);
+    }
+  }
+
+  private loadRecent(panelId: string, tab: Tab): void {
+    if (tab.recentRead) return;
+    tab.recentRead = true;
+    const state = this.options.store.state(panelId);
+    if (!state?.acpSessionId) return;
+    try {
+      const saved = decodeOptionalBoundary(JSON.parse(readFileSync(this.recentFile(panelId), 'utf8')), chatPausedViewSchema);
+      // Saved for another conversation (Switch, /clear): not this one's messages.
+      if (!saved || saved.sessionId !== state.acpSessionId) return;
+      tab.recent = { ...saved.held, panelId, generation: 0 };
+      if (saved.shown && !tab.shown) tab.shown = saved.shown;
+    } catch {
+      // Nothing saved yet: the tab shows its messages once its agent starts.
     }
   }
 
@@ -1280,6 +1378,8 @@ export class ChatTabManager {
     // A stopped tab offers nothing; a starting or paused one keeps showing what its agent last offered.
     const shown = state.status === 'stopped' ? undefined : tab.shown;
     const ready = tab.transcript && replayed(tab);
+    // A tab not started since launch shows the window it saved last (F-lite).
+    const shownHeld = tab.held ?? (tab.transcript ? undefined : tab.recent);
     const permissions = runtime ? runtime.permissions().map(permission => ({
       id: permission.id, generation: tab.generation,
       title: permission.request.toolCall.title ?? 'Approval needed',
@@ -1297,8 +1397,8 @@ export class ChatTabManager {
       controls: shown?.controls ?? [], commands: shown?.commands ?? [],
       permissions, questions, queue: state.queue ?? [],
       // While history replays the window is incomplete; viewers fetch it once the tab has started.
-      transcript: limit <= 0 ? undefined : ready ? tab.transcript!.snapshot(limit) : tab.held && heldWindow(tab.held, limit),
-      messageCount: ready || !tab.held ? tab.transcript?.count() ?? 0 : tab.held.start + tab.held.messages.length,
+      transcript: limit <= 0 ? undefined : ready ? tab.transcript!.snapshot(limit) : shownHeld && heldWindow(shownHeld, limit),
+      messageCount: ready || !shownHeld ? tab.transcript?.count() ?? 0 : shownHeld.start + shownHeld.messages.length,
       ...extras(state, runtime),
     };
     if (state.banner) view.banner = state.banner;
@@ -1328,6 +1428,7 @@ export class ChatTabManager {
     if (tab.published === agentState) return;
     const previous = tab.published;
     tab.published = agentState;
+    if (agentState === 'idle') this.saveRecentSoon(panelId, tab);
     const panel = this.options.store.panel(panelId);
     if (!panel) return;
     const event: PanelAgentStatusEvent = {
@@ -1335,6 +1436,9 @@ export class ChatTabManager {
       reason: agentState === 'blocked' ? view.problem?.message ?? (view.questions.length ? 'Agent asked a question' : 'Agent asked for approval') : null,
       workedVisibly: agentState === 'idle' ? previous === 'working' : undefined,
     };
+    // A turn that ended: whether it ended with text the person can read (unread Sessions, T-117).
+    if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnEndedWithText ?? false;
+    if (agentState === 'idle') tab.turnEndedWithText = undefined;
     this.options.send('panel:agentStatus', event);
     this.options.onStatus?.(event);
   }

@@ -21,6 +21,8 @@ import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { browserFileContext } from '../services/browserFileContext';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
+import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
+import { refuseRemoteProfileChange } from './sessionProfileCaller';
 import { paneInactiveSince, parseSessionTimestampMs } from '../services/paneInactivity';
 import { chatPanelIdsOf, chatTabsNotPausedNote, panesWithStoppedRunScripts, pausePanes, restartRunScripts, terminalPanelIdsOf } from '../services/panePause';
 import { isOrchestrationInternalSessionId, resolveSessionRetention } from '../../../shared/types/orchestrationSession';
@@ -55,6 +57,7 @@ import { detectAgentState } from '../services/agentStatus/manifestEngine';
 import { getManifestForAgent, CURSOR_MANIFEST } from '../services/agentStatus/manifests';
 import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
 import { agentTranscripts, type TranscriptLocator } from '../services/agentTranscript';
+import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
 import {
   AGENT_REPORT_STATES,
   journalAgentReport,
@@ -227,6 +230,8 @@ import type {
   RunpaneInboxListResult,
   RunpaneSessionListResult,
   RunpaneSessionResult,
+  RunpaneSessionProfileReloadResult,
+  RunpaneSessionProfileSwitchResult,
   RunpaneRemoteAssociationResult,
   RunpaneSessionOverviewResult,
   RunpaneSessionSelector,
@@ -259,6 +264,7 @@ import type {
   OrchestrationSessionRecord,
   OrchestrationSessionSelector,
   OrchestrationSessionUpdateInput,
+  OrchestrationSessionProfileSwitchCommand,
   OrchestrationPaneOverview,
 } from '../../../shared/types/orchestrationSession';
 import type { AppConfig } from '../types/config';
@@ -301,6 +307,8 @@ const RUNPANE_CHANNELS = [
   'runpane:sessions:get',
   'runpane:sessions:update',
   'runpane:sessions:set-agent',
+  'runpane:sessions:switch-profile',
+  'runpane:sessions:reload-profile',
   'runpane:sessions:associate',
   'runpane:sessions:associate-remote',
   'runpane:panes:overview',
@@ -439,6 +447,8 @@ const MUTATING_RUNPANE_ACTIONS = new Set([
   'sessions:create',
   'sessions:update',
   'sessions:set-agent',
+  'sessions:switch-profile',
+  'sessions:reload-profile',
   'sessions:associate',
   'sessions:detach',
 ]);
@@ -822,6 +832,25 @@ export function registerRunpaneHandlers(
       const view = await manager.setAgent(normalized.selector, normalized.agent);
       return { ok: true, session: view.session, panelId: view.panel.id, internalSessionId: view.internalSession.id };
     }, result => ({ resultCount: 1, panelId: result.panelId }));
+  });
+
+  // T-171: the menu's Switch and Reload profile for the CLI and agents, with the menu's checks; local callers only.
+  commandRegistry.register('runpane:sessions:switch-profile', async (request: PaneCommandValue): Promise<RunpaneSessionProfileSwitchResult> => {
+    return withRunpaneAction(services, 'sessions:switch-profile', {}, async () => {
+      refuseRemoteProfileChange('The Session was not switched.');
+      const normalized = parseOrchestrationSessionProfileSwitchRequest(request);
+      const result = await requireOrchestrationSessionManager(services).switchProfileByCommand(normalized.selector, normalized.command, 'agent');
+      return { ok: true, ...result };
+    }, _result => ({ resultCount: 1 }));
+  });
+
+  commandRegistry.register('runpane:sessions:reload-profile', async (request: PaneCommandValue): Promise<RunpaneSessionProfileReloadResult> => {
+    return withRunpaneAction(services, 'sessions:reload-profile', {}, async () => {
+      refuseRemoteProfileChange('Nothing was reloaded.');
+      if (!isRecord(request)) throw new Error('Session reload-profile request must be an object');
+      const result = await requireOrchestrationSessionManager(services).reloadProfileByCommand(parseOrchestrationSessionSelector(request.selector), 'agent');
+      return { ok: true, ...result };
+    }, _result => ({ resultCount: 1 }));
   });
 
   commandRegistry.register('runpane:sessions:associate', async (request: PaneCommandValue): Promise<RunpaneSessionResult> => {
@@ -4521,24 +4550,6 @@ async function waitForTranscriptDelivery(probe: DeliveryProbe, timeoutMs: number
   return undefined;
 }
 
-/** Where the panel's agent writes its transcript; undefined for other panels or a Pane with no worktree. */
-function panelTranscriptLocator(
-  panel: ToolPanel,
-  cwd: string | undefined,
-  agentType: RunpaneAgentId | undefined,
-): TranscriptLocator | undefined {
-  if (!cwd || (agentType !== 'claude' && agentType !== 'codex')) return undefined;
-  const current = panelManager.getPanel(panel.id) ?? panel;
-  const customState = isRecord(current.state?.customState) ? current.state.customState : {};
-  const createdAt = Date.parse(panel.metadata?.createdAt ?? '');
-  return {
-    agent: agentType,
-    cwd,
-    sessionId: optionalString(customState.agentSessionId),
-    notBeforeMs: Number.isNaN(createdAt) ? undefined : createdAt,
-  };
-}
-
 /** A delivery probe for a Claude or Codex composer; other panels have none. */
 function composerDeliveryProbe(
   panel: ToolPanel,
@@ -5055,6 +5066,34 @@ function parseOrchestrationSessionAgentRequest(value: PaneCommandValue): Orchest
   const selector = parseOrchestrationSessionSelector(value.selector);
   const agent = decodeBoundary(value.agent, configuredAgentSchema);
   return { selector, agent };
+}
+
+const profileSwitchRequestSchema = boundary.object({
+  profile: boundary.refine(boundary.nonEmptyString, value => PROFILE_REF_PATTERN.test(value), 'expected an Agent Farm profile such as greenfield/orchestrator'),
+  variant: boundary.optional(boundary.refine(boundary.nonEmptyString, value => /^[a-z][a-z0-9_-]*$/u.test(value), 'expected a variant name such as fast')),
+  agent: boundary.optional(configuredAgentSchema),
+  newConversation: boundary.optional(boundary.boolean),
+  expectedRevision: boundary.optional(boundary.number),
+});
+
+/** `sessions switch-profile` (T-171): `variant` is sugar for `profile:variant`, refused when the profile names another. */
+interface OrchestrationSessionProfileSwitchDaemonRequest {
+  selector: RunpaneSessionSelector;
+  command: OrchestrationSessionProfileSwitchCommand;
+}
+
+function parseOrchestrationSessionProfileSwitchRequest(value: PaneCommandValue): OrchestrationSessionProfileSwitchDaemonRequest {
+  if (!isRecord(value)) throw new Error('Session switch-profile request must be an object');
+  const selector = parseOrchestrationSessionSelector(value.selector);
+  const request = decodeBoundary({ profile: value.profile, variant: value.variant, agent: value.agent, newConversation: value.newConversation, expectedRevision: value.expectedRevision }, profileSwitchRequestSchema);
+  const [base, named] = request.profile.split(':');
+  if (request.variant && named && named !== request.variant) {
+    throw new PaneError('SESSION_PROFILE_VARIANT_CONFLICT', `${request.profile} names the variant ${named}, and --variant names ${request.variant}. The Session was not switched.`, `Name one variant: --profile ${base}:${request.variant}, or leave out --variant.`);
+  }
+  const command: OrchestrationSessionProfileSwitchCommand = { ref: request.variant ? `${base}:${request.variant}` : request.profile, newConversation: request.newConversation === true };
+  if (request.agent) command.agent = request.agent;
+  if (request.expectedRevision !== undefined) command.expectedRevision = request.expectedRevision;
+  return { selector, command };
 }
 
 interface OrchestrationSessionAssociationRequest {

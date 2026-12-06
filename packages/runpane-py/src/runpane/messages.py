@@ -80,7 +80,7 @@ def describe(message: Dict[str, Any]) -> str:
 def wait_for_message_reply(parsed: Any, ref: str) -> int:
     """`--await-reply` and `runpane messages wait`: block until the first reply comes, print it, exit 0; 124 after --timeout. Pane types it into the tab too."""
     request: Dict[str, Any] = {"message": ref}
-    if parsed.wait_timeout_ms:
+    if parsed.wait_timeout_ms is not None:
         request["timeoutMs"] = parsed.wait_timeout_ms
     result = invoke_daemon("runpane:messages:wait", [request], pane_dir=parsed.pane_dir, timeout_ms=math.inf)
     reply = result.get("reply")

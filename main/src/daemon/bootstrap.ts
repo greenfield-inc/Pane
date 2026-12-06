@@ -36,7 +36,7 @@ import { profilesEnabled, readProfilesSwitchFrom } from '../services/agentFarm/p
 import { applyManagedAgentsMdSetting } from '../services/agentContextManager';
 import type { AppConfig } from '../types/config';
 import { PaneChatManager } from '../services/paneChatManager';
-import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { hostSessionTerminals, OrchestrationSessionManager } from '../services/orchestrationSessionManager';
 import { SessionSnapshotService } from '../services/sessionSnapshots';
 import { hostSnapshotSources } from '../services/sessionSnapshotSources';
 import { TaskQueue } from '../services/taskQueue';
@@ -417,6 +417,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     gitStatusManager,
   );
   orchestrationSessionManager.liveActivity.start();
+  // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
+  orchestrationSessionManager.attachTerminals(hostSessionTerminals());
   orchestrationSessionManager.watchProfileChanges();
   await orchestrationSessionManager.initialize().catch(error => {
     // Keep the rest of Pane available when a previously-written Session store

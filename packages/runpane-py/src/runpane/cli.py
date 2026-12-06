@@ -87,6 +87,8 @@ from .local_control import (
     run_sessions_list,
     run_sessions_overview,
     run_sessions_set_agent,
+    run_sessions_switch_profile,
+    run_sessions_reload_profile,
     run_sessions_update,
     run_sessions_pin,
     run_watch,
@@ -188,6 +190,10 @@ AUTOPILOT_ITEM_COMMANDS = {"autopilot answer", "autopilot close", "autopilot rew
 # Flags one command owns; on any other they are refused rather than ignored.
 # Flags only some commands own; on any other they are refused rather than ignored.
 FLAG_OWNERS = {
+    "--profile": ("sessions switch-profile",),
+    "--variant": ("sessions switch-profile",),
+    "--new-conversation": ("sessions switch-profile",),
+    "--expect-revision": ("sessions switch-profile",),
     "--relays": ("notify",),
     "--about-session": ("notify",),
     "--questions": ("notify", "report"),
@@ -365,6 +371,11 @@ class ParsedArgs:
     # links create: print the https://runpane.com/open form of a start link.
     web: bool = False
     expect_report: Optional[bool] = None
+    # sessions switch-profile (T-171): the profile, its variant, new-conversation consent and the stale-read guard.
+    switch_profile: Optional[str] = None
+    switch_variant: Optional[str] = None
+    new_conversation: bool = False
+    expected_revision: Optional[int] = None
     wait_for_result: bool = False
     wait_timeout_ms: Optional[int] = None
     all: bool = False
@@ -1239,6 +1250,9 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--read-only":
         parsed.read_only = True
         return
+    if flag == "--new-conversation":
+        parsed.new_conversation = True
+        return
     if flag in ("--expect-report", "--no-expect-report"):
         expect_report = flag == "--expect-report"
         if parsed.expect_report is (not expect_report):
@@ -1377,6 +1391,15 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         return
     if flag == "--tool-command":
         parsed.tool_command = value
+        return
+    if flag == "--profile":
+        parsed.switch_profile = value
+        return
+    if flag == "--variant":
+        parsed.switch_variant = value
+        return
+    if flag == "--expect-revision":
+        parsed.expected_revision = parse_non_negative_int_flag(flag, value)
         return
     if flag == "--agent-farm":
         parsed.agent_farm = value
@@ -1975,6 +1998,8 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "sessions pause": lambda parsed, context: run_pause(parsed, "session", "pause"),
     "sessions resume": lambda parsed, context: run_pause(parsed, "session", "resume"),
     "sessions set-agent": lambda parsed, context: run_sessions_set_agent(parsed),
+    "sessions switch-profile": lambda parsed, context: run_sessions_switch_profile(parsed),
+    "sessions reload-profile": lambda parsed, context: run_sessions_reload_profile(parsed),
     "sessions associate": lambda parsed, context: run_sessions_associate(parsed),
     "sessions detach": lambda parsed, context: run_sessions_detach(parsed),
     "sessions overview": lambda parsed, context: run_sessions_overview(parsed),

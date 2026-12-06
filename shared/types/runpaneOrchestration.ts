@@ -10,6 +10,8 @@ import type { Loop, LoopSchedulePreview } from './loop';
 import type {
   OrchestrationSessionArchivedPanes,
   OrchestrationSessionOverview,
+  OrchestrationSessionProfileReload,
+  OrchestrationSessionProfileSwitch,
   OrchestrationSessionRecord,
 } from './orchestrationSession';
 
@@ -42,6 +44,16 @@ export interface RunpaneSessionResult {
   internalSessionId?: string;
   /** On `sessions update` with `archived: true`: what happened to each associated Pane. */
   panes?: OrchestrationSessionArchivedPanes;
+}
+
+/** `runpane sessions switch-profile` (T-171): what the switch did, and `previous` to switch back to. */
+export interface RunpaneSessionProfileSwitchResult extends OrchestrationSessionProfileSwitch {
+  ok: true;
+}
+
+/** `runpane sessions reload-profile` (T-171). */
+export interface RunpaneSessionProfileReloadResult extends OrchestrationSessionProfileReload {
+  ok: true;
 }
 
 export interface RunpaneSessionOverviewResult extends OrchestrationSessionOverview {

@@ -2919,6 +2919,38 @@ const CONTRACT_SECTION_11 = [
     "localControl": true
   },
   {
+    "name": "sessions switch-profile",
+    "summary": "Switch the Agent Farm profile a Session's agent runs, as the Session's Switch profile menu does.",
+    "usage": [
+      "runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "core",
+      "sessions"
+    ],
+    "jsonSchemas": [
+      "sessionProfileSwitchResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "sessions reload-profile",
+    "summary": "Reload a Session's profile: its agent takes the profile's current files and keeps its conversation.",
+    "usage": [
+      "runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "core",
+      "sessions"
+    ],
+    "jsonSchemas": [
+      "sessionProfileReloadResult"
+    ],
+    "localControl": true
+  },
+  {
     "name": "sessions associate",
     "summary": "Associate a user-visible Pane with a named Session.",
     "usage": [
@@ -4325,6 +4357,21 @@ const CONTRACT_SECTION_12 = {
       "name": "--todo",
       "value": "<T-n>",
       "description": "notify, report and agents start: the to-do this card, report or agent works on."
+    },
+    {
+      "name": "--profile",
+      "value": "<ref>",
+      "description": "sessions switch-profile only: the Agent Farm profile to switch to, such as greenfield/orchestrator or pane/claude."
+    },
+    {
+      "name": "--variant",
+      "value": "<name>",
+      "description": "sessions switch-profile only: the profile's variant; short for --profile <ref>:<name>."
+    },
+    {
+      "name": "--expect-revision",
+      "value": "<n>",
+      "description": "sessions switch-profile only: refuse the switch if the Session's revision is no longer n."
     }
   ],
   "localBoolean": [
@@ -4515,6 +4562,10 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--for-person",
       "description": "panels submit only: the text is the person's own words this agent passes on; no reply line."
+    },
+    {
+      "name": "--new-conversation",
+      "description": "sessions switch-profile only: agree to a switch that starts a new conversation (another agent, or between Codex profiles), given the old transcript."
     }
   ]
 } as const;
@@ -4585,6 +4636,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]",
       "  runpane sessions pause|resume --session <id|name> [--json] [--pane-dir <path>]",
       "  runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]",
+      "  runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
+      "  runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
       "  runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]",
       "  runpane sessions detach --session <id|name> [--pane <pane-id>] [--json] [--pane-dir <path>]",
       "  runpane sessions overview --session <id|name> [--json] [--pane-dir <path>]",
@@ -5612,6 +5665,35 @@ const CONTRACT_SECTION_13 = {
       "  --agent <codex|claude|cursor|opencode|pi|agy>  Agent terminal to use.",
       "  --json                       Print JSON output."
     ],
+    "sessions switch-profile": [
+      "Usage:",
+      "runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
+      "",
+      "Switches the Session's agent to another Agent Farm profile, as its Switch profile menu does.",
+      "Between Claude profiles the conversation is kept; a switch that starts a new conversation",
+      "(another agent, or between Codex profiles) needs --new-conversation. The agent restarts on the",
+      "profile when it finishes the reply it is in, so a Session's own lead can run this.",
+      "",
+      "Options:",
+      "  --session <id|name>          Named Session id or exact name.",
+      "  --profile <ref>              The profile to switch to, such as greenfield/orchestrator or pane/claude.",
+      "  --variant <name>             The profile's variant; short for --profile <ref>:<name>.",
+      "  --agent <claude|codex>       The agent a variant runs, when Pane can't tell.",
+      "  --new-conversation           Agree to a switch that starts a new conversation.",
+      "  --expect-revision <n>        Refuse the switch if the Session changed since you read revision n.",
+      "  --json                       Print JSON output."
+    ],
+    "sessions reload-profile": [
+      "Usage:",
+      "runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
+      "",
+      "Reloads the Session's profile, as its Reload profile menu does: the agent takes the profile's",
+      "current files and keeps its conversation, when it finishes the reply it is in.",
+      "",
+      "Options:",
+      "  --session <id|name>          Named Session id or exact name.",
+      "  --json                       Print JSON output."
+    ],
     "sessions associate": [
       "Usage:",
       "runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]",
@@ -5940,7 +6022,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions": [
       "Usage:",
-      "  runpane sessions <list|create|get|update|set-agent|associate|detach|overview|pause|resume> [options]",
+      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume> [options]",
       "",
       "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
     ],
@@ -5993,6 +6075,12 @@ const CONTRACT_SECTION_13 = {
       "",
       "Asks the person a question, or tells them something, in Pane, and",
       "prints their answer. The call waits until they answer; --ui info returns at once.",
+      "Write the card to decide on its own: the person may never have seen your Session. Name each",
+      "item by what it is, not only its id; give the current state, what each option does and the",
+      "risk of waiting; name what it changes and link the source. Bare ids (\"F-8\") get a warning.",
+      "Make sure an HTML page explains the decision: link the plan or design that does, or give the card",
+      "a Summary page (summary in a needs_you --context, or a worker's --summary-file). Link what they",
+      "review (PRs, pages, mock-ups, screenshots), not agent files (briefs, status JSON, logs).",
       "Inside a Pane terminal the question names its Pane from PANE_SESSION_ID and PANE_PANEL_ID.",
       "When Pane is not running it prints an unavailable result: ask in the terminal instead.",
       "A typed reply comes back as a reply result (or a `reply:` line in your tab), recorded as the",
@@ -7338,19 +7426,25 @@ const CONTRACT_SECTION_13 = {
       "Send a to-do to the person for review: Pane shows a review card with its attachments.",
       "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
       "",
+      "The summary is the card's subtitle: the person decides from it alone, without the Session. Write it in three parts, one per line:",
+      "  <a headline of what was built, in plain words>",
+      "  Try it: <steps the person can follow to see it working>",
+      "  Accept means: <which PRs merge and in what order, and what blocks them, in words>",
+      "Name what an id is beside it (\"T-87 (the base switching PR)\"), never a bare T-n, Q-n, D-n or #n. Pane posts the card anyway and prints a warning for each part missing and each bare id.",
+      "",
       "Rules:",
       "  - `runpane todos review` needs at least one attachment, or `--no-attachments \"<why>\"` when there is truly nothing to show.",
       "  - Attach every plan, mock-up, design, PR, findings or decision page to its to-do with `runpane todos attach` as soon as it exists, not at the end: the person reviews the to-do from its attachments.",
       "",
       "Options:",
       "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
-      "  --summary <text>               What changed and what to look at, in a few lines.",
+      "  --summary <text>               A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line.",
       "  --no-attachments <why>         Why there is nothing to attach; required when the to-do has no attachments.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Example:",
-      "  runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+      "  runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
     ],
     "todos done": [
       "Usage:",
@@ -8563,6 +8657,35 @@ const CONTRACT_SECTION_13 = {
       "  --agent <codex|claude|cursor|opencode|pi|agy>  Agent terminal to use.",
       "  --json                       Print JSON output."
     ],
+    "sessions switch-profile": [
+      "Usage:",
+      "python -m runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
+      "",
+      "Switches the Session's agent to another Agent Farm profile, as its Switch profile menu does.",
+      "Between Claude profiles the conversation is kept; a switch that starts a new conversation",
+      "(another agent, or between Codex profiles) needs --new-conversation. The agent restarts on the",
+      "profile when it finishes the reply it is in, so a Session's own lead can run this.",
+      "",
+      "Options:",
+      "  --session <id|name>          Named Session id or exact name.",
+      "  --profile <ref>              The profile to switch to, such as greenfield/orchestrator or pane/claude.",
+      "  --variant <name>             The profile's variant; short for --profile <ref>:<name>.",
+      "  --agent <claude|codex>       The agent a variant runs, when Pane can't tell.",
+      "  --new-conversation           Agree to a switch that starts a new conversation.",
+      "  --expect-revision <n>        Refuse the switch if the Session changed since you read revision n.",
+      "  --json                       Print JSON output."
+    ],
+    "sessions reload-profile": [
+      "Usage:",
+      "python -m runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
+      "",
+      "Reloads the Session's profile, as its Reload profile menu does: the agent takes the profile's",
+      "current files and keeps its conversation, when it finishes the reply it is in.",
+      "",
+      "Options:",
+      "  --session <id|name>          Named Session id or exact name.",
+      "  --json                       Print JSON output."
+    ],
     "sessions associate": [
       "Usage:",
       "python -m runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]",
@@ -8858,7 +8981,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions": [
       "Usage:",
-      "  runpane sessions <list|create|get|update|set-agent|associate|detach|overview|pause|resume> [options]",
+      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume> [options]",
       "",
       "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
     ],
@@ -8911,6 +9034,12 @@ const CONTRACT_SECTION_13 = {
       "",
       "Asks the person a question, or tells them something, in Pane, and",
       "prints their answer. The call waits until they answer; --ui info returns at once.",
+      "Write the card to decide on its own: the person may never have seen your Session. Name each",
+      "item by what it is, not only its id; give the current state, what each option does and the",
+      "risk of waiting; name what it changes and link the source. Bare ids (\"F-8\") get a warning.",
+      "Make sure an HTML page explains the decision: link the plan or design that does, or give the card",
+      "a Summary page (summary in a needs_you --context, or a worker's --summary-file). Link what they",
+      "review (PRs, pages, mock-ups, screenshots), not agent files (briefs, status JSON, logs).",
       "Inside a Pane terminal the question names its Pane from PANE_SESSION_ID and PANE_PANEL_ID.",
       "When Pane is not running it prints an unavailable result: ask in the terminal instead.",
       "A typed reply comes back as a reply result (or a `reply:` line in your tab), recorded as the",
@@ -10038,19 +10167,25 @@ const CONTRACT_SECTION_13 = {
       "Send a to-do to the person for review: Pane shows a review card with its attachments.",
       "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
       "",
+      "The summary is the card's subtitle: the person decides from it alone, without the Session. Write it in three parts, one per line:",
+      "  <a headline of what was built, in plain words>",
+      "  Try it: <steps the person can follow to see it working>",
+      "  Accept means: <which PRs merge and in what order, and what blocks them, in words>",
+      "Name what an id is beside it (\"T-87 (the base switching PR)\"), never a bare T-n, Q-n, D-n or #n. Pane posts the card anyway and prints a warning for each part missing and each bare id.",
+      "",
       "Rules:",
       "  - `runpane todos review` needs at least one attachment, or `--no-attachments \"<why>\"` when there is truly nothing to show.",
       "  - Attach every plan, mock-up, design, PR, findings or decision page to its to-do with `runpane todos attach` as soon as it exists, not at the end: the person reviews the to-do from its attachments.",
       "",
       "Options:",
       "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
-      "  --summary <text>               What changed and what to look at, in a few lines.",
+      "  --summary <text>               A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line.",
       "  --no-attachments <why>         Why there is nothing to attach; required when the to-do has no attachments.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Example:",
-      "  python -m runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+      "  python -m runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
     ],
     "todos done": [
       "Usage:",
@@ -10340,6 +10475,8 @@ const CONTRACT_SECTION_14 = {
     "runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]",
     "runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]",
     "runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]",
+    "runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
+    "runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
     "runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]",
     "runpane sessions detach --session <id|name> [--pane <pane-id>] [--json] [--pane-dir <path>]",
     "runpane sessions overview --session <id|name> [--json] [--pane-dir <path>]",
@@ -10355,7 +10492,7 @@ const CONTRACT_SECTION_14 = {
     "runpane todos create \"Keyboard sheet\" --done-when \"Sheet opens with ?\" --repo pane --json",
     "runpane todos attach T-12 tmp/plan/cover-sheet.html --kind plan --json",
     "runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json",
-    "runpane todos review T-12 --summary \"Ready; see the PR.\" --json",
+    "runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json",
     "runpane todos snooze T-12 --until tomorrow --note \"Check Sentry after the deploy\" --json",
     "runpane agents start --repo active --name fix-login --agent claude --prompt \"Fix the login redirect\" --yes --json",
     "runpane agents start --pane <pane-id> --agent codex --prompt \"Review the PR from this branch and report findings\" --yes --json",
@@ -10427,6 +10564,7 @@ const CONTRACT_SECTION_14 = {
     "`sessions update` update a Session overview from structured JSON.",
     "`sessions pin` and `sessions unpin` set the Session pin star through the existing UI update path. Create JSON accepts `isPinned` (default false); update JSON preserves the pin when the field is omitted.",
     "`sessions set-agent` switch the durable terminal agent for a named Session.",
+    "`sessions switch-profile` and `sessions reload-profile` switch or reload the Agent Farm profile a Session's agent runs, as its right-click menu does, from Pane on the computer the Session runs on. A switch that starts a new conversation needs `--new-conversation`; the agent restarts when it finishes the reply it is in (`applied`). `sessions update` refuses a `launchCommand` that runs another profile with SESSION_PROFILE_USE_SWITCH, and `sessions get` returns the profile the agent really starts as `effectiveProfile`.",
     "`sessions associate` associate a user-visible Pane with a named Session.",
     "`sessions detach` detach a Pane from a named Session.",
     "`sessions overview` read a live status, activity, git, and pull request overview for a named Session. Each panel in `panes[].panels[]` carries its own latest `runpane report` as `report`, so one call shows what every worker last reported and when (`reportedAt`, next to the panel's `state` and `lastActivityAt`). When a report's summary is a complete JSON object, such as a status file sent with `--summary-file`, `report.data` holds it exactly as the worker gave it; Pane never reads, renames or validates its fields. A summary that is not a JSON object (plain text, an array, a scalar or invalid JSON), is nested more than 64 levels deep, or was truncated (`summaryTruncated`), has no `data`. A panel that never reported has no `report`. `panes[].report` is still the newest report among the Pane's panels. Each panel also has `type` (`terminal`, `browser`, `editor`, `explorer`, `diff`, ...): a Pane linked whole lists every tab, with `explorer` and `diff` last, and a link that names tabs lists exactly those.",
@@ -12293,6 +12431,37 @@ const CONTRACT_SECTION_15 = {
       "--todo",
       "T-12",
       "--yes",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "Sales Follow Ups",
+      "--profile",
+      "tyler/sales",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "s1",
+      "--profile",
+      "greenfield/orchestrator",
+      "--variant",
+      "fast",
+      "--agent",
+      "claude",
+      "--new-conversation",
+      "--expect-revision",
+      "7"
+    ],
+    [
+      "sessions",
+      "reload-profile",
+      "--session",
+      "s1",
       "--json"
     ]
   ],
@@ -23734,6 +23903,12 @@ const CONTRACT_SECTION_16 = {
       },
       "approvalId": {
         "type": "string"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "additionalProperties": false
@@ -23803,6 +23978,86 @@ const CONTRACT_SECTION_16 = {
       "queued": {
         "type": "boolean",
         "description": "The machine is busy: it starts when load comes down."
+      }
+    },
+    "additionalProperties": false
+  },
+  "sessionProfileSwitchResult": {
+    "type": "object",
+    "required": [
+      "ok",
+      "session",
+      "previous",
+      "effect",
+      "applied"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "session": {
+        "type": "object"
+      },
+      "previous": {
+        "type": "object",
+        "required": [
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "description": "What the Session ran before; switch back to it to undo."
+      },
+      "effect": {
+        "enum": [
+          "current",
+          "kept",
+          "new-conversation"
+        ]
+      },
+      "applied": {
+        "enum": [
+          "now",
+          "after-turn"
+        ],
+        "description": "after-turn: the agent restarts on the profile when it finishes the reply it is in."
+      },
+      "generation": {
+        "type": "integer"
+      }
+    },
+    "additionalProperties": false
+  },
+  "sessionProfileReloadResult": {
+    "type": "object",
+    "required": [
+      "ok",
+      "session",
+      "applied"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "session": {
+        "type": "object"
+      },
+      "applied": {
+        "enum": [
+          "now",
+          "after-turn",
+          "snapshot-only"
+        ],
+        "description": "after-turn: the lead restarts when its current turn ends. snapshot-only: the lead runs in a terminal that does not run through Agent Farm and keeps running; tabs opened from now on use the new snapshot."
+      },
+      "generation": {
+        "type": "integer"
       }
     },
     "additionalProperties": false
@@ -28809,7 +29064,7 @@ const CONTRACT_SECTION_17 = {
     "sessions get": {
       "name": "sessions get",
       "summary": "Read one durable named orchestration Session.",
-      "details": "Read one durable named orchestration Session.",
+      "details": "Read one durable named orchestration Session. `session.effectiveProfile` ({ref, source}) is the Agent Farm profile its agent really starts with: its profile (`agentProfile`), else what its lead tab starts (`lead-tab`), else the agent on its own (`agent`). `session.launchCommandIgnored` ({ref, next}) appears when the record's launchCommand names another profile, which nothing starts; `next` is the switch-profile command that runs it. `session.terminalLead` appears when the lead runs in a terminal: `{}` when switch-profile and reload-profile restart it, or `{refused}` saying why its profile can't change (a wrapper, a custom resume, WSL, no Agent Farm).",
       "requiresPaneDaemon": true,
       "mutates": false,
       "arguments": [
@@ -28857,7 +29112,8 @@ const CONTRACT_SECTION_17 = {
         "Arrays replace the stored value: send the whole list, not only new items.",
         "Every problem in the payload is reported at once in one ERR_SESSION_PAYLOAD_INVALID error (paths such as outputs[0].addedAt, \"missing\" for an absent required field), and nothing is changed.",
         "update only: report is {\"summary\": non-empty string, \"status\": reported|verified, \"evidence\": [at least one link], \"reportedAt\": ISO 8601 date, \"provenance\": non-empty string}; report null clears it.",
-        "Example: {\"expectedRevision\": 4, \"nextAction\": \"Merge after CI\", \"decisions\": [\"Cut from main\", \"Skip beta\"], \"evidence\": [{\"label\": \"QA log\", \"url\": \"file:///tmp/qa.log\", \"addedAt\": \"2026-10-14T09:30:00Z\", \"kind\": \"evidence\", \"provenance\": \"qa agent\"}], \"report\": {\"summary\": \"QA passed\", \"status\": \"verified\", \"evidence\": [{\"label\": \"QA log\", \"url\": \"file:///tmp/qa.log\", \"addedAt\": \"2026-10-14T09:30:00Z\"}], \"reportedAt\": \"2026-10-14T09:31:00Z\", \"provenance\": \"qa agent\"}}"
+        "Example: {\"expectedRevision\": 4, \"nextAction\": \"Merge after CI\", \"decisions\": [\"Cut from main\", \"Skip beta\"], \"evidence\": [{\"label\": \"QA log\", \"url\": \"file:///tmp/qa.log\", \"addedAt\": \"2026-10-14T09:30:00Z\", \"kind\": \"evidence\", \"provenance\": \"qa agent\"}], \"report\": {\"summary\": \"QA passed\", \"status\": \"verified\", \"evidence\": [{\"label\": \"QA log\", \"url\": \"file:///tmp/qa.log\", \"addedAt\": \"2026-10-14T09:30:00Z\"}], \"reportedAt\": \"2026-10-14T09:31:00Z\", \"provenance\": \"qa agent\"}}",
+        "A launchCommand that runs another Agent Farm profile than the Session's is refused with SESSION_PROFILE_USE_SWITCH, and nothing changes: switch with `runpane sessions switch-profile`. The same profile with other args is allowed."
       ]
     },
     "sessions set-agent": {
@@ -28879,6 +29135,108 @@ const CONTRACT_SECTION_17 = {
       ],
       "jsonSchemas": [
         "sessionResult"
+      ],
+      "notes": []
+    },
+    "sessions switch-profile": {
+      "name": "sessions switch-profile",
+      "summary": "Switch the Agent Farm profile a Session's agent runs, as the Session's Switch profile menu does.",
+      "details": "Switches a Session's agent to another Agent Farm profile through the same checks and messages as the Session's right-click Switch profile, and logs it as the agent's doing. Between Claude profiles the conversation is kept. A switch to another agent, or between Codex profiles, starts a new conversation given the old transcript, and is refused with SESSION_PROFILE_NEEDS_CONFIRM unless you pass --new-conversation; it is also refused while the agent is replying. The agent restarts on the new profile when it finishes the reply it is in, so the Session's own lead can run this command: `applied` is `now` or `after-turn`. `previous` names what the Session ran before (for a Session without a profile, what its lead really started); switch back to it to undo. --variant <name> is short for --profile <ref>:<name>. --expect-revision refuses the switch if the Session changed since you read it. Only Pane on the computer the Session runs on changes its profile (SESSION_PROFILE_LOCAL_ONLY otherwise). A terminal lead that runs `agent-farm run` switches too: between Claude profiles it restarts at the end of its turn as `agent-farm run <profile> --snapshot <new>` resuming the same conversation (`--switch-profile`, Agent Farm 0.3.2), after `--explain` checked the profile starts (SESSION_PROFILE_UNSTARTABLE otherwise), and a restart that fails is put back on the old profile with the reason in the Session's activity. A switch that would start a new conversation on a terminal lead, and any switch of a terminal lead that runs a wrapper, a custom resume or WSL, is refused (SESSION_PROFILE_TERMINAL): switch the Session to chat first, or start a new Session. Needs Profiles on (Settings > Advanced > Experimental).",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": true,
+          "description": "Named Session id or exact name."
+        },
+        {
+          "name": "--profile",
+          "value": "<ref>",
+          "required": true,
+          "description": "The Agent Farm profile to switch to, such as greenfield/orchestrator or pane/claude."
+        },
+        {
+          "name": "--variant",
+          "value": "<name>",
+          "required": false,
+          "description": "The profile's variant; short for --profile <ref>:<name>."
+        },
+        {
+          "name": "--agent",
+          "value": "<claude|codex>",
+          "required": false,
+          "description": "The agent a variant runs, when Pane can't tell from its Agent Farm."
+        },
+        {
+          "name": "--new-conversation",
+          "required": false,
+          "description": "Agree to a switch that starts a new conversation, given the old transcript.",
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "--expect-revision",
+          "value": "<n>",
+          "required": false,
+          "description": "Refuse the switch if the Session's revision is no longer n."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane sessions switch-profile --session \"Sales Follow Ups\" --profile tyler/sales --json",
+        "runpane sessions switch-profile --session <id|name> --profile greenfield/product-researcher --new-conversation --json"
+      ],
+      "jsonSchemas": [
+        "sessionProfileSwitchResult"
+      ],
+      "notes": [
+        "Use this, not sessions update with a launchCommand, to change a Session's profile: update refuses a launchCommand that runs another profile (SESSION_PROFILE_USE_SWITCH).",
+        "Pass --new-conversation only when the person agreed to start a new conversation."
+      ]
+    },
+    "sessions reload-profile": {
+      "name": "sessions reload-profile",
+      "summary": "Reload a Session's profile: its agent takes the profile's current files and keeps its conversation.",
+      "details": "Reloads a Session's profile as the Session's right-click Reload profile does: Pane takes a new Agent Farm snapshot and its chat lead restarts on the profile's current files, keeping its conversation, when it finishes the reply it is in (`applied`: `now` or `after-turn`). A terminal lead that runs `agent-farm run` restarts at the end of its turn with `--resume <id> --reload`, in the same conversation; if the restart fails Pane puts it back on its old command and says why in the Session's activity. Any other terminal lead keeps running as it is and only the snapshot is renewed (`applied`: `snapshot-only`), for tabs opened afterwards. Logged as the agent's doing; local callers only (SESSION_PROFILE_LOCAL_ONLY otherwise).",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": true,
+          "description": "Named Session id or exact name."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane sessions reload-profile --session <id|name> --json"
+      ],
+      "jsonSchemas": [
+        "sessionProfileReloadResult"
       ],
       "notes": []
     },
@@ -30298,7 +30656,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--context",
           "value": "<text>",
           "required": false,
-          "description": "The card's subtitle: one or two sentences on why it matters, up to 240 characters."
+          "description": "The card's subtitle: one or two sentences on why it matters, up to 240 characters. Or a needs_you block as JSON, such as {\"needs_you\":{\"why\":\"...\",\"summary\":\"/abs/explainer.html\"}}: its why is the subtitle, its files the links, and its summary the card's Summary page."
         },
         {
           "name": "--headline",
@@ -30514,7 +30872,8 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "Ask only what you can't find out yourself, and put related questions in one card. Send `info` rarely, only for what the person must know now.",
         "Write the card as its Summary: a title of about 80 to 100 characters on one line; context as a subtitle of one or two sentences saying why it matters; 2 to 4 choices, each saying what it does, with exactly one recommended; links to every file, page or approval it mentions. Pane refuses a title over 160 characters or with a line break, and two recommended choices.",
-        "The person is juggling many tasks and has lost the thread. In plain words, say what the work is for (the outcome, not the file), what just happened, and what you need. For a decision, give the options and what each one means. Pane already shows which Pane and agent sent it.",
+        "Make it decidable on its own: the person reads it in Approvals and may never have seen your Session. In plain words, say what the work is for (the outcome, not the file) and what you need. Name each item by what it is, not only its id or number (\"staging's access to production Spanner\", not \"item 141\"). Give the current state, what each option does and the risk of waiting. Name the system or document it changes, and link the source. Pane warns on bare ids such as \"items 141, 142\" or \"F-8\" with nothing saying what they are. Pane already shows which Pane and agent sent it.",
+        "Make sure the person has at least one HTML page that explains the decision. When the card approves a plan, design or other HTML page that already explains it, link that page: it is the explainer. Otherwise give the card a Summary page written for the person: a self-contained .html file named by `summary` in a needs_you block passed as context, or a worker's `runpane report --summary-file`. It says what is being decided, the current state, what each option does, the risk of waiting and what you recommend, with images inlined and no scripts (it renders with both off). Link what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision. Pane warns when a card has neither a Summary page nor a linked .html page, or when its links are mostly .md, .json or .log files.",
         "Results: options returns {answer: <chosen label>, note?}, with questions also answers (one label per question); approve returns {approved: true|false, note?}; ask returns {answer}; info returns {delivered: \"screen\"|\"inbox\"}.",
         "A result of {reply, picks?, id, replyId, next} means the person typed a reply instead of only picking: Pane records it as the answer, so the approval is done. If it asks something instead, call `runpane notify --took <replyId> question` and find out, then `runpane notify --update <replyId> --asked \"<their question>\" --what-changed \"<one line per change>\"` with whatever changed, instead of asking again. With no open call the reply reaches your tab as a `reply:` line, recorded the same way; `correction:` lines fix how it was taken. --took returns {took, id, next?}. Use its replyId rather than the Q-n: only this call was given it, so it works from outside a Pane tab too.",
         "Only the reply's reader may run took and update: the asker, the orchestrator that relayed it, or Autopilot. Anyone else gets ERR_NOTIFY_NOT_READER.",
@@ -32716,7 +33075,7 @@ const CONTRACT_SECTION_17 = {
     "todos review": {
       "name": "todos review",
       "summary": "Send a to-do to the person for review: Pane shows a review card with its attachments.",
-      "details": "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
+      "details": "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat. The summary is the card's subtitle, and the person decides from it alone: write a headline of what was built, then a \"Try it:\" line with steps they can follow, then an \"Accept means:\" line saying which PRs merge, in what order, and what blocks them, in words. Name what an id is beside it, never a bare T-n, Q-n, D-n or #n; the result's warnings name each part missing and each bare id.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -32729,7 +33088,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--summary",
           "value": "<text>",
           "required": false,
-          "description": "What changed and what to look at, in a few lines."
+          "description": "A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line."
         },
         {
           "name": "--no-attachments",
@@ -32750,7 +33109,7 @@ const CONTRACT_SECTION_17 = {
         }
       ],
       "examples": [
-        "runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+        "runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
       ],
       "jsonSchemas": [
         "todoReviewResult"

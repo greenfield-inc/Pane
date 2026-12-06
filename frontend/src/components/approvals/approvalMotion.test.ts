@@ -87,9 +87,9 @@ describe('switch intent', () => {
   });
 
   it('auto-advance after Send moves forward with the card marked sent; after Dismiss, dismissed', () => {
-    advanceApproval({ surface: 'approvals', order: ['a', 'b', 'c'], fromId: 'a', items: [item('a'), item('b'), item('c')], sent: true, open: vi.fn(), caughtUp: vi.fn(), focus: vi.fn() });
+    advanceApproval({ surface: 'approvals', order: ['a', 'b', 'c'], fromId: 'a', items: [item('a'), item('b'), item('c')], sent: true, open: vi.fn(), nothingLeft: vi.fn(), focus: vi.fn() });
     expect(switchIntent('approvals', 'a', 'b', ['a', 'b', 'c'])).toEqual({ to: 'b', dir: 1, done: 'sent' });
-    advanceApproval({ surface: 'approvals', order: ['a', 'b'], fromId: 'b', items: [item('a'), item('b')], sent: false, open: vi.fn(), caughtUp: vi.fn(), focus: vi.fn() });
+    advanceApproval({ surface: 'approvals', order: ['a', 'b'], fromId: 'b', items: [item('a'), item('b')], sent: false, open: vi.fn(), nothingLeft: vi.fn(), focus: vi.fn() });
     expect(switchIntent('approvals', 'b', 'a', ['a', 'b'])).toEqual({ to: 'a', dir: -1, done: 'dismissed' });
   });
 });

@@ -396,6 +396,19 @@ composer marks it in amber like a mode that never asks.
   tab has no mic. The code is `frontend/src/components/dictation/DictationMic.tsx`, on the recording
   `frontend/src/controller/ControllerDictation.tsx` owns.
   What `@`, `$` and `/` open is under [Files and skills in a message](#files-and-skills-in-a-message).
+- The input grows with its text to about 40% of the chat's height (never less
+  than 192px) before it scrolls. A line starting `- ` (or `* `) is a bullet:
+  Enter starts the next bullet (over selected text, it replaces the selection
+  first, and never sends), Enter on an empty bullet ends the list, and
+  Tab / Shift-Tab indent and outdent it by two spaces. Shift-Tab on a bullet
+  with no indent left moves focus out of the input. Off a bullet, Enter sends
+  as usual. The message is sent as the plain markdown you see.
+- The dock (approval and question cards, the status bar, the composer) floats
+  over the conversation: only its cards and rows cover it, and the conversation
+  shows, scrolls and takes clicks in the gaps around them. Every card, row and
+  banner in it is opaque, tinted ones included, so the conversation never shows
+  through one (`tests/chat-dock-opaque.spec.ts` fails a new one that isn't).
+  Scrolled to the end, the last message sits fully above the dock.
 - **Status bar** (D-222, D-253, D-267, D-276): one muted line just above the composer,
   items split by dots, each opening what it names:
   - **Context left** ("Ctx 41%", amber at 20% or less) opens the tokens used,
@@ -487,8 +500,10 @@ and notices fold into one row, "Worked for 27s", that opens to them.
 
 The latest turn says when it finished (D-202): "Worked for 27s · 2:04 PM", or
 "2:04 PM" alone when it did nothing but answer. An older time reads "Yesterday
-4:12 PM" or "Nov 3, 4:12 PM", in the person's locale. Every other message shows
-its time on hover; on the phone, a tap on your own message shows it. A conversation reopened
+4:12 PM" or "Nov 3, 4:12 PM", in the person's locale. Every other finished
+agent turn shows its time at the far end of its Copy row when you hover the turn
+(T-138); on a touch screen it stays in view, like Copy. Your own messages show
+theirs as a tooltip; on the phone, a tap on your own message shows it. A conversation reopened
 after a restart keeps the times of its last 200 turns; older turns show none.
 
 The conversation stays in the order things happened (D-193). Claude can start a
@@ -879,7 +894,12 @@ the tab's chat-tabs folder) a failed load falls back to. Each change adds a `div
 as it does turn times. The entry names the profile the tab runs from there on
 (`profile`, a ref; `pane/<agent>` for the agent on its own); one in a kept
 conversation also names the profile before it (`previous`). With Profiles off,
-nothing calls it, and a request still waiting is dropped.
+nothing calls it, and a request still waiting is dropped. A Session whose lead is
+a terminal running `agent-farm run` restarts it with `TerminalPanelManager.relaunch`
+instead, which saves `pendingRelaunch` on the tab, waits for the end of the turn,
+and resumes the same conversation with Agent Farm's `--switch-profile` or
+`--reload` (see [SESSIONS.md](SESSIONS.md#switch-and-reload-profile-profiles-on));
+terminals draw no divider, so the Session's activity says what changed.
 
 With Profiles on, a Session's chat, and any chat tab running a named profile, shows
 the agent's photo: on its tab in place of the agent mark, on each divider (the new

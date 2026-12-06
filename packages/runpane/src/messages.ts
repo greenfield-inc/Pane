@@ -114,7 +114,7 @@ function describe(message: AgentMessage): string {
 /** `--await-reply` and `runpane messages wait`: block until the first reply comes, print it, exit 0; 124 after --timeout. Pane types it into the tab too. */
 export async function waitForMessageReply(parsed: ParsedArgs, ref: string): Promise<number> {
   const request: MessageWaitRequest = { message: ref };
-  if (parsed.waitTimeoutMs) request.timeoutMs = parsed.waitTimeoutMs;
+  if (parsed.waitTimeoutMs !== undefined) request.timeoutMs = parsed.waitTimeoutMs;
   const result = await invokeDaemon('runpane:messages:wait', [request], waitResultSchema, { paneDir: parsed.paneDir, timeoutMs: Infinity });
   if (parsed.json) printJson(result);
   else if (result.reply) console.log(`reply: ${ref} → "${result.reply.text}" (from ${result.reply.sender.name}) [${result.reply.ref}]`);

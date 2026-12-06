@@ -79,7 +79,11 @@ reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Sessi
 Delivery reuses the path that to-do messages and owed answers take
 (`typeIntoLocalTab`):
 
-- Pane types the reply only at a live agent's prompt. A tab that is mid-turn,
+- Pane types the reply only at a live agent's prompt. In Windows, WSL, and PTY-host
+  terminals, Pane cannot verify the foreground agent and marks the typed delivery
+  undelivered. Use a chat tab for automatic delivery or read the reply with
+  `messages wait` or `messages show`.
+  A tab that is mid-turn,
   or that has unsent text in its composer, keeps the reply `queued`. Pane tries
   again when any tab goes idle, and every 3 seconds.
 - A tab that is down (after a restart, say) is resumed first. A resume that
@@ -112,7 +116,7 @@ to another machine (`runpane workspace <machine> …`) goes as typed.
 ## Waiting for the reply
 
 ```sh
-runpane panels submit --panel <id> --text "Is the API frozen?" --await-reply --timeout 30m --yes --json
+runpane panels submit --panel <id> --text "Is the API frozen?" --no-expect-report --await-reply --timeout 30m --yes --json
 runpane messages wait M-12 --timeout 30m --json
 ```
 
