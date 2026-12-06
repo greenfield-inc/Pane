@@ -1,4 +1,4 @@
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { FileCard, OpenWithSystemButton, RemoteFileCard } from '../../frontend/src/components/autopilot/FileCard';
 import { PdfDocument } from '../../frontend/src/components/autopilot/PdfDocument';
 import { bytesToBase64 } from '../../shared/utils/base64';
@@ -8,7 +8,9 @@ import '../../frontend/src/index.css';
 // cards (?view=cards), as the phone web app and another machine's document show them.
 // ?theme=dark shows them dark; ?share=1 gives the browser a share sheet that takes files.
 // Every download lands in window.qaDownloads, every share in window.qaShares.
-declare global { interface Window { qaDownloads: string[]; qaShares: string[] } }
+// Vite can evaluate this module twice (a hot update after it prepares pdf.js): one listener and one
+// root however often it runs, so a download is counted once.
+declare global { interface Window { qaDownloads: string[]; qaShares: string[]; qaRoot?: Root; qaListening?: boolean } }
 window.qaDownloads = [];
 window.qaShares = [];
 
@@ -21,12 +23,13 @@ if (params.has('share')) {
   });
 }
 // A click on a download link is recorded, not followed.
-document.addEventListener('click', (event) => {
+if (!window.qaListening) document.addEventListener('click', (event) => {
   const link = event.target instanceof HTMLAnchorElement ? event.target : null;
   if (!link?.download) return;
   event.preventDefault();
   window.qaDownloads.push(link.download);
 });
+window.qaListening = true;
 
 /** A valid PDF written by hand: one Letter page per entry, each a heading, a line of text and a rule. */
 function tinyPdf(pages: string[]): Uint8Array {
@@ -72,6 +75,6 @@ function Fixture() {
   return <PdfDocument data={data} label="Q3 report" path="/work/out/q3-report.pdf" size={data.length} machine={machine} />;
 }
 
-createRoot(document.getElementById('root')!).render(
+(window.qaRoot ??= createRoot(document.getElementById('root')!)).render(
   <div className="flex h-screen flex-col bg-surface-primary text-text-primary"><Fixture /></div>,
 );
