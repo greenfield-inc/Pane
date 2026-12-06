@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { ArrowUp, Bell, Check, Clock, ExternalLink, Info, Loader2, ShieldCheck, X } from 'lucide-react';
-import type { NotifyAnswer, NotifyChoice, NotifyCommand, NotifyItem, NotifyRemindAfter } from '../../../../shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyCommand, type NotifyItem, type NotifyRemindAfter } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
 import { useDraftChoice } from '../../stores/approvalColumnStore';
 import { canReplyAlone } from '../approvals/approvalCard';
@@ -564,7 +564,7 @@ function QuestionCard({
   const fieldPad = form === 'inbox' ? 'px-3.5 pb-3.5 pt-3' : 'px-[22px] pb-[18px] pt-3';
 
   // Anything typed is a reply its asker reads (P1); a pick alone is the answer.
-  const sendAnswer = (answer: NotifyAnswer | null) => { if (answer) onCommand({ type: 'answer', id: item.id, answer }); };
+  const sendAnswer = (answer: NotifyAnswer | null) => { if (answer) onCommand(notifyAnswerCommand(item, answer)); };
   const answerChoice = (index: number, withNote?: string) => {
     const choice = choices[index];
     if (choice) sendAnswer(cardAnswer(item, { choice: choice.label }, withNote ?? ''));
@@ -592,7 +592,7 @@ function QuestionCard({
   // A secret is sent as typed, and leaves this card's state at once.
   const saveSecret = () => {
     if (!text) return;
-    onCommand({ type: 'answer', id: item.id, answer: { text } });
+    onCommand(notifyAnswerCommand(item, { text }));
     setText('');
   };
   const showDetailsChange = (shown: boolean) => {
@@ -957,7 +957,7 @@ export function LeaseRows({ item, className }: { item: NotifyItem; className?: s
           <li key={name} className="flex min-w-0 items-baseline gap-3" data-testid="notify-lease-row">
             <span className="w-[38%] shrink-0 truncate font-mono text-text-primary" title={name}>{name}</span>
             {reference
-              ? <span className="min-w-0 truncate font-mono text-text-tertiary" title={reference}>{reference}</span>
+              ? <span className="min-w-0 break-all font-mono text-text-tertiary">{reference}</span>
               : <span className="min-w-0 truncate text-status-warning">not a 1Password reference on {host}</span>}
           </li>
         );
@@ -1277,7 +1277,7 @@ function HealthNotifyCard({ item, form, onCommand, className }: NotifyCardProps 
         item={item}
         compact={form === 'strip'}
         machineName={remoteMachineName(item)}
-        onAnswer={choice => onCommand({ type: 'answer', id: item.id, answer: { choice } })}
+        onAnswer={choice => onCommand(notifyAnswerCommand(item, { choice }))}
         onAskAgent={() => onCommand({ type: 'ask-agent', id: item.id })}
         onReview={() => { if (form === 'strip') onCommand({ type: 'open-resources', id: item.id }); else void reviewHealthCard(item); }}
       />

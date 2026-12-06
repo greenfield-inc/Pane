@@ -2,9 +2,10 @@ import { create } from 'zustand';
 import { API, type IPCResponse } from '../utils/api';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { useErrorStore } from './errorStore';
-import { seedArrangement, type MachineRef, type MachineSnapshot, type MachineView, type SeededArrangement } from '../utils/allMachinesTree';
+import { OUTAGE_PHASE_STARTS_MS, outagePhase, seedArrangement, type MachineOutage, type MachineRef, type MachineSnapshot, type MachineView, type SeededArrangement } from '../utils/allMachinesTree';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { machineLetter } from '../../../shared/utils/machineMarks';
+import { SESSION_LIST_SUMMARY } from '../../../shared/types/orchestrationSession';
 import type { MachineSelectOutcome } from '../hooks/useMachines';
 import {
   type MachineConnectionsEvent,
@@ -34,7 +35,8 @@ function answered<T>(response: IPCResponse<T>): T | undefined {
 /** Each list of a machine and the `machines:read` that fills it. */
 const READERS = {
   projects: async (id: string) => answered((await window.electronAPI.machines.read(id, 'sessions:get-all-with-projects')).data) ?? [],
-  sessions: async (id: string) => answered((await window.electronAPI.machines.read(id, 'orchestration-sessions:list')).data)?.sessions ?? [],
+  // Summaries (T-127): the feed shows no activity log or profile, and refetches on every Session change.
+  sessions: async (id: string) => answered((await window.electronAPI.machines.read(id, 'orchestration-sessions:list', [SESSION_LIST_SUMMARY])).data)?.sessions ?? [],
   statuses: async (id: string) => answered((await window.electronAPI.machines.read(id, 'panels:agent-statuses')).data) ?? [],
   // A host too old to have Session activity shows its Sessions idle.
   activity: async (id: string) => {
@@ -66,11 +68,15 @@ const READS_FOR_EVENT = {
   'permission:resolved': ['permissions'],
   'notify:shared-changed': ['notify'],
   'remote:settings-changed': [],
+  // A profile changed there; the main process syncs profiles, and the sidebar lists need nothing (T-63 PR 6).
+  'profiles:changed': [],
   // A Session member's report, for the main process's Session journal; nothing to refresh here.
   'workspace:entry': [],
   // Machine health is read by the Resources page itself; the sidebar lists need nothing.
   'resource-monitor:machine-health-changed': [],
   'resource-monitor:machine-inventory-changed': [],
+  // A host snapshot changed; the mirror in the main process reads it, and the sidebar lists need nothing.
+  'session-snapshot:changed': [],
 } satisfies Record<MachineEventChannel, ReadKey[]>;
 
 /** A machine as the pill menu knows it, plus whether the app is on it. */
@@ -132,7 +138,7 @@ interface AllMachinesState {
   askMachinePassword: ((machineName: string) => void) | null;
   /** Shown in place of the Pane view after opening a row on an offline machine. */
   offlineNotice: OfflineNotice | null;
-  /** Bumped when a machine's offline grace ends, so its rows dim on time. */
+  /** Bumped when a machine's offline grace ends and at each later phase of its outage, so its rows change on time. */
   clock: number;
   /** This computer's arrangement and open rows. */
   layout: AllMachinesLayout;
@@ -287,7 +293,8 @@ export function startAllMachinesFeed(): () => void {
     pending.set(machineId, next);
   };
 
-  // Ticks once a machine's grace ends, so its rows dim without waiting for another event.
+  // Ticks when a machine's grace ends and at each later phase of its outage (5 and 15 minutes),
+  // so its rows change without waiting for another event.
   const scheduleGraceTick = (machines: MachineState[]) => {
     if (graceTimer) clearTimeout(graceTimer);
     graceTimer = null;
@@ -295,13 +302,18 @@ export function startAllMachinesFeed(): () => void {
     let soonest = Infinity;
     for (const machine of machines) {
       if (machine.status !== 'offline' || !machine.offlineSince) continue;
-      const wait = Date.parse(machine.offlineSince) + OFFLINE_GRACE_MS - now;
-      if (wait > 0) soonest = Math.min(soonest, wait);
+      const began = Date.parse(offlineStart(machine) ?? '');
+      const moments = [Date.parse(machine.offlineSince) + OFFLINE_GRACE_MS, ...OUTAGE_PHASE_STARTS_MS.map((after) => began + after)];
+      for (const moment of moments) {
+        if (moment > now) soonest = Math.min(soonest, moment - now);
+      }
     }
     if (soonest === Infinity) return;
     graceTimer = setTimeout(() => {
       graceTimer = null;
-      if (!stopped) useAllMachinesStore.setState((state) => ({ clock: state.clock + 1 }));
+      if (stopped) return;
+      useAllMachinesStore.setState((state) => ({ clock: state.clock + 1 }));
+      scheduleGraceTick(useAllMachinesStore.getState().machines);
     }, soonest + 10);
   };
 
@@ -357,14 +369,33 @@ export function isMachineDimmed(machine: MachineState | undefined, now = Date.no
   return !Number.isFinite(since) || now - since >= OFFLINE_GRACE_MS;
 }
 
+/** When an offline machine was last heard from: the start of its outage. The time it was called offline when that is not known. */
+export function offlineStart(machine: MachineState | undefined): string | null {
+  return machine?.lastHeardAt ?? machine?.offlineSince ?? null;
+}
+
+/** How long a machine past its grace has been unreachable; null while it answers. */
+export function machineOutage(machine: MachineState | undefined, now = Date.now()): MachineOutage | null {
+  if (!isMachineDimmed(machine, now)) return null;
+  const since = offlineStart(machine);
+  return { phase: outagePhase(since, now), since };
+}
+
 /** Each machine, in the machine menu's order, with its lists and whether its rows are from when it stopped answering. */
 export function machineViews(state: Pick<AllMachinesState, 'machines' | 'snapshots' | 'entries'>, now = Date.now()): MachineView[] {
   const entries = new Map(state.entries.map((entry) => [entry.id, entry]));
   const menuPlace = new Map(state.entries.map((entry, index) => [entry.id, index]));
   const place = (id: string) => menuPlace.get(id) ?? state.entries.length;
-  return [...state.machines].sort((a, b) => place(a.id) - place(b.id)).map((machine) => ({
-    machine: entries.get(machine.id) ?? { id: machine.id, name: machine.label, os: null, slot: 0, letters: machineLetter(machine.label) },
-    snapshot: state.snapshots[machine.id] ?? null,
-    offline: isMachineDimmed(machine, now),
-  }));
+  return [...state.machines].sort((a, b) => place(a.id) - place(b.id)).map((machine) => {
+    const outage = machineOutage(machine, now);
+    return {
+      machine: {
+        ...(entries.get(machine.id) ?? { id: machine.id, name: machine.label, os: null, slot: 0, letters: machineLetter(machine.label) }),
+        ...(machine.access === 'read' && { readOnly: true }),
+      },
+      snapshot: state.snapshots[machine.id] ?? null,
+      offline: outage !== null,
+      ...(outage && { outage }),
+    };
+  });
 }

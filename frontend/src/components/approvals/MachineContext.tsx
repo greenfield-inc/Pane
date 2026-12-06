@@ -1,16 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { cn } from '../../utils/cn';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { FittedImage } from '../autopilot/AutopilotDocument';
+import { RemoteFileCard } from '../autopilot/FileCard';
+import type { FileBytesSource } from '../autopilot/useFileSave';
+import { PdfDocument } from '../autopilot/PdfDocument';
 import { ATTACHMENT_FRAME_SANDBOX } from '../todos/page/attachmentPage';
-import { machineDocFailure, machineFileLinks, readMachineDoc, type MachineDoc } from './machineDoc';
+import { machineDocFailure, machineFileLinks, readMachineDoc, readMachineFileBytes, type MachineDoc } from './machineDoc';
 
 /**
- * What a linked document from another machine shows: opening, its page, image or text, or one line saying
- * why not, with Retry when the machine didn't answer.
+ * What a linked document from another machine shows: opening, its page, image, PDF or text, a card for
+ * any other file, or one line saying why not, with Retry when the machine didn't answer.
+ * `path` names the file's type and the name it is saved under; `readBytes` reads it for Download and Share.
  */
-export function MachineDocView({ doc, label, machine, onRetry }: { doc: MachineDoc | null; label: string; machine: string; onRetry?: () => void }) {
+export function MachineDocView({ doc, label, machine, onRetry, path, readBytes }: { doc: MachineDoc | null; label: string; machine: string; onRetry?: () => void; path?: string; readBytes?: FileBytesSource }) {
   const failure = doc && machineDocFailure(doc, label, machine);
   if (doc && failure) {
     return (
@@ -33,6 +37,9 @@ export function MachineDocView({ doc, label, machine, onRetry }: { doc: MachineD
       </Skeleton>
     </>
   );
+  // A PDF draws here from its bytes; one too big to send, and any other file, is a card, never text.
+  if (doc?.kind === 'pdf' && doc.data !== undefined) return <PdfDocument data={doc.data} label={label} path={path} size={doc.size} machine={machine} />;
+  if (doc?.kind === 'pdf' || doc?.kind === 'file') return <RemoteFileCard label={label} path={path ?? (doc.kind === 'pdf' ? `${label}.pdf` : undefined)} size={doc.size} machine={machine} read={readBytes} />;
   return (
     <SkeletonSwap loading={!doc} skeleton={skeleton}>
       {doc?.kind === 'html'
@@ -66,7 +73,9 @@ export function MachineDocument({ item, path, label, machine }: { item: Pick<Not
     const reconnect = machineId === 'local' ? Promise.resolve() : window.electronAPI.machines.retry(machineId).catch(() => undefined);
     void reconnect.then(() => setAttempt((current) => current + 1));
   };
-  return <MachineDocView doc={doc} label={label} machine={machine} onRetry={retry} />;
+  const machineId = item.machineId;
+  const readBytes = useCallback(() => readMachineFileBytes({ machineId }, path), [machineId, path]);
+  return <MachineDocView doc={doc} label={label} machine={machine} onRetry={retry} path={path} readBytes={readBytes} />;
 }
 
 /**

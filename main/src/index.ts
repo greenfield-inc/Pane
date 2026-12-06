@@ -1,5 +1,9 @@
 // Answer --version before any import below logs or touches the database.
 import './versionQuery';
+// Run a script given as the first argument as Node, before the app can open a window.
+import './scriptLaunch';
+// Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
+import './asarGuard';
 // Load ReadableStream polyfill before any other imports
 import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
@@ -106,6 +110,7 @@ import {
   ensureNativeThemeForwarding,
   resolveOsPrefersDark,
 } from './services/appearanceService';
+import { claimLaunchIntro } from './services/launchIntro';
 import type { AppConfig } from './types/config';
 import { normalizeAppearance } from '../../shared/types/appearance';
 import type { WorktreeManager } from './services/worktreeManager';
@@ -137,8 +142,12 @@ import { worktreePoolManager } from './services/worktreePoolManager';
 import { removePaneFsmonitorConfig } from './services/gitPerformanceConfig';
 import { usageManager } from './services/usage/usageManager';
 import { SharedCredentialSync } from './services/sharedCredentialSync';
+import { profileSync } from './ipc/profiles';
 import { startSecretLeases } from './services/secretLeaseRuntime';
 import { MachineConnections, remoteMachineAccess } from './services/machineConnections';
+import { MachineMirror } from './services/machineMirror';
+import { readTailscaleStatus, tailnetLoginMatches, tailnetRelayKey } from './services/tailnetMachines';
+import { MACHINE_MIRROR_FOLDER } from '../../shared/types/machineMirror';
 import { RemoteMemberEvents } from './services/remoteMemberEvents';
 import { registerMachineConnectionHandlers } from './ipc/machineConnections';
 import { followSavedMachines, prepareNotifyForQuit } from './ipc/notify';
@@ -285,6 +294,8 @@ function setAppTitle() {
 // Service instances (configManager exported for shell preference access)
 export let configManager: ConfigManager;
 let sharedCredentialSync: SharedCredentialSync | null = null;
+/** This computer's copy of the chat Sessions on the owner's other machines (T-116 PR 5). */
+let machineMirror: MachineMirror | null = null;
 let machineConnections: MachineConnections | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
@@ -547,6 +558,10 @@ async function createWindow() {
   // ever missing again, so this only guards a broken tree.
   const windowIconPath = path.join(__dirname, '../assets/icon.png');
 
+  // The first launch after install plays the launch animation over the app as it loads; its dark
+  // ground is the window's colour from the first frame (services/launchIntro.ts).
+  const launchIntro = claimLaunchIntro(databaseService, process.env);
+
   const savedWindowState = readSavedWindowState();
   const restoredBounds = savedWindowState
     && fitBoundsToWorkAreas(savedWindowState.bounds, screen.getAllDisplays().map((display) => display.workArea));
@@ -555,7 +570,7 @@ async function createWindow() {
     ...(restoredBounds ?? { width: 1400, height: 900 }),
     // Shown on its first painted frame: the launch outline (frontend/index.html).
     show: false,
-    backgroundColor: appearanceOptions.backgroundColor,
+    backgroundColor: launchIntro.backgroundColor ?? appearanceOptions.backgroundColor,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -567,6 +582,7 @@ async function createWindow() {
         ...appearanceOptions.additionalArguments,
         ...(windowControlsOverlay ? [WINDOW_CONTROLS_OVERLAY_ARG] : []),
         ...readLaunchChatArg(),
+        ...launchIntro.additionalArguments,
       ],
     },
   };
@@ -581,7 +597,7 @@ async function createWindow() {
     // rest of the strip becomes WindowTitleBar. Colours are seeded from the last
     // theme the renderer reported so the plate is not a grey block until the
     // first paint lands — see the theme bridge in ThemeProvider.
-    const storedColors = readStoredOverlayColors();
+    const storedColors = launchIntro.overlayColors ?? readStoredOverlayColors();
     mainWindowOptions.titleBarStyle = 'hidden';
     mainWindowOptions.titleBarOverlay = storedColors
       ? { ...storedColors, height: WINDOW_CONTROLS_OVERLAY_HEIGHT }
@@ -1297,8 +1313,24 @@ async function initializeServices() {
       prepare: (route) => remotePaneClientController.prepareRoute(route),
       saveReport: (computerId, routeId, report) => remotePaneClientController.saveRoutesReport(computerId, routeId, report),
     },
+    // D-500: a saved computer is yours when its Tailscale owner is this computer's Tailscale login.
+    ownership: {
+      check: (tailnet) => tailnetLoginMatches(tailnet, readTailscaleStatus),
+      save: (computerId, mine, relay) => remotePaneClientController.saveOwnership(computerId, mine, relay),
+      relayKey: (tailnet, secret) => tailnetRelayKey(tailnet, secret, readTailscaleStatus),
+    },
   });
-  registerMachineConnectionHandlers(ipcMain, machineConnections);
+  registerMachineConnectionHandlers(ipcMain, machineConnections, {
+    // A Session started with a profile on another computer runs that computer's copy, brought up to date first.
+    beforeCreateSession: (machineId, plugin) => profileSync()?.bringCurrent(plugin, machineId) ?? Promise.resolve(),
+  });
+  // A switch to a machine this connection heard from in the last 30 s skips the connection checklist.
+  remotePaneClientController.setRecentAnswers((computerId, ms) => machineConnections?.answeredWithin(computerId, ms) ?? null);
+  // The window reached a machine its background connection still counts as offline: that connection retries now.
+  remotePaneClientController.on('state-changed', () => {
+    const state = remotePaneClientController.getConnectionState();
+    if (state.mode === 'remote' && state.status === 'connected' && state.activeProfileId) machineConnections?.retryIfOffline(state.activeProfileId);
+  });
   setDeviceMachines(machineConnections);
   const machines = machineConnections;
   powerMonitor.on('suspend', () => machines.suspend());
@@ -1444,8 +1476,11 @@ if (launchRemoteSetup) {
   });
   pendingPaneLink = findPaneLinkArg(process.argv);
   app.on('second-instance', (_event, argv) => {
-    showMainWindow();
     const link = findPaneLinkArg(argv);
+    // On macOS the Dock, Finder and Spotlight reopen a running Pane through 'activate'; only a
+    // process that ran the binary directly lands here, so without a link it doesn't raise the window.
+    // Windows and Linux start a second process when the person opens Pane again.
+    if (link || process.platform !== 'darwin') showMainWindow();
     if (link) openPaneLink(link);
   });
   if (process.platform === 'darwin') {
@@ -1680,8 +1715,20 @@ if (launchRemoteSetup) {
   // Share integration keys with the hosts this desktop has paired with.
   if (machineConnections) {
     machineConnections.start();
+    const connections = machineConnections;
+    machineMirror = new MachineMirror({
+      directory: join(getAppDirectory(), MACHINE_MIRROR_FOLDER),
+      machines: {
+        list: () => connections.list(),
+        subscribe: listener => connections.subscribe(listener),
+        read: (machineId, channel, args) => connections.read(machineId, channel, args),
+      },
+    });
+    void machineMirror.start().catch(error => console.warn('[Machine mirror] Could not start:', error));
     sharedCredentialSync = new SharedCredentialSync(configManager, machineConnections);
     sharedCredentialSync.start();
+    // Every profile save reaches your other computers, and a computer that was away catches up (T-63 PR 6).
+    profileSync()?.start(machineConnections);
     // Secret leases: renewal reminders, and pushing a lease again to a machine that lost it.
     startSecretLeases({ configManager, machines: machineConnections, notifyQueue: () => paneDaemonHost?.services.notifyService?.queue, packaged: app.isPackaged });
   }
@@ -1728,6 +1775,8 @@ if (launchRemoteSetup) {
 
   usageManager.stop();
   void sharedCredentialSync?.stop();
+  void machineMirror?.stop();
+  profileSync()?.stop();
   void machineConnections?.stop();
 
   // Guard against multiple shutdown attempts

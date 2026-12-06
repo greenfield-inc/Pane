@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ipcMain } from 'electron';
+import fsPromises from 'fs/promises';
+import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
@@ -11,7 +13,8 @@ import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
-import type { NotifyItem, NotifyResult, NotifySharedState, NotifyTodoLink } from '../../../shared/types/notify';
+import type { NotifyCheckResult, NotifyItem, NotifyResult, NotifySharedState, NotifyTodoLink } from '../../../shared/types/notify';
+import { FIXTURES, withAgentText } from '../test/compactFixtures';
 import type { MachineConnectionsEvent, MachineState } from '../../../shared/types/machineConnections';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
 import type { RemotePaneConnectionState } from '../../../shared/types/remoteDaemon';
@@ -88,7 +91,7 @@ describe('Notify across machines, through the registered handlers', () => {
 
   it('lets another device read the queue, answer it in its own name, and be refused once it is answered', async () => {
     const host = await startPane();
-    const call = host.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'approve', title: 'Apply migration 0042?', context: 'It adds the invoices index; nothing is dropped.', caller: { cwd: '/repo/api' } }]);
+    const call = host.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'approve', title: 'Apply migration 0042?', context: 'It adds the invoices index; nothing is dropped.', compact: { headline: 'Add the invoices index?' }, caller: { cwd: '/repo/api' } }]);
     await flush();
     const state = await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', []);
     expect(state.items).toMatchObject([{ state: 'waiting', source: { name: 'api' } }]);
@@ -102,6 +105,45 @@ describe('Notify across machines, through the registered handlers', () => {
     vi.useRealTimers();
     expect(await call).toEqual({ approved: true });
     host.notify.dispose();
+  });
+
+  it('refuses an answer another device gives to a version its asker has since updated, and takes one that names no version', async () => {
+    const host = await startPane();
+    const caller = { cwd: '/repo/api' };
+    const asked = host.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'approve', title: 'Approve plan v1?', context: 'Retry queue with backoff.', compact: { headline: 'Approve plan v1?' }, caller }]);
+    await flush();
+    const { id } = (await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0];
+    // At the computer the person asks a question back, and the agent answers it with a new version of the same card.
+    host.notify.queue.run({ type: 'answer', id, answer: { picks: [], text: 'Does it retry forever?' }, version: 1 });
+    const reply = await asked;
+    if (!('replyId' in reply)) throw new Error(`expected a reply, got ${JSON.stringify(reply)}`);
+    await host.registry.invoke('runpane:notify', [{ took: reply.replyId, tookAs: 'question', caller }]);
+    const updated = host.registry.invoke<NotifyResult>('runpane:notify', [{ update: reply.replyId, asked: 'Does it retry forever?', whatChanged: 'Capped the retries at five', title: 'Approve plan v2?', compact: { headline: 'Approve plan v2?' }, caller }]);
+    await flush();
+    expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0]).toMatchObject({ title: 'Approve plan v2?', version: 2, state: 'waiting' });
+
+    // A watch card still showing version 1.
+    await expect(host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true }, version: 1 }, { device: 'Apple Watch' }]))
+      .rejects.toMatchObject({ code: 'ERR_NOTIFY_CHANGED', next: 'Review the new version, then answer again.' });
+    expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0].state).toBe('waiting');
+
+    // A phone from before answers named a version is taken as before.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true } }, { device: 'parsa-air' }]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    vi.useRealTimers();
+    expect(await updated).toEqual({ approved: true });
+    host.notify.dispose();
+  });
+
+  it("sends the version this screen showed with an answer to another machine's card", async () => {
+    const pane = await startPane();
+    const saved = savedMachines({ studio: stateOf('mac-studio', { ...question('q-1', 'Ship it?', 1_000), version: 3 }) });
+    followSavedMachines(saved.machines);
+    await flush();
+    await pane.notify.run({ type: 'answer', id: 'studio:q-1', answer: { approved: true }, version: 3 });
+    expect(saved.sent).toEqual([['studio', { type: 'notify', command: { type: 'answer', id: 'q-1', answer: { approved: true }, version: 3 } }]]);
+    pane.notify.dispose();
   });
 
   it('counts one question from each of three machines, and each card names its machine', async () => {
@@ -237,7 +279,8 @@ describe('Notify across machines, through the registered handlers', () => {
     const saved = savedMachines({ studio: stateOf('mac-studio', question('q-1', 'Ship it?', 1_000)), devbox: stateOf('parsa-devbox', question('q-1', 'Ship it?', 2_000)) });
     followSavedMachines(saved.machines);
     await flush();
-    expect(pane.notify.snapshot().queue).toEqual(['studio:q-1', 'devbox:q-1']);
+    // Newest first across machines (T-88): devbox's was asked later.
+    expect(pane.notify.snapshot().queue).toEqual(['devbox:q-1', 'studio:q-1']);
 
     await pane.notify.run({ type: 'answer', id: 'devbox:q-1', answer: { approved: true } });
     await pane.notify.run({ type: 'skip', id: 'studio:q-1' });
@@ -681,10 +724,133 @@ describe('Approvals items, through the registered handlers', () => {
     ]);
 
     const call = (links: PaneCommandValue) => pane.registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Ship?', caller: { cwd: '/repo' }, links }]);
-    await expect(call([{ label: 'Site', url: 'file:///etc/passwd' }])).rejects.toMatchObject({ code: 'ERR_NOTIFY_INVALID' });
+    await expect(call([{ label: 'Site', url: 'ftp://files.example/a.md' }])).rejects.toMatchObject({
+      code: 'ERR_NOTIFY_INVALID',
+      message: expect.stringContaining('for a local file use {"label":…,"path":"/abs/path"}; url is only for http(s) pages'),
+    });
+    // A file: URL that names no file here: another host (never a network share, on any platform), a relative one, a bad escape.
+    for (const url of ['file://server/share/a.md', 'file:docs/a.md', 'file:///tmp/a%ZZ.md']) {
+      await expect(call([{ label: 'File', url }])).rejects.toMatchObject({ code: 'ERR_NOTIFY_INVALID', message: expect.stringContaining('file:///abs/path or file://localhost/abs/path') });
+    }
     await expect(call([{ label: 'Both', url: 'https://a.example', path: '/a' }])).rejects.toMatchObject({ code: 'ERR_NOTIFY_INVALID' });
     await expect(call(Array.from({ length: 7 }, (_, index) => ({ label: `L${index}`, url: 'https://a.example' })))).rejects.toMatchObject({ code: 'ERR_NOTIFY_INVALID' });
     await expect(call([{ label: 'x'.repeat(81), url: 'https://a.example' }])).rejects.toMatchObject({ code: 'ERR_NOTIFY_INVALID' });
+    pane.notify.dispose();
+  });
+
+  it('checks a card without posting it: the card as Pane would show it, with its warnings', async () => {
+    const pane = await startWithSessions();
+    const result = await pane.registry.invoke('runpane:notify:check', [{
+      ui: 'options', title: 'Ship the mock-ups?', caller: { cwd: '/repo' },
+      choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }],
+      links: [{ label: 'Plan', url: pathToFileURL(path.resolve('/tmp/plan.md')).href }],
+    }]);
+    expect(result).toMatchObject({
+      check: true,
+      card: { ui: 'options', title: 'Ship the mock-ups?', links: [{ label: 'Plan', path: path.resolve('/tmp/plan.md') }] },
+      warnings: [expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^Some options have no consequence/u), expect.stringMatching(/^No headline/u)],
+    });
+    expect(result).not.toHaveProperty('card.caller');
+    expect(pane.notify.snapshot().items).toEqual([]);
+    await expect(pane.registry.invoke('runpane:notify:check', [{ ui: 'options', title: 'x'.repeat(170), choices: [{ label: 'A' }], caller: {} }]))
+      .rejects.toMatchObject({ code: 'ERR_NOTIFY_TITLE' });
+    expect(pane.notify.snapshot().items).toEqual([]);
+    pane.notify.dispose();
+  });
+
+  it('posts the card with a file its text names attached as a link, and refuses one naming a missing file', async () => {
+    const pane = await startWithSessions();
+    const folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-card-files-'));
+    try {
+      const mock = path.join(folder, 'index.html');
+      await fsPromises.writeFile(mock, '<h1>Mock-ups</h1>');
+      const asked = pane.registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Ship the mock-ups?', context: `Three options are in ${mock}.`, caller: { cwd: '/repo' } }]);
+      await flush();
+      expect(pane.notify.snapshot().items[0].links).toEqual([{ label: 'index.html', path: mock }]);
+      await expect(pane.registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Ship it?', context: `See ${path.join(folder, 'old.html')}.`, caller: { cwd: '/repo' } }]))
+        .rejects.toMatchObject({ code: 'ERR_NOTIFY_UNLINKED_PATH' });
+      expect(pane.notify.snapshot().items).toHaveLength(1);
+      pane.notify.dispose();
+      await asked.catch(() => undefined);
+    } finally {
+      await fsPromises.rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('checks the files an --update adds, against the card as it stands: attached beside its links, or refused with nothing changed', async () => {
+    const pane = await startWithSessions();
+    const folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-update-files-'));
+    try {
+      const plan = path.join(folder, 'plan.md');
+      await fsPromises.writeFile(plan, '# Plan');
+      const caller = { paneId: 'loose', panelId: 'loose-panel' };
+      const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
+      // The person asks a question back; the asker takes it as one, and updates the card by the reply's id.
+      const asked = pane.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'ask', title: 'Ship it?', context: 'CI is green.', links: [pr], caller }]);
+      await flush();
+      const { id } = pane.notify.snapshot().items[0];
+      pane.notify.queue.run({ type: 'answer', id, answer: { picks: [], text: 'Where is the plan?' } });
+      const reply = await asked;
+      if (!('replyId' in reply)) throw new Error(`expected a reply, got ${JSON.stringify(reply)}`);
+      await pane.registry.invoke('runpane:notify', [{ took: reply.replyId, tookAs: 'question', caller }]);
+      const update = (context: string, check = false) => pane.registry.invoke(check ? 'runpane:notify:check' : 'runpane:notify', [{ update: reply.replyId, asked: 'Where is the plan?', whatChanged: 'Named the plan', context, caller, returnAfterMs: 1 }]);
+
+      // A missing file refuses the update, in the check and for real, before the card changes.
+      const missing = path.join(folder, 'gone.md');
+      await expect(update(`The plan is ${missing}.`, true)).rejects.toMatchObject({ code: 'ERR_NOTIFY_UNLINKED_PATH' });
+      await expect(update(`The plan is ${missing}.`)).rejects.toMatchObject({ code: 'ERR_NOTIFY_UNLINKED_PATH' });
+      expect(pane.notify.snapshot().items[0]).toMatchObject({ context: 'CI is green.', links: [pr] });
+      expect(pane.notify.snapshot().items[0].version ?? 1).toBe(1);
+
+      // A context-only update keeps the card's links and adds the file it names, in the check and for real.
+      await expect(update(`The plan is ${plan}.`, true)).resolves.toMatchObject({ card: { links: [pr, { label: 'plan.md', path: plan }] } });
+      await update(`The plan is ${plan}.`);
+      expect(pane.notify.snapshot().items[0]).toMatchObject({ version: 2, context: `The plan is ${plan}.`, links: [pr, { label: 'plan.md', path: plan }] });
+      pane.notify.dispose();
+    } finally {
+      await fsPromises.rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a worker's links when a relay names another file, and takes the relay's own --links when it gives them", async () => {
+    const folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-relay-files-'));
+    try {
+      const plan = path.join(folder, 'plan.md');
+      await fsPromises.writeFile(plan, '# Plan');
+      const orchestrator = { paneId: 'session-pane', panelId: 'orchestrator-panel' };
+      const status = { label: 'api-fix status', path: '/work/api-fix/status.json' };
+
+      const inherited = await startWithSessions(inboxOf([blocked(Date.now())]));
+      void inherited.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', context: `The plan is ${plan}.`, caller: orchestrator }]);
+      await flush();
+      expect(inherited.notify.snapshot().items[0].links).toEqual([status, { label: 'plan.md', path: plan }]);
+      inherited.notify.dispose();
+
+      const replaced = await startWithSessions(inboxOf([blocked(Date.now())]));
+      const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
+      void replaced.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', context: `The plan is ${plan}.`, links: [pr], caller: orchestrator }]);
+      await flush();
+      expect(replaced.notify.snapshot().items[0].links).toEqual([pr, { label: 'plan.md', path: plan }]);
+      replaced.notify.dispose();
+    } finally {
+      await fsPromises.rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('takes a local file given as a url (file:// or a bare path) as the path it names', async () => {
+    const pane = await startWithSessions();
+    const fileUrl = pathToFileURL(path.resolve('/tmp/mock ups/index.html')).href;
+    void pane.registry.invoke('runpane:notify', [{
+      ui: 'approve', title: 'Ship the mock-ups?', caller: { cwd: '/repo' },
+      links: [{ label: 'Mock-ups', url: fileUrl.replace('file://', 'file://LOCALHOST') }, { label: 'Plan', url: '/tmp/plan.md' }, { label: 'Notes', url: '~/notes.md' }, { label: 'Draft', path: '~/draft.md' }],
+    }]);
+    await flush();
+    expect(pane.notify.snapshot().items[0].links).toEqual([
+      { label: 'Mock-ups', path: path.resolve('/tmp/mock ups/index.html') },
+      { label: 'Plan', path: '/tmp/plan.md' },
+      { label: 'Notes', path: path.join(os.homedir(), 'notes.md') },
+      { label: 'Draft', path: path.join(os.homedir(), 'draft.md') },
+    ]);
     pane.notify.dispose();
   });
 
@@ -815,6 +981,26 @@ describe('Approvals items, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
+  it('--close withdraws the calling tab\'s own card, refuses another field, and leaves the card open when its call ends', async () => {
+    const pane = await startWithSessions();
+    const caller = { paneId: 'loose', panelId: 'loose-tab' };
+    // The caller's tab is a tab of its Pane, so Pane can type a late answer into it.
+    vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
+      id: panelId, sessionId: panelId.replace(/-tab$/u, ''), type: 'terminal', title: panelId,
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    }));
+    const controller = new AbortController();
+    void pane.registry.invokeConnected('runpane:notify', [{ ui: 'ask', title: 'Q-8: Which branch?', caller }], controller.signal).catch(() => undefined);
+    await flush();
+    controller.abort();
+    await flush();
+    expect(pane.notify.snapshot().items).toMatchObject([{ title: 'Q-8: Which branch?', state: 'waiting' }]);
+    await expect(pane.registry.invoke('runpane:notify', [{ close: 'Q-8', title: 'x', caller }])).rejects.toThrow(/close goes on its own/);
+    expect(await pane.registry.invoke('runpane:notify', [{ close: 'Q-8', caller }])).toEqual({ closed: true, id: pane.notify.snapshot().items[0].id });
+    expect(pane.notify.snapshot().items).toMatchObject([{ state: 'expired', closed: { by: 'pane', reason: 'its asker withdrew it' } }]);
+    pane.notify.dispose();
+  });
+
   it('keeps a notify context that is prose starting with a bracket, and reads a status-JSON context on --update too', async () => {
     const pane = await startWithSessions();
     const caller = { paneId: 'loose', panelId: 'loose-panel' };
@@ -869,7 +1055,7 @@ describe('Approvals items, through the registered handlers', () => {
 
     const long = pane.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'options', caller, choices, title: `${'word '.repeat(23)}ok?`, returnAfterMs: 1 }]);
     const result = await long;
-    expect(result.warnings).toEqual([expect.stringMatching(/^The title is 11\d characters/u), expect.stringMatching(/^No subtitle/u)]);
+    expect(result.warnings).toEqual([expect.stringMatching(/^The title is 11\d characters/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No headline/u)]);
     expect(pane.notify.snapshot().items).toHaveLength(1);
     pane.notify.dispose();
   });
@@ -909,6 +1095,131 @@ describe('Approvals items, through the registered handlers', () => {
     await flush();
     expect(pane.notify.snapshot().items).toEqual([]);
     pane.notify.dispose();
+  });
+
+  describe('small text: headline, subhead and button words (compact-copy C1)', () => {
+    const caller = { paneId: 'loose', panelId: 'loose-panel' };
+    const orchestrator = { paneId: 'session-pane', panelId: 'orchestrator-panel' };
+    /** Q-13 as notify takes it, with or without the agent's text from the mockup page. */
+    const q13 = (withText: boolean) => {
+      const card = withText ? withAgentText(FIXTURES['Q-13']) : FIXTURES['Q-13'].card;
+      return { ui: 'options', title: card.title, context: card.context, choices: card.choices, compact: card.compact, caller };
+    };
+    const check = (pane: Awaited<ReturnType<typeof startWithSessions>>, request: PaneCommandValue) => pane.registry.invoke<NotifyCheckResult>('runpane:notify:check', [request]);
+
+    it("V-F2: --check prints the agent's text marked as theirs, and without it the cut-down text and a no-headline warning", async () => {
+      const pane = await startWithSessions();
+      const agents = await check(pane, q13(true));
+      expect(agents.small).toEqual({
+        headline: { text: 'Merge the desktop launch animation?', from: 'agent' },
+        subhead: { text: 'Checks pass. One small focus issue would ship as known.', from: 'agent' },
+        words: [{ text: 'Merge', from: 'agent' }, { text: 'Fix first', from: 'agent' }, { text: 'Hold', from: 'agent' }],
+        open: 'Open · 3 choices',
+      });
+      expect(agents.warnings.filter(warning => warning.startsWith('No headline'))).toEqual([]);
+      const cut = await check(pane, q13(false));
+      expect(cut.small).toMatchObject({ headline: { text: 'Merge desktop launch D?', from: 'cut' }, subhead: { text: 'CI green.', from: 'cut' } });
+      expect(cut.small?.words.map(word => word.text)).toEqual(['Merge as is', 'Fix focus', 'Hold']);
+      expect(cut.warnings.filter(warning => warning.startsWith('No headline'))).toHaveLength(1);
+      expect(pane.notify.snapshot().items).toEqual([]);
+      pane.notify.dispose();
+    });
+
+    it('V-F3: refuses each broken field by name, length, limit and fix, and posts nothing', async () => {
+      const pane = await startWithSessions();
+      const base = q13(true);
+      const words = (shorts: Array<string | undefined>) => base.choices?.map((choice, index) => ({ ...choice, short: shorts[index] }));
+      const cases: Array<[PaneCommandValue, RegExp]> = [
+        [{ ...base, compact: { headline: 'x'.repeat(41) } }, /headline is 41 characters, past the 40/u],
+        [{ ...base, compact: { subhead: 'x'.repeat(81) } }, /subhead is 81 characters, past the 80/u],
+        [{ ...base, choices: words(['x'.repeat(13), 'Fix first', 'Hold']) }, /button word of choices\[0\].*is 13 characters, past the 12/u],
+        [{ ...base, compact: { headline: 'Merge it?\nNow' } }, /headline has a line break/u],
+        [{ ...base, choices: words(['Merge', 'Merge', 'Hold']) }, /"Merge" of .* is also the word of/u],
+        [{ ...base, choices: words(['Hold', 'Fix first', undefined]) }, /"Hold" of .* is the label of "Hold"/u],
+        [{ ...base, choices: words(['', 'Fix first', 'Hold']) }, /button word of choices\[0\].*is empty/u],
+      ];
+      for (const [request, message] of cases) {
+        await expect(check(pane, request)).rejects.toMatchObject({ code: 'ERR_NOTIFY_COMPACT', message: expect.stringMatching(message), next: expect.any(String) });
+        await expect(pane.registry.invoke('runpane:notify', [request])).rejects.toMatchObject({ code: 'ERR_NOTIFY_COMPACT' });
+      }
+      expect(pane.notify.snapshot().items).toEqual([]);
+      pane.notify.dispose();
+    });
+
+    it("V-F4: warns once each on ids in the headline, a headline that is only the title's start, and a long label with no word", async () => {
+      const pane = await startWithSessions();
+      const { choices, ...rest } = q13(false);
+      const { warnings } = await check(pane, { ...rest, choices, compact: { headline: 'Q-13 Merge desktop launch D (#1848)?', subhead: 'Ships at 4cc924e, see docs/PLAN.md.' } });
+      const small = warnings.filter(warning => /headline|subhead|Phone buttons/u.test(warning));
+      expect(small).toEqual([
+        expect.stringMatching(/^The headline has a Q-number \(Q-13\), a #number \(#1848\)/u),
+        expect.stringMatching(/^The subhead has a commit hash \(4cc924e\), a file path \(docs\/PLAN\.md\)/u),
+        expect.stringMatching(/^The headline is only the title's first words/u),
+        expect.stringMatching(/^Phone buttons take up to 12 characters: "Merge #1848 as is" shows as "Merge as is", "Fix focus, then merge" shows as "Fix focus"/u),
+      ]);
+      pane.notify.dispose();
+    });
+
+    it('V-F5, V-F9: stores the fields with the card, and a card without them as before', async () => {
+      const pane = await startWithSessions();
+      void pane.registry.invoke('runpane:notify', [q13(true)]);
+      void pane.registry.invoke('runpane:notify', [{ ...q13(false), title: 'Q-14 Something else?', caller: { paneId: 'loose', panelId: 'other-panel' } }]);
+      await flush();
+      const [withText, without] = (await pane.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items;
+      expect(withText.compact).toEqual({ headline: 'Merge the desktop launch animation?', subhead: 'Checks pass. One small focus issue would ship as known.' });
+      expect(withText.choices?.map(choice => choice.short)).toEqual(['Merge', 'Fix first', 'Hold']);
+      expect(without).not.toHaveProperty('compact');
+      expect(without.choices?.some(choice => 'short' in choice)).toBe(false);
+      pane.notify.dispose();
+    });
+
+    it("V-F5: a worker's report flags and its status file's needs_you.compact both reach its card", async () => {
+      const q7 = FIXTURES['Q-7'];
+      const flags = blocked(Date.now());
+      flags.report = { ...flags.report!, question: q7.card.title, choices: withAgentText(q7).choices, compact: { headline: q7.agent.headline, subhead: q7.agent.subhead } };
+      const fromFile = blocked(Date.now());
+      fromFile.id = 'in-2';
+      fromFile.panelId = 'worker-panel-2';
+      fromFile.report = { ...fromFile.report!, question: q7.card.title, summary: JSON.stringify({ state: 'blocked', needs_you: { compact: { headline: q7.agent.headline, subhead: q7.agent.subhead }, questions: [{ q: 'One more round?', options: [{ label: 'One more round (recommended)', short: 'Fix them' }, { label: 'Accept as is', short: 'Accept' }, 'Re-plan'] }] } }) };
+      const pane = await startWithSessions(inboxOf([flags, fromFile]));
+      for (const item of pane.notify.snapshot().items) {
+        expect(item.compact).toEqual({ headline: 'Fix 3 small launch issues first?', subhead: 'Out of fix rounds. All 3 issues are minor.' });
+        expect(item.choices?.map(choice => choice.short)).toEqual(['Fix them', 'Accept', item.id === 'in-1' ? 'Re-plan' : undefined]);
+      }
+      expect(pane.notify.snapshot().items).toHaveLength(2);
+      pane.notify.dispose();
+    });
+
+    it("V-F6: an orchestrator's relay with --headline gives the worker's card that headline", async () => {
+      const pane = await startWithSessions(inboxOf([blocked(Date.now())]));
+      void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', compact: { headline: 'Name invoice PDFs by id?' }, caller: orchestrator }]);
+      await flush();
+      expect(pane.notify.snapshot().items[0].compact).toEqual({ headline: 'Name invoice PDFs by id?' });
+      pane.notify.dispose();
+    });
+
+    it('V-F7: an update keeps a reworded choice\'s word, and a changed title keeps the headline with a warning', async () => {
+      const pane = await startWithSessions();
+      // The person asks back; the asker takes it as a question and updates the card by the reply's id.
+      const asked = pane.registry.invoke<NotifyResult>('runpane:notify', [q13(true)]);
+      await flush();
+      pane.notify.queue.run({ type: 'answer', id: pane.notify.snapshot().items[0].id, answer: { picks: [], text: 'What is the focus issue?' } });
+      const reply = await asked;
+      if (!('replyId' in reply)) throw new Error(`expected a reply, got ${JSON.stringify(reply)}`);
+      await pane.registry.invoke('runpane:notify', [{ took: reply.replyId, tookAs: 'question', caller }]);
+      const id = reply.replyId;
+      const reworded = await check(pane, { update: id, asked: 'What is the focus issue?', whatChanged: 'Reworded the fix', choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], caller });
+      expect(reworded.small?.words.map(word => word.text)).toEqual(['Merge', 'Fix first', 'Hold']);
+      expect(reworded.warnings.filter(warning => warning.startsWith('The title changed'))).toEqual([]);
+      const retitled = await check(pane, { update: id, asked: 'What is the focus issue?', whatChanged: 'Retitled', title: 'Q-13 Merge desktop launch D (#1848) after the focus fix?', caller });
+      expect(retitled.warnings).toContain('The title changed but the headline did not: phones still show "Merge the desktop launch animation?". Pass --headline with the new version if it no longer fits.');
+      expect(retitled.small?.headline).toEqual({ text: 'Merge the desktop launch animation?', from: 'agent' });
+      void pane.registry.invoke('runpane:notify', [{ update: id, asked: 'What is the focus issue?', whatChanged: 'Reworded the fix', choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], caller, returnAfterMs: 1 }]);
+      await flush();
+      expect(pane.notify.snapshot().items[0].choices?.map(choice => choice.short)).toEqual(['Merge', 'Fix first', 'Hold']);
+
+      pane.notify.dispose();
+    });
   });
 });
 

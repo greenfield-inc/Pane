@@ -4,7 +4,7 @@ import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 
 import { buildAllMachinesList, type MachineFeed } from '@/features/allMachines/allMachinesList';
 
-import { boardCounts, terminalWaiting, tilePanes, todayBuckets } from './statusBoard';
+import { boardCounts, pinnedPanes, sessionWaiting, terminalWaiting, tilePanes, todayBuckets } from './statusBoard';
 
 const notify = (items: Array<Partial<NotifyItem> & Pick<NotifyItem, 'id' | 'createdAt'>>): NotifySharedState => ({
   machine: 'host', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [],
@@ -12,17 +12,18 @@ const notify = (items: Array<Partial<NotifyItem> & Pick<NotifyItem, 'id' | 'crea
 });
 
 // One machine: two Panes working, one finished unseen, one idle, one paused while working, one archived.
+// Pinned: tests (working), held (paused) and gone (archived).
 const mac: MachineFeed = {
   key: 'mac',
   name: 'studio-mac',
   snapshot: {
     projects: [{ id: 1, name: 'acme-web', sessions: [
       { id: 'build', name: 'build', lastActivity: '2026-11-15T09:00:00Z' },
-      { id: 'tests', name: 'tests', lastActivity: '2026-11-15T09:30:00Z' },
+      { id: 'tests', name: 'tests', lastActivity: '2026-11-15T09:30:00Z', isFavorite: true },
       { id: 'docs', name: 'docs', lastActivity: '2026-11-15T08:00:00Z' },
       { id: 'idle', name: 'idle' },
-      { id: 'held', name: 'held', paused: { at: '2026-11-15T07:00:00Z' } as never },
-      { id: 'gone', name: 'gone', archived: true },
+      { id: 'held', name: 'held', paused: { at: '2026-11-15T07:00:00Z' } as never, isFavorite: true },
+      { id: 'gone', name: 'gone', archived: true, isFavorite: true },
     ] }],
     statuses: {
       agentStatus: { p1: 'working', p2: 'working', p3: 'idle', p4: 'idle', p5: 'working' },
@@ -40,15 +41,24 @@ const mac: MachineFeed = {
 };
 
 describe('boardCounts', () => {
-  it('counts what waits on you, working and ready Panes, and every open Pane', () => {
+  it('counts every open Pane, what waits on you, working Panes and pinned ones, with no Ready count', () => {
     // Waiting: the open question and the permission request; not the answer held for Undo or the stale one.
-    // The permission request marks "idle" as needing input, so it is neither working nor ready.
-    expect(boardCounts(buildAllMachinesList([mac], ''))).toEqual({ needs: 2, working: 2, ready: 1, all: 5 });
+    // The permission request marks "idle" as needing input, so it is not working. The paused pin counts; the archived one doesn't.
+    expect(boardCounts(buildAllMachinesList([mac], ''))).toEqual({ all: 5, needs: 2, working: 2, pinned: 2 });
   });
 
   it('sums every machine on All', () => {
     const box: MachineFeed = { key: 'box', name: 'build-box', snapshot: { projects: [{ id: 1, name: 'infra', sessions: [{ id: 'x', name: 'x' }] }], notify: notify([{ id: 'q-box', createdAt: 5 }]) } };
-    expect(boardCounts(buildAllMachinesList([mac, box], ''))).toEqual({ needs: 3, working: 2, ready: 1, all: 6 });
+    expect(boardCounts(buildAllMachinesList([mac, box], ''))).toEqual({ all: 6, needs: 3, working: 2, pinned: 2 });
+  });
+});
+
+describe('pinnedPanes', () => {
+  it('lists the pinned Panes newest first, paused ones included, and leaves out a machine that went offline', () => {
+    const lost: MachineFeed = { key: 'lost', name: 'old-mac', offlineSince: 1, snapshot: { projects: [{ id: 1, name: 'web', sessions: [{ id: 'far', name: 'far', isFavorite: true }] }] } };
+    const list = buildAllMachinesList([mac, lost], '');
+    expect(pinnedPanes(list.recent).map(row => row.pane.name)).toEqual(['tests', 'held']);
+    expect(boardCounts(list).pinned).toBe(2);
   });
 });
 
@@ -94,6 +104,51 @@ describe('terminalWaiting', () => {
     const list = buildAllMachinesList([{ ...box, offlineSince: 1 }], '');
     expect(terminalWaiting(list)).toEqual([]);
     expect(boardCounts(list).needs).toBe(0);
+  });
+});
+
+describe('sessionWaiting', () => {
+  const session = (id: string, paneIds: string[]) => ({
+    id, name: id, updatedAt: '2026-11-15T09:00:00Z', associations: paneIds.map(paneId => ({ paneId })),
+  }) as never;
+  const blocked = (paneIds: string[]) => ({
+    agentStatus: Object.fromEntries(paneIds.map(id => [`tab-${id}`, 'blocked' as const])),
+    agentStatusSession: Object.fromEntries(paneIds.map(id => [`tab-${id}`, id])),
+    agentType: {},
+    unseen: {},
+  });
+  const box: MachineFeed = {
+    key: 'box',
+    name: 'build-box',
+    snapshot: {
+      projects: [{ id: 1, name: 'infra', sessions: [{ id: 'prompt', name: 'prompt' }, { id: 'asked', name: 'asked' }, { id: 'loose', name: 'loose' }] }],
+      statuses: blocked(['prompt', 'asked', 'loose']),
+      permissions: [{ id: 'perm', sessionId: 'asked', toolName: 'Bash', input: {}, timestamp: 4 }],
+      sessions: [session('ship', ['prompt', 'asked']), session('quiet', [])],
+    },
+  };
+
+  it('counts a Session’s approvals and its Panes stopped in their terminal, each once', () => {
+    // "asked" waits through its permission request, "prompt" in its terminal, "loose" is in no Session.
+    expect([...sessionWaiting(buildAllMachinesList([box], ''))]).toEqual([['box:ship', 2]]);
+  });
+
+  it('counts a question one of its Panes asked outside any Session', () => {
+    const asked = notify([{ id: 'q', createdAt: 1, source: { name: 'prompt', agent: 'Codex', paneId: 'prompt' } }]);
+    // "prompt" now waits through its question instead of its terminal.
+    expect([...sessionWaiting(buildAllMachinesList([{ ...box, snapshot: { ...box.snapshot!, notify: asked } }], ''))]).toEqual([['box:ship', 2]]);
+  });
+
+  it('counts a question filed under the Session once, and leaves out one already answered', () => {
+    const asked = notify([
+      { id: 'q', createdAt: 1, source: { name: 'prompt', agent: 'Codex', paneId: 'prompt', session: { id: 'ship', name: 'ship', paneId: 'ship-pane' } } },
+      { id: 'sent', createdAt: 2, state: 'sent', source: { name: 'prompt', agent: 'Codex', paneId: 'prompt' } },
+    ]);
+    expect([...sessionWaiting(buildAllMachinesList([{ ...box, snapshot: { ...box.snapshot!, notify: asked } }], ''))]).toEqual([['box:ship', 2]]);
+  });
+
+  it('counts nothing on a machine that went offline', () => {
+    expect([...sessionWaiting(buildAllMachinesList([{ ...box, offlineSince: 1 }], ''))]).toEqual([]);
   });
 });
 

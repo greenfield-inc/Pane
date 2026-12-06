@@ -1,19 +1,14 @@
 import { useQueries } from '@tanstack/react-query';
 
-import type { NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionListResult } from '@shared/types/orchestrationSession';
-import type { PanePermissionRequest } from '@shared/types/permissions';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
-import type { RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
 
+import { isReadOnlyProfile } from '@/auth/access';
 import { queryClient } from '@/daemon';
 import { readChannel } from '@/daemon/invoke';
 import { withMachineClient } from '@/daemon/machines';
-import { agentStatusFromWorkspace } from '@/features/panes/agentStatus';
-import type { ProjectWithPanes } from '@/features/panes/paneList';
-import { sessionsUnavailable } from '@/features/sessions/hooks';
 
 import type { MachineSnapshot } from './allMachinesList';
+import { machineSnapshotFrom } from './machineSnapshotRead';
 
 /** How often All machines reads every machine the phone isn't on, while it is on screen. */
 const ALL_MACHINES_REFRESH_MS = 15_000;
@@ -38,7 +33,7 @@ export function useOtherMachines(profiles: readonly RemotePaneConnectionProfile[
   const results = useQueries({
     queries: profiles.map(profile => ({
       queryKey: [profile.id, SNAPSHOT, profile.baseUrl],
-      queryFn: () => readMachine(profile),
+      queryFn: () => readMachineSnapshot(profile, queryClient.getQueryData<MachineSnapshot>([profile.id, SNAPSHOT, profile.baseUrl])),
       enabled,
       refetchInterval: ALL_MACHINES_REFRESH_MS,
       staleTime: ALL_MACHINES_REFRESH_MS,
@@ -58,21 +53,10 @@ export function useOtherMachines(profiles: readonly RemotePaneConnectionProfile[
   });
 }
 
-async function readMachine(profile: RemotePaneConnectionProfile): Promise<MachineSnapshot> {
-  const previous = queryClient.getQueryData<MachineSnapshot>([profile.id, SNAPSHOT, profile.baseUrl]);
-  return withMachineClient(profile, async client => {
-    // Hosts without Sessions or Notify answer those reads as unknown channels; the list goes on
-    // without them. Any other failure, such as a read that timed out, keeps the last answer.
-    const optional = <T,>(read: Promise<T>, last: T | undefined) => read.catch((error: Error) => (sessionsUnavailable(error) ? undefined : last));
-    const [projects, statuses, permissions, notify, sessions] = await Promise.all([
-      readChannel<ProjectWithPanes[]>(client, 'sessions:get-all-with-projects'),
-      // Against the last read, so a Pane that finished between reads shows as Ready.
-      optional(readChannel<RunpaneWorkspaceStateResult>(client, 'runpane:workspace:state', [{}])
-        .then(workspace => agentStatusFromWorkspace(workspace, previous?.statuses)), previous?.statuses),
-      optional(readChannel<PanePermissionRequest[]>(client, 'permission:getPending'), previous?.permissions),
-      optional(readChannel<NotifySharedState>(client, 'notify:remote-snapshot'), previous?.notify),
-      optional(readChannel<OrchestrationSessionListResult>(client, 'orchestration-sessions:list').then(list => list.sessions), previous?.sessions),
-    ]);
-    return { projects, statuses, permissions, notify, sessions };
-  });
+/**
+ * One machine's lists, read without connecting to it: five timed reads, put together by
+ * `machineSnapshotFrom` (machineSnapshotRead.ts), which holds the rules for a read that fails.
+ */
+export async function readMachineSnapshot(profile: RemotePaneConnectionProfile, previous: MachineSnapshot | undefined): Promise<MachineSnapshot> {
+  return withMachineClient(profile, client => machineSnapshotFrom((channel, args) => readChannel(client, channel, args), isReadOnlyProfile(profile), previous));
 }
