@@ -176,7 +176,8 @@ export function useTurnWindow({ chatId, turns, viewportRef, listRef, all, follow
 
   /** The first range for a list: where the chat was left, or its live end. */
   const placed = (): TurnRange => {
-    const height = memory.height || window.innerHeight;
+    // Rendered on the server too (a read-only Session's chat, rendered to a string): no window there, so no turns until it mounts.
+    const height = memory.height || (globalThis.window?.innerHeight ?? 0);
     const at = restoredAway && memory.place ? keys.indexOf(memory.place.key) : -1;
     if (at < 0) return endRange(sizes, height);
     return visibleRange(sizes, sum(sizes, 0, at) + memory.place!.into, height);
