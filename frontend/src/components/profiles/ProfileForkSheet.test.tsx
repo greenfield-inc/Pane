@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ProfilePlugin } from '../../../../shared/types/profileEditor';
-import { ForkSheetContent, canGoBack, managedByPlugin } from './ProfileForkSheet';
+import { ForkSheetContent } from './ProfileForkSheet';
+import { canGoBack, managedByPlugin } from './profileFork';
 
 function plugin(overrides: Partial<ProfilePlugin> = {}): ProfilePlugin {
   return {
