@@ -39,7 +39,7 @@ import { listedDefault, parseProfileListJson, type AgentFarmListedLink, type Age
 import { forgetSyncedEdit, readProfileSync, writeManagement, type ProfileSyncFileData } from './profileSyncFile';
 import { managementOf } from '../../../../shared/types/profileSync';
 import { pluginOwner, type PluginManagement } from '../../../../shared/types/pluginManagement';
-import { forkGitDir, stripManifestChecksums, type GitRunner } from './pluginManagement';
+import { classifyPlugin, forkGitDir, stripManifestChecksums, type GitRunner } from './pluginManagement';
 import { PROFILE_MANAGED_BY_PLUGIN, commitSave, forkPlugin, returnToSource as returnPluginToSource, type PluginForkContext } from './pluginFork';
 import { dismissMigrationNotice, pendingMigrationNotice } from './pluginMigrationState';
 import { dismissRecovery, pendingRecoveries, recoveryFolder } from './agentFarmRecovery';
@@ -70,6 +70,13 @@ export interface ProfileEditorOptions {
    * it. ProfileSyncHost.steady.
    */
   steady?: <T>(work: () => Promise<T>) => Promise<T>;
+  /**
+   * Classifies every plugin with no management record yet, with the receipt-based classifier the
+   * management pass uses, and records them (ProfileSyncHost.migrate, under sync's lock). A save or new
+   * file runs it first for a plugin installed since the last refresh (review MF-1). Absent, the
+   * classifier answers without recording.
+   */
+  classify?: () => Promise<void>;
   /**
    * Records who manages a plugin after Fork or Return, as a new save profile sync sends on (T-164
    * P-3); ProfileSyncHost.setManagement. Absent: written to sync.json without a hash.
@@ -758,16 +765,25 @@ export class ProfileEditor {
   }
 
   /**
-   * Who manages a plugin here (T-164): its record's management state once the management pass gave
-   * it one; else, as the Profiles screen works it out, Pane's own unedited plugin is managed by Pane
-   * and anything else is yours. With its version from plugin.yaml.
+   * Who manages a plugin here (T-164): its record's management state. A plugin with none yet (installed
+   * since the last refresh) is classified first, by its receipt and source as the management pass
+   * does, never assumed yours (review MF-1). With its version from plugin.yaml.
    */
   private async managementHere(plugin: string): Promise<{ management: PluginManagement; bundled: boolean; version: string }> {
     const bundled = BUNDLED.includes(plugin);
-    const record = (await readProfileSync(this.configRoot)).plugins[plugin];
-    let management: PluginManagement;
-    if (record && record.state !== 'deleted' && record.managedBy !== undefined) management = managementOf(record);
-    else management = { managedBy: bundled && record?.state !== 'saved' && !await this.editedHere(plugin) ? 'plugin' : 'me' };
+    const recorded = async () => {
+      const record = (await readProfileSync(this.configRoot)).plugins[plugin];
+      return record && record.state !== 'deleted' && record.managedBy !== undefined ? managementOf(record) : undefined;
+    };
+    let management = await recorded();
+    if (!management && this.options.classify) {
+      await this.options.classify();
+      management = await recorded();
+    }
+    if (!management) {
+      const record = (await readProfileSync(this.configRoot)).plugins[plugin];
+      management = (await classifyPlugin({ configRoot: this.configRoot, git: this.options.git, log: this.options.log }, plugin, record)).management;
+    }
     const manifest = decodeOptionalBoundary(yaml.load(await fs.readFile(path.join(this.pluginRoot(plugin), 'plugin.yaml'), 'utf8').catch(() => '')), boundary.jsonObject) ?? {};
     return { management, bundled, version: text(manifest.version) ?? '' };
   }

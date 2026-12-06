@@ -106,6 +106,7 @@ function computer(name: string, id: string, paneDir = tempDir(), run?: AgentFarm
     bundle,
     exclusive: (plugin, work) => host.exclusive(plugin, work),
     steady: work => host.steady(work),
+    classify: () => host.migrate(),
     setManagement: (plugin, management) => host.setManagement(plugin, management),
   });
   return { name, id, paneDir, host, editor };
@@ -130,6 +131,22 @@ async function syncRound(here: Computer, others: Computer[]): Promise<void> {
 const OVERSEER = 'agents/overseer.md';
 
 describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { timeout: 120_000 }, () => {
+  it('a plugin installed from its source after the management pass is read-only before any refresh classifies it (review MF-1)', async () => {
+    const { checkout } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    await a.host.migrate();
+    // Installed outside Pane after the pass, with no refresh since: sync.json has no record of it yet.
+    await installOrchestra(a.paneDir, checkout);
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    expect((await readProfileSync(configRoot)).plugins.orchestra?.managedBy).toBeUndefined();
+    const valid = readFileSync(path.join(configRoot, 'plugins', 'orchestra', OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: MINE');
+    await expect(a.editor.save('orchestra', [{ path: OVERSEER, content: valid }])).rejects.toMatchObject({ code: PROFILE_MANAGED_BY_PLUGIN });
+    await expect(a.editor.newFile('orchestra', 'overseer', 'skill', 'pager')).rejects.toMatchObject({ code: PROFILE_MANAGED_BY_PLUGIN });
+    expect(readFileSync(path.join(configRoot, 'plugins', 'orchestra', OVERSEER), 'utf8')).toContain('Marker: APPLE');
+    // The save classified it, with the same classifier the pass uses, and recorded it.
+    expect((await readProfileSync(configRoot)).plugins.orchestra?.managedBy).toBe('plugin');
+  });
+
   it('refuses a save to a plugin someone else manages, and Edit details still works without forking', async () => {
     const { checkout } = await publishOrchestra();
     const a = computer('studio', 'a-id');

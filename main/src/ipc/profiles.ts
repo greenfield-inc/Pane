@@ -194,6 +194,8 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     exclusive: (plugin, work) => host.exclusive(plugin, work),
     // Lists wait out a save being installed, so a plugin never drops out mid-replace (QA F-1).
     steady: work => host.steady(work),
+    // A plugin installed since the last refresh is classified before it can be saved (review MF-1).
+    classify: () => host.migrate(),
     setManagement: (plugin, management) => host.setManagement(plugin, management),
     onChanged: () => {
       recheckSessions();
