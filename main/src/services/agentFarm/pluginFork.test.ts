@@ -136,9 +136,9 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     const configRoot = agentFarmConfigRoot(a.paneDir);
     expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('plugin');
 
-    const refused = await a.editor.save('orchestra', [{ path: OVERSEER, content: 'changed\n' }]).catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(PaneError);
-    expect((refused as PaneError).code).toBe(PROFILE_MANAGED_BY_PLUGIN);
+    const refused = a.editor.save('orchestra', [{ path: OVERSEER, content: 'changed\n' }]);
+    await expect(refused).rejects.toBeInstanceOf(PaneError);
+    await expect(refused).rejects.toMatchObject({ code: PROFILE_MANAGED_BY_PLUGIN });
     expect(readFileSync(path.join(configRoot, 'plugins', 'orchestra', OVERSEER), 'utf8')).toContain('Marker: APPLE');
     // New subagent / skill / reference saves too, so it is refused the same way.
     await expect(a.editor.newFile('orchestra', 'overseer', 'skill', 'pager')).rejects.toMatchObject({ code: PROFILE_MANAGED_BY_PLUGIN });

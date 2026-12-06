@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { FileText, LayoutTemplate, Pencil, Save, SquareTerminal } from 'lucide-react';
 import { agentLabel } from '../../../../shared/agents';
 import type { ProfilePlugin, ProfileSubagentNode, ProfileSummary } from '../../../../shared/types/profileEditor';
-import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { fileKey, isCoverPlace, shownFile, useProfilesStore } from '../../stores/profilesStore';
 import { isMac } from '../../utils/platformUtils';
 import { Button } from '../ui/Button';
@@ -10,6 +9,7 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { TODOS_HEADER_BUTTON } from '../todos/todoStyles';
 import { FindBar } from '../find/FindBar';
 import { ProfileSourceEditor } from './ProfileSourceEditor';
+import { ForkSheet, QUIET_TEXT_CONTROL, useSessionsOnPlugin } from './ProfileForkSheet';
 import { GeneratedCover, HtmlPage, MarkdownWithMeta, YamlPreview } from './ProfilePreviews';
 import { findNode, previewKind, subagentLabel } from './profilePreview';
 import { savedSyncText } from './profileSyncText';
@@ -21,16 +21,10 @@ const MOD = isMac() ? '⌘' : 'Ctrl+';
 /** Pane's find on the profile page (build 8 feedback 3): ⌘F from the tree or the file searches the file. */
 export const PROFILES_FIND_ID = 'profiles-file';
 
-/** How many Sessions on this computer use one of the plugin's profiles. */
-function useSessionsOnPlugin(plugin: ProfilePlugin): number {
-  const sessions = useOrchestrationSessionStore(state => state.sessions);
-  const refs = new Set(plugin.profiles.map(profile => profile.ref));
-  return sessions.filter(session => !session.archived && session.agentProfile && refs.has(session.agentProfile.ref.split(':')[0])).length;
-}
-
 /**
  * The right side of the profile page (T-63, build-6 feedback items 3 and 5): the cover page or a
- * file, previewed first. Edit shows its source; ⌘S saves (checked by Agent Farm), Cancel or Esc
+ * file, previewed first. A plugin someone else manages has no Edit, only Fork to edit (T-164 P-14),
+ * which opens the Fork sheet and then Edit. Edit shows its source; ⌘S saves (checked by Agent Farm), Cancel or Esc
  * leaves without saving, asking first when there are edits. A file you have unsaved edits in opens
  * in Edit. The changed-on-disk notice (profileDiskSync.ts) shows here either way. ⌘F searches the
  * preview with Pane's find, and the source in Edit with the editor's own, as in a file tab.
@@ -74,6 +68,7 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [forking, setForking] = useState(false);
 
   // Opening a file always reads it again, so a change made outside the tab shows (profileDiskSync.ts).
   // A file with unsaved edits opens in Edit.
@@ -120,7 +115,7 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
   const status = dirty
     ? 'Unsaved changes'
     : plugin.bundled
-      ? plugin.edited ? 'Edited: Pane updates won’t replace your copy' : 'Ships with Pane. Saving makes it yours on this computer'
+      ? 'Your copy: Pane updates won’t replace it'
       : `${agentLabel(profile.harness)}${profile.model ? ` · ${profile.model}` : ''}`;
 
   let body;
@@ -165,6 +160,9 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
         )}
         {subagentProfile && !editing && (
           <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-open-subagent-profile" onClick={() => open(plugin.name, subagentProfile.name)}>Open its profile</button>
+        )}
+        {path && !editing && readOnly && (
+          <button type="button" className={QUIET_TEXT_CONTROL} data-testid="profiles-fork-to-edit" onClick={() => setForking(true)} disabled={saved === undefined}>Fork to edit</button>
         )}
         {path && !editing && !readOnly && (
           <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-edit" onClick={() => setEditing(true)} disabled={saved === undefined}>
@@ -214,6 +212,7 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
         confirmText="Discard"
         variant="danger"
       />
+      {forking && <ForkSheet plugin={plugin} notify={notify} onClose={() => setForking(false)} onForked={() => setEditing(true)} />}
     </div>
   );
 }
