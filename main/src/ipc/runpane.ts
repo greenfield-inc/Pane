@@ -64,7 +64,7 @@ import { checkNotifyOptions } from './notify';
 import { agentReportOptionFields } from '../services/workspaceJournalSchema';
 import { isCliAgentType, resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
 import { assertDirectOpenCodeLaunchCommand } from '../services/agents/opencodeLaunch';
-import { takesChosenSession } from '../services/agents/chosenSessionLaunch';
+import { takesSessionFlag } from '../services/agents/chosenSessionLaunch';
 import {
   bracketedPaste,
   claudePromptWarnings,
@@ -105,6 +105,7 @@ import {
   orchestrationReportSchema,
   orchestrationTextArraySchema,
   orchestrationTextSchema,
+  orchestrationAgentProfileSchema,
 } from '../services/orchestrationSessionPayload';
 import type {
   RunpaneAgentId,
@@ -461,6 +462,7 @@ const orchestrationSessionCreateSchema = boundary.object({
   isPinned: boundary.optional(boundary.boolean),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
+  agentProfile: orchestrationAgentProfileSchema,
   resume: boundary.optional(boundary.nonEmptyString),
   profile: boundary.optional(orchestrationTextSchema),
   goal: boundary.optional(orchestrationTextSchema),
@@ -2030,7 +2032,7 @@ export function registerRunpaneHandlers(
       const installId = report.todo ? services.configManager.getConfig().machineId : undefined;
       if (installId) report.installId = installId;
       // A blocked report becomes an approval card: it takes the card check before it's recorded (P3).
-      const warnings = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions }).warnings : [];
+      const warnings = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions, compact: report.compact }).warnings : [];
       if (todoCheck?.warning) warnings.push(todoCheck.warning);
       if (panel.type === 'chat') getChatTabManager().setReport(panel.id, report);
       else await storePanelAgentReport(panel, report);
@@ -3817,7 +3819,7 @@ async function createRunpaneChatTab(services: AppServices, paneId: string, reque
   const activate = request.focus === true || (request.noFocus !== true && request.source !== 'agent');
   const created = await createChatTab(services, {
     sessionId: paneId, agent: chat.agent, title: chat.title, initialInput: chat.initialInput, activate,
-    launch: chat.profile ? { kind: 'profile', profile: chat.profile, args: chat.args } : { kind: 'agent' },
+    launch: chat.profile ? { kind: 'profile', profile: chat.profile, args: chat.args, parent: chat.parent } : { kind: 'agent' },
   }, panelOpener(request.source, request.callerPanelId));
   const manager = getChatTabManager();
   const expected = shouldExpectReport(request, Boolean(chat.initialInput)) ? services.expectedReportTracker?.arm(created.panelId, new Date().toISOString(), true) : undefined;
@@ -4541,6 +4543,7 @@ async function verifyComposerSubmitted(
       beforeText: beforeScreen.text,
       afterText: latestScreen.text,
       stagedText,
+      agentType,
     });
     clearedOnScreen = (verdict === 'cleared' && !latestScreen.composer.hasUndeliveredText && panelHasFreshOutputSince(panel.id, outputGenerationBeforeSubmit)) ||
       (beforeHadComposerPrompt && !latestScreen.composer.hasUndeliveredText && !looksLikePendingComposer(latestScreen.text));
@@ -4697,7 +4700,9 @@ async function runAgentDoctor(
     };
   }
 
-  const lookupCommand = environment === 'windows' ? `where ${executable}` : `command -v ${executable}`;
+  // `where` alone lists a match in the repository first; `$PATH:` keeps it to the PATH, so a
+  // file in the repository named like the agent is never reported, or run for its version.
+  const lookupCommand = environment === 'windows' ? `where $PATH:${executable}` : `command -v ${executable}`;
   let executablePath: string | undefined;
   let version: string | undefined;
   let versionCommand = `${executable} --version`;
@@ -4722,7 +4727,7 @@ async function runAgentDoctor(
   }
 
   if (!executablePath && environment !== 'windows') {
-    const fallbackPaths = agent === 'cursor' ? AGENT_FALLBACK_BIN_PATHS.cursor : [];
+    const fallbackPaths = configuredAgent(agent).install.fallbackPaths ?? (agent === 'cursor' ? AGENT_FALLBACK_BIN_PATHS.cursor : []);
     for (const fallback of fallbackPaths) {
       try {
         const result = await context.commandRunner.execAsync(`command -v "${fallback}"`, repo.path, {
@@ -5411,6 +5416,7 @@ function parsePanelCreateRequest(value: PaneCommandValue): RunpanePanelCreateReq
       agent: boundary.optional(boundary.nonEmptyString),
       profile: boundary.optional(boundary.nonEmptyString),
       args: boundary.optional(boundary.record(boundary.string)),
+      parent: boundary.optional(boundary.nonEmptyString),
       initialInput: boundary.optional(boundary.string),
       title: boundary.optional(boundary.string),
     }));
@@ -6327,6 +6333,8 @@ async function archivePaneAndRemoveWorktree(
 interface WorktreeCleanupOutcome {
   worktreeCleanup: RunpaneWorktreeCleanupState;
   trashDeletion?: RunpaneWorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
 }
 
 /**
@@ -6405,7 +6413,7 @@ async function archiveSessionPanes(
       items.push({
         ...base,
         outcome: cleanupOk ? 'archived' : 'failed',
-        error: cleanupOk ? undefined : 'Pane was archived but its worktree could not be removed.',
+        error: cleanupOk ? undefined : `Pane was archived but its worktree could not be removed${cleanup.cleanupError ? `: ${cleanup.cleanupError}` : '.'}`,
         pr,
         safetyCheck,
         ...cleanup,
@@ -6630,7 +6638,8 @@ function waitForArchiveProgressCompletion(
       if (task?.status === 'completed' || (task?.cleanupId && task.trashDeletion === 'pending' && task.status !== 'failed')) {
         finish({ worktreeCleanup: 'completed', trashDeletion: task.trashDeletion });
       } else if (task?.status === 'failed') {
-        finish({ worktreeCleanup: 'failed' });
+        // The folder is still on disk: say why and where, so the caller never reads this as done.
+        finish({ worktreeCleanup: 'failed', cleanupError: task.error, remainingPath: task.remainingPath });
       }
     };
 
@@ -6816,14 +6825,15 @@ function assertResumableTool(tool: RunpaneResolvedTool, resume: string | undefin
   if (tool.launchMode === 'wrapped') {
     throw new Error('--resume needs a built-in agent command; a wrapper command resumes its own way.');
   }
-  const session = tool.agent ? agentConfig(tool.agent)?.terminal.session : undefined;
-  if (!tool.agent || !session) return;
-  const label = configuredAgent(tool.agent).label;
-  if (!isAgentSessionId(tool.agent, resume)) {
+  const agent = tool.agent ?? resolveAgentTypeFromCommand(tool.command);
+  const session = agent ? agentConfig(agent)?.terminal.session : undefined;
+  if (!agent || !session) return;
+  const label = configuredAgent(agent).label;
+  if (!isAgentSessionId(agent, resume)) {
     throw new PaneError('ERR_RESUME_ID', `${label} --resume must be a session id matching ${session.idPattern}. Nothing was created.`, `Pass the id ${label} shows for the conversation, or leave out --resume to start a new one.`);
   }
-  if (session.paneChoosesId && !takesChosenSession(tool.command, tool.agent)) {
-    throw new PaneError('ERR_RESUME_COMMAND', `--resume needs a plain ${label} command; this one picks its own conversation, runs a subcommand or uses shell syntax. Nothing was created.`, `Use \`--agent ${tool.agent}\` without a custom command, or resume inside ${label} itself.`);
+  if ((session.paneChoosesId || session.selectors !== undefined) && !takesSessionFlag(tool.command, agent)) {
+    throw new PaneError('ERR_RESUME_COMMAND', `--resume needs a plain ${label} command; this one picks its own conversation, runs a subcommand or uses shell syntax. Nothing was created.`, `Use \`--agent ${agent}\` without a custom command, or resume inside ${label} itself.`);
   }
 }
 

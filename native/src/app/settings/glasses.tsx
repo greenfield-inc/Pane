@@ -4,7 +4,7 @@ import { Alert, Linking, StyleSheet, View } from 'react-native';
 
 import { useGlasses } from '@/features/glasses/useGlasses';
 import { useTheme } from '@/theme';
-import { Button, ErrorState, ListRow, ListSection, Screen, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { Button, ErrorState, failureHaptic, ListRow, ListSection, Screen, Skeleton, SkeletonSwap, Text } from '@/ui';
 
 /** Where a stranger learns to use Pane on Even G2; the repo docs page, published with each merge. */
 const GLASSES_DOCS_URL = 'https://github.com/greenfield-inc/Pane/blob/main/docs/EVEN_G2_GLASSES.md';
@@ -52,7 +52,7 @@ export default function GlassesSettingsScreen() {
       'These glasses lose access to every computer. Pair again to use them.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Revoke', style: 'destructive', onPress: () => revoke.mutate() },
+        { text: 'Revoke', style: 'destructive', onPress: () => revoke.mutate(undefined, { onError: failureHaptic }) },
       ],
     );
   };
@@ -130,6 +130,11 @@ export default function GlassesSettingsScreen() {
         <ListSection footer={pending.length > 0 ? `Revoke pending on ${pending.map(dnsName => dnsName.split('.')[0]).join(', ')}; it finishes when ${pending.length === 1 ? 'it answers' : 'they answer'}. Each computer can also revoke in Settings › Remote Access › Glasses.` : undefined}>
           <ListRow testID="glasses-revoke" title="Revoke glasses" destructive onPress={confirmRevoke} />
         </ListSection>
+      ) : null}
+      {revoke.error ? (
+        <Text variant="rowDetail" tone="danger" testID="glasses-revoke-failed" accessibilityLiveRegion="polite" style={styles.inset}>
+          The glasses were not revoked. {revoke.error.message}
+        </Text>
       ) : null}
 
       <ListSection>

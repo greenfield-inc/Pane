@@ -15,7 +15,7 @@ import { whenShown } from './approvalKeys';
 import { focusChatSoon } from '../../services/regionFocus';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { useTodosStore } from '../../stores/todosStore';
-import { todoRefOf } from '../todos/sessionTodos';
+import { todoRefOf } from '../../../../shared/sessionTodos';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 
 /**

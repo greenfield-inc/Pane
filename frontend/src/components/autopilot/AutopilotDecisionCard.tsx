@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { ArrowUp, ChevronRight, CircleCheck, CircleHelp, Navigation, PanelRight, ShieldAlert } from 'lucide-react';
-import type { NotifyAnswer, NotifyItem } from '../../../../shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem } from '../../../../shared/types/notify';
 import { canClose, canOverride, canReopen, decisionLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { decisionModel, type DecisionModel } from '../../../../shared/autopilotDecision';
 import { cn } from '../../utils/cn';
@@ -162,7 +162,7 @@ export function AutopilotDecisionCard({ item, current, onMakeCurrent }: { item: 
           {item.relay ? relayReadOnlyLine({ ...item, machine: machineLabel(item, machines) }) : `${item.source.agent} is asking in the terminal now.`}
         </p>
       ) : (
-        <AnswerControls model={model} onAnswer={(answer) => runNotify({ type: 'answer', id: item.id, answer })} />
+        <AnswerControls model={model} onAnswer={(answer) => runNotify(notifyAnswerCommand(item, answer))} />
       )}
       {closing ? (
         <ItemCloseForm item={item} onCommand={runNotify} onCancel={() => setClosing(false)} className="border-t border-border-primary px-3.5 py-2.5" />

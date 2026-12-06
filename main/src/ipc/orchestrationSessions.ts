@@ -1,7 +1,8 @@
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { listWSLDistributions } from '../utils/wslUtils';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { IpcMain } from 'electron';
-import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import type {
   OrchestrationAssociationInput,
@@ -11,6 +12,7 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
+import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
 import { previewOrchestrationSessionArchive, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab } from './panels';
 import {
@@ -20,8 +22,23 @@ import {
   orchestrationReportSchema,
   orchestrationTextArraySchema,
   orchestrationTextSchema,
+  orchestrationAgentProfileSchema,
 } from '../services/orchestrationSessionPayload';
 import { configuredAgentSchema } from '../../../shared/agents';
+import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
+
+const profileRefSchema = boundary.refine(boundary.nonEmptyString, value => PROFILE_REF_PATTERN.test(value), 'expected an Agent Farm profile such as greenfield/orchestrator');
+const profileSwitchSchema = boundary.object({
+  ref: profileRefSchema,
+  agent: boundary.optional(configuredAgentSchema),
+  expect: boundary.object({ agent: configuredAgentSchema, ref: boundary.optional(profileRefSchema), effect: boundary.enumeration('kept', 'new-conversation') }),
+});
+
+/** Switch and Reload profile are the desktop menu's alone for now (T-63): a remote caller is refused (review F-1). */
+function refuseRemoteProfileChange(outcome: string): void {
+  if (!isRemotePaneCommand()) return;
+  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY', `A Session's profile changes only from Pane on the computer it runs on. ${outcome}`, 'Right-click the Session in Pane on that computer.');
+}
 
 const selectorSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),
@@ -36,6 +53,7 @@ const createSchema = boundary.object({
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
+  agentProfile: orchestrationAgentProfileSchema,
   openingPrompt: boundary.optional(orchestrationTextSchema),
   profile: boundary.optional(orchestrationTextSchema),
   goal: boundary.optional(orchestrationTextSchema),
@@ -92,8 +110,13 @@ export function registerOrchestrationSessionHandlers(
   commandRegistry: PaneCommandRegistry,
 ): void {
   const manager = services.orchestrationSessionManager;
+  // Where a new Session can run here, and what Create New (T-63) needs to know before it sends a
+  // first message: whether a terminal agent can take it on its launch line (PowerShell and cmd can't)
+  // and whether chat tabs, which can, are on.
   commandRegistry.register('orchestration-sessions:runtimes', async () => invokeSafely(async () => ({
     distributions: process.platform === 'win32' ? await listWSLDistributions().catch(() => []) : [],
+    promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
+    chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
   })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {
@@ -186,6 +209,23 @@ export function registerOrchestrationSessionHandlers(
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:set-agent');
 
+  // T-63: Switch profile and Reload profile from the Session's right-click menu.
+  commandRegistry.register('orchestration-sessions:switch-profile', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(() => {
+      refuseRemoteProfileChange('The Session was not switched.');
+      return requireManager().switchProfile(decodeSelector(value), decodeBoundary(request, profileSwitchSchema));
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:switch-profile');
+
+  commandRegistry.register('orchestration-sessions:reload-profile', async (value: PaneCommandValue) => {
+    return invokeSafely(() => {
+      refuseRemoteProfileChange('Nothing was reloaded.');
+      return requireManager().reloadProfile(decodeSelector(value));
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:reload-profile');
+
   commandRegistry.register('orchestration-sessions:associate', async (value: PaneCommandValue, association?: PaneCommandValue) => {
     const decoded = association === undefined
       ? decodeBoundary(value, associationSchema)
@@ -218,6 +258,44 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(() => requireManager().overview(decodeSelector(value)));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:overview');
+
+  // Host snapshots (T-116 PR 4) for the owner's other machines: reads only, no tab, no agent start.
+  commandRegistry.register(SESSION_SNAPSHOTS_CHANNEL, async (request?: PaneCommandValue) => {
+    return invokeSafely(async () => {
+      refuseAllButOwner();
+      const snapshots = services.sessionSnapshots;
+      if (!snapshots) throw new Error('Session snapshots are not initialized');
+      return snapshots.snapshots(decodeSnapshotsRequest(request));
+    }, { withCode: true });
+  });
+  commandRegistry.bindChannel(ipcMain, SESSION_SNAPSHOTS_CHANNEL);
+}
+
+const snapshotsRequestSchema = boundary.object({
+  since: boundary.optional(boundary.number),
+  epoch: boundary.optional(boundary.string),
+  held: boundary.optional(boundary.record(boundary.object({ generation: boundary.number, count: boundary.number, revision: boundary.number }))),
+});
+
+function decodeSnapshotsRequest(value: PaneCommandValue | undefined): SessionSnapshotsRequest {
+  if (value === undefined) return {};
+  const decoded = decodeBoundary(value, snapshotsRequestSchema);
+  const request: SessionSnapshotsRequest = {};
+  if (decoded.since !== undefined) request.since = decoded.since;
+  if (decoded.epoch !== undefined) request.epoch = decoded.epoch;
+  if (decoded.held !== undefined) request.held = decoded.held;
+  return request;
+}
+
+/** Snapshots copy the newest messages of every chat Session ahead of opening, so only the owner's own machines read them. */
+function refuseAllButOwner(): void {
+  const teammate = teammatePaneCaller();
+  if (!teammate && !readOnlyPaneCaller()) return;
+  throw new PaneError(
+    'SESSION_SNAPSHOTS_OWNER_ONLY',
+    `Only this computer's owner can read its Session snapshots, so ${teammate ?? 'a device paired Read only'} cannot. Nothing was read.`,
+    'Open the Session itself instead; the owner can give this device full access in Settings › Remote Access.',
+  );
 }
 
 function selectorSchemaFields() {
@@ -238,14 +316,13 @@ function decodeSelector(value: PaneCommandValue): OrchestrationSessionSelector {
   return decodeBoundary(value, selectorSchema);
 }
 
-async function invokeSafely<Value>(operation: () => Promise<Value>): Promise<object> {
+async function invokeSafely<Value>(operation: () => Promise<Value>, options: { withCode?: boolean } = {}): Promise<object> {
   try {
     return { success: true, data: await operation() };
   } catch (error) {
-    return {
-      success: false,
-      // Electron IPC keeps only text, so a PaneError carries its next step as "Next: ...".
-      error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : 'Sessions operation failed',
-    };
+    // Electron IPC keeps only text, so a PaneError carries its next step as "Next: ...". `withCode`
+    // adds its code for a caller that acts on it (another machine's mirror on SESSION_SNAPSHOTS_OWNER_ONLY).
+    if (error instanceof PaneError) return { success: false, error: paneErrorText(error), ...(options.withCode && { code: error.code }) };
+    return { success: false, error: error instanceof Error ? error.message : 'Sessions operation failed' };
   }
 }

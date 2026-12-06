@@ -32,7 +32,7 @@ const buttons = (html: string) => [...html.matchAll(/<button[^>]*>(.*?)<\/button
 
 function render(check: RemoteConnectionCheck) {
   const markup = renderToStaticMarkup(
-    <ConnectionChecklist check={check} onOpenSettings={() => undefined} onUpdatePane={() => undefined} />,
+    <ConnectionChecklist check={check} onOpenSettings={() => undefined} />,
   );
   const rows = [...markup.matchAll(/<li[\s\S]*?<\/li>/g)].map((match) => match[0]);
   const row = (label: string) => {
@@ -73,26 +73,21 @@ describe('ConnectionChecklist', () => {
     }
   });
 
-  it('offers the fix on a version warning and Continue to workspace below the rows', () => {
+  it('shows a version difference as a passed row with the host version, and nothing to press to continue', () => {
     const { markup, row } = render({
       ...failedCheck,
-      outcome: 'warning',
+      outcome: 'running',
       rows: [
         { stage: 'reachable', status: 'passed', label: 'Host reachable', metric: '38 ms' },
-        {
-          stage: 'version',
-          status: 'warning',
-          label: 'devbox runs an older Pane (2.4.200)',
-          fix: { kind: 'run-on-host', label: 'Update it' },
-        },
-        { stage: 'workspace', status: 'passed', label: 'Workspace loaded' },
+        { stage: 'version', status: 'passed', label: 'devbox runs an older Pane', metric: '2.4.200' },
+        { stage: 'workspace', status: 'running', label: 'Workspace loaded' },
       ],
     });
 
-    const warning = row('devbox runs an older Pane (2.4.200)');
-    expect(warning).toContain('data-status="warning"');
-    expect(buttons(warning)).toEqual(['Update it']);
-    expect(buttons(markup).slice(-4)).toEqual(['Continue to workspace', 'Retry', 'Use this computer', 'Connection settings']);
+    const version = row('devbox runs an older Pane');
+    expect(version).toContain('data-status="passed"');
+    expect(text(version)).toBe('devbox runs an older Pane2.4.200');
+    expect(buttons(markup)).toEqual(['Retry', 'Use this computer', 'Connection settings']);
   });
 
   it('builds the footnote only from what the app knows', () => {

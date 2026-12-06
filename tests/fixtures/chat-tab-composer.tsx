@@ -2,6 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
 import { LinkPopoverHost } from '../../frontend/src/components/links/LinkPopover';
+import { RealDictation } from './real-dictation';
+import { useDictationStore } from '../../frontend/src/stores/dictationStore';
 import type { AgentChatConfigOption } from '../../shared/types/agentChat';
 import { SessionApprovalCards } from '../../frontend/src/components/approvals/SessionApprovalCards';
 import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
@@ -121,7 +123,7 @@ const actions = { onOpenFile: async (path: string) => { window.qaCalls.push(`fil
 const pr = params.has('status') ? { number: 1272, url: 'https://github.com/greenfield-inc/Pane/pull/1272', state: 'OPEN' } : undefined;
 if (params.has('cleared')) view.clearedAt = '2026-11-08T14:04:00.000Z';
 // ?files=1 copies dropped files "to the host" (D-139); what was copied and sent is kept for the test.
-declare global { interface Window { qaCopied: string[]; qaSent: ChatTabSend[]; qaCalls: string[]; qaAnswers: ChatTabAnswer[]; qaReleaseCopies?: () => void } }
+declare global { interface Window { qaCopied: string[]; qaSent: ChatTabSend[]; qaCalls: string[]; qaAnswers: ChatTabAnswer[]; qaReleaseCopies?: () => void; qaReleaseSend?: () => void } }
 window.qaCopied = [];
 window.qaSent = [];
 window.qaCalls = [];
@@ -154,10 +156,18 @@ const EMPTY_FILES: ChatTabFile[] = params.get('placeholder') === 'session' ? [fo
 declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent.
+// ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
+const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async () => [], send: async (_panel, request) => { window.qaSent.push(request); return { operationId: request.operationId, state: 'accepted' }; }, receipt: async () => undefined,
+  get: async () => structuredClone(view), history: async () => [], send: async (_panel, request) => {
+    window.qaSent.push(request);
+    if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
+    if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
+    return { operationId: request.operationId, state: 'accepted' };
+  },
+  receipt: async () => { if (sendParam === 'lost') throw new Error('The connection to the host dropped.'); return undefined; },
   unqueue: async (_panel, id) => { window.qaCalls.push(`unqueue:${id}`); }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
   editQueued: async (_panel, id, text) => { window.qaCalls.push(`edit:${id}:${text}`); }, clear: async () => { window.qaCalls.push('clear'); }, stopTask: async (_panel, id) => { window.qaCalls.push(`stopTask:${id}`); }, cancel: async () => {}, permission: async () => {}, answer: async (_panel, _id, response) => { window.qaAnswers.push(response); }, restart: async () => {}, signIn: async () => ({ panelId: 'composer' }),
   configure: async (_panel, id, value) => { window.qaCalls.push(`configure:${id}:${value}`); }, onEvent: () => () => {},
@@ -215,6 +225,42 @@ if (approval) {
   } });
 }
 const dock = approval ? <SessionApprovalCards sessionId="s1" chatPanelId="composer" /> : undefined;
+// ?dictation=<state>: the composer's mic as the desktop draws it, in one state of a recording; window.qaDictation(state)
+// moves it to another. A press on the mic, or Esc while listening, is kept in qaCalls as "dictate:<panel>".
+type DictationState = Partial<ReturnType<typeof useDictationStore.getState>>;
+const HEARD = { heard: 'run the tests again and show me', hearing: 'only the failures' };
+const IDLE: DictationState = {};
+const DICTATION = new Map<string, DictationState>([
+  ['key', {}],
+  ['no-key', { host: { availableModes: [], defaultMode: 'streaming' } }],
+  ['loading', { host: null }],
+  ['starting', { phase: 'starting', panelId: 'composer' }],
+  ['listening', { phase: 'listening', panelId: 'composer', ...HEARD }],
+  ['finishing', { phase: 'transcribing', panelId: 'composer', ...HEARD }],
+  ['elsewhere', { phase: 'listening', panelId: 'another-tab' }],
+  ['error', { problem: { text: 'The voice connection dropped. Kept what was heard.', action: null, panelId: 'composer' } }],
+  ['no-permission', { problem: { text: 'Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.', action: { kind: 'system-settings', label: 'Open microphone settings', page: 'privacy' }, panelId: 'composer' } }],
+  ['try-again', { problem: { text: 'Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.', action: { kind: 'retry', label: 'Try again' }, panelId: 'composer' } }],
+]);
+declare global { interface Window { qaDictation: (state: string) => void } }
+window.qaDictation = state => {
+  // An unknown name leaves the mic idle with a key. A recording in progress began seven seconds ago.
+  const named = DICTATION.get(state) ?? IDLE;
+  useDictationStore.setState({
+  ready: true, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null,
+  host: { availableModes: ['streaming'], defaultMode: 'streaming' },
+  toggle: panelId => { window.qaCalls.push(`dictate:${panelId ?? ''}`); },
+  act: () => { window.qaCalls.push('act'); },
+  dismiss: () => useDictationStore.setState({ problem: null }),
+    ...named,
+    startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,
+  });
+};
+const dictationParam = params.get('dictation');
+// ?dictation=real: the desktop's own dictation layer runs over the panel, so the mic records for real
+// (the test supplies the microphone, the voice service and window.electronAPI).
+const realDictation = dictationParam === 'real';
+if (dictationParam && !realDictation) window.qaDictation(dictationParam);
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
@@ -225,6 +271,7 @@ const render = (mounted: boolean) => root.render(<StrictMode>
     </div>
   </div>
   <LinkPopoverHost />
+  {realDictation && <RealDictation />}
 </StrictMode>);
 declare global { interface Window { qaSwitchAway: () => Promise<void> } }
 window.qaSwitchAway = async () => {
