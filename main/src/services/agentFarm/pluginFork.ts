@@ -175,13 +175,13 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
     await reinstallBundled();
   } else if (installed) {
     // The work tree becomes the installed commit's tree; files the fork tracks that it doesn't have go.
-    await run(['read-tree', '-u', '--reset', INSTALLED_REF]);
+    await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', INSTALLED_REF]);
     // A save that arrived from another computer was installed with its own receipt: install the
     // source's files again, so the receipt is the source's and the plugin reads as unedited.
     if (!await matchesReceipt(context.configRoot, plugin)) {
       try { await reinstallInPlace(context, plugin); }
       catch (error) {
-        await run(['read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+        await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
         throw error;
       }
     }
@@ -192,7 +192,7 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
   }
   if (!await matchesReceipt(context.configRoot, plugin)) {
     // Undo: the fork's last commit is your copy.
-    if (await present(gitDir)) await run(['read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+    if (await present(gitDir)) await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
     throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back ${plugin} as ${owner} installed it: its files don't match the install receipt. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
   }
   if (await present(gitDir)) {

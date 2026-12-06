@@ -298,18 +298,21 @@ const CHECKSUMS_FILTER = "sed -e '/^checksums:/,/^[^[:space:]]/{' -e '/^checksum
 /** Gives a fork's repository that filter on `/plugin.yaml`; safe to run again on one that has it. */
 export async function setChecksumsFilter(gitDir: string, git: GitRunner): Promise<void> {
   await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER], { isolated: true });
-  // Required: a Git that can't run the filter fails, never reports the checksums as your edit.
+  // Required: a Git that can't run the filter fails, never reports the checksums as your edit. A
+  // required filter needs a smudge too, or checking out plugin.yaml fails: it writes the bytes as kept.
+  await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.smudge', 'cat'], { isolated: true });
   await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.required', 'true'], { isolated: true });
   await fs.mkdir(path.join(gitDir, 'info'), { recursive: true });
   await fs.writeFile(path.join(gitDir, 'info', 'attributes'), '/plugin.yaml filter=pane-checksums\n');
 }
 
 /**
- * Git options that commit `plugin.yaml` byte for byte, checksums and all, past that filter: for the
- * copies Go back restores (`refs/pane/installed` and the commit Go back makes), which must equal
- * the source's pack exactly.
+ * Git options that commit and check out `plugin.yaml` byte for byte, checksums and all, past that
+ * filter: for the copies Go back restores (`refs/pane/installed` and the commit Go back makes),
+ * which must equal the source's pack exactly. The smudge also serves a fork made before its config
+ * had one.
  */
-export const EXACT_BYTES = ['-c', 'filter.pane-checksums.clean=cat'];
+export const EXACT_BYTES = ['-c', 'filter.pane-checksums.clean=cat', '-c', 'filter.pane-checksums.smudge=cat'];
 
 export function stripManifestChecksums(text: string): string {
   const lines = text.split('\n');
