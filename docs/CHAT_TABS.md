@@ -908,7 +908,7 @@ counts. Signed in to gh, Pane makes your GitHub copy of the source if needed
 from the source's default branch, applies your diff of the chosen files under the
 plugin's folder (`PROFILE_PROPOSE_CONFLICT` when the source changed the same
 lines: pull first), pushes with gh's credentials, and runs `gh pr create`.
-Signed out, or without gh, it saves the patch to Downloads and opens GitHub's
+Signed out, or without gh, it saves the patch to Downloads (else your home folder) and opens GitHub's
 compare page. Your copy, its history and its HEAD never change.
 
 ### Profile sync across your computers

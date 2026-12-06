@@ -1,5 +1,5 @@
 import { app, type IpcMain } from 'electron';
-import path from 'path';
+import { homedir } from 'os';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { profileDetailsSchema, profileFileChangesSchema } from '../../../shared/types/profileEditor';
@@ -195,8 +195,9 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     // Propose changes (T-164 P-14): signed out, the patch goes to Downloads and GitHub's compare page opens.
     propose: {
       patchDir: () => {
+        // No Downloads folder (a headless host): the home folder, never a new folder in PANE_DIR.
         try { return app.getPath('downloads'); }
-        catch { return path.join(paneDir, 'patches'); }
+        catch { return homedir(); }
       },
       openUrl: async url => (await import('../utils/openExternalUrl')).openExternalUrl(url),
     },
