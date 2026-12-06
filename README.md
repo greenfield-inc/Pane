@@ -366,6 +366,7 @@ Pane's keys follow VS Code, and every one can be changed: press `⌘K ⌘S` (`Ct
 | `⌘⌥←→↑↓` / `Ctrl+Alt+arrows` | Move focus to the split, panel, approval column or sidebar in that direction; the focused split's active tab carries the accent underline |
 | `F6` / `⇧F6` | Next / previous region (sidebar, splits, approval column, right panel, terminal) |
 | `⌘K ⌘M` / `Ctrl+K Ctrl+M` | Maximize the focused split, Session tile, sidebar or right panel; again to restore |
+| `⌘⇧↩` / `Ctrl+Shift+Enter` | Expand a browser tab, or a page in an approval, to fill the main content (the sidebars stay) with no reload; again or `Esc` to collapse back to the same layout (in a tab streamed from another computer, `Esc` goes to the page: use the key or Collapse) |
 | `⌘⇧M` / `Ctrl+Shift+M` | Minimize the focused sidebar, right panel or terminal |
 | `⌘B` / `Ctrl+B` | Toggle sidebar |
 | `⌘⌥B` / `Ctrl+Alt+B` | Toggle right panel |
