@@ -6,7 +6,7 @@ import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, Se
 import type { AgentState, PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
 import type { AgentChatMessage, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { TerminalPausedMark, ToolPanel } from '../../../../shared/types/panels';
-import { CHAT_CONVERSATION_LIMIT, CHAT_FULL_ACCESS_CONTROL, type ChatConversationExport, type ChatDivider, type ChatPanelState, type ChatTabRelaunch, type ChatTabConversation, type ChatTabHistoryRead, type ChatTabSwitchBanner, type ChatTabEvent, type ChatTabAnswer, type ChatTabProblem, type ChatTabQueuedPrompt, type ChatTabSend, type ChatTabStatus, type ChatTabTranscript, type ChatTabView, type ChatTurnTime } from '../../../../shared/types/chatTab';
+import { CHAT_CONVERSATION_LIMIT, CHAT_FULL_ACCESS_CONTROL, type ChatComposerSettings, type ChatConversationExport, type ChatDivider, type ChatPanelState, type ChatTabRelaunch, type ChatTabConversation, type ChatTabHistoryRead, type ChatTabSwitchBanner, type ChatTabEvent, type ChatTabAnswer, type ChatTabProblem, type ChatTabQueuedPrompt, type ChatTabSend, type ChatTabStatus, type ChatTabTranscript, type ChatTabView, type ChatTurnTime } from '../../../../shared/types/chatTab';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
@@ -17,7 +17,8 @@ import type { PauseOutcome } from '../terminalPanelManager';
 import { QueuedBodies } from './queuedBodies';
 import { SentMessages } from './sentMessages';
 import { agentContent, contentTexts, promptContent, type PromptBody } from './skillDispatch';
-import { agentConfig, agentLabel } from '../../../../shared/agents';
+import { RISKY_AGENT_MODES, agentConfig, agentLabel } from '../../../../shared/agents';
+import { arrangeComposerControls, isRiskyMode, paneFullAccessOn } from '../../../../shared/chatComposerControls';
 import { dividerProfiles, launchProfileRef } from '../../../../shared/agentProfiles';
 import { chatPausedViewSchema, type ChatPausedView } from '../../../../shared/types/chatTabDecoders';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
@@ -188,6 +189,25 @@ export class ChatTabManager {
   /** When any chat agent last sent an update, in ms since the epoch; 0 when none has. */
   latestOutputAt(): number {
     return this.lastUpdateAt;
+  }
+
+  /**
+   * What the composer's settings row shows, for `runpane panels list`: full access (Pane's switch, or the
+   * agent's own mode that never asks) and the current mode, model and effort. A tab that is not running
+   * has only what its launch saved.
+   */
+  composerSettings(panelId: string): ChatComposerSettings {
+    const state = this.required(panelId);
+    // Read by every `panels list`: a tab not opened this run is not loaded for it.
+    const tab = this.tabs.get(panelId) ?? { generation: 0, run: 0, loading: false, delivering: false };
+    const { controls } = this.snapshot(panelId, state, tab, 0);
+    const { mode, model, effort } = arrangeComposerControls(controls);
+    const saved = [state.launch.kind === 'agent' ? state.launch.mode : undefined, ...Object.values(state.settings ?? {})];
+    const launched = state.launch.fullAccess === true || saved.some(value => value !== undefined && RISKY_AGENT_MODES.has(value));
+    return {
+      fullAccess: controls.length ? isRiskyMode(mode) || !!paneFullAccessOn(controls) : launched,
+      ...(mode && { mode: mode.currentValue }), ...(model && { model: model.currentValue }), ...(effort && { effort: effort.currentValue }),
+    };
   }
 
   /** The tab's view. Opening a tab that is not running starts it, unless it stopped for a reason; a paused tab resumes. */
@@ -1070,6 +1090,7 @@ export class ChatTabManager {
       await open();
       if (launch.mode) await runtime.setMode(launch.mode);
       await this.applySettings(panelId, runtime);
+      await this.applyInitialChoices(panelId, runtime);
       const interrupted = this.required(panelId).turn;
       if (interrupted) {
         // The turn's own row reads "Stopped when Pane closed."
@@ -1138,6 +1159,30 @@ export class ChatTabManager {
       try { await runtime.configure(id, value); }
       catch (error) { console.warn(`[ChatTabs] Could not apply ${id}=${value} to ${panelId}: ${reasonOf(error)}. The agent's own setting is kept.`); }
     }
+  }
+
+  /**
+   * The settings a tab was created with (`panels create --model`, `--mode`, `--effort`): the composer's
+   * own change, made once before the first message and saved like one. A choice the agent does not
+   * offer stops the start, so the message is never sent on settings the caller did not ask for.
+   */
+  private async applyInitialChoices(panelId: string, runtime: ChatTabRuntime): Promise<void> {
+    const { initialChoices, agent } = this.required(panelId);
+    if (!initialChoices) return;
+    const arranged = arrangeComposerControls(runtime.controls());
+    for (const role of ['mode', 'model', 'effort'] as const) {
+      const wanted = initialChoices[role];
+      if (wanted === undefined) continue;
+      const control = arranged[role];
+      const choice = control?.options.find(option => option.value === wanted) ?? control?.options.find(option => option.name.toLowerCase() === wanted.toLowerCase());
+      if (!control || !choice) {
+        throw new PaneError('CHAT_SETTING_UNAVAILABLE', `${this.name(agent)} offers no ${role} "${wanted}", so the tab stopped before its first message was sent.`,
+          control ? `Close the tab and create it again with one of: ${control.options.map(option => option.value).join(', ')}.` : `Close the tab and create it again without --${role}.`);
+      }
+      if (control.currentValue !== choice.value) await runtime.configure(control.id, choice.value);
+      this.update(panelId, state => ({ ...state, settings: { ...state.settings, [control.id]: choice.value } }));
+    }
+    this.update(panelId, state => ({ ...state, initialChoices: undefined }));
   }
 
   private sendInitialInput(panelId: string): void {

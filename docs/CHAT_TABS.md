@@ -33,6 +33,18 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   `--agent-farm <profile> [--arg key=value …]` for an Agent Farm profile.
   With `--chat`, `--agent` takes any agent id; the host refuses one it cannot
   run. `--initial-input` is the first prompt, sent once.
+  `--full-access` turns on the composer's Full access for the new tab, and
+  `--mode`, `--model` and `--effort` pick the composer's permission mode, model
+  and effort (a choice's value or its shown name), all before the first prompt is
+  sent. The JSON says what happened: `fullAccess: {requested, applied}` and
+  `chat` with the settings the composer now shows. A setting the agent can't
+  take stops the tab with the prompt unsent (`ok: false`, `chat.reason`), and
+  an Agent Farm profile, which sets its own, is refused before a tab exists.
+  So is a Pane older than the flags (the CLI checks its `chat-settings`
+  feature first, so nothing is created or sent), and so are the flags on a
+  command that opens a terminal agent: `panes create`, `agents start`
+  without `--chat`.
+  `runpane panels list --json` shows each chat tab's `chat` settings.
 - **Sessions**: with chat tabs on, a new Session runs its orchestrator in a
   chat tab for any chat agent, Cursor, OpenCode and Antigravity included (see
   [SESSIONS.md](SESSIONS.md)).

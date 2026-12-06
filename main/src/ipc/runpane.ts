@@ -2,6 +2,8 @@ import { createHash } from 'crypto';
 import type { OutgoingMessage } from '../services/agentMessages/agentMessageService';
 import { RUNPANE_TODO_VERBS } from '../../../shared/types/todos';
 import { getChatTabManager } from '../services/chatTabs';
+import type { ChatTabManager } from '../services/chatTabs/manager';
+import type { ChatTabView } from '../../../shared/types/chatTab';
 import { computerTailnetName } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
@@ -2792,6 +2794,8 @@ function panelToSummary(panel: ToolPanel, dockPanelId?: string, launchExited = f
     paused: pausedMarkOf(panel),
     ...panelResumeSummary(customState, initialCommand),
     openedBy: panel.metadata.openedBy,
+    // A chat tab's composer settings, as its settings row shows them.
+    chat: panel.type === 'chat' && decodeChatPanelState(panel.state.customState) ? getChatTabManager().composerSettings(panel.id) : undefined,
   };
 }
 
@@ -3958,13 +3962,20 @@ async function mapSequentially<T, R>(
 /** `panels create --chat` / `--agent-farm`: a chat tab whose first prompt is the initial input. */
 async function createRunpaneChatTab(services: AppServices, paneId: string, request: RunpanePanelCreateRequest, chat: RunpaneChatTabSpec): Promise<RunpanePanelCreateResult> {
   const activate = request.focus === true || (request.noFocus !== true && request.source !== 'agent');
+  const initialChoices = { ...(chat.mode && { mode: chat.mode }), ...(chat.model && { model: chat.model }), ...(chat.effort && { effort: chat.effort }) };
+  const settingsAsked = chat.fullAccess === true || Object.keys(initialChoices).length > 0;
+  // A profile sets its agent's permissions, model and effort itself; refused before a tab exists.
+  if (chat.profile && settingsAsked) {
+    throw new PaneError('ERR_RUNPANE_CHAT_SETTINGS_PROFILE', `The Agent Farm profile ${chat.profile} sets its own permissions, model and effort, so --full-access, --mode, --model and --effort do not apply to it. No tab was created and nothing was sent.`, 'Leave those flags out, or open the agent on its own with --chat --agent <id>.');
+  }
   const created = await createChatTab(services, {
-    sessionId: paneId, agent: chat.agent, title: chat.title, initialInput: chat.initialInput, activate,
-    launch: chat.profile ? { kind: 'profile', profile: chat.profile, args: chat.args, parent: chat.parent } : { kind: 'agent' },
+    sessionId: paneId, agent: chat.agent, title: chat.title, initialInput: chat.initialInput, initialChoices, activate,
+    launch: chat.profile ? { kind: 'profile', profile: chat.profile, args: chat.args, parent: chat.parent } : chat.fullAccess ? { kind: 'agent', fullAccess: true } : { kind: 'agent' },
   }, panelOpener(request.source, request.callerPanelId));
   const manager = getChatTabManager();
   const expected = shouldExpectReport(request, Boolean(chat.initialInput)) ? services.expectedReportTracker?.arm(created.panelId, new Date().toISOString(), true) : undefined;
-  if (request.waitReady) {
+  // Asked-for settings are reported as applied or not, so the call waits for the start that applies them.
+  if (request.waitReady || settingsAsked) {
     const deadline = Date.now() + (request.readyTimeoutMs ?? 30_000);
     while (Date.now() < deadline && manager.view(created.panelId, 0, false).status === 'starting') await new Promise(resolve => setTimeout(resolve, 100));
   }
@@ -3976,9 +3987,25 @@ async function createRunpaneChatTab(services: AppServices, paneId: string, reque
     active: activate, focused: activate,
     tool: { title: panel?.title ?? view.agent, command: chat.profile ? `agent-farm ${chat.profile} (chat)` : `${view.agent} (chat)`, agent: isConfiguredAgent(view.agent) ? view.agent : undefined },
     expectedReport: services.expectedReportTracker?.expectation(created.panelId),
+    ...(settingsAsked && chatSettingsResult(manager, created.panelId, view, chat.fullAccess === true)),
     // A stopped tab says why in `panels wait` (blocked.message) and restarts with `panels resume`.
     nextCommand: view.status === 'stopped' ? `runpane panels wait --panel ${created.panelId} --json` : chat.initialInput ? `runpane panels wait --panel ${created.panelId} --for idle --json` : `runpane panels submit --panel ${created.panelId} --text "<message>" --json`,
   };
+}
+
+/**
+ * What became of the settings `panels create --chat` asked for. A started tab has them all: its start
+ * sets full access and each choice before the first prompt, and stops with the prompt unsent when one fails.
+ */
+function chatSettingsResult(manager: Pick<ChatTabManager, 'composerSettings'>, panelId: string, view: Pick<ChatTabView, 'status' | 'problem'>, fullAccessAsked: boolean): Pick<RunpanePanelCreateResult, 'fullAccess' | 'chat'> {
+  const started = view.status !== 'starting' && view.status !== 'stopped';
+  const { mode, model, effort } = manager.composerSettings(panelId);
+  const shown = { ...(mode && { mode }), ...(model && { model }), ...(effort && { effort }) };
+  const fullAccess = fullAccessAsked ? { requested: true as const, applied: started } : undefined;
+  const reason = started ? undefined
+    : view.status === 'stopped' ? `${view.problem?.message ?? 'The chat tab stopped while starting.'} The settings were not applied and the first prompt was not sent.`
+    : 'The chat tab is still starting. Pane applies the settings before it sends the first prompt; panels list shows them once it has.';
+  return { ...(fullAccess && { fullAccess }), chat: { ...(fullAccess && { fullAccess }), ...(started && shown), ...(reason && { reason }) } };
 }
 
 /** An agent tab: a terminal panel or a chat tab. */
@@ -5585,6 +5612,10 @@ function parsePanelCreateRequest(value: PaneCommandValue): RunpanePanelCreateReq
       parent: boundary.optional(boundary.nonEmptyString),
       initialInput: boundary.optional(boundary.string),
       title: boundary.optional(boundary.string),
+      fullAccess: boundary.optional(boundary.boolean),
+      mode: boundary.optional(boundary.nonEmptyString),
+      model: boundary.optional(boundary.nonEmptyString),
+      effort: boundary.optional(boundary.nonEmptyString),
     }));
     if (!chat.agent && !chat.profile) throw new PaneError('ERR_RUNPANE_CHAT_AGENT_REQUIRED', 'A chat tab needs an agent or an Agent Farm profile. No tab was created.', 'Pass --agent <id> or --agent-farm <profile> with --chat.');
     return {

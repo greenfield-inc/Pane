@@ -402,6 +402,61 @@ describe('chat tab manager', () => {
     await expect(manager.configure('p1', CHAT_FULL_ACCESS_CONTROL, 'on')).rejects.toMatchObject({ code: 'CHAT_CONFIG_UNSUPPORTED' });
   });
 
+  it('starts a tab created with full access with it on before the opening message is sent (#1828)', async () => {
+    const { manager, store, directory, launcher } = harness();
+    const resolve = launcher.resolve;
+    // What the real launcher resolves for an agent launch with fullAccess and no switch of its own (launchResolve.test).
+    launcher.resolve = async (...args) => ({ ...await resolve(...args), approveOnce: true });
+    store.add('p1', { agent: 'opencode', launch: { kind: 'agent', fullAccess: true }, cwd: directory, status: 'starting', initialInput: 'permission' });
+    await manager.ensure('p1');
+    await expect.poll(() => manager.receipt('p1', 'initial:p1')?.state).toBe('completed');
+    // The opening message's own approval was answered by Pane: full access was on when it went out.
+    expect(replyText(manager.view('p1'))).toBe('Permission: allow');
+    expect(manager.view('p1').permissions).toEqual([]);
+    expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: true, mode: 'default', model: 'default' });
+  });
+
+  it('sets the settings a tab was created with before its opening message, by value or shown name (#1828)', async () => {
+    const { manager, store, directory, sent } = harness();
+    store.add('p1', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'Fast', mode: 'plan' } });
+    await manager.ensure('p1');
+    // Saved like a composer change, so a restart keeps them; asked for once.
+    expect(store.state('p1')).toMatchObject({ settings: { model: 'fast', mode: 'plan' }, initialInputSentAt: expect.any(String) });
+    expect(store.state('p1')?.initialChoices).toBeUndefined();
+    expect(manager.composerSettings('p1')).toEqual({ fullAccess: false, mode: 'plan', model: 'fast' });
+    // The first view that showed the tab started already had them: the message went out after.
+    const started = sent.flatMap(entry => entry.channel === 'chat-tab:view' && 'status' in entry.payload && entry.payload.status !== 'starting' && 'controls' in entry.payload ? [entry.payload] : [])[0];
+    expect(started?.controls.find(control => control.id === 'model')?.currentValue).toBe('fast');
+    await expect.poll(() => manager.receipt('p1', 'initial:p1')?.state).toBe('completed');
+  });
+
+  it('stops a tab created with a setting its agent does not offer, with the opening message unsent (#1828)', async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'opus-9' } });
+    await expect(manager.ensure('p1')).rejects.toMatchObject({ code: 'CHAT_SETTING_UNAVAILABLE', next: expect.stringContaining('default, fast') });
+    expect(manager.view('p1', 0, false)).toMatchObject({ status: 'stopped', problem: { message: expect.stringContaining('offers no model "opus-9"') } });
+    expect(store.state('p1')?.initialInputSentAt).toBeUndefined();
+    expect(manager.receipt('p1', 'initial:p1')).toBeUndefined();
+    // An effort the agent has no setting for is refused the same way.
+    store.add('p2', { ...newTab(directory), initialInput: 'hello', initialChoices: { effort: 'high' } });
+    await expect(manager.ensure('p2')).rejects.toMatchObject({ code: 'CHAT_SETTING_UNAVAILABLE', next: expect.stringContaining('without --effort') });
+    expect(store.state('p2')?.initialInputSentAt).toBeUndefined();
+  });
+
+  it('reports full access from the mode the agent is in, and from the saved launch while the tab is stopped (#1828)', async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    expect(manager.composerSettings('p1').fullAccess).toBe(false);
+    await manager.configure('p1', 'mode', 'bypassPermissions');
+    expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: true, mode: 'bypassPermissions' });
+    store.add('p2', { agent: 'opencode', launch: { kind: 'agent', fullAccess: true }, cwd: directory, status: 'stopped' });
+    // `panels list` reads this for every chat tab: one not opened this run is not loaded (its saved view is not looked up).
+    const stateReads = vi.spyOn(store, 'state');
+    expect(manager.composerSettings('p2')).toEqual({ fullAccess: true });
+    expect(stateReads).toHaveBeenCalledTimes(1);
+  });
+
   it('sends older clients the views of only the agents their decoder accepts (review F-1)', async () => {
     const { manager, store, directory, sent } = harness();
     store.add('claude-tab', newTab(directory));

@@ -191,7 +191,7 @@ function chatCommand(agent: AgentConfig, chat: AgentChatConfig, executable: stri
  * its launch flags (already in the command), or Pane answering each approval with allow once.
  * A saved `mode` (a profile's, or a tab from before full access was its own field) wins.
  */
-function fullAccessLaunch(chat: AgentChatConfig | undefined, launch: ChatTabLaunch): Pick<ResolvedLaunch, 'mode' | 'approveOnce'> {
+export function fullAccessLaunch(chat: AgentChatConfig | undefined, launch: ChatTabLaunch): Pick<ResolvedLaunch, 'mode' | 'approveOnce'> {
   if (launch.kind !== 'agent') return {};
   if (launch.mode) return { mode: launch.mode };
   if (!launch.fullAccess) return {};

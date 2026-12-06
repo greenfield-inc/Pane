@@ -384,8 +384,10 @@ export interface RunpaneRepoListResult {
  * panels create and sessions create honour `resume`, launching the agent's own resume for that id
  * and recording it as the tab's conversation. `session-move`: this Pane can receive a whole Session
  * from another of the owner's machines (the `runpane:move:` calls, docs/SESSIONS.md).
+ * `chat-settings`: panels create applies a chat tab's `fullAccess`, `mode`, `model` and `effort`
+ * before the first prompt; runpane refuses those flags for a Pane without it.
  */
-export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move'] as const;
+export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings'] as const;
 
 export interface RunpaneDoctorResult {
   ok: true;
@@ -1265,6 +1267,24 @@ export interface RunpaneChatTabSpec {
   /** The first prompt, sent once when the conversation starts. */
   initialInput?: string;
   title?: string;
+  /** `--full-access`: the composer's Full access, on before the first prompt. Refused for a profile. */
+  fullAccess?: boolean;
+  /** `--mode`, `--model`, `--effort`: composer settings chosen before the first prompt, by value or shown name. */
+  mode?: string;
+  model?: string;
+  effort?: string;
+}
+
+/** What `panels create --chat` did with the composer settings it was asked for. */
+export interface RunpaneChatSettingsResult {
+  /** Present when `--full-access` was passed. */
+  fullAccess?: { requested: true; applied: boolean };
+  /** The settings as the composer shows them once the agent runs. */
+  mode?: string;
+  model?: string;
+  effort?: string;
+  /** Why a requested setting is not applied (yet); the first prompt is sent only after it is. */
+  reason?: string;
 }
 
 export interface RunpanePanelCreateRequest {
@@ -1313,6 +1333,10 @@ export interface RunpanePanelCreateResult {
   warnings?: RunpanePromptWarning[];
   /** The report Pane now waits for (`expectReport`). */
   expectedReport?: TerminalExpectedReport;
+  /** `--full-access`: whether the chat tab has it. A copy of `chat.fullAccess`. */
+  fullAccess?: { requested: true; applied: boolean };
+  /** A chat tab created with `--full-access`, `--mode`, `--model` or `--effort`: what was applied. */
+  chat?: RunpaneChatSettingsResult;
   nextCommand?: string;
 }
 

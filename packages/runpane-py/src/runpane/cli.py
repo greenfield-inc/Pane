@@ -266,6 +266,12 @@ class ParsedArgs:
     agent: Optional[str] = None
     tool_command: Optional[str] = None
     chat: bool = False
+    # `panels create --chat`: the composer's Full access, permission mode, model and effort, set before the first prompt.
+    # --model and --effort keep the names the npm parser gives them (a handoff's receiver there).
+    full_access: bool = False
+    chat_mode: Optional[str] = None
+    handoff_model: Optional[str] = None
+    handoff_effort: Optional[str] = None
     agent_farm: Optional[str] = None
     launch_args: Dict[str, str] = field(default_factory=dict)
     # `panels create --parent <token>`: the Agent Farm parent token of a linked agent started with --agent-farm (T-83 P3).
@@ -1189,6 +1195,9 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--chat":
         parsed.chat = True
         return
+    if flag == "--full-access":
+        parsed.full_access = True
+        return
     if flag == "--remove-worktree":
         parsed.remove_worktree = True
         return
@@ -1403,6 +1412,15 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         return
     if flag == "--agent-farm":
         parsed.agent_farm = value
+        return
+    if flag == "--mode":
+        parsed.chat_mode = value
+        return
+    if flag == "--model":
+        parsed.handoff_model = value
+        return
+    if flag == "--effort":
+        parsed.handoff_effort = value
         return
     if flag == "--arg":
         key, separator, rest = value.partition("=")

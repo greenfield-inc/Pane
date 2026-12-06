@@ -864,6 +864,8 @@ interface PanelSummary {
   resumeSource?: 'agent-farm' | 'configured' | 'agent';
   /** Who opened the tab through runpane; omitted for the person's tabs and tabs from before Pane recorded it. */
   openedBy?: { source: 'agent' | 'user'; panelId?: string };
+  /** A chat tab's composer settings as its settings row shows them; absent from an older Pane. */
+  chat?: { fullAccess: boolean; mode?: string; model?: string; effort?: string };
 }
 
 interface PanelListResult {
@@ -914,7 +916,7 @@ interface PanelCreateRequest {
   type?: 'terminal' | 'chat';
   tool?: PaneToolSpec;
   /** A chat tab: a plain agent, or an Agent Farm profile with its launch arguments. */
-  chat?: { agent?: string; profile?: string; args?: Record<string, string>; parent?: string; initialInput?: string; title?: string };
+  chat?: { agent?: string; profile?: string; args?: Record<string, string>; parent?: string; initialInput?: string; title?: string; fullAccess?: boolean; mode?: string; model?: string; effort?: string };
   /** A native session id the new tab resumes, as panes adopt --resume. */
   resume?: string;
   noFocus?: boolean;
@@ -954,6 +956,10 @@ interface PanelCreateResult {
   attachments?: string[];
   warnings?: PromptWarning[];
   expectedReport?: ExpectedReport;
+  /** `--full-access`: whether the chat tab has it; a copy of `chat.fullAccess`. */
+  fullAccess?: { requested: true; applied: boolean };
+  /** A chat tab created with --full-access, --mode, --model or --effort: what was applied, and why not. */
+  chat?: { fullAccess?: { requested: true; applied: boolean }; mode?: string; model?: string; effort?: string; reason?: string };
   nextCommand?: string;
 }
 
@@ -1522,6 +1528,12 @@ const panelSummarySchema: BoundarySchema<PanelSummary> = boundary.object({
   openedBy: boundary.optional(boundary.object({
     source: boundary.enumeration('agent', 'user'),
     panelId: boundary.optional(boundary.string),
+  })),
+  chat: boundary.optional(boundary.object({
+    fullAccess: boundary.boolean,
+    mode: boundary.optional(boundary.string),
+    model: boundary.optional(boundary.string),
+    effort: boundary.optional(boundary.string),
   })),
 });
 
@@ -2111,6 +2123,7 @@ const panelResumeResultSchema: BoundarySchema<PanelResumeResult> = boundary.obje
   readiness: boundary.optional(panelReadinessSchema),
   nextCommand: boundary.string,
 });
+const fullAccessResultSchema = boundary.object({ requested: boundary.literal(true), applied: boundary.boolean });
 export const panelCreateResultSchema: BoundarySchema<PanelCreateResult> = boundary.object({
   ok: boundary.boolean,
   paneId: boundary.string,
@@ -2129,6 +2142,14 @@ export const panelCreateResultSchema: BoundarySchema<PanelCreateResult> = bounda
   attachments: boundary.optional(boundary.array(boundary.string)),
   warnings: promptWarningsSchema,
   expectedReport: boundary.optional(expectedReportSchema),
+  fullAccess: boundary.optional(fullAccessResultSchema),
+  chat: boundary.optional(boundary.object({
+    fullAccess: boundary.optional(fullAccessResultSchema),
+    mode: boundary.optional(boundary.string),
+    model: boundary.optional(boundary.string),
+    effort: boundary.optional(boundary.string),
+    reason: boundary.optional(boundary.string),
+  })),
   nextCommand: boundary.optional(boundary.string),
   epoch: boundary.optional(boundary.string),
   generation: boundary.optional(boundary.number),
@@ -3760,6 +3781,7 @@ export async function runPanelsCreate(parsed: ParsedArgs): Promise<number> {
   const request = await buildPanelCreateRequest(parsed);
   if (parsed.expectReport !== undefined) request.expectReport = parsed.expectReport;
   await confirmPanelCreate(parsed, request);
+  await assertHostAppliesChatSettings(parsed, request);
 
   const result = await invokeDaemon('runpane:panels:create', [request], panelCreateResultSchema, {
     paneDir: parsed.paneDir,
@@ -4724,7 +4746,37 @@ function keysToBytes(keys: string[]): string {
   }).join('');
 }
 
+/** What `runpane:doctor` says about the daemon's features; a Pane from before the list has none. */
+const chatSettingsDoctorSchema = boundary.object({
+  app: boundary.object({ version: boundary.string }),
+  daemon: boundary.object({ features: boundary.optional(boundary.array(boundary.string)) }),
+});
+
+/**
+ * A Pane from before --full-access, --mode, --model and --effort drops the fields it doesn't know
+ * and would send the first prompt on the agent's own settings, so it is refused before the create.
+ */
+export async function assertHostAppliesChatSettings(parsed: ParsedArgs, request: PanelCreateRequest): Promise<void> {
+  const chat = request.chat;
+  if (!chat || !(chat.fullAccess || chat.mode || chat.model || chat.effort)) return;
+  const doctor = await invokeDaemon('runpane:doctor', [], chatSettingsDoctorSchema, { paneDir: parsed.paneDir });
+  if (doctor.daemon.features?.includes('chat-settings')) return;
+  throw new RunpaneError(
+    'ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED',
+    `Pane ${doctor.app.version} is older than --full-access, --mode, --model and --effort: it would start the chat tab on the agent's own settings${chat.initialInput ? ' and send it the first prompt' : ''}. No tab was created and nothing was sent.`,
+    'Update Pane with `runpane update` and restart it, then run this again.',
+  );
+}
+
+/** The chat composer's flags this command line carries; only a chat tab can apply them. */
+function chatSettingFlags(parsed: ParsedArgs): string[] {
+  return [parsed.fullAccess && '--full-access', parsed.chatMode && '--mode', parsed.handoffModel && '--model', parsed.handoffEffort && '--effort']
+    .filter((flag): flag is string => Boolean(flag));
+}
+
 export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<PanelCreateRequest> {
+  // --model and --effort name a handoff's receiver; on these two commands they are the chat tab's own.
+  const ownsChatSettings = parsed.command === 'panels create' || parsed.command === 'agents start';
   if (!parsed.paneId) {
     throw new Error('runpane panels create requires --pane.');
   }
@@ -4747,6 +4799,10 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
     if (parsed.agentFarmParent) chat.parent = parsed.agentFarmParent;
     if (initialInput) chat.initialInput = initialInput;
     if (parsed.title) chat.title = parsed.title;
+    if (parsed.fullAccess) chat.fullAccess = true;
+    if (parsed.chatMode) chat.mode = parsed.chatMode;
+    if (ownsChatSettings && parsed.handoffModel) chat.model = parsed.handoffModel;
+    if (ownsChatSettings && parsed.handoffEffort) chat.effort = parsed.handoffEffort;
     return {
       paneId: parsed.paneId,
       type: 'chat',
@@ -4759,6 +4815,11 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
       readyTimeoutMs: parsed.readyTimeoutMs,
     };
   }
+
+  // A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
+  const chatOnly = ownsChatSettings ? chatSettingFlags(parsed) : [];
+  const chatOnlyWording = chatOnly.length === 1 ? 'sets a chat tab\'s composer setting, so it needs' : 'set a chat tab\'s composer settings, so they need';
+  if (chatOnly.length) throw new RunpaneError('ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT', `${chatOnly.join(', ')} ${chatOnlyWording} --chat. No tab was created.`, 'Add --chat, or for a terminal tab put the agent\'s own flags in --tool-command.');
 
   return {
     paneId: parsed.paneId,
@@ -4784,6 +4845,15 @@ function resolvePinnedOverride(parsed: ParsedArgs): boolean | undefined {
 }
 
 export async function buildPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCreateRequest> {
+  // A new Pane opens a terminal agent, which would start on its own settings without a word.
+  const chatOnly = parsed.command === 'panes create' || parsed.command === 'agents start' ? chatSettingFlags(parsed) : [];
+  if (chatOnly.length) {
+    throw new RunpaneError(
+      'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT',
+      `${chatOnly.join(', ')} ${chatOnly.length === 1 ? 'sets a chat tab\'s composer setting' : 'set a chat tab\'s composer settings'}, and a new Pane opens a terminal agent. No Pane was created.`,
+      'Create the Pane without them, then add the chat tab with `runpane panels create --pane <pane-id> --chat --agent <id>` and these flags. For a terminal agent, put its own flags in --tool-command.',
+    );
+  }
   if (parsed.fromJson) {
     const payload = JSON.parse(stripUtf8Bom(readInputSource(parsed.fromJson)));
     const request = parsePaneCreateRequestPayload(payload);
@@ -5533,6 +5603,8 @@ function printPanelCreateResult(result: PanelCreateResult): void {
   if (result.readiness) printReadiness(result.readiness);
   printInitialInputDelivery(result.initialInput);
   printPromptNotes(result);
+  if (result.fullAccess) console.log(`Full access: ${result.fullAccess.applied ? 'on' : 'not applied'}`);
+  if (result.chat?.reason) console.log(result.chat.reason);
   if (result.nextCommand) {
     console.log(`Next: ${result.nextCommand}`);
   }
