@@ -2,7 +2,8 @@ import { randomBytes } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { profileSyncRecordSchema, type ProfileSyncRecord } from '../../../../shared/types/profileSync';
+import { profileSyncRecordSchema, type ProfileSyncRecord, type ProfileSyncRecordState } from '../../../../shared/types/profileSync';
+import type { PluginManagement } from '../../../../shared/types/pluginManagement';
 
 /** What this computer last knew of another computer's records, so an offline one can show what it's waiting for. */
 export interface ProfileSyncPeerMemory {
@@ -75,5 +76,17 @@ export async function forgetSyncedEdit(configRoot: string, plugin: string): Prom
   const restored: ProfileSyncRecord = { ...rest, state: 'pane', hash: '' };
   if (record.managedBy) restored.managedBy = 'plugin';
   data.plugins[plugin] = restored;
+  await writeProfileSync(configRoot, data);
+}
+
+/**
+ * Records who manages a plugin after Fork or Return (T-164) where no profile sync runs (a Pane
+ * without it, and tests): the record's management fields become `management`, as a save dated `now`.
+ * With sync, ProfileSyncHost.setManagement does this and also works out the save's hash.
+ */
+export async function writeManagement(configRoot: string, plugin: string, management: PluginManagement, state: ProfileSyncRecordState, machine: string, now: number): Promise<void> {
+  const data = await readProfileSync(configRoot);
+  const previous = data.plugins[plugin];
+  data.plugins[plugin] = { state, hash: previous?.state === state ? previous.hash : '', savedAt: Math.max(now, (previous?.savedAt ?? 0) + 1), machine, ...management };
   await writeProfileSync(configRoot, data);
 }

@@ -190,6 +190,7 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     machine: name,
     // Each change runs under sync's lock and is recorded before it lets go (review F-2).
     exclusive: (plugin, work) => host.exclusive(plugin, work),
+    setManagement: (plugin, management) => host.setManagement(plugin, management),
     onChanged: () => {
       recheckSessions();
       // Every save here is sent to your other computers once it is recorded.
@@ -204,6 +205,9 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   ipcMain.handle('profiles:new-file', (_event, plugin: PaneCommandValue, profile: PaneCommandValue, kind: PaneCommandValue, name: PaneCommandValue) =>
     respond(() => editor.newFile(decodeBoundary(plugin, text), decodeBoundary(profile, text), decodeBoundary(kind, kindSchema), decodeBoundary(name, text))));
   ipcMain.handle('profiles:restore', (_event, plugin: PaneCommandValue) => respond(() => editor.restore(decodeBoundary(plugin, text))));
+  // Fork to edit, and Go back to the original (T-164 P-14): who manages the plugin, synced as a save.
+  ipcMain.handle('profiles:fork', (_event, plugin: PaneCommandValue) => respond(() => editor.fork(decodeBoundary(plugin, text))));
+  ipcMain.handle('profiles:return', (_event, plugin: PaneCommandValue) => respond(() => editor.returnToSource(decodeBoundary(plugin, text))));
   ipcMain.handle('profiles:photos', () => respond(() => editor.photos()));
   // The photo is an SVG's text (T-83); Agent Farm checks it and keeps it as its own display override.
   ipcMain.handle('profiles:set-photo', (_event, ref: PaneCommandValue, svg: PaneCommandValue) => respond(() => editor.setPhoto(decodeBoundary(ref, text), decodeBoundary(svg, text))));

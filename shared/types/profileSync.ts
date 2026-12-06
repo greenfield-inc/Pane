@@ -89,6 +89,11 @@ export interface ProfileSyncApplyRequest {
   pack?: ProfileSyncFile;
   /** Sync now: install it again even when the records already agree, if the files here differ. */
   force?: boolean;
+  /**
+   * The name of the computer the save comes from, which a fork's history names ("Synced from …",
+   * T-164 P-3). Absent from an older Pane; the record's computer id stands in.
+   */
+  from?: string;
 }
 
 export interface ProfileSyncApplyResult {
@@ -183,6 +188,7 @@ export const profileSyncApplyRequestSchema: BoundarySchema<ProfileSyncApplyReque
   transferId: boundary.optional(boundary.string),
   pack: boundary.optional(fileSchema),
   force: boundary.optional(boundary.boolean),
+  from: boundary.optional(boundary.string),
 });
 
 export const profileSyncApplyResultSchema: BoundarySchema<ProfileSyncApplyResult> = boundary.object({

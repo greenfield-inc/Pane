@@ -50,6 +50,8 @@ const CALLS: Array<[string, unknown[]]> = [
   ['profiles:new-profile', ['researcher', 'claude']],
   ['profiles:new-file', ['labtest', 'writer', 'skill', 'recap']],
   ['profiles:restore', ['greenfield']],
+  ['profiles:fork', ['labtest']],
+  ['profiles:return', ['labtest']],
   ['profiles:photos', []],
   ['profiles:set-photo', ['labtest/writer', 'iVBORw0KGgo=']],
   ['profiles:remove-photo', ['labtest/writer']],

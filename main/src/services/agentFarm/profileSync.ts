@@ -14,6 +14,7 @@ import {
   isNewerSave,
   profileSyncApplyRequestSchema,
   profileSyncRecordSchema,
+  managedByOf,
   managementOf,
   sameSave,
   withManagement,
@@ -26,7 +27,7 @@ import {
   type ProfileSyncState,
 } from '../../../../shared/types/profileSync';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
-import type { PluginMigrationMove } from '../../../../shared/types/pluginManagement';
+import type { PluginManagement, PluginMigrationMove } from '../../../../shared/types/pluginManagement';
 import { fileDigest } from '../../../../packages/runpane/src/checkedCopy';
 import { MoveReceiver, writeRequestSchema, type WriteRequest, type WriteResult } from '../sessionMove/transfer';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
@@ -44,6 +45,7 @@ import {
 import { agentFarmReason, checkRelative, writeAtomic } from './profileEditor';
 import { classifyPlugin, ensureFork, forkGitDir, forkPristine, repairFork, type GitRunner } from './pluginManagement';
 import { migrationRan, recordMigration } from './pluginMigrationState';
+import { commitAll, installedMessage, recordInstalled } from './pluginFork';
 import { readProfileSync, writeProfileSync, type ProfileSyncFileData } from './profileSyncFile';
 
 const gzip = promisify(zlib.gzip);
@@ -522,6 +524,40 @@ export class ProfileSyncHost {
     await this.lock.run(async () => { if (this.on()) await this.refreshUnlocked(false); });
   }
 
+  /**
+   * Records who manages a plugin after Fork or Return (T-164 P-3, P-14), as a new save dated now on
+   * this computer, so the next sync round brings the other computers to the same state even when no
+   * file's sync hash changed. A plugin you manage is a save of its files; Pane's own plugin managed by
+   * Pane is Pane's version. Run inside the change's own `exclusive`, under the same lock.
+   */
+  async setManagement(plugin: string, management: PluginManagement): Promise<void> {
+    await this.lock.run(async () => {
+      if (!this.on()) return;
+      const data = await readProfileSync(this.configRoot);
+      const previous = data.plugins[plugin];
+      const state: ProfileSyncRecordState = management.managedBy === 'plugin' && BUNDLED.includes(plugin) ? 'pane' : 'saved';
+      const contents = await this.contents(plugin);
+      const record: ProfileSyncRecord = {
+        state,
+        hash: packHash(state, contents.files, contents.overrides),
+        savedAt: Math.max(this.now(), (previous?.savedAt ?? 0) + 1),
+        machine: this.options.machine(),
+        ...management,
+      };
+      data.plugins[plugin] = record;
+      await writeProfileSync(this.configRoot, data);
+    });
+  }
+
+  /** The name the sidebar gives this computer, which a fork's history names on the other computers. */
+  name(): string {
+    return this.options.name();
+  }
+
+  private forkContext() {
+    return { configRoot: this.configRoot, git: this.options.git, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, run: this.options.run, log: this.options.log };
+  }
+
   private on(): boolean {
     return this.options.enabled?.() ?? true;
   }
@@ -719,7 +755,7 @@ export class ProfileSyncHost {
     }
   }
 
-  private async applyUnlocked({ plugin, record, transferId, pack, force }: ProfileSyncApplyRequest): Promise<ProfileSyncApplyResult> {
+  private async applyUnlocked({ plugin, record, transferId, pack, force, from }: ProfileSyncApplyRequest): Promise<ProfileSyncApplyResult> {
     const data = await this.refreshUnlocked(false, new Set([plugin]));
     const current = data.plugins[plugin];
     if (current && !isNewerSave(record, current) && !sameSave(record, current)) return { applied: false, record: current };
@@ -759,6 +795,7 @@ export class ProfileSyncHost {
     let result: ProfileSyncApplyResult;
     if (record.state === 'saved') {
       const source = await this.stagePack(plugin, files, transferId);
+      await this.startForkHere(plugin, record, current);
       result = await this.replaceLive(plugin, record, { movePlugin: true, overrides }, async () => {
         await this.installStaged(plugin, source);
         // Pane's own files, which Agent Farm's install leaves out.
@@ -780,11 +817,44 @@ export class ProfileSyncHost {
         }
       });
     }
+    await this.keepInHistory(plugin, record, from);
     const here = await this.contents(plugin).catch(() => undefined);
     if (here && packHash(record.state, here.files, here.overrides) !== record.hash) {
       console.warn(`[ProfileSync] ${plugin} was installed, but its files here hash differently from the save; the next sync records the difference.`);
     }
     return result;
+  }
+
+  /**
+   * A fork that arrives for a plugin this computer has from its source (T-164 P-3): its files as they
+   * were installed here become the start of the fork's history, as Fork to edit does, so going back
+   * to the original works here too. Logged, never thrown: the save still arrives.
+   */
+  private async startForkHere(plugin: string, record: ProfileSyncRecord, current: ProfileSyncRecord | undefined): Promise<void> {
+    if (record.managedBy !== 'me' || await present(forkGitDir(this.configRoot, plugin)) || !await present(this.pluginRoot(plugin))) return;
+    if (current && current.state !== 'deleted' && managedByOf(current) === 'me') return;
+    if (!current && !BUNDLED.includes(plugin)) return;
+    try {
+      const management = current ? managementOf(current) : { managedBy: 'plugin' as const };
+      const version = decodeOptionalBoundary(yaml.load(await fs.readFile(path.join(this.pluginRoot(plugin), 'plugin.yaml'), 'utf8')), boundary.object({ version: boundary.string }))?.version ?? '';
+      await recordInstalled(this.forkContext(), plugin, installedMessage(plugin, management, version, BUNDLED.includes(plugin)));
+    } catch (error) {
+      (this.options.log ?? console.warn)(`[ProfileSync] Pane couldn't start ${plugin}'s fork history from its installed files (${reasonOf(error)}); it starts from the arriving save.`);
+    }
+  }
+
+  /**
+   * After a save from another computer is applied (T-164 P-3): every arriving save of a plugin with
+   * a fork history is one commit, "Synced from <computer>", so the save that lost stays in history.
+   * A fork that arrives with no history here starts one. The files stay exactly as installed (the
+   * pack's checksums in plugin.yaml included; the next save here drops them), so they still match
+   * their receipt.
+   */
+  private async keepInHistory(plugin: string, record: ProfileSyncRecord, from: string | undefined): Promise<void> {
+    if (record.state === 'deleted') return;
+    const context = this.forkContext();
+    if (await present(forkGitDir(this.configRoot, plugin))) await commitAll(context, plugin, `Synced from ${from || record.machine}`);
+    else if (record.managedBy === 'me') await ensureFork(context, plugin, managementOf(record));
   }
 
   /**

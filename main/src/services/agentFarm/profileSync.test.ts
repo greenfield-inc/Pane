@@ -66,7 +66,7 @@ function computer(name: string, id: string, paneDir = tempDir(), extra: Partial<
   const clock = { now: Date.now() };
   const host = new ProfileSyncHost({ paneDir, machine: () => id, name: () => name, bundle, now: () => clock.now, ...extra });
   // As ipc/profiles.ts wires it: every change runs under sync's lock and is recorded there.
-  const editor = new ProfileEditor({ paneDir, machine: () => name, bundle, exclusive: (plugin, work) => host.exclusive(plugin, work) });
+  const editor = new ProfileEditor({ paneDir, machine: () => name, bundle, exclusive: (plugin, work) => host.exclusive(plugin, work), setManagement: (plugin, management) => host.setManagement(plugin, management) });
   return { name, id, paneDir, host, editor, clock, online: true };
 }
 
@@ -261,6 +261,8 @@ describe('profile sync: every save reaches the other computers', () => {
     a.clock.now += 60_000;
     const planner = 'agents/orchestrator.md';
     const text = await a.editor.read('greenfield', planner);
+    // Pane's own plugin is read-only until you fork it (T-164 P-14).
+    await a.editor.fork('greenfield');
     await a.editor.save('greenfield', [{ path: planner, content: `${text}\nMarker: MANGO\n` }]);
     await a.host.recordChange();
     await desktop(a, [b]).syncNow();
@@ -404,6 +406,7 @@ describe('profile sync: review fixes (fix round 2)', () => {
     await installBundledAgentFarm({ paneDir: b.paneDir, bundle, log: () => undefined });
     const planner = 'agents/orchestrator.md';
     a.clock.now = Date.now() + 60_000;
+    await a.editor.fork('greenfield');
     await a.editor.save('greenfield', [{ path: planner, content: `${await a.editor.read('greenfield', planner)}\nMarker: MANGO\n` }]);
     await desktop(a, [b]).syncNow();
     expect(await b.editor.read('greenfield', planner)).toContain('Marker: MANGO');
@@ -658,6 +661,7 @@ describe('profile sync: review fixes (fix round 3)', () => {
     await installBundledAgentFarm({ paneDir: b.paneDir, bundle, log: () => undefined });
     const planner = 'agents/orchestrator.md';
     a.clock.now = Date.now() + 60_000;
+    await a.editor.fork('greenfield');
     await a.editor.save('greenfield', [{ path: planner, content: `${await a.editor.read('greenfield', planner)}\nMarker: MANGO\n` }]);
     await desktop(a, [b]).syncNow();
     expect(await b.editor.read('greenfield', planner)).toContain('Marker: MANGO');
@@ -674,6 +678,7 @@ describe('profile sync: review fixes (fix round 3)', () => {
     await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined });
     await installBundledAgentFarm({ paneDir: b.paneDir, bundle, log: () => undefined });
     a.clock.now = Date.now() + 60_000;
+    await a.editor.fork('greenfield');
     await a.editor.save('greenfield', [{ path: 'covers/orchestrator.md', content: '# Chief planner\n' }]);
     await desktop(a, [b]).syncNow();
     expect(readFileSync(path.join(agentFarmConfigRoot(b.paneDir), 'plugins', 'greenfield', 'covers', 'orchestrator.md'), 'utf8')).toContain('Chief planner');

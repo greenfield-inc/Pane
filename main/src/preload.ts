@@ -444,6 +444,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     newProfile: (name: string, agent: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:new-profile', name, agent),
     newFile: (plugin: string, profile: string, kind: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:new-file', plugin, profile, kind, name),
     restore: (plugin: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:restore', plugin),
+    fork: (plugin: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:fork', plugin),
+    returnToSource: (plugin: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:return', plugin),
     photos: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:photos'),
     setPhoto: (ref: string, svg: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:set-photo', ref, svg),
     removePhoto: (ref: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:remove-photo', ref),

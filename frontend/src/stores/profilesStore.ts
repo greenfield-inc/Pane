@@ -51,6 +51,10 @@ interface ProfilesState {
   newProfile: (name: string, agent: string) => Promise<ProfileSaveResult>;
   newFile: (plugin: string, profile: string, kind: ProfileNewFileKind, name: string) => Promise<ProfileSaveResult>;
   restore: (plugin: string) => Promise<ProfileSaveResult>;
+  /** Fork to edit (T-164 P-14): the whole plugin becomes yours (Mine), with its own history. */
+  fork: (plugin: string) => Promise<ProfileSaveResult>;
+  /** Go back to the original: a fork's files become its source's again, and its edits stay in history. */
+  returnToSource: (plugin: string) => Promise<ProfileSaveResult>;
   /** Edit details: a profile's title and description, kept by Agent Farm on this computer (`profiles set`); empty goes back to the plugin's own. */
   setDetails: (plugin: string, profile: string, details: ProfileDetails) => Promise<ProfileSaveResult>;
   /** YAML as data for a preview (main parses it), or why it doesn't parse. */
@@ -180,6 +184,18 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
     set(state => ({ overview: replacePlugin(state.overview, result.plugin) }));
     return result;
   };
+  /** After a restore or Go back to the original replaced a plugin's files: its copies and drafts here go. */
+  const replaced = (plugin: string, result: ProfileSaveResult): ProfileSaveResult => {
+    set(state => {
+      // A file you added (New subagent, New skill) is gone after a restore: open the profile's cover instead.
+      const current = state.place;
+      const place = current.level === 'profile' && current.plugin === plugin && !isCoverPlace(current.file) && !result.plugin.files.includes(current.file)
+        ? { ...current, file: coverPlace() }
+        : current;
+      return { place, saved: withoutPlugin(state.saved, plugin), drafts: withoutPlugin(state.drafts, plugin), onDisk: withoutPlugin(state.onDisk, plugin) };
+    });
+    return result;
+  };
   return {
     overview: null,
     loading: false,
@@ -305,18 +321,14 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
       if (entry) set(state => ({ saved: Object.fromEntries(Object.entries(state.saved).filter(([key]) => key !== fileKey(plugin, entry))) }));
       return result;
     },
-    restore: async (plugin) => {
-      const result = applied(await answer(api().restore(plugin), profileSaveResultSchema));
-      set(state => {
-        // A file you added (New subagent, New skill) is gone after a restore: open the profile's cover instead.
-        const current = state.place;
-        const place = current.level === 'profile' && current.plugin === plugin && !isCoverPlace(current.file) && !result.plugin.files.includes(current.file)
-          ? { ...current, file: coverPlace() }
-          : current;
-        return { place, saved: withoutPlugin(state.saved, plugin), drafts: withoutPlugin(state.drafts, plugin), onDisk: withoutPlugin(state.onDisk, plugin) };
-      });
+    restore: async (plugin) => replaced(plugin, applied(await answer(api().restore(plugin), profileSaveResultSchema))),
+    // The files don't change, but plugin.yaml loses the pack's checksums: read it again when next opened.
+    fork: async (plugin) => {
+      const result = applied(await answer(api().fork(plugin), profileSaveResultSchema));
+      set(state => ({ saved: Object.fromEntries(Object.entries(state.saved).filter(([key]) => key !== fileKey(plugin, 'plugin.yaml'))) }));
       return result;
     },
+    returnToSource: async (plugin) => replaced(plugin, applied(await answer(api().returnToSource(plugin), profileSaveResultSchema))),
     setDetails: async (plugin, profile, details) => {
       const saved = applied(await answer(api().setDetails(plugin, profile, details), profileSaveResultSchema));
       // Avatars name a profile by the title the photos answer carries (T-83).

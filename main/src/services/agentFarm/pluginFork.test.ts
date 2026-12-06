@@ -1,0 +1,290 @@
+import { execFile } from 'child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
+import { promisify } from 'util';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PaneError } from '../../../../shared/paneError';
+import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm } from './bundledAgentFarm';
+import { INSTALLED_REF, PROFILE_MANAGED_BY_PLUGIN } from './pluginFork';
+import { forkGitDir, runGit } from './pluginManagement';
+import { ProfileEditor } from './profileEditor';
+import { ProfileSyncHost, runProfileSyncCommand } from './profileSync';
+import { ProfileSyncCoordinator, type ProfileSyncPeer } from './profileSyncCoordinator';
+import { readProfileSync } from './profileSyncFile';
+
+const execFileAsync = promisify(execFile);
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  // Real path: Agent Farm records an installed folder's real path (/private/var/… on macOS).
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'pane-plugin-fork-')));
+  temporary.push(dir);
+  return dir;
+}
+
+const bundle = bundledAgentFarm();
+if (!bundle) throw new Error('Expected the pinned @greenfieldco/agent-farm package');
+
+async function agentFarm(paneDir: string, args: string[]): Promise<string> {
+  const run = bundledAgentFarmProcess(bundle!, args, agentFarmConfigRoot(paneDir));
+  return (await execFileAsync(run.executable, run.args, { env: run.env })).stdout;
+}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  return runGit(args, { cwd, isolated: true });
+}
+
+function fork(paneDir: string, plugin: string): (args: string[]) => Promise<string> {
+  return args => runGit(['--git-dir', forkGitDir(agentFarmConfigRoot(paneDir), plugin), ...args], { isolated: true });
+}
+
+function writeFiles(root: string, files: Record<string, string>): void {
+  for (const [relative, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    writeFileSync(path.join(root, relative), content);
+  }
+}
+
+/** Every file under a folder, with its bytes. */
+function snapshot(root: string): Map<string, string> {
+  const files = new Map<string, string>();
+  const visit = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else files.set(path.relative(root, full), readFileSync(full).toString('base64'));
+    }
+  };
+  visit(root);
+  return files;
+}
+
+/** dcouple's orchestra, in a source repository (a local bare repo standing in for GitHub), packed and installed as from GitHub. */
+async function publishOrchestra(): Promise<{ origin: string; checkout: string; commit: string }> {
+  const origin = path.join(tempDir(), 'orchestra.git');
+  await git(path.dirname(origin), ['init', '-q', '--bare', '--initial-branch=main', origin]);
+  const checkout = path.join(tempDir(), 'orchestra');
+  writeFiles(checkout, {
+    'plugin.yaml': 'name: orchestra\nversion: 0.1.10\ncli_major: 0\n',
+    'profiles/overseer.yaml': 'agent: overseer\n',
+    'agents/overseer.md': '---\nharness: claude\nmodel: claude-opus-5-5\ndescription: Watches a fleet of agents overnight\nskills: [triage]\n---\n\n# Overseer\n\nMarker: APPLE\n',
+    'skills/triage/SKILL.md': '---\nname: triage\ndescription: Group failures by repo\n---\n\nTriage.\n',
+  });
+  await git(checkout, ['init', '-q', '--initial-branch=main']);
+  await git(checkout, ['add', '-A']);
+  await git(checkout, ['commit', '-q', '--no-verify', '-m', 'first']);
+  await git(checkout, ['remote', 'add', 'origin', origin]);
+  await git(checkout, ['push', '-q', 'origin', 'main']);
+  return { origin, checkout, commit: (await git(checkout, ['rev-parse', 'HEAD'])).trim() };
+}
+
+async function installOrchestra(paneDir: string, checkout: string): Promise<void> {
+  const packed = path.join(tempDir(), 'pack');
+  await agentFarm(paneDir, ['plugin', 'pack', checkout, packed]);
+  await agentFarm(paneDir, ['plugin', 'install', packed]);
+}
+
+/** One computer, wired as ipc/profiles.ts wires it: changes under sync's lock, management recorded by the host. */
+interface Computer {
+  name: string;
+  id: string;
+  paneDir: string;
+  host: ProfileSyncHost;
+  editor: ProfileEditor;
+}
+
+function computer(name: string, id: string, paneDir = tempDir()): Computer {
+  const host = new ProfileSyncHost({ paneDir, machine: () => id, name: () => name, bundle });
+  const editor = new ProfileEditor({
+    paneDir,
+    machine: () => name,
+    bundle,
+    exclusive: (plugin, work) => host.exclusive(plugin, work),
+    setManagement: (plugin, management) => host.setManagement(plugin, management),
+  });
+  return { name, id, paneDir, host, editor };
+}
+
+function peer(target: Computer): ProfileSyncPeer {
+  return {
+    key: `machine-${target.name}`,
+    name: target.name,
+    async invoke(channel, args) {
+      const answer = await runProfileSyncCommand(target.host, channel, JSON.parse(JSON.stringify(args[0] ?? null)));
+      return JSON.parse(JSON.stringify(answer ?? null));
+    },
+  };
+}
+
+/** One sync round run from `here`'s desktop. */
+async function syncRound(here: Computer, others: Computer[]): Promise<void> {
+  await new ProfileSyncCoordinator({ local: here.host, peers: () => others.map(peer), machine: () => here.id }).syncNow();
+}
+
+const OVERSEER = 'agents/overseer.md';
+
+describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { timeout: 120_000 }, () => {
+  it('refuses a save to a plugin someone else manages, and Edit details still works without forking', async () => {
+    const { checkout } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    await installOrchestra(a.paneDir, checkout);
+    await a.host.migrate();
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('plugin');
+
+    const refused = await a.editor.save('orchestra', [{ path: OVERSEER, content: 'changed\n' }]).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(PaneError);
+    expect((refused as PaneError).code).toBe(PROFILE_MANAGED_BY_PLUGIN);
+    expect(readFileSync(path.join(configRoot, 'plugins', 'orchestra', OVERSEER), 'utf8')).toContain('Marker: APPLE');
+    // New subagent / skill / reference saves too, so it is refused the same way.
+    await expect(a.editor.newFile('orchestra', 'overseer', 'skill', 'pager')).rejects.toMatchObject({ code: PROFILE_MANAGED_BY_PLUGIN });
+
+    const details = await a.editor.setDetails('orchestra', 'overseer', { title: 'Night watch', description: '' });
+    expect(details.plugin.profiles[0].title).toBe('Night watch');
+    expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('plugin');
+    expect(existsSync(forkGitDir(configRoot, 'orchestra'))).toBe(false);
+  });
+
+  it('forks the whole plugin, commits each save as its own commit, and goes back to the source byte for byte', async () => {
+    const { checkout, commit, origin } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    await installOrchestra(a.paneDir, checkout);
+    await a.host.migrate();
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    const root = path.join(configRoot, 'plugins', 'orchestra');
+    const installed = snapshot(root);
+    const before = (await readProfileSync(configRoot)).plugins.orchestra;
+
+    const forked = await a.editor.fork('orchestra');
+    expect(forked.plugin.management).toMatchObject({ managedBy: 'me', source: { repository: origin, commit }, base: { version: '0.1.10', commit } });
+    const record = (await readProfileSync(configRoot)).plugins.orchestra;
+    // A new save, so the other computers take it at the next sync even though no file's sync hash changed.
+    expect(record.savedAt).toBeGreaterThan(before.savedAt);
+    expect(record.hash).toBe(before.hash);
+    const history = fork(a.paneDir, 'orchestra');
+    expect((await history(['log', '--format=%s'])).trim().split('\n')).toEqual([
+      'Fork orchestra: plugin.yaml without the pack\'s checksums, so your edits validate',
+      `orchestra 0.1.10 as installed from ${origin} (${commit.slice(0, 7)})`,
+    ]);
+    expect(readFileSync(path.join(root, 'plugin.yaml'), 'utf8')).not.toContain('checksums');
+    expect(await history(['show', `${INSTALLED_REF}:plugin.yaml`])).toContain('checksums');
+
+    const text = readFileSync(path.join(root, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: MINE');
+    await a.editor.save('orchestra', [{ path: OVERSEER, content: text }]);
+    expect((await history(['show', '--name-only', '--format=%s', 'HEAD'])).trim().split('\n')).toEqual([`Edit ${OVERSEER}`, '', OVERSEER]);
+    await agentFarm(a.paneDir, ['plugin', 'validate', root]);
+    // A new skill is one save, so one commit with both files.
+    await a.editor.newFile('orchestra', 'overseer', 'skill', 'pager');
+    expect((await history(['show', '--name-only', '--format=', 'HEAD'])).trim().split('\n').sort()).toEqual([OVERSEER, 'skills/pager/SKILL.md']);
+
+    const returned = await a.editor.returnToSource('orchestra');
+    expect(returned.plugin.management).toEqual({ managedBy: 'plugin', source: { repository: origin, commit }, profiles: ['overseer'] });
+    expect(snapshot(root)).toEqual(installed);
+    expect(await history(['log', '--format=%s', '-1'])).toContain('Back to managed by');
+    expect(await history(['log', '--format=%s'])).toContain(`Edit ${OVERSEER}`);
+    expect(await history(['show', `HEAD~2:${OVERSEER}`])).toContain('Marker: MINE');
+    // Read-only again.
+    await expect(a.editor.save('orchestra', [{ path: OVERSEER, content: text }])).rejects.toMatchObject({ code: PROFILE_MANAGED_BY_PLUGIN });
+  });
+
+  it('forking again after going back keeps the earlier history', async () => {
+    const { checkout } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    await installOrchestra(a.paneDir, checkout);
+    await a.host.migrate();
+    await a.editor.fork('orchestra');
+    await a.editor.returnToSource('orchestra');
+    const commits = Number((await fork(a.paneDir, 'orchestra')(['rev-list', '--count', 'HEAD'])).trim());
+    await a.editor.fork('orchestra');
+    expect(Number((await fork(a.paneDir, 'orchestra')(['rev-list', '--count', 'HEAD'])).trim())).toBeGreaterThan(commits);
+    expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.managedBy).toBe('me');
+  });
+
+  it('a fork Pane made from your edits on its first run goes back through its source, fetched and packed again', async () => {
+    const { checkout } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    await installOrchestra(a.paneDir, checkout);
+    const root = path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra');
+    const installed = snapshot(root);
+    writeFileSync(path.join(root, OVERSEER), readFileSync(path.join(root, OVERSEER), 'utf8').replace('APPLE', 'EDITED'));
+    await a.host.migrate();
+    expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.managedBy).toBe('me');
+    expect(await fork(a.paneDir, 'orchestra')(['rev-parse', '--verify', '-q', INSTALLED_REF]).catch(() => 'none')).toBe('none');
+
+    await a.editor.returnToSource('orchestra');
+    expect(snapshot(root)).toEqual(installed);
+    expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.managedBy).toBe('plugin');
+  });
+
+  it('a plugin with no source has nowhere to go back to', async () => {
+    const a = computer('studio', 'a-id');
+    const made = path.join(tempDir(), 'standup');
+    writeFiles(made, { 'plugin.yaml': 'name: standup\nversion: 0.1.0\ncli_major: 0\n', 'profiles/standup.yaml': 'agent: standup\n', 'agents/standup.md': '---\nharness: claude\nmodel: claude-opus-5-5\ndescription: Morning summary\n---\n\n# Standup\n' });
+    await agentFarm(a.paneDir, ['plugin', 'install', made]);
+    rmSync(made, { recursive: true, force: true });
+    await a.host.migrate();
+    await expect(a.editor.returnToSource('standup')).rejects.toMatchObject({ code: 'PROFILE_NO_SOURCE' });
+  });
+
+  it('greenfield forks too, and goes back to the copy Pane ships', async () => {
+    const a = computer('studio', 'a-id');
+    expect((await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined })).state).toBe('ready');
+    await a.host.migrate();
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    const root = path.join(configRoot, 'plugins', 'greenfield');
+    const installed = snapshot(root);
+    const profile = (await a.editor.list()).plugins.find(plugin => plugin.name === 'greenfield')?.profiles[0];
+    if (!profile) throw new Error('Expected a greenfield profile');
+    await expect(a.editor.save('greenfield', [{ path: profile.entry, content: 'x' }])).rejects.toMatchObject({ code: PROFILE_MANAGED_BY_PLUGIN });
+
+    await a.editor.fork('greenfield');
+    expect((await readProfileSync(configRoot)).plugins.greenfield).toMatchObject({ state: 'saved', managedBy: 'me' });
+    const identity = readFileSync(path.join(root, profile.entry), 'utf8');
+    await a.editor.save('greenfield', [{ path: profile.entry, content: `${identity}\nYours now.\n` }]);
+    expect((await fork(a.paneDir, 'greenfield')(['log', '-1', '--format=%s'])).trim()).toBe(`Edit ${profile.entry}`);
+
+    await a.editor.returnToSource('greenfield');
+    expect(snapshot(root)).toEqual(installed);
+    expect((await readProfileSync(configRoot)).plugins.greenfield).toMatchObject({ state: 'pane', managedBy: 'plugin' });
+    expect(await fork(a.paneDir, 'greenfield')(['log', '--format=%s'])).toContain(`Edit ${profile.entry}`);
+  });
+
+  it('two linked computers: a fork on A is managed by you on B after one round, and B\'s edit lands in A\'s history as Synced from B', async () => {
+    const { checkout } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    const b = computer('laptop', 'b-id');
+    await installOrchestra(a.paneDir, checkout);
+    await installOrchestra(b.paneDir, checkout);
+    await a.host.migrate();
+    await b.host.migrate();
+    await syncRound(a, [b]);
+    expect((await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.orchestra.managedBy).toBe('plugin');
+
+    await a.editor.fork('orchestra');
+    await syncRound(a, [b]);
+    const onB = (await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.orchestra;
+    expect(onB).toMatchObject({ managedBy: 'me', machine: 'a-id' });
+    expect((await b.editor.list()).plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('me');
+    // B started its own history from its installed copy, so it can go back to the original too.
+    expect(await fork(b.paneDir, 'orchestra')(['rev-parse', '--verify', '-q', INSTALLED_REF])).toBeTruthy();
+
+    const bRoot = path.join(agentFarmConfigRoot(b.paneDir), 'plugins', 'orchestra');
+    const edited = readFileSync(path.join(bRoot, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: FROM-B');
+    await b.editor.save('orchestra', [{ path: OVERSEER, content: edited }]);
+    await syncRound(a, [b]);
+    expect(readFileSync(path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra', OVERSEER), 'utf8')).toContain('Marker: FROM-B');
+    expect((await fork(a.paneDir, 'orchestra')(['log', '-1', '--format=%s'])).trim()).toBe('Synced from laptop');
+    expect(await fork(a.paneDir, 'orchestra')(['show', `HEAD:${OVERSEER}`])).toContain('Marker: FROM-B');
+
+    // Going back on A reaches B too.
+    await a.editor.returnToSource('orchestra');
+    await syncRound(a, [b]);
+    expect((await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.orchestra.managedBy).toBe('plugin');
+    expect(readFileSync(path.join(bRoot, OVERSEER), 'utf8')).toContain('Marker: APPLE');
+    expect(await fork(b.paneDir, 'orchestra')(['log', '--format=%s'])).toContain(`Edit ${OVERSEER}`);
+  });
+});

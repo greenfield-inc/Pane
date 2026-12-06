@@ -159,6 +159,8 @@ interface ElectronAPI {
     newProfile: (name: string, agent: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
     newFile: (plugin: string, profile: string, kind: import('../../../shared/types/profileEditor').ProfileNewFileKind, name: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
     restore: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    fork: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    returnToSource: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
     photos: () => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfilePhotos>>;
     setPhoto: (ref: string, svg: string) => Promise<IPCResponse<void>>;
     removePhoto: (ref: string) => Promise<IPCResponse<void>>;

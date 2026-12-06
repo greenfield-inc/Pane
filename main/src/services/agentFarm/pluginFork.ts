@@ -1,0 +1,277 @@
+import { randomBytes } from 'crypto';
+import fs from 'fs/promises';
+import path from 'path';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { pluginOwner, sourceLabel, type PluginManagement, type PluginSource } from '../../../../shared/types/pluginManagement';
+import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { bundledAgentFarmProcess, installedState, runAgentFarm, withoutPackChecksums, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
+import { forkGitDir, runGit, type GitRunner } from './pluginManagement';
+import { pluginFiles } from './profileEditor';
+
+/**
+ * A plugin you manage, as a fork (T-164 rev 2, P-2, P-14): its Git history in
+ * `<PANE_DIR>/agent-farm/forks/<plugin>.git` with the installed plugin folder as the work tree, every
+ * save a commit, and the way back to the source. Forking keeps the files exactly as they were
+ * installed in one commit, under `refs/pane/installed`, so going back puts those bytes back without
+ * the network; a fork Pane made from your edits on its first run (Phase 1) has no such commit and
+ * goes back through the source itself. Nothing here touches sync.json: callers record the change.
+ */
+
+/** The error code of a change refused because someone else's plugin manages the files (T-164 P-14). */
+export const PROFILE_MANAGED_BY_PLUGIN = 'PROFILE_MANAGED_BY_PLUGIN';
+
+/** The fork's commit of the files exactly as they were installed from the source, which Return puts back. */
+export const INSTALLED_REF = 'refs/pane/installed';
+
+const FETCH_TIMEOUT_MS = 60_000;
+
+export interface PluginForkContext {
+  configRoot: string;
+  git?: GitRunner;
+  bundle?: BundledAgentFarm | null;
+  run?: AgentFarmRunner;
+  log?: (message: string) => void;
+}
+
+function pluginRoot(configRoot: string, plugin: string): string {
+  return path.join(configRoot, 'plugins', plugin);
+}
+
+async function present(file: string): Promise<boolean> {
+  return fs.lstat(file).then(() => true, () => false);
+}
+
+/** Git on a fork's repository, with the plugin folder as its work tree and none of the person's own Git config. */
+function forkGit(context: PluginForkContext, gitDir: string, plugin: string) {
+  const git = context.git ?? runGit;
+  const root = pluginRoot(context.configRoot, plugin);
+  return (args: string[]) => git(['--git-dir', gitDir, '--work-tree', root, '-c', 'commit.gpgsign=false', ...args], { cwd: root, isolated: true });
+}
+
+/** The paths to stage: the plugin's files now, and the ones the fork tracks (so a removed file is staged as removed). */
+async function stagedPaths(run: (args: string[]) => Promise<string>, root: string): Promise<string[]> {
+  const tracked = (await run(['ls-files', '-z']).catch(() => '')).split('\0').filter(Boolean);
+  return [...new Set([...await pluginFiles(root), ...tracked])].sort();
+}
+
+/** Commits what changed among `paths` (all the plugin's files when absent); returns whether it made a commit. */
+async function commitChanges(context: PluginForkContext, plugin: string, message: string, paths?: string[]): Promise<boolean> {
+  const gitDir = forkGitDir(context.configRoot, plugin);
+  if (!await present(gitDir)) return false;
+  const run = forkGit(context, gitDir, plugin);
+  const root = pluginRoot(context.configRoot, plugin);
+  const staged = paths ?? await stagedPaths(run, root);
+  if (!staged.length) return false;
+  await run(['add', '-A', '--', ...staged]);
+  // Nothing staged: nothing to keep.
+  if (!(await run(['diff', '--cached', '--name-only'])).trim()) return false;
+  await run(['commit', '-q', '--no-verify', '-m', message]);
+  return true;
+}
+
+/**
+ * Starts a fork's history from the plugin's installed files, kept byte for byte as one commit that
+ * `refs/pane/installed` names, and returns whether it did. A plugin that was a fork before (forked,
+ * then taken back to its source) keeps its history: the installed files are a new commit on top.
+ * A new repository is built aside and moved into place, so a failure leaves no half-made fork.
+ */
+export async function recordInstalled(context: PluginForkContext, plugin: string, message: string): Promise<void> {
+  const gitDir = forkGitDir(context.configRoot, plugin);
+  const root = pluginRoot(context.configRoot, plugin);
+  const git = context.git ?? runGit;
+  if (await present(gitDir)) {
+    const run = forkGit(context, gitDir, plugin);
+    await run(['add', '-A', '--', ...await stagedPaths(run, root)]);
+    await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
+    await run(['update-ref', INSTALLED_REF, 'HEAD']);
+    return;
+  }
+  const build = path.join(context.configRoot, 'forks', `.build-${plugin}-${randomBytes(4).toString('hex')}`);
+  const building = path.join(build, 'repo.git');
+  try {
+    await fs.mkdir(build, { recursive: true });
+    await git(['init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
+    await git(['--git-dir', building, 'config', 'core.bare', 'false'], { isolated: true });
+    await git(['--git-dir', building, 'config', 'core.worktree', root], { isolated: true });
+    const run = forkGit(context, building, plugin);
+    await run(['add', '-A', '--', ...await pluginFiles(root)]);
+    await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
+    await run(['update-ref', INSTALLED_REF, 'HEAD']);
+    await fs.rename(building, gitDir);
+  } finally {
+    await fs.rm(build, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** What a fork's first commit says: the plugin, its version and where it was installed from. */
+export function installedMessage(plugin: string, management: PluginManagement, version: string, bundled: boolean): string {
+  const from = bundled ? 'Pane' : sourceLabel(management.source);
+  const commit = management.source && 'commit' in management.source ? ` (${management.source.commit.slice(0, 7)})` : '';
+  return `${plugin}${version ? ` ${version}` : ''} as installed${from ? ` from ${from}` : ''}${commit}`;
+}
+
+/**
+ * Fork to edit (P-14): the plugin's files as installed become the fork's first commit, then the
+ * pack's checksums leave plugin.yaml as its second, so an edited file still passes `plugin validate`
+ * (P-2). The plugin's other files don't change.
+ */
+export async function forkPlugin(context: PluginForkContext, plugin: string, management: PluginManagement, version: string, bundled: boolean): Promise<void> {
+  await recordInstalled(context, plugin, installedMessage(plugin, management, version, bundled));
+  await withoutPackChecksums(path.join(pluginRoot(context.configRoot, plugin), 'plugin.yaml'));
+  await commitChanges(context, plugin, `Fork ${plugin}: plugin.yaml without the pack's checksums, so your edits validate`, ['plugin.yaml']);
+}
+
+/** One save in a fork, as one commit of the files it changed (P-2); a fork without a history yet is left alone. */
+export async function commitSave(context: PluginForkContext, plugin: string, files: string[]): Promise<void> {
+  try {
+    await commitChanges(context, plugin, files.length === 1 ? `Edit ${files[0]}` : `Edit ${files.join(', ')}`, files);
+  } catch (error) {
+    (context.log ?? console.warn)(`[Profiles] ${plugin} was saved, but Pane couldn't add the save to its history in ${forkGitDir(context.configRoot, plugin)} (${reasonOf(error)}); the next save is kept as usual.`);
+  }
+}
+
+/** Every change in the plugin since the fork's last commit, as one commit (a save that arrived from another computer). */
+export async function commitAll(context: PluginForkContext, plugin: string, message: string): Promise<boolean> {
+  try {
+    return await commitChanges(context, plugin, message);
+  } catch (error) {
+    (context.log ?? console.warn)(`[Profiles] Pane couldn't add "${message}" to ${plugin}'s history in ${forkGitDir(context.configRoot, plugin)} (${reasonOf(error)}).`);
+    return false;
+  }
+}
+
+/** Whether the plugin's files match its Agent Farm receipt: exactly what its source installed. */
+async function matchesReceipt(configRoot: string, plugin: string): Promise<boolean> {
+  const state = await installedState(configRoot, plugin);
+  return !!state && state !== 'edited' && !('unreadable' in state);
+}
+
+/**
+ * Go back to the original (P-14, Return to managed by <owner>): puts the files the source installed
+ * back in place, byte for byte, and keeps your edits in the fork's history with a commit on top.
+ * Pane's own plugin comes from Pane's bundle; any other from the fork's own installed commit when
+ * it has one (no network), else from the source's commit, fetched and packed again. Throws, with your files as they were,
+ * when none of those can be had or the result doesn't match the receipt.
+ */
+export async function returnToSource(context: PluginForkContext, plugin: string, management: PluginManagement, bundled: boolean, reinstallBundled: () => Promise<void>): Promise<void> {
+  const owner = pluginOwner(management, bundled) ?? 'its source';
+  const gitDir = forkGitDir(context.configRoot, plugin);
+  const message = `Back to managed by ${owner}: files as ${bundled ? 'Pane ships them' : sourceLabel(management.source) ?? 'the source has them'}`;
+  // Saves since the last commit (an edit outside Pane) are kept in the history first.
+  await commitAll(context, plugin, `Your changes to ${plugin} before going back to the original`);
+  const run = forkGit(context, gitDir, plugin);
+  const installed = await present(gitDir) && await run(['rev-parse', '--verify', '-q', INSTALLED_REF]).then(() => true, () => false);
+  if (bundled) {
+    // Pane's own plugin follows Pane's bundle (Q-2), and its reinstall keeps Pane's own record of it right.
+    await reinstallBundled();
+  } else if (installed) {
+    // The work tree becomes the installed commit's tree; files the fork tracks that it doesn't have go.
+    await run(['read-tree', '-u', '--reset', INSTALLED_REF]);
+    // A save that arrived from another computer was installed with its own receipt: install the
+    // source's files again, so the receipt is the source's and the plugin reads as unedited.
+    if (!await matchesReceipt(context.configRoot, plugin)) {
+      try { await reinstallInPlace(context, plugin); }
+      catch (error) {
+        await run(['read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+        throw error;
+      }
+    }
+  } else if (management.source && 'repository' in management.source) {
+    await installFromSource(context, plugin, management.source);
+  } else {
+    throw new PaneError('PROFILE_NO_SOURCE', `${plugin} has no source to go back to: it was made in Pane or installed from a folder, so it's yours.`, 'Keep editing it, or uninstall it from Profiles.');
+  }
+  if (!await matchesReceipt(context.configRoot, plugin)) {
+    // Undo: the fork's last commit is your copy.
+    if (await present(gitDir)) await run(['read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+    throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back ${plugin} as ${owner} installed it: its files don't match the install receipt. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
+  }
+  if (await present(gitDir)) {
+    await run(['add', '-A', '--', ...await stagedPaths(run, pluginRoot(context.configRoot, plugin))]);
+    await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
+    await run(['update-ref', INSTALLED_REF, 'HEAD']);
+  }
+}
+
+const stderrSchema = boundary.object({ stderr: boundary.string });
+
+/**
+ * Puts a fork's source back from the source itself: fetches its commit (your Git credentials apply,
+ * a prompt never waits), packs the plugin's folder with Agent Farm as it was packed to install, and
+ * installs that pack with the fork and its receipt set aside, put back when anything fails.
+ */
+async function installFromSource(context: PluginForkContext, plugin: string, source: Extract<PluginSource, { repository: string }>): Promise<void> {
+  const git = context.git ?? runGit;
+  const bundle = context.bundle;
+  if (!bundle) throw new PaneError('AGENT_FARM_MISSING', 'This Pane build does not include Agent Farm, so it can\'t put a plugin back from its source.', 'Reinstall Pane from runpane.com.');
+  const run = context.run ?? runAgentFarm;
+  const work = path.join(context.configRoot, 'drafts', `.return-${plugin}-${randomBytes(4).toString('hex')}`);
+  const checkout = path.join(work, 'checkout');
+  const packed = path.join(work, 'pack');
+  try {
+    await fs.mkdir(checkout, { recursive: true });
+    try {
+      await git(['init', '-q', checkout], { isolated: true });
+      await git(['-C', checkout, 'fetch', '-q', '--depth', '1', '--no-tags', source.repository, source.commit], { isolated: false, timeoutMs: FETCH_TIMEOUT_MS });
+      await git(['-C', checkout, '-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD'], { isolated: true });
+      await git(['-C', checkout, 'remote', 'add', 'origin', source.repository], { isolated: true });
+    } catch (error) {
+      throw new PaneError('PROFILE_SOURCE_UNREACHABLE', `Pane couldn't fetch ${plugin}'s source (${sourceLabel(source)} at ${source.commit.slice(0, 7)}): ${reasonOf(error)}. Your copy is as it was.`, 'Check your connection and that you can open the repository, then try again.');
+    }
+    const folder = source.path ? path.join(checkout, ...source.path.split('/')) : checkout;
+    try {
+      await run(bundledAgentFarmProcess(bundle, ['plugin', 'pack', folder, packed], context.configRoot));
+    } catch (error) {
+      if (error instanceof PaneError) throw error;
+      const reason = decodeOptionalBoundary(error, stderrSchema)?.stderr.trim().split('\n').at(-1) || reasonOf(error);
+      throw new PaneError('PROFILE_RETURN_FAILED', `Agent Farm couldn't pack ${plugin} from its source: ${reason}. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
+    }
+    await installSetAside(context, plugin, packed, work);
+  } finally {
+    await fs.rm(work, { recursive: true, force: true }).catch(() => undefined);
+    await fs.rmdir(path.join(context.configRoot, 'drafts')).catch(() => undefined);
+  }
+}
+
+/** Installs the plugin's own files again with Agent Farm (a pack's plugin.yaml checks them), so its receipt is theirs. */
+async function reinstallInPlace(context: PluginForkContext, plugin: string): Promise<void> {
+  const work = path.join(context.configRoot, 'drafts', `.return-${plugin}-${randomBytes(4).toString('hex')}`);
+  const staged = path.join(work, 'pack', plugin);
+  const root = pluginRoot(context.configRoot, plugin);
+  try {
+    for (const file of await pluginFiles(root)) {
+      await fs.mkdir(path.dirname(path.join(staged, file)), { recursive: true });
+      await fs.copyFile(path.join(root, file), path.join(staged, file));
+    }
+    await installSetAside(context, plugin, staged, work);
+  } finally {
+    await fs.rm(work, { recursive: true, force: true }).catch(() => undefined);
+    await fs.rmdir(path.join(context.configRoot, 'drafts')).catch(() => undefined);
+  }
+}
+
+/**
+ * `agent-farm plugin install <packed>` with the plugin and its receipt set aside in `work` first, so
+ * the install starts clean (an edited file would make Agent Farm refuse it), and put back on failure.
+ */
+async function installSetAside(context: PluginForkContext, plugin: string, packed: string, work: string): Promise<void> {
+  const bundle = context.bundle;
+  if (!bundle) throw new PaneError('AGENT_FARM_MISSING', 'This Pane build does not include Agent Farm, so it can\'t put a plugin back from its source.', 'Reinstall Pane from runpane.com.');
+  const root = pluginRoot(context.configRoot, plugin);
+  const receipt = path.join(context.configRoot, '.plugins', `${plugin}.json`);
+  const aside = { plugin: path.join(work, 'plugin'), receipt: path.join(work, 'receipt.json') };
+  const moved = { plugin: false, receipt: false };
+  if (await present(root)) { await fs.rename(root, aside.plugin); moved.plugin = true; }
+  if (await present(receipt)) { await fs.rename(receipt, aside.receipt); moved.receipt = true; }
+  try {
+    await (context.run ?? runAgentFarm)(bundledAgentFarmProcess(bundle, ['plugin', 'install', packed], context.configRoot));
+  } catch (error) {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(receipt, { force: true });
+    if (moved.plugin) await fs.rename(aside.plugin, root);
+    if (moved.receipt) await fs.rename(aside.receipt, receipt);
+    if (error instanceof PaneError) throw error;
+    const reason = decodeOptionalBoundary(error, stderrSchema)?.stderr.trim().split('\n').at(-1) || reasonOf(error);
+    throw new PaneError('PROFILE_RETURN_FAILED', `Agent Farm refused ${plugin} from its source: ${reason}. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
+  }
+}
