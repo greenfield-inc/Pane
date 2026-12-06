@@ -31,8 +31,8 @@ describe('profile update words (T-164 concept C states 2–4)', () => {
 
   it('says what an Update all did', () => {
     expect(runText(run([ok('greenfield', ['orchestrator', 'business']), ok('orchestra', ['overseer'])]))).toBe('Updated 3 profiles.');
-    expect(runText(run([ok('greenfield', ['orchestrator', 'business']), ok('a', ['x']), bad('orchestra')]))).toBe('Updated 2 of 3 · orchestra didn\'t pass its checks');
-    expect(runText(run([ok('a', ['x']), bad('orchestra'), bad('b')]))).toBe('Updated 1 of 3 · orchestra and b didn\'t pass their checks');
+    expect(runText(run([ok('greenfield', ['orchestrator', 'business']), ok('a', ['x']), bad('orchestra')]))).toBe('Updated 2 of 3 · orchestra didn\'t pass its checks.');
+    expect(runText(run([ok('a', ['x']), bad('orchestra'), bad('b')]))).toBe('Updated 1 of 3 · orchestra and b didn\'t pass their checks.');
     expect(runText(run([bad('orchestra')]))).toBe('orchestra 0.1.12 didn\'t pass its checks, so it wasn\'t installed: you\'re still on 0.1.10, which works.');
   });
 

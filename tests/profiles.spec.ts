@@ -9,6 +9,7 @@ import { expectNoAxeViolations } from './axeTest';
 import type { AgentFarmProfileEntry } from '../shared/types/agentFarmProfiles';
 import type { ProfileLinkMode, ProfilePhotos, ProfilePlugin, ProfileRecovery, ProfileSubagentNode, ProfileSummary, ProfileTreeNode, ProfilesOverview } from '../shared/types/profileEditor';
 import type { ProfileSyncStatus } from '../shared/types/profileSync';
+import type { PluginUpdatesState } from '../shared/types/pluginUpdates';
 
 /**
  * The Profiles tab (T-63 PR 5, design round 4 "Tree + preview"; T-83 P2, Agent Farm 0.3.0's
@@ -158,7 +159,7 @@ const PALETTE_PROFILES: AgentFarmProfileEntry[] = [
   { ref: 'greenfield/seo', plugin: 'greenfield', version: '0.1.0', harness: 'claude', hidden: false, title: 'SEO' },
 ];
 
-interface ProfilesOptions { theme?: string; saveError?: string; pins?: string[]; on?: boolean; sync?: ProfileSyncStatus; pane?: boolean; plannerCover?: boolean; recovered?: ProfileRecovery[]; adjust?: (data: ReturnType<typeof fixture>) => void }
+interface ProfilesOptions { theme?: string; saveError?: string; pins?: string[]; on?: boolean; sync?: ProfileSyncStatus; pane?: boolean; plannerCover?: boolean; recovered?: ProfileRecovery[]; updates?: PluginUpdatesState; adjust?: (data: ReturnType<typeof fixture>) => void }
 
 async function installProfiles(page: Page, options: ProfilesOptions = {}): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -185,7 +186,7 @@ async function installProfiles(page: Page, options: ProfilesOptions = {}): Promi
     { ...sessionFixture('s3', 'Sprint tracker upkeep', '', '', '2026-11-25T08:02:00.000Z'), agentProfile: { ref: 'greenfield/business', hash: 'h2' } },
   ], options.pane ? [paneFixture(TAB_PANE, 'feature/onboarding')] : [], {
     initialConfig: { theme: options.theme ?? 'light', chatTabsEnabled: true, pinnedProfiles: options.pins ?? [], sessionProfilesEnabled: options.on ?? true },
-    profileEditor: { ...data, saveError: options.saveError, sync: options.sync },
+    profileEditor: { ...data, saveError: options.saveError, sync: options.sync, updates: options.updates },
     agentFarmProfiles: { profiles: PALETTE_PROFILES },
   });
   await gotoApp(page);
@@ -344,6 +345,40 @@ test('Mine, then Installed under source labels: forks carry a mark, pins lead th
   await page.getByTestId('profiles-migration-dismiss').click();
   await expect(notice).toHaveCount(0);
   await shot(page, 'profiles-state-1-light');
+});
+
+test('updates: Checked on the Installed heading, the banner under Installed, a dot at the row\'s right edge (T-164 states 2 and 3, QA F-2, F-3)', async ({ page }) => {
+  const updates: PluginUpdatesState = {
+    checking: false,
+    checkedAt: Date.now() - 12 * 60_000,
+    updates: [{ plugin: 'orchestra', from: { version: '0.1.10', commit: 'cd3d468' }, to: { version: '0.1.12', commit: 'e03b9a1' }, changes: [{ commit: 'e03b9a1', message: 'overseer: page on two failed runs' }], profiles: ['overseer'], bundled: false, skipped: false, source: 'dcouple/orchestra', files: ['agents/overseer.md'] }],
+    pending: ['orchestra'],
+    profiles: 1,
+    versions: {},
+    upstream: {},
+  };
+  await openProfilesTab(page, { adjust: managedFixture, updates });
+  const heading = page.getByTestId('profiles-installed-heading');
+  await expect(heading.getByTestId('profiles-updates-checked')).toHaveText('Checked 12 min ago');
+  await expect(page.getByTestId('profiles-updates-banner-text')).toHaveText('Updates for 1 profile');
+  // Order: Mine's rows, the Installed heading, the banner, then Installed's rows.
+  const order = await page.getByTestId('profiles-list').locator('[data-testid="profile-row-standup-standup"], [data-testid="profiles-installed-heading"], [data-testid="profiles-updates-banner"], [data-testid="profile-row-greenfield-seo"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid')));
+  expect(order).toEqual(['profile-row-standup-standup', 'profiles-installed-heading', 'profiles-updates-banner', 'profile-row-greenfield-seo']);
+  // The dot sits at the row's right edge, before the pin and chevron, in its fixed box.
+  const row = await page.getByTestId('profile-row-orchestra-overseer').boundingBox();
+  const dot = await page.getByTestId('profile-update-dot-orchestra').boundingBox();
+  expect(row && dot && row.x + row.width - (dot.x + dot.width)).toBeLessThanOrEqual(80);
+  expect(dot?.width).toBe(12);
+  await expect(page.getByTestId('profile-update-dot-greenfield').first()).toHaveAttribute('data-pending', 'false');
+  await shot(page, 'profiles-updates-light');
+  await expectNoAxeViolations(page, { include: '[data-testid="profiles-view"]' });
+  // The Update sheet (R4) names the source and lists the files it changes.
+  await page.getByTestId('profiles-update-all').click();
+  const sheet = page.getByTestId('profiles-update-sheet');
+  await expect(sheet.getByTestId('profiles-update-sheet-source-orchestra')).toHaveText('From dcouple/orchestra');
+  await sheet.getByTestId('profiles-update-sheet-files-orchestra').click();
+  await expect(sheet).toContainText('agents/overseer.md');
+  await shot(page, 'profiles-update-sheet-light');
 });
 
 test('search matches title, description, plugin, skills and agents, across Mine and Installed (T-164)', async ({ page }) => {

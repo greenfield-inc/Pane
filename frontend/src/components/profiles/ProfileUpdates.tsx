@@ -7,11 +7,11 @@ import { useProfilesStore } from '../../stores/profilesStore';
 import { cn } from '../../utils/cn';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
-import { bannerText, checkedText, keepsText, progressText, runText, sessionsKeepingOld, sessionsUsing, type UpdateSession } from './profileUpdatesText';
+import { bannerText, checkedText, keepsText, progressText, runText, sessionsKeepingOld, sessionsUsing, sheetSessionsText, type UpdateSession } from './profileUpdatesText';
 
 /**
- * Profile plugin updates in the renderer (T-164 simplified concept C, states 2–4): one banner at the
- * top of Installed, a 7px dot on each affected row, a quiet dot on the sidebar's Profiles entry, the
+ * Profile plugin updates in the renderer (T-164 simplified concept C, states 2–4): the quiet
+ * "Checked N min ago" on the Installed heading line, one banner directly under Installed, a 7px dot on each affected row, a quiet dot on the sidebar's Profiles entry, the
  * Update section of an opened profile, and the Update sheet (R4) before anything installs. All of it
  * renders only with the Profiles switch on. Each piece is a view taking props (tested on its own) and
  * a connected wrapper reading the stores.
@@ -97,21 +97,44 @@ function ChangeLine({ change }: { change: PluginUpdate['changes'][number] }) {
 export interface UpdatesBannerViewProps {
   updates: PluginUpdatesState | null;
   sessions: readonly UpdateSession[];
-  now: number;
   error?: string | null;
-  onCheck: () => void;
   onUpdateAll: (plugins: string[]) => void;
   onDismissResult: () => void;
   onDismissNotice: () => void;
   onReload: (sessions: UpdateSession[]) => void;
 }
 
+/** The quiet "Checked N min ago" at the right of the Installed heading (states 2 and 3); a click checks now. */
+export function UpdatesCheckedView({ updates, now, onCheck }: { updates: PluginUpdatesState | null; now: number; onCheck: () => void }) {
+  return (
+    <button type="button" className={cn(QUIET_LINK, 'font-normal')} data-testid="profiles-updates-checked" disabled={updates?.checking === true} onClick={onCheck} title="Check every source for updates now. Nothing installs until you press Update.">
+      {checkedText(updates, now)}
+    </button>
+  );
+}
+
+/** The Checked line, connected. */
+export function UpdatesChecked() {
+  const on = useProfilesOn();
+  useFollowUpdates(on);
+  const updates = useProfilesStore(state => state.updates);
+  const checkUpdates = useProfilesStore(state => state.checkUpdates);
+  const now = useNow();
+  const [error, run] = useRun();
+  if (!on) return null;
+  return (
+    <span className="ml-auto flex items-center gap-2">
+      {error && <span role="alert" className="text-[12px] font-normal text-status-error">{error}</span>}
+      <UpdatesCheckedView updates={updates} now={now} onCheck={() => run(checkUpdates)} />
+    </span>
+  );
+}
+
 /**
- * The top of Installed: the greenfield reinstall notice, the quiet "Checked N min ago" line (click
- * to check), the progress line while an update runs, else the last run's result line, and the one
- * banner "Updates for N profiles · Update all".
+ * Directly under Installed: the greenfield reinstall notice, the progress line while an update runs,
+ * else the last run's result line, and the one banner "Updates for N profiles · Update all".
  */
-export function UpdatesBannerView({ updates, sessions, now, error, onCheck, onUpdateAll, onDismissResult, onDismissNotice, onReload }: UpdatesBannerViewProps) {
+export function UpdatesBannerView({ updates, sessions, error, onUpdateAll, onDismissResult, onDismissNotice, onReload }: UpdatesBannerViewProps) {
   const [details, setDetails] = useState(false);
   const run = updates?.lastRun;
   const failed = run?.results.filter(result => !result.ok) ?? [];
@@ -120,7 +143,7 @@ export function UpdatesBannerView({ updates, sessions, now, error, onCheck, onUp
   const due = updates?.updates.filter(update => pending.has(update.plugin) && !update.failed) ?? [];
   const notice = updates?.notice;
   return (
-    <div className="pt-1" data-testid="profiles-updates">
+    <div className="px-2 pt-1 empty:hidden" data-testid="profiles-updates">
       {notice && (
         <div role="status" data-testid="profiles-reinstall-notice" className="mb-3 flex items-start gap-3 rounded-md border border-status-warning/40 bg-status-warning/10 px-4 py-3 text-[13px] text-text-primary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-status-warning" aria-hidden="true" />
@@ -133,17 +156,13 @@ export function UpdatesBannerView({ updates, sessions, now, error, onCheck, onUp
           </button>
         </div>
       )}
-      <div className="mb-2 flex items-center justify-end px-2">
-        <button type="button" className={QUIET_LINK} data-testid="profiles-updates-checked" disabled={updates?.checking === true} onClick={onCheck} title="Check every source for updates now. Nothing installs until you press Update.">
-          {checkedText(updates, now)}
-        </button>
-      </div>
       {updates?.running && <div role="status" className="mb-3 rounded-md bg-surface-secondary px-4 py-2.5 text-[13px] text-text-secondary" data-testid="profiles-updates-progress">{progressText(updates.running)}</div>}
       {!updates?.running && run && (
         <div role="status" data-testid="profiles-update-result" className={cn('mb-3 rounded-md px-4 py-2.5 text-[13px] text-text-primary', failed.length ? 'bg-status-warning/10' : 'bg-surface-secondary')}>
           <div className="flex items-center gap-3">
             <p className="min-w-0 flex-1">
               <span data-testid="profiles-update-result-text">{runText(run)}</span>
+              {/* Two sentences (QA F-4): runText ends with its own period. */}
               {keeping.length > 0 && <span data-testid="profiles-update-result-keeps"> {keepsText(keeping)}</span>}
             </p>
             {failed.length > 0 && <button type="button" className={TEXT_ACTION} data-testid="profiles-update-result-details" aria-expanded={details} onClick={() => setDetails(!details)}>Details</button>}
@@ -181,12 +200,10 @@ export function UpdatesBanner() {
   const on = useProfilesOn();
   useFollowUpdates(on);
   const updates = useProfilesStore(state => state.updates);
-  const checkUpdates = useProfilesStore(state => state.checkUpdates);
   const dismissResult = useProfilesStore(state => state.dismissUpdateResult);
   const dismissNotice = useProfilesStore(state => state.dismissUpdateNotice);
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const reloadProfile = useOrchestrationSessionStore(state => state.reloadProfile);
-  const now = useNow();
   const [sheet, setSheet] = useState<string[] | null>(null);
   const [error, run] = useRun();
   if (!on) return null;
@@ -195,9 +212,7 @@ export function UpdatesBanner() {
       <UpdatesBannerView
         updates={updates}
         sessions={sessions}
-        now={now}
         error={error}
-        onCheck={() => run(checkUpdates)}
         onUpdateAll={setSheet}
         onDismissResult={() => run(dismissResult)}
         onDismissNotice={() => run(dismissNotice)}
@@ -307,10 +322,28 @@ function updateSheetTitle(updates: PluginUpdate[], all: boolean): string {
   return `Update ${updates.length} plugin${updates.length === 1 ? '' : 's'}?`;
 }
 
-/** The sheet's words (R4): from → to, the commits, the running Sessions that keep their version, and Roll back. */
+/** The files an update changes, behind Show files (R4). */
+function ChangedFiles({ plugin, files }: { plugin: string; files: string[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-1.5">
+      <button type="button" className={TEXT_ACTION} aria-expanded={open} data-testid={`profiles-update-sheet-files-${plugin}`} onClick={() => setOpen(!open)}>
+        {open ? 'Hide files' : `Show files (${files.length})`}
+      </button>
+      {open && (
+        <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto font-mono text-[11.5px] text-text-secondary" aria-label={`Files ${plugin}'s update changes`}>
+          {files.map(file => <li key={file} className="truncate">{file}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** The sheet's words (R4): where it comes from, from → to, the commits and files, the running Sessions that keep their version, and Roll back. */
 export function UpdateSheetContent({ updates, sessions, all, working, error, confirmRef, onCancel, onConfirm }: UpdateSheetContentProps) {
   const using = sessionsUsing(sessions, updates.map(update => update.plugin));
   const single = !all && updates.length === 1 ? updates[0] : undefined;
+  const fromOf = new Map(updates.map(update => [update.plugin, versionLabel(update.from)]));
   return (
     <div className="p-6 pt-2" data-testid="profiles-update-sheet">
       <h3 className="mb-3 text-lg font-medium text-text-primary">{updateSheetTitle(updates, all)}</h3>
@@ -322,15 +355,15 @@ export function UpdateSheetContent({ updates, sessions, all, working, error, con
             {entry.bundled ? ' · comes with this Pane' : ` · ${entry.changes.length} change${entry.changes.length === 1 ? '' : 's'}`}
             {entry.profiles.length > 0 && ` · ${entry.profiles.length} profile${entry.profiles.length === 1 ? '' : 's'}`}
           </p>
+          {entry.source && <p className="mt-0.5 truncate text-[12px] text-text-tertiary" data-testid={`profiles-update-sheet-source-${entry.plugin}`} title={entry.source}>From {entry.source}</p>}
           {entry.changes.length > 0 && <ul className="mt-1.5 space-y-0.5">{entry.changes.slice(0, single ? 20 : 5).map(change => <ChangeLine key={change.commit} change={change} />)}</ul>}
+          {entry.files && entry.files.length > 0 && <ChangedFiles plugin={entry.plugin} files={entry.files} />}
         </div>
       ))}
       <p className="mb-2 text-[13px] text-text-secondary">Pane checks the new version before installing it. If a check fails, nothing changes.</p>
       {using.length > 0 && (
         <p className="mb-2 text-[13px] text-text-secondary" data-testid="profiles-update-sheet-sessions">
-          {using.length === 1
-            ? `1 running Session (${using[0].name}) keeps its version until you reload it.`
-            : `${using.length} running Sessions (${using.map(session => session.name).join(', ')}) keep their version until you reload them.`}
+          {sheetSessionsText(using, plugin => fromOf.get(plugin))}
         </p>
       )}
       <p className="mb-4 text-[13px] text-text-secondary">

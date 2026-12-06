@@ -144,6 +144,9 @@ describe('PluginUpdates (T-164 P-4..P-6)', { timeout: 120_000 }, () => {
     expect(state.updates).toHaveLength(1);
     expect(state.updates[0]).toMatchObject({ plugin: 'orchestra', from: { version: '0.1.10', commit: first }, to: { version: '0.1.12', commit: second }, profiles: ['overseer', 'pager'], skipped: false, bundled: false });
     expect(state.updates[0].changes.map(change => change.message)).toEqual(['overseer: page on two failed runs']);
+    // The Update sheet (R4, QA F-8): where it comes from and the files it changes.
+    expect(state.updates[0].source).toMatch(/^a folder on this computer \(/);
+    expect(state.updates[0].files).toEqual(expect.arrayContaining(['agents/overseer.md', 'plugin.yaml']));
     expect(state.pending).toEqual(['orchestra']);
     expect(state.profiles).toBe(2);
     expect(state.checkedAt).toBe(1_000);
@@ -175,6 +178,9 @@ describe('PluginUpdates (T-164 P-4..P-6)', { timeout: 120_000 }, () => {
     const run = await updates.update('orchestra');
     expect(run.results[0]).toMatchObject({ ok: false });
     expect(run.results[0].reason).toMatch(/missing-agent/);
+    // QA F-5: no work folder or "/source" checkout fragment in the words people read.
+    expect(run.results[0].reason).not.toMatch(/\/source|drafts|\.update-|versions/);
+    expect(run.results[0].reason).toBe('ENOENT: missing agent orchestra/missing-agent: agents/missing-agent.md');
     expect(receipt(paneDir, 'orchestra').source.commit).toBe(first);
     let state = await updates.state();
     expect(state.pending).toEqual(['orchestra']);
@@ -309,7 +315,7 @@ describe('githubReader (recorded GitHub API answers)', () => {
         { sha: installed, commit: { message: 'older', committer: { date: '2026-11-29T10:00:00Z' } } },
       ]),
     },
-    [`https://api.github.com/repos/dcouple/orchestra/compare/${installed}...main`]: { status: 200, body: JSON.stringify({ status: 'ahead', commits: [{ sha: middle }, { sha: head }] }) },
+    [`https://api.github.com/repos/dcouple/orchestra/compare/${installed}...main`]: { status: 200, body: JSON.stringify({ status: 'ahead', commits: [{ sha: middle }, { sha: head }], files: [{ filename: 'plugins/orchestra/skills/triage/SKILL.md' }, { filename: 'plugins/orchestra/agents/overseer.md' }, { filename: 'README.md' }] }) },
     [`https://api.github.com/repos/dcouple/orchestra/contents/plugins/orchestra/plugin.yaml?ref=${head}`]: { status: 200, body: 'name: orchestra\nversion: 0.1.12\ncli_major: 0\n' },
   }));
   const calls: Array<{ url: string; auth?: string }> = [];
@@ -329,6 +335,7 @@ describe('githubReader (recorded GitHub API answers)', () => {
         { commit: head, message: 'overseer: page on two failed runs', date: '2026-12-05T10:00:00Z' },
         { commit: middle, message: 'triage skill: group by repo', date: '2026-12-01T10:00:00Z' },
       ],
+      files: ['agents/overseer.md', 'skills/triage/SKILL.md'],
     });
     expect(calls.every(call => call.auth === 'Bearer gho_token')).toBe(true);
     expect(calls).toHaveLength(4);

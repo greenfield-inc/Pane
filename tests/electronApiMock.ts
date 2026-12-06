@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import type { AgentFarmProfileList } from '../shared/types/agentFarmProfiles';
 import type { ParsedYaml, ProfilePhotos, ProfilePlugin, ProfileTreeNode, ProfilesOverview } from '../shared/types/profileEditor';
 import type { ProfileSyncStatus } from '../shared/types/profileSync';
+import type { PluginUpdatesState } from '../shared/types/pluginUpdates';
 import type { ArchiveProgressSnapshot } from '../shared/types/archiveProgress';
 import type { PaneChatAgent } from '../shared/types/paneChat';
 import type { PanePermissionRequest, PanePermissionResponse } from '../shared/types/permissions';
@@ -205,7 +206,7 @@ export type ElectronApiMockOptions = {
    * `plugin/path`, and photos. `saveError` makes every save fail with that PaneError text, as a
    * plugin Agent Farm rejects does. Absent: no Profiles API, so no Profiles row.
    */
-  profileEditor?: { overview: ProfilesOverview; files: Record<string, string>; photos?: ProfilePhotos; saveError?: string; sync?: ProfileSyncStatus };
+  profileEditor?: { overview: ProfilesOverview; files: Record<string, string>; photos?: ProfilePhotos; saveError?: string; sync?: ProfileSyncStatus; updates?: PluginUpdatesState };
   /** Each chat tab's conversation, by panel id (plain text turns). Absent: no messages. */
   chatMessages?: Record<string, Array<{ id: string; role: 'user' | 'assistant'; text: string }>>;
   /** Serves window.electronAPI.notify with this queue snapshot; absent, the API is too. */
@@ -1437,6 +1438,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       const pristine = clone(state.files);
       const pristinePlugins = clone(state.overview.plugins);
       const sync: ProfileSyncStatus = state.sync ?? { running: false, lastSyncAt: 1, computers: [] };
+      const updates: PluginUpdatesState = state.updates ?? { checking: false, updates: [], pending: [], profiles: 0, versions: {}, upstream: {} };
       const ok = <T,>(data: T) => Promise.resolve({ success: true, data: clone(data) });
       const pluginOf = (name: string) => state.overview.plugins.find(plugin => plugin.name === name);
       const result = (name: string, path: string) => ok({ plugin: pluginOf(name), path });
@@ -1639,6 +1641,21 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           return ok(sync);
         },
         onSyncStatus: () => () => undefined,
+        // Plugin updates (T-164 P-4..P-6): the state the spec gives; a check only stamps the time.
+        updates: () => ok(updates),
+        checkUpdates: () => {
+          updates.checkedAt = Date.now();
+          return ok(updates);
+        },
+        dismissUpdateNotice: () => {
+          delete updates.notice;
+          return ok(null);
+        },
+        dismissUpdateResult: () => {
+          delete updates.lastRun;
+          return ok(null);
+        },
+        onUpdatesChanged: () => () => undefined,
         onChanged: () => () => undefined,
       };
     })() : undefined;

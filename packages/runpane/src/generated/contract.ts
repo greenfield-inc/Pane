@@ -23763,6 +23763,17 @@ const CONTRACT_SECTION_16 = {
         "type": "boolean",
         "description": "Greenfield's new version, which came with this Pane."
       },
+      "source": {
+        "type": "string",
+        "description": "Where the update comes from, as people read it (owner/repo and the plugin's folder); absent for Pane's bundle."
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The plugin's files the update changes, relative to its folder, when the source says."
+      },
       "skipped": {
         "type": "boolean",
         "description": "Rolled back from; not counted."

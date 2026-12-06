@@ -25,7 +25,7 @@ import { ProfileTree } from './ProfileTree';
 import { isPinned, togglePinnedProfile, usePinnedProfiles } from './profilePins';
 import { groupProfiles, isFork, profileTitle, type ProfileItem } from './profileGroups';
 import { profileOwnership } from './profileOwnership';
-import { ProfileUpdateSection, UpdateDot, UpdatesBanner } from './ProfileUpdates';
+import { ProfileUpdateSection, UpdateDot, UpdatesBanner, UpdatesChecked } from './ProfileUpdates';
 import { PHOTO_ACCEPT, PHOTO_SAMPLES, readSvgPhoto } from './profilePhotos';
 import { leaveProfiles } from './profilesNavigation';
 import { openSubagentTab } from './subagentTab';
@@ -293,8 +293,6 @@ export function ProfilesView() {
               {overview?.recovered?.map(recovery => <RecoveryNotice key={recovery.id} recovery={recovery} />)}
               {overview?.error && <p role="alert" className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-status-warning">{overview.error}</p>}
               {!overview && loading && <p className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-text-tertiary">Reading profiles…</p>}
-              {/* Outside the list: its buttons aren't list items (axe aria-required-children). */}
-              {overview && <div className="mx-auto max-w-[820px] px-6"><UpdatesBanner /></div>}
               {overview && <ProfileList plugins={overview.plugins} query={query} />}
             </div>
           </>
@@ -327,10 +325,11 @@ function ProfileRow({ plugin, profile, pinned, first }: { plugin: ProfilePlugin;
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[13.5px] font-medium text-text-primary">{titleOf(profile)}</span>
             {fork && <GitFork className="h-3 w-3 shrink-0 text-text-tertiary" aria-label="Your copy" data-testid={`profile-fork-${profile.ref}`} />}
-            <UpdateDot plugin={plugin.name} />
           </span>
           <span className="truncate text-[12px] text-text-secondary">{profile.description || runsOn(profile)}</span>
         </span>
+        {/* At the row's right edge, before the pin and chevron (design states 2 and 3, QA F-3). */}
+        <UpdateDot plugin={plugin.name} />
       </button>
       <PinButton profile={profile} pinned={pinned} className={cn('absolute right-8', !pinned && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')} />
       <ChevronRight className="pointer-events-none absolute right-2.5 h-4 w-4 text-text-tertiary" aria-hidden="true" />
@@ -361,23 +360,28 @@ function ProfileList({ plugins, query }: { plugins: ProfilePlugin[]; query: stri
   const row = ({ plugin, profile }: ProfileItem) => (
     <ProfileRow key={profile.ref} plugin={plugin} profile={profile} pinned={isPinned(pins, profile.ref)} first={profile.ref === first} />
   );
+  // One list per section, so the Installed heading can carry Checked and the updates banner sits
+  // under it without putting buttons inside a list (axe aria-required-children).
   return (
-    <div ref={listRef} role="list" aria-label="Profiles" className="mx-auto max-w-[820px] px-6 pb-8 pt-1" onKeyDown={arrowKeys} data-testid="profiles-list">
+    <div ref={listRef} className="mx-auto max-w-[820px] px-6 pb-8 pt-1" onKeyDown={arrowKeys} data-testid="profiles-list">
       {mine.length > 0 && (
         <>
-          <div role="presentation" className={SECTION_HEADING} data-testid="profiles-mine-heading">Mine</div>
-          {mine.map(row)}
+          <div className={SECTION_HEADING} data-testid="profiles-mine-heading">Mine</div>
+          <div role="list" aria-label="Mine">{mine.map(row)}</div>
         </>
       )}
       {installed.length > 0 && (
         <>
-          <div role="presentation" className={SECTION_HEADING} data-testid="profiles-installed-heading">Installed</div>
-          {installed.map(group => (
-            <div key={group.owner} role="presentation" data-testid={`profiles-group-${group.owner}`}>
-              <div role="presentation" className="mb-0.5 mt-2.5 px-2 text-[11.5px] text-text-tertiary" data-testid="profiles-group-label">{group.owner}</div>
-              {group.items.map(row)}
-            </div>
-          ))}
+          <div className={SECTION_HEADING} data-testid="profiles-installed-heading">Installed<UpdatesChecked /></div>
+          <UpdatesBanner />
+          <div role="list" aria-label="Installed">
+            {installed.map(group => (
+              <div key={group.owner} role="presentation" data-testid={`profiles-group-${group.owner}`}>
+                <div role="presentation" className="mb-0.5 mt-2.5 px-2 text-[11.5px] text-text-tertiary" data-testid="profiles-group-label">{group.owner}</div>
+                {group.items.map(row)}
+              </div>
+            ))}
+          </div>
         </>
       )}
     </div>

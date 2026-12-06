@@ -3,7 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { PANE_PROFILE_PLUGIN } from '../../../../shared/agentProfiles';
-import { sourceRepository, type PluginManagement, type PluginSource } from '../../../../shared/types/pluginManagement';
+import { sourceLabel, sourceRepository, type PluginManagement, type PluginSource } from '../../../../shared/types/pluginManagement';
 import {
   PLUGIN_UPDATE_CHECK_INTERVAL_MS,
   PLUGIN_VERSIONS_KEPT,
@@ -91,6 +91,7 @@ interface StoredHead {
   to: PluginVersionRef & { commit: string };
   changes: PluginUpdateChange[];
   bundled: boolean;
+  files?: string[];
 }
 
 interface StoredVersion {
@@ -120,6 +121,7 @@ const storedSchema = boundary.object({
     to: boundary.object({ version: boundary.optional(boundary.string), commit: boundary.string }),
     changes: boundary.array(boundary.object({ commit: boundary.string, message: boundary.string, date: boundary.optional(boundary.string) })),
     bundled: boundary.boolean,
+    files: boundary.optional(boundary.array(boundary.string)),
   })),
   failed: boundary.record(boundary.object({ commit: boundary.string, reason: boundary.string, file: boundary.optional(boundary.string), at: boundary.number })),
   versions: boundary.record(boundary.array(boundary.object({ version: boundary.string, commit: boundary.string, installedAt: boundary.number }))),
@@ -139,6 +141,18 @@ type Receipt = { version: string; source?: { repository?: string; commit?: strin
 function bundleKey(checksums: Record<string, string>): string {
   const entries = Object.entries(checksums).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `bundle-${createHash('sha256').update(JSON.stringify(entries)).digest('hex').slice(0, 12)}`;
+}
+
+/**
+ * A reason with Pane's work folders taken out, longest first: a file in the plugin reads relative to
+ * the plugin ("agents/ghost.md"), and a folder named on its own disappears.
+ */
+function withoutFolders(reason: string, folders: readonly string[]): string {
+  let text = reason;
+  for (const folder of [...new Set(folders)].sort((a, b) => b.length - a.length)) {
+    text = text.split(`${folder}${path.sep}`).join('').split(`${folder}/`).join('').split(folder).join('');
+  }
+  return text.replace(/\s{2,}/g, ' ').trim();
 }
 
 /** The plugin file a failed check names, if its reason names one, relative to the plugin. */
@@ -272,6 +286,9 @@ export class PluginUpdates {
         bundled: head.bundled,
         skipped: skipped.includes(head.to.commit),
       };
+      const from = head.bundled ? undefined : sourceLabel(management.source);
+      if (from) update.source = management.source && 'repository' in management.source && management.source.path ? `${from} · ${management.source.path}` : from;
+      if (head.files?.length) update.files = head.files;
       if (failed && failed.commit === head.to.commit) update.failed = failed;
       updates.push(update);
     }
@@ -358,7 +375,11 @@ export class PluginUpdates {
           continue;
         }
         if (!head.changes.length) delete stored.heads[plugin];
-        else stored.heads[plugin] = { from: { version: receipt?.version, commit: current }, to: { version: head.version, commit: head.commit }, changes: head.changes, bundled: false };
+        else {
+          const next: StoredHead = { from: { version: receipt?.version, commit: current }, to: { version: head.version, commit: head.commit }, changes: head.changes, bundled: false };
+          if (head.files?.length) next.files = head.files;
+          stored.heads[plugin] = next;
+        }
       } catch (error) {
         this.log(`[Profiles] Pane couldn't check ${plugin} for updates at ${repository} (${reasonOf(error)}); it keeps what it knew and checks again later.`);
       }
@@ -445,8 +466,10 @@ export class PluginUpdates {
     const work = path.join(this.configRoot, 'drafts', `.update-${plugin}-${randomBytes(4).toString('hex')}`);
     const target = this.versionDir(plugin, update.to.commit);
     const bundle = this.bundle();
+    const checkoutFolder = path.join(work, 'source', management?.source && 'repository' in management.source ? management.source.path ?? '' : '');
     const fail = async (reason: string, recordFailure: boolean): Promise<PluginUpdateResult> => {
-      const cleaned = reason.split(work).join('').split(target).join('').replace(/\s{2,}/g, ' ').trim();
+      // Paths read from the plugin's folder, not from Pane's work folders (QA F-5: no "/source/…").
+      const cleaned = withoutFolders(reason, [checkoutFolder, path.join(work, 'source'), work, target]);
       result.reason = cleaned;
       const file = failedFile(cleaned);
       if (file) result.file = file;

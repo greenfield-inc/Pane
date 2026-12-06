@@ -45,6 +45,8 @@ interface SourceHead {
   version?: string;
   /** Commits since the installed one that touch the plugin's folder, newest first. Empty: nothing new. */
   changes: PluginUpdateChange[];
+  /** The plugin's files changed since the installed commit, relative to its folder, when the source says. */
+  files?: string[];
 }
 
 /** Reads one source; `cacheDir` is a folder this plugin's reader may keep a Git cache in. */
@@ -84,7 +86,17 @@ const commitsSchema = boundary.array(boundary.object({
 const compareSchema = boundary.object({
   status: boundary.string,
   commits: boundary.array(boundary.object({ sha: boundary.string })),
+  files: boundary.optional(boundary.array(boundary.object({ filename: boundary.string }))),
 });
+
+/** How many changed files a check keeps for the Update sheet. */
+const MAX_FILES = 200;
+
+/** Repository paths inside the plugin's folder, relative to it, sorted and at most MAX_FILES. */
+function pluginFiles(paths: readonly string[], folder: string | undefined): string[] {
+  const prefix = folder ? `${folder.replace(/\/+$/, '')}/` : '';
+  return [...new Set(paths.filter(file => file.startsWith(prefix)).map(file => file.slice(prefix.length)).filter(Boolean))].sort().slice(0, MAX_FILES);
+}
 
 /**
  * Reads a github.com source through the REST API: the repository (its default branch), the
@@ -120,9 +132,11 @@ export function githubReader(options: { fetch?: HttpFetch; token?: () => Promise
     if (!newest || newest.sha === source.commit) return { commit: source.commit, changes: [] };
     // Which listed commits came after the installed one: a compare from it to the branch.
     let after: Set<string> | undefined;
+    let files: string[] | undefined;
     try {
       const compared = decodeBoundary(JSON.parse(await get(`${api}/compare/${encodeURIComponent(source.commit)}...${encodeURIComponent(branch)}`)), compareSchema);
       after = new Set(compared.commits.map(commit => commit.sha));
+      if (compared.files) files = pluginFiles(compared.files.map(file => file.filename), source.path);
     } catch (error) {
       // The installed commit is gone from the source (a rewritten history): every listed commit is new.
       if (!(error instanceof PaneError) || !/answered 404/.test(error.message)) throw error;
@@ -135,7 +149,7 @@ export function githubReader(options: { fetch?: HttpFetch; token?: () => Promise
     let version: string | undefined;
     try { version = manifestVersionOf(await get(`${api}/contents/${joinPath(source.path, 'plugin.yaml').split('/').map(encodeURIComponent).join('/')}?ref=${head}`, 'application/vnd.github.raw')); }
     catch { version = undefined; }
-    return { commit: head, version, changes };
+    return files?.length ? { commit: head, version, changes, files } : { commit: head, version, changes };
   };
 }
 
@@ -175,7 +189,10 @@ function gitReader(options: { git?: GitRunner } = {}): SourceReader {
     if (!changes.length) return { commit: source.commit, changes: [] };
     const newest = changes[0].commit;
     const version = await run(['show', `${newest}:${joinPath(source.path, 'plugin.yaml')}`]).then(manifestVersionOf, () => undefined);
-    return { commit: newest, version, changes };
+    const files = known
+      ? await run(['diff', '--name-only', source.commit, newest, ...(source.path ? ['--', source.path] : [])]).then(out => pluginFiles(out.split('\n').filter(Boolean), source.path), () => [])
+      : [];
+    return files.length ? { commit: newest, version, changes, files } : { commit: newest, version, changes };
   };
 }
 

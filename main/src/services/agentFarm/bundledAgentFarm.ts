@@ -695,7 +695,7 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
           continue;
         }
         const shipped = await fs.readFile(path.join(bundle.root, 'plugins', name, 'plugin.yaml'), 'utf8').then((text) => decodeOptionalBoundary(yaml.load(text), boundary.object({ version: boundary.string }))?.version).catch(() => undefined);
-        const notice: PluginReinstallNotice = { plugin: name, reason: reason.replace(/^Error:\s*/, ''), from: state.version, at: Date.now() };
+        const notice: PluginReinstallNotice = { plugin: name, reason: reason.replace(/^(?:error:\s*)+/i, ''), from: state.version, at: Date.now() };
         if (shipped) notice.to = shipped;
         await fs.writeFile(path.join(configRoot, REINSTALL_NOTICE_FILE), `${JSON.stringify(notice, null, 2)}\n`)
           .catch((error) => log(`[AgentFarm] Pane couldn't leave the notice for reinstalling ${name}: ${reasonOf(error)}.`));

@@ -837,7 +837,7 @@ describe('installBundledAgentFarm with Profiles on: greenfield tracks the bundle
     const bundle = bundledAgentFarm()!;
     await installBundledAgentFarm({ paneDir, profiles: true, log: () => undefined });
     const calls: string[][] = [];
-    const status = await installBundledAgentFarm({ paneDir, profiles: true, bundle: { ...bundle, version: '9.9.5' }, run: recording(calls, 'profiles/seo.yaml: variant opus is not allowed'), log: () => undefined });
+    const status = await installBundledAgentFarm({ paneDir, profiles: true, bundle: { ...bundle, version: '9.9.5' }, run: recording(calls, 'error: profiles/seo.yaml: variant opus is not allowed'), log: () => undefined });
     expect(status.state).toBe('ready');
     expect(status.held).toBeUndefined();
     expect(installsGreenfield(calls)).toBe(true);

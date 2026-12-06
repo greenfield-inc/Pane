@@ -44,6 +44,10 @@ export interface PluginUpdate {
   profiles: string[];
   /** Pane's own bundle (greenfield, Q-2): its new version came with this Pane. */
   bundled: boolean;
+  /** Where the update comes from, as people read it ("greenfield-inc/orchestra", "a folder on this computer (…)"), and the plugin's folder in it. Absent for Pane's bundle. */
+  source?: string;
+  /** The plugin's files the update changes, relative to the plugin's folder, when the source says (the Update sheet's Show files). */
+  files?: string[];
   /** You rolled back from this version (P-6): no dot or banner, only "Update anyway" in the opened profile. */
   skipped: boolean;
   /** The last try at this version didn't pass its checks: the dot stays, with this warning. */
@@ -152,6 +156,8 @@ export const pluginUpdateSchema: BoundarySchema<PluginUpdate> = boundary.object(
   changes: boundary.array(boundary.object({ commit: boundary.string, message: boundary.string, date: boundary.optional(boundary.string) })),
   profiles: boundary.array(boundary.string),
   bundled: boundary.boolean,
+  source: boundary.optional(boundary.string),
+  files: boundary.optional(boundary.array(boundary.string)),
   skipped: boundary.boolean,
   failed: boundary.optional(failureSchema),
 });

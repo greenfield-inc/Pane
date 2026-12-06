@@ -67,7 +67,7 @@ export function runText(run: PluginUpdateRun): string {
     const [result] = failed;
     return `${result.plugin} ${versionLabel(result.to)} didn't pass its checks, so it wasn't installed: you're still on ${versionLabel(result.from)}, which works.`;
   }
-  return `Updated ${ok.length} of ${run.results.length} · ${names(failed.map(result => result.plugin))} didn't pass ${failed.length === 1 ? 'its' : 'their'} checks`;
+  return `Updated ${ok.length} of ${run.results.length} · ${names(failed.map(result => result.plugin))} didn't pass ${failed.length === 1 ? 'its' : 'their'} checks.`;
 }
 
 /** The plugin a profile ref belongs to. */
@@ -85,6 +85,19 @@ export function sessionsKeepingOld(sessions: readonly UpdateSession[], plugins: 
 export function sessionsUsing(sessions: readonly UpdateSession[], plugins: readonly string[]): UpdateSession[] {
   const chosen = new Set(plugins);
   return sessions.filter(session => !session.archived && session.agentProfile && chosen.has(pluginOfRef(session.agentProfile.ref)));
+}
+
+/**
+ * The Update sheet's line about running Sessions (R4): they keep the version they started with,
+ * named when it is one version ("1 running Session (Nightly overseer) keeps 0.1.10 until you reload it.").
+ */
+export function sheetSessionsText(sessions: readonly UpdateSession[], fromOf: (plugin: string) => string | undefined): string {
+  if (!sessions.length) return '';
+  const versions = new Set(sessions.map(session => (session.agentProfile ? fromOf(pluginOfRef(session.agentProfile.ref)) : undefined)));
+  const [only] = versions;
+  const one = versions.size === 1 && only !== undefined ? only : undefined;
+  if (sessions.length === 1) return `1 running Session (${sessions[0].name}) keeps ${one ?? 'its version'} until you reload it.`;
+  return `${sessions.length} running Sessions (${sessions.map(session => session.name).join(', ')}) keep ${one ?? 'their versions'} until you reload them.`;
 }
 
 /** "Nightly overseer keeps its old version until you reload it." */

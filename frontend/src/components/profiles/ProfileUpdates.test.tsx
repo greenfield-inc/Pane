@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PluginUpdate, PluginUpdatesState } from '../../../../shared/types/pluginUpdates';
-import { DotBox, ProfileUpdateSectionView, UpdatesBannerView, UpdateSheetContent } from './ProfileUpdates';
+import { DotBox, ProfileUpdateSectionView, UpdatesBannerView, UpdatesCheckedView, UpdateSheetContent } from './ProfileUpdates';
 import type { UpdateSession } from './profileUpdatesText';
 
 const NOW = Date.parse('2026-12-05T12:00:00Z');
@@ -16,6 +16,8 @@ const orchestra: PluginUpdate = {
   profiles: ['overseer'],
   bundled: false,
   skipped: false,
+  source: 'dcouple/orchestra · plugins/orchestra',
+  files: ['agents/overseer.md', 'skills/triage/SKILL.md'],
 };
 
 const state = (fields: Partial<PluginUpdatesState> = {}): PluginUpdatesState => ({
@@ -30,7 +32,7 @@ const state = (fields: Partial<PluginUpdatesState> = {}): PluginUpdatesState => 
 });
 
 const banner = (updates: PluginUpdatesState | null, sessions: UpdateSession[] = []) => renderToStaticMarkup(
-  <UpdatesBannerView updates={updates} sessions={sessions} now={NOW} onCheck={noop} onUpdateAll={noop} onDismissResult={noop} onDismissNotice={noop} onReload={noop} />,
+  <UpdatesBannerView updates={updates} sessions={sessions} onUpdateAll={noop} onDismissResult={noop} onDismissNotice={noop} onReload={noop} />,
 );
 
 describe('profile update signals (T-164 concept C)', () => {
@@ -38,8 +40,11 @@ describe('profile update signals (T-164 concept C)', () => {
     const html = banner(state());
     expect(html).toMatch(/data-testid="profiles-updates-banner-text"[^>]*>Updates for 3 profiles</);
     expect(html).toContain('data-testid="profiles-update-all"');
-    expect(html).toMatch(/data-testid="profiles-updates-checked"[^>]*>Checked 12 min ago</);
-    expect(banner(null)).toMatch(/data-testid="profiles-updates-checked"[^>]*>Not checked yet</);
+    // Checked sits on the Installed heading line (states 2 and 3, QA F-2), not in the banner.
+    expect(html).not.toContain('profiles-updates-checked');
+    const checked = (updates: PluginUpdatesState | null) => renderToStaticMarkup(<UpdatesCheckedView updates={updates} now={NOW} onCheck={noop} />);
+    expect(checked(state())).toMatch(/data-testid="profiles-updates-checked"[^>]*>Checked 12 min ago</);
+    expect(checked(null)).toMatch(/data-testid="profiles-updates-checked"[^>]*>Not checked yet</);
   });
 
   it('shows no banner with nothing to update, and the result line after a run', () => {
@@ -48,7 +53,7 @@ describe('profile update signals (T-164 concept C)', () => {
       { plugin: 'orchestra', ok: false, from: { version: '0.1.10' }, to: { version: '0.1.12' }, profiles: ['overseer'], reason: 'skill page is missing' },
     ] } }));
     expect(html).not.toContain('profiles-updates-banner');
-    expect(html).toContain('Updated 1 of 2 · orchestra didn&#x27;t pass its checks');
+    expect(html).toContain('Updated 1 of 2 · orchestra didn&#x27;t pass its checks.');
     expect(html).toContain('data-testid="profiles-update-result-details"');
   });
 
@@ -58,6 +63,15 @@ describe('profile update signals (T-164 concept C)', () => {
       [{ id: 's1', name: 'Nightly overseer', agentProfileChanged: true, agentProfile: { ref: 'orchestra/overseer' } }],
     );
     expect(html).toContain('Updated 1 profile.');
+    const mixed = banner(
+      state({ updates: [], pending: [], profiles: 0, lastRun: { kind: 'update', at: 1, results: [
+        { plugin: 'orchestra', ok: true, from: {}, to: { version: '0.1.12' }, profiles: ['overseer'] },
+        { plugin: 'pager', ok: false, from: {}, to: { version: '0.2.1' }, profiles: ['pager'], reason: 'x' },
+      ] } }),
+      [{ id: 's1', name: 'Nightly overseer', agentProfileChanged: true, agentProfile: { ref: 'orchestra/overseer' } }],
+    );
+    // Two sentences (QA F-4).
+    expect(mixed).toContain('pager didn&#x27;t pass its checks.</span><span data-testid="profiles-update-result-keeps"> Nightly overseer keeps');
     expect(html).toContain('Nightly overseer keeps its old version until you reload it.');
     expect(html).toContain('data-testid="profiles-update-result-reload"');
   });
@@ -121,7 +135,9 @@ describe('profile update signals (T-164 concept C)', () => {
     expect(html).toContain('Update orchestra to 0.1.12?');
     expect(html).toContain('0.1.10 (cd3d468) → 0.1.12 (e03b9a1) · 2 changes');
     expect(html).toContain('Pane checks the new version before installing it. If a check fails, nothing changes.');
-    expect(html).toContain('1 running Session (Nightly overseer) keeps its version until you reload it.');
+    expect(html).toContain('From dcouple/orchestra · plugins/orchestra');
+    expect(html).toContain('Show files (2)');
+    expect(html).toContain('1 running Session (Nightly overseer) keeps 0.1.10 until you reload it.');
     expect(html).toContain('You can roll back to 0.1.10 afterwards.');
     const all = renderToStaticMarkup(<UpdateSheetContent updates={[greenfield, orchestra]} sessions={[]} all working={false} error={null} onCancel={noop} onConfirm={noop} />);
     expect(all).toContain('Update 2 plugins?');
