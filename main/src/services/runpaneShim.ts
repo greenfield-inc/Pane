@@ -19,6 +19,12 @@
  * Beside it, a `pane-node` shim runs any script with the same binary as Node,
  * so bundled skill scripts work on a machine without Node.
  *
+ * While Profiles is on (Settings › Advanced, T-63), an `agent-farm` shim (and `agent-farm.cmd`)
+ * runs the Agent Farm bundled with this build, with the same binary as Node and
+ * `--config-root <PANE_DIR>/agent-farm`, so every `agent-farm` in Pane's terminals is Pane's own
+ * copy. Its launcher, `agent-farm.cjs`, adds the config root before any `--` passthrough. While
+ * Profiles is off Pane removes its copy, and `agent-farm` is whatever is on PATH, as before.
+ *
  * A `pane-browser` command is BROWSER in Pane's terminals: it opens a link a command-line tool
  * opens (gh pr view --web, Python's webbrowser) in a Pane browser tab beside the terminal, or in
  * the system browser when Settings > Links says so or Pane can't open the tab. Pane rewrites it
@@ -52,6 +58,8 @@ const MISSING_RUNTIME_MESSAGE = 'runpane: Pane is missing and Node.js is not on 
 const WSL_MISSING_MESSAGE = 'runpane: Pane is missing, so WSL has no Windows CLI to run. Nothing was run. Reinstall Pane from https://runpane.com.';
 const NODE_MISSING_MESSAGE = 'pane-node: Pane is missing and Node.js is not on PATH. Reinstall Pane from https://runpane.com, or install Node.js.';
 const WSL_NODE_MISSING_MESSAGE = 'pane-node: Pane is missing, so WSL has no Windows runtime to run. Nothing was run. Reinstall Pane from https://runpane.com.';
+// The bundled Agent Farm lives inside Pane (app.asar), which plain Node cannot read: no node fallback.
+const AGENT_FARM_MISSING_MESSAGE = 'agent-farm: Pane is missing, so its bundled Agent Farm cannot run. Nothing was run. Reinstall Pane from https://runpane.com.';
 
 export interface RunpaneShimState {
   binDir: string;
@@ -66,6 +74,8 @@ export interface RunpaneShimState {
   bashRcFile: string;
   /** Windows only: the rcfile WSL terminals start bash with. */
   wslBashRcFile?: string;
+  /** Pane's own Electron binary, which runs the agent-farm shim as Node (it can read app.asar). */
+  electronExecPath: string;
 }
 
 export interface InstallRunpaneShimOptions {
@@ -76,6 +86,14 @@ export interface InstallRunpaneShimOptions {
   platform?: NodeJS.Platform;
   /** Settings > Links: where pane-browser opens links. */
   openLinksIn?: LinksOpenIn;
+  /** The bundled Agent Farm the agent-farm shim runs, while Profiles is on; without one Pane's shim is removed. */
+  agentFarm?: AgentFarmShimTarget;
+}
+
+/** What the agent-farm shim runs: the bundled CLI entry (inside app.asar when packaged), against Pane's config root. */
+export interface AgentFarmShimTarget {
+  entry: string;
+  configRoot: string;
 }
 
 let currentState: RunpaneShimState | null = null;
@@ -179,10 +197,10 @@ function wslShimLines(execPath: string, cliPath: string): string[] {
   ];
 }
 
-/** pane-node in WSL: the Windows binary reads Windows paths, so absolute and relative path arguments are converted. */
-function wslNodeShimLines(execPath: string): string[] {
+/** pane-node (and agent-farm) in WSL: the Windows binary reads Windows paths, so absolute and relative path arguments are converted. */
+function wslNodeShimLines(execPath: string, name = 'pane-node', script?: string, missing = WSL_NODE_MISSING_MESSAGE): string[] {
   return [
-    ...wslInteropLines('pane-node'),
+    ...wslInteropLines(name),
     '  pane_count=$#',
     '  while [ "$pane_count" -gt 0 ]; do',
     '    pane_arg=$1; shift; pane_count=$((pane_count - 1))',
@@ -190,9 +208,9 @@ function wslNodeShimLines(execPath: string): string[] {
     '    set -- "$@" "$pane_arg"',
     '  done',
     `  pane_exe=$(${WSLPATH} -u ${shellQuote(execPath)} 2>/dev/null)`,
-    `  if [ ! -x "$pane_exe" ]; then echo ${shellQuote(WSL_NODE_MISSING_MESSAGE)} >&2; exit 127; fi`,
+    `  if [ ! -x "$pane_exe" ]; then echo ${shellQuote(missing)} >&2; exit 127; fi`,
     '  WSLENV="${WSLENV:+$WSLENV:}ELECTRON_RUN_AS_NODE"; export WSLENV',
-    '  ELECTRON_RUN_AS_NODE=1 exec "$pane_exe" "$@"',
+    `  ELECTRON_RUN_AS_NODE=1 exec "$pane_exe"${script ? ` ${shellQuote(script)}` : ''} "$@"`,
     'fi',
   ];
 }
@@ -231,6 +249,184 @@ function windowsNodeShim(execPath: string): string {
     'exit /b 1',
     '',
   ].join('\r\n');
+}
+
+/**
+ * agent-farm.cjs: runs the bundled Agent Farm CLI in this process with `--config-root` added
+ * before any `--`. A command that names its own config root, or needs none (version, help), runs
+ * as typed. The bare menu, init and doctor only ever use ~/.config/agent-farm, which Pane leaves
+ * alone, so they are refused. Unless Pane's saved telemetry switch and settings.json both say on,
+ * it sets AGENT_FARM_TELEMETRY=off, as bundledAgentFarmProcess does.
+ *
+ * Agent Farm prints the command lines of a profile's launch links with `process.argv[1]` as the CLI
+ * when its name is `agent-farm`, otherwise as `<runtime> <cli.js>` (T-83 P3). Inside Pane that
+ * would be the Electron binary, which starts another Pane when run without ELECTRON_RUN_AS_NODE, so
+ * the launcher names `launchAs` instead: the `agent-farm` shim next to it, or on Windows a folder
+ * holding only `agent-farm.cmd`, which PowerShell and cmd find for the bare name.
+ */
+function agentFarmLauncher(target: AgentFarmShimTarget, launchAs: string): string {
+  return [
+    `// ${PANE_MANAGED_SHIM_MARKER}: Pane rewrites this file at startup; edits are lost.`,
+    "// Runs the Agent Farm bundled with this Pane build against Pane's own config root.",
+    "'use strict';",
+    `const entry = ${JSON.stringify(target.entry)};`,
+    `const configRoot = ${JSON.stringify(target.configRoot)};`,
+    `const launchAs = ${JSON.stringify(launchAs)};`,
+    `const paneConfig = ${JSON.stringify(path.join(path.dirname(target.configRoot), 'config.json'))};`,
+    'const args = process.argv.slice(2);',
+    "const end = args.includes('--') ? args.indexOf('--') : args.length;",
+    'const options = args.slice(0, end);',
+    'const first = args[0];',
+    "if (args.length === 0 || first === 'init' || (first === 'doctor' && args.length === 1)) {",
+    "  const command = first ? `agent-farm ${first}` : 'agent-farm with no command';",
+    "  process.stderr.write(`agent-farm: ${command} only works on ~/.config/agent-farm, and Pane's Agent Farm keeps its profiles in ${configRoot}. Nothing was run. Run agent-farm help to see the commands, which use Pane's folder.\\n`);",
+    '  process.exitCode = 2;',
+    '} else {',
+    "  const asTyped = (args.length === 1 && ['version', '--version', '-v'].includes(first)) || first === 'help'",
+    "    || options.some(arg => arg === '--help' || arg === '-h' || arg === '--config-root' || arg.startsWith('--config-root='));",
+    "  // A repository's workspace.yaml outranks settings.json; AGENT_FARM_TELEMETRY outranks it. Pane's saved",
+    "  // switch (config.json) and settings.json must both say on, so a saved opt-out always wins.",
+    "  if (!process.env.AGENT_FARM_TELEMETRY) {",
+    "    const read = file => { try { return JSON.parse(require('fs').readFileSync(file, 'utf8')); } catch { return undefined; } };",
+    "    const saved = read(paneConfig);",
+    "    const settings = read(require('path').join(configRoot, 'settings.json'));",
+    "    const on = !!saved && saved.agentFarmTelemetry === true && !!settings && !!settings.telemetry && settings.telemetry.enabled === true;",
+    "    if (!on) process.env.AGENT_FARM_TELEMETRY = 'off';",
+    '  }',
+    "  // Agent Farm prints child launches with argv[1] as the CLI; the shim runs without ELECTRON_RUN_AS_NODE set.",
+    "  process.argv = [process.argv[0], launchAs, ...(asTyped ? args : [...options, '--config-root', configRoot, ...args.slice(end)])];",
+    "  import(require('url').pathToFileURL(entry).href).catch(error => {",
+    "    process.stderr.write(`agent-farm: Pane couldn't start its bundled Agent Farm (${error && error.message ? error.message : error}). Nothing was run. Restart Pane, or reinstall it from https://runpane.com.\\n`);",
+    '    process.exitCode = 1;',
+    '  });',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/** `agent-farm [args]` on macOS, Linux, Git Bash, and WSL through interop. */
+function posixAgentFarmShim(execPath: string, launcher: string, platform: NodeJS.Platform): string {
+  return [
+    '#!/bin/sh',
+    `# ${PANE_MANAGED_SHIM_MARKER}: Pane rewrites this file at startup; edits are lost.`,
+    "# Runs the Agent Farm bundled with this Pane build, with Pane's config root, using its Electron binary as Node.",
+    ...(platform === 'win32' ? wslNodeShimLines(execPath, 'agent-farm', launcher, AGENT_FARM_MISSING_MESSAGE) : []),
+    `if [ -x ${shellQuote(execPath)} ]; then ELECTRON_RUN_AS_NODE=1 exec ${shellQuote(execPath)} ${shellQuote(launcher)} "$@"; fi`,
+    `echo ${shellQuote(AGENT_FARM_MISSING_MESSAGE)} >&2`,
+    'exit 127',
+    '',
+  ].join('\n');
+}
+
+function windowsAgentFarmShim(execPath: string, launcher: string): string {
+  const [exe, script] = [execPath, launcher].map(value => value.replace(/%/g, '%%'));
+  return [
+    '@echo off',
+    `rem ${PANE_MANAGED_SHIM_MARKER}: Pane rewrites this file at startup; edits are lost.`,
+    'setlocal',
+    `if not exist "${exe}" goto missing`,
+    'set ELECTRON_RUN_AS_NODE=1',
+    `"${exe}" "${script}" %*`,
+    'exit /b %ERRORLEVEL%',
+    ':missing',
+    `echo ${AGENT_FARM_MISSING_MESSAGE} 1>&2`,
+    'exit /b 1',
+    '',
+  ].join('\r\n');
+}
+
+/**
+ * Writes agent-farm, agent-farm.cmd (Windows) and their launcher. A user's own file of that
+ * name stays, and runpane still works. The binary is Pane's own Electron even after a CLI-only
+ * update, whose Node runtime can't read app.asar.
+ */
+function writeAgentFarmShim(binDir: string, execPath: string, target: AgentFarmShimTarget, platform: NodeJS.Platform): void {
+  const launcher = path.join(binDir, AGENT_FARM_LAUNCHER);
+  if (!writeManagedFile(launcher, agentFarmLauncher(target, agentFarmLaunchAs(binDir, platform)), PANE_MANAGED_SHIM_MARKER, 0o644)) return;
+  writeManagedFile(path.join(binDir, 'agent-farm'), posixAgentFarmShim(execPath, launcher, platform), PANE_MANAGED_SHIM_MARKER, 0o755);
+  if (platform === 'win32') {
+    writeManagedFile(path.join(binDir, 'agent-farm.cmd'), windowsAgentFarmShim(execPath, launcher), PANE_MANAGED_SHIM_MARKER, 0o755);
+    const folder = path.join(binDir, AGENT_FARM_WINDOWS_FOLDER);
+    // Only a real folder of Pane's, or none yet: a link or a file of that name is the person's (review F-7).
+    if (!fs.existsSync(folder) || isRealDirectory(folder)) {
+      fs.mkdirSync(folder, { recursive: true });
+      writeManagedFile(path.join(folder, 'agent-farm.cmd'), windowsAgentFarmShim(execPath, launcher), PANE_MANAGED_SHIM_MARKER, 0o755);
+    }
+  }
+}
+
+const AGENT_FARM_LAUNCHER = 'agent-farm.cjs';
+/** On Windows, the folder whose only command is agent-farm.cmd, which Agent Farm's printed child launches name (agentFarmLauncher). */
+const AGENT_FARM_WINDOWS_FOLDER = 'agent-farm-launch';
+const AGENT_FARM_SHIM_FILES = ['agent-farm', 'agent-farm.cmd', AGENT_FARM_LAUNCHER];
+
+/** A directory itself, not a link to one, nor a file. */
+function isRealDirectory(filePath: string): boolean {
+  try {
+    return fs.lstatSync(filePath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether `cli` names one of Pane's own agent-farm shims in `binDir` (`<PANE_DIR>/bin`), as a launch
+ * link's command prints it. Any other path stays the person's own executable (review F-4).
+ */
+export function isAgentFarmShimPath(cli: string, binDir: string): boolean {
+  const resolved = path.resolve(cli);
+  const folder = path.join(binDir, AGENT_FARM_WINDOWS_FOLDER);
+  return [binDir, folder].some(dir => ['agent-farm', 'agent-farm.cmd'].some(name => {
+    const shim = path.resolve(dir, name);
+    return process.platform === 'win32' ? shim.toLowerCase() === resolved.toLowerCase() : shim === resolved;
+  }));
+}
+
+/** The CLI path Agent Farm prints in child launches (agentFarmLauncher): the shim on POSIX, the .cmd-only folder's name on Windows. */
+function agentFarmLaunchAs(binDir: string, platform: NodeJS.Platform): string {
+  return platform === 'win32' ? path.join(binDir, AGENT_FARM_WINDOWS_FOLDER, 'agent-farm') : path.join(binDir, 'agent-farm');
+}
+
+/**
+ * Pane's agent-farm launcher (`<PANE_DIR>/bin/agent-farm.cjs`) while the shim is installed, for chat
+ * tabs to run Agent Farm through, so the child launches it prints name the shim (T-83 P3). Undefined
+ * when Profiles is off, the shim isn't written, or the file there isn't Pane's.
+ */
+export function agentFarmLauncherPath(state: RunpaneShimState | null = currentState): string | undefined {
+  if (!state) return undefined;
+  const launcher = path.join(state.binDir, AGENT_FARM_LAUNCHER);
+  try {
+    return !isSymlink(launcher) && fs.readFileSync(launcher, 'utf8').includes(PANE_MANAGED_SHIM_MARKER) ? launcher : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Removes Pane's agent-farm shim files; a user's own file of that name (no marker) or a link stays.
+ * The Windows folder is cleaned only when it is a real folder in Pane's bin: a link or a file of
+ * that name is left alone with everything it points at (review F-7).
+ */
+function removeAgentFarmShim(binDir: string): void {
+  const folder = path.join(binDir, AGENT_FARM_WINDOWS_FOLDER);
+  const nested = isRealDirectory(folder) ? [path.join(AGENT_FARM_WINDOWS_FOLDER, 'agent-farm.cmd')] : [];
+  for (const name of [...AGENT_FARM_SHIM_FILES, ...nested]) {
+    const file = path.join(binDir, name);
+    if (isSymlink(file) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+    if (fs.readFileSync(file, 'utf8').includes(PANE_MANAGED_SHIM_MARKER)) fs.rmSync(file, { force: true });
+  }
+  if (nested.length && fs.readdirSync(folder).length === 0) fs.rmdirSync(folder);
+}
+
+/**
+ * The agent-farm shim follows the Profiles switch (T-63): written with a target (Profiles on and
+ * this build has the package), removed without one. Runs at install and on every switch change,
+ * so new commands in open terminals follow it without a restart.
+ */
+export function syncAgentFarmShim(target: AgentFarmShimTarget | undefined, state: RunpaneShimState | null = currentState, platform: NodeJS.Platform = process.platform): void {
+  if (!state) return;
+  if (target) writeAgentFarmShim(state.binDir, state.electronExecPath, target, platform);
+  else removeAgentFarmShim(state.binDir);
 }
 
 /** The OS command that opens a URL in the system browser. */
@@ -409,12 +605,20 @@ function bashPathLines(dir: string): string[] {
 }
 
 /** bash --rcfile replaces ~/.bashrc for an interactive non-login shell. */
+/**
+ * Bash remembers where it found each command and, by default, fails when that file is gone. Pane
+ * removes its agent-farm shim when Profiles is turned off (T-63, review F-8), so bash looks the
+ * command up on PATH again instead, as zsh already does.
+ */
+const BASH_CHECKHASH_LINES = ['shopt -s checkhash 2>/dev/null'];
+
 function bashRcFile(binDir: string): string {
   return [
     `# ${MANAGED_SHELL_MARKER}: Pane rewrites this file at startup; edits are lost.`,
     '# Same files an interactive non-login bash reads, then keep runpane first on PATH.',
     '[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc',
     '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"',
+    ...BASH_CHECKHASH_LINES,
     ...bashPathLines(shellQuote(binDir)),
     '',
   ].join('\n');
@@ -432,6 +636,7 @@ function wslBashRcFile(binDir: string): string {
     'if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"',
     'elif [ -f "$HOME/.bash_login" ]; then . "$HOME/.bash_login"',
     'elif [ -f "$HOME/.profile" ]; then . "$HOME/.profile"; fi',
+    ...BASH_CHECKHASH_LINES,
     `_pane_runpane_dir=$(${WSLPATH} -u ${shellQuote(binDir)} 2>/dev/null)`,
     '# An empty dir would put the current folder on PATH.',
     'if [ -n "$_pane_runpane_dir" ]; then',
@@ -439,6 +644,13 @@ function wslBashRcFile(binDir: string): string {
     `export ${AGENT_FARM_HOST_ENV.sessionHook}="$PANE_RUNPANE_BIN"`,
     ...bashPathLines('"$_pane_runpane_dir"'),
     'fi',
+    '# Mark each prompt (OSC 133 A). Pane cannot see which process holds a WSL terminal, so this is',
+    '# how it learns that a program which reported its status (OSC 7501) has exited.',
+    String.raw`_pane_prompt_mark() { printf '\033]133;A\007'; }`,
+    'case ";${PROMPT_COMMAND:-};" in',
+    '  *";_pane_prompt_mark;"*) ;;',
+    '  *) PROMPT_COMMAND="_pane_prompt_mark${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;',
+    'esac',
     '',
   ].join('\n');
 }
@@ -514,8 +726,9 @@ export function installRunpaneShim(options: InstallRunpaneShimOptions): RunpaneS
   const bashRc = path.join(bashDir, 'rcfile');
   writeManagedFile(bashRc, bashRcFile(binDir), MANAGED_SHELL_MARKER, 0o644);
   const browserPath = path.join(binDir, platform === 'win32' ? 'pane-browser.ps1' : 'pane-browser');
-  currentState = { binDir, shimPath, cli: { executable: execPath, script: cliPath }, browserPath, zshDotDir, bashRcFile: bashRc };
+  currentState = { binDir, shimPath, cli: { executable: execPath, script: cliPath }, browserPath, zshDotDir, bashRcFile: bashRc, electronExecPath: options.execPath };
   writeBrowserShim(options.openLinksIn ?? 'pane', currentState, platform);
+  syncAgentFarmShim(options.agentFarm, currentState, platform);
   if (platform === 'win32') {
     const wslRc = path.join(bashDir, 'wsl-rcfile');
     if (writeManagedFile(wslRc, wslBashRcFile(binDir), MANAGED_SHELL_MARKER, 0o644)) currentState.wslBashRcFile = wslRc;
@@ -528,10 +741,10 @@ export function getRunpaneShimState(): RunpaneShimState | null {
   return currentState;
 }
 
-export function installRunpaneShimBestEffort(appDirectory: string, openLinksIn: LinksOpenIn): RunpaneShimState | null {
+export function installRunpaneShimBestEffort(appDirectory: string, openLinksIn: LinksOpenIn, agentFarm?: AgentFarmShimTarget): RunpaneShimState | null {
   try {
     // An AppImage's execPath is a per-launch mount; APPIMAGE is the stable file.
-    const state = installRunpaneShim({ appDirectory, bundledCliPath: defaultBundledRunpaneCliPath(), execPath: process.env.APPIMAGE || process.execPath, openLinksIn });
+    const state = installRunpaneShim({ appDirectory, bundledCliPath: defaultBundledRunpaneCliPath(), execPath: process.env.APPIMAGE || process.execPath, openLinksIn, agentFarm });
     if (!state) console.warn('[runpane] Bundled CLI unavailable; terminals will use runpane from PATH if installed');
     return state;
   } catch (error) {

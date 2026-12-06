@@ -1,6 +1,6 @@
 import type { CustomCommandResume } from './customCommandResume';
 import type { PaneChatAgent } from './paneChat';
-import type { VoiceTranscriptionMode } from './voiceTranscription';
+import type { VoiceDictationLanguage, VoiceTranscriptionMode } from './voiceTranscription';
 import type { BackgroundActivityProfile } from './backgroundActivity';
 import type { WorktreeFileSyncEntry } from './worktreeFileSync';
 import type { AppearanceMode, Theme } from './appearance';
@@ -119,9 +119,11 @@ export interface SetupPreferenceConfig {
   terminalPowerMode?: 'performance' | 'batterySaver';
   retention?: Partial<SessionRetention>;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  voiceDictationLanguage?: VoiceDictationLanguage;
   missionControlEnabled?: boolean;
   notesEnabled?: boolean;
   todosEnabled?: boolean;
+  sessionProfilesEnabled?: boolean;
   sessionCreationPreferences?: SetupSessionCreationPreferences;
 }
 

@@ -44,6 +44,23 @@ export function detectionFromProgramStatus(status: ProgramStatus): AgentDetectio
 /** What a terminal answers to the feature-detection query `OSC 7501 ; ? ST`. */
 export const PROGRAM_STATUS_QUERY_REPLY = '\x1b]7501;?\x1b\\';
 
+/**
+ * The reply as Pane writes it to the terminal. On Windows the console layer
+ * (ConPTY) parses what a terminal writes and drops an OSC it does not know, so
+ * the plain reply never reaches the program. Each character goes instead as a
+ * key press and release in win32-input-mode (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`),
+ * which ConPTY hands to the program as that character.
+ */
+export function programStatusQueryReply(platform: NodeJS.Platform): string {
+  if (platform !== 'win32') return PROGRAM_STATUS_QUERY_REPLY;
+  let keys = '';
+  for (const character of PROGRAM_STATUS_QUERY_REPLY) {
+    const code = character.charCodeAt(0);
+    keys += `\x1b[0;0;${code};1;0;1_\x1b[0;0;${code};0;0;1_`;
+  }
+  return keys;
+}
+
 const STATES = new Map<string, ProgramState | 'clear'>(
   (['idle', 'working', 'done', 'blocked', 'error', 'clear'] as const).map(state => [state, state]),
 );
