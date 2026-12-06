@@ -45,8 +45,8 @@ same ids. The schema is `$defs/agent` and `$defs/agentChat` in
 | `terminal.paneMcpConfigFlag` | The flag that takes an MCP config file for one launch (`<flag>=<file>`) whose `pane` server replaces the user-level one; Pane's terminal tabs then reach its tools over HTTP. Set it only when a probe shows the CLI replaces, not duplicates, the user entry |
 | `terminal.promptArgument` | The CLI takes the starting message as a command argument. Without it, Pane types the message once the status manifest shows the agent's idle input box (below) |
 | `terminal.configDir` | The CLI's project config folder (`.claude`), copied into new worktrees by default |
-| `terminal.session` | How the CLI opens a saved conversation: `flag`, `minimumVersion` (the doctor checks `--help` for the flag), `idPattern`, `selectors` (flags with which a command picks its own conversation) and `paneChoosesId` (the flag also creates the conversation, so Pane picks the id) |
-| `install` | Install page `url` and install `command`, shown when the CLI is missing or too old |
+| `terminal.session` | How the CLI opens a saved conversation: `flag`, `minimumVersion` (the doctor checks `--help` for the flag), `idPattern`, `idFlags` (other flags that open a conversation by id), `selectors` (flags with which a command picks its own conversation), `paneChoosesId` (the flag also creates the conversation, so Pane picks the id), `exitIdPattern` (reads the id the CLI prints when its TUI exits) and `idLog` (a log the running CLI writes, directed per panel with `idLog.flag` or matched in `idLog.dir` by process id, from which Pane reads the open conversation id) |
+| `install` | Install page `url` and install `command`, shown when the CLI is missing or too old, and `fallbackPaths` where the installer puts the CLI when it is not on PATH |
 | `transcriptDirs` | Folders, relative to the home the CLI runs with, that hold its session transcripts. Before Pane deletes a folder it owns, it moves these out of it into `<pane-dir>/agent-logs/<agent>/` ([The scratch folder](SESSIONS.md#the-scratch-folder)) |
 | `signIn` | Arguments to the CLI that sign it in, run in a terminal tab when a chat agent advertises no terminal sign-in of its own; required with `chat` |
 | `models` | How the CLI takes a model (`flag`, and `effortFlag` or `effortConfig` for reasoning effort), its model `list` command and output `format`, or `aliases` when it has none, and its sign-in `status` command. `runpane handoff`, `runpane ask` and `runpane models` read it |
@@ -141,6 +141,20 @@ through a wrapper or shell syntax runs unchanged, and `--resume` is refused for
 it. Pi has no `promptArgument`: as an argument, pi reads a leading `@` as a
 file to attach and sends a slash command to the model as text.
 
+Antigravity (`agy`) allocates its own conversation UUID on the first message.
+Its config entry sets `terminal.session` (`flag: "--conversation"`, `idFlags`,
+`exitIdPattern`, `idLog`, `selectors`) without `paneChoosesId`, so a fresh
+launch starts without `--conversation` and a restart or update recovery reopens
+the captured UUID with `--conversation <id>`. Direct launches pass
+`--log-file <pane-dir>/agent-id-logs/<panel-hash>.log` (`idLog.flag`); Pane
+reads the last conversation id from that log's tail every 5 seconds on output
+(including `/new` and `/resume` switches), when saving the tab, and synchronously
+when resolving the next launch. Launches that do not take `--log-file` fall back
+to matching `~/.gemini/antigravity-cli/log/cli-<time>.log` by foreground process
+id on macOS and Linux, and to the two-line resume block agy prints at column 0
+when leaving its TUI (`Resume with -c (or command below):` followed by
+`agy --conversation=<uuid>`).
+
 A held starting message waits for positive evidence of the agent's own input
 box: its manifest's `visibleIdle` rule, or the composer signature in
 `agentScreenSignature.ts` (Claude, Codex). An idle status alone is not enough,
@@ -218,7 +232,7 @@ the real CLI's ACP mode.
 ## Agents launched through a wrapper
 
 People often start a supported agent through their own command, such as
-`agent-farm run free-range` or a shell script. The launch command then says
+`agent-farm run greenfield/orchestrator` or a shell script. The launch command then says
 nothing about the agent, but Pane still needs to know it, because composer
 detection, `panels submit` staging, the agent-specific status manifest and the
 agent shown in `panels list` depend on the panel's `agentType`.
@@ -226,8 +240,8 @@ agent shown in `panels list` depend on the panel's `agentType`.
 Managed agent panels emit `agent.busy`, `agent.ready`, `agent.blocked`,
 `agent.unknown` and `agent.idle` events before identification. These reach the
 default agents-only workspace watch even without an `agentType`; ordinary shell
-panels do not emit them. For example, an Agent Farm variant picker can report
-`agent.blocked` before the agent starts. An untyped `panel.exited` is still
+panels do not emit them. For example, Agent Farm's workspace-trust question
+can report `agent.blocked` before the agent starts. An untyped `panel.exited` is still
 filtered by the agents-only watch.
 
 Pane decides a terminal panel's agent in this order, and records the source in

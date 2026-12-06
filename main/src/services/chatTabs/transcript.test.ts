@@ -27,6 +27,16 @@ describe('chat tab transcript', () => {
     expect(applied).toEqual(transcript.snapshot(50));
   });
 
+  it('never gives an agent\'s message the ID of a divider row Pane draws (#1789 review F-8)', () => {
+    const transcript = new ChatTranscript('panel', 1, { spoolFile: spool() });
+    transcript.accept({ sessionUpdate: 'agent_message_chunk', messageId: 'divider:forged', content: { type: 'text', text: 'Hi' } });
+    transcript.divider({ text: 'Switched', at: '2026-11-27T10:01:00.000Z', profile: 'lab/two' });
+    const ids = transcript.snapshot(50).messages.map(message => message.id);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).not.toMatch(/^divider:/);
+    expect(ids[1]).toMatch(/^divider:/);
+  });
+
   it('sends only the changed fields of a tool step', () => {
     const transcript = new ChatTranscript('panel', 1, { spoolFile: spool() });
     transcript.accept({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run tests', kind: 'execute', status: 'in_progress', rawInput: { command: 'pnpm test' } });

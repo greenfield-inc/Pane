@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import * as Clipboard from 'expo-clipboard';
-import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextStyle, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import { referenceSegments } from '@shared/composerMentions';
@@ -11,7 +11,7 @@ import { imageOf, planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
 
 import { monoFontFamily, useTheme } from '@/theme';
-import { Icon, Skeleton, Text } from '@/ui';
+import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 
@@ -34,7 +34,7 @@ export interface ChatRowActions {
 
 function Markdown({ text }: { text: string }) {
   const theme = useTheme();
-  const renderer = useLinkRenderer();
+  const renderer = useLinkRenderer(renderCodeBlock);
   const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: {
     text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: 24 * theme.uiScale },
     link: { color: theme.chat.foreground, textDecorationLine: 'underline' },
@@ -46,7 +46,23 @@ function Markdown({ text }: { text: string }) {
   return <View>{content}</View>;
 }
 
-/** Copies a message as Markdown; the icon turns into a check for a moment (D-140). */
+const renderCodeBlock = (code: string, key: string, containerStyle?: ViewStyle, textStyle?: TextStyle) => <CodeBlock key={key} code={code} containerStyle={containerStyle} textStyle={textStyle} />;
+
+/** A fenced code block with Copy in its top right corner; long lines scroll sideways under it. */
+function CodeBlock({ code, containerStyle, textStyle }: { code: string; containerStyle?: ViewStyle; textStyle?: TextStyle }) {
+  const theme = useTheme();
+  return <View testID="chat-code-block" style={[styles.codeBlock, { borderRadius: containerStyle?.borderRadius }]}>
+    <ScrollView horizontal contentContainerStyle={[containerStyle, styles.codeContent]}>
+      {/* The library's own wrapper: a Text straight inside a horizontal ScrollView can't be measured. */}
+      <View><RNText selectable style={textStyle}>{code}</RNText></View>
+    </ScrollView>
+    <View style={[styles.codeCopy, { backgroundColor: theme.chat.muted }]}>
+      <CopyAction testID="chat-copy-code" label="Copy code" text={code} />
+    </View>
+  </View>;
+}
+
+/** Copies a message, or a code block, as Markdown; the icon turns into a check for a moment (D-140). */
 function CopyAction({ label, text, testID }: { label: string; text: string; testID: string }) {
   const theme = useTheme();
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -57,29 +73,17 @@ function CopyAction({ label, text, testID }: { label: string; text: string; test
   }, [state]);
   const done = state === 'copied';
   return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={done ? 'Copied' : undefined}
-    onPress={() => { Clipboard.setStringAsync(text).then(() => setState('copied'), () => setState('failed')); }} hitSlop={6} style={styles.copy}>
+    onPress={() => { Clipboard.setStringAsync(text).then(() => setState('copied'), () => setState('failed')); }} hitSlop={6}
+    android_ripple={{ color: theme.chat.border, borderless: true, radius: 22 }} style={({ pressed }) => [styles.copy, { opacity: pressedOpacity(pressed) }]}>
     <Icon ios={done ? 'checkmark' : state === 'failed' ? 'xmark' : 'doc.on.doc'} android={done ? 'check' : state === 'failed' ? 'close' : 'content_copy'} size={15}
       color={done ? theme.colors.success : state === 'failed' ? theme.colors.danger : theme.chat.mutedForeground} />
   </Pressable>;
 }
 
-/** Rendered Markdown isn't selectable on the phone; a long press copies the text and says how it went, with when it was written (D-202). */
-function LongPressCopy({ text, at }: { text: string; at?: string }) {
-  const theme = useTheme();
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  useEffect(() => {
-    if (state === 'idle') return;
-    const timer = setTimeout(() => setState('idle'), 1500);
-    return () => clearTimeout(timer);
-  }, [state]);
-  return <Pressable accessibilityHint="Long press to copy" delayLongPress={400}
-    onLongPress={() => { Clipboard.setStringAsync(text).then(() => setState('copied'), () => setState('failed')); }}>
-    <Markdown text={text} />
-    {state !== 'idle' && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: state === 'copied' ? theme.colors.success : theme.colors.danger }}>{[state === 'copied' ? 'Copied' : 'Could not copy', at].filter(Boolean).join(' · ')}</Text>}
-  </Pressable>;
-}
-
-/** A long press on the person's message shows when it was sent (D-202); its Copy button copies it. */
+/**
+ * The person's message. Its text is selectable, so a long press starts a selection (P-14); a tap
+ * shows when it was sent for a moment (D-202), and its Copy button copies all of it.
+ */
 function UserBubble({ children, at }: { children: ReactNode; at?: string }) {
   const theme = useTheme();
   const [shown, setShown] = useState(false);
@@ -88,7 +92,7 @@ function UserBubble({ children, at }: { children: ReactNode; at?: string }) {
     const timer = setTimeout(() => setShown(false), 3000);
     return () => clearTimeout(timer);
   }, [shown]);
-  return <Pressable testID="chat-user-message" accessibilityHint={at ? 'Long press to see when it was sent' : undefined} delayLongPress={400} onLongPress={() => setShown(!!at)}>
+  return <Pressable testID="chat-user-message" accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at} onPress={() => setShown(!shown)}>
     <View style={[styles.user, { backgroundColor: theme.chat.muted }]}>{children}</View>
     {shown && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: theme.chat.mutedForeground, textAlign: 'right' }}>{at}</Text>}
   </Pressable>;
@@ -100,7 +104,7 @@ const NO_SKILLS: ReadonlySet<string> = new Set();
 function UserText({ text, actions }: { text: string; actions: ChatRowActions }) {
   const theme = useTheme();
   const tint = { color: theme.chat.foreground, backgroundColor: theme.chat.border };
-  return <Text style={{ color: theme.chat.foreground }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
+  return <Text selectable style={{ color: theme.chat.foreground }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
     const { reference } = segment;
     if (!reference) return segment.text;
     if (reference.kind !== 'file' || !actions.onOpenFile) return <Text key={segment.start} style={tint}>{segment.text}</Text>;
@@ -187,7 +191,8 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
         {copy ? <CopyAction testID="chat-copy-message" label="Copy message" text={copy} /> : null}
       </View>;
     }
-    case 'text': return <LongPressCopy text={row.text} at={row.at} />;
+    // Selectable text (react-native-marked's default): a long press selects part of the reply; the turn's Copy button copies all of it.
+    case 'text': return <Markdown text={row.text} />;
     case 'time': return <Text testID="chat-turn-time" accessibilityLabel={row.full} variant="footnote" style={{ color: theme.chat.mutedForeground }}>{row.short}</Text>;
     case 'copy': return <CopyAction testID="chat-copy-response" label="Copy response" text={row.text} />;
     case 'thought': return <Text variant="footnote" style={{ color: theme.chat.mutedForeground }} numberOfLines={3}>Thinking: {row.text}</Text>;
@@ -235,6 +240,11 @@ const styles = StyleSheet.create({
   userRow: { alignSelf: 'flex-end', alignItems: 'flex-end', maxWidth: '88%', gap: 2 },
   user: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, gap: 6 },
   copy: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' },
+  // The block clips its corners, so the code scrolling under Copy never shows past them.
+  codeBlock: { overflow: 'hidden' },
+  // Room for Copy at the end of the longest line, and for its whole touch target on a one-line block.
+  codeContent: { paddingRight: 44, minHeight: 44 },
+  codeCopy: { position: 'absolute', top: 0, right: 0, borderBottomLeftRadius: 8 },
   image: { width: 220, height: 160, borderRadius: 10, resizeMode: 'cover' },
   stepLine: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
   stepIcon: { width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },
