@@ -295,6 +295,35 @@ function forkManifest(content: string, source?: JsonObject[string]): string | un
  */
 const CHECKSUMS_FILTER = "sed -e '/^checksums:/,/^[^[:space:]]/{' -e '/^checksums:/d' -e '/^[[:space:]]/d' -e '}'";
 
+/** Gives a fork's repository that filter on `/plugin.yaml`; safe to run again on one that has it. */
+export async function useChecksumsFilter(gitDir: string, git: GitRunner): Promise<void> {
+  await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER], { isolated: true });
+  // Required: a Git that can't run the filter fails, never reports the checksums as your edit.
+  await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.required', 'true'], { isolated: true });
+  await fs.mkdir(path.join(gitDir, 'info'), { recursive: true });
+  await fs.writeFile(path.join(gitDir, 'info', 'attributes'), '/plugin.yaml filter=pane-checksums\n');
+}
+
+/**
+ * Git options that commit `plugin.yaml` byte for byte, checksums and all, past that filter: for the
+ * copies Go back restores (`refs/pane/installed` and the commit Go back makes), which must equal
+ * the source's pack exactly.
+ */
+export const EXACT_BYTES = ['-c', 'filter.pane-checksums.clean=cat'];
+
+export function stripManifestChecksums(text: string): string {
+  const lines = text.split('\n');
+  const kept: string[] = [];
+  let inBlock = false;
+  for (const [index, line] of lines.entries()) {
+    if (inBlock && index > 0 && /^\S/.test(line)) inBlock = false;
+    if (!inBlock && line.startsWith('checksums:')) { inBlock = true; continue; }
+    if (inBlock && /^\s/.test(line)) continue;
+    kept.push(line);
+  }
+  return kept.join('\n');
+}
+
 /** Whether two plugin.yaml texts say the same, ignoring checksums, formatting and key order. */
 function sameManifest(a: string | undefined, b: string | undefined): boolean {
   if (a === undefined || b === undefined) return false;

@@ -39,7 +39,7 @@ import { listedDefault, parseProfileListJson, type AgentFarmListedLink, type Age
 import { forgetSyncedEdit, readProfileSync, writeManagement, type ProfileSyncFileData } from './profileSyncFile';
 import { managementOf } from '../../../../shared/types/profileSync';
 import { pluginOwner, type PluginManagement } from '../../../../shared/types/pluginManagement';
-import { forkGitDir, type GitRunner } from './pluginManagement';
+import { forkGitDir, stripManifestChecksums, type GitRunner } from './pluginManagement';
 import { PROFILE_MANAGED_BY_PLUGIN, commitSave, forkPlugin, returnToSource as returnPluginToSource, type PluginForkContext } from './pluginFork';
 import { dismissMigrationNotice, pendingMigrationNotice } from './pluginMigrationState';
 import { dismissRecovery, pendingRecoveries, recoveryFolder } from './agentFarmRecovery';
@@ -596,10 +596,10 @@ export class ProfileEditor {
       // A fork's plugin.yaml goes without the pack's checksums (P-2), which a save that arrived from
       // another computer brings back: this save drops them again, so the fork itself validates.
       if (management.managedBy === 'me' && !checked.some(change => change.path === 'plugin.yaml') && await fs.stat(forkGitDir(this.configRoot, plugin)).then(() => true, () => false)) {
-        const manifest = await fs.readFile(path.join(staging, 'plugin.yaml'), 'utf8').catch(() => undefined);
-        if (manifest !== undefined && manifest !== await fs.readFile(path.join(root, 'plugin.yaml'), 'utf8').catch(() => undefined)) {
-          checked.push({ path: 'plugin.yaml', content: manifest, parts: ['plugin.yaml'] });
-        }
+        // The same bytes the fork's clean filter reads, so the commit holds only what you changed.
+        const live = await fs.readFile(path.join(root, 'plugin.yaml'), 'utf8').catch(() => undefined);
+        const manifest = live === undefined ? undefined : stripManifestChecksums(live);
+        if (manifest !== undefined && manifest !== live) checked.push({ path: 'plugin.yaml', content: manifest, parts: ['plugin.yaml'] });
       }
     } finally {
       await fs.rm(staging, { recursive: true, force: true });

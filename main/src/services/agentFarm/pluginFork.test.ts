@@ -173,6 +173,8 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     ]);
     expect(readFileSync(path.join(root, 'plugin.yaml'), 'utf8')).not.toContain('checksums');
     expect(await history(['show', `${INSTALLED_REF}:plugin.yaml`])).toContain('checksums');
+    // Through the fork's checksums filter (Phase 1 F1), a fresh fork shows no change of yours.
+    expect((await history(['status', '--porcelain'])).trim()).toBe('');
 
     const text = readFileSync(path.join(root, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: MINE');
     await a.editor.save('orchestra', [{ path: OVERSEER, content: text }]);
@@ -215,6 +217,12 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     await a.host.migrate();
     expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.managedBy).toBe('me');
     expect(await fork(a.paneDir, 'orchestra')(['rev-parse', '--verify', '-q', INSTALLED_REF]).catch(() => 'none')).toBe('none');
+    // The first save in that fork is a commit of the file saved only: plugin.yaml loses its
+    // checksums the way the fork's filter reads it, so it isn't a change.
+    const edited = readFileSync(path.join(root, OVERSEER), 'utf8').replace('EDITED', 'SAVED');
+    await a.editor.save('orchestra', [{ path: OVERSEER, content: edited }]);
+    expect((await fork(a.paneDir, 'orchestra')(['show', '--name-only', '--format=', 'HEAD'])).trim()).toBe(OVERSEER);
+    expect((await fork(a.paneDir, 'orchestra')(['status', '--porcelain'])).trim()).toBe('');
 
     await a.editor.returnToSource('orchestra');
     expect(snapshot(root)).toEqual(installed);

@@ -4,8 +4,8 @@ import path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { pluginOwner, sourceLabel, type PluginManagement, type PluginSource } from '../../../../shared/types/pluginManagement';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { bundledAgentFarmProcess, installedState, runAgentFarm, withoutPackChecksums, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
-import { forkGitDir, runGit, type GitRunner } from './pluginManagement';
+import { bundledAgentFarmProcess, installedState, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
+import { EXACT_BYTES, forkGitDir, runGit, stripManifestChecksums, useChecksumsFilter, type GitRunner } from './pluginManagement';
 import { pluginFiles } from './profileEditor';
 
 /**
@@ -85,7 +85,8 @@ export async function recordInstalled(context: PluginForkContext, plugin: string
   const git = context.git ?? runGit;
   if (await present(gitDir)) {
     const run = forkGit(context, gitDir, plugin);
-    await run(['add', '-A', '--', ...await stagedPaths(run, root)]);
+    await useChecksumsFilter(gitDir, git);
+    await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, root)]);
     await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
     await run(['update-ref', INSTALLED_REF, 'HEAD']);
     return;
@@ -97,8 +98,9 @@ export async function recordInstalled(context: PluginForkContext, plugin: string
     await git(['init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
     await git(['--git-dir', building, 'config', 'core.bare', 'false'], { isolated: true });
     await git(['--git-dir', building, 'config', 'core.worktree', root], { isolated: true });
+    await useChecksumsFilter(building, git);
     const run = forkGit(context, building, plugin);
-    await run(['add', '-A', '--', ...await pluginFiles(root)]);
+    await run([...EXACT_BYTES, 'add', '-A', '--', ...await pluginFiles(root)]);
     await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
     await run(['update-ref', INSTALLED_REF, 'HEAD']);
     await fs.rename(building, gitDir);
@@ -121,7 +123,10 @@ export function installedMessage(plugin: string, management: PluginManagement, v
  */
 export async function forkPlugin(context: PluginForkContext, plugin: string, management: PluginManagement, version: string, bundled: boolean): Promise<void> {
   await recordInstalled(context, plugin, installedMessage(plugin, management, version, bundled));
-  await withoutPackChecksums(path.join(pluginRoot(context.configRoot, plugin), 'plugin.yaml'));
+  // The same bytes the fork's clean filter reads (Phase 1 F1), so `git status` there shows only your edits.
+  const manifest = path.join(pluginRoot(context.configRoot, plugin), 'plugin.yaml');
+  const text = await fs.readFile(manifest, 'utf8').catch(() => undefined);
+  if (text !== undefined && stripManifestChecksums(text) !== text) await fs.writeFile(manifest, stripManifestChecksums(text));
   await commitChanges(context, plugin, `Fork ${plugin}: plugin.yaml without the pack's checksums, so your edits validate`, ['plugin.yaml']);
 }
 
@@ -191,7 +196,7 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
     throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back ${plugin} as ${owner} installed it: its files don't match the install receipt. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
   }
   if (await present(gitDir)) {
-    await run(['add', '-A', '--', ...await stagedPaths(run, pluginRoot(context.configRoot, plugin))]);
+    await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, pluginRoot(context.configRoot, plugin))]);
     await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
     await run(['update-ref', INSTALLED_REF, 'HEAD']);
   }
