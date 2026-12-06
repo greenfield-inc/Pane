@@ -7280,7 +7280,7 @@ const CONTRACT_SECTION_13 = {
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Example:",
-      "  runpane todos review T-12 --summary \"The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.\" --json"
+      "  runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
     ],
     "todos done": [
       "Usage:",
@@ -9912,7 +9912,7 @@ const CONTRACT_SECTION_13 = {
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Example:",
-      "  python -m runpane todos review T-12 --summary \"The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.\" --json"
+      "  python -m runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
     ],
     "todos done": [
       "Usage:",
@@ -10150,7 +10150,7 @@ const CONTRACT_SECTION_14 = {
     "runpane todos create \"Keyboard sheet\" --done-when \"Sheet opens with ?\" --repo pane --json",
     "runpane todos attach T-12 tmp/plan/cover-sheet.html --kind plan --json",
     "runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json",
-    "runpane todos review T-12 --summary \"The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.\" --json",
+    "runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json",
     "runpane todos snooze T-12 --until tomorrow --note \"Check Sentry after the deploy\" --json",
     "runpane agents start --repo active --name fix-login --agent claude --prompt \"Fix the login redirect\" --yes --json",
     "runpane agents start --pane <pane-id> --agent codex --prompt \"Review the PR from this branch and report findings\" --yes --json",
@@ -32274,7 +32274,7 @@ const CONTRACT_SECTION_17 = {
         }
       ],
       "examples": [
-        "runpane todos review T-12 --summary \"The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.\" --json"
+        "runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
       ],
       "jsonSchemas": [
         "todoReviewResult"

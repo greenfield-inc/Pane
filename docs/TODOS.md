@@ -419,7 +419,8 @@ the desktop, and its approvals through `notify:remote-snapshot` and
 ## Review, accept, done
 
 1. When every done-when check is met, the orchestrator runs
-   `runpane todos review T-n --summary "<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>"`.
+   `runpane todos review T-n --summary $'<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>'`
+   (`$'…'` turns each `\n` into a line break; inside plain double quotes it stays two characters).
    Pane raises a review approval whose subtitle is that summary, so you can
    decide from the card alone: a plain headline of what was built, `Try it:`
    with steps to follow, and `Accept means:` with which PRs merge, in what
