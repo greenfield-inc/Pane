@@ -18,10 +18,12 @@ import { ChatProblem } from './ChatProblem';
 import { ChatQuestionCard } from './ChatQuestionCard';
 import { ChatPermissionCard } from './ChatPermissionCard';
 import { ChatTurnView, WorkerNoteLine, type ChatTurnActions } from './ChatTurns';
-import { ChatBlocksContext, type ChatRendering } from './chatRendering';
+import { ChatBlocksContext, type ChatPhoto, type ChatRendering } from './chatRendering';
+import { replyAuthors } from './replyAuthors';
 import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
+import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
@@ -183,6 +185,8 @@ export interface ChatTabPanelProps {
   stoppedNotice?: ReactNode;
   /** Above the composer, below the conversation: such as Autopilot's answer receipts. */
   dock?: ReactNode;
+  /** A Session's own tab: Reload profile, offered when Agent Farm refused the Session's snapshot (T-110). */
+  onReloadProfile?: () => Promise<void>;
   /**
    * Offers /clear (a fresh conversation in this tab). Off for Autopilot, whose conversation
    * holds what Start told it; a fresh one would carry on without it.
@@ -195,6 +199,8 @@ export interface ChatTabPanelProps {
    * of `workers`; Autopilot passes the workers of every Session it walks.
    */
   working?: readonly WorkingAgent[];
+  /** The agent's photo beside its replies, or with its name at the top of a narrow chat (T-63 round 5). */
+  photo?: ChatPhoto;
 }
 
 /** The most text one paste puts in the composer, in UTF-16 units (about 1 MiB). */
@@ -222,7 +228,7 @@ function TurnsSkeleton() {
   </>;
 }
 
-export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, clearable = true, pr, working: workingOverride }: ChatTabPanelProps) {
+export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo }: ChatTabPanelProps) {
   const viewer: ChatTabViewer = useMemo(() => chatTabViewer(client, panelId), [client, panelId]);
   const catalog = useChatAgents(client);
   const snapshot = useSyncExternalStore(viewer.subscribe, viewer.snapshot, viewer.snapshot);
@@ -256,6 +262,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   };
   const working = view?.status === 'working' || view?.status === 'blocked';
   const turns = useMemo(() => chatTurns(messages, { running: working }), [messages, working]);
+  // The tab's profile names the newest replies only when the window shows the live end of the conversation
+  // the view describes, and it is the profile this run of the agent started with: a Switch publishes its
+  // launch before the agent restarts, and the restart's view before its replayed transcript (QA #1789).
+  const [runProfile, setRunProfile] = useState({ generation: view?.generation, current: photo?.current });
+  // Taken at a new run, or once the profile is first known (Profiles' config can load after the chat).
+  if (runProfile.generation !== view?.generation || (!runProfile.current && photo?.current)) setRunProfile({ generation: view?.generation, current: photo?.current });
+  const liveEnd = !snapshot.hasNewer && view?.status !== 'starting' && snapshot.transcript?.generation === view?.generation;
+  const trusted = liveEnd ? runProfile.current : undefined;
+  const authors = useMemo(() => photo ? replyAuthors(turns, trusted) : undefined, [photo, trusted, turns]);
   const waiting = useMemo(() => waitingToolIds(view?.permissions, view?.questions), [view?.permissions, view?.questions]);
   // T-105: messages this tab sent and received (M-n), for their senders, state and replies.
   // Read far enough back to cover the oldest turn loaded, which moves when the reader pages back.
@@ -329,8 +344,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     noteSendConfirmed(panelId);
     return true;
   };
-  const deliver = async (request: ChatTabSend, retry: boolean): Promise<boolean> => {
-    viewer.setPendingDelivery(request);
+  const deliver = (request: ChatTabSend, retry: boolean): Promise<boolean> => viewer.confirmDelivery(request, async () => {
     try {
       const receipt = retry ? await client.send(panelId, request) : await client.receipt(panelId, request.operationId);
       if (!receipt) { viewer.setError('Pane has no record of that message yet. Retry sends it once, with the same ID.'); return false; }
@@ -345,7 +359,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       viewer.setError(`${reason} Check delivery before sending again.`);
       return false;
     }
-  };
+  });
 
   const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0;
   const runtime = useExternalStoreRuntime({
@@ -455,6 +469,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (sendDisabled || !runtime.thread.composer.getState().text.trim()) return;
       void runtime.thread.composer.send();
     },
+    sendsOnStop: () => true,
     jumpToBottom: () => followLiveEnd.current?.(),
   });
   // The launch outline's message box (index.html) hands over as this tab first paints: its text and
@@ -575,6 +590,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setPicking(true);
   }
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The mic: its words show dimmed in the box while listening, then join the draft (the controller target above).
+  const dictation = usePanelDictation(panelId, disabled || readOnly || !!snapshot.pendingDelivery);
+  const dictatedWords = hasDictationWords(dictation);
   const composerMenu = useComposerMenu({
     client, panelId, view, draft: snapshot.draft, commands, skills, input: inputRef,
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
@@ -583,7 +601,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const menuOpen = !!composerMenu.menu;
 
   return <AssistantRuntimeProvider runtime={runtime}><CopyProgressContext.Provider value={copies}>
-    <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
+    <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
       <FindBar panelId={panelId} />
       {dragging && <div className="chat-drop" aria-hidden>
         <div className="chat-drop-card">
@@ -598,7 +616,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         restart={!readOnly && !(stoppedNotice && stopped)}
         onRestart={() => void act(() => client.restart(panelId))}
         onSignIn={() => void act(() => client.signIn(panelId))}
-        onInstall={url => void window.electronAPI?.openExternal(url)} />}
+        onInstall={url => void window.electronAPI?.openExternal(url)}
+        onReloadProfile={onReloadProfile ? () => void act(onReloadProfile) : undefined} />}
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
       {snapshot.error && <div role="alert" className="chat-alert">{snapshot.error}</div>}
@@ -608,6 +627,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         <button type="button" className="chat-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setAttachProblems([])}><X className="h-3.5 w-3.5" /></button>
       </div>}
       {turns.length > 0 && <div className="chat-header-bar">
+        {/* A narrow chat has no room beside its replies: the photo and name sit here instead (chatTab.css). */}
+        {photo?.current && <div className="chat-header-who" data-testid="chat-header-who">{photo.avatar(photo.current, 22)}{photo.heading}</div>}
         {clearable && <button type="button" className="needs-full-access chat-copy chat-copy-all" disabled={disabled} title="Start a fresh conversation in this tab (/clear)" onClick={requestClear}>
           <Eraser className="h-3.5 w-3.5" aria-hidden /><span>Clear</span>
         </button>}
@@ -623,7 +644,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
             <ChatBlocksContext.Provider value={rendering}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
-              {turns.map(turn => <ChatTurnView key={turn.id} turn={turn} latest={turn === turns.at(-1)} waiting={waiting} actions={actions} />)}
+              {turns.map(turn => <ChatTurnView key={turn.id} turn={turn} latest={turn === turns.at(-1)} waiting={waiting} actions={actions} photo={photo} author={authors?.get(turn.id)} />)}
             </AgentMessagesContext.Provider></ChatReferencesContext.Provider></ChatBlocksContext.Provider>
           </SkeletonSwap>
           {notes.map(note => <WorkerNoteLine key={note.worker.paneId} note={note} onOpen={actions.onOpenWorker} />)}
@@ -636,7 +657,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       <div ref={footerRef} className="chat-composer-footer">
         <ScrollToLatest viewer={viewer} hasNewer={snapshot.hasNewer} follow={followLiveEnd} />
         {dock}
-        {snapshot.pendingDelivery && <div className="needs-full-access chat-dock" role="status">
+        {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <div className="needs-full-access chat-dock" role="status">
           <span>Delivery is unconfirmed.</span>
           <button type="button" className="chat-button chat-button-outline" disabled={!connected} onClick={() => void deliver(snapshot.pendingDelivery!, false)}>Check delivery</button>
           <button type="button" className="chat-button chat-button-outline" disabled={!connected} onClick={() => void deliver(snapshot.pendingDelivery!, true)}>Retry same message</button>
@@ -658,12 +679,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} onClear={clearable && !disabled ? requestClear : undefined}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
+        <ChatDictationNote dictation={dictation} />
         <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
-          <div className="chat-input-box">
-          <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery} aria-label={`Message ${agentName}`} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
+          <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
+          {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
+          {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
+          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords} aria-label={`Message ${agentName}`}
+            placeholder={dictation.phase === 'listening' ? 'Listening…' : placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             // Pasted images and files attach through attachFiles, which shows any refusal.
             addAttachmentOnPaste={false}
             onPaste={event => {
@@ -683,6 +707,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             onKeyDown={event => {
               // Keys that pick an IME candidate are the input method's.
               if (event.nativeEvent.isComposing) return;
+              // Esc ends a recording before it means anything else; the words heard go into the box.
+              if (event.key === 'Escape' && dictation.phase === 'listening') {
+                event.preventDefault();
+                dictation.toggle();
+                return;
+              }
               // Sending exactly /resume opens the picker, also while sending is off (a stopped chat).
               if (event.key === 'Enter' && !event.shiftKey && isResumeCommand(snapshot.draft) && !runtime.thread.composer.getState().attachments.length) {
                 event.preventDefault();
@@ -711,12 +741,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             }}
             className="chat-input" />
           </div>
-          <div ref={actionsRef} className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined}>
+          <div ref={actionsRef} className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
             {attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
             {/* Model and mode stay on the composer row (D-267). */}
             {phone || !composerRow.mode
               ? <ChatRiskyModeMarker setting={riskySetting(composerRow)} />
               : <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />}
+            {!readOnly && !stopped && <ChatDictationMic dictation={dictation} />}
             <div className="chat-composer-end">
               {phone
                 ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />

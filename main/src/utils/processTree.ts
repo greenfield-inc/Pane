@@ -277,3 +277,48 @@ async function readProcessChildren(): Promise<Map<number, number[]>> {
 function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
+
+const CONSOLE_HOSTS = new Set(['conhost.exe', 'openconsole.exe']);
+
+function executableName(row: ProcessTableRow): string {
+  return row.executable.split(/[\\/]/u).pop()?.toLowerCase() ?? '';
+}
+
+/**
+ * The processes a Windows shell is running, from one process table: its
+ * descendants without console hosts and without the shell's own second
+ * process. Git Bash starts as `bash.exe` under `bash.exe`, so an idle Git
+ * Bash always has that one child; it counts as the shell while nothing runs
+ * under it. Throws when the shell is not in the table, so an unreadable table
+ * is never read as "nothing is running".
+ */
+export function programsUnderShell(table: readonly ProcessTableRow[], shellPid: number): number[] {
+  const shell = table.find(row => row.pid === shellPid);
+  if (!shell) throw new Error(`Process ${shellPid} is not in the process table`);
+  const children = new Map<number, ProcessTableRow[]>();
+  for (const row of table) {
+    if (CONSOLE_HOSTS.has(executableName(row))) continue;
+    const siblings = children.get(row.parentPid);
+    if (siblings) siblings.push(row);
+    else children.set(row.parentPid, [row]);
+  }
+  const programs: number[] = [];
+  const seen = new Set<number>([shellPid]);
+  const queue = [shell];
+  for (let parent = queue.shift(); parent; parent = queue.shift()) {
+    for (const child of children.get(parent.pid) ?? []) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      programs.push(child.pid);
+      queue.push(child);
+    }
+  }
+  const own = children.get(shellPid) ?? [];
+  const onlyItsSecondProcess = programs.length === 1 && own.length === 1 && executableName(own[0]) === executableName(shell);
+  return onlyItsSecondProcess ? [] : programs;
+}
+
+/** {@link programsUnderShell} for the shell with this pid, from a fresh process table. */
+export async function listProgramsUnderShell(shellPid: number): Promise<number[]> {
+  return programsUnderShell(await readProcessTable(), shellPid);
+}

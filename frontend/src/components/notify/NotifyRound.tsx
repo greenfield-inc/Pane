@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CornerDownLeft, X } from 'lucide-react';
-import type { NotifyAnswer, NotifyCommand, NotifyItem, NotifySnapshot } from '../../../../shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
 import { useDraftChoice } from '../../stores/approvalColumnStore';
 import { canReplyAlone } from '../approvals/approvalCard';
 import { cn } from '../../utils/cn';
@@ -125,12 +125,12 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     const trimmedNote = note.trim();
     if (secret) {
       // Sent as typed, and dropped from state at once.
-      if (text) onCommand({ type: 'answer', id: item.id, answer: { text } });
+      if (text) onCommand(notifyAnswerCommand(item, { text }));
       setText('');
       return;
     }
     // Anything typed is a reply its asker reads (P1); a pick alone is the answer.
-    const sendAnswer = (answer: NotifyAnswer | null) => { if (answer) onCommand({ type: 'answer', id: item.id, answer }); };
+    const sendAnswer = (answer: NotifyAnswer | null) => { if (answer) onCommand(notifyAnswerCommand(item, answer)); };
     if (ask) {
       sendAnswer(cardAnswer(item, null, (index >= 0 ? rows[index]?.label : text) ?? ''));
       return;
@@ -333,7 +333,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         <FooterKey label="Skip" cap={<ArrowRight className="inline h-3 w-3" />} onClick={() => onCommand({ type: 'skip', id: item.id })} />
         {!ask && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
         {secret && (
-          <button type="button" onClick={() => { setText(''); onCommand({ type: 'answer', id: item.id, answer: { approved: false } }); }} className="hover:text-text-primary">
+          <button type="button" onClick={() => { setText(''); onCommand(notifyAnswerCommand(item, { approved: false })); }} className="hover:text-text-primary">
             Decline
           </button>
         )}

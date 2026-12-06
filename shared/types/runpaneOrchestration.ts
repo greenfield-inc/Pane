@@ -1,5 +1,5 @@
 import type { ProjectEnvVar } from './projectEnvVars';
-import type { NotifyChoice, NotifySubQuestion } from './notify';
+import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
 import type { RunpaneAgent } from './generatedRunpaneContract';
 import type { RemoteDaemonExecutableHealth } from './remoteDaemon';
@@ -1031,6 +1031,10 @@ export interface RunpanePaneArchiveSuccessResult {
   forced: boolean;
   worktreeCleanup: RunpaneWorktreeCleanupState;
   trashDeletion?: RunpaneWorktreeTrashDeletion;
+  /** With worktreeCleanup `failed`: why the folder could not be removed. */
+  cleanupError?: string;
+  /** With worktreeCleanup `failed`: the worktree folder still on disk, when there is one. */
+  remainingPath?: string;
   worktreePath?: string;
   safetyCheck: RunpanePaneArchiveSafetyCheck;
 }
@@ -1084,6 +1088,8 @@ export interface RunpanePaneArchiveBulkItem {
   safetyCheck?: RunpanePaneArchiveSafetyCheck;
   worktreeCleanup?: RunpaneWorktreeCleanupState;
   trashDeletion?: RunpaneWorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
   worktreePath?: string;
   scratch?: RunpanePaneScratch;
 }
@@ -1242,6 +1248,8 @@ export interface RunpaneChatTabSpec {
   /** An Agent Farm profile, started through `agent-farm run --print-acp`. */
   profile?: string;
   args?: Record<string, string>;
+  /** The Agent Farm parent token (`--parent`) of a launch link the profile is started as (T-83 P3). */
+  parent?: string;
   /** The first prompt, sent once when the conversation starts. */
   initialInput?: string;
   title?: string;
@@ -1442,6 +1450,8 @@ export interface RunpaneReportRequest {
   choices?: NotifyChoice[];
   /** `--state blocked` only, instead of choices: 2 to 4 questions, each with its own buttons. */
   questions?: NotifySubQuestion[];
+  /** `--state blocked` only: the card's small text (`--headline`, `--subhead`). */
+  compact?: NotifyCompact;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }

@@ -103,7 +103,7 @@ describe('NotifySheet lease cards', () => {
     expect(byId('notify-approve')).toBeUndefined();
     expect(byId('notify-lease-approve-elsewhere')?.props.children).toBe('Approve on your computer: 1Password asks there.');
     (byId('notify-deny')?.props.onPress as () => void)();
-    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-lease', answer: { approved: false } }]);
+    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-lease', answer: { approved: false }, version: 1 }]);
   });
 });
 
@@ -129,7 +129,8 @@ describe('NotifySheet replies (P7)', () => {
     command.mutate.mockClear();
     const tree = elements(createElement(NotifySheet, { notifyId: 'q-trains' }));
     (byId(tree, 'notify-choice-0')[0]?.props.onPress as () => void)();
-    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-trains', answer: { choice: 'Yes, turn it on' } }]);
+    // q-trains is at its second version: the answer says which one the sheet showed.
+    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-trains', answer: { choice: 'Yes, turn it on' }, version: 2 }]);
   });
 
   it('shows each of several questions with its choices, and how the last reply was taken', () => {

@@ -7,7 +7,7 @@ import type { CustomLink } from '../../../shared/types/customLinks';
 import type { MachineMarkOverrides } from '../../../shared/utils/machineMarks';
 import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
-import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
+import type { VoiceDictationLanguage, VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import type { BackgroundActivityProfile } from '../../../shared/types/backgroundActivity';
 import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
 import type { ApnsCredentialConfig, SharedCredentialId, SharedCredentialMeta } from '../../../shared/types/sharedCredentials';
@@ -82,6 +82,8 @@ export interface AppConfig {
   apns?: ApnsCredentialConfig;
   sharedCredentials?: Partial<Record<SharedCredentialId, SharedCredentialMeta>>;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  /** Live dictation's language; absent means Multilingual. */
+  voiceDictationLanguage?: VoiceDictationLanguage;
   // Legacy fields for backward compatibility
   gitRepoPath?: string;
   systemPromptAppend?: string;
@@ -130,6 +132,9 @@ export interface AppConfig {
   // Opt-in high contrast mode: raises muted chrome text to AAA and the terminal's
   // minimumContrastRatio so dim CLI output stays legible
   highContrast?: boolean;
+  // Floating glass (palette, menus, dialogs, toasts) draws solid; the system's
+  // Reduce transparency setting does the same where Chromium reports it
+  reduceTransparency?: boolean;
   // UI scale factor (0.75 to 1.5, default 1.0)
   uiScale?: number;
   // Notification settings
@@ -192,8 +197,14 @@ export interface AppConfig {
   notesEnabled?: boolean;
   // Experimental: To-dos (docs/TODOS.md), every screen, `runpane todos`, the supervisor and the agents' To-dos instructions (off by default).
   todosEnabled?: boolean;
+  // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch (off by default). Not the removed engine's profilesEnabled.
+  sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
+  agentFarmTelemetry?: boolean;
+  // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
+  pinnedProfiles?: string[];
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
   // PostHog analytics settings
@@ -252,6 +263,8 @@ export interface UpdateConfigRequest {
   deepgramApiKey?: string;
   apns?: ApnsCredentialConfig;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  /** Live dictation's language; absent means Multilingual. */
+  voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
   defaultPermissionMode?: 'approve' | 'ignore';
@@ -276,6 +289,7 @@ export interface UpdateConfigRequest {
   systemLightTheme?: ThemeChoice;
   systemDarkTheme?: ThemeChoice;
   highContrast?: boolean;
+  reduceTransparency?: boolean;
   uiScale?: number;
   notifications?: AppConfig['notifications'];
   notify?: Partial<NotifySettings>;
@@ -293,8 +307,14 @@ export interface UpdateConfigRequest {
   notesEnabled?: boolean;
   // Experimental: To-dos (docs/TODOS.md), every screen, `runpane todos`, the supervisor and the agents' To-dos instructions (off by default).
   todosEnabled?: boolean;
+  // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch (off by default). Not the removed engine's profilesEnabled.
+  sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
+  agentFarmTelemetry?: boolean;
+  // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
+  pinnedProfiles?: string[];
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
   analytics?: AnalyticsConfig;
