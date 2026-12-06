@@ -29,6 +29,7 @@ import {
 import { cn } from '../utils/cn';
 import { openPaneTarget } from './terminal/openPaneLink';
 import { rememberOnMachine } from '../utils/machineRowActions';
+import { preventComposerMenuEscape } from './chatTab/useComposerMenu';
 import { OrchestrationSessionForm } from './CreateOrchestrationSessionDialog';
 import { CreateNewPage } from './createNew/CreateNewPage';
 import { isProfilesEnabled, useConfigStore } from '../stores/configStore';
@@ -244,10 +245,10 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
     <ModalFooter><Button variant="secondary" className="focus-visible:ring-interactive" onClick={onClose}>Close</Button></ModalFooter>
   </>;
 
-  return <Modal isOpen onClose={() => { if (!isSubmitting) onClose(); }} size="md" closeOnOverlayClick={false} closeOnEscape={!branchDropdownOpen && !isSubmitting}>
+  return <Modal isOpen onClose={() => { if (!isSubmitting) onClose(); }} size="md" closeOnOverlayClick={false} closeOnEscape={!branchDropdownOpen && !isSubmitting} onEscapeKeyDown={preventComposerMenuEscape}>
     {!machine ? <>{header}<ModalBody>{null}</ModalBody></>
       : kind === 'session' ? <OrchestrationSessionForm key={machine.id} isOpen header={header} onClose={onClose} onSubmittingChange={setIsSubmitting}
-        machineName={formMachineName} environment={environment} readRuntimes={otherRuntimes}
+        machineName={formMachineName} machineId={machine.id} environment={environment} readRuntimes={otherRuntimes}
         onCreate={async ({ name: requestedName, ...input }) => {
           if (onOtherMachine) {
             const name = requestedName || nextOrchestrationSessionName(await readSessionNames(machine));

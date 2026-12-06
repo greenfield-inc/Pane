@@ -1,6 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
+import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from '../../frontend/src/components/CreateOrchestrationSessionDialog';
+import { useAllMachinesStore } from '../../frontend/src/stores/allMachinesStore';
+import type { OrchestrationSessionSummary } from '../../shared/types/orchestrationSession';
 import { LinkPopoverHost } from '../../frontend/src/components/links/LinkPopover';
 import { RealDictation } from './real-dictation';
 import { useDictationStore } from '../../frontend/src/stores/dictationStore';
@@ -291,6 +294,19 @@ const dictationParam = params.get('dictation');
 // (the test supplies the microphone, the voice service and window.electronAPI).
 const realDictation = dictationParam === 'real';
 if (dictationParam && !realDictation) window.qaDictation(dictationParam);
+declare global { interface Window { qaCreatedSession?: SessionCreateRequest } }
+if (params.has('sessions')) {
+  const omni: OrchestrationSessionSummary = {
+    id: 'omni', name: 'Omni Chat + MMS', agent: 'claude', internalSessionId: 'omni-pane',
+    panelIds: { claude: 'omni-chat', codex: 'omni-codex', cursor: 'omni-cursor', opencode: 'omni-opencode', agy: 'omni-agy' },
+    goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+    associations: [], revision: 1, createdAt: minutesAgo(10), updatedAt: minutesAgo(2),
+  };
+  useAllMachinesStore.setState({
+    machines: [{ id: 'studio', label: 'Studio', kind: 'remote', status: 'online', offlineSince: null }],
+    snapshots: { studio: { sessions: [omni], projects: [], statuses: [], activity: [], notify: null, permissions: [] } },
+  });
+}
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
@@ -309,4 +325,6 @@ window.qaSwitchAway = async () => {
   await new Promise(resolve => setTimeout(resolve, 50));
   render(true);
 };
-render(true);
+if (params.has('newSession')) {
+  root.render(<CreateOrchestrationSessionDialog isOpen onClose={() => {}} onCreate={async request => { window.qaCreatedSession = request; }} />);
+} else render(true);

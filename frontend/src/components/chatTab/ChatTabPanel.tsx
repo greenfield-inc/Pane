@@ -433,6 +433,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     viewer.setPendingDelivery(undefined);
     viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
     if (receipt.state === 'failed') return false;
+    composerMenu.clearPicks();
     viewer.setDraft('');
     runtime.thread.composer.setText('');
     noteSendConfirmed(panelId);
@@ -490,7 +491,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (viewer.snapshot().hasNewer) await viewer.jumpToLatest();
       requestAnimationFrame(() => followLiveEnd.current?.());
       const operationId = crypto.randomUUID();
-      const request: ChatTabSend = { operationId, text, images: imageParts };
+      const request: ChatTabSend = { operationId, text: composerMenu.prompt(text), images: imageParts };
       // Send now only means something while a turn runs; otherwise it is a plain send.
       if (now && working) request.now = true;
       followSent.current = operationId;
@@ -669,6 +670,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const requestClear = () => {
     if (disabled) return;
     // The command is taken: the draft and its command menu go, so they never cover the question below.
+    composerMenu.clearPicks();
     viewer.setDraft('');
     runtime.thread.composer.setText('');
     if (working) setConfirmClear(true);
@@ -679,6 +681,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     catch (error) { viewer.setError(ipcErrorMessage(error, 'Pane did not say why.')); return false; }
   };
   function openPicker() {
+    composerMenu.clearPicks();
     viewer.setDraft('');
     runtime.thread.composer.setText('');
     setPicking(true);
@@ -690,7 +693,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const composerMenu = useComposerMenu({
     client, panelId, view, draft: snapshot.draft, commands, skills, input: inputRef,
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
-    runPaneCommand: openPicker,
+    runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
   const menuOpen = !!composerMenu.menu;
 
