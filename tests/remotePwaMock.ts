@@ -23,7 +23,8 @@ export interface RemotePwaMockOptions {
   /** Orchestration Sessions the mock host reports. */
   orchestrationSessionNames?: string[];
   /** Browser panels after the terminals, by title and saved URL ('' for a new tab). */
-  browserPanels?: Array<{ title: string; url: string }>;
+  /** `driver` is the tab's driver in its state: an agent driving makes the web app stream it. */
+  browserPanels?: Array<{ title: string; url: string; driver?: { by: 'agent'; agent: string } }>;
   /** What `ports:list` answers. */
   ports?: ListeningPortsSnapshot;
   /** Worktree files by relative path, served through `file:*`; adds the Explorer tab last. Binary files are `null`. */
@@ -32,6 +33,8 @@ export interface RemotePwaMockOptions {
   agentStatuses?: RemotePwaMockHost['agentStatuses'];
   /** Each Session's activity the host reports; null for a host too old to have it. */
   sessionActivity?: RemotePwaMockHost['sessionActivity'];
+  /** The host streams its browser tabs (S2); without it the host is older and the PWA loads its own copy. */
+  browserStream?: { driver?: { by: 'agent'; agent: string } | { by: 'person' }; signIn?: { site: string; url: string } };
 }
 
 /**
@@ -54,7 +57,12 @@ export interface RemotePwaMockHost {
   agentStatuses: Array<{ sessionId: string; panelId: string; state: 'blocked' | 'working' | 'idle' | 'unknown' }>;
   /** The `orchestration-sessions:activity-list` baseline; null for a host without it. */
   sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null;
+  /** A streaming host's tab state, and every browser:input, browser:watch and browser:driver call it got. */
+  browserStream: (RemotePwaMockOptions['browserStream'] & { calls: Array<{ channel: string; args: JsonValue[] }>; version: number; servedVersion?: number }) | null;
 }
+
+/** A small JPEG the streaming mock host sends as every frame. */
+const MOCK_STREAM_FRAME = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAUKADAAQAAAABAAAAPAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAPABQAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQABf/aAAwDAQACEQMRAD8A+X6KKK/vw/ncKKKKACiiigAooooAKKKKAP/Q+X6KKK/vw/ncKKKKACiiigAooooAKKKKAP/R+X6KKK/vw/ncKKKKACiiigAooooAKKKKAP/S+X6KKK/vw/ncKKKKACiiigAooooAKKKKAP/Z';
 
 const PROFILE = {
   id: 'anim-host',
@@ -145,7 +153,7 @@ function buildFixtures(options: RemotePwaMockOptions) {
     const panels = [
       ...panelTitles.map((title, index) => panel(paneId, options.panelTypes?.[index] ?? 'terminal', title, index)),
       ...(options.browserPanels ?? []).map((browser, index) => (
-        panel(paneId, 'browser', browser.title, panelTitles.length + index, { currentUrl: browser.url })
+        panel(paneId, 'browser', browser.title, panelTitles.length + index, browser.driver ? { currentUrl: browser.url, driver: browser.driver } : { currentUrl: browser.url })
       )),
     ];
     if (options.files) panels.push(panel(paneId, 'explorer', 'Explorer', panels.length));
@@ -187,6 +195,7 @@ function buildFixtures(options: RemotePwaMockOptions) {
     held: {},
     agentStatuses: options.agentStatuses ?? [],
     sessionActivity: options.sessionActivity === undefined ? [] : options.sessionActivity,
+    browserStream: options.browserStream ? { ...options.browserStream, calls: [], version: 1 } : null,
   };
 
   const ports = options.ports ?? { host: 'MacBook Pro', ports: [] };
@@ -202,7 +211,7 @@ function buildOrchestrationSession(name: string, index: number): OrchestrationSe
     isPinned: false,
     agent: 'claude',
     internalSessionId: `${id}terminal__`,
-    panelIds: { claude: `${id}claude`, codex: `${id}codex`, cursor: `${id}cursor`, opencode: `${id}opencode`, pi: `${id}pi` },
+    panelIds: { claude: `${id}claude`, codex: `${id}codex`, cursor: `${id}cursor`, opencode: `${id}opencode`, pi: `${id}pi`, agy: `${id}agy` },
     goal: '',
     context: '',
     decisions: [],
@@ -361,6 +370,27 @@ export async function openConnectedRemotePwa(
   return fixtures.host;
 }
 
+/**
+ * How long a reload may take to show the PWA's first screen. A shard that starts
+ * with a remote PWA test reloads against a cold Vite server, which can take well
+ * over the default 5 s to serve the app's modules again.
+ */
+const REMOTE_PWA_RELOAD_TIMEOUT_MS = 20_000;
+
+/**
+ * Reloads the PWA and waits until it has drawn its first screen: the panel tabs,
+ * the Disconnect button of a host it is still reaching, or the connect form.
+ * The test's own assertions then run against a loaded app.
+ */
+export async function reloadRemotePwa(page: Page): Promise<void> {
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await page.getByRole('tablist', { name: 'Remote tool panels' })
+    .or(page.getByRole('button', { name: 'Disconnect' }))
+    .or(page.getByRole('button', { name: 'Connect', exact: true }))
+    .first()
+    .waitFor({ timeout: REMOTE_PWA_RELOAD_TIMEOUT_MS });
+}
+
 /** Changes what the host answers to `ports:list` from now on, without sending `ports:changed`. */
 export function setRemoteHostPorts(page: Page, ports: ListeningPortsSnapshot): void {
   const host = pageHosts.get(page);
@@ -421,6 +451,30 @@ export async function emitRemoteHostEvent(page: Page, channel: string, ...args: 
     if (!emit) throw new Error('Remote PWA mock is not installed on this page.');
     emit(channel, args);
   }, { channel, args });
+}
+
+/** Sets the sign-in the host's tab stopped (browser:view signIn), or clears it as the page's next load does. */
+export function setRemoteBrowserSignIn(page: Page, signIn: { site: string; url: string } | undefined): void {
+  const stream = pageHosts.get(page)?.browserStream;
+  if (!stream) throw new Error('The mock host does not stream its browser tab.');
+  stream.signIn = signIn;
+  stream.version += 1;
+}
+
+/** Sets the driver in the host's browser tab state, as an agent's call or a Take over does, and tells the web app. */
+export async function setRemoteBrowserDriver(page: Page, driver: { by: 'agent'; agent: string } | { by: 'person'; agentWaiting?: string } | undefined): Promise<void> {
+  const host = pageHosts.get(page);
+  const fixtures = host ? hostFixtures.get(host) : undefined;
+  const panel = fixtures && Object.values(fixtures.panelsByPane).flat().find(candidate => candidate.type === 'browser');
+  if (!panel) throw new Error('The mock host has no browser tab.');
+  // SAFETY: A browser panel's custom state is its BrowserPanelState, a plain JSON object.
+  const { driver: _old, ...rest } = (panel.state.customState ?? {}) as Record<string, JsonValue>;
+  panel.state = { ...panel.state, customState: driver ? { ...rest, driver } : rest };
+  if (host?.browserStream) {
+    host.browserStream.driver = driver?.by === 'agent' ? driver : driver ? { by: 'person' } : undefined;
+    host.browserStream.version += 1;
+  }
+  await emitRemoteHostEvent(page, 'panel:updated', JSON.parse(JSON.stringify(panel)));
 }
 
 /** Brings the held host back, settling the status to `connected`. */
@@ -589,6 +643,13 @@ async function installRemoteHostRoute(
       case 'terminal:getState':
         result = { scrollbackBuffer: TERMINAL_SCROLLBACK };
         break;
+      case 'browser:frame':
+      case 'browser:view':
+      case 'browser:input':
+      case 'browser:watch':
+      case 'browser:driver':
+        result = await answerBrowser(host, body.channel, args);
+        break;
       default:
         // Panel mutations and terminal writes acknowledge without doing work;
         // no clip depends on the host acting on them.
@@ -602,6 +663,37 @@ async function installRemoteHostRoute(
       body: JSON.stringify({ ok: true, result }),
     });
   });
+}
+
+/**
+ * The browser stream channels (shared/types/browserStream.ts): one still frame, a tab state whose
+ * driver Take over and Hand back change, and every call recorded. A host without the stream
+ * answers as an older one does, for any unknown command.
+ */
+async function answerBrowser(host: RemotePwaMockHost, channel: string, args: JsonValue[]): Promise<JsonValue> {
+  const stream = host.browserStream;
+  if (!stream) return { success: false, error: `No handler registered for ${channel}` };
+  const wait = () => new Promise(resolve => setTimeout(resolve, 1_000));
+  if (channel === 'browser:frame') {
+    if (Number(args[2]) >= 1) {
+      await wait();
+      return { unchanged: true, seq: 1 };
+    }
+    return { frame: { seq: 1, data: MOCK_STREAM_FRAME, width: 800, height: 600 } };
+  }
+  if (channel === 'browser:view') {
+    if (Number(args[1]) >= stream.version) await wait();
+    const view: JsonValue = { version: stream.version, url: 'https://example.com/signup', title: 'Sign up', loading: false, canGoBack: true, canGoForward: false, pointer: 'default', downloads: [], host: 'MacBook Pro' };
+    stream.servedVersion = stream.version;
+    const withSignIn = stream.signIn ? { ...view, signIn: stream.signIn } : view;
+    return stream.driver ? { ...withSignIn, driver: stream.driver } : withSignIn;
+  }
+  stream.calls.push({ channel, args });
+  if (channel === 'browser:driver') {
+    stream.driver = args[1] === 'person' ? { by: 'person' } : { by: 'agent', agent: 'Claude Code' };
+    stream.version += 1;
+  }
+  return channel === 'browser:input' ? { field: null } : { success: true };
 }
 
 /** The branch's changes, the way `sessions:get-diff-manifest` and `sessions:get-file-diff` answer. */

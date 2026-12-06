@@ -1,7 +1,9 @@
 import { app, BrowserWindow, clipboard, Menu, shell, type MenuItemConstructorOptions, type WebContents } from 'electron';
+import { syntheticInputInFlight } from './browser/pageDriver';
 import { externalUrlOrNull } from '../utils/externalUrl';
 import { openExternalUrl } from '../utils/openExternalUrl';
 import type { ContextMenuEntry } from '../../../shared/types/contextMenu';
+import type { AppZoom } from '../utils/keyboardShortcuts';
 
 export const APP_MENU_ACTION_CHANNEL = 'app:menu-action';
 export type AppMenuAction = 'open-about' | 'open-settings';
@@ -19,6 +21,8 @@ const ISSUES_URL = 'https://github.com/dcouple/Pane/issues';
 export function installApplicationMenu(options: {
   isPackaged: boolean;
   onAction: (action: AppMenuAction) => void;
+  /** View › Zoom In, Zoom Out and Actual Size: zoom Pane's window. */
+  onZoom: (zoom: AppZoom) => void;
   /** Keys Pane's commands own now; a menu item with the same key shows it but stops answering it. */
   paneChords?: ReadonlySet<string>;
   /** Settings…'s key: Open Settings' binding, or null when it has none. */
@@ -87,9 +91,11 @@ export function installApplicationMenu(options: {
       submenu: [
         ...developerItems,
         // ⌘0 is Focus Sidebar in Pane's VS Code keymap (D-236), so Actual Size moves to ⌘⇧0.
-        keyed({ role: 'resetZoom' }, 'mod+shift+0', RESET_ZOOM_ACCELERATOR),
-        keyed({ role: 'zoomIn' }, 'mod+=', 'CmdOrCtrl+Plus'),
-        keyed({ role: 'zoomOut' }, 'mod+-', 'CmdOrCtrl+-'),
+        // Zoom steps Pane's window, never the focused page (a browser tab's).
+        // Main answers these keys before the menu does (appZoomForInput).
+        keyed({ label: 'Actual Size', click: () => options.onZoom('reset') }, 'mod+shift+0', RESET_ZOOM_ACCELERATOR),
+        keyed({ label: 'Zoom In', click: () => options.onZoom('in') }, 'mod+=', 'CmdOrCtrl+='),
+        keyed({ label: 'Zoom Out', click: () => options.onZoom('out') }, 'mod+-', 'CmdOrCtrl+-'),
         { type: 'separator' },
         keyed({ role: 'togglefullscreen' }, 'mod+ctrl+f', 'Ctrl+Command+F'),
         ...(options.resetCustomTheme ? [
@@ -135,19 +141,24 @@ const CONTEXT_MENU_DISMISS_GRACE_MS = 100;
 
 /**
  * Right-click on editable fields, selected text and links opens the native edit menu;
- * a link gets Open in System Browser and Copy Link.
+ * a link gets Open in System Browser and Copy Link. `leading` adds items that open the menu
+ * anywhere on the page (a browser tab's View live).
  * Pane's own menus (sidebar rows, file tree, terminals through
  * showContextMenu) call preventDefault on the DOM event, so Chromium never
  * raises this event for them.
  */
-export function attachEditContextMenu(contents: WebContents): void {
+export function attachEditContextMenu(contents: WebContents, leading: () => MenuItemConstructorOptions[] = () => []): void {
   contents.on('context-menu', (_event, params) => {
+    // A right click an agent or another screen sent never opens a menu on this computer's screen.
+    if (syntheticInputInFlight(contents.id)) return;
     const { editFlags, isEditable, misspelledWord, dictionarySuggestions } = params;
     const selection = params.selectionText.trim();
     const link = externalUrlOrNull(params.linkURL);
-    if (!isEditable && !selection && !link) return;
+    const first = leading();
+    if (!isEditable && !selection && !link && first.length === 0) return;
 
-    const items: MenuItemConstructorOptions[] = [];
+    const items: MenuItemConstructorOptions[] = [...first];
+    if (first.length > 0 && (isEditable || selection || link)) items.push({ type: 'separator' });
     // A link in a browser tab, a chat message or a card can always go to the system browser.
     if (link) {
       items.push(

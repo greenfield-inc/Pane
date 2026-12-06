@@ -1,4 +1,6 @@
+import type { ReadOnlyMark } from './accessLevel';
 import type { JsonObject } from '../validation/boundaryDecoder';
+import type { TodoAction, TodoCreateInput } from './todos';
 import type { NotifyRemoteCommand } from './notify';
 import type { OrchestrationSessionCreateInput } from './orchestrationSession';
 import type { PanePermissionResponse } from './permissions';
@@ -21,6 +23,13 @@ export interface MachineState {
   status: 'online' | 'connecting' | 'offline';
   /** When it went offline (ISO 8601); null unless `status` is `offline`. */
   offlineSince: string | null;
+  /**
+   * When a saved machine last sent an event or heartbeat, by this computer's clock (ISO 8601): how
+   * long it has been offline is measured from here. Set when it goes offline; absent while it is
+   * online, for one that has not answered since Pane opened (nothing is kept across a restart), and
+   * when this computer was not listening before the outage (it was asleep): then `offlineSince` starts the count.
+   */
+  lastHeardAt?: string;
   /** When a saved machine last came online (ISO 8601); absent unless `status` is `online`. */
   onlineSince?: string;
   /** The machine's install id ("Show cards on" names it by this): this computer's own, or a saved machine's from its last connection. Absent until it answers, and from releases before it. */
@@ -29,6 +38,14 @@ export interface MachineState {
   routeId?: string;
   /** Whether the machine's Pane sends its Session members' reports; absent until it first answers. */
   workspaceEntries?: boolean;
+  /** "read" when this computer only watches the machine (its saved token says so); absent for full access. */
+  access?: ReadOnlyMark;
+  /**
+   * True when the saved machine is the person's own (D-500): its "This is my computer" switch is on,
+   * or, with the switch never set, its Tailscale owner is this computer's Tailscale login. Only these
+   * machines are mirrored. Absent for this computer and for every other machine.
+   */
+  mine?: true;
 }
 
 /** A saved machine's round trip: `ms` null when it did not answer; `routeId` the route it was measured over (`ComputerRoute.id`). */
@@ -42,12 +59,24 @@ export const MACHINE_READ_CHANNELS = [
   'sessions:get-all-with-projects',
   'orchestration-sessions:list',
   'orchestration-sessions:runtimes',
+  // The Agent Farm profiles a Session can start with there (T-63).
+  'chat-tab:profiles',
   'permission:getPending',
   'notify:remote-snapshot',
+  // To-dos (D-409): another machine's to-dos, for the To-dos list.
+  'todos:snapshot',
+  'todos:detail',
   'autopilot:read-doc',
   'notify:summary-page',
   'panels:agent-statuses',
   'orchestration-sessions:activity-list',
+  // Host snapshots (T-116): the owner's other machines keep each chat Session ready ahead of opening.
+  'orchestration-sessions:snapshots',
+  // One Session's view, tabs, layout and newest 200 messages, read-only (T-87): the arrow keys show a
+  // Session the mirror lacks, and fill a mirrored one's full window behind its first paint (T-116 PR 6).
+  'orchestration-sessions:peek',
+  // A chat's earlier messages, read only (D-19): "Earlier messages" on another machine's shown chat.
+  'chat-tab:history',
   'projects:get-all',
   'projects:list-branches',
   'projects:detect-branch',
@@ -64,6 +93,12 @@ export const MACHINE_READ_CHANNELS = [
 ] as const;
 export type MachineReadChannel = typeof MACHINE_READ_CHANNELS[number];
 
+/**
+ * Reads that copy a chat's content ahead of opening it (T-116 PR 6): served only from the person's own
+ * machines (`MachineState.mine`), as the mirror is. A teammate's machine is refused before anything is sent.
+ */
+export const OWNER_ONLY_MACHINE_READS: ReadonlySet<string> = new Set<MachineReadChannel>(['orchestration-sessions:peek', 'chat-tab:history']);
+
 /** The events forwarded on `machines:event`: lists, statuses, permissions, Notify and settings, never terminal output. */
 export const MACHINE_EVENT_CHANNELS = [
   'session:created',
@@ -77,12 +112,16 @@ export const MACHINE_EVENT_CHANNELS = [
   'panel:activityStatus',
   'orchestration-sessions:changed',
   'orchestration-sessions:activity',
+  // A chat Session's host snapshot changed: `{ sessionId, revision }`, at most once a second per Session.
+  'session-snapshot:changed',
   'project:updated',
   'project:list-changed',
   'permission:request',
   'permission:resolved',
   'notify:shared-changed',
   'remote:settings-changed',
+  // A profile changed there (a save, or one that arrived), so this desktop syncs again (T-63 PR 6).
+  'profiles:changed',
   'workspace:entry',
   'resource-monitor:machine-health-changed',
   'resource-monitor:machine-inventory-changed',
@@ -115,7 +154,10 @@ export type MachineCommand =
   /** The Move dialog's calls on the machine the Session lives on (`SESSION_MOVE_CHANNELS`). */
   | { type: 'move-session'; channel: string; request: JsonObject }
   /** Machine health on that machine, through its own engine and protections. */
-  | { type: 'machine-health'; action: MachineHealthAction; request: object };
+  | { type: 'machine-health'; action: MachineHealthAction; request: object }
+  /** To-dos (D-409): the person's action on that machine's to-do (Stop, Resume, Start anyway…), or a new to-do there. */
+  | { type: 'todo-act'; action: TodoAction }
+  | { type: 'todo-create'; input: TodoCreateInput };
 
 /** What Resources and its cards can ask another machine to do, each through that machine's own checks. */
 export const MACHINE_HEALTH_ACTIONS = ['cleanup', 'pause-idle', 'archive-finished', 'stop-processes', 'restart-process', 'ignore-leak', 'stop-app'] as const;

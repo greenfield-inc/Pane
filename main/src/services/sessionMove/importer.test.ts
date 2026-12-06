@@ -1,18 +1,24 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { AppServices } from '../../ipc/types';
 import { PaneCommandRegistry } from '../../daemon/commandRegistry';
+import { unreadableSnapshots } from '../agentFarm/sessionSnapshot';
+import { readProfilesSwitchFrom } from '../agentFarm/profilesFeature';
 import { sessionWorkspacePath } from '../sessionWorkspace';
 import { createBundle, createSnapshot } from './gitSnapshot';
 import { MoveImporter, type ImporterTabs, type TargetStatus } from './importer';
+import { gitSteps } from '../../test/gitBudget';
 import { settleAfterFreeze, type FreezeTarget } from './afterFreeze';
-import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
-import type { MoveManifest, MovePane } from './manifest';
+import type { MoveManifest, MovePane, MoveTab } from './manifest';
+import { assertHostBrowserFileNavigation } from '../browserPanelFiles';
+import { SESSION_MOVE_TARGET_CHANNELS } from '../../../../shared/types/sessionMove';
 
 /**
  * The target's build, start and abort against real git repositories and a scratch PANE_DIR, with
@@ -21,8 +27,13 @@ import type { MoveManifest, MovePane } from './manifest';
 
 let root: string;
 let previousPaneDir: string | undefined;
-const gitEnv = () => ({ ...process.env, GIT_CONFIG_NOSYSTEM: '1', HOME: root, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' });
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv() }).toString().trim();
+const gitEnv = (home: string) => ({ ...process.env, GIT_CONFIG_NOSYSTEM: '1', HOME: home, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' });
+const gitAt = (home: string, cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv(home) }).toString().trim();
+const git = (cwd: string, ...args: string[]) => gitAt(root, cwd, ...args);
+
+// Counted git starts in a test body (see test/gitBudget.ts): at most 41 for any test here, plus 78 for the shared
+// template (repo, clone, bundle), which the first test that needs it builds inside its body.
+const BUILD_TIMEOUT_MS = gitSteps(41 + 78);
 
 /** Pane's panels, in memory, as PanelManager keeps them: a permanent tab refuses delete, and creating an existing ID returns it. */
 function memoryTabs(panels = new Map<string, ToolPanel>()): ImporterTabs & { panels: Map<string, ToolPanel> } {
@@ -30,7 +41,9 @@ function memoryTabs(panels = new Map<string, ToolPanel>()): ImporterTabs & { pan
     panels,
     getPanel: id => panels.get(id),
     getPanelsForSession: paneId => [...panels.values()].filter(panel => panel.sessionId === paneId),
-    createPanel: async request => {
+    createPanel: async (request, options = {}) => {
+      // As PanelManager does: a remote call may not point a browser tab at a file unless host code granted it.
+      if (!options.hostFileGrant) assertHostBrowserFileNavigation(request.type, { isActive: false, customState: request.initialState?.customState });
       const existing = request.id ? panels.get(request.id) : undefined;
       if (existing) return existing;
       const panel: ToolPanel = {
@@ -76,6 +89,8 @@ function fakeServices(repo: string, setupGate?: Promise<void>, panels = new Map<
   });
   // Pane notices the importer shows the person.
   const notices: Array<{ title?: string; context?: string }> = [];
+  // Approvals that arrived with a move, as Notify took them in here.
+  const adopted: Array<{ item: JsonObject; report?: JsonObject }> = [];
   const rekey = (from: string, to: string, panelIds: Record<string, string>) => {
     const row = rows.get(from);
     if (row) { rows.delete(from); rows.set(to, { ...row, id: to }); }
@@ -120,11 +135,14 @@ function fakeServices(repo: string, setupGate?: Promise<void>, panels = new Map<
     worktreeManager: { getWorktreePath: (_project: string, name: string) => path.join(root, 'worktrees', name) },
     taskQueue: { runWorktreeSetup: async () => { await setupGate; } },
     orchestrationSessionManager: { list: async () => ({ sessions }), importArriving, removeArriving, setMoveMark },
-    notifyService: { queue: { ask: async (request: { question: { title?: string; context?: string } }) => { notices.push(request.question); return { answer: 'ok' }; } } },
+    notifyService: {
+      queue: { ask: async (request: { question: { title?: string; context?: string } }) => { notices.push(request.question); return { answer: 'ok' }; } },
+      adoptMovedApprovals: (approvals: typeof adopted) => { adopted.push(...approvals); },
+    },
   };
   // SAFETY: the fixture supplies the exact AppServices members the importer reads, with their call shapes.
   const services = fixture as AppServices;
-  return { services, rows, replaced, active, setMoveMark, importArriving, removeArriving, sessions, notices };
+  return { services, rows, replaced, active, setMoveMark, importArriving, removeArriving, sessions, notices, adopted };
 }
 
 let moveCount = 0;
@@ -170,28 +188,46 @@ async function waitStage(importer: MoveImporter, moveId: string, wanted: Array<T
   return importer.status(moveId);
 }
 
-/** A scratch PANE_DIR, a source repository with uncommitted work packed as p1's bundle, and the target's clone. */
-async function gitFixture(prefix: string): Promise<{ target: string; bundle: Buffer }> {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  previousPaneDir = process.env.PANE_DIR;
-  process.env.PANE_DIR = path.join(root, 'pane');
-  const source = path.join(root, 'source');
+/**
+ * A source repository with uncommitted work packed as p1's bundle, and the target's clone, built once
+ * per file: every test gets its own copy of the clone (tests change its refs and worktrees) and the same bundle.
+ */
+let template: Promise<{ dir: string; bundle: Buffer }> | undefined;
+async function buildTemplate(): Promise<{ dir: string; bundle: Buffer }> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-importer-template-'));
+  const source = path.join(dir, 'source');
   fs.mkdirSync(source);
-  git(source, 'init', '-q');
+  gitAt(dir, source, 'init', '-q');
   fs.writeFileSync(path.join(source, 'a.txt'), 'one\n');
-  git(source, 'add', '-A');
-  git(source, 'commit', '-q', '-m', 'base');
-  git(root, 'clone', '-q', source, 'target');
-  const target = path.join(root, 'target');
-  git(target, 'remote', 'set-url', 'origin', 'https://example.invalid/o/r.git');
+  gitAt(dir, source, 'add', '-A');
+  gitAt(dir, source, 'commit', '-q', '-m', 'base');
+  gitAt(dir, dir, 'clone', '-q', source, 'target');
+  gitAt(dir, path.join(dir, 'target'), 'remote', 'set-url', 'origin', 'https://example.invalid/o/r.git');
   // The source's uncommitted work, as a move packs it.
   fs.writeFileSync(path.join(source, 'a.txt'), 'two\n');
   await createSnapshot(source, 'refs/pane/move/p1');
-  await createBundle(source, ['refs/pane/move/p1'], path.join(root, 'p1.bundle'));
-  return { target, bundle: fs.readFileSync(path.join(root, 'p1.bundle')) };
+  await createBundle(source, ['refs/pane/move/p1'], path.join(dir, 'p1.bundle'));
+  return { dir, bundle: fs.readFileSync(path.join(dir, 'p1.bundle')) };
 }
 
-describe('MoveImporter', () => {
+afterAll(async () => {
+  const built = await template?.catch(() => undefined);
+  if (built) fs.rmSync(built.dir, { recursive: true, force: true });
+});
+
+/** A scratch PANE_DIR, and this test's copy of the target's clone with p1's bundle. */
+async function gitFixture(prefix: string): Promise<{ target: string; bundle: Buffer }> {
+  template ??= buildTemplate();
+  const { dir, bundle } = await template;
+  root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  previousPaneDir = process.env.PANE_DIR;
+  process.env.PANE_DIR = path.join(root, 'pane');
+  const target = path.join(root, 'target');
+  fs.cpSync(path.join(dir, 'target'), target, { recursive: true, preserveTimestamps: true });
+  return { target, bundle };
+}
+
+describe('MoveImporter', { timeout: BUILD_TIMEOUT_MS }, () => {
   let target: string;
   let bundle: Buffer;
   const registry = new PaneCommandRegistry();
@@ -220,16 +256,149 @@ describe('MoveImporter', () => {
     expect(fs.readFileSync(path.join(folder, 'notes.md'), 'utf8')).toBe(`see ${folder}/x`);
   });
 
-  it('refuses a package that carries open approvals, and keeps nothing (F-9)', async () => {
-    const { services, importArriving } = fakeServices(target);
+  // T-110 (D-3): a Session's Agent Farm snapshot travels byte for byte, and the target checks it as Agent Farm would.
+  const snapshotFiles = (content: string) => {
+    const files = { 'plugins/team/agents/lead.md': content, 'snapshot.json': '{"format":1,"digest":"d1","plugins":{"team":"1.0.0"}}\n' };
+    const checksums = Object.fromEntries(Object.entries(files).map(([relative, text]) => [relative, createHash('sha256').update(text).digest('hex')]));
+    return { ...files, 'checksums.json': JSON.stringify(checksums) };
+  };
+  const snapshotPackage = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([relative, content]) => [`session/.agent-farm/snapshots/d1/${relative}`, content]));
+
+  it('carries a Session\'s snapshot byte for byte, paths in it unchanged, and checks it on arrival', async () => {
+    const { services } = fakeServices(target);
     const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
     const moveId = newMoveId();
-    await stage(importer, manifest(moveId, [], { approvals: [{ id: 'n-1' }] }), {});
+    const files = snapshotFiles('Read /a/.pane/sessions/sess-1/plan.md first.\n');
+    await stage(importer, manifest(moveId, [], { sessionFolder: { root: '/a/.pane/sessions/sess-1', files: Object.keys(files).map(relative => `.agent-farm/snapshots/d1/${relative}`) } }), snapshotPackage(files));
+    importer.build(moveId);
+    expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('built');
+    const folder = path.join(sessionWorkspacePath('sess-1'), '.agent-farm', 'snapshots', 'd1');
+    expect(fs.readFileSync(path.join(folder, 'plugins', 'team', 'agents', 'lead.md'), 'utf8')).toBe('Read /a/.pane/sessions/sess-1/plan.md first.\n');
+    expect(await unreadableSnapshots(sessionWorkspacePath('sess-1'))).toEqual([]);
+  });
+
+  it('fails the move when a snapshot arrives that its own checksums refuse, keeping the Session on its source', async () => {
+    const { services } = fakeServices(target);
+    const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    const moveId = newMoveId();
+    const files = { ...snapshotFiles('Lead.\n'), 'plugins/team/agents/lead.md': 'Edited.\n' };
+    await stage(importer, manifest(moveId, [], {
+      session: { id: 'sess-1', name: 'S', internalSessionId: '__owner__', associations: [], agentFarmSnapshot: '.agent-farm/snapshots/d1' },
+      sessionFolder: { root: '/a/.pane/sessions/sess-1', files: Object.keys(files).map(relative => `.agent-farm/snapshots/d1/${relative}`) },
+    }), snapshotPackage(files));
     importer.build(moveId);
     const status = await waitStage(importer, moveId, ['built', 'failed']);
     expect(status.stage).toBe('failed');
-    expect(status.error?.message).toMatch(/approval/);
-    expect(importArriving).not.toHaveBeenCalled();
+    expect(status).toMatchObject({ error: { message: expect.stringContaining('snapshot .agent-farm/snapshots/d1 didn\'t arrive intact'), next: expect.stringContaining('Nothing was changed on A') } });
+    expect(fs.existsSync(path.join(sessionWorkspacePath('sess-1'), '.agent-farm', 'snapshots', 'd1'))).toBe(false);
+  });
+
+  it('lets an old damaged snapshot nothing resolves from travel without blocking the move (#1762 F-7)', async () => {
+    const { services } = fakeServices(target);
+    const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    const moveId = newMoveId();
+    // d1 is the Session's and a profile chat's; d0, replaced by a Reload, is damaged and named by nothing.
+    const files = snapshotFiles('Lead.\n');
+    const old = { ...snapshotFiles('Old.\n'), 'plugins/team/agents/lead.md': 'Damaged.\n' };
+    const chat: MoveTab = { id: 'chat-1', type: 'chat', title: 'Chat', metadata: {}, working: false, interrupted: false, running: false,
+      state: { agent: 'claude', cwd: '/a/.pane/sessions/sess-1', status: 'idle', launch: { kind: 'profile', profile: 'team/lead', snapshot: '/a/.pane/sessions/sess-1/.agent-farm/snapshots/d1' } } };
+    const owner: MovePane = { ...member('__owner__'), role: 'owner', repo: null, bundle: null, snapshot: null, worktreePath: '/a/.pane/sessions/sess-1', tabs: [chat] };
+    const folderFiles = [...Object.keys(files).map(relative => `.agent-farm/snapshots/d1/${relative}`), ...Object.keys(old).map(relative => `.agent-farm/snapshots/d0/${relative}`)];
+    const oldPackage = Object.fromEntries(Object.entries(old).map(([relative, content]) => [`session/.agent-farm/snapshots/d0/${relative}`, content]));
+    await stage(importer, manifest(moveId, [owner], {
+      session: { id: 'sess-1', name: 'S', internalSessionId: '__owner__', associations: [], agentFarmSnapshot: '.agent-farm/snapshots/d1' },
+      sessionFolder: { root: '/a/.pane/sessions/sess-1', files: folderFiles },
+    }), { ...snapshotPackage(files), ...oldPackage });
+    importer.build(moveId);
+    expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('built');
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps a snapshot\'s executable script runnable after the move (#1762 F-2)', async () => {
+    const { services } = fakeServices(target);
+    const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    const moveId = newMoveId();
+    const files = { ...snapshotFiles('Lead.\n') };
+    const script = '#!/bin/sh\necho moved\n';
+    const withScript = { 'plugins/team/bin/helper.sh': script, 'plugins/team/agents/lead.md': 'Lead.\n', 'snapshot.json': files['snapshot.json'] };
+    const checksums = Object.fromEntries(Object.entries(withScript).map(([relative, text]) => [relative, createHash('sha256').update(text).digest('hex')]));
+    const all = { ...withScript, 'checksums.json': JSON.stringify(checksums) };
+    const helper = 'session/.agent-farm/snapshots/d1/plugins/team/bin/helper.sh';
+    await stage(importer, manifest(moveId, [], {
+      session: { id: 'sess-1', name: 'S', internalSessionId: '__owner__', associations: [], agentFarmSnapshot: '.agent-farm/snapshots/d1' },
+      sessionFolder: { root: '/a/.pane/sessions/sess-1', files: Object.keys(all).map(relative => `.agent-farm/snapshots/d1/${relative}`) },
+      files: [{ path: helper, bytes: Buffer.byteLength(script), sha256: createHash('sha256').update(script).digest('hex'), executable: true }],
+    }), snapshotPackage(all));
+    readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+    try {
+      importer.build(moveId);
+      expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('built');
+    } finally {
+      readProfilesSwitchFrom(() => undefined);
+    }
+    const moved = path.join(sessionWorkspacePath('sess-1'), '.agent-farm', 'snapshots', 'd1', 'plugins', 'team', 'bin', 'helper.sh');
+    expect(execFileSync(moved).toString()).toBe('moved\n');
+    expect(fs.statSync(path.join(path.dirname(moved), '..', 'agents', 'lead.md')).mode & 0o111).toBe(0);
+  });
+
+  it('an arriving Session keeps no to-do number: T-n there names a different to-do here (T-51, W11)', async () => {
+    const { services, importArriving } = fakeServices(target);
+    const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    const moveId = newMoveId();
+    // An older source machine doesn't refuse to move a to-do's own Session.
+    await stage(importer, manifest(moveId, [], { session: { id: 'sess-1', name: 'S', internalSessionId: '__owner__', associations: [], todoNumber: 28 } }), {});
+    importer.build(moveId);
+    expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('built');
+    expect(importArriving).toHaveBeenCalledTimes(1);
+    expect(importArriving.mock.calls[0][0]).not.toHaveProperty('todoNumber');
+  });
+
+  it('carries open approvals: Notify here takes them in when the move starts, never before, with paths for this machine (T-44)', async () => {
+    const { services, adopted } = fakeServices(target);
+    const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    const moveId = newMoveId();
+    const card = {
+      id: 'in-7', ui: 'options', title: 'Q-7: Ship it?', state: 'waiting', createdAt: 1, originKind: 'worker', machine: 'A',
+      source: { name: 'Orchestrator', agent: 'Claude', paneId: '__owner__', panelId: 't-agent', session: { id: 'sess-1', name: 'S', paneId: '__owner__' } },
+      links: [{ label: 'plan', path: '/a/.pane/sessions/sess-1/plan.html' }, { label: 'elsewhere', path: '/a/secrets.txt' }],
+      relayedBy: { panelId: 'some-other-tab', name: 'x' },
+    };
+    const report = { id: 'in-7', sessionId: 'sess-1', kind: 'report', at: '2026-11-20T18:00:00.000Z', paneId: '__owner__', paneName: 'S', panelId: 't-agent' };
+    await stage(importer, manifest(moveId, [ownerWithAgent()], { approvals: [{ item: card, report }] }), {});
+    importer.build(moveId);
+    const built = await waitStage(importer, moveId, ['built', 'failed']);
+    expect(built.error?.message ?? built.stage).toBe('built');
+    expect(built.approvals).toBe(1);
+    // Built is not committed: the source can still roll back, so nothing shows here yet.
+    expect(adopted).toEqual([]);
+    importer.start(moveId);
+    expect((await waitStage(importer, moveId, ['started', 'failed'])).stage).toBe('started');
+    expect(adopted).toHaveLength(1);
+    expect(adopted[0].report).toEqual(report);
+    expect(adopted[0].item).toMatchObject({ id: 'in-7', title: 'Q-7: Ship it?', connected: { kind: 'session', id: 'sess-1', paneId: '__owner__' } });
+    // This machine's path for the Session folder's file; a path outside what moved, and the source's relay, are dropped.
+    expect(adopted[0].item.links).toEqual([{ label: 'plan', path: `${sessionWorkspacePath('sess-1')}/plan.html` }]);
+    expect(adopted[0].item.relayedBy).toBeUndefined();
+
+    // A commit resumed after a restart (the ledger still says committed) never takes them in again.
+    const entry = JSON.parse(fs.readFileSync(ledgerFile(moveId), 'utf8'));
+    fs.writeFileSync(ledgerFile(moveId), JSON.stringify({ ...entry, decision: 'committed', done: {} }));
+    const restarted = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    await restarted.status(moveId);
+    expect((await waitStage(restarted, moveId, ['started', 'failed'])).stage).toBe('started');
+    expect(adopted).toHaveLength(1);
+  });
+
+  it('refuses approvals for a tab the move didn\'t bring, before anything shows here (T-44)', async () => {
+    const { services, adopted } = fakeServices(target);
+    const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    const moveId = newMoveId();
+    const card = { id: 'n-1', ui: 'ask', title: 'Q-8: go?', state: 'waiting', createdAt: 1, source: { name: 'x', agent: 'Claude', panelId: 'a-tab-already-here' } };
+    await stage(importer, manifest(moveId, [ownerWithAgent()], { approvals: [{ item: card }] }), {});
+    importer.build(moveId);
+    const status = await waitStage(importer, moveId, ['built', 'failed']);
+    expect(status.stage).toBe('failed');
+    expect(status.error?.message).toMatch(/a tab that didn't come with it/);
+    expect(adopted).toEqual([]);
   });
 
   it('a failed move back puts back the archived Pane, its tabs and its snapshot ref, and deletes nothing it saved (F-6)', async () => {
@@ -335,6 +504,123 @@ describe('MoveImporter', () => {
   });
 });
 
+/** A browser tab showing `currentUrl`, as `runpane panels open --file` leaves it. */
+function previewTab(id: string, currentUrl: string): MoveTab {
+  return { id, type: 'browser', title: `${id}.html`, metadata: { createdAt: '', lastActiveAt: '', position: 0 }, state: { currentUrl }, working: false, interrupted: false, running: false };
+}
+
+describe('MoveImporter with file preview tabs (T-42)', { timeout: BUILD_TIMEOUT_MS }, () => {
+  let target: string;
+  let bundle: Buffer;
+
+  beforeEach(async () => {
+    ({ target, bundle } = await gitFixture('pane-importer-preview-'));
+  });
+  afterEach(() => {
+    if (previousPaneDir === undefined) delete process.env.PANE_DIR;
+    else process.env.PANE_DIR = previousPaneDir;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  /** The build as the source starts it: a call over the Pane-to-Pane connection, so a remote command here. */
+  async function buildRemotely(importer: MoveImporter, moveId: string): Promise<TargetStatus> {
+    const registry = new PaneCommandRegistry();
+    registry.register(SESSION_MOVE_TARGET_CHANNELS.build, () => importer.build(moveId));
+    await registry.invokeRemote(SESSION_MOVE_TARGET_CHANNELS.build, []);
+    return waitStage(importer, moveId, ['built', 'failed']);
+  }
+
+  // A Session moves only between macOS and Linux (the target's preflight refuses Windows): this test's POSIX file URLs aren't run there.
+  it.skipIf(process.platform === 'win32')('carries previews of files that moved, at their new path, and reports the ones it could not carry', async () => {
+    const tabs = memoryTabs();
+    const { services } = fakeServices(target, undefined, tabs.panels);
+    const importer = new MoveImporter(services, new PaneCommandRegistry(), path.join(root, 'moves'), tabs);
+    const moveId = newMoveId();
+    const owner: MovePane = { ...ownerWithAgent(), tabs: [
+      previewTab('in-folder', 'file:///a/.pane/sessions/sess-1/report%20v2.html#top'),
+      previewTab('outside', 'file:///a/Downloads/elsewhere.html'),
+      previewTab('missing', 'file:///a/.pane/sessions/sess-1/gone.html'),
+      previewTab('web', 'https://example.invalid/'),
+    ] };
+    const pane = member('p1');
+    pane.tabs = [previewTab('in-worktree', 'file:///a/worktrees/p1/a.txt')];
+    await stage(importer, manifest(moveId, [owner, pane], { sessionFolder: { root: '/a/.pane/sessions/sess-1', files: ['report v2.html'] } }), {
+      'panes/p1.bundle': bundle, 'session/report v2.html': '<h1>report</h1>',
+    });
+
+    const status = await buildRemotely(importer, moveId);
+
+    expect(status.error?.message ?? status.stage).toBe('built');
+    const folder = sessionWorkspacePath('sess-1');
+    const urlOf = (id: string) => decodeBoundary(tabs.panels.get(id)?.state.customState ?? {}, boundary.object({ currentUrl: boundary.optional(boundary.string) })).currentUrl;
+    expect(urlOf('in-folder')).toBe(`file://${folder}/report%20v2.html#top`);
+    expect(urlOf('in-worktree')).toBe(`file://${path.join(root, 'worktrees', 'p1')}/a.txt`);
+    expect(urlOf('web')).toBe('https://example.invalid/');
+    expect(tabs.panels.has('outside')).toBe(false);
+    expect(tabs.panels.has('missing')).toBe(false);
+    expect(status.previewsNotCarried).toEqual([
+      'outside.html (/a/Downloads/elsewhere.html): not carried, the file is outside the Session\'s worktrees and folder, so it stayed on A',
+      'missing.html (/a/.pane/sessions/sess-1/gone.html): not carried, the file didn\'t come with the move (ignored, or gone from A)',
+    ]);
+  });
+
+  // A Session moves only between macOS and Linux (the target's preflight refuses Windows): this test's POSIX file URLs aren't run there.
+  it.skipIf(process.platform === 'win32')('never grants a file the move did not place: a worktree it skipped, or one setup wrote or replaced', async () => {
+    let release!: () => void;
+    const tabs = memoryTabs();
+    const { services } = fakeServices(target, new Promise(resolve => { release = resolve; }), tabs.panels);
+    const importer = new MoveImporter(services, new PaneCommandRegistry(), path.join(root, 'moves'), tabs);
+    const moveId = newMoveId();
+    // A target file in a worktree a Pane without a bundle names, which the build never places.
+    fs.mkdirSync(path.join(root, 'worktrees', 'p9'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'worktrees', 'p9', 'private.html'), 'target only');
+    const skipped: MovePane = { ...member('p9'), bundle: null, snapshot: null };
+    const owner: MovePane = { ...ownerWithAgent(), tabs: [
+      previewTab('skipped', 'file:///a/worktrees/p9/private.html'),
+      previewTab('setup-output', 'file:///a/worktrees/p1/generated.html'),
+      previewTab('moved-json', 'file:///a/.pane/sessions/sess-1/moved.json'),
+      previewTab('replaced', 'file:///a/worktrees/p1/a.txt'),
+    ] };
+    await stage(importer, manifest(moveId, [owner, member('p1'), skipped]), { 'panes/p1.bundle': bundle });
+    const building = buildRemotely(importer, moveId);
+    // Setup runs: it writes the file the source previewed, here.
+    const generated = path.join(root, 'worktrees', 'p1', 'generated.html');
+    for (let attempt = 0; attempt < 300 && (await importer.status(moveId)).detail !== 'Pane p1: setup'; attempt += 1) await new Promise(resolve => setTimeout(resolve, 10));
+    fs.writeFileSync(generated, 'made by setup');
+    // Setup also rewrites a file the move did bring: what is there now isn't what moved.
+    fs.writeFileSync(path.join(root, 'worktrees', 'p1', 'a.txt'), 'rewritten by setup\n');
+    release();
+    const status = await building;
+    expect(status.error?.message ?? status.stage).toBe('built');
+    expect(['skipped', 'setup-output', 'moved-json', 'replaced'].filter(id => tabs.panels.has(id))).toEqual([]);
+    expect(status.previewsNotCarried).toHaveLength(4);
+  });
+
+  it('a cancelled move puts back this machine\'s own file preview it set aside, though the source asked remotely', async () => {
+    const tabs = memoryTabs();
+    const { services } = fakeServices(target, undefined, tabs.panels);
+    // This machine's own preview, opened here (a host grant), with the ID of a tab that arrives.
+    const own = `file://${path.join(root, 'here.html')}`;
+    fs.writeFileSync(path.join(root, 'here.html'), '<p>here</p>');
+    await tabs.createPanel({ id: 'web', sessionId: 'elsewhere', type: 'browser', title: 'here.html', initialState: { customState: { currentUrl: own } } });
+    const importer = new MoveImporter(services, new PaneCommandRegistry(), path.join(root, 'moves'), tabs);
+    const moveId = newMoveId();
+    await stage(importer, manifest(moveId, [{ ...ownerWithAgent(), tabs: [previewTab('web', 'https://example.invalid/')] }]), {});
+    expect((await buildRemotely(importer, moveId)).stage).toBe('built');
+
+    const registry = new PaneCommandRegistry();
+    registry.register(SESSION_MOVE_TARGET_CHANNELS.abort, () => importer.abort(moveId));
+    expect(await registry.invokeRemote(SESSION_MOVE_TARGET_CHANNELS.abort, [])).toMatchObject({ stage: 'aborted' });
+    expect(tabs.panels.get('web')?.state.customState).toEqual({ currentUrl: own });
+  });
+
+  it('a remote edit still cannot point a browser tab at a file', () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('panels:create', () => memoryTabs().createPanel({ sessionId: 'p1', type: 'browser', initialState: { customState: { currentUrl: 'file:///etc/passwd' } } }));
+    return expect(registry.invokeRemote('panels:create', [])).rejects.toThrow(/file preview on the host/);
+  });
+});
+
 /** An agent tab in the owner Pane (the orchestrator's), running and mid-turn when the move stopped it. */
 function ownerWithAgent(): MovePane {
   return {
@@ -386,6 +672,23 @@ describe('MoveImporter after a restart (F-10, J9)', () => {
     else process.env.PANE_DIR = previousPaneDir;
     fs.chmodSync(root, 0o755);
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  // T-110 review F-11: a restore replays the stored command with --resume, and its --snapshot wins over Agent Farm's record.
+  // A Session moves only between macOS and Linux (the target's preflight refuses Windows), so this test's POSIX paths aren't run there.
+  it.skipIf(process.platform === 'win32')('points a link-line tab\'s stored --snapshot at the moved Session folder, so its restore there reads the moved snapshot', async () => {
+    // A target whose Session folders sit under a path with a space: the moved folder must stay one word.
+    process.env.PANE_DIR = path.join(root, 'pane dir');
+    const machine = targetMachine(path.join(root, 'target'));
+    const owner = ownerWithAgent();
+    const command = 'agent-farm run greenfield/planner --parent greenfield/orchestrator@af-1 --snapshot /a/.pane/sessions/sess-1/.agent-farm/snapshots/d1';
+    owner.tabs[0].state = { agentType: 'claude', launchCommand: command, initialCommand: command };
+    await builtOn(machine, [owner]);
+    const arrived = decodeBoundary(machine.tabs.panels.get('t-agent')?.state.customState, boundary.object({ launchCommand: boundary.string, initialCommand: boundary.string }));
+    const moved = path.join(sessionWorkspacePath('sess-1'), '.agent-farm', 'snapshots', 'd1');
+    expect(moved).toContain(' ');
+    expect(arrived.launchCommand).toBe(`agent-farm run greenfield/planner --parent greenfield/orchestrator@af-1 --snapshot '${moved}'`);
+    expect(arrived.initialCommand).toBe(arrived.launchCommand);
   });
 
   it('restarted after the build, before the start arrived: it still says built, and a resent start launches the agent once', async () => {
@@ -517,7 +820,7 @@ describe('MoveImporter after a restart (F-10, J9)', () => {
   });
 });
 
-describe('MoveImporter full roll-back after a restart (D-1)', () => {
+describe('MoveImporter full roll-back after a restart (D-1)', { timeout: BUILD_TIMEOUT_MS }, () => {
   let target: string;
   let bundle: Buffer;
 

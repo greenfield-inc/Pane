@@ -88,6 +88,15 @@ app:
   `Pane (<data directory>)`, so it never reads or deletes the installed app's
   secrets, but its items (several for a value over 1 KB) stay in your keychain
   until you delete them.
+- **Phone access certificates**: every new data directory is a new computer
+  with its own `<id>.runpane.net` certificate, and all computers share Let's
+  Encrypt's weekly limit for runpane.net. A dev (unpackaged) build orders from
+  Let's Encrypt staging, then Google Trust Services staging when Let's Encrypt
+  refuses, so phones and browsers don't trust it and pairing a real phone fails
+  at the TLS step. To test real pairing, launch with
+  `PANE_ACME_DIRECTORY=https://acme-v02.api.letsencrypt.org/directory` and reuse
+  one data directory, so its certificate is ordered once. `PANE_ACME_DIRECTORY`
+  pins that one CA; `PANE_ACME_FALLBACK_DIRECTORY` adds a fallback to it.
 - **Electron's browser profile** (localStorage, cache, cookies) is not covered
   by `PANE_DIR`. An unpackaged build uses the same profile folder as the
   installed app (`~/Library/Application Support/Pane` on macOS). `pnpm dev`
@@ -109,6 +118,10 @@ app:
   `~/.codex/AGENTS.md`, as the installed app does. Point `CLAUDE_CONFIG_DIR`
   and `CODEX_HOME` at temporary folders, or set
   `PANE_DISABLE_OS_INTEGRATION=1` to leave them alone.
+- **The launch animation** plays over the app the first time a fresh data
+  directory opens (`frontend/src/launchIntro/`). Set
+  `PANE_DISABLE_LAUNCH_INTRO=1` to start straight in the app; the Playwright
+  launchers set it. Click the Pane mark at the top left to replay it.
 - A copy of a real `sessions.db` makes the dev build reconcile reserve worktrees
   in the real repositories it lists. Use a fresh data directory unless you need
   real data.
@@ -176,6 +189,8 @@ To test approvals' timers without waiting, start a dev build with
   `playwright.ci.stabilizing-electron.config.ts` (Electron) list specs that CI
   runs and reports but `CI result` does not wait for, each with the reason in
   its comment. A spec moves back to its required config once that is fixed.
+  A failed Electron run uploads its traces and screenshots as the
+  `electron-test-results-<shard>` artifact.
 - `pnpm test:chat-tabs` runs the chat tab journeys and the loop Session journey
   (`tests/loop-sessions.spec.ts`): it launches Electron from
   `main/dist` (run `pnpm build:main` first) with the scripted ACP agent, each
@@ -250,9 +265,31 @@ It prints its port, its seed, and each phase with a timestamp:
 
 `--seed` repeats a schedule. `--scale 0.1` runs every duration ten times faster.
 `--up`, `--down` (ranges in seconds), `--long-drop` and `--refuse` change the
-defaults. Tests import `start()` from the script and drive the phases with
-`forceDown()` and `forceUp()`; see `scripts/flapping-link-proxy.test.mjs`, run
-by `pnpm test:flapping-proxy`.
+defaults. `--latency 50` adds a 50 ms round trip in every phase, in order and
+across drops, plus one more before a new connection's first bytes (its TCP
+handshake). It doesn't model TLS, which a Tailscale or HTTPS route pays 1-2
+more round trips for, nor jitter or bandwidth. Tests import `start()` from the
+script and drive the phases with `forceDown()` and `forceUp()`, and read the
+bytes it carried with `bytes()` and when it last delivered with
+`lastDelivered()`; see
+`scripts/flapping-link-proxy.test.mjs`, run by `pnpm test:flapping-proxy`.
+
+### Measuring another machine's Sessions on one computer
+
+`pnpm test:remote-switch` runs two isolated Panes from `pnpm build:main` (each
+with its own data folder, Electron profile and HOME; Workspaces off, and
+Tailscale off through `PANE_DISABLE_TAILSCALE=1`, so neither probes your real
+machines) and links them through the proxy: the host serves its remote API on
+`127.0.0.1` with a paired token, and the desktop saves it as a computer whose
+only route is the proxy (`tests/remoteRig.ts`). Chats run the scripted agent.
+It reports how long Enter on the host's Session takes to move the window and
+show the chat, the bytes over the link per open and per idle minute, arrow-key
+cursor moves at 30 key repeats a second (idle, and while a switch is in
+flight), and when a cut link shows as offline.
+Run `pnpm build:frontend` first. `REMOTE_SWITCH_RTT_MS` sets the latency
+(default 50), `REMOTE_SWITCH_OPENS` and `REMOTE_SWITCH_IDLE_MS` the samples.
+From a Pane terminal, unset `BROWSER` first: it points into your real `~/.pane`,
+and the isolation check refuses to start.
 
 ### Testing a Session move on one computer
 
@@ -267,8 +304,13 @@ PANE_MOVE_TEST_PEERS='[{"name":"robert-b","paneDir":"/tmp/pane-b/pane"}]' PANE_D
 ```
 
 The target then appears in **Move to machine…**, and the move reaches it
-through its daemon socket under that folder, never the network. Packaged
-builds ignore the variable.
+through its daemon socket under that folder, never the network. Start the
+target with `PANE_MOVE_TEST_PEERS` too (naming the source, so you can also move
+back): a dev build that has test peers handles the move's incoming calls as
+remote commands, the way they arrive over Tailscale, so it hits the same checks
+as a real move. Packaged builds ignore the variable. Profile sync uses the same peers, so three
+instances that name each other in `PANE_MOVE_TEST_PEERS` sync profiles among
+themselves.
 
 ## Code Style
 
@@ -463,4 +505,4 @@ The rebuild targets the host architecture. Use `npm rebuild
 better-sqlite3-multiple-ciphers` for Node tests, then `pnpm electron:rebuild`
 before running Electron again; only one ABI can be installed at a time.
 
-For native update/reconnect QA, set `PANE_DISABLE_OS_INTEGRATION=1` as well as an isolated `PANE_DIR` and `--user-data-dir`. This disables login-item, URL-protocol, MCP-registration, and managed home-skill writes (including removal when the setting is off). Use an isolated app/install target; it does not make a real user installation a safe test target. Close every test app and supervisor after collecting evidence.
+For native update/reconnect QA, set `PANE_DISABLE_OS_INTEGRATION=1` as well as an isolated `PANE_DIR` and `--user-data-dir`. This disables login-item, URL-protocol, MCP-registration, and managed home-skill writes (including removal when the setting is off). It does not stop Tailscale discovery: a test build on a Mac with Tailscale still lists and probes your real machines unless `PANE_DISABLE_TAILSCALE=1` is set too, which makes the app and both `runpane` CLIs (npm and Python) find no Tailscale (`tests/isolatedPane.ts` sets both). Use an isolated app/install target; it does not make a real user installation a safe test target. Close every test app and supervisor after collecting evidence.

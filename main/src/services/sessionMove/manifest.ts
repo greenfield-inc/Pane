@@ -1,6 +1,7 @@
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { SESSION_MOVE_MANIFEST_VERSION } from '../../../../shared/types/sessionMove';
 import { FILE_STORE_AGENTS, type FileStoreAgent } from '../../../../packages/runpane/src/nativeSession';
+import type { MovedApproval } from '../notify/notifyService';
 
 /**
  * The package a source sends: one manifest naming every file it carries with its size and
@@ -13,6 +14,8 @@ export interface PackageFile {
   path: string;
   bytes: number;
   sha256: string;
+  /** Executable on the source (#1762 F-2): the target sets its execute bits. An older Pane ignores it. */
+  executable?: true;
 }
 
 /** Which agent store a conversation file belongs in on the target. */
@@ -98,6 +101,11 @@ export interface MoveManifest {
     agentVersions: Record<string, string | null>;
     /** Agent Farm profiles the tabs launch, with their versions. */
     profiles: Record<string, string | null>;
+    /**
+     * Those of `profiles` that every tab launching it can run from a snapshot travelling with the
+     * Session (T-110): the target needs no plugin installed for them. Absent from older Panes.
+     */
+    snapshotProfiles?: string[];
     /** Env var names the Session's Panes have set here. */
     envNames: string[];
   };
@@ -105,6 +113,7 @@ export interface MoveManifest {
   session: JsonObject;
   sessionFolder: { root: string; files: string[] };
   panes: MovePane[];
+  /** Waiting approvals the move carries (T-44): each a MovedApproval, read with `movedApprovals`. */
   approvals: JsonObject[];
   files: PackageFile[];
 }
@@ -124,7 +133,7 @@ export const panelBuffersSchema = boundary.object({
   alternate: boundary.nullable(boundary.string),
 });
 
-const packageFileSchema = boundary.object({ path: boundary.nonEmptyString, bytes: boundary.number, sha256: boundary.string });
+const packageFileSchema = boundary.object({ path: boundary.nonEmptyString, bytes: boundary.number, sha256: boundary.string, executable: boundary.optional(boundary.literal(true)) });
 const tabSchema = boundary.object({
   id: boundary.nonEmptyString,
   type: boundary.nonEmptyString,
@@ -179,6 +188,7 @@ export const moveManifestSchema = boundary.object({
     paneVersion: boundary.string,
     agentVersions: nullableStringRecord,
     profiles: nullableStringRecord,
+    snapshotProfiles: boundary.optional(boundary.array(boundary.string)),
     envNames: boundary.array(boundary.string),
   }),
   session: boundary.jsonObject,
@@ -245,3 +255,26 @@ export const sessionMoveCheckSchema = boundary.object({
   detail: boundary.optional(boundary.string),
   fix: boundary.optional(sessionMoveFixSchema),
 });
+
+const movedApprovalSchema = boundary.object({
+  item: boundary.object({
+    id: boundary.nonEmptyString, title: boundary.string, state: boundary.literal('waiting'),
+    source: boundary.object({ panelId: boundary.nonEmptyString }),
+  }),
+  report: boundary.optional(boundary.object({ id: boundary.nonEmptyString, sessionId: boundary.nonEmptyString, panelId: boundary.nonEmptyString })),
+});
+
+/**
+ * A manifest's approvals, checked: each a waiting card with the tab its answer goes to, and never a
+ * secret, lease or permission prompt, which stay on the machine that asked (rules.ts `sessionApprovals`).
+ */
+export function movedApprovals(values: readonly JsonObject[]): MovedApproval[] {
+  return values.map(value => {
+    const checked = decodeBoundary(value, movedApprovalSchema);
+    const item = decodeBoundary(value.item, boundary.jsonObject);
+    if ('secret' in item || 'lease' in item || 'agentPrompt' in item) throw new Error(`Approval ${checked.item.id} is a kind that can't move.`);
+    if (checked.report && checked.report.id !== checked.item.id) throw new Error(`Approval ${checked.item.id} came with another question's inbox item.`);
+    // SAFETY: checked above, and written by the source's Pane from its own NotifyItem and RunpaneInboxItem; the queue and inbox save them as they would their own.
+    return JSON.parse(JSON.stringify(value)) as MovedApproval;
+  });
+}

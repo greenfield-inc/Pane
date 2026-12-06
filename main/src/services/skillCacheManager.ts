@@ -7,8 +7,13 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import type { AppConfig } from '../types/config';
 import type { Project } from '../database/models';
 import { syncPaneHomeSkill } from './paneHomeSkill';
-import { keepSessionTidySection } from './sessionTidyRules';
+import { keepSessionTidySection, todosSection } from './sessionTidyRules';
+import { TODOS_TEXT_END, TODOS_TEXT_START, withTodosText } from '../../../shared/todosText';
+import { todosOn } from './todos/todosFeature';
+import { withProfilesText } from '../../../shared/profilesText';
+import { profilesOn } from './agentFarm/profilesFeature';
 import { APPROVALS_RULES } from './approvalsRules';
+import { AGENT_REPLY_RULE } from './agentMessages/agentMessageText';
 import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
 
 // Every skill Pane installs for its agents ships with Pane.
@@ -161,12 +166,24 @@ runpane notify --ui options --title "Q-7: <the question>" --context "<what it is
 
   The CLI call waits until the person answers. The MCP \`notify\` tool returns
   \`waiting\` after a while instead, so don't use it for this.
+  The card doesn't depend on that command staying alive. When it ends before
+  the answer (its time limit, a restart, or you stopping it), the card stays
+  open and the answer is typed into this tab as
+  \`answer: Q-n → <answer> (by you)\`, the way a worker's answer reaches the
+  worker. So never keep it alive with \`nohup\`, never post a card again because
+  its command ended, and act on each answer once, from the call's result or
+  the line, whichever comes first.
 - A worker's blocked question already has a card: relay into it with
   \`runpane notify --relays <item> ...\` (the id from \`runpane inbox\`), which
-  improves that card and rings it.
+  improves that card and rings it. A relayed question gets a headline: when
+  the worker's card has none, or your rewording leaves it wrong, add
+  \`--headline\` and \`--subhead\` (and a \`short\` word on each long
+  choice), as "Asking the person in Pane" says; otherwise Pane keeps the
+  worker's own.
 - Stay free to talk. When the person asks about an item, answer in this tab;
   the card keeps waiting.
-- A relayed answer goes straight to the worker's tab, so don't forward it;
+- A relayed answer goes straight to the worker's tab, so don't forward it or
+  send an \`answer:\` or \`recorded:\` line of your own;
   record it with \`runpane inbox ack <item> --decision <D-n>\`. When
   \`runpane inbox\` lists the answer with \`undelivered\`, Pane can't type it
   there: pass it on with \`runpane panels submit\`, unless the reason is that
@@ -194,12 +211,13 @@ runpane notify --ui options --title "Q-7: <the question>" --context "<what it is
   approval; \`correction: Q-n → that was your answer: "…" (by you)\` means it is
   recorded as the answer: act on it. Only the reply's reader may run
   \`--took\` and \`--update\`.
-- Stop waiting on an item that is superseded or no longer needed: stop its
-  background command (TaskStop in Claude Code). Never leave a stale card up.
-- When you start, resume or wake, reconcile your open background calls
+- Withdraw an item that is superseded or no longer needed with
+  \`runpane notify --close <id|Q-n>\`: stopping its background command no
+  longer closes the card. Never leave a stale card up.
+- When you start, resume or wake, reconcile your posted items
   against the status files, your ledger and \`runpane inbox\`: relay or post
-  what is missing, stop what is stale, and record each answer with no
-  \`decision\`. Approvals survive a restart.
+  what is missing, withdraw what is stale, and record each answer with no
+  \`decision\`. Approvals survive a restart and their commands ending.
 - If notify returns \`unavailable\` because Approvals is off ("Approvals are
   off in Pane."), ask in this tab as before.
 
@@ -330,6 +348,9 @@ export class SkillCacheManager {
   readonly paneIdleWatchScriptPath: string;
   private codexSubagentArgs = '';
   private installation: Promise<void> | null = null;
+  /** The To-dos switch the bundle was last installed for (T-39): a flip installs it again. */
+  private installedWithTodos: boolean | null = null;
+  private installedWithProfiles: boolean | null = null;
 
   constructor() {
     this.skillsRoot = path.join(getAppDirectory(), 'skills');
@@ -359,7 +380,7 @@ export class SkillCacheManager {
    * the user's home skill folders. Best effort: a failure never blocks startup.
    */
   async syncHomeSkill(
-    config: Pick<AppConfig, 'agentContext'>,
+    config: Pick<AppConfig, 'agentContext' | 'todosEnabled'>,
     projects: Pick<Project, 'wsl_enabled' | 'wsl_distribution'>[] = [],
   ): Promise<void> {
     try {
@@ -389,7 +410,12 @@ export class SkillCacheManager {
 
   /** Installs the bundle once per run; concurrent callers share the same work. */
   private installOnce(): Promise<void> {
-    this.installation ??= this.install().catch(error => {
+    const todos = todosOn();
+    const profiles = profilesOn();
+    if (this.installedWithTodos !== todos || this.installedWithProfiles !== profiles) this.installation = null;
+    this.installedWithTodos = todos;
+    this.installedWithProfiles = profiles;
+    this.installation ??= this.install(todos, profiles).catch(error => {
       this.installation = null;
       throw error;
     });
@@ -403,10 +429,12 @@ export class SkillCacheManager {
    * Skipped when the bundle is unchanged since the last install and its folders
    * are still there: rewriting every file three times held up each launch.
    */
-  private async install(): Promise<void> {
+  private async install(todos: boolean, profiles: boolean): Promise<void> {
     const manifestPath = path.join(this.paneChatRoot, 'installed.json');
     const previous = await readInstalledManifest(manifestPath);
-    const bundleHash = await hashDirectory(PANE_CHAT_BUNDLE_ROOT);
+    // T-39: the copies drop their To-dos parts while To-dos is off, and (T-63) keep only the text
+    // for the Profiles switch's side, so both switches are part of what was installed.
+    const bundleHash = `${await hashDirectory(PANE_CHAT_BUNDLE_ROOT)}${todos ? '' : ':todos-off'}${profiles ? ':profiles-on' : ''}`;
     const subagents = await readSubagentDefinitions(path.join(PANE_CHAT_BUNDLE_ROOT, 'agents'));
     this.codexSubagentArgs = this.codexSubagentArgsFor(subagents);
     if (previous.bundleHash === bundleHash && await this.isInstalled(previous)) return;
@@ -432,7 +460,7 @@ export class SkillCacheManager {
     }
     for (const skill of bundledSkills) {
       for (const root of [this.paneChatSkillsRoot, this.claudeProjectSkillsRoot, this.codexProjectSkillsRoot]) {
-        await copyBundledPath(path.join(PANE_CHAT_BUNDLE_ROOT, 'skills', skill), path.join(root, skill));
+        await copyBundledPath(path.join(PANE_CHAT_BUNDLE_ROOT, 'skills', skill), path.join(root, skill), todos, profiles);
       }
     }
     const agents = await this.installSubagents(subagents, previous.agents);
@@ -458,8 +486,9 @@ export class SkillCacheManager {
   }
 
   private async writePaneChatGuide(): Promise<void> {
-    const runtimeContext = await this.buildPaneChatRuntimeContext();
-    const orchestratorSkill = this.buildPaneOrchestratorSkill();
+    const todos = todosOn();
+    const runtimeContext = withTodosText(await this.buildPaneChatRuntimeContext(), todos);
+    const orchestratorSkill = withTodosText(this.buildPaneOrchestratorSkill(), todos);
     await fs.mkdir(this.paneChatRoot, { recursive: true });
     await fs.writeFile(this.paneChatRuntimeContextPath, runtimeContext, 'utf8');
     await this.writeTextFile(this.paneChatOrchestratorSkillPath, orchestratorSkill);
@@ -574,6 +603,12 @@ ${SESSION_STARTUP_GUIDANCE}
 
 ${SESSION_PANE_ASSOCIATION_GUIDANCE}
 
+## Messages from other agents
+
+${AGENT_REPLY_RULE} To ask another agent something and wait for its answer, send with
+\`runpane panels submit --panel <id> --text "…" --await-reply --timeout 30m --yes --json\`;
+\`runpane messages list\` shows this tab's messages and whether each was answered.
+
 ## The Onboarding Session
 
 When this Session is named Onboarding, it is where a new person starts, and it
@@ -667,7 +702,9 @@ discussion-only, coordinate one Pane, or coordinate several. Tabs share their
 parent Pane's worktree.
 
 RunPane Sessions commands are \`list\`, \`create\`, \`get\`, \`update\`,
-\`set-agent\`, \`associate\`, \`detach\`, and \`overview\`. Selectors accept
+\`set-agent\`, \`switch-profile\`, \`reload-profile\`, \`associate\`, \`detach\`,
+and \`overview\`. Change a Session's profile only when the person asks, and only
+with \`switch-profile\` (\`update\` refuses a profile-changing \`launchCommand\`). Selectors accept
 the stable Session ID or an exact name. Use \`--from-json <path|->\` for
 structured \`create\` and \`update\` input. The IPC counterparts are
 \`orchestration-sessions:list/select/create/get/update/set-agent/associate/detach/overview\`.
@@ -687,6 +724,8 @@ stuck worker holds.
 Idle, stopped, and exited states are activity signals. Completion needs a
 report with inspectable evidence, a timestamp, and provenance, and newer
 activity makes an older report stale. Keep findings in this conversation.
+
+${todosSection()}
 
 ## Which skill
 
@@ -764,7 +803,9 @@ After every change, verify state through RunPane.
 
 ## Liveness Contract
 
-The daemon owns liveness. Never write or run an ad-hoc watcher.
+The daemon owns liveness. Never write or run an ad-hoc watcher (a scheduled
+prompt, timer, \`sleep\` loop, or file or disk poll), even when a profile
+describes one, and don't ask the person whether to set one up.
 
 Arm at session start:
 
@@ -889,6 +930,14 @@ For worker dispatch, delivery checks and completion waits, follow
 owns completion handling, including blocked reports. The optional CLI
 \`--wait\` result contract is documented in \`agent-context\`; do not add
 it as a second consumer for this route.
+
+${TODOS_TEXT_START}
+To-dos: this watch still keeps the workers on a to-do's sub-to-dos moving.
+Pane's to-do supervisor watches only you, the orchestrator: when nothing has
+moved on an in-progress to-do it types a \`[From Pane, To-dos]\` reminder into
+your tab, restarts you in the same conversation, and then asks the person, as
+"To-dos: your work list" says. It is no reason to re-arm, poll or add a watcher.
+${TODOS_TEXT_END}
 
 Inbox: Pane coalesces reports per panel, clears BLOCKED when the panel moves
 on, and keeps at most 200 items per Session until acknowledged or superseded.
@@ -1419,15 +1468,18 @@ export async function hashDirectory(root: string): Promise<string> {
 }
 
 // Plain reads and writes, which also work inside Electron's asar archive.
-async function copyBundledPath(source: string, target: string): Promise<void> {
+// A Markdown file loses its To-dos parts while To-dos is off (T-39) and keeps only the text for the
+// Profiles switch's side (T-63); everything else is copied byte for byte.
+async function copyBundledPath(source: string, target: string, todos: boolean, profiles: boolean): Promise<void> {
   const stat = await fs.stat(source);
   if (!stat.isDirectory()) {
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, await fs.readFile(source));
+    const content = await fs.readFile(source);
+    await fs.writeFile(target, source.endsWith('.md') ? withProfilesText(withTodosText(content.toString('utf8'), todos), profiles) : content);
     return;
   }
   for (const entry of await fs.readdir(source)) {
-    await copyBundledPath(path.join(source, entry), path.join(target, entry));
+    await copyBundledPath(path.join(source, entry), path.join(target, entry), todos, profiles);
   }
 }
 

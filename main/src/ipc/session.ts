@@ -1,4 +1,5 @@
 import { getChatTabManager } from '../services/chatTabs';
+import { savedFileExtension } from './savedFileExtension';
 import { reapplyMoveSnapshot, releaseMoveHolds } from '../services/sessionMove/restore';
 import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 /**
@@ -1506,7 +1507,12 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:mark-viewed', async (sessionId: string) => {
     try {
-      await sessionManager.markSessionAsViewed(sessionId);
+      // A Session's chat Pane viewed again with nothing to clear writes nothing (viewNeedsWrite).
+      const manager = services.orchestrationSessionManager;
+      if (!manager || await manager.viewNeedsWrite(sessionId, sessionManager.getSession(sessionId)?.lastViewedAt)) {
+        await sessionManager.markSessionAsViewed(sessionId);
+      }
+      await manager?.notifyViewed(sessionId);
       return { success: true };
     } catch (error) {
       console.error('Failed to mark session as viewed:', error);
@@ -1647,7 +1653,7 @@ export function registerSessionHandlers(
         // Generate unique filename
         const timestamp = Date.now();
         const randomStr = Math.random().toString(36).substring(2, 9);
-        const extension = image.type.split('/')[1] || 'png';
+        const extension = savedFileExtension(image.name ?? '', image.type ?? '');
         const filename = `${timestamp}_${randomStr}.${extension}`;
         const filePath = path.join(imagesDir, filename);
 

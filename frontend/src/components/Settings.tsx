@@ -258,7 +258,7 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
   return (
     <>
       <div data-testid="settings-page" data-pane-part="settings" className="flex h-full min-h-0 w-full flex-col bg-bg-primary">
-        <div className="pane-drag-area h-[38px] flex-shrink-0 bg-surface-secondary" />
+        <div className="pane-settings-drag pane-drag-area h-[38px] flex-shrink-0" />
         {!persistence.config && persistence.configError && !persistence.isLoading ? (
           <div className="relative flex min-h-0 flex-1 items-center justify-center">
             <button type="button" onClick={requestClose} className="absolute left-3 top-3 inline-flex h-7 items-center gap-1.5 rounded px-2 text-[12px] text-text-secondary hover:bg-surface-hover hover:text-text-primary">
