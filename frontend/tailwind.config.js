@@ -79,6 +79,7 @@ const config = {
           'bezel': 'var(--color-device-bezel)',
           'screen': 'var(--color-device-screen)',
           'screen-text': 'var(--color-device-screen-text)',
+          'bone': 'var(--color-device-bone)',
         },
         'bg': {
           'primary': 'var(--color-bg-primary)',
@@ -89,6 +90,9 @@ const config = {
           'chrome': 'var(--color-bg-chrome)',
           'editor': 'var(--color-bg-editor)',
         },
+        // Inside the window (glass D2): a side column's tone, and a text field's tint.
+        'column': 'var(--color-column)',
+        'field': 'var(--color-field)',
         // Surface colors
         'surface': {
           'primary': 'var(--color-surface-primary)',
@@ -161,6 +165,11 @@ const config = {
           'error-on-tint': 'var(--color-status-error-on-tint)',
           'info-on-tint': 'var(--color-status-info-on-tint)',
           'neutral': 'var(--color-status-neutral)',
+          // Snoozed to-dos (round 9): violet, derived per theme.
+          'snoozed': 'var(--color-status-snoozed)',
+          'snoozed-subtle': 'var(--color-status-snoozed-subtle)',
+          'snoozed-border': 'var(--color-status-snoozed-border)',
+          'snoozed-on-tint': 'var(--color-status-snoozed-on-tint)',
         },
         // Autopilot's accent (violet)
         'autopilot': {
@@ -293,7 +302,6 @@ const config = {
         },
       },
       animation: {
-        shimmer: 'shimmer 2s linear infinite',
         // Tailwind's `animate-pulse`, run a set number of times instead of forever.
         'attention-pulse': defaultTheme.animation.pulse.replace('infinite', String(ATTENTION_PULSES)),
         // Tailwind's `animate-spin`, run a set number of turns instead of forever.
@@ -307,11 +315,12 @@ const config = {
         'modal-enter': 'modal-enter var(--duration-modal) var(--ease-out-strong)',
         'title-pill-enter': 'title-pill-enter var(--duration-150) var(--ease-out-strong)',
         'modal-overlay-enter': 'fade-in var(--duration-modal) var(--ease-out-strong)',
+        // A just-created to-do's row lights up once and fades to its own background.
+        'todo-flash': 'todo-flash 1.6s ease-out',
       },
       keyframes: {
-        shimmer: {
-          '0%': { transform: 'translateX(-100%)' },
-          '100%': { transform: 'translateX(100%)' },
+        'todo-flash': {
+          '0%': { backgroundColor: 'color-mix(in srgb, var(--color-interactive-primary) 22%, transparent)' },
         },
         // Vertical "loading" light that sweeps up and down the working status bar.
         'status-working-sweep': {

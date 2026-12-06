@@ -112,6 +112,9 @@ const terminalResumeStateSchema = boundary.object({
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   wasInterrupted: boundary.optional(boundary.boolean),
   initialCommand: boundary.optional(boundary.string),
+  launchMode: boundary.optional(boundary.literal('wrapped')),
+  preserveLaunchCommand: boundary.optional(boundary.boolean),
+  sshHost: boundary.optional(boundary.string),
   agentType: boundary.optional(configuredAgentSchema),
   agentSessionId: boundary.optional(boundary.string),
   hasClaudeSessionId: boundary.optional(boundary.boolean),
@@ -121,6 +124,9 @@ function parseTerminalResumeState(value: ToolPanelState['customState']): {
   customResume?: CustomCommandResume | null;
   wasInterrupted?: boolean;
   initialCommand?: string;
+  launchMode?: 'wrapped';
+  preserveLaunchCommand?: boolean;
+  sshHost?: string;
   agentType?: ConfiguredAgentId;
   agentSessionId?: string;
   hasClaudeSessionId?: boolean;
@@ -1255,6 +1261,11 @@ export class SessionManager extends EventEmitter {
     this.db.clearSessionOutputs(id);
   }
 
+  /** Drops a Pane from memory only; its saved rows stay (a move back sets an archived Pane aside). */
+  forgetSession(id: string): void {
+    this.activeSessions.delete(id);
+  }
+
   markSessionAsViewed(id: string): void {
     const updatedDbSession = this.db.markSessionAsViewed(id);
     if (updatedDbSession) {
@@ -1378,7 +1389,8 @@ export class SessionManager extends EventEmitter {
 
     const projectEnv = await this.resolveProjectEnv(sessionId, teammatePaneCaller());
     for (const warning of projectEnv.warnings) addSessionLog(sessionId, 'warn', warning, label);
-    const options: CommandRunOptions = {};
+    // The person's own lines: a script in the worktree (build.cmd) may be named without a folder.
+    const options: CommandRunOptions = { localPrograms: true };
     if (label === 'Build') options.timeout = 0;
     if (Object.keys(projectEnv.env).length > 0) options.env = projectEnv.env;
 

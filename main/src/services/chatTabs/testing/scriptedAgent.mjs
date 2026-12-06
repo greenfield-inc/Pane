@@ -30,10 +30,17 @@
 //   call COMMAND        a tool call for COMMAND (not run) that stays in progress until cancelled
 //   abandon             ends its turn with a tool call left open (as some agents do on cancel), then
 //                       runs a silent turn of its own that sends nothing until stopped
+//   abandon-own         replies, then runs a turn of its own that ends with a tool call left open, then
+//                       another silent turn of its own that sends nothing until stopped
+//   own-call            replies, then runs a turn of its own whose tool call stays in progress until stopped
+//   overlap             runs a silent tool call until cancelled, and meanwhile a turn of its own starts and ends
 //   background          replies, then runs a turn of its own with no prompt open (as Claude does for a
 //                       finished background task), announced as an async task to a client that takes them
 //
+// SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD=1 runs a silent turn of its own shortly after each load.
+// SCRIPTED_AGENT_SKILLS=1 lists the skills simplify and audit, and answers every prompt with the parts it was sent.
 // SCRIPTED_AGENT_NO_STEERING=1 does not offer steering; SCRIPTED_AGENT_STEER_FAILS=1 answers each steer `failed` (as codex-acp can); SCRIPTED_AGENT_SIGNED_OUT=1 refuses every session with ACP authRequired; SCRIPTED_AGENT_LIST_FAILS=1 refuses session/list.
+// SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -45,6 +52,7 @@ const store = process.env.SCRIPTED_AGENT_STORE ?? path.join(process.cwd(), '.scr
 mkdirSync(store, { recursive: true });
 const file = id => path.join(store, `${id}.json`);
 const sessions = new Map();
+const SKILLS = process.env.SCRIPTED_AGENT_SKILLS === '1';
 /** Background tasks still running, by id: the session they belong to. Never persisted, as a real adapter's are not. */
 const liveTasks = new Map();
 let clientCapabilities = {};
@@ -96,6 +104,16 @@ const app = agent()
     sessions.set(params.sessionId, session);
     for (const update of session.updates) await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
     await commands(client, params.sessionId);
+    if (process.env.SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD === '1') {
+      // A silent turn of its own, soon after the load: sends nothing until stopped.
+      const send = update => client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+      setTimeout(() => void (async () => {
+        const asyncTaskId = `autonomous-turn-${randomUUID()}`;
+        await send({ sessionUpdate: 'async_task_spawned', asyncTaskId, name: 'Claude is working', taskType: 'turn', description: 'A background task finished.', showInTranscript: false, canStop: true });
+        while (!session.ownTurnStopped) await new Promise(resolve => setTimeout(resolve, 100));
+        await send({ sessionUpdate: 'async_task_state_update', asyncTaskId, state: 'stopped' });
+      })(), 200);
+    }
     return { configOptions: configOptions(session) };
   })
   .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
@@ -118,7 +136,7 @@ const app = agent()
     const all = readdirSync(store).filter(name => name.endsWith('.json')).flatMap(name => {
       const sessionId = name.slice(0, -'.json'.length);
       const saved = JSON.parse(readFileSync(file(sessionId), 'utf8'));
-      if (params.cwd && saved.cwd !== params.cwd) return [];
+      if (process.env.SCRIPTED_AGENT_LIST_IGNORES_CWD !== '1' && params.cwd && saved.cwd !== params.cwd) return [];
       const first = saved.updates.find(update => update.sessionUpdate === 'user_message_chunk' && update.content?.type === 'text');
       return [{ sessionId, cwd: saved.cwd, title: first?.content.text.slice(0, 80) ?? null, updatedAt: statSync(file(sessionId)).mtime.toISOString() }];
     }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -126,7 +144,7 @@ const app = agent()
     const page = all.slice(start, start + 2);
     return start + 2 < all.length ? { sessions: page, nextCursor: String(start + 2) } : { sessions: page };
   })
-  .onRequest(methods.agent.session.close, () => ({}))
+  .onRequest(methods.agent.session.close, () => new Promise(resolve => setTimeout(() => resolve({}), Number(process.env.SCRIPTED_AGENT_SLOW_CLOSE_MS ?? 0))))
   .onRequest('_session/async_task/stop', { parse: value => value }, async ({ params, client }) => {
     const session = sessions.get(params.sessionId);
     if (liveTasks.get(params.asyncTaskId) === params.sessionId && liveTasks.delete(params.asyncTaskId)) {
@@ -159,6 +177,14 @@ async function prompt({ params, client }) {
     const send = async update => { session.updates.push(update); persist(id); await client.notify(methods.client.session.update, { sessionId: id, update }); };
     // Each reply carries its own message id, as claude-agent-acp's live and replayed updates do.
     const say = async reply => { const messageId = randomUUID(); for (const chunk of reply.match(/[\s\S]{1,12}/g) ?? []) await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: chunk } }); };
+    const texts = params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []);
+    // As claude-agent-acp: no echo of a prompt, and the saved history of a run skill holds only its own part.
+    if (SKILLS) {
+      session.updates.push({ sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
+      persist(id);
+      await say(`Parts: ${JSON.stringify(params.prompt.map(part => part.type === 'text' ? part.text : part.type))}`);
+      return { stopReason: 'end_turn' };
+    }
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
     if (word === 'signout') throw RequestError.authRequired();
@@ -262,6 +288,14 @@ async function prompt({ params, client }) {
       await say(`Answer: ${JSON.stringify(response)}`);
       return { stopReason: 'end_turn' };
     }
+    // A turn of tool calls only, as a watcher wake with nothing to say; and one that says something, then ends on a tool call.
+    if (word === 'quiet' || word === 'progress') {
+      if (word === 'progress') await say('Checking the workers.');
+      const toolCallId = `tool-${randomUUID()}`;
+      await send({ sessionUpdate: 'tool_call', toolCallId, title: 'runpane inbox', kind: 'execute', status: 'in_progress', rawInput: { command: 'runpane inbox' } });
+      await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: { stdout: 'nothing new\n' } });
+      return { stopReason: 'end_turn' };
+    }
     if (word === 'plan') {
       await send({ sessionUpdate: 'plan', entries: [{ content: 'Read the code', priority: 'high', status: 'completed' }, { content: 'Write the fix', priority: 'high', status: 'in_progress' }] });
       await say('Planned.');
@@ -307,6 +341,47 @@ async function prompt({ params, client }) {
       })();
       return { stopReason: 'cancelled' };
     }
+    if (word === 'abandon-own') {
+      void (async () => {
+        await new Promise(resolve => setTimeout(resolve, 40));
+        const first = `autonomous-turn-${randomUUID()}`;
+        await send({ sessionUpdate: 'async_task_spawned', asyncTaskId: first, name: 'Claude is working', taskType: 'turn', description: 'A background task finished.', showInTranscript: false, canStop: true });
+        await send({ sessionUpdate: 'tool_call', toolCallId: `tool-${randomUUID()}`, title: 'sleep 30', kind: 'execute', status: 'in_progress' });
+        await send({ sessionUpdate: 'async_task_state_update', asyncTaskId: first, state: 'completed' });
+        await new Promise(resolve => setTimeout(resolve, 40));
+        const second = `autonomous-turn-${randomUUID()}`;
+        await send({ sessionUpdate: 'async_task_spawned', asyncTaskId: second, name: 'Claude is working', taskType: 'turn', description: 'A background task finished.', showInTranscript: false, canStop: true });
+        while (!session.ownTurnStopped) await new Promise(resolve => setTimeout(resolve, 100));
+        await send({ sessionUpdate: 'async_task_state_update', asyncTaskId: second, state: 'stopped' });
+      })();
+      await say('Started it.');
+      return { stopReason: 'end_turn' };
+    }
+    if (word === 'own-call') {
+      void (async () => {
+        await new Promise(resolve => setTimeout(resolve, 40));
+        const asyncTaskId = `autonomous-turn-${randomUUID()}`;
+        await send({ sessionUpdate: 'async_task_spawned', asyncTaskId, name: 'Claude is working', taskType: 'turn', description: 'A background task finished.', showInTranscript: false, canStop: true });
+        const toolCallId = `tool-${randomUUID()}`;
+        await send({ sessionUpdate: 'tool_call', toolCallId, title: 'sleep 30', kind: 'execute', status: 'in_progress' });
+        while (!session.ownTurnStopped) await new Promise(resolve => setTimeout(resolve, 100));
+        await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' });
+        await send({ sessionUpdate: 'async_task_state_update', asyncTaskId, state: 'stopped' });
+      })();
+      await say('Started it.');
+      return { stopReason: 'end_turn' };
+    }
+    if (word === 'overlap') {
+      const toolCallId = `tool-${randomUUID()}`;
+      await send({ sessionUpdate: 'tool_call', toolCallId, title: 'sleep 30', kind: 'execute', status: 'in_progress' });
+      const asyncTaskId = `autonomous-turn-${randomUUID()}`;
+      await send({ sessionUpdate: 'async_task_spawned', asyncTaskId, name: 'Claude is working', taskType: 'turn', description: 'A background task finished.', showInTranscript: false, canStop: true });
+      await send({ sessionUpdate: 'async_task_state_update', asyncTaskId, state: 'completed' });
+      await send({ sessionUpdate: 'agent_message_chunk', messageId: randomUUID(), content: { type: 'text', text: 'Own turn over.' } });
+      while (!session.cancelled) await new Promise(resolve => setTimeout(resolve, 100));
+      await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' });
+      return { stopReason: 'cancelled' };
+    }
     if (word === 'background') {
       void ownTurn(session, send);
       await say('Started it.');
@@ -331,7 +406,8 @@ async function prompt({ params, client }) {
 }
 
 async function commands(client, sessionId) {
-  await client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Compact the conversation' }, { name: 'review', description: 'Review changes', input: { hint: 'what to review' } }] } });
+  const skill = name => ({ name, description: `The ${name} skill`, _meta: { jetbrains: { air: { version: 1, kind: 'skill', skillPath: `/home/me/${name}/SKILL.md` } } } });
+  await client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'available_commands_update', availableCommands: [...(SKILLS ? [skill('simplify'), skill('audit')] : []), { name: 'compact', description: 'Compact the conversation' }, { name: 'review', description: 'Review changes', input: { hint: 'what to review' } }] } });
 }
 
 const connection = app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));

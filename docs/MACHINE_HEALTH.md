@@ -29,10 +29,14 @@ the last scan right away and never wait for a new one.
 | Free disk | under 20 GB | under 5 GB |
 | Memory, macOS | kernel pressure level 2 (`kern.memorystatus_vm_pressure_level`) | level 4 |
 | Memory, Linux | PSI `some avg60` of 10% (`/proc/pressure/memory`) | 30% |
-| Memory, Linux without PSI, and Windows | under 10% of memory available | under 5% |
+| Memory, Linux without PSI, and Windows | under 10% or 2 GB of memory available, whichever is larger | under 5% or 1 GB, whichever is larger |
 
 A memory level counts after two samples in a row, so a moment's spike raises
 nothing. Change the disk figures in Settings › Machine health.
+
+The critical disk figure also limits files sent to this computer (from the
+phone, a terminal or a chat): Pane refuses one whose rest would leave less free
+than that, before any more of it arrives, and says so with the numbers.
 
 ## What Pane may delete
 
@@ -42,7 +46,7 @@ asks, or only shows it.
 | Tier | Items | Rule |
 | --- | --- | --- |
 | 1 · automatic | Rollback copies and staged app copies of an update that a newer completed update replaced (the newest completed one always stays); Pane's own database migration backups once 30 days old and the database has opened cleanly since; archive cleanup jobs that failed (retried once a day) | Pane made it and nothing can use it now. Runs after each storage scan. Each run is listed under Recent cleanups. |
-| 2 · ask | Finished Panes (PR merged or closed, folder missing, or idle 14 days); folders at an archived Pane's path that git confirms were its worktree; agent temp folders of Panes that are gone, and agent temp items nobody touched for 2 days; scratch of paused Panes; pausing idle Panes under memory pressure; processes that left a Pane's tab; stopping or restarting a leaking process | A card or Resources lists each item with its size and reason. Archiving finished Panes, clearing agent temp, clearing paused scratch, removing archived Panes' folders and pausing idle Panes each have a switch in Settings › Machine health to do it automatically; every switch ships off. Pane never stops a process unless you choose to. |
+| 2 · ask | Finished Panes (PR merged or closed, folder missing, or idle 14 days); folders at an archived Pane's path that git confirms were its worktree; folders a failed worktree removal left at an archived Pane's path (git no longer lists them, they hold no checkout, and nothing in them changed for a day); agent temp folders of Panes that are gone, and agent temp items nobody touched for 2 days; scratch of paused Panes; pausing idle Panes under memory pressure; processes that left a Pane's tab; stopping or restarting a leaking process | A card or Resources lists each item with its size and reason. Archiving finished Panes, clearing agent temp, clearing paused scratch, removing archived Panes' folders and pausing idle Panes each have a switch in Settings › Machine health to do it automatically; every switch ships off. No switch covers folders a failed removal left behind: Pane removes those only when you choose Clear or run `runpane machine cleanup --kind orphaned-worktree-folder --yes`. Pane never stops a process unless you choose to. |
 | 3 · show only | Worktrees Pane did not create; files in Pane's data folder Pane did not write (such as database copies made by repair agents); other tools' data (`~/.claude`, `~/.codex`, npm cache, pnpm store, Xcode simulators); WSL disk images | Shown with size, owner and the command that frees it. Pane never deletes them, and `runpane machine cleanup` refuses them. |
 
 Before it touches anything, Pane checks again, right then:
@@ -56,7 +60,9 @@ Before it touches anything, Pane checks again, right then:
   and says why.
 - It checks again that the item still belongs to whom the scan said: an agent
   temp folder a newer Pane now uses, or a folder created at an archived Pane's
-  path after it was archived, is skipped.
+  path after it was archived, is skipped. A folder a failed removal left is
+  skipped once git lists it again, it holds a `.git`, or something in it
+  changed in the last day.
 - It stops a process only if its pid and start time still match what Pane
   saw, so a reused pid is never hit.
 
@@ -72,13 +78,26 @@ and Restore brings it back. A deleted file is gone once the delete finishes.
 
 ## Cards
 
-Pane raises five cards in Approvals, and inside the Pane window as a dialog.
-Each lists every item its action covers; Review in Resources lets you choose
-item by item.
+Cards are off by default: only a nearly full disk interrupts you
+([Turning cards and notifications on](#turning-cards-and-notifications-on)).
+Memory pressure never raises a card or a notification; it shows in Resources.
 
-- **Disk almost full**, with what Pane can free and Clean up.
-- **Memory is tight**, with what uses the most memory and Pause idle Panes
-  (Panes idle 2 hours, with the same skips as auto-pause).
+Pane raises four cards in Approvals. The disk card only warns and opens
+Resources. Each of the others lists every item its action covers; Review in
+Resources lets you choose item by item.
+
+Inside the Pane window, a waiting card also shows as a small popup in the
+bottom-left corner, with **Open Resources** and ✕. It never takes keyboard
+focus. A warning popup hides after Settings › Approvals › Updates hide after
+(6 seconds by default), held while the pointer is over the popups. A critical one (disk under the
+alert figure) is tinted red and stays until you dismiss it or
+the condition clears. ✕ dismisses it as on Notify's strip: the card keeps
+waiting in Approvals with every choice. Up to three popups stack, critical
+first.
+
+- **Disk space is low** (under the warning figure) and **Disk is almost full**
+  (under the alert figure), with the free space and Open Resources. Neither
+  offers a cleanup.
 - **A process keeps using more memory**, when one Pane process grew at least
   500 MB and 50% across the last 30 minutes and set a new high in every
   5-minute slice, named with its Pane and tab. Restart it (for a run script),
@@ -98,12 +117,62 @@ item by item.
   so it does not credit those to a Pane.
 
 A card shows once and again only after 6 hours or when it gets worse; Not now
-holds it for 24 hours. When disk or memory turns critical, a desktop
-notification also fires, following your notification settings. Ask an agent,
-on a card or on Resources, hands the items to the agent of a Session named
-"Clean up <machine>", starting that Session when none is open, and shows it.
-The agent runs on the machine the window is on when the items are about that
-machine, and on this computer otherwise (the window switches back to it).
+holds it for 24 hours. A disk card that turns critical replaces its
+warning card. A critical card whose level returns to normal leaves Approvals,
+closed with the reason, and the next time the level turns critical raises a
+new card. A warning card keeps waiting after the level recovers. When disk turns critical, a silent desktop
+notification also fires, following your notification settings, unless the
+card already floats over other apps; clicking it opens Resources. Ask an agent, on a card or on Resources, hands the items to the agent of
+a Session named "Clean up <machine>", starting that Session when none is open,
+and shows it. The agent runs on the machine the window is on when the items are
+about that machine, and on this computer otherwise (the window switches back to
+it).
+
+### Turning cards and notifications on
+
+Settings › Machine health › Cards and notifications turns the cards on. It is
+off by default, and once you set it, it is shared with your other computers the
+way the Approvals switch is ([Shared integration keys](SHARED_CREDENTIALS.md#the-approvals-switch)).
+A value you saved before the default changed stays. Off, Pane still raises the
+disk card and the desktop notification once per episode when free disk drops
+below the alert figure (5 GB by default). The episode ends when
+free space is back above the warning figure, or 2 GB above where it alerted. A
+linked computer's nearly full disk notifies here too. A card you answered Not now stays held
+for its 24 hours. Resources keeps showing everything, and the switches under Do
+it automatically keep working.
+
+## Other apps
+
+On Resources, the chevron beside **Other apps** under Memory opens the apps
+running outside Pane, biggest memory first, each with its memory and CPU. On
+macOS an app is its `.app` bundle with all its helpers, and each iOS simulator
+runtime counts as one app. A program outside a bundle (`node`, `claude`), and
+every program on Windows and Linux, is grouped by executable name: the group
+takes in every process of that name outside Pane, including ones started in
+other terminals. Everything another Pane instance runs counts with that Pane.
+Pane reads this list when you open it and with each refresh after that; it is
+not part of the per-minute sample. Locked processes under 1 MB are left out.
+
+The stop button beside an app ends all of its processes after you confirm
+once: Pane asks each to quit, then forces whatever still runs after 3 seconds
+(Windows ends them at once). Unsaved work in that app may be lost; for a group
+named by executable, the confirm says it reaches other terminals too. A lock
+replaces the button, with the reason, for:
+
+- system processes: another user's or the system's; macOS's own (an
+  executable under `/System`, `/usr` but not `/usr/local`, `/bin`, `/sbin` or
+  `/Library/Apple`, except the apps in `/System/Applications` and Safari);
+  Windows' own (under `C:\Windows`, or another session's); and on Linux the
+  desktop session (display servers, session managers, compositors and window
+  managers such as `ksmserver`, `sway` or `gnome-shell`, and their services);
+- on macOS, a process named without a path whose executable Pane can't read;
+- the iOS simulator: some of its helpers run outside the runtime, so quit it
+  from the Simulator app or with `xcrun simctl shutdown all`;
+- Pane itself, including another Pane instance and everything it runs;
+- any app Pane runs inside, such as the terminal that started it.
+
+The machine checks these again when the stop arrives, so a linked machine
+refuses them too. Pane never stops an app by itself.
 
 ## Other machines
 
@@ -111,9 +180,21 @@ The Resources header switches between this computer and every machine you
 linked. Each machine samples itself; Resources reads it over the link, and a
 cleanup you start runs on that machine, through its own checks, and its
 buttons say "Runs on" that machine. A machine on an older Pane shows "Update
-Pane on this machine to see its health", and an offline machine keeps its last
+Pane on this machine to see its health" (or, for a Pane from before the app
+list, "Update Pane on this machine to list its apps"), and an offline machine keeps its last
 numbers with their age, with its buttons off. Each machine's cards also show
 on every linked machine, titled with their machine's name.
+
+## To-dos and machine load
+
+While any [to-do](TODOS.md) is in progress or queued, its load gate reads
+machine-wide CPU and the memory pressure level above every 10 seconds. While
+the machine is busy it holds new to-do agents (they read Queued, and agent
+starts from a to-do's Session are refused with `machine_busy`), and under heavy
+load that lasts it pauses in-progress to-dos one at a time and resumes them
+later in the same conversations. The thresholds and floors are in
+[The load gate](TODOS.md#the-load-gate). Turn it off with **Hold to-do agents
+when this machine is busy** in Settings › Machine health (on by default).
 
 ## For agents
 
@@ -137,7 +218,7 @@ the Pane is archived.
 | --- | --- | --- | --- | --- |
 | Memory signal | kernel pressure level | available memory | PSI, else MemAvailable | the Windows host's |
 | Process memory | footprint for leaks, resident size elsewhere | working set | resident size | resident size, read inside the distro |
-| Deleting `node_modules` frees | only blocks that changed: Pane clones node_modules with APFS, so the listed size is an upper bound | its full size | its full size (less on btrfs or XFS reflinks) | space inside the WSL disk image |
+| Deleting `node_modules` frees | only blocks that changed: Pane clones node_modules with APFS, so the listed size is an upper bound | its full size; far less in a pnpm project, where Pane leaves node_modules to the install and most files are links into pnpm's store | its full size (less on btrfs or XFS reflinks); far less in a pnpm project, as on Windows | space inside the WSL disk image |
 
 The WSL disk image (`ext4.vhdx`) grows and does not shrink by itself. Resources
 lists it in tier 3 with its size. To shrink it, run `wsl --shutdown`, then
@@ -149,4 +230,6 @@ compact the disk as Microsoft documents (`Optimize-VHD`, or `diskpart` with
 `PANE_AGENT_TEMP_DIRS` (a path list) replaces the agent temp folders Pane
 reads, and `PANE_MEMORY_PRESSURE_TEST_LEVEL` (`ok`, `warning` or `critical`)
 sets the memory level one Pane instance reads, without signalling every app on
-the machine. Use them only with an isolated `PANE_DIR`.
+the machine. `PANE_CPU_LOAD_TEST_PERCENT` (0 to 100) does the same for the
+machine-wide CPU the to-do load gate reads, and `PANE_TODOS_TIME_SCALE` speeds
+up the to-do clock in unpackaged builds ([To-dos](TODOS.md#testing)). Use them only with an isolated `PANE_DIR`.

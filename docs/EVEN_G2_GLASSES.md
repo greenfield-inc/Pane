@@ -10,7 +10,7 @@ It talks straight to each of your computers over Tailscale, or through each comp
 ## What you need
 
 - G2 glasses (the R1 ring is optional; the temple touchpads do the same gestures).
-- The Even Realities app on your phone, and the Pane app ([iOS and Android](NATIVE_MOBILE.md)).
+- The Even Realities app on your phone, and the Pane iPhone app ([on the App Store](https://apps.apple.com/app/id6808839038)).
 - Each computer reachable from the Pane phone app in one of two ways:
   - paired with the phone by [QR code](QR_PAIRING.md); or
   - over Tailscale: Tailscale on the phone and the computer, signed in with the same login, and
@@ -160,7 +160,8 @@ Ambient mode is on by default. To turn it off, open Pane in the Even app on the 
 before: they stay on the screen you left and show no banners.
 
 With the app closed, Pane's phone alerts still reach the glasses through the Even app's
-notification mirroring, as the title only ("planner has a question").
+notification mirroring, as the title only: the question's headline, such as "Merge the desktop
+launch animation?".
 
 ## Revoke
 

@@ -7,18 +7,23 @@ import { settingDomId } from '../catalog';
 import { RemoteGroup } from '../RemoteGroup';
 import { CARD_ROW, CodelessAccessRows } from '../CodelessRemoteSettings';
 import { GlassesRows } from '../GlassesSettings';
+import { ReadOnlyPill } from '../../machines/ReadOnlyPill';
 import { ComputerRow } from '../computers/ComputerRow';
 import { PublicUrlField } from '../computers/PublicUrlField';
 import { useAddDeviceStore } from '../../addDevice/addDeviceStore';
+import { RelayLimitNotice } from '../../addDevice/RelayLimitNotice';
+import { useRelayCertificateLimit } from '../../../hooks/useRelayPairing';
 import { useMachines } from '../../../hooks/useMachines';
 import { useConfigStore } from '../../../stores/configStore';
 import { THIS_COMPUTER, type MachineEntry } from '../../../utils/machineList';
 import { cn } from '../../../utils/cn';
-import { ipcErrorMessage } from '../../../utils/ipcErrorMessage';
+import { ipcErrorCode, ipcErrorMessage } from '../../../utils/ipcErrorMessage';
 import { Dropdown } from '../../ui/Dropdown';
+import { Bone, Skeleton, LoadingStatus, useSkeletonHold } from '../../ui/Skeleton';
 import { computerRelayId } from '../../../../../shared/types/remoteComputers';
 import { relayCarrier } from '../../../utils/relayCarrier';
 import type { RemoteDaemonClientRecord } from '../../../../../shared/types/remoteDaemon';
+import { RELAY_DEVICE_COMMANDS, type RelayStatus } from '../../../../../shared/types/relay';
 import type { RemoteAccessSubviewId, SettingSaveState, SettingsSettingId } from '../../../types/settings';
 import type { RemoteAccessController } from '../useRemoteAccessSettings';
 
@@ -68,6 +73,7 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
     wrapConnect: controller.showChecklist,
   });
   const fetchConfig = useConfigStore((state) => state.fetchConfig);
+  const relayLimitUntil = useRelayCertificateLimit();
   const openAddDevice = useAddDeviceStore((state) => state.open);
   const requestedTab = settingRequest && tabHolding(settingRequest.setting);
   const [tab, setShownTab] = useState<RemoteAccessTab>(requestedTab ?? shownTab);
@@ -92,7 +98,9 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
     return relayId ? [relayId] : [];
   }));
   // Computers linked with this one that this one does not list (it reaches them no other way).
-  const linkedOnly = controller.config.host.clients.filter((client) => client.kind === 'computer' && !(client.computerId && listedRelayIds.has(client.computerId)));
+  const linkedOnly = controller.config.host.clients.filter((client) => client.kind === 'computer' && client.access !== 'read' && !(client.computerId && listedRelayIds.has(client.computerId)));
+  // Read-only computers only watch this one. They aren't linked, and their ids are their own claim, so each has its own row.
+  const watching = controller.config.host.clients.filter((client) => client.kind === 'computer' && client.access === 'read');
   const devices = controller.config.host.clients.filter((client) => client.kind !== 'computer').length;
   const tailnetName = tailnet?.ok ? tailnet.tailnet : null;
   const tailscaleSignedOut = tailnet?.ok === false;
@@ -135,12 +143,23 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
     }
   };
 
+  const setMine = async (computerId: string, mine: boolean | null): Promise<string | null> => {
+    try {
+      await window.electronAPI.invoke('computers:set-mine', { computerId, mine });
+      await fetchConfig();
+      return null;
+    } catch (cause) {
+      return `This is my computer was not saved: ${ipcErrorMessage(cause, "Pane couldn't write its settings")}. Try again.`;
+    }
+  };
+
   const unlink = (machine: MachineEntry) => {
     const computer = machine.computer;
     if (!computer) return;
     const relayId = computerRelayId(computer);
     setUnlinkOutcome(null);
-    if (!relayId) {
+    // A computer this one only watches isn't linked with it: forgetting it here is all there is.
+    if (!relayId || machine.readOnly) {
       // Main switches to this computer first when it is the active one.
       void controller.forgetComputer(computer.id).then(() => fetchConfig());
       return;
@@ -198,10 +217,8 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
         ))}
       </div>
 
+      {controller.loading && <LoadingStatus label="Loading Remote Pane status" />}
       <div role="tabpanel" id={`remote-panel-${tab}`} aria-labelledby={`remote-tab-${tab}`} className="space-y-8">
-        {controller.loading && (
-          <p className="text-sm text-text-tertiary" aria-live="polite">Loading Remote Pane status...</p>
-        )}
         {controller.error && (
           <ErrorBanner message={controller.error}>
             <Button type="button" variant="secondary" size="sm" onClick={() => void controller.reload()}>Retry</Button>
@@ -237,6 +254,8 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
                     onLink={() => openAddDevice('computer', { computerId: machine.computer?.id })}
                     onAddRoute={() => openAddDevice('computer', { computerId: machine.computer?.id })}
                     onReorder={(routeIds) => (machine.computer ? reorder(machine.computer.id, routeIds) : Promise.resolve(null))}
+                    onSetMine={(mine) => (machine.computer ? setMine(machine.computer.id, mine) : Promise.resolve(null))}
+                    tailscaleSignedOut={tailscaleSignedOut}
                     onUnlink={() => unlink(machine)}
                     onDetails={() => onOpenMachine(machine.id)}
                     localDetail={machine.kind === 'local'
@@ -268,11 +287,29 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
                 </div>
               </RemoteGroup>
             )}
+
+            {watching.length > 0 && (
+              <RemoteGroup
+                title="Watching this computer"
+                footnote="These computers see this one's Sessions, agents, transcripts and terminal output, and can't change anything on it."
+              >
+                <div id={linkedOnly.length === 0 ? settingDomId('remote-linked-computers') : undefined} data-setting-id={linkedOnly.length === 0 ? 'remote-linked-computers' : undefined} tabIndex={-1} className="divide-y divide-border-secondary outline-none">
+                  {watching.map((computer) => (
+                    <WatchingComputerRow key={computer.id} computer={computer} controller={controller} onOutcome={setUnlinkOutcome} />
+                  ))}
+                </div>
+              </RemoteGroup>
+            )}
           </>
         )}
 
         {tab === 'devices' && (
           <>
+            {relayLimitUntil && (
+              <div className="rounded-lg border border-border-secondary bg-surface-secondary p-4">
+                <RelayLimitNotice until={relayLimitUntil} onSetUpTailscale={() => setTab('tailscale')} />
+              </div>
+            )}
             <RemoteGroup
               title="Devices"
               scope={scope}
@@ -283,6 +320,7 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
             </RemoteGroup>
             <RemoteGroup title="Pane relay">
               <RelayAddressRow controller={controller} />
+              <RelayCertificateRow />
             </RemoteGroup>
           </>
         )}
@@ -421,14 +459,17 @@ function AddMachine({ controller, startAdding }: { controller: RemoteAccessContr
 
 /**
  * "Removed from A and B." plus, for computers that didn't answer, how to finish there. `unlinked`
- * names the computer being unlinked, which can itself be one that didn't answer.
+ * names the computer being unlinked, which can itself be one that didn't answer. A computer drops a
+ * read-only device by itself when it is next online.
  */
-function everywhereResult(subject: string, result: { removed: string[]; notReached: string[] }, unlinked?: string): string {
+function everywhereResult(subject: string, result: { removed: string[]; notReached: string[] }, unlinked?: string, readOnly = false): string {
   const join = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   const done = result.removed.length > 0 ? `${subject} from ${join(result.removed)}.` : '';
   const others = result.notReached.filter((name) => name !== unlinked);
   const one = others.length === 1;
-  const left = others.length > 0
+  const left = others.length > 0 && readOnly
+    ? ` ${join(others)} didn't answer, and ${one ? 'drops' : 'drop'} it when ${one ? "it's" : "they're"} next online.`
+    : others.length > 0
     ? ` ${join(others)} didn't answer and still ${one ? 'has' : 'have'} it. Remove it there in Settings › Remote Access once ${one ? "it's" : "they're"} back online.`
     : '';
   const itself = unlinked && result.notReached.includes(unlinked)
@@ -438,11 +479,13 @@ function everywhereResult(subject: string, result: { removed: string[]; notReach
 }
 
 /** Runs an "everywhere" command, then reloads the list; returns the line to show under the list. */
-async function runEverywhere(controller: RemoteAccessController, channel: string, args: { clientId: string } | { computerId: string }, subject: string, unlinked?: string): Promise<string> {
+async function runEverywhere(controller: RemoteAccessController, channel: string, args: { clientId: string } | { computerId: string }, subject: string, unlinked?: string, readOnly = false): Promise<string> {
   try {
     const result: { removed: string[]; notReached: string[] } = await window.electronAPI.invoke(channel, args);
-    return everywhereResult(subject, result, unlinked);
+    return everywhereResult(subject, result, unlinked, readOnly);
   } catch (cause) {
+    // A refusal that says what to do is shown as it is.
+    if (ipcErrorCode(cause) === 'ERR_READ_ONLY_SHARER_UNREACHABLE') return ipcErrorMessage(cause, '');
     return `Nothing was removed: ${ipcErrorMessage(cause, "Pane couldn't reach your other computers")}. Try again.`;
   } finally {
     void controller.reload();
@@ -459,6 +502,12 @@ function PhoneRows({ controller, here }: { controller: RemoteAccessController; h
   const recordIds = new Set(records.map((client) => client.id));
   const unpaired = live.filter((client) => !client.clientId || !recordIds.has(client.clientId));
   const lastUsed = (at?: string) => (at ? `Last used ${new Date(at).toLocaleString()}` : 'Never used');
+  const empty = paired.length === 0 && unpaired.length === 0;
+  // Rows stay direct children of the card, whose divide-y draws the lines between them.
+  const { holding, reveal } = useSkeletonHold(empty && controller.loading);
+  const rowClass = reveal ? 'skeleton-reveal' : undefined;
+
+  if (holding) return <PhoneRowSkeleton />;
 
   return (
     <>
@@ -466,9 +515,18 @@ function PhoneRows({ controller, here }: { controller: RemoteAccessController; h
         const connected = live.some((entry) => entry.clientId === client.id);
         const detail = [connected ? 'Connected now' : lastUsed(client.lastUsedAt), client.linkedBy && `Added by ${client.linkedBy}`].filter(Boolean).join(' · ');
         return (
-          <PhoneRow key={client.id} title={client.label} detail={detail}>
+          <PhoneRow key={client.id} title={client.label} readOnly={client.access === 'read'} detail={detail} className={rowClass}>
             {connected && <Button type="button" variant="ghost" size="sm" disabled={controller.busy} onClick={() => controller.disconnectClients([client.id])}>Disconnect</Button>}
-            <Dropdown
+            {client.access === 'read' ? (
+              // Read-only access is one grant across your computers, so there is one way to take it back.
+              <Button type="button" variant="ghost" size="sm" aria-label={`Remove ${client.label}`} disabled={controller.busy}
+                onClick={() => {
+                  setOutcome(null);
+                  void runEverywhere(controller, RELAY_DEVICE_COMMANDS.removePhoneEverywhere, { clientId: client.id }, `Removed ${client.label}`, undefined, true).then(setOutcome);
+                }}>
+                Remove
+              </Button>
+            ) : <Dropdown
               menuLabel={`Remove ${client.label}`}
               position="bottom-right"
               width="lg"
@@ -498,34 +556,53 @@ function PhoneRows({ controller, here }: { controller: RemoteAccessController; h
                   },
                 },
               ]}
-            />
+            />}
           </PhoneRow>
         );
       })}
       {unpaired.map(({ id, clientId, deviceLabel, label, remoteAddress }) => (
-        <PhoneRow key={id} title={deviceLabel ?? label ?? remoteAddress ?? 'A device'} detail="Connected now">
+        <PhoneRow key={id} title={deviceLabel ?? label ?? remoteAddress ?? 'A device'} detail="Connected now" className={rowClass}>
           {clientId && (
             <Button type="button" variant="ghost" size="sm" disabled={controller.busy} onClick={() => controller.disconnectClients([clientId])}>Disconnect</Button>
           )}
         </PhoneRow>
       ))}
-      {paired.length === 0 && unpaired.length === 0 && (
-        <p className={`text-sm text-text-tertiary ${CARD_ROW}`}>No phones yet. Pair one to use Pane from anywhere.</p>
+      {empty && (
+        <p className={cn('text-sm text-text-tertiary', CARD_ROW, rowClass)}>No phones yet. Pair one to use Pane from anywhere.</p>
       )}
       {outcome && <p className={`text-xs text-text-secondary ${CARD_ROW}`} role="status">{outcome}</p>}
     </>
   );
 }
 
-function PhoneRow({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
+/** A PhoneRow while the paired phones load. */
+function PhoneRowSkeleton() {
   return (
-    <div className={cn('flex items-center justify-between gap-3', CARD_ROW)}>
+    <Skeleton className={cn('flex items-center justify-between gap-3', CARD_ROW)}>
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-surface-secondary"><Bone className="h-4 w-4" /></span>
+        <div className="min-w-0 flex-1">
+          <div className="flex h-5 items-center"><Bone className="h-3.5 w-32" /></div>
+          <div className="flex h-4 items-center"><Bone className="h-3 w-44" /></div>
+        </div>
+      </div>
+      <Bone className="h-8 w-20 rounded-button" />
+    </Skeleton>
+  );
+}
+
+function PhoneRow({ title, detail, readOnly = false, className, children }: { title: string; detail: string; readOnly?: boolean; className?: string; children: ReactNode }) {
+  return (
+    <div className={cn('flex items-center justify-between gap-3', CARD_ROW, className)}>
       <div className="flex min-w-0 items-center gap-3">
         <span className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-surface-secondary text-text-secondary" aria-hidden="true">
           <Smartphone className="h-4 w-4" />
         </span>
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-text-primary">{title}</p>
+          <p className="flex items-center gap-2 text-sm font-medium text-text-primary">
+            <span className="truncate">{title}</span>
+            {readOnly && <ReadOnlyPill />}
+          </p>
           <p className="truncate text-xs text-text-tertiary">{detail}</p>
         </div>
       </div>
@@ -582,6 +659,72 @@ function LinkedComputerRow({ computer, controller, onOutcome }: { computer: Remo
         )}
       </div>
     </div>
+  );
+}
+
+/** A computer that only watches this one. Removing it takes back every token it got from this computer's link. */
+function WatchingComputerRow({ computer, controller, onOutcome }: { computer: RemoteDaemonClientRecord; controller: RemoteAccessController; onOutcome: (line: string | null) => void }) {
+  const [busy, setBusy] = useState(false);
+  const connected = controller.hostState.connectedClients.some((entry) => entry.clientId === computer.id);
+  const detail = [connected ? 'Connected now' : computer.lastUsedAt ? `Last used ${new Date(computer.lastUsedAt).toLocaleString()}` : 'Never used', computer.linkedBy && `Added by ${computer.linkedBy}`].filter(Boolean).join(' · ');
+  return (
+    <div className={cn('flex items-center justify-between gap-3', CARD_ROW)} data-testid={`watching-${computer.label}`}>
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-surface-secondary text-text-secondary" aria-hidden="true">
+          <Monitor className="h-4 w-4" />
+        </span>
+        <div className="min-w-0">
+          <p className="flex items-center gap-2 text-sm font-medium text-text-primary">
+            <span className="truncate">{computer.label}</span>
+            <ReadOnlyPill />
+          </p>
+          <p className="truncate text-xs text-text-tertiary">{detail}</p>
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={`Remove ${computer.label}`}
+        loading={busy}
+        onClick={() => {
+          setBusy(true);
+          onOutcome(null);
+          void runEverywhere(controller, RELAY_DEVICE_COMMANDS.removePhoneEverywhere, { clientId: computer.id }, `Removed ${computer.label}`, undefined, true).then((line) => {
+            setBusy(false);
+            onOutcome(line);
+          });
+        }}
+      >
+        Remove
+      </Button>
+    </div>
+  );
+}
+
+const certificateDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+/** Which CA issued this computer's relay certificate, and until when; nothing until it has one. */
+function RelayCertificateRow() {
+  const [certificate, setCertificate] = useState<RelayStatus['certificate']>(null);
+  useEffect(() => {
+    let current = true;
+    window.electronAPI.invoke('relay:status').then(
+      (status: RelayStatus) => { if (current) setCertificate(status.certificate); },
+      () => undefined,
+    );
+    const off = window.electronAPI.events.onRelayStatusChanged((status) => setCertificate(status.certificate));
+    return () => { current = false; off(); };
+  }, []);
+  if (!certificate) return null;
+  return (
+    <SettingRow
+      label="Certificate"
+      description={`Issued by ${certificate.issuer}. Pane renews it on ${certificateDate(certificate.renewAt)}.`}
+      className={CARD_ROW}
+    >
+      <span className="text-sm text-text-secondary sm:text-right">Valid until {certificateDate(certificate.notAfter)}</span>
+    </SettingRow>
   );
 }
 

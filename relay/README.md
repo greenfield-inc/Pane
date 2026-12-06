@@ -59,9 +59,9 @@ Every flag also reads the environment variable in brackets.
 | `--listen` [`PANE_RELAY_LISTEN`] | `0.0.0.0:443` (`127.0.0.1:8443` with `--dev`) | TLS listen address |
 | `--cert`, `--key` [`PANE_RELAY_CERT`, `PANE_RELAY_KEY`] | | PEM certificate and key for `<D>` and `<region>.relay.<D>`; win over `--acme-cache` |
 | `--acme-cache` [`PANE_RELAY_ACME_CACHE`] | | Get the certificate from an ACME CA with DNS-01 and keep the account, key and certificate in this folder (mode 0600); renewed with a third of its lifetime left, without a restart |
-| `--acme-email` [`PANE_RELAY_ACME_EMAIL`] | | Contact email for the ACME account |
+| `--acme-email` [`PANE_RELAY_ACME_EMAIL`] | | Contact email for the relay's ACME account, and for every computer's Google Trust Services account (use a role mailbox) |
 | `--acme-directory` [`PANE_RELAY_ACME_DIRECTORY`] | Let's Encrypt production | ACME directory URL; staging is `https://acme-staging-v02.api.letsencrypt.org/directory` |
-| `--caa-issuer` [`PANE_RELAY_CAA_ISSUER`] | `letsencrypt.org` | Helper role: the CA named in CAA records. `<D>` allows it and no wildcard; each `<id>.<D>` allows it, wildcard included, through DNS-01 only. Set it to your CA's domain with `--acme-directory`, or empty to serve no CAA |
+| `--caa-issuer` [`PANE_RELAY_CAA_ISSUER`] | `letsencrypt.org,pki.goog` | Helper role: the CAs named in CAA records, comma-separated (Let's Encrypt and Google Trust Services). `<D>` allows them and no wildcard; each `<id>.<D>` allows them, wildcard included, through DNS-01 only. Add your CA's domain to the list with `--acme-directory` (computers still order from Let's Encrypt and Google Trust Services), or set it empty to serve no CAA |
 | `--dev` [`PANE_RELAY_DEV`] | off | Generate a self-signed certificate when `--cert`/`--key` are absent |
 | `--relays` [`PANE_RELAY_RELAYS`] | this region | `us=us.relay.D,eu=eu.relay.D` for `GET /v1/relays` |
 | `--public-ip` [`PANE_RELAY_PUBLIC_IP`] | | IPv4 that DNS returns for `<D>` and for regions without `--region-ip` |
@@ -75,10 +75,10 @@ Every flag also reads the environment variable in brackets.
 | `--direct-quic` [`PANE_RELAY_DIRECT_QUIC`] | off | UDP address for QUIC address discovery on direct paths; clients expect port 7842, such as `0.0.0.0:7842` |
 | `--blocklist` [`PANE_RELAY_BLOCKLIST`] | | File of blocked ids, one per line, reread every 5 s when it changes |
 | `--max-connections` | 20000 | Total open client connections |
-| `--limit-bytes-per-min` | 50000000 | Per computer and client address, and per client address on the iroh relay; that address is slowed above it and refused above twice it |
-| `--limit-conns-per-min` | 100 | New connections, counted like `--limit-bytes-per-min` |
-| `--limit-ip-bytes-per-min` | 200000000 | Per client address across all computers; slowed above it, refused above twice it |
-| `--limit-ip-conns-per-min` | 400 | New connections, counted like `--limit-ip-bytes-per-min` |
+| `--limit-mbit-per-sec` | 500 | Sustained traffic per computer and client address, and per client address on the iroh relay; past it that address is slowed to this rate, never cut off |
+| `--limit-conns-per-min` | 100 | New connections, counted like `--limit-mbit-per-sec`; slowed above it, refused above twice it |
+| `--limit-ip-mbit-per-sec` | 1000 | Sustained traffic per client address across all computers and the iroh relay; slowed to this rate past it. Half of an `e2-small` relay's 2 Gbit/s, so one address cannot fill a relay |
+| `--limit-ip-conns-per-min` | 400 | New connections per client address across all computers; slowed above it, refused above twice it |
 | `--limit-agent-conns-per-min` | 60 | Control connections per address (IPv6 per /56); slowed above it, refused above twice it |
 | `--limit-new-ids-per-hour` | 20 | Computers new to this relay per address (IPv6 per /56); refused above it |
 | `--max-computers` | 250000 | Computers the registry holds; a new one replaces the one offline longest, and is refused only when all are online |
@@ -88,6 +88,10 @@ Every flag also reads the environment variable in brackets.
 | `--apns-topic` [`PANE_RELAY_APNS_TOPIC`] | `com.dcouple.pane.mobile` | The app's bundle id, sent as `apns-topic` |
 | `--fcm-service-account` [`PANE_RELAY_FCM_SERVICE_ACCOUNT`] | | Firebase service account JSON key |
 | `--fcm-project` [`PANE_RELAY_FCM_PROJECT`] | | Firebase project id. Alone, Android alerts use the access token of the service account attached to the Google Compute Engine VM, from the metadata server, with no key file. With `--fcm-service-account`, overrides that key's project. With neither flag, Android alerts answer `unconfigured` |
+| `--eab-project` [`PANE_RELAY_EAB_PROJECT`] | | Google Cloud project whose Public CA API mints computers' one-time EAB keys for Google Trust Services, the CA computers fall back to when Let's Encrypt refuses. Needs `--acme-email`, which computers register their accounts with. Uses the VM's service account through the metadata server, which needs `roles/publicca.externalAccountKeyCreator` and the `cloud-platform` scope. Without it, `eab` frames answer `unconfigured` |
+| `--usage-project` [`PANE_RELAY_USAGE_PROJECT`] | | Google Cloud project whose Cloud Logging gets the hourly `relay usage` line (log `pane-relay-usage`), written with the VM's service account through the metadata server, which needs `roles/logging.logWriter`. Without it the line goes to the relay's own log only |
+| `--limit-eab-per-day` [`PANE_RELAY_LIMIT_EAB_PER_DAY`] | 3 | EAB keys per computer a day; then `throttled`. A failed mint doesn't count |
+| `--limit-eab-per-hour` [`PANE_RELAY_LIMIT_EAB_PER_HOUR`] | 20 | EAB keys an hour across this relay's computers; then `throttled`. Four relays at the default stay under Google Trust Services' 100 new accounts an hour per project |
 | `--limit-alerts-per-hour` | 60 | Per computer, over a sliding hour; then `throttled` |
 | `--limit-alerts-per-token-per-hour` | 30 | Per device token across all computers, over a sliding hour; then `throttled` |
 
@@ -104,3 +108,10 @@ port 443 or 53 as non-root works with Docker's default network (it allows
 unprivileged low ports); with host networking, grant `CAP_NET_BIND_SERVICE` or
 listen on a high port behind a port forward. On SIGTERM the relay sends
 `close shutdown` to every computer before exiting.
+
+When it starts, once an hour, and at shutdown, the relay logs a
+`relay usage` line with counts only: computers connected and seen in the
+last 24 hours, and the devices and connections that reach them through it.
+With `--usage-project` it also writes that line, and nothing else, to Cloud
+Logging; see
+[deploy/RUNBOOK.md](deploy/RUNBOOK.md#watch).

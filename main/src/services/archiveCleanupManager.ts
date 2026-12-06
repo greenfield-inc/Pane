@@ -23,6 +23,16 @@ const RETRYABLE_CLEANUP_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'
 type CleanupStore = Pick<DatabaseService, 'getArchiveCleanupJobs' | 'saveArchiveCleanupJob' | 'getSession'>;
 type CleanupSessions = Pick<SessionManager, 'getProjectContextByProjectId' | 'runArchiveScript'>;
 
+/**
+ * The worktree folder a job has not finished removing: at its own path until it is moved, then in
+ * quarantine. None once only the Pane's artifacts are left (the worktree is gone by then), or when
+ * the job never removes a worktree.
+ */
+function remainingFolder(job: ArchiveCleanupJob): string | undefined {
+  if (!job.removeWorktree || job.phase === 'artifacts') return undefined;
+  return (job.phase === 'purge' ? job.quarantine : job.source) || undefined;
+}
+
 /** Explicit intents only. There is deliberately no scan of archived sessions. */
 export class ArchiveCleanupManager {
   private jobs = new Map<string, ArchiveCleanupJob>();
@@ -75,7 +85,7 @@ export class ArchiveCleanupManager {
       repository: `artifacts:${session.id}`, quarantine: '', gitDirectory: '', identity: '',
       removeWorktree, externalRemovalApproved, status: 'queued', phase: 'script',
       scriptStarted: false, scriptFinished: false, attempts: 0, nextAttempt: 0,
-      startTime: new Date().toISOString(), endTime: undefined, error: undefined, processes: undefined,
+      startTime: new Date().toISOString(), endTime: undefined, error: undefined, errorCode: undefined, processes: undefined,
     };
     if (!removeWorktree) return job;
     try {
@@ -144,8 +154,17 @@ export class ArchiveCleanupManager {
 
   start(): void {
     for (const job of this.jobs.values()) {
-      if (job.status === 'completed' || job.status === 'failed') continue;
-      if (job.scriptStarted && !job.scriptFinished) {
+      if (job.status === 'completed') continue;
+      const interruptedScript = job.scriptStarted && !job.scriptFinished;
+      if (job.status === 'failed') {
+        // A folder something held open: whatever held it has usually gone with the last Pane
+        // process (Pane's own handles always have), so one more try needs no click.
+        if (interruptedScript || !RETRYABLE_CLEANUP_CODES.has(job.errorCode ?? '')) continue;
+        job.attempts = 0;
+        job.nextAttempt = 0;
+        job.endTime = undefined;
+      }
+      if (interruptedScript) {
         this.fail(job, new Error('Archive script was interrupted. Retry cleanup explicitly skips the interrupted script.'));
       } else {
         job.status = 'queued';
@@ -176,6 +195,7 @@ export class ArchiveCleanupManager {
     job.attempts = 0;
     job.nextAttempt = 0;
     job.endTime = undefined;
+    job.errorCode = undefined;
     this.save(job);
     const teardown = this.teardownCallbacks.get(sessionId)
       ?? (this.teardownSession ? (tracker: ArchiveProcessTracker) => this.teardownSession!(sessionId, tracker) : undefined);
@@ -205,17 +225,29 @@ export class ArchiveCleanupManager {
   getTasks(): ArchiveProgressTask[] {
     const jobs = [...this.jobs.values()];
     const recentCompleted = jobs.filter(job => job.status === 'completed').slice(-10);
+    const now = Date.now();
     return [...jobs.filter(job => job.status !== 'completed'), ...recentCompleted].map(job => ({
       sessionId: job.sessionId, sessionName: job.sessionName, worktreeName: job.worktreeName, projectName: job.projectName,
-      status: this.waitingForTeardown.has(job.sessionId) ? 'pending' : job.status === 'running'
-        ? job.phase === 'script' ? 'running-archive-script' : job.phase === 'artifacts' ? 'cleaning-artifacts' : 'removing-worktree'
-        : job.status,
+      status: this.taskStatus(job, now),
       startTime: job.startTime, endTime: job.endTime, error: job.error,
       trashDeletion: job.phase === 'purge' ? 'pending' : job.status === 'completed' ? 'done' : undefined,
       cleanupId: job.id, attempts: job.attempts, nextAttempt: job.nextAttempt || undefined,
-      remainingPath: job.phase === 'purge' ? job.quarantine : job.source,
+      remainingPath: remainingFolder(job),
       interruptedScript: job.scriptStarted && !job.scriptFinished,
     }));
+  }
+
+  /**
+   * A purge runs in short batches, and the job goes back to `queued` between
+   * them so other repositories get a turn. Only a job that hasn't started, or
+   * one waiting out a retry, reads as queued; any other keeps showing its
+   * phase, so the row doesn't flip between "Queued" and "Removing worktree".
+   */
+  private taskStatus(job: ArchiveCleanupJob, now: number): ArchiveProgressTask['status'] {
+    if (this.waitingForTeardown.has(job.sessionId)) return 'pending';
+    const between = job.status === 'queued' && job.phase !== 'script' && job.nextAttempt <= now;
+    if (job.status !== 'running' && !between) return job.status;
+    return job.phase === 'script' ? 'running-archive-script' : job.phase === 'artifacts' ? 'cleaning-artifacts' : 'removing-worktree';
   }
 
   private save(job: ArchiveCleanupJob): void {
@@ -235,7 +267,12 @@ export class ArchiveCleanupManager {
   private fail(job: ArchiveCleanupJob, cause: unknown): void {
     this.purgeCursors.delete(job.id);
     job.status = 'failed';
-    job.error = (cause instanceof Error ? cause.message : String(cause)).slice(0, 2000);
+    job.errorCode = archiveErrorCode(cause);
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    const remaining = remainingFolder(job);
+    job.error = (RETRYABLE_CLEANUP_CODES.has(job.errorCode ?? '') && remaining
+      ? `Something still has a file open in ${remaining}, so the folder is still on disk (${reason}). Close what is using it, then choose Retry cleanup; Pane also retries when it next starts.`
+      : reason).slice(0, 2000);
     job.endTime = new Date().toISOString();
     this.save(job);
   }
@@ -358,6 +395,7 @@ export class ArchiveCleanupManager {
         job.status = 'completed';
         job.endTime = new Date().toISOString();
         job.error = undefined;
+        job.errorCode = undefined;
         this.save(job);
       }
     } catch (error) {
@@ -397,6 +435,8 @@ export class ArchiveCleanupManager {
       }
       if (await directoryIdentity(job.source) !== job.identity) throw new Error('Worktree identity changed before detach');
       await archiveFs.rename(job.source, job.quarantine);
+      // Archive reports the worktree removed from here on, so look rather than trust the call.
+      if (await directoryIdentity(job.source) !== undefined) throw new Error(`The worktree folder is still at ${job.source} after it was moved`);
     } else if (quarantine !== undefined && quarantine !== job.identity) {
       throw new Error('Quarantine directory identity changed');
     }

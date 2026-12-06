@@ -430,6 +430,45 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     }
   });
 
+  describe('which Windows ConPTY a Git Bash tab starts on', () => {
+    beforeEach(() => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: 'bash.exe', name: 'gitbash', args: [] });
+    });
+
+    async function startedOnBundledConpty(id: string, customState: TerminalPanelState): Promise<boolean | undefined> {
+      const panel = makePanel(id);
+      panel.state.customState = customState;
+      await startTerminal(panel);
+      return ptyHost.spawnOptions.at(-1)?.bundledConpty;
+    }
+
+    it('keeps a plain terminal on the built-in one', async () => {
+      expect(await startedOnBundledConpty('plain-git-bash', {})).toBe(false);
+    });
+
+    it('keeps a plain terminal on the built-in one after the person ran an agent in it by hand', async () => {
+      // What Pane saves when it notices the agent: no launch command of its own.
+      const detected: TerminalPanelState = { agentType: 'claude', agentDetection: 'process', isCliPanel: true, isCliReady: true, launchMode: 'wrapped' };
+      expect(await startedOnBundledConpty('hand-run-agent', detected)).toBe(false);
+      expect(await startedOnBundledConpty('hand-run-agent-screen', { ...detected, agentDetection: 'screen' })).toBe(false);
+      expect(databaseService.getPanel('hand-run-agent')?.state.customState?.agentLaunch).toBeUndefined();
+    });
+
+    it('starts a tab Pane launches an agent in on the bundled one, and saves that with the tab', async () => {
+      expect(await startedOnBundledConpty('agent-tab', { initialCommand: 'claude' })).toBe(true);
+      expect(databaseService.getPanel('agent-tab')?.state.customState?.agentLaunch).toBe('claude');
+    });
+
+    it('keeps a wrapper-launched agent tab on the bundled one after a restart, when detection has replaced how the agent is known', async () => {
+      const wrapper: TerminalPanelState = { initialCommand: 'my-launcher run', agentType: 'codex', agentDetection: 'declared', launchMode: 'wrapped' };
+      expect(await startedOnBundledConpty('wrapper-tab', wrapper)).toBe(true);
+      const saved = databaseService.getPanel('wrapper-tab')?.state.customState;
+      expect(saved?.agentLaunch).toBe('my-launcher run');
+      expect(await startedOnBundledConpty('wrapper-tab-restarted', { ...saved, agentDetection: 'process' })).toBe(true);
+    });
+  });
+
   it.each([
     { command: 'bash -lc "opencode --auto"', usePtyHost: true },
     { command: 'env -- opencode --auto', usePtyHost: true },
@@ -1096,6 +1135,59 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     ptyHost.latest().emit(output);
     expect(events.filter(event => event.channel === 'terminal:output')).toHaveLength(wasVisible ? 0 : 1);
     manager.acknowledgeBytes(panel.id, output.length);
+  });
+
+  it('gives each terminal its own OSC 7577 token, never one Pane inherited', async () => {
+    const spawn = vi.spyOn(ptyHost, 'spawn');
+    vi.stubEnv('OSC7577_TOKEN', 'the-token-of-the-terminal-pane-runs-in');
+    await startTerminal(makePanel('token-panel-a'));
+    await startTerminal(makePanel('token-panel-b'));
+    const tokens = spawn.mock.calls.map(call => call[0].env.OSC7577_TOKEN);
+    expect(tokens).toHaveLength(2);
+    for (const token of tokens) expect(token).toMatch(/^[A-Za-z0-9_-]{22,64}$/);
+    expect(new Set([...tokens, 'the-token-of-the-terminal-pane-runs-in']).size).toBe(3);
+  });
+
+  it('after a restart, types the helper line for a saved resume record at the first prompt, and only for an agent it knows', async () => {
+    const user = os.userInfo().username;
+    const agent = makePanel('resume-agent-panel');
+    agent.state.customState = { programResume: { argv: ['claude', '--resume', 'it\'s; $(id)'], pid: 7, time: 1, user } };
+    const { handle } = await startTerminal(agent);
+    handle.emit('$ ');
+    await vi.waitFor(() => expect(handle.written.join('')).toContain('pane-resume'), { timeout: 5_000 });
+    const typed = handle.written.join('');
+    expect(typed).toMatch(/(?:sh|pane-node) .*pane-resume\.(?:sh|cjs).*resume-agent-panel\.args.*resume-agent-panel\.note.*\r$/s);
+    // Not one word of the command is typed: the helper reads it from the file.
+    expect(typed).not.toContain('claude');
+    expect(typed).not.toContain('$(id)');
+    const resumeFile = (name: string) => fs.readFileSync(path.join(getAppDirectory(), 'shell', 'resume', name), 'utf8');
+    expect(resumeFile('resume-agent-panel.args')).toBe('\nclaude\n--resume\nit\'s; $(id)\n');
+    expect(resumeFile('resume-agent-panel.note')).toContain('Resuming what this tab ran before Pane restarted: claude --resume "it\'s; $(id)"');
+    // SAFETY: makePanel builds a terminal panel, whose custom state is TerminalPanelState.
+    expect((agent.state.customState as TerminalPanelState).programResume).toBeUndefined();
+
+    // Any other program: the typed line only prints what it asked for and how to run it.
+    const other = makePanel('resume-other-panel');
+    other.state.customState = { programResume: { argv: ['nvim', '-S', 'session.vim'], pid: 7, time: 1, user } };
+    const started = await startTerminal(other);
+    started.handle.emit('$ ');
+    await vi.waitFor(() => expect(started.handle.written.join('')).toContain('pane-resume'), { timeout: 5_000 });
+    expect(started.handle.written.join('')).toMatch(/(?:sh|pane-node) \S+ - \S*resume-other-panel\.note\S*\r$/);
+    expect(resumeFile('resume-other-panel.note')).toContain('nvim -S session.vim');
+    expect(resumeFile('resume-other-panel.args')).toBe('\nnvim\n-S\nsession.vim\n');
+    // SAFETY: makePanel builds a terminal panel, whose custom state is TerminalPanelState.
+    expect((other.state.customState as TerminalPanelState).programResume).toBeUndefined();
+  }, 15_000);
+
+  it('restarts an agent tab with Pane\'s own command, not a resume record its program left', async () => {
+    const panel = makePanel('resume-cli-panel');
+    panel.state.customState = { initialCommand: 'codex', agentType: 'codex', programResume: { argv: ['codex', 'resume', 'abc'], pid: 7, time: 1, user: os.userInfo().username } };
+    const { handle } = await startTerminal(panel);
+    handle.emit('$ ');
+    await vi.waitFor(() => expect(handle.written.join('')).toContain('codex'), { timeout: 5_000 });
+    expect(handle.written.join('')).not.toContain('pane-resume');
+    // SAFETY: makePanel builds a terminal panel, whose custom state is TerminalPanelState.
+    expect((panel.state.customState as TerminalPanelState).programResume).toBeUndefined();
   });
 
   it('exports a worker\'s Session folder as PANE_SESSION_DIR without giving it the orchestrator role', async () => {

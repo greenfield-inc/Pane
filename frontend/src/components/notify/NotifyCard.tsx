@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowUp, Bell, Check, Clock, ExternalLink, Info, ShieldCheck, X } from 'lucide-react';
-import type { NotifyAnswer, NotifyChoice, NotifyCommand, NotifyItem, NotifyRemindAfter } from '../../../../shared/types/notify';
+import { ArrowUp, Bell, Check, Clock, ExternalLink, Info, Loader2, ShieldCheck, X } from 'lucide-react';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyCommand, type NotifyItem, type NotifyRemindAfter } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
 import { useDraftChoice } from '../../stores/approvalColumnStore';
 import { canReplyAlone } from '../approvals/approvalCard';
+import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { cn } from '../../utils/cn';
-import { askedBy, cardAnswer, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
+import { askedBy, cardAnswer, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
 import { ClampedText } from './ClampedText';
 import { HealthCardBody } from '../machineHealth/HealthCardBody';
 import { isHealthCard, remoteMachineName, reviewHealthCard, type HealthNotifyItem } from '../machineHealth/healthCardActions';
+import { endsTextSelection, notePress } from '../../utils/textSelection';
 
 /** The compact strip shows this many choices, then More. */
 const COMPACT_CHOICE_LIMIT = 4;
@@ -85,7 +87,16 @@ export function NotifyCard(props: NotifyCardProps) {
 
 // --- Shared pieces ---
 
-function cardShell(form: NotifyCardForm, narrow?: boolean, className?: string): string {
+/**
+ * Every card's root is a focus target: when Dismiss (or an answer) removes the card that held the
+ * focus, the surface hands it to the card shown next (the card itself, not a choice, so Enter can't answer).
+ */
+export const CARD_FOCUS_TARGET = '[data-notify-focus-target]';
+const cardFocus = { tabIndex: -1, 'data-notify-focus-target': '' } as const;
+const CARD_FOCUS_RING = 'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle';
+
+function cardShell(form: NotifyCardForm, narrow?: boolean, extra?: string): string {
+  const className = cn(CARD_FOCUS_RING, extra);
   if (form === 'inbox') return cn('relative w-full rounded-[18px] bg-surface-primary shadow-card ring-1 ring-border-secondary', className);
   if (form === 'docked') return cn('relative w-full rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary', className);
   return cn('relative rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary', narrow ? 'w-[504px]' : 'w-[768px]', className);
@@ -191,8 +202,8 @@ function KeepsWaiting({ item }: { item: NotifyItem }) {
   );
 }
 
-/** ✕ hides the question; right-click or a long press offers a reminder instead. */
-function CloseButton({ item, onCommand, menuPlacement = 'above' }: Pick<NotifyCardProps, 'item' | 'onCommand' | 'menuPlacement'>) {
+/** ✕ dismisses the question without answering it (it stays in Approvals); right-click or a long press offers a reminder instead. */
+export function CloseButton({ item, onCommand, menuPlacement = 'above' }: Pick<NotifyCardProps, 'item' | 'onCommand' | 'menuPlacement'>) {
   const [menuOpen, setMenuOpen] = useState(false);
   const pressTimer = useRef<number | null>(null);
   const openedByPress = useRef(false);
@@ -208,8 +219,9 @@ function CloseButton({ item, onCommand, menuPlacement = 'above' }: Pick<NotifyCa
     <div ref={rootRef} className="relative ml-auto shrink-0">
       <button
         type="button"
-        aria-label="Close"
-        title="Close (right-click to answer later)"
+        aria-label="Dismiss"
+        title="Dismiss: it stays in Approvals (right-click to answer later)"
+        data-testid="notify-dismiss"
         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary"
         onPointerDown={() => {
           openedByPress.current = false;
@@ -420,15 +432,30 @@ interface ChipProps {
   /** Marked "Recommended" on a tall chip; never selected for the person (D-385). */
   recommended?: boolean;
   onClick: () => void;
+  /** The second click of the double click that selects a word: puts back the pick its first click changed. */
+  onUndoClick?: () => void;
   tall?: boolean;
   inbox?: boolean;
+  /**
+   * Where J/K are (T-113): Enter sends it. Ringed while the pointer or focus is on the card. The
+   * card's keys work without focus (the strip never takes it), so it is `aria-current`, not focus.
+   */
+  highlighted?: boolean;
 }
 
-function Chip({ keyLabel, label, detail, shaded, recommended, onClick, tall, inbox }: ChipProps) {
+function Chip({ keyLabel, label, detail, shaded, recommended, onClick, onUndoClick, tall, inbox, highlighted }: ChipProps) {
   return (
     <button
       type="button"
-      onClick={onClick}
+      // A tall chip's label and note can be selected to copy; that drag picks nothing (T-180).
+      data-copyable={tall ? '' : undefined}
+      onMouseDown={tall ? notePress : undefined}
+      onClick={(event) => {
+        if (!tall || !endsTextSelection(event)) onClick();
+        else if (event.detail === 2) onUndoClick?.();
+      }}
+      aria-current={highlighted || undefined}
+      data-highlighted={highlighted || undefined}
       aria-pressed={tall ? shaded : undefined}
       title={tall ? undefined : label}
       className={cn(
@@ -436,6 +463,7 @@ function Chip({ keyLabel, label, detail, shaded, recommended, onClick, tall, inb
         tall ? 'items-start gap-2.5 px-3.5 py-3' : 'h-[42px] items-center gap-2.5 whitespace-nowrap pl-3 pr-4',
         inbox ? 'text-[14.5px]' : 'text-[15px]',
         shaded && 'bg-surface-tertiary font-medium text-text-primary hover:bg-surface-tertiary',
+        highlighted && 'group-hover/card:ring-2 group-hover/card:ring-focus-ring-subtle group-focus-within/card:ring-2 group-focus-within/card:ring-focus-ring-subtle',
       )}
     >
       <KeyCap className={tall ? 'mt-px' : undefined}>{keyLabel}</KeyCap>
@@ -481,7 +509,9 @@ function QueueSegments({ queue }: { queue: NotifyQueuePosition }) {
  * was clicked and its window has the keyboard. Runs before the page's own handlers, such as a
  * terminal's, and ignores keys typed into any field and chords with modifiers.
  */
-function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: boolean, onKey: (key: string) => boolean): void {
+const FOCUSED_CONTROL = 'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]';
+
+function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: boolean, onKey: (key: string, event: KeyboardEvent) => boolean): void {
   const handler = useRef(onKey);
   useEffect(() => {
     handler.current = onKey;
@@ -504,7 +534,9 @@ function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: boolea
       // A field has the keyboard (the card's own, a terminal, a chat composer): the keys are its.
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
-      if (!handler.current(event.key)) return;
+      // A focused control (Dismiss, a choice, a link) keeps its own Enter: it clicks that control, never sends.
+      if (event.key === 'Enter' && target instanceof HTMLElement && target.closest(FOCUSED_CONTROL)) return;
+      if (!handler.current(event.key, event)) return;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -534,7 +566,18 @@ function QuestionCard({
   const [expanded, setExpanded] = useState(form === 'docked' || (form === 'strip' && Boolean(showDetails)));
   const choices = item.choices ?? [];
   // Nothing starts selected, recommended or not (D-385); the person's own pick is kept in the draft.
-  const [selected, setSelected] = useDraftChoice(item, choices.map((choice) => choice.label));
+  const [selected, setDraftSelected] = useDraftChoice(item, choices.map((choice) => choice.label));
+  // J/K move a highlight over the choices shown (T-113), from the pick, else the recommended one,
+  // else the first; they stop at the ends. A click or number key moves it to that pick.
+  const [cursor, setCursor] = useState<number | null>(null);
+  const setSelected = (index: number) => {
+    setDraftSelected(index);
+    setCursor(null);
+  };
+  const shownChoices = expanded || onCancelOverride ? choices.length : Math.min(choices.length, COMPACT_CHOICE_LIMIT);
+  const lit = cursor !== null && cursor < shownChoices ? cursor : highlightOf(selected, choices.slice(0, shownChoices));
+  // The pick before the last click on a tall chip, for the double click that only selects a word.
+  const selectedBefore = useRef(selected);
   const [note, setNote] = useState('');
   const [denying, setDenying] = useState(false);
   const [text, setText] = useState('');
@@ -550,12 +593,23 @@ function QuestionCard({
   const fieldPad = form === 'inbox' ? 'px-3.5 pb-3.5 pt-3' : 'px-[22px] pb-[18px] pt-3';
 
   // Anything typed is a reply its asker reads (P1); a pick alone is the answer.
-  const sendAnswer = (answer: NotifyAnswer | null) => { if (answer) onCommand({ type: 'answer', id: item.id, answer }); };
+  const sendAnswer = (answer: NotifyAnswer | null) => { if (answer) onCommand(notifyAnswerCommand(item, answer)); };
   const answerChoice = (index: number, withNote?: string) => {
     const choice = choices[index];
     if (choice) sendAnswer(cardAnswer(item, { choice: choice.label }, withNote ?? ''));
   };
   const answerApproval = (approved: boolean, reason?: string) => sendAnswer(cardAnswer(item, { approved }, reason ?? ''));
+  // A lease card's Start lease waits on 1Password in main: busy until the item changes state, error or
+  // attempt count (leaseAttempt rises on each finished attempt, so the same error twice still ends it).
+  const [leasePress, setLeasePress] = useState<string | null>(null);
+  const leaseKey = `${item.state}|${item.leaseError ?? ''}|${item.leaseAttempt ?? 0}`;
+  const leaseBusy = leasePress === leaseKey;
+  const startLease = () => {
+    if (leaseBusy) return;
+    setLeasePress(leaseKey);
+    sendAnswer({ approved: true });
+  };
+  const declineLease = () => sendAnswer({ approved: false });
   const answerText = (value: string) => sendAnswer(cardAnswer(item, null, value));
   // An options card sends its pick (with any note), or the note alone as a reply (D-245).
   const replyAlone = selected < 0 && note.trim().length > 0 && canReplyAlone(item);
@@ -567,7 +621,7 @@ function QuestionCard({
   // A secret is sent as typed, and leaves this card's state at once.
   const saveSecret = () => {
     if (!text) return;
-    onCommand({ type: 'answer', id: item.id, answer: { text } });
+    onCommand(notifyAnswerCommand(item, { text }));
     setText('');
   };
   const showDetailsChange = (shown: boolean) => {
@@ -576,19 +630,43 @@ function QuestionCard({
   };
   const rootRef = useRef<HTMLDivElement>(null);
   // The card's own keys, matching the key on each chip.
-  useCardKeys(rootRef, Boolean(onFieldFocusRequest), (key) => {
+  useCardKeys(rootRef, Boolean(onFieldFocusRequest), (key, event) => {
     const index = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
     if (item.ui === 'options') {
-      if (index >= 0 && index < (expanded || onCancelOverride ? choices.length : Math.min(choices.length, COMPACT_CHOICE_LIMIT))) {
+      if (index >= 0 && index < shownChoices) {
         if (expanded) setSelected(index);
         else answerChoice(index);
         return true;
       }
-      if (key === 'Enter' && expanded && selected >= 0) {
+      const step = choiceStep(event);
+      if (step !== null && shownChoices > 0) {
+        setCursor(stepHighlight(lit, shownChoices, step));
+        return true;
+      }
+      if (key !== 'Enter' || lit < 0) return false;
+      // A held Enter never answers again (review F-1).
+      if (event.repeat) return true;
+      // Enter sends the highlighted choice, with any note. With words typed and no pick it sends
+      // what ⇧↩ would, J/K or not: the words alone as a reply, and nothing at all on a card that
+      // takes only its options (D-385, review F-2). The highlight isn't a pick.
+      if (expanded && selected < 0 && note.trim()) {
+        if (!replyAlone) return false;
+        answerText(note);
+        return true;
+      }
+      // A note goes with the person's own pick, never with where J/K left the highlight.
+      if (expanded && selected >= 0 && note.trim()) {
         answerChoice(selected, note);
         return true;
       }
-      return false;
+      answerChoice(lit, expanded ? note : undefined);
+      return true;
+    }
+    if (item.ui === 'approve' && item.lease) {
+      if (key.toLowerCase() === 'y') startLease();
+      else if (key.toLowerCase() === 'n') declineLease();
+      else return false;
+      return true;
     }
     if (item.ui === 'approve' && !denying) {
       if (key.toLowerCase() === 'y') answerApproval(true);
@@ -618,7 +696,7 @@ function QuestionCard({
   if (item.ui === 'options' && expanded) {
     body = (
       <>
-        <div className={cn('grid gap-x-3 gap-y-2.5 px-3.5 pb-4 pt-3', form === 'inbox' ? 'grid-cols-1' : narrow ? 'grid-cols-2' : 'grid-cols-3')}>
+        <div role="group" aria-label="Choices" className={cn('grid gap-x-3 gap-y-2.5 px-3.5 pb-4 pt-3', form === 'inbox' ? 'grid-cols-1' : narrow ? 'grid-cols-2' : 'grid-cols-3')}>
           {choices.map((choice, index) => (
             <Chip
               key={choice.label}
@@ -628,7 +706,9 @@ function QuestionCard({
               detail={choice.detail}
               shaded={index === selected}
               recommended={choice.recommended}
-              onClick={() => setSelected(index)}
+              highlighted={index === lit}
+              onClick={() => { selectedBefore.current = selected; setSelected(index); }}
+              onUndoClick={() => setSelected(selectedBefore.current)}
             />
           ))}
         </div>
@@ -651,13 +731,14 @@ function QuestionCard({
     const opensInPlace = form === 'inbox' && !onCancelOverride;
     const more = choices.length > visible.length ? 'More' : opensInPlace && choices.some((choice) => choice.detail) ? 'Details' : undefined;
     body = (
-      <div className={cn('flex flex-wrap items-center gap-2', actionsClass)}>
+      <div role="group" aria-label="Choices" className={cn('flex flex-wrap items-center gap-2', actionsClass)}>
         {visible.map((choice, index) => (
           <Chip
             key={choice.label}
             keyLabel={String(index + 1)}
             label={choice.label}
             inbox={form === 'inbox'}
+            highlighted={index === lit}
             onClick={() => answerChoice(index)}
           />
         ))}
@@ -670,10 +751,21 @@ function QuestionCard({
             {more}
           </button>
         )}
-        {recommended >= 0 && (
-          <span className="ml-auto pr-2 text-[13px] text-text-tertiary">{recommended + 1} is recommended</span>
-        )}
+        <span className="ml-auto inline-flex items-center gap-1 pr-2 text-[13px] text-text-tertiary" data-testid="notify-choice-keys">
+          <KeyCap>J</KeyCap><KeyCap>K</KeyCap> move · <KeyCap>↩</KeyCap> sends{recommended < 0 ? '' : recommended < shownChoices ? ` · ${recommended + 1} is recommended` : ` · the recommended one is under ${more ?? 'More'}`}
+        </span>
       </div>
+    );
+  } else if (item.ui === 'approve' && item.lease) {
+    body = (
+      <LeaseBody
+        item={item}
+        busy={leaseBusy}
+        inbox={form === 'inbox'}
+        className={fieldPad}
+        onStart={startLease}
+        onDecline={declineLease}
+      />
     );
   } else if (item.ui === 'approve') {
     body = (
@@ -811,7 +903,7 @@ function QuestionCard({
   if (form !== 'inbox' && item.ui === 'options' && expanded) {
     footer = (
       <CardFooter
-        left={<span>Click a choice or type a reply, then Send</span>}
+        left={<span className="inline-flex items-center gap-1">Click a choice (<KeyCap>J</KeyCap><KeyCap>K</KeyCap> move, <KeyCap>↩</KeyCap> sends) or type a reply, then Send</span>}
         right={(
           <>
             <FooterLink onClick={() => showDetailsChange(false)}>Hide details</FooterLink>
@@ -848,7 +940,8 @@ function QuestionCard({
   return (
     <div
       ref={rootRef}
-      className={cardShell(form, narrow, className)}
+      {...cardFocus}
+      className={cn('group/card', cardShell(form, narrow, className))}
       data-testid="notify-card" data-pane-part="notify-card"
       data-notify-ui={item.ui}
       // The floating strip takes the keyboard only when clicked, so typing elsewhere never answers it.
@@ -900,6 +993,74 @@ function QuestionCard({
   );
 }
 
+/** A lease's names, each with its 1Password reference or a warning that it has none there. */
+export function LeaseRows({ item, className }: { item: NotifyItem; className?: string }) {
+  const lease = item.lease;
+  if (!lease) return null;
+  const host = leaseRemoteMachine(item) ?? lease.machine ?? 'this computer';
+  return (
+    <ul className={cn('space-y-1 text-[13px]', className)}>
+      {lease.names.map((name) => {
+        const reference = lease.references?.[name];
+        return (
+          <li key={name} className="flex min-w-0 items-baseline gap-3" data-testid="notify-lease-row">
+            <span className="w-[38%] shrink-0 truncate font-mono text-text-primary" title={name}>{name}</span>
+            {reference
+              ? <span className="min-w-0 break-all font-mono text-text-tertiary">{reference}</span>
+              : <span className="min-w-0 truncate text-status-warning">not a 1Password reference on {host}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A lease card: each name with its 1Password reference, where the lease goes and when it ends, then Start lease or Decline. */
+function LeaseBody({ item, busy, inbox, className, onStart, onDecline }: {
+  item: NotifyItem;
+  busy: boolean;
+  inbox: boolean;
+  className: string;
+  onStart: () => void;
+  onDecline: () => void;
+}) {
+  const now = useNow();
+  const lease = item.lease;
+  if (!lease) return null;
+  const remote = leaseRemoteMachine(item);
+  const host = remote ?? lease.machine ?? 'this computer';
+  return (
+    <div className={cn(className, 'space-y-2.5')} data-testid="notify-lease">
+      <LeaseRows item={item} />
+      <div className="text-[12.5px] text-text-tertiary" data-testid="notify-lease-summary">
+        {leaseSummary(item, now)}
+        {lease.memoryOnly && <span className="block">{host === 'this computer' ? 'This computer' : host} holds it in memory only</span>}
+      </div>
+      {item.leaseError && (
+        <div className="text-[12.5px] leading-[18px] text-status-error" role="alert" data-testid="notify-lease-error">{item.leaseError}</div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip keyLabel="N" label="Decline" inbox={inbox} onClick={onDecline} />
+        {/* The spinner keeps its box while idle, so the button never changes size. */}
+        <button
+          type="button"
+          onClick={onStart}
+          disabled={busy}
+          aria-busy={busy}
+          className={cn(
+            'inline-flex h-[42px] items-center gap-2.5 whitespace-nowrap rounded-xl bg-surface-tertiary pl-3 pr-4 font-medium text-text-primary disabled:cursor-default',
+            inbox ? 'text-[14.5px]' : 'text-[15px]',
+          )}
+        >
+          <KeyCap>Y</KeyCap>
+          {lease.renews ? 'Extend' : 'Start lease'}
+          <Loader2 className={cn('h-4 w-4 animate-spin text-text-tertiary', !busy && 'invisible')} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** What happened to an item so far: its receipt and the decision it was recorded as. */
 function ReceiptLines({ item, className }: { item: NotifyItem; className?: string }) {
   const lines = [receiptLine(item), decisionLine(item)].filter(Boolean);
@@ -942,7 +1103,7 @@ function CardFooter({ left, right }: { left: ReactNode; right: ReactNode }) {
 
 function SentLine({ item, onCommand }: NotifyCardProps) {
   return (
-    <div className="flex w-max min-w-[360px] max-w-[560px] items-center gap-2 rounded-[24px] bg-surface-primary py-3 pl-4 pr-3.5 text-[13px] text-text-tertiary shadow-modal ring-1 ring-border-secondary" data-testid="notify-card" data-pane-part="notify-card" data-notify-view="sent">
+    <div {...cardFocus} className={cn('flex w-max min-w-[360px] max-w-[560px] items-center gap-2 rounded-[24px] bg-surface-primary py-3 pl-4 pr-3.5 text-[13px] text-text-tertiary shadow-modal ring-1 ring-border-secondary', CARD_FOCUS_RING)} data-testid="notify-card" data-pane-part="notify-card" data-notify-view="sent">
       <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-status-success text-text-on-status-success" aria-hidden="true">
         <Check className="h-3 w-3" strokeWidth={3} />
       </span>
@@ -981,7 +1142,7 @@ export function UnreachableNotice({ item, className }: { item: NotifyItem; class
 function InTerminalCard({ item, form, queue, narrow, onCommand, menuPlacement, machineMark, className }: NotifyCardProps) {
   const inbox = form === 'inbox';
   return (
-    <div className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-ui={item.ui} data-notify-view="in-terminal">
+    <div {...cardFocus} className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-ui={item.ui} data-notify-view="in-terminal">
       <CardHeader item={item} form={form} queue={queue} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
       <div
         className={cn(inbox ? 'px-3.5 pt-1 text-[14.5px] font-semibold leading-snug' : 'px-[22px] pt-1.5 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em]', 'line-clamp-3 text-text-primary')}
@@ -1004,7 +1165,7 @@ function InTerminalCard({ item, form, queue, narrow, onCommand, menuPlacement, m
 function ExpiredCard({ item, form, narrow, onCommand, menuPlacement, machineMark, related, className }: NotifyCardProps) {
   const reopen = form === 'inbox' && canReopen(item) && !item.unreachable;
   return (
-    <div className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-view="expired">
+    <div {...cardFocus} className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-view="expired">
       <CardHeader item={item} form={form} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
       {/* On Approvals, the same type and inset as the answered and waiting cards beside it. */}
       <div className={form === 'inbox' ? 'line-clamp-3 px-3.5 pt-1 text-[14.5px] font-semibold leading-snug text-text-tertiary' : 'line-clamp-3 px-[22px] pt-1.5 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em] text-text-tertiary'}>{item.title}</div>
@@ -1044,7 +1205,7 @@ function AnsweredCard(props: NotifyCardProps) {
   }
   const correction = item.corrections?.at(-1);
   return (
-    <div className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-view="answered">
+    <div {...cardFocus} className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-view="answered">
       <CardHeader item={item} form={form} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
       <div className="px-3.5 pt-1 text-[14.5px] font-semibold leading-snug text-text-tertiary">{item.title}</div>
       <div className="px-3.5 pb-3 pt-2.5">
@@ -1103,7 +1264,8 @@ function Countdown({ hideAt, hideAfterMs }: { hideAt: number | null; hideAfterMs
 function UpdatedLine({ item, onCommand, hideAt = null, hideAfterMs = 6000 }: NotifyCardProps) {
   return (
     <div
-      className="w-max min-w-[360px] max-w-[560px] overflow-hidden rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary"
+      {...cardFocus}
+      className={cn('w-max min-w-[360px] max-w-[560px] overflow-hidden rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary', CARD_FOCUS_RING)}
       data-testid="notify-card" data-pane-part="notify-card"
       data-notify-view="updated"
       onMouseEnter={() => onCommand({ type: 'hover-info', id: item.id, hovering: true })}
@@ -1130,7 +1292,8 @@ function InfoLine({ item, onCommand, hideAt = null, hideAfterMs = 6000, onOpenUr
   const action = item.action;
   return (
     <div
-      className="w-max min-w-[360px] max-w-[560px] overflow-hidden rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary"
+      {...cardFocus}
+      className={cn('w-max min-w-[360px] max-w-[560px] overflow-hidden rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary', CARD_FOCUS_RING)}
       data-testid="notify-card" data-pane-part="notify-card"
       data-notify-view="info"
       onMouseEnter={() => onCommand({ type: 'hover-info', id: item.id, hovering: true })}
@@ -1158,14 +1321,14 @@ function InfoLine({ item, onCommand, hideAt = null, hideAfterMs = 6000, onOpenUr
 /** A machine health card on a Notify surface: the same body as the in-window dialog. Ask an agent runs in the main window, which shows the Session. */
 function HealthNotifyCard({ item, form, onCommand, className }: NotifyCardProps & { item: HealthNotifyItem }) {
   return (
-    <div className={cn('rounded-xl border border-border-primary bg-surface-primary p-4', className)}>
+    <div {...cardFocus} className={cn('rounded-xl border border-border-primary bg-surface-primary p-4', CARD_FOCUS_RING, className)}>
       <HealthCardBody
         item={item}
         compact={form === 'strip'}
         machineName={remoteMachineName(item)}
-        onAnswer={choice => onCommand({ type: 'answer', id: item.id, answer: { choice } })}
+        onAnswer={choice => onCommand(notifyAnswerCommand(item, { choice }))}
         onAskAgent={() => onCommand({ type: 'ask-agent', id: item.id })}
-        onReview={form === 'strip' ? undefined : () => { void reviewHealthCard(item); }}
+        onReview={() => { if (form === 'strip') onCommand({ type: 'open-resources', id: item.id }); else void reviewHealthCard(item); }}
       />
     </div>
   );

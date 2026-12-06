@@ -4,6 +4,8 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_CONTEXT_DEFAULTS_VERSION, ConfigManager } from './configManager';
 import { collectActiveBindings, findChordConflicts } from '../../../shared/utils/keyboardBindings';
+import { todosEnabled } from './todos/todosFeature';
+import { profilesEnabled, profilesOn, readProfilesSwitchFrom } from './agentFarm/profilesFeature';
 
 describe('ConfigManager appearance persistence', () => {
   let paneDir: string;
@@ -11,13 +13,13 @@ describe('ConfigManager appearance persistence', () => {
 
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-appearance-'));
-    process.env.PANE_DIR = paneDir;
+    vi.stubEnv('PANE_DIR', paneDir);
     configPath = path.join(paneDir, 'config.json');
     vi.clearAllMocks();
   });
 
   afterEach(async () => {
-    delete process.env.PANE_DIR;
+    vi.unstubAllEnvs();
     await fs.rm(paneDir, { recursive: true, force: true });
   });
 
@@ -57,6 +59,56 @@ describe('ConfigManager appearance persistence', () => {
     expect(manager.getConfig().customLinks).toEqual([jira]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('customLinks: ignored 1 malformed entries'));
     warn.mockRestore();
+  });
+
+  it('keeps To-dos off for a fresh install and for a config saved before the key existed (T-39)', async () => {
+    const fresh = new ConfigManager();
+    await fresh.initialize();
+    expect(fresh.getConfig().todosEnabled).toBe(false);
+    expect(todosEnabled(fresh.getConfig())).toBe(false);
+
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
+    const existing = new ConfigManager();
+    await existing.initialize();
+    expect(todosEnabled(existing.getConfig())).toBe(false);
+
+    await existing.updateConfig({ todosEnabled: true });
+    expect(todosEnabled(existing.getConfig())).toBe(true);
+  });
+
+  it('keeps Profiles off for a fresh install, an older config, and one the removed Profiles engine turned on (T-63)', async () => {
+    const fresh = new ConfigManager();
+    await fresh.initialize();
+    expect(fresh.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(profilesEnabled(fresh.getConfig())).toBe(false);
+
+    // #1687 left the old engine's switch saved; it must not turn the new Profiles on.
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', profilesEnabled: true }));
+    const existing = new ConfigManager();
+    await existing.initialize();
+    expect(profilesEnabled(existing.getConfig())).toBe(false);
+
+    await existing.updateConfig({ sessionProfilesEnabled: true });
+    expect(profilesEnabled(existing.getConfig())).toBe(true);
+  });
+
+  it('keeps Profiles off when config.json says on but cannot be read at launch (T-63 flag-off audit)', async () => {
+    // Only Agent Farm telemetry treats an unreadable config.json as Profiles on, to hold it off
+    // (bundledAgentFarm.ts telemetryHeldOff, review F-7). Everything else reads the live config,
+    // which falls back to the defaults, so no shim, profile UI, sync or profile launch turns on.
+    await fs.writeFile(configPath, '{ "sessionProfilesEnabled": true,');
+    const broken = new ConfigManager();
+    await broken.initialize();
+    expect(broken.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(profilesEnabled(broken.getConfig())).toBe(false);
+    readProfilesSwitchFrom(() => broken.getConfig());
+    try {
+      expect(profilesOn()).toBe(false);
+    } finally {
+      readProfilesSwitchFrom(() => undefined);
+    }
+    // Pane leaves the broken file for the person to recover.
+    expect(await fs.readFile(configPath, 'utf8')).toBe('{ "sessionProfilesEnabled": true,');
   });
 
   it('turns chat tabs on for a fresh install, and leaves an existing config as it was (D-329)', async () => {
@@ -319,12 +371,12 @@ describe('ConfigManager agent context defaults', () => {
 
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-agent-context-'));
-    process.env.PANE_DIR = paneDir;
+    vi.stubEnv('PANE_DIR', paneDir);
     configPath = path.join(paneDir, 'config.json');
   });
 
   afterEach(async () => {
-    delete process.env.PANE_DIR;
+    vi.unstubAllEnvs();
     await fs.rm(paneDir, { recursive: true, force: true });
   });
 
@@ -379,7 +431,7 @@ describe('ConfigManager analytics gate', () => {
 
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-analytics-gate-'));
-    process.env.PANE_DIR = paneDir;
+    vi.stubEnv('PANE_DIR', paneDir);
     configPath = path.join(paneDir, 'config.json');
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -387,7 +439,6 @@ describe('ConfigManager analytics gate', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
-    delete process.env.PANE_DIR;
     await fs.rm(paneDir, { recursive: true, force: true });
   });
 

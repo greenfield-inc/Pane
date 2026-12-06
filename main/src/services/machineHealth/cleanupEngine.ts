@@ -150,8 +150,9 @@ export class CleanupEngine {
     for (const item of items) {
       const entry: CleanupEntry = { id: item.id, kind: item.kind, path: item.path, sizeBytes: item.sizeBytes };
       let reason: string | null = null;
-      // An archived Pane's leftover folder still gets the uncommitted-work check; agent temp belongs to no worktree.
-      if (item.sessionId && item.kind !== 'agent-temp') {
+      // An archived Pane's leftover folder still gets the uncommitted-work check; agent temp belongs to no worktree,
+      // and an orphaned folder is no checkout (recheck confirms that), so git has nothing to say about it.
+      if (item.sessionId && item.kind !== 'agent-temp' && item.kind !== 'orphaned-worktree-folder') {
         if (!protections.has(item.sessionId)) protections.set(item.sessionId, await this.deps.protectionOf(item.sessionId));
         reason = protections.get(item.sessionId) ?? null;
       }
@@ -163,7 +164,7 @@ export class CleanupEngine {
         else if (cwds.some(cwd => inside(cwd, itemPath))) reason = 'A running process is working in this folder.';
       }
       if (!reason) reason = await this.deps.recheck(item);
-      if (!reason && item.sessionId && (item.kind === 'paused-scratch' || item.kind === 'archived-pane-folder')) {
+      if (!reason && item.sessionId && (item.kind === 'paused-scratch' || item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder')) {
         // Keep agent transcripts (an isolated QA home, for example) as archive does.
         reason = await preserveAgentLogs(path.dirname(item.path), item.path, item.sessionId)
           .then(() => null, error => `Pane could not keep its agent logs first (${error instanceof Error ? error.message : String(error)}).`);
@@ -180,7 +181,7 @@ export class CleanupEngine {
       const move = async () => {
         // Checked again right before the move (inside the repository lock for a worktree): a Pane restored
         // during the log copy or the lock wait now owns this folder.
-        late = item.kind === 'archived-pane-folder' ? await this.deps.recheck(item) : null;
+        late = item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder' ? await this.deps.recheck(item) : null;
         if (late) return;
         await archiveFs.mkdir(path.dirname(trashPath), { recursive: true });
         await renameWhileBusy(item.path, trashPath, BUSY_RETRY_MS);

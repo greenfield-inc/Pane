@@ -2,13 +2,15 @@ import type { IpcMain } from 'electron';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import type { LoopManager } from '../services/loops/loopManager';
 import type { StoredLoop } from '../services/loops/loopRepository';
+import type { LoopRunStart, LoopSessionRecovery } from '../services/loops/loopManager';
 import { previewLoopSchedule } from '../services/loops/loopSchedule';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { LOOP_AGENTS, LOOP_NEW_SESSION, isLoopAgent, loopInputSchema, loopSlug, type LoopAgent } from '../../../shared/types/loop';
 import { ORCHESTRATION_SESSION_INTERNAL_ID_PREFIX } from '../../../shared/types/orchestrationSession';
 import type { RunpanePaneCreateRequest } from '../../../shared/types/runpaneOrchestration';
 import { PaneError } from '../../../shared/paneError';
-import { isPlainAgentCommand, tokenizeShellCommand } from '../services/agents/agentIdentity';
+import { FOLDER_TRUST_PROMPT } from '../services/agents/folderTrustPrompt';
+import { isPlainAgentCommand, normalizeProcessName, tokenizeShellCommand } from '../services/agents/agentIdentity';
 import { agentLabel, agentTerminalCommand, configuredAgentSchema } from '../../../shared/agents';
 
 const LOOP_CHANNELS = [
@@ -37,8 +39,6 @@ const paneCreateResultSchema = boundary.object({
     })),
   })),
 });
-/** The folder-trust prompts `detectPanelBlocker` recognises: Claude, Codex and Agent Farm. */
-const TRUST_PROMPT = /trust this folder|trust and continue|quick safety check|trust this repository workspace/i;
 
 const paneArchiveResultSchema = boundary.object({ blocked: failureSchema });
 const loopSessionSchema = boundary.object({
@@ -49,6 +49,7 @@ const loopSessionSchema = boundary.object({
     agent: configuredAgentSchema,
     launchCommand: boundary.optional(boundary.string),
     archived: boundary.optional(boundary.boolean),
+    isPinned: boundary.optional(boundary.boolean),
     panelIds: boundary.object({ claude: boundary.string, codex: boundary.string, cursor: boundary.string }),
   }),
 });
@@ -111,8 +112,8 @@ export async function startLoopRun(
   loop: StoredLoop,
   slotAtMs: number,
   sessionContext: SessionRunContext,
-): Promise<{ sessionId: string | null; warning?: string }> {
-  if (loop.orchestrationSessionId) return sendSessionLoopRun(commandRegistry, sessionContext, loop.orchestrationSessionId, loop.initialInput ?? '');
+): Promise<LoopRunStart> {
+  if (loop.orchestrationSessionId) return sendSessionLoopRun(commandRegistry, sessionContext, loop);
   const { projectId } = loop;
   if (projectId === undefined) throw new Error('This loop has no project or Session to run in.');
   const slot = new Date(slotAtMs);
@@ -154,7 +155,7 @@ function readinessWarning(readiness: Readiness): string | null {
   const blocked = readiness?.blocked?.message;
   if (blocked !== undefined) {
     // Pane never answers trust prompts for an unattended run; the person decides.
-    return TRUST_PROMPT.test(blocked)
+    return FOLDER_TRUST_PROMPT.test(blocked)
       ? 'When it started, the run was stopped at the agent\'s folder-trust prompt in its new worktree. '
         + 'If it is still there, open the run and answer it, or trust the project folder in the agent once so later runs start on their own.'
       : 'When it started, the run was stopped at a prompt in its terminal. If it is still there, open the run and answer it.';
@@ -165,9 +166,52 @@ function readinessWarning(readiness: Readiness): string | null {
   return null;
 }
 
-async function getLoopSession(commandRegistry: PaneCommandRegistry, target: string) {
+type LoopSession = ReturnType<typeof loopSessionSchema.decode>['session'];
+
+async function getLoopSession(commandRegistry: PaneCommandRegistry, target: string): Promise<LoopSession> {
   const selector = target.startsWith(ORCHESTRATION_SESSION_INTERNAL_ID_PREFIX) ? { sessionId: target } : { name: target };
   return decodeBoundary(await commandRegistry.invoke('runpane:sessions:get', [selector]), loopSessionSchema).session;
+}
+
+/**
+ * A new Session for a loop, named after it. An archived Session keeps its name, so a taken
+ * name gets a number: `standup 2`. Its empty launch command means the agent's template.
+ */
+async function createLoopSession(commandRegistry: PaneCommandRegistry, name: string, agent: LoopAgent): Promise<LoopSession> {
+  for (let attempt = 1; ; attempt += 1) {
+    const candidate = attempt === 1 ? name : `${name} ${attempt}`;
+    try {
+      return decodeBoundary(await commandRegistry.invoke('runpane:sessions:create', [{ name: candidate, agent, launchCommand: '' }]), loopSessionSchema).session;
+    } catch (error) {
+      if (attempt >= 9 || !/already exists/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    }
+  }
+}
+
+/**
+ * A Session loop's Session, ready for a run. An archived one is restored, unpinned, and a
+ * missing one is recreated from the loop's name and agent; either way the run says so, and the
+ * loop's card offers Undo.
+ */
+async function readyLoopSession(commandRegistry: PaneCommandRegistry, loop: StoredLoop): Promise<{ session: LoopSession; recovered?: LoopSessionRecovery }> {
+  const target = loop.orchestrationSessionId ?? '';
+  let session: LoopSession;
+  try {
+    session = await getLoopSession(commandRegistry, target);
+  } catch (error) {
+    if (!(error instanceof PaneError && error.code === 'ERR_SESSION_NOT_FOUND')) throw error;
+    // Saving a Session loop requires its agent, so a stored one always has it.
+    if (!loop.agent) throw error;
+    const created = await createLoopSession(commandRegistry, loop.name, loop.agent);
+    return { session: created, recovered: { kind: 'recreated', ...recoveredSession(created) } };
+  }
+  if (!session.archived) return { session };
+  await commandRegistry.invoke('runpane:sessions:update', [{ selector: { sessionId: session.id }, input: { archived: false, isPinned: false, source: 'user' } }]);
+  return { session: { ...session, archived: false }, recovered: { kind: 'restored', ...recoveredSession(session) } };
+}
+
+function recoveredSession(session: LoopSession): Omit<LoopSessionRecovery, 'kind'> {
+  return { sessionId: session.id, sessionName: session.name };
 }
 
 /** What a Session loop run reads from Pane: the command each terminal last launched, if Pane launched one. */
@@ -186,9 +230,18 @@ const PRINTED = /It printed: "(.+?)"\./;
  * or working on a turn (it queues the prompt). Anything else is reported in
  * the app's words, never typed into.
  */
-async function sendSessionLoopRun(commandRegistry: PaneCommandRegistry, context: SessionRunContext, sessionId: string, prompt: string): Promise<{ sessionId: null; warning?: string }> {
-  const session = await getLoopSession(commandRegistry, sessionId);
-  if (session.archived) throw new Error(`Session ${session.name} is archived, so the prompt was not sent. Restore it, or point the loop at another Session.`);
+async function sendSessionLoopRun(commandRegistry: PaneCommandRegistry, context: SessionRunContext, loop: StoredLoop): Promise<LoopRunStart> {
+  const { session, recovered } = await readyLoopSession(commandRegistry, loop);
+  if (!recovered) return sendToLoopSession(commandRegistry, context, session, loop.initialInput ?? '');
+  try {
+    return { ...await sendToLoopSession(commandRegistry, context, session, loop.initialInput ?? ''), recovered };
+  } catch (error) {
+    const done = recovered.kind === 'restored' ? `restored the archived Session ${session.name}` : `made a new Session, ${session.name}`;
+    throw new Error(`Pane ${done} for this run, but the prompt was not sent: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function sendToLoopSession(commandRegistry: PaneCommandRegistry, context: SessionRunContext, session: LoopSession, prompt: string): Promise<LoopRunStart> {
   if (!isLoopAgent(session.agent)) throw new Error(`Session ${session.name} runs ${agentLabel(session.agent)}, which loops cannot run yet, so the prompt was not sent. Point the loop at a ${loopAgentNames()} Session.`);
   const panelId = session.panelIds[session.agent];
   const { readiness } = decodeBoundary(await commandRegistry.invoke('runpane:panels:resume', [{ panelId, waitReady: true }]), panelResumeResultSchema);
@@ -230,35 +283,57 @@ function agentExecutable(agent: LoopAgent): string {
 /**
  * The unattended flags a launched command lacks, read as shell words, so a flag
  * named inside a quoted argument does not count. A shell's `-c` command string
- * (as a WSL launch is wrapped) is read as words too.
+ * (as a WSL launch is wrapped) is read as words too. In an `agent-farm run`
+ * launch, `--native-arg=<flag>` before Agent Farm's `--` counts as the flag.
  */
 function missingUnattendedFlags(command: string, agent: LoopAgent): string[] {
   const words = tokenizeShellCommand(command, process.platform) ?? [];
-  const nested = words.flatMap((word, index) => /^-[a-z]*c$/i.test(word) && words[index + 1] ? tokenizeShellCommand(words[index + 1], process.platform) ?? [] : []);
-  const all = new Set([...words, ...nested]);
+  const nested = words.flatMap((word, index) => /^-[a-z]*c$/i.test(word) && words[index + 1] ? [tokenizeShellCommand(words[index + 1], process.platform) ?? []] : []);
+  const all = new Set([words, ...nested].flatMap(givenFlags));
   return unattendedFlags(agent).filter(flag => !all.has(flag));
+}
+
+/** The words of one command as the flags its agent gets: Agent Farm's `--native-arg=<flag>` options become `<flag>`. */
+function givenFlags(words: string[]): string[] {
+  if (!isAgentFarmRunWords(words)) return words;
+  const end = words.indexOf('--');
+  const options = end < 0 ? words : words.slice(0, end);
+  const forwarded = options.flatMap(word => word.startsWith(NATIVE_ARG) ? [word.slice(NATIVE_ARG.length)] : []);
+  return end < 0 ? forwarded : [...forwarded, ...words.slice(end + 1)];
+}
+
+const NATIVE_ARG = '--native-arg=';
+
+function isAgentFarmRunWords(words: string[]): boolean {
+  return words.length > 1 && normalizeProcessName(words[0]) === 'agent-farm' && words[1] === 'run';
 }
 
 /**
  * A Session's custom launch command with the agent's unattended flags added
- * right after the agent's program. Only a plain invocation of the agent can be
- * changed safely: a wrapper (`sh -c`, `env`, a variable assignment) or a
+ * right after the agent's program. An `agent-farm run` launch gets them as
+ * `--native-arg=<flag>` right after its profile (after `run` when options come
+ * first), so the profile stays the word after `run`, where Session Move and chat
+ * tabs read it. Only a plain invocation of the agent or of `agent-farm run` can
+ * be changed safely: a wrapper (`sh -c`, `env`, a variable assignment) or a
  * compound command (`&&`, `;`, a pipe or redirect) is refused.
  */
 function unattendedLaunchCommand(sessionName: string, command: string, agent: LoopAgent): string {
   const spans: Array<{ start: number; end: number }> = [];
-  tokenizeShellCommand(command, process.platform, spans);
+  const words = tokenizeShellCommand(command, process.platform, spans) ?? [];
   const program = agentExecutable(agent);
-  if (!isPlainAgentCommand(command, program)) {
+  const agentFarm = isPlainAgentCommand(command, 'agent-farm') && isAgentFarmRunWords(words);
+  if (!agentFarm && !isPlainAgentCommand(command, program)) {
     throw new PaneError(
       'ERR_LOOP_INVALID',
       `Session ${sessionName} launches its agent with \`${command}\`, which Pane cannot safely change to skip permission prompts. Nothing was saved.`,
-      `Set the Session's launch command to a plain \`${program} …\` command with no wrapper or shell operators, or clear it to use the default, then save the loop again.`,
+      `Set the Session's launch command to a plain \`${program} …\` or \`agent-farm run …\` command with no wrapper or shell operators, or clear it to use the default, then save the loop again.`,
     );
   }
   const missing = missingUnattendedFlags(command, agent);
   if (missing.length === 0) return command;
-  return `${command.slice(0, spans[0].end)} ${missing.join(' ')}${command.slice(spans[0].end)}`;
+  const end = spans[agentFarm ? (words[2] && !words[2].startsWith('-') ? 2 : 1) : 0].end;
+  const added = agentFarm ? missing.map(flag => `${NATIVE_ARG}${flag}`) : missing;
+  return `${command.slice(0, end)} ${added.join(' ')}${command.slice(end)}`;
 }
 
 /**
@@ -273,13 +348,28 @@ export async function prepareLoopSession(
   commandRegistry: PaneCommandRegistry,
   target: string,
   loop: { name: string; agent: LoopAgent },
+  context: { isChatTab: (panelId: string) => boolean } = { isChatTab: () => false },
 ): Promise<string> {
   // An empty launch command means the template, whatever the app's default Session command is.
   const session = target === LOOP_NEW_SESSION
-    ? decodeBoundary(await commandRegistry.invoke('runpane:sessions:create', [{ name: loop.name, agent: loop.agent, launchCommand: '' }]), loopSessionSchema).session
+    ? await createLoopSession(commandRegistry, loop.name, loop.agent)
     : await getLoopSession(commandRegistry, target);
   if (session.archived) {
     throw new PaneError('ERR_LOOP_INVALID', `Session ${session.name} is archived. Nothing was saved.`, 'Restore the Session first, or pick another one.');
+  }
+  // An Agent Farm Session can already run its agent in a chat tab, which a loop cannot drive yet.
+  const command = session.launchCommand?.trim() ?? '';
+  if (isLoopAgent(session.agent) && session.agent === loop.agent && isAgentFarmRunWords(tokenizeShellCommand(command, process.platform) ?? [])
+    && context.isChatTab(session.panelIds[session.agent])) {
+    throw new PaneError(
+      'ERR_LOOP_INVALID',
+      `Session ${session.name} runs its Agent Farm agent in a chat tab, which loops cannot send prompts to yet. Nothing was saved.`,
+      'Pick a Session whose agent runs in a terminal tab, or a new Session for this loop.',
+    );
+  }
+  // A loop's Session lives under Loops, never in the pinned list.
+  if (session.isPinned) {
+    await commandRegistry.invoke('runpane:sessions:update', [{ selector: { sessionId: session.id }, input: { isPinned: false, source: 'user' } }]);
   }
   // Switching it to the loop's agent would drop its launch command without asking.
   if (!isLoopAgent(session.agent)) {
@@ -288,8 +378,7 @@ export async function prepareLoopSession(
   // Changing the agent drops the old command, so the new agent launches its template.
   if (session.agent !== loop.agent) {
     await commandRegistry.invoke('runpane:sessions:update', [{ selector: { sessionId: session.id }, input: { agent: loop.agent, source: 'user' } }]);
-  } else if (session.launchCommand?.trim()) {
-    const command = session.launchCommand.trim();
+  } else if (command) {
     const unattended = unattendedLaunchCommand(session.name, command, loop.agent);
     if (unattended !== command) {
       await commandRegistry.invoke('runpane:sessions:update', [{ selector: { sessionId: session.id }, input: { launchCommand: unattended, source: 'user' } }]);

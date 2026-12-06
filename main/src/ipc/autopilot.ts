@@ -13,6 +13,13 @@ import { getChatTabManager } from '../services/chatTabs';
 import { chatLaunchFromCommand } from '../services/chatTabs/launch';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { getAppDirectory } from '../utils/appDirectory';
+import { inlinePageAssets } from '../services/pageAssets/inline';
+import { readServed } from '../services/pageAssets/safeRead';
+import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
+import { registerMediaRoute } from '../services/mediaPreview';
+import { streamMediaFile } from '../services/mediaStream';
+import { mediaFileKind } from '../../../shared/utils/mediaFile';
+import { DOCUMENT_BYTES_LIMIT, isPdfFile, looksBinary } from '../../../shared/utils/documentFile';
 import { getPaneEventSink } from '../core/runtime';
 import { parseRewriteQuestion } from './notify';
 import { listTailnetMachines } from './workspaceAccess';
@@ -22,7 +29,9 @@ import { PaneError } from '../../../shared/paneError';
 import type { PaneDaemonCaller } from '../../../shared/types/daemon';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { AutopilotDocument, AutopilotSnapshot, AutopilotStackPushRequest } from '../../../shared/types/autopilot';
+import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
 import { DEFAULT_AGENT_ID, agentTerminalCommand } from '../../../shared/agents';
+import { activeTodoService } from '../services/todos/todosFeature';
 
 const stackCommandSchema = boundary.union(
   boundary.object({ type: boundary.literal('step'), direction: boundary.union(boundary.literal(1), boundary.literal(-1)) }),
@@ -52,12 +61,17 @@ const answerSchema = boundary.union(
 const answerRequestSchema = boundary.object({ id: boundary.nonEmptyString, answer: answerSchema, because: boundary.nonEmptyString });
 const closeRequestSchema = boundary.object({ id: boundary.nonEmptyString, reason: boundary.nonEmptyString });
 const rewriteIdSchema = boundary.object({ id: boundary.nonEmptyString });
-/** The phone asks for an HTML page inline: it can't load the computer's file URL. */
-const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean) });
+/**
+ * The phone asks for an HTML page inline: it can't load the computer's file URL. With `bytes` it asks for a
+ * file's own bytes too, to save or hand to another app.
+ */
+// `approval`: the approval whose link is being opened. Its own scope (its Pane's worktree, its Session's folder) is the only one that widens what the page loads.
+const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean), bytes: boundary.optional(boundary.boolean), approval: boundary.optional(boundary.nonEmptyString) });
 
 const TEXT_LIMIT_BYTES = 2 * 1024 * 1024;
+const MIB = 1024 * 1024;
 
-type AutopilotServices = Pick<AppServices, 'configManager' | 'sessionManager' | 'orchestrationSessionManager' | 'skillCacheManager' | 'workspaceJournal'>;
+type AutopilotServices = Pick<AppServices, 'configManager' | 'sessionManager' | 'orchestrationSessionManager' | 'skillCacheManager' | 'workspaceJournal' | 'todoService'>;
 
 /**
  * Autopilot's channels: `autopilot:*` for Pane's UI (the person), `runpane:autopilot:*` for the
@@ -186,11 +200,16 @@ export function registerAutopilotHandlers(services: AutopilotServices, commandRe
   commandRegistry.register('autopilot:opened', () => { manager.opened(); return manager.snapshot(); });
   commandRegistry.register('autopilot:stack', (command: PaneCommandValue) => manager.moveStack(decodeBoundary(command, stackCommandSchema)));
   commandRegistry.register('autopilot:push', (request: PaneCommandValue) => manager.pushToStack(decodeBoundary(request, pushSchema)));
-  commandRegistry.register('autopilot:read-doc', (file: PaneCommandValue, options?: PaneCommandValue) => readDocument(
+  registerReadDoc(commandRegistry, {
     manager,
-    decodeBoundary(file, boundary.nonEmptyString),
-    { inline: decodeBoundary(options ?? {}, readDocOptionsSchema).inline === true, links: () => itemLinkPaths(notify) },
-  ));
+    queue: notify.queue,
+    attachedFiles: () => activeTodoService(services)?.attachedFiles() ?? [],
+    // The folders an approval's linked page may load files from (D-1): its Pane's worktree and its Session's folder.
+    scopes: { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath },
+  });
+  const docLinks = () => [...itemLinkPaths(notify.queue), ...(activeTodoService(services)?.attachedFiles() ?? [])];
+  // A linked audio or video file plays, and a PDF shows, from here (readDocument's `media` and `pdf` url).
+  registerMediaRoute(DOCUMENT_MEDIA_HOST, (request, url) => streamDocumentMedia(manager, request, url, docLinks));
 
   // runpane and the pane MCP.
   commandRegistry.register('runpane:autopilot:status', () => ({ ok: true, ...manager.snapshot() }));
@@ -301,27 +320,149 @@ export function refusePersonOnly(manager: Pick<AutopilotManager, 'isAutopilotCal
   }
 }
 
+/** What the linked-file read needs: the stack, the approvals here, the to-dos' attachments, and where each Pane's worktree is. */
+interface ReadDocDeps {
+  manager: Pick<AutopilotManager, 'snapshot'>;
+  queue: Pick<NotifyService['queue'], 'snapshot'>;
+  attachedFiles(): string[];
+  scopes: ScopeLookup;
+}
+
+/**
+ * `autopilot:read-doc`: a linked file, read for a screen. An approval's link names its approval:
+ * the file must be one that approval links, and only that approval's scope (its Pane's worktree,
+ * its Session's folder) widens what the page loads. Everything else (a to-do's attachment, a stack
+ * document, a caller that names no approval) gets the page's own folder only.
+ */
+export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: ReadDocDeps): void {
+  commandRegistry.register('autopilot:read-doc', async (file: PaneCommandValue, options?: PaneCommandValue) => {
+    const target = decodeBoundary(file, boundary.nonEmptyString);
+    const { inline, bytes, approval } = decodeBoundary(options ?? {}, readDocOptionsSchema);
+    const asked = { inline: inline === true, bytes: bytes === true };
+    if (approval) {
+      const item = deps.queue.snapshot().items.find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
+      if (!item || !(item.links ?? []).some(link => 'path' in link && link.path === target)) {
+        return { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } satisfies AutopilotDocument;
+      }
+      return readDocument(deps.manager, target, { ...asked, links: () => [target], scopes: () => approvalScopes(item, deps.scopes) });
+    }
+    return readDocument(deps.manager, target, { ...asked, links: () => [...itemLinkPaths(deps.queue), ...deps.attachedFiles()] });
+  });
+}
+
 /** Files linked from the items a card can still show, finished ones too: their cards open them, here and from other machines. */
-function itemLinkPaths(notify: Pick<NotifyService, 'queue'>): string[] {
-  return notify.queue.snapshot().items
+function itemLinkPaths(queue: Pick<NotifyService['queue'], 'snapshot'>): string[] {
+  return queue.snapshot().items
     .filter(item => (item.machineId ?? 'local') === 'local')
     .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));
 }
 
-export function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: { inline?: boolean; links?: () => string[] } = {}): AutopilotDocument {
+const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
+const IMAGE_TYPES = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml']]);
+
+/** Only documents something put on the stack, the run's own docs, or a waiting item's links open here. */
+function documentIsKnown(manager: Pick<AutopilotManager, 'snapshot'>, file: string, links: (() => string[]) | undefined): boolean {
   const { stack, run } = manager.snapshot();
-  // Only documents something put on the stack, the run's own docs, or a waiting item's links open here.
-  const known = stack.entries.some(entry => entry.tabs.some(tab => tab.kind === 'file' && tab.path === file))
+  return stack.entries.some(entry => entry.tabs.some(tab => tab.kind === 'file' && tab.path === file))
     || (!!run && !path.relative(run.folder, file).startsWith('..'))
-    || (options.links?.() ?? []).includes(file);
-  if (!known) return { kind: 'missing', path: file, message: 'This file is not on Autopilot\'s stack.' };
-  let stat: fs.Stats;
-  try { stat = fs.statSync(file); } catch { return { kind: 'missing', path: file, message: `There is no file at ${file} any more.` }; }
+    || (links?.() ?? []).includes(file);
+}
+
+/** The `pane-media://doc/<path>` route: this computer's desktop plays a linked audio or video file, or shows a PDF, from it. */
+const DOCUMENT_MEDIA_HOST = 'doc';
+
+function documentMediaUrl(file: string): string {
+  return `pane-media://${DOCUMENT_MEDIA_HOST}/${encodeURIComponent(file)}`;
+}
+
+/**
+ * Streams an audio or video file or a PDF `readDocument` would open, with byte ranges so the player can seek.
+ * The route checks the same list `autopilot:read-doc` does, so it reaches no file the viewer couldn't already read.
+ */
+export async function streamDocumentMedia(manager: Pick<AutopilotManager, 'snapshot'>, request: Request, url: URL, links?: () => string[]): Promise<Response> {
+  let file: string;
+  try { file = decodeURIComponent(url.pathname.slice(1)); } catch { return new Response(null, { status: 400 }); }
+  if (!(mediaFileKind(file) || isPdfFile(file)) || !documentIsKnown(manager, file, links)) return new Response(null, { status: 403 });
+  return streamMediaFile(file, request);
+}
+
+export interface ReadDocumentOptions {
+  /** The asker can't read this computer's disk or streams (the phone, another machine): what it shows comes in the answer. */
+  inline?: boolean;
+  /** With `inline`: send the bytes of a file that only gets a card, so the asker can save it or hand it to another app. */
+  bytes?: boolean;
+  links?: () => string[];
+  /** The folders, besides the page's own, a page sent inline may load images, stylesheets and fonts from (T-181). */
+  scopes?: (file: string) => string[];
+}
+
+/** The file's bytes in base64, or undefined when it holds more than a screen elsewhere is sent (or is gone). Read through safeRead, as every served file is. */
+async function documentBytes(file: string): Promise<string | undefined> {
+  const read = await readServed(file, DOCUMENT_BYTES_LIMIT);
+  return 'bytes' in read ? read.bytes.toString('base64') : undefined;
+}
+
+/** True when the file's first 8 KiB aren't text. */
+function startsBinary(file: string, size: number): boolean {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const sample = Buffer.alloc(Math.min(size, 8192));
+    const read = fs.readSync(fd, sample, 0, sample.length, 0);
+    return looksBinary(sample.subarray(0, read), size > read);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export async function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: ReadDocumentOptions = {}): Promise<AutopilotDocument> {
+  if (!documentIsKnown(manager, file, options.links)) return { kind: 'missing', path: file, message: 'This file is not on Autopilot\'s stack.' };
+  const gone = { kind: 'missing' as const, path: file, message: `There is no file at ${file} any more.` };
+  const stat = await fs.promises.stat(file).catch(() => undefined);
+  if (!stat) return gone;
   if (!stat.isFile()) return { kind: 'missing', path: file, message: `${file} is not a file.` };
+  // Audio and video are never read as text (their bytes showed as garbage): this desktop streams them, and
+  // another screen, which can't reach the stream, is told what the file is.
+  const mediaKind = mediaFileKind(file);
+  if (mediaKind) return options.inline ? { kind: 'media', path: file, mediaKind, size: stat.size } : { kind: 'media', path: file, mediaKind, size: stat.size, url: documentMediaUrl(file) };
+  // Read through the page-asset reader: a regular file, bound to the file that was checked, never past its limit.
+  // The message names the limit: another machine's viewer reads "larger than <n> MiB" as too large, not gone.
+  const served = async (limit: number): Promise<{ bytes: Buffer } | AutopilotDocument> => {
+    const read = await readServed(file, limit);
+    if (!('refused' in read)) return read;
+    if (read.refused === 'too-large') return { kind: 'missing', path: file, message: `${path.basename(file)} is larger than ${limit / MIB} MiB; open it in Pane instead.` };
+    if (read.refused === 'not-file') return { kind: 'missing', path: file, message: `${file} is not a file.` };
+    return gone;
+  };
+  const image = IMAGE_TYPES.get(path.extname(file).slice(1).toLowerCase());
+  if (image) {
+    // An image (a to-do's pasted screenshot, say) comes back as a data URL, which any screen can show.
+    // An SVG too: screens show it through <img>, which runs none of its scripts.
+    const read = await served(IMAGE_LIMIT_BYTES);
+    if (!('bytes' in read)) return read;
+    return { kind: 'image', path: file, dataUrl: `data:${image};base64,${read.bytes.toString('base64')}` };
+  }
+  // A PDF is never read as text either (its bytes showed as garbage): this desktop streams it to its viewer, and
+  // another screen gets the bytes to draw it from, up to 8 MiB.
+  if (isPdfFile(file)) {
+    if (!options.inline) return { kind: 'pdf', path: file, size: stat.size, url: documentMediaUrl(file) };
+    const data = await documentBytes(file);
+    return data === undefined ? { kind: 'pdf', path: file, size: stat.size } : { kind: 'pdf', path: file, size: stat.size, data };
+  }
   const html = /\.html?$/i.test(file);
+  // Nor is any other file that isn't text (an archive, a Word document): it gets a card, with its bytes only when asked.
+  let binary: boolean;
+  try { binary = !html && startsBinary(file, stat.size); } catch { return gone; }
+  if (binary) {
+    const data = options.inline && options.bytes ? await documentBytes(file) : undefined;
+    return data === undefined ? { kind: 'file', path: file, size: stat.size } : { kind: 'file', path: file, size: stat.size, data };
+  }
+  // This computer's own viewer opens the page itself: only that it is a file is checked here.
   if (html && !options.inline) return { kind: 'html', url: pathToFileURL(file).toString(), path: file };
-  if (stat.size > TEXT_LIMIT_BYTES) return { kind: 'missing', path: file, message: `${path.basename(file)} is larger than 2 MiB; open it in Pane instead.` };
-  const text = fs.readFileSync(file, 'utf8');
-  if (html) return { kind: 'html', url: pathToFileURL(file).toString(), path: file, html: text };
+  // A page inlines its screenshots, so it may run to several MiB; another machine still reads it whole (T-76).
+  const read = await served(html ? NOTIFY_PAGE_LIMIT_BYTES : TEXT_LIMIT_BYTES);
+  if (!('bytes' in read)) return read;
+  const text = read.bytes.toString('utf8');
+  // Another screen shows the page as text, so its images, stylesheets and fonts go inline (T-181).
+  if (html) return { kind: 'html', url: pathToFileURL(file).toString(), path: file, html: (await inlinePageAssets(text, file, { scopes: options.scopes?.(file) ?? [] })).html };
   return { kind: 'text', text, path: file };
 }

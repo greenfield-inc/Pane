@@ -1,3 +1,4 @@
+import type { CompactText } from '../approvalCompact';
 import type { MachineHealthCard } from './machineHealth';
 /**
  * Pane Notify: agents call the `notify` MCP tool (or `runpane notify`) and Pane shows the
@@ -24,10 +25,45 @@ export interface NotifySecretTarget {
   replaces?: boolean;
 }
 
+/**
+ * A lease card (ui `approve` with this set): an agent asks to lease 1Password references.
+ * Only a desktop starts the lease, since only it can show 1Password's prompt: it reads 1Password,
+ * pushes the lease, then answers `{ approved: true, lease }`. An older screen shows a plain
+ * approve card, and the host refuses its Approve with the next step.
+ */
+export interface NotifyLeaseTarget {
+  project: string;
+  names: string[];
+  /** Set by the host: each name's 1Password reference, as its synced index has it. */
+  references?: Record<string, string>;
+  /** Set by the host: lease length in ms for the project. */
+  lengthMs?: number;
+  /** Set by the host: its own machine name, where the asking agent runs. */
+  machine?: string;
+  /** Set by the host: it can't encrypt at rest, so its copy is held in memory only. */
+  memoryOnly?: boolean;
+  /** A renewal: the lease being extended. */
+  renews?: string;
+}
+
+/** The lease a desktop started for a lease card, sent with its Approve. */
+export interface NotifyLeaseGranted {
+  id: string;
+  expiresAt: string;
+  machines: string[];
+  /** Machines it could not reach, each as "<machine>: <why>"; a renewal reaches them when they reconnect. */
+  refused?: string[];
+}
+
 export interface NotifyChoice {
   label: string;
   detail?: string;
   recommended?: boolean;
+  /**
+   * The choice's button word on small surfaces (a phone alert, the Watch), up to 12 characters.
+   * Absent: Pane cuts one down from the label (shared/approvalCompact.ts). Older machines ignore it.
+   */
+  short?: string;
   /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
    * choice whose label is unchanged but whose detail changed is reworded too; Pane marks both.
@@ -36,6 +72,12 @@ export interface NotifyChoice {
 }
 
 /** One question of an options approval that asks several at once (Q-20's "Question 1 of 2"). */
+/** A heading and its plain text, shown in full on the Summary Pane writes. */
+export interface NotifySummarySection {
+  heading: string;
+  text: string;
+}
+
 export interface NotifySubQuestion {
   title: string;
   choices: NotifyChoice[];
@@ -57,9 +99,39 @@ export interface NotifyAction {
  */
 export type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string };
 
+/** The to-do a card is about: its number on the asking machine, and its title for the label. */
+export interface NotifyTodoLink {
+  number: number;
+  title: string;
+  /** Pane's own card about the to-do: its review, the supervisor's stuck card, or a snooze's reminder (round 9). */
+  kind?: 'review' | 'stuck' | 'question' | 'reminder';
+  /**
+   * T-51: the install id (`AppConfig.machineId`) of the machine whose to-do this is. Only for checks between
+   * machines; on screen a link is matched with the card's `machineId`. Absent from older machines.
+   */
+  installId?: string;
+  /**
+   * A review card's attachments left off its References (T-154), shown as "+N more", which opens
+   * the to-do's page. Absent or 0: every attachment is a reference.
+   */
+  moreAttachments?: number;
+}
+
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */
 export const NOTIFY_LINKS_MAX = 6;
 export const NOTIFY_LINK_LABEL_MAX = 80;
+
+/**
+ * The small text an agent writes once per card (D-28): what phones, widgets, the Watch and the Live
+ * Activity show in place of the whole title and subtitle. Either part may be absent: Pane cuts that
+ * part down from the card (shared/approvalCompact.ts). Older machines ignore it.
+ */
+export interface NotifyCompact {
+  /** Up to 40 characters, one line: what is asked, starting with the verb. */
+  headline?: string;
+  /** Up to 80 characters, one line: why it matters. */
+  subhead?: string;
+}
 
 /** What the agent asks for; the tool's input minus `resume`. */
 export interface NotifyQuestion {
@@ -80,10 +152,18 @@ export interface NotifyQuestion {
   action?: NotifyAction;
   /** Any ui: related files and pages, shown as chips on the card. */
   links?: NotifyLink[];
+  /** Any ui but info and secret: the agent's small text. Kept through an --update unless it gives new text. */
+  compact?: NotifyCompact;
   /** secret only: the Pane secret the answer is saved as. The card's title and context are the agent's label and reason. */
   secret?: NotifySecretTarget;
   /** secret only, set by the host: why the last save failed (never contains the value). The card stays waiting for another try. */
   secretError?: string;
+  /** approve only: this card asks to lease 1Password references. */
+  lease?: NotifyLeaseTarget;
+  /** lease only, set by the desktop that tried: why the lease could not start. The card stays waiting. */
+  leaseError?: string;
+  /** lease only, set by the desktop: rises with each finished Start lease attempt, so a screen can end its busy state even when the same error repeats. */
+  leaseAttempt?: number;
   /** Set when the question mirrors a prompt in an agent's terminal (Claude's permission and plan prompts). */
   agentPrompt?: NotifyAgentPrompt;
   /**
@@ -106,10 +186,21 @@ export interface NotifyQuestion {
   /** Set by the host for a worker's card: its status file, read for "where it stands" on the Summary. */
   statusFile?: string;
   /**
+   * Set by the host (T-147): text the card's title and subtitle only sum up, such as a to-do question
+   * as it was asked and why its requester couldn't settle it. Pane's own Summary shows each in full.
+   */
+  summarySections?: NotifySummarySection[];
+  /**
    * Set by the chat tab bridge for a built-in question that takes only its own choices: typed text
    * can't answer it and nobody could read it as a reply, so it has no reply box.
    */
   optionsOnly?: boolean;
+  /**
+   * To-dos (D-408): the to-do this question is about, from `--todo T-n` or set by Pane for a review,
+   * a stuck card or a requester question. Approvals labels the card with it, and the to-do reads
+   * Waiting on you while it waits.
+   */
+  todo?: NotifyTodoLink;
 }
 
 /** A prompt an agent shows in its terminal, asked here too; the first answer from either place wins. */
@@ -127,10 +218,13 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   resume?: string;
   /**
    * `runpane notify --took <id|Q-n> answer|question`: the reader of the person's reply says how it
-   * took it. `answer` records the reply as the answer; `question` shows "Getting more context…".
+   * took it. A delivered reply is already the answer, so `answer` changes nothing; `question`
+   * reopens the approval and shows "Getting more context…".
    */
   took?: string;
   tookAs?: 'answer' | 'question';
+  /** `runpane notify --close <id|Q-n>`: the asker withdraws a card it asked that still waits. */
+  close?: string;
   /** --took question: what the reader is doing, shown on the approval. Default "Getting more context…". */
   status?: string;
   /**
@@ -148,6 +242,8 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   aboutSession?: string;
   /** Return `waiting` after this long, for clients whose tool calls time out (Cursor's CLI). */
   returnAfterMs?: number;
+  /** To-dos (D-408): `--todo T-n`, as typed; Pane resolves it to `todo` on the question. */
+  todoRef?: string;
   caller: NotifyCaller;
 }
 
@@ -165,23 +261,39 @@ export interface NotifyCaller {
 /** Each notify result may carry the card check's warnings (a long title, no subtitle, …): the card was posted anyway. */
 export type NotifyResult = NotifyResultBody & { warnings?: string[] };
 
+/**
+ * `runpane:notify:check` (`runpane notify --check`, and the CLIs' own check before a card waits):
+ * the card as Pane would post it, and its warnings. Nothing is posted.
+ */
+export interface NotifyCheckResult {
+  check: true;
+  card: Omit<NotifyRequest, 'caller' | 'returnAfterMs'>;
+  warnings: string[];
+  /** The card's small text, each part marked as the agent's or cut down. Absent for a call that asks nothing. Older machines send none. */
+  small?: CompactText;
+}
+
 export type NotifyResultBody =
   /** `answers`: one pick per question, when the approval asks several (`answer` joins them with " · "). */
   | { answer: string; note?: string; answers?: string[] }
   /**
-   * The person typed a reply: it may be an answer or a question about it. The call ends; run
-   * `runpane notify --took <replyId> answer|question` (see `next`), and the approval keeps waiting
-   * meanwhile. `replyId` is given only to this call, so it lets its agent continue with --took and
-   * --update even from outside a Pane tab (D-294).
+   * The person typed a reply, and Pane recorded it as the answer. The call ends; when the reply
+   * asks a question instead, run `runpane notify --took <replyId> question` (see `next`), which
+   * reopens the approval. `replyId` is given only to this call, so it lets its agent continue with
+   * --took and --update even from outside a Pane tab (D-294).
    */
   | { reply: string; picks?: string[]; id: string; replyId: string; next: string }
   /** --took: how the reply was recorded. */
   | { took: 'answer' | 'question'; id: string; next?: string }
+  /** --close: the asker withdrew its own card; nothing was sent. */
+  | { closed: true; id: string }
   | { approved: boolean; note?: string }
   | { delivered: 'screen' | 'inbox' }
   /** secret: the value was saved as `project/name`; it is never returned. */
   | { status: 'saved'; project: string; name: string }
   | { status: 'declined' }
+  /** lease: the person approved and the desktop leased the secrets; never a value. */
+  | { status: 'leased'; project: string; names: string[]; leaseId: string; expiresAt: string; machines: string[] }
   | { waiting: true; id: string; next: string }
   | { unavailable: string; next: string };
 
@@ -209,7 +321,7 @@ export interface NotifyCardsOn {
 
 export const DEFAULT_NOTIFY_SETTINGS: NotifySettings = {
   enabled: true,
-  showOutsidePane: true,
+  showOutsidePane: false,
   position: 'bottom-center',
   shortcut: 'Control+Shift+Space',
   updatesHideAfterSeconds: 6,
@@ -339,6 +451,11 @@ export interface NotifyItem extends NotifyQuestion {
   /** Epoch ms when a snoozed question comes back to the strip. */
   snoozedUntil?: number;
   /**
+   * Epoch ms the person dismissed it (Dismiss on a card). It still waits in Approvals, but no longer
+   * counts as open for its Session (`isOpenForSession`) until it changes: a new version, Undo or a reopen.
+   */
+  dismissedAt?: number;
+  /**
    * Snapshot only, with `machine`: `local` (this computer) or the saved machine's id. A saved
    * machine's card has the id `<machineId>:<its id there>`, as the glasses key cards.
    */
@@ -394,8 +511,8 @@ export interface NotifyItem extends NotifyQuestion {
 }
 
 /**
- * The person's typed reply on an approval (P1 of the approval card): the asker's agent (or the
- * next reader) reads it and says whether it was an answer or a question with `--took`.
+ * The person's typed reply on an approval (P1 of the approval card): it becomes the answer once
+ * the asker's agent (or the next reader) gets it, and the reader reopens it with `--took question`.
  */
 export interface NotifyReply {
   /** Each reply is delivered once, by id. */
@@ -406,8 +523,8 @@ export interface NotifyReply {
   /** Epoch ms. */
   at: number;
   /**
-   * reading: delivered (or waiting for a busy reader) until it runs --took. answer / question:
-   * how it was taken. unread: no agent can read replies right now. sent: a built-in question's
+   * reading: on its way to its reader (or waiting for a busy one). answer / question: how it was
+   * taken; delivery takes it as the answer. unread: no agent can read replies right now. sent: a built-in question's
    * answer, typed into the chat tab's paused turn.
    */
   state: 'reading' | 'answer' | 'question' | 'unread' | 'sent';
@@ -527,7 +644,7 @@ export interface NotifySharedState {
 
 /** Commands a connected screen or phone sends the host (`notify:remote-command`). */
 export type NotifyRemoteCommand =
-  | { type: 'answer'; id: string; answer: NotifyAnswer }
+  | NotifyAnswerCommand
   | { type: 'undo' | 'dismiss' | 'skip'; id: string }
   | { type: 'remind'; id: string; after: Exclude<NotifyRemindAfter, 'pane'> }
   /** A phone opens an item's link `index` beside its card, with the host's fallbacks (`paneId` is the Pane shown there). */
@@ -582,11 +699,31 @@ export type NotifyAnswer =
    */
   | { picks: string[]; text?: string }
   | { choice: string; note?: string }
-  | { approved: boolean; note?: string }
+  | { approved: boolean; note?: string; lease?: NotifyLeaseGranted }
   | { text: string };
 
+/**
+ * The person's answer to a waiting item. `version` is the item's version on the screen that sent
+ * it: the machine holding the item refuses the answer when the asker has updated the item since
+ * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not checked.
+ */
+export interface NotifyAnswerCommand {
+  type: 'answer';
+  id: string;
+  answer: NotifyAnswer;
+  version?: number;
+}
+
+/** The error code of an answer refused because it was given to an earlier version of its item. */
+export const NOTIFY_CHANGED_CODE = 'ERR_NOTIFY_CHANGED';
+
+/** The answer command for `item` as a screen shows it: it names the version shown. */
+export function notifyAnswerCommand(item: Pick<NotifyItem, 'id' | 'version'>, answer: NotifyAnswer): NotifyAnswerCommand {
+  return { type: 'answer', id: item.id, answer, version: item.version ?? 1 };
+}
+
 export type NotifyCommand =
-  | { type: 'answer'; id: string; answer: NotifyAnswer }
+  | NotifyAnswerCommand
   | { type: 'undo'; id: string }
   /** ✕: hide from the strip; it keeps waiting in the inbox. */
   | { type: 'dismiss'; id: string }
@@ -596,8 +733,12 @@ export type NotifyCommand =
   | { type: 'open-in-pane'; id: string }
   /** A machine health card's Ask an agent from a floating window: the main window runs it. */
   | { type: 'ask-agent'; id: string }
+  /** A machine health card's Open Resources from a floating window: the main window opens it. */
+  | { type: 'open-resources'; id: string }
   /** Approvals: open the item's link `index` as a tab of `paneId` (the Pane shown beside it), else of the asking Pane. */
   | { type: 'open-link'; id: string; index: number; paneId?: string }
+  /** A link in a card's text: opens where Settings > Links says, beside the asking Pane by default. */
+  | { type: 'open-url'; id: string; url: string }
   | { type: 'hover-info'; id: string; hovering: boolean }
   | { type: 'pause'; minutes: number }
   | { type: 'resume' }
@@ -624,10 +765,18 @@ export interface NotifyFixCommand {
 
 /** Where main sends the main window: Approvals (optionally on one item) or its settings. */
 /**
+ * An item the person can answer now: what every count counts. A stale item waits in its own group,
+ * an offline machine's collapses to one row, and a mirror from an older machine takes no answer.
+ */
+export function countsAsWaiting(item: NotifyItem): boolean {
+  return item.state === 'waiting' && !item.unreachable && item.staleSince === undefined && !item.relay;
+}
+
+/**
  * Where main asks the window to go. `toggle-inbox` is the Notify shortcut
  * pressed while Pane is in front: Approvals, or back to where you were (D-251).
  */
-export type NotifyNavigateTarget = 'inbox' | 'toggle-inbox' | 'settings' | { approval: string } | { askAgent: string };
+export type NotifyNavigateTarget = 'inbox' | 'toggle-inbox' | 'settings' | { approval: string } | { askAgent: string } | { resources: string } | { link: string; paneId: string };
 
 /** The floating windows report their card's size so main can fit and place them. */
 export interface NotifyWindowSize {
@@ -649,3 +798,10 @@ export type NotifySummaryPage =
 
 /** The policy every Summary page is served with: no scripts, no network, inline styles and data: images only. */
 export const NOTIFY_SUMMARY_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
+
+/**
+ * The largest HTML page a card's link or Summary sends whole, to another machine or the phone. A
+ * review or plan page inlines its screenshots as data: images (the only images the policy above
+ * allows), so a real one runs to several MiB; a text file keeps its own, smaller limit.
+ */
+export const NOTIFY_PAGE_LIMIT_BYTES = 16 * 1024 * 1024;
