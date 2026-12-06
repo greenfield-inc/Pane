@@ -276,6 +276,88 @@ test('opens Usage & Limits from Settings with the sidebar expanded and compact',
   await expect(page.getByText('Something went wrong')).toHaveCount(0);
 });
 
+test('the Resources page switches to Usage & Limits and starts on Resources each time it is opened', async ({ page }, testInfo) => {
+  await installElectronApiMock(page, {
+    initialProjects: [project],
+    initialUsageReport: report,
+    activeProjectId: project.id,
+  });
+  await page.setViewportSize({ width: 1_600, height: 900 });
+  await gotoApp(page);
+  const openResources = page.getByTestId('resources-button');
+  await openResources.click();
+  const view = page.getByTestId('resources-view');
+  const usageSide = view.getByRole('button', { name: 'Usage & Limits', exact: true });
+  await expect(view.getByRole('button', { name: 'Resources', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(view.getByRole('heading', { name: 'Resources' })).toHaveClass('sr-only');
+  const toggle = view.getByRole('group', { name: 'Page view' });
+  const resourcesBox = await toggle.boundingBox();
+  await capture(page, testInfo, '07-resources-side.png');
+  await usageSide.click();
+  await expect(view.getByRole('tab', { name: 'Leaderboard' })).toBeVisible();
+  await expect(view.getByText('6.1M', { exact: true }).first()).toBeVisible();
+  await expect(view.getByRole('button', { name: 'Ask an agent to clean up' })).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'Measure storage again' })).toHaveCount(0);
+  await expect(view.getByRole('heading', { name: 'Usage & limits' })).toHaveCount(0);
+  expect(await toggle.boundingBox()).toEqual(resourcesBox);
+  await capture(page, testInfo, '08-resources-usage-side.png');
+  await page.setViewportSize({ width: 720, height: 760 });
+  await expect(usageSide).toBeInViewport({ ratio: 1 });
+  await capture(page, testInfo, '09-resources-usage-side-narrow.png');
+  await view.getByRole('button', { name: 'Resources', exact: true }).click();
+  await expect(usageSide).toBeInViewport({ ratio: 1 });
+  await capture(page, testInfo, '10-resources-side-narrow.png');
+  await usageSide.click();
+  await openResources.click();
+  await expect(usageSide).toHaveAttribute('aria-pressed', 'false');
+  await expect(view.getByRole('button', { name: 'Ask an agent to clean up' })).toBeVisible();
+});
+
+test('the Resources toggle shows both labels in full in a narrow window with a wide system font', async ({ page }) => {
+  await installElectronApiMock(page, {
+    initialProjects: [project],
+    initialUsageReport: report,
+    activeProjectId: project.id,
+  });
+  await page.setViewportSize({ width: 720, height: 760 });
+  await gotoApp(page);
+  await page.getByTestId('resources-button').click();
+  const view = page.getByTestId('resources-view');
+  // Fonts differ by machine, so widen the letters to stand in for the widest one.
+  await view.getByRole('group', { name: 'Page view' }).evaluate(toggle => { toggle.style.letterSpacing = '0.1em'; });
+  await view.getByRole('button', { name: 'Usage & Limits', exact: true }).click();
+  await expect(view.getByRole('button', { name: 'Resources', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(view.getByRole('button', { name: 'Usage & Limits', exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+for (const theme of ['light-rounded', 'dark']) {
+  test(`the Resources toggle marks the selected side without resizing, in ${theme}`, async ({ page }, testInfo) => {
+    await installElectronApiMock(page, {
+      initialProjects: [project],
+      initialUsageReport: report,
+      activeProjectId: project.id,
+      initialConfig: { theme, appearanceMode: 'fixed' },
+    });
+    await page.setViewportSize({ width: 1_600, height: 900 });
+    await gotoApp(page);
+    await page.getByTestId('resources-button').click();
+    const view = page.getByTestId('resources-view');
+    const resources = view.getByRole('button', { name: 'Resources', exact: true });
+    const usage = view.getByRole('button', { name: 'Usage & Limits', exact: true });
+    const boxes = [await resources.boundingBox(), await usage.boundingBox()];
+    await expect(resources).toHaveCSS('font-weight', '600');
+    await expect(usage).toHaveCSS('font-weight', '400');
+    await capture(page, testInfo, `toggle-${theme}-resources.png`);
+    await usage.click();
+    await expect(usage).toHaveAttribute('aria-pressed', 'true');
+    await expect(resources).toHaveAttribute('aria-pressed', 'false');
+    await expect(usage).toHaveCSS('font-weight', '600');
+    expect([await resources.boundingBox(), await usage.boundingBox()]).toEqual(boxes);
+    await expect(view.getByText('6.1M', { exact: true }).first()).toBeVisible();
+    await capture(page, testInfo, `toggle-${theme}-usage.png`);
+  });
+}
+
 test('shows sortable per-pane costs, model breakdowns, and unattributed usage', async ({ page }, testInfo) => {
   await installElectronApiMock(page, {
     initialProjects: [project],

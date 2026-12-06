@@ -22,6 +22,8 @@ const toProjectIdArray = (projectIds: Set<number>): number[] =>
  */
 export type ActiveView = PaneNavigationView;
 
+export type ResourcesSide = 'resources' | 'usage';
+
 interface NavigationState {
   activeView: ActiveView;
   activeProjectId: number | null;
@@ -78,6 +80,9 @@ interface NavigationState {
   /** Resources for a machine (`local` or a linked machine's id); the header switcher changes it. */
   navigateToResources: (machineId?: string) => void;
   resourcesMachineId: string | null;
+  /** Which half of the Resources page shows; every navigation to the page starts on Resources. */
+  resourcesSide: ResourcesSide;
+  setResourcesSide: (side: ResourcesSide) => void;
   navigateToMissionControl: () => void;
   navigateToSsh: () => void;
   navigateToLoops: () => void;
@@ -263,8 +268,11 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   // Resources spans every project and can show another machine, so it clears the project scope.
   resourcesMachineId: null,
+  resourcesSide: 'resources',
+  setResourcesSide: resourcesSide => set({ resourcesSide }),
   navigateToResources: (machineId?: string) => set(state => ({
     activeView: 'resources',
+    resourcesSide: 'resources',
     activeProjectId: null,
     resourcesMachineId: machineId ?? state.resourcesMachineId ?? 'local',
   })),
