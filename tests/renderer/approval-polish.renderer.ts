@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 declare global {
-  interface Window { approvalPolishTest: { commands: () => Array<{ type: string; id?: string; answer?: { picks?: string[]; text?: string } }>; invokes: () => Array<{ channel: string; args: unknown[] }>; finishCopies: () => void } }
+  interface Window { approvalPolishTest: { commands: () => Array<{ type: string; id?: string; answer?: { picks?: string[]; text?: string } }>; invokes: () => Array<{ channel: string; args: unknown[] }>; finishCopies: () => void; error: () => { title: string; error?: string } | null } }
 }
 
 const commands = (page: Page) => page.evaluate(() => window.approvalPolishTest.commands());
@@ -115,12 +115,19 @@ test.describe('right-click on an approval tab (T-153)', () => {
     const menu = page.getByRole('menu', { name: 'plan.md actions' });
     await expect(menu.getByRole('menuitem')).toHaveText(['Copy path', /^(Reveal in Finder|Show in Explorer|Show in folder)$/, 'Open in a Pane tab', 'Close tab']);
     await menu.getByRole('menuitem', { name: /Reveal in Finder|Show in/ }).click();
-    expect((await invokes(page)).find((call) => call.channel === 'app:showItemInFolder')?.args).toEqual(['/Users/you/repos/app/worktrees/approvals/plan.md']);
+    expect((await invokes(page)).find((call) => call.channel === 'app:showItemInFolder')?.args).toEqual(['/Users/you/repos/app/worktrees/approvals/plan.md', 'pane-approvals']);
     await page.getByRole('tab', { name: 'plan.md' }).click({ button: 'right' });
     await page.getByRole('menu', { name: 'plan.md actions' }).getByRole('menuitem', { name: 'Close tab' }).click();
     await expect(page.getByRole('tab', { name: 'plan.md' })).toHaveCount(0);
     await page.getByTestId('approval-reference').filter({ hasText: 'plan.md' }).click();
     await expect(page.getByRole('tab', { name: 'plan.md' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('a Reveal that fails says why, though main answered rather than threw (F-3)', async ({ page }) => {
+    await page.goto('/renderer-tests/approval-polish.html?revealfails');
+    await page.getByRole('tab', { name: 'plan.md' }).click({ button: 'right' });
+    await page.getByRole('menu', { name: 'plan.md actions' }).getByRole('menuitem', { name: /Reveal in Finder|Show in/ }).click();
+    await expect.poll(() => page.evaluate(() => window.approvalPolishTest.error())).toMatchObject({ title: 'Could not show the file', error: 'plan.md is no longer at that path.' });
   });
 
   test('a References chip has the same menu', async ({ page }) => {

@@ -90,14 +90,23 @@ const REVEAL_LABEL = isMac() ? 'Reveal in Finder' : isWindows() ? 'Show in Explo
  * What a reference tab's menu does on this screen (T-153): the desktop copies, reveals and opens
  * through main; the web app only copies, since its files and browser are the host's.
  */
-function tabActions(): ApprovalTabActions {
+function tabActions(askingPaneId: string | undefined): ApprovalTabActions {
   const copy = (text: string) => { void copyTerminalText(text); };
   const api = globalThis.window?.electronAPI;
   if (!api || !notifyReadsFilesHere()) return { copy };
+  // Main answers a failure as `{ success: false, error }` as often as it throws (F-3): both say why.
+  const reportFailure = (title: string) => (result: unknown) => {
+    if (isFailedResult(result)) showActionError(title, new Error(result.error || 'Pane did not say why.'));
+  };
   return {
     copy,
-    openExternal: (url) => { void api.openExternal(url).catch(error => showActionError('Could not open the page', error)); },
-    reveal: (path) => { void api.invoke('app:showItemInFolder', path).catch(error => showActionError('Could not show the file', error)); },
+    openExternal: (url) => {
+      void api.openExternal(url).then(reportFailure('Could not open the page'), error => showActionError('Could not open the page', error));
+    },
+    // The asking Pane turns a stored path (a WSL project's, say) into one this computer can show.
+    reveal: (path) => {
+      void api.invoke('app:showItemInFolder', path, askingPaneId).then(reportFailure('Could not show the file'), error => showActionError('Could not show the file', error));
+    },
     openInPane: (paneId, target) => {
       void api.invoke('runpane:panels:open', { paneId, ...target, placement: 'split', source: 'user' })
         .catch(error => showActionError('Could not open it in a Pane tab', error));
@@ -105,6 +114,10 @@ function tabActions(): ApprovalTabActions {
   };
 }
 
+
+function isFailedResult(result: unknown): result is { success: false; error?: string } {
+  return typeof result === 'object' && result !== null && 'success' in result && result.success === false;
+}
 
 /** Below this width the header keeps the pager and ✕, and drops the group's name, the dots and the chip. */
 const NARROW_PX = 520;
@@ -171,7 +184,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
         setClosedTabs({ itemId, keys: new Set([...closed, key]) });
         if (tab?.key === key) setTab(surface, itemId, 'qa');
       },
-    }, tabActions());
+    }, tabActions(item.source.paneId));
   };
   const pager = order.includes(itemId) ? order : [...order, itemId];
   const index = pager.indexOf(itemId);

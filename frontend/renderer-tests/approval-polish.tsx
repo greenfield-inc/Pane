@@ -10,6 +10,7 @@ import { ApprovalSentToast } from '../src/components/approvals/ApprovalSentToast
 import { openSessionApproval, useApprovalColumnStore } from '../src/stores/approvalColumnStore';
 import { useConfigStore } from '../src/stores/configStore';
 import { useNotifyStore } from '../src/stores/notifyStore';
+import { useErrorStore } from '../src/stores/errorStore';
 import type { AppConfig } from '../src/types/config';
 import '../src/index.css';
 
@@ -28,6 +29,8 @@ const invoke = async (channel: string, ...args: unknown[]) => {
     uploads.set(request.uploadId, { name: request.fileName, size: request.size });
     return { receivedBytes: 0 };
   }
+  // ?revealfails: the file moved, and main says so in its result rather than by throwing (F-3).
+  if (channel === 'app:showItemInFolder' && params.has('revealfails')) return { success: false, error: 'plan.md is no longer at that path.' };
   if (channel === 'terminal:upload-chunk') return { receivedBytes: uploads.get(String(args[0]))?.size ?? 0 };
   if (channel === 'terminal:upload-commit') {
     // ?slowcopy holds each copy's last step until the test lets it finish (F-1).
@@ -121,7 +124,7 @@ useConfigStore.setState({ config: {
 } as AppConfig });
 
 // SAFETY: tests/renderer/approval-polish.renderer.ts declares this hook's shape.
-Object.assign(window, { approvalPolishTest: { commands: () => commands, invokes: () => invokes, finishCopies: () => { for (const release of heldCopies.splice(0)) release(); } } });
+Object.assign(window, { approvalPolishTest: { commands: () => commands, invokes: () => invokes, finishCopies: () => { for (const release of heldCopies.splice(0)) release(); }, error: () => useErrorStore.getState().currentError } });
 
 function Column() {
   const order = items.map((item) => item.id);
