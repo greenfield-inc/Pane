@@ -1,0 +1,8 @@
+{
+  "name": "pane-content",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Images and files dropped, pasted or shared into the Pane app",
+  "license": "Apache-2.0",
+  "main": "index.ts"
+}

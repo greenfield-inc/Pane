@@ -4,17 +4,24 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
-import type { NotifyAnswer, NotifyChoice, NotifyItem, NotifyRemoteCommand } from '@shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyItem, type NotifyLeaseTarget, type NotifyRemoteCommand } from '@shared/types/notify';
 
 import { useHostsStore } from '@/auth/hostsStore';
 import { useDaemon } from '@/daemon';
 
 import { DialogSection, DialogSheet, Notice, SheetButton } from '@/features/panes/PaneKit';
 import { monoFontFamily, useTheme } from '@/theme';
-import { Icon, Text, TextField } from '@/ui';
+import { Icon, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
 
+import { forgetReplyDrafts, keepReplyDraft, replyDraft } from './replyDrafts';
 import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useNotifyShared } from './hooks';
-import { type AnsweredHere, initialPicks, isReply, NOTIFY_KIND_LABEL, notifySheetState, optionsAnswer, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
+import { type AnsweredHere, initialPicks, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, optionsAnswer, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
+import { Focusable } from '@/features/controller/Focusable';
+import { ListeningBar } from '@/features/controller/ListeningBar';
+import { useControllerActions } from '@/features/controller/useControllerActions';
+import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
+import { VoiceAudio } from '@/features/voice/VoiceAudio';
+import { insertAtSelection } from '@/features/composer/insertText';
 
 /**
  * One Notify question, drawn like the desktop card (frontend/src/components/notify/NotifyCard.tsx) in the app's sheet chrome.
@@ -54,7 +61,7 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
       ? <SheetButton testID="notify-undo" title="Undo" loading={undoing} onPress={() => command.mutate([{ type: 'undo', id: notifyId }])} />
       : <SheetButton title="Close" onPress={close} />;
     return (
-      <DialogSheet testID="notify-sheet" title={state.title} onClose={close} footer={footer}>
+      <DialogSheet testID="notify-sheet" connectionBar={!other} title={state.title} onClose={close} footer={footer}>
         <DialogSection divided={false}>
           <SentLine summary={state.summary} />
           {error ? <Notice testID="notify-error" danger message={error} /> : null}
@@ -64,24 +71,31 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
   }
 
   if (!state || state.kind === 'closed') {
-    const message = shared.isPending ? 'Loading…' : shared.isError ? shared.error.message : state?.message ?? '';
+    const message = shared.isError ? shared.error.message : state?.message ?? '';
     return (
-      <DialogSheet testID="notify-sheet" title="Question" onClose={close} footer={<SheetButton title="Close" onPress={close} />}>
+      <DialogSheet testID="notify-sheet" connectionBar={!other} title="Question" onClose={close} footer={
+        <SkeletonSwap loading={shared.isPending} style={styles.footer} skeleton={<SheetButtonsSkeleton />}>
+          <SheetButton title="Close" onPress={close} />
+        </SkeletonSwap>}>
         <DialogSection divided={false}>
-          <Text testID="notify-closed" variant="subhead" tone={shared.isError ? 'danger' : 'secondary'}>{message}</Text>
+          <SkeletonSwap loading={shared.isPending} skeleton={<QuestionSkeleton />}>
+            <Text testID="notify-closed" variant="subhead" tone={shared.isError ? 'danger' : 'secondary'}>{message}</Text>
+          </SkeletonSwap>
         </DialogSection>
       </DialogSheet>
     );
   }
 
-  const answer = (value: NotifyAnswer) => command.mutate([{ type: 'answer', id: notifyId, answer: value }]);
-  return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} answer={answer} busy={command.isPending} error={error} onClose={close} />;
+  const answer = (value: NotifyAnswer) => command.mutate([notifyAnswerCommand(state.item, value)]);
+  return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} otherMachine={Boolean(other)} answer={answer} busy={command.isPending} error={error} onClose={close} />;
 }
 
-function QuestionSheet({ item, machine, answer, busy, error, onClose }: {
+function QuestionSheet({ item, machine, otherMachine, answer, busy, error, onClose }: {
   item: NotifyItem;
   /** The saved name of the machine that asked. */
   machine: string;
+  /** It is not the machine the phone is on. */
+  otherMachine: boolean;
   answer: (value: NotifyAnswer) => void;
   busy: boolean;
   error: string | null;
@@ -92,6 +106,7 @@ function QuestionSheet({ item, machine, answer, busy, error, onClose }: {
       {({ fields, actions }) => (
         <DialogSheet
           testID="notify-sheet"
+          connectionBar={!otherMachine}
           title={NOTIFY_KIND_LABEL[item.ui]}
           onClose={onClose}
           closeDisabled={busy}
@@ -114,6 +129,29 @@ function QuestionSheet({ item, machine, answer, busy, error, onClose }: {
   );
 }
 
+/** A question's body while it loads: where it came from, its title and two lines of context. */
+function QuestionSkeleton() {
+  return (
+    <View testID="notify-skeleton" accessible accessibilityLabel="Loading question" style={styles.bones}>
+      <Skeleton width="45%" height={12} style={styles.footnoteBone} />
+      <Skeleton width="80%" height={18} style={styles.headlineBone} />
+      <Skeleton height={14} style={styles.subheadBone} />
+      <Skeleton width="65%" height={14} style={styles.subheadBone} />
+    </View>
+  );
+}
+
+/** Two answer buttons side by side, in the sheet footer. */
+function SheetButtonsSkeleton() {
+  const theme = useTheme();
+  return (
+    <View style={styles.footer}>
+      <Skeleton height={40} radius={theme.radius.md} style={styles.answer} />
+      <Skeleton height={40} radius={theme.radius.md} style={styles.answer} />
+    </View>
+  );
+}
+
 /** One answer button: Deny, Approve or Send. */
 export interface QuestionAction {
   testID: string;
@@ -129,15 +167,22 @@ export interface QuestionAction {
  * the detail disclosure, suggestions, the answer or note field) and `actions` (Approve and Deny,
  * or Send; none for a choice, which answers when tapped).
  */
-export function QuestionForm({ item, answer, busy, children }: {
+export function QuestionForm({ item, answer: sendAnswer, busy, children }: {
   item: NotifyItem;
   answer: (value: NotifyAnswer) => void;
   busy: boolean;
   children: (parts: { fields: ReactNode; actions: QuestionAction[] }) => ReactNode;
 }) {
   const theme = useTheme();
-  const [note, setNote] = useState('');
-  const [text, setText] = useState('');
+  // What was typed goes with the answer, so the kept copy is forgotten: answering this card again
+  // (Override, Deny) never opens with the old note. This form keeps its text if the send fails.
+  const answer = (value: NotifyAnswer) => {
+    forgetReplyDrafts(item.id);
+    sendAnswer(value);
+  };
+  // Kept past this card, so a flip to another approval and back doesn't drop a reply. Never a secret.
+  const [note, setNote] = useKeptDraft(`${item.id}:${questionFormKey(item)}:note`);
+  const [text, setText] = useKeptDraft(item.ui === 'secret' ? null : `${item.id}:${questionFormKey(item)}:text`);
   const [showDetail, setShowDetail] = useState(false);
   // Several questions: one pick each, sent together with Send. Each starts on its recommended choice (J1).
   const [picks, setPicks] = useState<string[]>(() => initialPicks(item));
@@ -151,11 +196,24 @@ export function QuestionForm({ item, answer, busy, children }: {
     if (value) answer(value);
   };
   const several = replies ? optionsAnswer(item, picks, note) : null;
+  // A controller's R2 dictates into the answer box (or the note riding on a choice); never into a secret.
+  const append = (current: string, words: string) => insertAtSelection(current, null, words).text;
+  const voice = useVoiceDictation(words => (item.ui === 'ask' ? setText(current => append(current, words)) : setNote(current => append(current, words))));
+  useControllerActions('sheet', {
+    'dictate-hold': event => {
+      if (item.ui === 'secret' || !voice.available) return false;
+      if (event.phase === 'start') voice.hold();
+      else voice.release();
+    },
+  });
   const withNote = <T extends object>(value: T) => (trimmedNote ? { ...value, note: trimmedNote } : value);
   const block = { borderRadius: theme.radius.lg, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised };
 
   let actions: QuestionAction[] = [];
-  if (item.ui === 'approve') {
+  if (item.ui === 'approve' && item.lease) {
+    // Only a desktop starts a lease (1Password asks there), so the phone can only decline.
+    actions = [{ testID: 'notify-deny', variant: 'danger', title: 'Decline', disabled: busy, onPress: () => answer(withNote({ approved: false })) }];
+  } else if (item.ui === 'approve') {
     actions = [
       { testID: 'notify-deny', variant: 'danger', title: 'Deny', disabled: busy, onPress: () => answer(withNote({ approved: false })) },
       { testID: 'notify-approve', variant: 'primary', title: 'Approve', disabled: busy, onPress: () => answer(withNote({ approved: true })) },
@@ -177,6 +235,8 @@ export function QuestionForm({ item, answer, busy, children }: {
 
   const fields = (
     <>
+      {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
+      <ListeningBar phase={voice.phase} preview={voice.preview} />
       {item.ui === 'options' && item.questions ? (
         item.questions.map((question, questionIndex) => (
           <View key={`${questionIndex}:${question.title}`} testID={`notify-question-${questionIndex}`} style={styles.choices}>
@@ -206,6 +266,8 @@ export function QuestionForm({ item, answer, busy, children }: {
           ))}
         </View>
       ) : null}
+
+      {item.ui === 'approve' && item.lease ? <LeaseLines lease={item.lease} error={item.leaseError} /> : null}
 
       {item.ui === 'approve' && item.detail ? (
         showDetail ? (
@@ -238,11 +300,11 @@ export function QuestionForm({ item, answer, busy, children }: {
           />
           {/* A failed save swaps in for the destination line, in the same two-line box. */}
           {item.secretError ? (
-            <Text testID="notify-secret-error" variant="footnote" tone="danger" numberOfLines={2} style={styles.secretLine} accessibilityLiveRegion="polite">
+            <Text testID="notify-secret-error" variant="footnote" tone="danger" numberOfLines={2} style={{ height: 2 * theme.typography.footnote.lineHeight }} accessibilityLiveRegion="polite">
               {item.secretError}
             </Text>
           ) : item.secret ? (
-            <Text testID="notify-secret-target" variant="footnote" tone="muted" numberOfLines={2} style={styles.secretLine}>
+            <Text testID="notify-secret-target" variant="footnote" tone="muted" numberOfLines={2} style={{ height: 2 * theme.typography.footnote.lineHeight }}>
               {`Saves as Pane secret ${item.secret.project}/${item.secret.name}${item.secret.replaces ? ' · replaces the saved value' : ''}`}
             </Text>
           ) : null}
@@ -284,11 +346,33 @@ export function QuestionForm({ item, answer, busy, children }: {
   return children({ fields, actions });
 }
 
+/** A lease card's secrets, where and how long they're held, and why the last try failed. */
+function LeaseLines({ lease, error }: { lease: NotifyLeaseTarget; error?: string }) {
+  const theme = useTheme();
+  const on = [lease.machine, lease.lengthMs ? leaseLengthText(lease.lengthMs) : undefined].filter(Boolean).join(' · ');
+  return (
+    <>
+      <View testID="notify-lease-names" style={[styles.block, styles.leaseRows, { borderRadius: theme.radius.lg, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised }]}>
+        {lease.names.map(name => (
+          <Text key={name} testID={`notify-lease-row-${name}`} selectable variant="footnote" style={{ fontFamily: monoFontFamily }}>
+            {lease.references?.[name] ? `${name}  ${lease.references[name]}` : name}
+          </Text>
+        ))}
+      </View>
+      {on ? <Text testID="notify-lease-on" variant="footnote" tone="muted">{`On: ${on}`}</Text> : null}
+      {lease.memoryOnly ? <Text testID="notify-lease-memory-only" variant="footnote" tone="muted">{`Held in memory only on ${lease.machine ?? 'the asking machine'}`}</Text> : null}
+      {error ? <Text testID="notify-lease-error" variant="footnote" tone="danger" accessibilityLiveRegion="polite">{error}</Text> : null}
+      <Text testID="notify-lease-approve-elsewhere" variant="footnote" tone="secondary">Approve on your computer: 1Password asks there.</Text>
+    </>
+  );
+}
+
 /** One choice: tapped to answer (one question) or to pick (several). A reworded one says what it was. */
 function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: NotifyChoice; testID: string; selected?: boolean; disabled: boolean; onPress: () => void }) {
   const theme = useTheme();
   const highlighted = selected || choice.recommended;
   return (
+    <Focusable preferred={choice.recommended} enabled={!disabled} onActivate={onPress}>
     <Pressable
       testID={testID}
       accessibilityRole="button"
@@ -309,7 +393,17 @@ function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: No
       </View>
       {selected ? <Icon ios="checkmark" android="check" size={14} color={theme.colors.accentText} /> : choice.recommended ? <Text variant="caption" tone="muted">Recommended</Text> : null}
     </Pressable>
+    </Focusable>
   );
+}
+
+/** A text field's state that outlives its card (`replyDrafts`); a null key keeps nothing. */
+function useKeptDraft(key: string | null): [string, (next: string | ((current: string) => string)) => void] {
+  const [value, setValue] = useState(() => (key ? replyDraft(key) : ''));
+  useEffect(() => {
+    if (key) keepReplyDraft(key, value);
+  }, [key, value]);
+  return [value, setValue];
 }
 
 /**
@@ -350,7 +444,7 @@ export function RevisionLines({ item }: { item: NotifyItem }) {
   return (
     <View testID="notify-revision" style={[styles.block, styles.revision, { borderRadius: theme.radius.lg, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised }]}>
       <Text variant="caption" tone="muted">{`v${note.version} · What changed · ${note.by}`}</Text>
-      <Text testID="notify-revision-asked" variant="footnote" tone="secondary" selectable>{`You asked: “${note.asked}”`}</Text>
+      {note.asked ? <Text testID="notify-revision-asked" variant="footnote" tone="secondary" selectable>{`You asked: “${note.asked}”`}</Text> : null}
       {note.whatChanged.map((line, index) => (
         <Text key={`${index}:${line}`} testID="notify-revision-line" variant="footnote" selectable>{`• ${line}`}</Text>
       ))}
@@ -373,10 +467,15 @@ export function SentLine({ summary }: { summary?: string }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  // Two footnote lines (16 pt each), so the destination and an error take the same room.
-  secretLine: { height: 32 },
   bold: { fontWeight: '600' },
   answer: { flex: 1 },
+  // The sheet footer's row, so a skeleton's buttons and Close sit where the answers do.
+  footer: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', gap: 12 },
+  // Each bone centered on its text's line: footnote 16, headline 24, subhead 20; the section adds 8 between.
+  bones: { gap: 8 },
+  footnoteBone: { marginVertical: 2 },
+  headlineBone: { marginVertical: 3 },
+  subheadBone: { marginVertical: 3 },
   choices: { gap: 8, marginTop: 4 },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1 },
   block: { padding: 12, borderWidth: 1 },
@@ -385,5 +484,6 @@ const styles = StyleSheet.create({
   sent: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   replyStatus: { gap: 2 },
   revision: { gap: 4 },
+  leaseRows: { gap: 4 },
   check: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
 });

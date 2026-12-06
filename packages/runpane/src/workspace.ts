@@ -5,7 +5,7 @@ import path from 'node:path';
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { BoundarySchema, JsonValue } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
-import { answeringRoute, invokeDaemon, invokeRemoteDaemon, PaneDaemonClientError, routeLabel, type RemoteDaemonTarget, type RemoteRoute } from './daemonClient';
+import { answeringRoute, invokeDaemon, invokeRemoteDaemon, PaneDaemonClientError, READ_ONLY_ACCESS_CODE, routeLabel, type RemoteDaemonTarget, type RemoteRoute } from './daemonClient';
 import { RunpaneError } from './errors';
 
 /**
@@ -41,6 +41,10 @@ export interface TailnetMachine {
   routes?: RemoteRoute[];
   /** Other names it answers to, lowercased: its Pane id, install id, relay id, and route host names. */
   aliases?: string[];
+  /** Every saved route is paired Read only, so this machine looks at that one and changes nothing there. */
+  access?: 'read';
+  /** Why a saved computer did not answer when runpane asked it. */
+  unreachable?: string;
 }
 
 export type Tailnet =
@@ -101,6 +105,16 @@ const localStatusSchema = boundary.object({
   fix: boundary.optional(boundary.string),
   machineName: boundary.optional(boundary.string),
   url: boundary.optional(boundary.string),
+});
+
+/** This machine's phone access through Pane relay (`relay:status`): linked computers reach it the same way. */
+const relayStatusSchema = boundary.object({
+  enabled: boundary.boolean,
+  phase: boundary.string,
+  address: boundary.nullable(boundary.string),
+  lastError: boundary.nullable(boundary.string),
+  /** Absent from a Pane before it; set while the CA's certificate limit keeps new devices off the relay. */
+  certificateLimit: boundary.optional(boundary.nullable(boundary.object({ until: boundary.string }))),
 });
 
 // ---------------------------------------------------------------- tailnet
@@ -167,6 +181,8 @@ function toMachine(peer: ReturnType<typeof peerSchema.decode>, self: boolean, ow
 }
 
 function runTailscale(args: string[]): Promise<string | null> {
+  // Isolated test Panes (tests/isolatedPane.ts, D-288) see no Tailscale, as the app does (tailscaleSetup.ts).
+  if (process.env.PANE_DISABLE_TAILSCALE === '1') return Promise.resolve(null);
   const candidates: Array<{ command: string; env?: NodeJS.ProcessEnv }> = [{ command: 'tailscale' }];
   if (process.platform === 'darwin') {
     for (const app of ['/Applications/Tailscale.app', path.join(os.homedir(), 'Applications', 'Tailscale.app')]) {
@@ -203,8 +219,10 @@ function namesWithIds(machines: readonly TailnetMachine[]): string {
 
 export function resolveMachine(query: string, machines: readonly TailnetMachine[]): TailnetMachine {
   const wanted = query.trim().toLowerCase().replace(/\.$/, '');
+  // A saved computer's label ("Studio Mac") is kept as an alias in its name-key form ("studio-mac").
+  const labelKey = machineNameKey(query);
   const exact = machines.filter((machine) => machine.name === wanted || machine.dnsName.toLowerCase() === wanted
-    || machine.ips.includes(wanted) || machine.aliases?.includes(wanted));
+    || machine.ips.includes(wanted) || machine.aliases?.includes(wanted) || machine.aliases?.includes(labelKey));
   const matches = exact.length ? exact : machines.filter((machine) => machine.name.startsWith(wanted));
   if (matches.length === 1) return matches[0];
   if (matches.length > 1) {
@@ -250,9 +268,9 @@ function describeMachines(machines: readonly TailnetMachine[]): string {
   return machines.filter((machine) => !machine.self).map(describeMachine).join(', ');
 }
 
-/** "name (OS, online)", plus the owner's login for someone else's machine. */
+/** "name (OS, online)", plus "read only" for a computer that gives this one only that, and the owner's login for someone else's machine. */
 function describeMachine(machine: TailnetMachine): string {
-  return `${machine.name} (${machine.os === 'unknown' ? 'OS unknown' : machine.os}, ${machine.online ? 'online' : 'offline'}${machine.mine ? '' : `, owner ${machine.owner}`})`;
+  return `${machine.name} (${machine.os === 'unknown' ? 'OS unknown' : machine.os}, ${machine.online ? 'online' : 'offline'}${machine.access ? ', read only' : ''}${machine.mine ? '' : `, owner ${machine.owner}`})`;
 }
 
 function tailscaleRoute(dnsName: string): RemoteRoute {
@@ -379,6 +397,11 @@ function onThisNetwork(baseUrl: string): boolean {
   });
 }
 
+/** The CLI's copy of `tokenAccess` in shared/types/accessLevel.ts: a read-only device's token says so. */
+function isReadOnlyToken(token: string): boolean {
+  return token.startsWith('pane_read_');
+}
+
 /** One saved computer as one machine, merged with its tailnet entry when it is on the tailnet. */
 function computerMachine(computer: SavedComputer, peer: TailnetMachine | undefined): TailnetMachine {
   // Same network routes on another network (or WSL, Docker and VM adapters) would only cost timeouts.
@@ -387,6 +410,7 @@ function computerMachine(computer: SavedComputer, peer: TailnetMachine | undefin
     const remote: RemoteRoute = { kind: route.kind, baseUrl: route.baseUrl };
     if (route.token) remote.token = route.token;
     if (route.relay) remote.fingerprint = route.relay.fingerprint;
+    if (isReadOnlyToken(route.token)) remote.access = 'read';
     return remote;
   });
   // On the tailnet without a saved Tailscale route: reach it there too, before the routes that are farther.
@@ -394,12 +418,14 @@ function computerMachine(computer: SavedComputer, peer: TailnetMachine | undefin
     const after = routes.findIndex((route) => ROUTE_ORDER.indexOf(route.kind) > ROUTE_ORDER.indexOf('tailscale'));
     routes.splice(after < 0 ? routes.length : after, 0, tailscaleRoute(peer.dnsName));
   }
+  // A full-access route comes before the read-only ones: a read-only answer ends the call.
+  routes.sort((left, right) => Number(left.access === 'read') - Number(right.access === 'read'));
   // The tailnet says it is offline there (Tailscale signed out on it): try Tailscale last.
   if (peer && !peer.online) routes.sort((left, right) => Number(left.kind === 'tailscale') - Number(right.kind === 'tailscale'));
   const aliases = [computer.id, computer.machineId, machineNameKey(computer.label),
     ...computer.routes.flatMap((route) => [route.relay?.computerId, route.tailnetMachine, hostOf(route.baseUrl)])]
     .filter((alias): alias is string => Boolean(alias)).map((alias) => alias.toLowerCase());
-  return {
+  const machine: TailnetMachine = {
     name: peer?.name ?? computer.routes.find((route) => route.tailnetMachine)?.tailnetMachine?.toLowerCase() ?? machineSlug(computer.label),
     dnsName: peer?.dnsName ?? hostOf(computer.routes[0].baseUrl),
     os: computer.os ?? peer?.os ?? 'unknown',
@@ -412,7 +438,11 @@ function computerMachine(computer: SavedComputer, peer: TailnetMachine | undefin
     routes,
     aliases: [...new Set(aliases)],
   };
+  if (computer.routes.every((route) => isReadOnlyToken(route.token))) machine.access = 'read';
+  return machine;
 }
+
+const hostOsSchema = boundary.object({ os: boundary.optional(boundary.enumeration('macOS', 'Windows', 'Linux')) });
 
 /** Asks a saved computer without a known OS for it, as the list and path routing need one. */
 async function withOs(machine: TailnetMachine, known: boolean): Promise<TailnetMachine> {
@@ -420,8 +450,13 @@ async function withOs(machine: TailnetMachine, known: boolean): Promise<TailnetM
   try {
     const info = await invokeRemoteDaemon(workspaceTarget(machine), 'runpane:machine:info', [], machineInfoSchema, PROBE_TIMEOUT_MS);
     return { ...machine, os: info.os, online: true };
-  } catch {
-    return { ...machine, online: false };
+  } catch (error) {
+    if (error instanceof PaneDaemonClientError && error.code === READ_ONLY_ACCESS_CODE) {
+      // A read-only computer keeps machine:info to itself and says its OS here.
+      const os = await invokeRemoteDaemon(workspaceTarget(machine), 'remote:pwa-affordances', [], hostOsSchema, PROBE_TIMEOUT_MS).then((host) => host.os, () => undefined);
+      return { ...machine, os: os ?? 'unknown', online: true };
+    }
+    return { ...machine, online: false, unreachable: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -443,7 +478,7 @@ async function readMachines(paneDir?: string): Promise<Tailnet> {
       || left.name.localeCompare(right.name));
   if (tailnet.ok) return { ...tailnet, machines };
   if (!saved.length) return tailnet;
-  const hostname = os.hostname().replace(/\.local$/i, '');
+  const hostname = await machineHostname();
   const self: TailnetMachine = {
     name: machineSlug(hostname), dnsName: hostname, os: process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux',
     online: true, ips: [], self: true, owner: 'you', mine: true,
@@ -455,11 +490,13 @@ const NOT_ANSWERING = 'Pane is not answering there; it needs a Pane with workspa
 /** With the tailnet-wide setting off, no machine can answer, so name the setting instead of the machine. */
 const CERTIFICATES_OFF = 'this tailnet has HTTPS certificates turned off. Fix: Turn on HTTPS Certificates at https://login.tailscale.com/admin/dns.';
 
-async function probeMachine(machine: TailnetMachine, target = workspaceTarget(machine), notAnswering = NOT_ANSWERING): Promise<{ info?: MachineInfo; error?: string }> {
-  if (!machine.online) return { error: 'offline' };
+async function probeMachine(machine: TailnetMachine, target = workspaceTarget(machine), notAnswering = NOT_ANSWERING): Promise<{ info?: MachineInfo; readOnly?: boolean; error?: string }> {
+  if (!machine.online) return { error: machine.unreachable ?? 'offline' };
   try {
     return { info: await invokeRemoteDaemon(target, 'runpane:machine:info', [], machineInfoSchema, PROBE_TIMEOUT_MS) };
   } catch (error) {
+    // It answered, and lets this machine look: machine:info is for devices with full access.
+    if (error instanceof PaneDaemonClientError && error.code === READ_ONLY_ACCESS_CODE) return { readOnly: true, error: 'it gives this computer read-only access' };
     // A saved computer's error names each route it tried.
     if (!machine.routes && error instanceof PaneDaemonClientError && (error.code === 'ERR_WORKSPACE_UNREACHABLE' || error.code === 'ERR_WORKSPACE_TIMEOUT')) {
       return { error: notAnswering };
@@ -501,7 +538,7 @@ async function routePath(value: string, verb: string, paneDir?: string): Promise
 
 export async function runWorkspaceList(parsed: ParsedArgs): Promise<number> {
   const tailnet = await requireTailnet(parsed.paneDir);
-  const local = await readLocalStatus(parsed.paneDir);
+  const [local, relay] = await Promise.all([readLocalStatus(parsed.paneDir), readRelayStatus(parsed.paneDir)]);
   // Offline machines need no probe, so only online ones count toward the limit; mine come first.
   const probed = new Set(tailnet.machines.filter((machine) => machine.online).slice(0, MAX_PROBED_MACHINES));
   const rows = await Promise.all(tailnet.machines.map(async (machine) => {
@@ -509,30 +546,34 @@ export async function runWorkspaceList(parsed: ParsedArgs): Promise<number> {
     const probe = probed.has(machine) || !machine.online
       ? await probeMachine(machine, target, tailnet.httpsCertificates || machine.routes ? NOT_ANSWERING : CERTIFICATES_OFF)
       : { error: `not checked (Pane checks the first ${MAX_PROBED_MACHINES} online machines)` };
-    return { machine, probe, route: answeringRoute(target) };
+    const route = answeringRoute(target);
+    // machine:info answers only full access, such as this machine's Tailscale login there.
+    return { machine: probe.info ? { ...machine, access: undefined } : machine, probe, route };
   }));
   if (parsed.json) {
     console.log(JSON.stringify({
       ok: true,
-      self: { ...tailnet.self, workspace: local },
+      self: { ...tailnet.self, workspace: local, relay },
       // Route tokens stay internal: the list names where each route goes and which key it holds.
-      machines: rows.map(({ machine: { routes, aliases, ...machine }, probe, route }) => ({
+      machines: rows.map(({ machine: { routes, aliases, unreachable: _unreachable, ...machine }, probe, route }) => ({
         ...machine,
         ids: aliases,
-        routes: routes?.map((candidate) => ({ kind: candidate.kind, baseUrl: candidate.baseUrl, fingerprint: candidate.fingerprint, answered: candidate === route })),
-        joined: Boolean(probe.info),
+        routes: routes?.map((candidate) => ({ kind: candidate.kind, baseUrl: candidate.baseUrl, fingerprint: candidate.fingerprint, access: candidate.access, answered: candidate === route })),
+        joined: Boolean(probe.info ?? probe.readOnly),
         info: probe.info,
-        error: probe.error,
+        error: probe.readOnly ? undefined : probe.error,
       })),
     }, null, 2));
     return 0;
   }
-  console.log(`${tailnet.self.name} (this machine, ${tailnet.self.os}): ${local ? describeLocalStatus(local) : 'off (Pane is not running)'}`);
+  const tailscale = local ? describeLocalStatus(local) : 'off (Pane is not running)';
+  console.log(`${tailnet.self.name} (this machine, ${tailnet.self.os}): ${relay?.enabled ? `${describeRelay(relay)}. Tailscale: ${tailscale}` : tailscale}`);
   for (const { machine, probe, route } of rows) {
     const through = route && machine.routes ? ` through ${routeLabel(route.kind)}` : '';
-    const state = probe.info ? `joined${through}, shell ${probe.info.shell}` : `not reachable: ${probe.error}`;
+    const state = probe.info ? `joined${through}, shell ${probe.info.shell}` : probe.readOnly ? `joined${through}${machine.access ? '' : ', read only on that route'}` : `not reachable: ${probe.error}`;
     const routes = machine.routes ? ` [${machine.routes.map((candidate) => routeLabel(candidate.kind)).join(', ')}]` : '';
-    console.log(`${describeMachine(machine)}${routes}: ${machine.online ? state : 'offline'}`);
+    const offline = machine.unreachable ? `not reachable: ${machine.unreachable}` : 'offline';
+    console.log(`${describeMachine(machine)}${routes}: ${machine.online ? state : offline}`);
   }
   console.log(REACH_LINE);
   return 0;
@@ -672,6 +713,36 @@ async function readLocalStatus(paneDir?: string): Promise<ReturnType<typeof loca
       ? { enabled: false, state: 'off', reason: 'this Pane is older than workspaces', fix: 'Update Pane, then restart it.', machineName: undefined, url: undefined }
       : null;
   }
+}
+
+/**
+ * This machine's name as Pane and Tailscale give it (main/src/utils/computerName.ts): a Mac with a
+ * network-assigned host name (`Mac.localdomain`, `localhost`) goes by its LocalHostName.
+ */
+async function machineHostname(): Promise<string> {
+  const host = os.hostname().replace(/\.local$/i, '');
+  if (process.platform !== 'darwin' || (!host.includes('.') && host !== 'localhost')) return host;
+  return new Promise((resolve) => {
+    execFile('/usr/sbin/scutil', ['--get', 'LocalHostName'], { encoding: 'utf8', timeout: 2_000 }, (error, stdout) => resolve((!error && stdout.trim()) || host));
+  });
+}
+
+/** null when Pane does not answer here or is older than phone access. */
+async function readRelayStatus(paneDir?: string): Promise<ReturnType<typeof relayStatusSchema.decode> | null> {
+  try {
+    return await invokeDaemon('relay:status', [], relayStatusSchema, { paneDir, timeoutMs: LOCAL_STATUS_TIMEOUT_MS });
+  } catch {
+    return null;
+  }
+}
+
+function describeRelay(relay: ReturnType<typeof relayStatusSchema.decode>): string {
+  if (relay.certificateLimit) {
+    const until = new Date(relay.certificateLimit.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `not accepting new phone pairings through Pane relay until ${until}: both certificate services are turning away new computers. Connect with Tailscale instead`;
+  }
+  if (relay.phase === 'ready') return `reachable through Pane relay (${relay.address ?? 'its relay address'})`;
+  return `not reachable through Pane relay yet (${relay.lastError ?? 'still connecting'})`;
 }
 
 function describeLocalStatus(status: ReturnType<typeof localStatusSchema.decode>): string {

@@ -1,8 +1,13 @@
 // Answer --version before any import below logs or touches the database.
 import './versionQuery';
+// Run a script given as the first argument as Node, before the app can open a window.
+import './scriptLaunch';
+// Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
+import './asarGuard';
 // Load ReadableStream polyfill before any other imports
 import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
+import { syntheticInputInFlight } from './services/browser/pageDriver';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
 import { acknowledgeUpdateQuiescence } from './services/updateShutdown';
 
@@ -83,6 +88,8 @@ import type { SessionManager } from './services/sessionManager';
 import type { ConfigManager } from './services/configManager';
 import {
   activePaneChords,
+  appZoomForInput,
+  applyAppZoom,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
   isWindowCloseInput,
@@ -105,6 +112,7 @@ import {
   ensureNativeThemeForwarding,
   resolveOsPrefersDark,
 } from './services/appearanceService';
+import { claimLaunchIntro } from './services/launchIntro';
 import type { AppConfig } from './types/config';
 import { normalizeAppearance } from '../../shared/types/appearance';
 import type { WorktreeManager } from './services/worktreeManager';
@@ -136,9 +144,15 @@ import { worktreePoolManager } from './services/worktreePoolManager';
 import { removePaneFsmonitorConfig } from './services/gitPerformanceConfig';
 import { usageManager } from './services/usage/usageManager';
 import { SharedCredentialSync } from './services/sharedCredentialSync';
+import { profileSync } from './ipc/profiles';
+import { startSecretLeases } from './services/secretLeaseRuntime';
 import { MachineConnections, remoteMachineAccess } from './services/machineConnections';
+import { MachineMirror } from './services/machineMirror';
+import { readTailscaleStatus, tailnetLoginMatches, tailnetRelayKey } from './services/tailnetMachines';
+import { MACHINE_MIRROR_FOLDER } from '../../shared/types/machineMirror';
 import { RemoteMemberEvents } from './services/remoteMemberEvents';
 import { registerMachineConnectionHandlers } from './ipc/machineConnections';
+import { registerMachineMirrorHandlers, type MachineMirrorHandlers } from './ipc/machineMirror';
 import { followSavedMachines, prepareNotifyForQuit } from './ipc/notify';
 import { LeaderboardService } from './services/leaderboardService';
 import { registerLeaderboardHandlers } from './ipc/leaderboard';
@@ -146,6 +160,7 @@ import { PtyHostSupervisor } from './ptyHost/ptyHostSupervisor';
 import { syncAutoStartOnBoot } from './utils/autoStart';
 import { addRunpaneToUserPathBestEffort } from './services/runpaneShim';
 import { syncPaneMcpForApp } from './services/paneMcpRegistration';
+import { registerAppImageLinkHandler } from './utils/linuxLinkHandler';
 import { findPaneLinkArg, forwardPaneLinkToRunningPane, isPanePairLink, OPEN_PANE_LINK_CHANNEL, PANE_LINK_SCHEME, parsePaneLink } from './services/paneLinks';
 import { createPaneDaemonHost, type PaneDaemonHost } from './daemon/bootstrap';
 import { remotePaneClientController } from './daemon/client/remotePaneClient';
@@ -154,7 +169,13 @@ import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
 import { routeWebviewPopups } from './services/webviewPopups';
+import { popupTabFor, refuseSignIn } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
+import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
+import { PaneError, paneErrorText } from '../../shared/paneError';
+import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
+import type { PaneWebviewContext } from './core/runtime';
+import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
 import { APP_MENU_ACTION_CHANNEL, attachEditContextMenu, installApplicationMenu, type AppMenuAction } from './services/nativeMenus';
 import { fitBoundsToWorkAreas, parseSavedWindowState, trackWindowState, WINDOW_STATE_KEY } from './utils/windowState';
@@ -163,7 +184,12 @@ export let mainWindow: BrowserWindow | null = null;
 
 // Map webContentsId → {panelId, sessionId} for webview popup interception.
 // Populated by browser-panel:register-webview IPC, consumed by did-attach-webview handler.
-export const webviewContextMap = new Map<number, { panelId: string; sessionId: string }>();
+export const webviewContextMap = new Map<number, PaneWebviewContext>();
+
+/** Shows a line under a browser tab's address bar: an app link to confirm, a sign-in that refused Pane, a download. */
+function sendTabNotice(panelId: string, notice: BrowserTabNotice): void {
+  mainWindow?.webContents.send(BROWSER_TAB_NOTICE_CHANNEL, { panelId, notice });
+}
 
 // Browser-tab webviews whose Pane find bar is open, so Escape in the page closes it.
 const findActiveWebviews = new Set<number>();
@@ -271,6 +297,10 @@ function setAppTitle() {
 // Service instances (configManager exported for shell preference access)
 export let configManager: ConfigManager;
 let sharedCredentialSync: SharedCredentialSync | null = null;
+/** This computer's copy of the chat Sessions on the owner's other machines (T-116 PR 5). */
+let machineMirror: MachineMirror | null = null;
+/** Told once the mirror exists, so windows that subscribed earlier hear it (review SF-2). */
+let machineMirrorHandlers: MachineMirrorHandlers | null = null;
 let machineConnections: MachineConnections | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
@@ -304,20 +334,32 @@ function openPaneLink(link: string): void {
     mainWindow?.webContents.send('relay:link-opened', { link });
     return;
   }
-  if (remotePaneClientController.isRemoteModeActive()) {
-    // The link names the active host's Panes, which only the renderer holds in remote mode.
-    try {
-      const target = parsePaneLink(link);
+  try {
+    const target = parsePaneLink(link);
+    // An open link names the active host's Panes, which only the renderer holds in remote mode.
+    // A start link names a repository saved on this computer, so this computer's Pane starts it.
+    if (remotePaneClientController.isRemoteModeActive() && target.kind !== 'new') {
       showMainWindow();
       mainWindow?.webContents.send('pane:open-link', target);
-    } catch (error) {
-      console.warn('[Main] Could not open pane link:', error);
+      return;
     }
+  } catch (error) {
+    showPaneLinkError(error instanceof Error ? error.message : String(error));
     return;
   }
   void paneDaemonHost.commandRegistry.invoke(OPEN_PANE_LINK_CHANNEL, [link]).then((result) => {
     console.log('[Main] Opened pane link:', JSON.stringify(result));
-  }).catch((error) => console.warn('[Main] Could not open pane link:', error));
+    const failure = decodeBoundary(result, boundary.object({ success: boundary.boolean, error: boundary.optional(boundary.string) }));
+    if (!failure.success) showPaneLinkError(failure.error ?? 'Pane did not say why.');
+  }).catch((error) => showPaneLinkError(error instanceof Error ? error.message : String(error)));
+}
+
+/** A link from outside Pane that does nothing says why, rather than failing silently. */
+function showPaneLinkError(detail: string): void {
+  console.warn('[Main] Could not open pane link:', detail);
+  showMainWindow();
+  const options = { type: 'warning' as const, message: 'Pane could not open this link', detail };
+  void (mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
 }
 let powerSaveManager: PowerSaveManager | null = null;
 
@@ -521,6 +563,10 @@ async function createWindow() {
   // ever missing again, so this only guards a broken tree.
   const windowIconPath = path.join(__dirname, '../assets/icon.png');
 
+  // The first launch after install plays the launch animation over the app as it loads; its dark
+  // ground is the window's colour from the first frame (services/launchIntro.ts).
+  const launchIntro = claimLaunchIntro(databaseService, process.env);
+
   const savedWindowState = readSavedWindowState();
   const restoredBounds = savedWindowState
     && fitBoundsToWorkAreas(savedWindowState.bounds, screen.getAllDisplays().map((display) => display.workArea));
@@ -529,7 +575,7 @@ async function createWindow() {
     ...(restoredBounds ?? { width: 1400, height: 900 }),
     // Shown on its first painted frame: the launch outline (frontend/index.html).
     show: false,
-    backgroundColor: appearanceOptions.backgroundColor,
+    backgroundColor: launchIntro.backgroundColor ?? appearanceOptions.backgroundColor,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -541,6 +587,7 @@ async function createWindow() {
         ...appearanceOptions.additionalArguments,
         ...(windowControlsOverlay ? [WINDOW_CONTROLS_OVERLAY_ARG] : []),
         ...readLaunchChatArg(),
+        ...launchIntro.additionalArguments,
       ],
     },
   };
@@ -555,7 +602,7 @@ async function createWindow() {
     // rest of the strip becomes WindowTitleBar. Colours are seeded from the last
     // theme the renderer reported so the plate is not a grey block until the
     // first paint lands — see the theme bridge in ThemeProvider.
-    const storedColors = readStoredOverlayColors();
+    const storedColors = launchIntro.overlayColors ?? readStoredOverlayColors();
     mainWindowOptions.titleBarStyle = 'hidden';
     mainWindowOptions.titleBarOverlay = storedColors
       ? { ...storedColors, height: WINDOW_CONTROLS_OVERLAY_HEIGHT }
@@ -649,14 +696,23 @@ async function createWindow() {
   // This prevents the race condition where a page calls window.open() before dom-ready fires.
   // The context map (panelId/sessionId) is populated later by the browser-panel:register-webview IPC.
   mainWindow.webContents.on('did-attach-webview', (_event, wvContents: WebContents) => {
-    attachEditContextMenu(wvContents);
+    attachEditContextMenu(wvContents, () => {
+      const context = webviewContextMap.get(wvContents.id);
+      if (!context?.viewLive) return [];
+      return [{ label: 'View live', click: () => mainWindow?.webContents.send(BROWSER_VIEW_LIVE_CHANNEL, { panelId: context.panelId }) }];
+    });
+    const openOutside = (url: string) => void openExternalUrl(url).catch((error) => {
+      console.error('[BrowserPanel] Did not open popup URL externally:', error);
+    });
     routeWebviewPopups(wvContents, {
       contextOf: id => webviewContextMap.get(id),
       openBrowserTab: request => mainWindow?.webContents.send('browser-panel:popup-requested', request),
-      openExternal: url => void openExternalUrl(url).catch((error) => {
-        console.error('[BrowserPanel] Did not open popup URL externally:', error);
-      }),
+      // The docs dialog opens its new-window links like any link from your work (Settings > Links).
+      openExternal: url => wvContents.session === session.fromPartition(DOCS_BROWSER_PARTITION) ? mainWindow?.webContents.send('docs:open-link', url) : openOutside(url),
       openPaneLink,
+      offerApp: ({ url, panelId }) => offerAppLink(url, panelId, sendTabNotice),
+      refuseSignIn: ({ url, site, panelId }) => { if (panelId) refuseSignIn(panelId, site, url); },
+      popupTab: popupTabFor,
     });
 
     wvContents.setBackgroundThrottling(true);
@@ -681,13 +737,23 @@ async function createWindow() {
     const keySequence = createWebviewSequenceState();
     wvContents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
+      // An agent's keys belong to the page: Meta+W from browser_press never closes a Pane tab.
+      if (syntheticInputInFlight(wvContents.id)) return;
       const isBrowserTab = webviewContextMap.has(wvContents.id);
       const forwarded = webviewKeysToForward(input, {
         config: configManager.getConfig(),
         isBrowserTab,
         findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
       }, keySequence);
-      if (forwarded.length === 0) return;
+      if (forwarded.length === 0) {
+        // ⌘= / ⌘- / ⌘⇧0 in a page zoom Pane's window, not the page (T-125).
+        const zoom = appZoomForInput(input, configManager.getConfig());
+        if (zoom && mainWindow && !mainWindow.isDestroyed()) {
+          event.preventDefault();
+          applyAppZoom(mainWindow.webContents, zoom);
+        }
+        return;
+      }
 
       event.preventDefault();
       if (input.key === 'Escape') {
@@ -716,6 +782,14 @@ async function createWindow() {
     const partitionKey = wvSession.storagePath ?? 'default';
     if (wvSession !== session.defaultSession && !registeredPartitions.has(partitionKey)) {
       registeredPartitions.add(partitionKey);
+      // A page asking the OS to open an app link (zoommtg:, slack:) waits for the person's OK in its
+      // tab (appLinks.ts). Every other permission keeps Electron's default, which grants it.
+      wvSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+        if (permission !== 'openExternal') return callback(true);
+        callback(false);
+        const context = contents ? webviewContextMap.get(contents.id) : undefined;
+        if (context && 'externalURL' in details && details.externalURL) offerAppLink(details.externalURL, context.panelId, sendTabNotice);
+      });
       wvSession.webRequest.onHeadersReceived(
         { urls: [
           'http://localhost:*/*', 'http://127.0.0.1:*/*',
@@ -746,6 +820,14 @@ async function createWindow() {
   // Guard: only register once (createWindow can be called again on macOS activate).
   if (!devToolsHandlersRegistered) {
   devToolsHandlersRegistered = true;
+  ipcMain.handle('browser-panel:open-app-link', async (_, id: string) => {
+    try {
+      await openOfferedAppLink(id);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : 'Pane could not open the app' };
+    }
+  });
   ipcMain.handle('browser-panel:set-find-active', (_, wcId: number, active: boolean) => {
     // The guest's 'destroyed' handler (did-attach-webview) removes it when it goes.
     const guest = webContents.fromId(wcId);
@@ -809,12 +891,13 @@ async function createWindow() {
   // (⌘H remapped, the ⌘M of ⌘K ⌘M) from the menu. We intercept at
   // before-input-event, where preventDefault also stops menu shortcuts, and
   // re-emit the key as a DOM keydown via IPC so the renderer's hotkey system sees it.
+  // View › Zoom's keys are answered here too, on this window (appZoomForInput).
   const menuKeys = createMenuKeyState();
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const config = configManager.getConfig();
-    if (!areKeyboardShortcutsEnabled(config)) return;
-    const takeFromMenu = menuKeyTakenFromWindow(input, config, menuKeys);
-    if (input.type === 'keyDown' && (isWindowCloseInput(input) || takeFromMenu)) {
+    const shortcutsOn = areKeyboardShortcutsEnabled(config);
+    const takeFromMenu = shortcutsOn && menuKeyTakenFromWindow(input, config, menuKeys);
+    if (input.type === 'keyDown' && shortcutsOn && (isWindowCloseInput(input) || takeFromMenu)) {
       event.preventDefault();
       mainWindow?.webContents.send('synthetic-keydown', {
         key: input.key,
@@ -824,6 +907,13 @@ async function createWindow() {
         shiftKey: input.shift,
         altKey: input.alt,
       });
+      return;
+    }
+    // Main zooms the window itself: the menu never matches a plain ⌘= (appZoomForInput).
+    const zoom = appZoomForInput(input, config);
+    if (zoom && mainWindow) {
+      event.preventDefault();
+      applyAppZoom(mainWindow.webContents, zoom);
     }
   });
 
@@ -1244,8 +1334,29 @@ async function initializeServices() {
       prepare: (route) => remotePaneClientController.prepareRoute(route),
       saveReport: (computerId, routeId, report) => remotePaneClientController.saveRoutesReport(computerId, routeId, report),
     },
+    // D-500: a saved computer is yours when its Tailscale owner is this computer's Tailscale login.
+    ownership: {
+      check: (tailnet) => tailnetLoginMatches(tailnet, readTailscaleStatus),
+      save: (computerId, mine, relay) => remotePaneClientController.saveOwnership(computerId, mine, relay),
+      relayKey: (tailnet, secret) => tailnetRelayKey(tailnet, secret, readTailscaleStatus),
+    },
   });
-  registerMachineConnectionHandlers(ipcMain, machineConnections);
+  registerMachineConnectionHandlers(ipcMain, machineConnections, {
+    // A Session started with a profile on another computer runs that computer's copy, brought up to date first.
+    beforeCreateSession: (machineId, plugin) => profileSync()?.bringCurrent(plugin, machineId) ?? Promise.resolve(),
+  });
+  // This computer's own Sessions list beside the mirrored machines, for its rows in a window showing another machine (T-116 D-20).
+  machineMirrorHandlers = registerMachineMirrorHandlers(ipcMain, () => machineMirror, machineConnections, {
+    index: async () => (await paneDaemonHost?.services.sessionSnapshots?.index()) ?? [],
+    snapshot: async sessionId => paneDaemonHost?.services.sessionSnapshots?.snapshot(sessionId),
+  });
+  // A switch to a machine this connection heard from in the last 30 s skips the connection checklist.
+  remotePaneClientController.setRecentAnswers((computerId, ms) => machineConnections?.answeredWithin(computerId, ms) ?? null);
+  // The window reached a machine its background connection still counts as offline: that connection retries now.
+  remotePaneClientController.on('state-changed', () => {
+    const state = remotePaneClientController.getConnectionState();
+    if (state.mode === 'remote' && state.status === 'connected' && state.activeProfileId) machineConnections?.retryIfOffline(state.activeProfileId);
+  });
   setDeviceMachines(machineConnections);
   const machines = machineConnections;
   powerMonitor.on('suspend', () => machines.suspend());
@@ -1391,8 +1502,11 @@ if (launchRemoteSetup) {
   });
   pendingPaneLink = findPaneLinkArg(process.argv);
   app.on('second-instance', (_event, argv) => {
-    showMainWindow();
     const link = findPaneLinkArg(argv);
+    // On macOS the Dock, Finder and Spotlight reopen a running Pane through 'activate'; only a
+    // process that ran the binary directly lands here, so without a link it doesn't raise the window.
+    // Windows and Linux start a second process when the person opens Pane again.
+    if (link || process.platform !== 'darwin') showMainWindow();
     if (link) openPaneLink(link);
   });
   if (process.platform === 'darwin') {
@@ -1415,6 +1529,9 @@ if (launchRemoteSetup) {
       installApplicationMenu({
         isPackaged: app.isPackaged,
         onAction: sendMenuAction,
+        onZoom: (zoom) => {
+          if (mainWindow && !mainWindow.isDestroyed()) applyAppZoom(mainWindow.webContents, zoom);
+        },
         paneChords: activePaneChords(config),
         settingsAccelerator: settingsMenuAccelerator(config),
         resetCustomTheme: configManager ? {
@@ -1430,8 +1547,9 @@ if (launchRemoteSetup) {
       app.exit(0);
       return;
     }
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1' && app.isPackaged && !app.isDefaultProtocolClient(PANE_LINK_SCHEME)) {
-      app.setAsDefaultProtocolClient(PANE_LINK_SCHEME);
+    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1' && app.isPackaged) {
+      if (!app.isDefaultProtocolClient(PANE_LINK_SCHEME)) app.setAsDefaultProtocolClient(PANE_LINK_SCHEME);
+      registerAppImageLinkHandler();
     }
 
     console.log('[Main] App is ready, initializing services...');
@@ -1626,8 +1744,23 @@ if (launchRemoteSetup) {
   // Share integration keys with the hosts this desktop has paired with.
   if (machineConnections) {
     machineConnections.start();
+    const connections = machineConnections;
+    machineMirror = new MachineMirror({
+      directory: join(getAppDirectory(), MACHINE_MIRROR_FOLDER),
+      machines: {
+        list: () => connections.list(),
+        subscribe: listener => connections.subscribe(listener),
+        read: (machineId, channel, args) => connections.read(machineId, channel, args),
+      },
+    });
+    machineMirrorHandlers?.mirrorReady();
+    void machineMirror.start().catch(error => console.warn('[Machine mirror] Could not start:', error));
     sharedCredentialSync = new SharedCredentialSync(configManager, machineConnections);
     sharedCredentialSync.start();
+    // Every profile save reaches your other computers, and a computer that was away catches up (T-63 PR 6).
+    profileSync()?.start(machineConnections);
+    // Secret leases: renewal reminders, and pushing a lease again to a machine that lost it.
+    startSecretLeases({ configManager, machines: machineConnections, notifyQueue: () => paneDaemonHost?.services.notifyService?.queue, packaged: app.isPackaged });
   }
 
   // Index agent CLI transcripts for the usage page. Read-only, and deferred so
@@ -1672,6 +1805,8 @@ if (launchRemoteSetup) {
 
   usageManager.stop();
   void sharedCredentialSync?.stop();
+  void machineMirror?.stop();
+  profileSync()?.stop();
   void machineConnections?.stop();
 
   // Guard against multiple shutdown attempts
@@ -1747,10 +1882,6 @@ if (launchRemoteSetup) {
     // named locks; resumed agents still hold them after the restart.
     paneDaemonHost?.services.namedLockService?.suspendAutoRelease();
 
-    // Device helpers and device_run jobs stop with Pane; booted simulators keep running and
-    // the next launch's lifecycle shuts Pane's own down.
-    await disposeDevices().catch(error => console.error('[Main] Device helpers could not all stop; continuing shutdown:', error));
-
     // Chat tabs keep their saved state, so each comes back on the next launch.
     await getChatTabManager().stopAll().catch(error => console.error('[Main] Chat tabs could not all stop; continuing shutdown:', error));
 
@@ -1806,6 +1937,11 @@ if (launchRemoteSetup) {
     }
 
     console.log(`[Main] Graceful shutdown: marked ${interruptedPanels.size} session${interruptedPanels.size !== 1 ? 's' : ''} as interrupted`);
+
+    // After terminal states are saved, so slow devices never cost agents their resume: device_run
+    // jobs stop, the devices Pane booted shut down (here and on linked Macs), then the device helpers
+    // stop; devices the person booted keep running.
+    await disposeDevices().catch(error => console.error('[Main] Device helpers could not all stop; continuing shutdown:', error));
 
     // Kill all terminal panel PTY processes so Claude doesn't survive as an orphan
     logToFile('Destroying all terminal panel processes');

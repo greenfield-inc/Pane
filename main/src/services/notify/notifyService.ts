@@ -1,12 +1,14 @@
 import fs from 'fs';
 import { app, BrowserWindow, globalShortcut } from 'electron';
 import { AUTOPILOT_OWNER_PANE_PREFIX } from '../../../../shared/types/autopilot';
+import type { LinksOpenIn } from '../../../../shared/types/browser';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import {
+  countsAsWaiting,
   DEFAULT_NOTIFY_SETTINGS,
   type NotifyCaller,
   type NotifyAgentAction,
@@ -14,6 +16,7 @@ import {
   type NotifyConnected,
   type NotifyInstructionsFile,
   type NotifyItem,
+  type NotifyLeaseGranted,
   type NotifyLink,
   type NotifyNavigateTarget,
   type NotifyRemoteCommand,
@@ -25,12 +28,14 @@ import {
   type NotifySnapshot,
   type NotifySource,
   type NotifyWindowSize,
+  type NotifyTodoLink,
 } from '../../../../shared/types/notify';
-import { type NotifyQueueEnvironment, NotifyQueue, type NotifyAgentActed } from './notifyQueue';
-import { PaneError } from '../../../../shared/paneError';
+import type { CardFields } from './cardCheck';
+import { type NotifyQueueEnvironment, NotifyQueue, type NotifyAgentActed, type MoveStayed } from './notifyQueue';
+import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { canFloatOverOtherApps, NotifyWindows } from './notifyWindows';
-import { NotifyTray } from './notifyTray';
+import { NotifyTray, taskbarDot } from './notifyTray';
 import { syncNotifyInstructions, syncWslNotifyInstructions } from './notifyInstructions';
 import { isPaneHomeSkillEnabled } from '../paneHomeSkill';
 import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestration';
@@ -39,8 +44,21 @@ import type { JsonStoreImportOutcome } from '../../database/jsonStoreImport';
 import type { SessionInboxEnded } from '../sessionInbox';
 import { workerCard } from './workerContext';
 import { agentConfig } from '../../../../shared/agents';
+import { todosEnabled } from '../todos/todosFeature';
 
 const agentName = (agentType: string | undefined): string => (agentType ? agentConfig(agentType)?.label : undefined) ?? 'Agent';
+
+/** An approval moving with its Session: the card, and for a worker's question its inbox item. */
+export interface MovedApproval {
+  item: NotifyItem;
+  report?: RunpaneInboxItem;
+}
+
+/** What a move took from this machine, and the cards answered meanwhile, which stayed. */
+export interface MovedApprovalsTaken {
+  carried: MovedApproval[];
+  stayed: MoveStayed[];
+}
 
 export interface NotifyServiceDependencies {
   configManager: ConfigManager;
@@ -49,6 +67,10 @@ export interface NotifyServiceDependencies {
   findPane: (caller: NotifyCaller) => { paneId: string; panelId?: string; name: string; agentType?: string } | undefined;
   /** Opens a related link as a tab of a Pane (`runpane panels open`); rejects when the Pane can't show it. */
   openLink?: (paneId: string, link: NotifyLink) => Promise<void>;
+  /** Settings > Links: where links from your work open. */
+  linksOpenIn?: () => LinksOpenIn;
+  /** Opens a link in the system browser. */
+  openExternal?: (url: string) => Promise<void>;
   /** Arguments the main window's renderer reads before its first paint (theme). */
   rendererArguments: () => string[];
   /** A headless host has no screen: no floating windows, tray or shortcut; connected screens show its questions. */
@@ -57,10 +79,16 @@ export interface NotifyServiceDependencies {
   machine: string;
   /** This host's Pane secret store, where secret cards save their answer. */
   secrets?: NotifyQueueEnvironment['secrets'];
+  leases?: NotifyQueueEnvironment['leases'];
   /** Sends the shared state to every connected screen and phone (`notify:shared-changed`). */
   publish: (state: NotifySharedState) => void;
   /** Sends a command for a saved machine's question to that machine, under the id it knows the question by. */
   sendToMachine: (machineId: string, command: NotifyRemoteCommand) => Promise<void>;
+  /**
+   * Start lease on a lease card, on this desktop: reads 1Password (one prompt), stores and pushes the
+   * lease. `machineId` is the saved machine the card came from, or null for this computer's own card.
+   */
+  startLease?: (item: NotifyItem, machineId: string | null) => Promise<NotifyLeaseGranted>;
   /** Reads a saved machine's state again, after it refused or missed a command. */
   refreshMachine: (machineId: string) => Promise<void>;
   /** The phone alert: sent about 90 s after a question starts ringing if it's still waiting, cleared when it stops (D-144). */
@@ -69,6 +97,8 @@ export interface NotifyServiceDependencies {
   wslDistros?: () => string[];
   /** The Session a Pane (and tab) works in; Approvals files each item under it. */
   sessionOf?: (paneId: string, panelId?: string) => NotifySession | undefined;
+  /** Both Panes run for the same loop: a later run may --update or --took an earlier run's card. */
+  sameLoop?: (callerPaneId: string, askerPaneId: string) => boolean;
   /** The project a Pane belongs to. */
   projectOf?: (paneId: string) => string | undefined;
   /** Every open Session by id, read once per fallback refresh. */
@@ -77,10 +107,20 @@ export interface NotifyServiceDependencies {
   sessionRecord?: (sessionId: string) => { name: string; paneId: string; archived: boolean } | undefined;
   /** The saved machine a Session member's Pane runs on, when it isn't this computer. */
   memberMachine?: (paneId: string) => string | undefined;
+  /**
+   * To-dos (D-408): the to-do a question is about: `--todo T-n` when given (an unknown one throws),
+   * else the one open to-do the asking tab is assigned to, if exactly one.
+   */
+  todoOf?: (panelId: string | undefined, explicit: string | undefined) => NotifyTodoLink | undefined;
   /** Hears Session changes, which can end their items. */
   onSessionsChanged?: (listener: () => void) => () => void;
   /** Every Session's unacknowledged worker reports; a blocked one's question is a card. */
-  inbox?: { all(): RunpaneInboxItem[]; subscribe(listener: () => void): () => void; subscribeEnded(listener: (ended: SessionInboxEnded) => void): () => void; ack?(ids: readonly string[]): void };
+  inbox?: {
+    all(): RunpaneInboxItem[]; subscribe(listener: () => void): () => void; subscribeEnded(listener: (ended: SessionInboxEnded) => void): () => void; ack?(ids: readonly string[]): void;
+    /** A moved Session's items leave, or arrive (T-44). */
+    release?(ids: readonly string[]): RunpaneInboxItem[];
+    takeIn?(items: readonly RunpaneInboxItem[]): void;
+  };
   /** This machine's approvals table. */
   store?: ApprovalStore;
   /** How moving the saved inbox into the table went on this start. */
@@ -93,6 +133,15 @@ export interface NotifyServiceDependencies {
   typeIntoTab?: NotifyQueueEnvironment['typeIntoTab'];
   /** Seconds since the person last used this computer; Infinity while its screen is locked. Absent: in use. */
   idleSeconds?: () => number;
+  /**
+   * Whether Dictate shows this computer's blocked tabs right now; a prompt asked in one of them
+   * (`isTabPrompt`) then has its notice there.
+   */
+  dictateShowsTabs?: () => boolean;
+  /** A chat tab on this computer: its questions block the tab, as a Claude prompt does. */
+  isChatTab?: (panelId: string) => boolean;
+  /** Shows a system notification under the person's desktop notification rules. */
+  alert?: (title: string, body: string, onClick: () => void) => void;
   /** Where "Show cards on" leaves this machine (`cardsOnStatus`). Absent: whichever computer is in use. */
   cardsOn?: NotifyQueueEnvironment['cardsOn'];
   /** Whether a tab still exists. */
@@ -156,11 +205,14 @@ export class NotifyService {
       machine: deps.machine,
       machineId: deps.configManager.getConfig().machineId,
       secrets: deps.secrets,
+      leases: deps.leases,
       sessionOf: deps.sessionOf,
+      sameLoop: deps.sameLoop,
       savedMachineIds: () => (deps.configManager.getConfig().remoteDaemon?.client.computers ?? []).map(computer => computer.id),
       projectOf: deps.projectOf,
       store: deps.store,
       askerGone: (item) => this.askerGone(item),
+      todosOff: () => !todosEnabled(deps.configManager.getConfig()),
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
       cardsOn: deps.cardsOn,
       typeIntoTab: deps.typeIntoTab,
@@ -198,7 +250,12 @@ export class NotifyService {
       this.syncInUsePoll();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
+    let todosOn = todosEnabled(deps.configManager.getConfig());
     deps.configManager.on('config-updated', (config: AppConfig) => {
+      if (todosEnabled(config) !== todosOn) {
+        todosOn = todosEnabled(config);
+        this.queue.todosSwitched();
+      }
       const homeSkill = isPaneHomeSkillEnabled(config);
       const homeSkillChanged = homeSkill !== this.homeSkill;
       this.homeSkill = homeSkill;
@@ -238,6 +295,20 @@ export class NotifyService {
   }
 
   /** Each worker's blocked question is a card from the start (J7). */
+  /**
+   * A worker's question's to-do; a `--todo` that no longer resolves leaves the card unlinked rather than lost.
+   * T-51 (D-1 C): a member on another machine (`machine`) means this machine's to-do, since the Session is
+   * here; its machine checked nothing (D-4), so a miss is said in the log instead of passing silently.
+   */
+  private workerTodo(panelId: string, explicit: string | undefined, machine: string | undefined): NotifyTodoLink | undefined {
+    try {
+      return this.deps.todoOf?.(panelId, explicit);
+    } catch (error) {
+      if (machine && explicit) console.warn(`[Notify] A worker on ${machine} asked about ${explicit}, which is no open to-do on this machine (the Session's), so its card is not linked to a to-do: ${reasonOf(error)}`);
+      return undefined;
+    }
+  }
+
   private addWorkerQuestions(): void {
     const inbox = this.deps.inbox;
     if (!inbox) return;
@@ -264,6 +335,9 @@ export class NotifyService {
         summaryPath: entry.report?.summaryPath,
         readStatusFile: entry.report?.summaryTruncated === true && !machine,
         statusLabel: `${entry.paneName} status`,
+        choices: entry.report?.choices,
+        questions: entry.report?.questions,
+        compact: entry.report?.compact,
       });
       const source: NotifySource = { paneId: entry.paneId, panelId: entry.panelId, name: machine ? `${entry.paneName} on ${machine}` : entry.paneName, agent: agentName(entry.agentType) };
       if (session) source.session = { id: entry.sessionId, name: session.name, paneId: session.paneId };
@@ -278,15 +352,69 @@ export class NotifyService {
         context: card.context,
         choices: card.choices,
         questions: card.questions,
+        compact: card.compact,
         asSent: card.asSent,
+        todo: this.workerTodo(entry.panelId, entry.report?.todo, machine),
         ...summaryFiles(entry.report?.summaryPath, card.summaryPage),
       });
     }
   }
 
+  // ── A Session moving to another machine (T-44) ─────────────────────────
+
+  /**
+   * Before the move stops the Session's tabs: its waiting cards are held, and any its tabs post
+   * until the pack, so stopping them doesn't end them.
+   */
+  holdMovingApprovals(moveId: string, ids: readonly string[], panelIds: readonly string[]): string[] {
+    return this.queue.holdForMove(moveId, ids, panelIds);
+  }
+
+  /** The move ended before it took them: they are this machine's again. */
+  releaseMovingApprovals(moveId: string, ids: readonly string[]): void {
+    this.queue.releaseMoveHold(moveId, ids);
+  }
+
+  /** What the move would take, changing nothing: each waiting card, with a worker question's inbox item. Saved before anything is taken. */
+  movingApprovals(ids: readonly string[]): MovedApproval[] {
+    const wanted = new Set(ids);
+    const reports = new Map((this.deps.inbox?.all() ?? []).map(report => [report.id, report]));
+    return this.queue.snapshot().items.filter(item => wanted.has(item.id) && item.state === 'waiting' && (item.machineId ?? 'local') === 'local').map(item => {
+      const approval: MovedApproval = { item: JSON.parse(JSON.stringify(item)) };
+      const report = item.originKind === 'worker' ? reports.get(item.id) : undefined;
+      if (report) approval.report = report;
+      return approval;
+    });
+  }
+
+  /**
+   * The move packs: the held cards leave this machine, each worker question with its inbox item
+   * (which the orchestrator acks), and those answered meanwhile stay here with their answer.
+   */
+  takeMovingApprovals(moveId: string, ids: readonly string[], target: string): MovedApprovalsTaken {
+    const { carried, stayed } = this.queue.takeForMove(moveId, ids, target);
+    const reports = new Map((this.deps.inbox?.release?.(carried.filter(item => item.originKind === 'worker').map(item => item.id)) ?? []).map(report => [report.id, report]));
+    const approvals = carried.map(item => {
+      const approval: MovedApproval = { item };
+      const report = reports.get(item.id);
+      if (report) approval.report = report;
+      return approval;
+    });
+    return { carried: approvals, stayed };
+  }
+
+  /** Approvals that arrived with a moved Session, or came back from a move that didn't happen: each card first, so its worker question isn't carded twice. */
+  adoptMovedApprovals(approvals: readonly MovedApproval[]): void {
+    this.queue.takeIn(approvals.map(approval => approval.item));
+    const reports = approvals.flatMap(approval => approval.report ? [approval.report] : []);
+    if (reports.length) this.deps.inbox?.takeIn?.(reports);
+  }
+
   private workerQuestionEnded({ id, how, decision }: SessionInboxEnded): void {
     if (decision) this.queue.recordDecision(id, decision);
-    this.queue.endWorkerQuestion(id, how === 'moved-on' ? 'the worker moved on' : 'its orchestrator dealt with it');
+    if (how === 'moved-on') this.queue.endWorkerQuestion(id, 'the worker moved on');
+    // An ack records what the relay returned; a card the worker since reopened stays open.
+    else this.queue.endWorkerQuestion(id, 'its orchestrator dealt with it', true);
   }
 
   /** The liveness rule (D-147): connected Session first, then the Pane and the tab that asked. */
@@ -335,15 +463,20 @@ export class NotifyService {
 
   /** The `runpane:notify` daemon command. */
   ask(request: NotifyRequest, signal?: AbortSignal): Promise<NotifyResult> {
-    const { resume, relays, aboutSession, returnAfterMs, caller, took, tookAs, status, update, asked, whatChanged, ...question } = request;
+    const { resume, relays, aboutSession, returnAfterMs, caller, took, tookAs, close, status, update, asked, whatChanged, todoRef, ...question } = request;
     const source = this.describeSource(caller);
+    if (!resume && took === undefined && update === undefined && close === undefined) {
+      const todo = this.deps.todoOf?.(source.panelId, todoRef);
+      if (todo) question.todo = todo;
+    }
     // A reader saying how it took a reply, or updating the approval: not a new ask, so a worker may too.
     const reader = { paneId: source.paneId, panelId: source.panelId };
     if (took !== undefined) return Promise.resolve(this.queue.took(reader, took, tookAs ?? 'answer', status));
+    if (close !== undefined) return Promise.resolve(this.queue.withdrawByAsker(reader, close));
     if (update !== undefined) {
       return this.queue.update(reader, update, {
         asked: asked ?? '', whatChanged: whatChanged ?? '',
-        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links,
+        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links, compact: question.compact,
       }, returnAfterMs, signal);
     }
     // D-79: in a Pane Session only the orchestrator asks the person; a worker asks its orchestrator.
@@ -363,6 +496,29 @@ export class NotifyService {
       source,
       connected: source.autopilot ? this.aboutSession(aboutSession) : undefined,
     }, signal);
+  }
+
+  /** The card an --update or --relays request changes, as it stands; undefined for a new card. */
+  storedCard(request: NotifyRequest): CardFields | undefined {
+    if (request.update !== undefined) {
+      const source = this.describeSource(request.caller);
+      return this.queue.storedCard({ update: request.update, reader: { paneId: source.paneId, panelId: source.panelId } });
+    }
+    return request.relays ? this.queue.storedCard({ relays: request.relays }) : undefined;
+  }
+
+  /**
+   * Where the item this request leaves serving came from: the stored item an --update or --relays
+   * changes (it keeps its source), else the new card's source as the queue files it. Its scope is
+   * what the item's pages load from when served, so the post-time check uses the same (T-181).
+   */
+  servedFrom(request: NotifyRequest): Pick<NotifyItem, 'source' | 'connected'> {
+    const source = this.describeSource(request.caller);
+    const stored = request.update !== undefined
+      ? this.queue.storedItem({ update: request.update, reader: { paneId: source.paneId, panelId: source.panelId } })
+      : request.relays ? this.queue.storedItem({ relays: request.relays }) : undefined;
+    if (stored) return stored;
+    return { source: this.queue.filedSource(source), connected: source.autopilot ? this.aboutSession(request.aboutSession) : undefined };
   }
 
   /** Autopilot's own item links to the Session it's about, or to its chat (D-168). */
@@ -402,6 +558,9 @@ export class NotifyService {
     return { id: sent.type === 'agent-rewrite' && sent.newId ? `${target.machineId}:${sent.newId}` : action.id, machine: target.machine };
   }
 
+  /** Lease cards whose Start lease is waiting on 1Password here. */
+  private readonly leasesStarting = new Set<string>();
+
   async run(command: NotifyCommand): Promise<void> {
     switch (command.type) {
       case 'open-round': this.openRound(command.id); return;
@@ -409,10 +568,44 @@ export class NotifyService {
       case 'open-inbox': this.navigate('inbox'); return;
       case 'show-details': await this.updateSettings({ showDetails: command.shown }); return;
       case 'open-in-pane': await this.openInPane(command.id); return;
+      case 'ask-agent': this.askAgentInMainWindow(command.id); return;
+      case 'open-resources': this.openResourcesFor(command.id); return;
       case 'open-link': await this.openLink(command.id, command.index, command.paneId); return;
-      default:
-        if ('id' in command && command.id && this.queue.remoteTarget(command.id)) await this.runOnMachine(command);
-        else await this.queue.run(command);
+      case 'open-url': await this.openUrl(command.id, command.url); return;
+      default: {
+        const remote = 'id' in command && command.id ? this.queue.remoteTarget(command.id) : null;
+        const sent = command.type === 'answer' ? await this.withLease(command, remote?.machineId ?? null) : command;
+        if (remote && 'id' in sent) await this.runOnMachine(sent);
+        else await this.queue.run(sent);
+      }
+    }
+  }
+
+  /**
+   * Start lease pressed on a lease card here: this desktop reads 1Password and pushes the lease first,
+   * then the Approve carries it to the machine that holds the card. A failure keeps the card waiting.
+   */
+  private async withLease<Command extends Extract<NotifyCommand, { type: 'answer' }>>(command: Command, machineId: string | null): Promise<Command> {
+    const { answer } = command;
+    if (!('approved' in answer) || !answer.approved || answer.lease) return command;
+    const item = this.queue.find(command.id);
+    if (!item?.lease) return command;
+    if (!this.deps.startLease) {
+      throw new PaneError('SECRET_LEASE_NEEDS_DESKTOP', 'This Pane can\'t start leases, because it has no 1Password access here. Nothing was leased.', 'Press Start lease in Pane on your Mac or PC.');
+    }
+    // One Start lease at a time per card: a second press while 1Password asks would read it twice.
+    if (this.leasesStarting.has(command.id)) {
+      throw new PaneError('SECRET_LEASE_STARTING', 'This lease is already starting: 1Password is asking. Nothing else was sent.', 'Approve or dismiss the 1Password prompt.');
+    }
+    this.leasesStarting.add(command.id);
+    this.queue.noteLeaseError(command.id, null);
+    try {
+      return { ...command, answer: { ...answer, lease: await this.deps.startLease(item, machineId) } };
+    } catch (error) {
+      this.queue.noteLeaseError(command.id, error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error));
+      throw error;
+    } finally {
+      this.leasesStarting.delete(command.id);
     }
   }
 
@@ -446,7 +639,7 @@ export class NotifyService {
    * A command for a saved machine's question: it goes to that machine only, under the id the
    * machine knows the question by. What stays on this screen runs here.
    */
-  private async runOnMachine(command: Exclude<Extract<NotifyCommand, { id: string }>, { type: 'open-in-pane' | 'open-link' }>): Promise<void> {
+  private async runOnMachine(command: Exclude<Extract<NotifyCommand, { id: string }>, { type: 'open-in-pane' | 'open-link' | 'open-url' | 'ask-agent' | 'open-resources' }>): Promise<void> {
     const target = this.queue.remoteTarget(command.id);
     if (!target) return;
     if (command.type === 'close' || command.type === 'reopen' || command.type === 'override') {
@@ -546,6 +739,7 @@ export class NotifyService {
     for (const timer of this.pushTimers.values()) clearTimeout(timer);
     this.queue.dispose();
     if (this.shortcut) globalShortcut.unregister(this.shortcut);
+    if (!this.deps.headless) this.showBadge(0);
     this.tray.destroy();
     this.windows.destroy();
   }
@@ -567,6 +761,25 @@ export class NotifyService {
     if (!this.queue.snapshot().items.some(candidate => candidate.id === itemId)) return;
     this.windows.closeRound();
     this.navigate({ approval: itemId });
+  }
+
+  /**
+   * A link in a card's text. The floating card's window has no Settings, so main decides: a web link
+   * from a Pane opens beside that Pane in the main window, raised and showing it (the window opens
+   * the tab, as any link from your work); anything else, or System browser in Settings > Links,
+   * opens in the system browser.
+   */
+  private async openUrl(itemId: string, url: string): Promise<void> {
+    const item = this.queue.snapshot().items.find(candidate => candidate.id === itemId);
+    const paneId = item?.source.paneId;
+    const window = this.deps.getMainWindow();
+    const web = /^https?:\/\//i.test(url);
+    if (paneId && web && window && !window.isDestroyed() && this.deps.linksOpenIn?.() !== 'system') {
+      this.navigate({ link: url, paneId });
+      return;
+    }
+    if (!this.deps.openExternal) throw new PaneError('ERR_NOTIFY_LINK_OPEN', 'Pane has no way to open links here, so nothing was opened.', 'Copy the link and open it yourself.');
+    await this.deps.openExternal(url);
   }
 
   /**
@@ -600,6 +813,24 @@ export class NotifyService {
     throw new PaneError('ERR_APPROVALS_LINK_OPEN',
       `Pane couldn't open ${link.label} as a tab (${failure instanceof Error ? failure.message : 'the card names no Pane'}). Nothing was opened.`,
       'url' in link ? 'Open the address in your browser.' : 'Check the file still exists inside the asking Pane\'s folder.');
+  }
+
+  /**
+   * A health card's Ask an agent clicked in a floating window: the main window comes forward and
+   * asks there, where the active machine and the Session it opens are.
+   */
+  private askAgentInMainWindow(itemId: string): void {
+    if (!this.queue.snapshot().items.some(candidate => candidate.id === itemId && candidate.machineHealth)) return;
+    this.windows.closeRound();
+    this.navigate({ askAgent: itemId });
+  }
+
+  /** A health card's Open Resources clicked in a floating window, about the machine that raised it. */
+  private openResourcesFor(itemId: string): void {
+    const item = this.queue.find(itemId);
+    if (!item?.machineHealth) return;
+    this.windows.closeRound();
+    this.navigate({ resources: item.machineId ?? 'local' });
   }
 
   private navigate(target: NotifyNavigateTarget): void {
@@ -693,6 +924,7 @@ export class NotifyService {
 
   private broadcast(): void {
     this.publishShared();
+    const unannounced = this.queue.takeUnannounced();
     if (this.deps.headless) return;
     const snapshot = this.queue.snapshot();
     if (snapshot.stripSurface === 'window') {
@@ -709,8 +941,42 @@ export class NotifyService {
       paused: snapshot.pausedUntil !== null,
       showOutsideSupported: snapshot.showOutsideSupported,
     });
+    this.showBadge(snapshot.settings.enabled ? snapshot.items.filter(item => countsAsWaiting(item) && !item.quiet).length : 0);
+    this.announce(unannounced);
     this.sendToMainWindow('notify:snapshot', snapshot);
     for (const contents of this.windows.webContents()) contents.send('notify:snapshot', snapshot);
+  }
+
+  /** The count on Pane's Dock icon or launcher; on Windows, which has no count, a dot on the taskbar button. */
+  private showBadge(count: number): void {
+    if (process.platform === 'win32') {
+      const window = this.deps.getMainWindow();
+      if (window && !window.isDestroyed()) window.setOverlayIcon(count > 0 ? taskbarDot() : null, count > 0 ? `${count} waiting in Approvals` : '');
+    } else {
+      app.setBadgeCount(count);
+    }
+  }
+
+  /** One system notification for what started waiting while Pane is in the background. */
+  private announce(announced: NotifyItem[]): void {
+    const items = this.deps.dictateShowsTabs?.() ? announced.filter(item => !this.isTabPrompt(item)) : announced;
+    const [first] = items;
+    if (!first) return;
+    const open = () => { void this.openInPane(first.id); };
+    if (items.length === 1 && first.machineHealth) this.deps.alert?.(`${first.machine}: ${first.title}`, first.context ?? '', open);
+    else if (items.length === 1) this.deps.alert?.(`${first.source.name} ${first.readyAgain ? 'updated its question' : 'needs your answer'}`, first.title, open);
+    else this.deps.alert?.(`${items.length} approvals are waiting`, first.title, () => this.navigate('inbox'));
+  }
+
+  /** A prompt asked in one of this computer's tabs, which reads blocked while it waits. */
+  private isTabPrompt(item: NotifyItem): boolean {
+    if ((item.machineId ?? 'local') !== 'local') return false;
+    return item.originKind === 'claude-prompt' || (item.source.panelId !== undefined && this.deps.isChatTab?.(item.source.panelId) === true);
+  }
+
+  /** The disk alert's click: Pane comes to the front on this computer's Resources. */
+  openResources(): void {
+    this.navigate({ resources: 'local' });
   }
 
   /** Connected screens and phones get the shared state when it changes, not on this screen's own moves. */

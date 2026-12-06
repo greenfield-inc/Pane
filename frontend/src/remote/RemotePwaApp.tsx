@@ -1,6 +1,8 @@
+import { tokenAccess } from '../../../shared/types/accessLevel';
+import { setHostAccess, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import type { OrchestrationSessionRecord, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
 import { pausedMarkOf, type PanelActivationRequest, type ToolPanel, type ToolPanelType } from '../../../shared/types/panels';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus, RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
 import type { Session } from '../types/session';
@@ -20,6 +22,7 @@ import { RemoteSidebar, type RemoteSidebarActions } from './components/RemoteSid
 import { RemoteStatusBar } from './components/RemoteStatusBar';
 import { RemoteTerminalPanel } from './components/RemoteTerminalPanel';
 import { RemoteBrowserPanel } from './components/RemoteBrowserPanel';
+import { RemoteStreamedBrowser } from './components/RemoteStreamedBrowser';
 import type { RelayPreview } from '../../../shared/utils/phonePage';
 import { RELAY_CLIENT_COMMANDS } from '../../../shared/types/relay';
 import { RemoteExplorerPanel } from './components/RemoteExplorerPanel';
@@ -51,6 +54,13 @@ import { PortalContainerProvider } from '../contexts/PortalContainerContext';
 import { DevicePanel } from '../components/panels/device/DevicePanel';
 import { DeviceClientContext } from '../components/panels/device/deviceClient';
 import { remoteDeviceClient } from './components/remoteDeviceClient';
+import { RemoteTodos } from './components/RemoteTodos';
+import { startRemoteTodos } from './runtime/remoteTodosHost';
+import { isOverlayRoute, parseRouteView, routeParent, routeView, stepTodosStack, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
+import { todoDetailNow, useSessionTodosWaiting, useTodosStore } from '../stores/todosStore';
+import type { PhoneTodosSession } from '../components/todos/phone/PhoneSessionTodos';
+import { LoadingStatus } from '../components/ui/Skeleton';
+import { LinkPopoverHost, type LinkActions } from '../components/links/LinkPopover';
 
 const EMPTY_AFFORDANCES: RemotePwaAffordances = {
   terminalShortcuts: [],
@@ -119,6 +129,7 @@ function connectionReducer(state: ConnectionState, update: Partial<ConnectionSta
 export function RemotePwaApp() {
   const [savedProfiles, setSavedProfiles] = useState<RemotePaneConnectionProfile[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(true);
+  const readOnly = useReadOnlyHost();
   const [pendingPushRoute, setPendingPushRoute] = useState<NativePushRoute | null>(null);
   const [pushStatus, setPushStatus] = useState<{ registration: 'registered' | 'not-registered' | 'revoked'; provider: string; message: string; needsInputEnabled?: boolean; completedEnabled?: boolean } | null>(null);
   const [pushControls, setPushControls] = useState(DEFAULT_PUSH_CONTROLS);
@@ -138,7 +149,7 @@ export function RemotePwaApp() {
   const [mountedTerminalPanelIds, setMountedTerminalPanelIds] = useState<string[]>([]);
   /** The sidebar row the open Pane was tapped in, so only that copy is highlighted. */
   const [selectedPaneScope, setSelectedPaneScope] = useState<{ paneId: string; scope: string } | null>(null);
-  const [archivedSessionToast, setArchivedSessionToast] = useState<OrchestrationSessionRecord | null>(null);
+  const [archivedSessionToast, setArchivedSessionToast] = useState<OrchestrationSessionSummary | null>(null);
   /** The saved profile being reconnected to on open, until that attempt ends. */
   const [reconnectingProfile, setReconnectingProfile] = useState<RemotePaneConnectionProfile | null>(null);
   /** A pairing link that would join this browser's computers with another group, until the person answers. */
@@ -160,6 +171,17 @@ export function RemotePwaApp() {
   const navigationRequestRef = useRef(0);
   const archivedLoadRequestRef = useRef(0);
   const pushRoutePanelRef = useRef<{ sessionId: string; panelId: string } | null>(null);
+  /** To-dos on screen (P7): its screen, or null while a Pane or Session shows. */
+  const [todosRoute, setTodosRoute] = useState<PhoneTodosRoute | null>(null);
+  /** The history views under each To-dos screen opened forward, so back can step out through the history. */
+  const todosStackRef = useRef<string[]>([]);
+  const todosAvailable = useTodosStore(state => state.snapshot !== null);
+  // T-39: the host turned To-dos off: a To-dos screen open (or restored from history) closes back to the workspace.
+  const hostTodosOff = useTodosStore(state => state.hostTodosOff);
+  useEffect(() => { if (hostTodosOff && todosRoute) setTodosRoute(null); }, [hostTodosOff, todosRoute]);
+  /** To-dos opened from a Session's header (T-23): that Session's list, until To-dos closes. */
+  const [todosSession, setTodosSession] = useState<PhoneTodosSession | null>(null);
+  useEffect(() => { if (!todosRoute) setTodosSession(null); }, [todosRoute]);
 
   useEffect(() => {
     void loadRemoteProfiles()
@@ -231,12 +253,18 @@ export function RemotePwaApp() {
   const setOrchestrationFailure = useRemoteSessionStore(state => state.setOrchestrationFailure);
   const setArchivedProjects = useRemoteSessionStore(state => state.setArchivedProjects);
 
+  /** Android back while To-dos is open steps out of it; set once the handler exists below. */
+  const todosBackRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     let listener: { remove(): Promise<void> } | null = null;
     let cancelled = false;
     void addNativeAppListener('backButton', () => {
       if (sidebarOpen) {
         setSidebarOpen(false);
+        return;
+      }
+      if (todosBackRef.current) {
+        todosBackRef.current();
         return;
       }
       if (selectedPanelId) {
@@ -418,18 +446,31 @@ export function RemotePwaApp() {
     }
   }, [adapter, openSession, setLastError]);
 
-  const historyView: RemoteHistoryView = openOrchestrationSession
+  const workspaceView: RemoteHistoryView = openOrchestrationSession
     ? `session:${openOrchestrationSession.session.id}`
     : selectedSessionId ? `pane:${selectedSessionId}` : null;
+  const historyView: RemoteHistoryView = todosRoute ? routeView(todosRoute) : workspaceView;
+  const historyEnabled = adapter !== null && !isNativeMobile();
   const { requestView, cancelRequest } = useRemoteBrowserHistory({
-    enabled: adapter !== null && !isNativeMobile(),
+    enabled: historyEnabled,
     host: activeProfile?.id ?? '',
     view: historyView,
-    overlayOpen: sidebarOpen || createSessionProject !== null || createOrchestrationOpen,
+    overlayOpen: sidebarOpen || createSessionProject !== null || createOrchestrationOpen || (todosRoute !== null && isOverlayRoute(todosRoute)),
     onNavigate: (view) => {
       // Back and Forward retire a Session still opening, even when they land on the view on screen.
       navigationRequestRef.current += 1;
-      if (view === historyView) return;
+      // A To-dos screen: back or forward through approval → to-do → list.
+      const todos = parseRouteView(view);
+      if (todos) {
+        todosStackRef.current = stepTodosStack(todosStackRef.current, view ?? '', historyView);
+        setTodosRoute(todos);
+        return;
+      }
+      if (todosRoute) {
+        todosStackRef.current = [];
+        setTodosRoute(null);
+      }
+      if (view === workspaceView) return;
       const state = useRemoteSessionStore.getState();
       if (view?.startsWith('session:')) {
         const sessionId = view.slice('session:'.length);
@@ -446,8 +487,67 @@ export function RemotePwaApp() {
       setSidebarOpen(false);
       setCreateSessionProject(null);
       setCreateOrchestrationOpen(false);
+      setTodosRoute(route => (route && isOverlayRoute(route) ? routeParent(route) : route));
     },
   });
+
+  /** Leaves To-dos for a Pane or Session the person picked. */
+  const closeTodos = useCallback(() => {
+    todosStackRef.current = [];
+    setTodosRoute(null);
+  }, []);
+
+  /** Opens a To-dos screen as its own history entry; a form opens over the screen under it. */
+  const navigateTodos = useCallback((next: PhoneTodosRoute) => {
+    if (!isOverlayRoute(next)) {
+      todosStackRef.current.push(historyView ?? '');
+      requestView(routeView(next));
+    }
+    setTodosRoute(next);
+  }, [historyView, requestView]);
+
+  const openTodos = useCallback(() => {
+    setSidebarOpen(false);
+    setTodosSession(null);
+    if (todosRoute) {
+      // The entry again, from a to-do: back to the list in place.
+      setTodosRoute({ screen: 'list' });
+      return;
+    }
+    navigateTodos({ screen: 'list' });
+  }, [navigateTodos, todosRoute]);
+
+  /**
+   * Back one screen: approval or files → to-do → list → where To-dos was opened from. Through the
+   * browser's history when that is where it leads, so browser back and this stay in step.
+   */
+  const backTodos = useCallback(() => {
+    const route = todosRoute;
+    if (!route) return;
+    if (isOverlayRoute(route)) {
+      // The history closes the form's entry itself.
+      setTodosRoute(routeParent(route));
+      return;
+    }
+    const parentNumber = route.screen === 'todo' ? todoDetailNow(route.number)?.todo.parentNumber ?? null : null;
+    const parent = routeParent(route, parentNumber);
+    const stack = todosStackRef.current;
+    const under = stack[stack.length - 1];
+    const throughHistory = under !== undefined && (parent ? under === routeView(parent) : parseRouteView(under) === null);
+    if (historyEnabled && throughHistory) {
+      window.history.back();
+      return;
+    }
+    if (parent) setTodosRoute(parent);
+    else closeTodos();
+  }, [closeTodos, historyEnabled, todosRoute]);
+  useEffect(() => {
+    todosBackRef.current = todosRoute ? backTodos : null;
+  }, [backTodos, todosRoute]);
+
+  // The host's to-dos and approvals while connected to it; a new host starts with none.
+  useEffect(() => (adapter ? startRemoteTodos(adapter) : undefined), [adapter]);
+
 
   const refreshOrchestrationSessions = useCallback(async (runtime: RemoteRuntimeAdapter | null = adapter, required = false) => {
     if (!runtime) return;
@@ -509,12 +609,15 @@ export function RemotePwaApp() {
     setMountedTerminalPanelIds([]);
     setSelectedPaneScope(null);
     setArchivedSessionToast(null);
+    todosStackRef.current = [];
+    setTodosRoute(null);
   }, [resetRemoteHost]);
 
   const connectProfile = useCallback(async (profile: RemotePaneConnectionProfile) => {
     const runtime = new RemoteRuntimeAdapter(profile);
     activeRuntimeRef.current?.disconnect();
     activeRuntimeRef.current = runtime;
+    setHostAccess(runtime.access);
     updateConnection({ ...INITIAL_CONNECTION, connectionStatus: 'connecting' });
     resetHostState(profile.id);
     updateConnection({ adapter: runtime, activeProfile: profile });
@@ -552,7 +655,7 @@ export function RemotePwaApp() {
         }
       }
       return activeRuntimeRef.current === runtime ? runtime : null;
-    } catch (error) {
+    } catch {
       if (activeRuntimeRef.current !== runtime) return null;
       const state = runtime.getStatus();
       updateConnection({ connectionStatus: state.status, lastError: state.lastError });
@@ -581,6 +684,7 @@ export function RemotePwaApp() {
           return;
         }
         pushRoutePanelRef.current = route.panelId ? { sessionId: route.paneId, panelId: route.panelId } : null;
+        closeTodos();
         requestView(`pane:${route.paneId}`);
         selectSession(route.paneId);
         // Selecting the same pane does not rerun the panel-loading effect.
@@ -592,25 +696,29 @@ export function RemotePwaApp() {
       return;
     }
     void connectProfile(profile).then(applyRoute).catch(() => {});
-  }, [activeProfile?.id, adapter, connectProfile, loadPanels, pendingPushRoute, profilesLoading, requestView, savedProfiles, selectSession, setLastError]);
+  }, [activeProfile?.id, adapter, closeTodos, connectProfile, loadPanels, pendingPushRoute, profilesLoading, requestView, savedProfiles, selectSession, setLastError]);
 
-  const pairFromLink = useCallback(async (secret: string) => {
+  const pairFromLink = useCallback(async (secret: string, watching = false) => {
     setLastError(null);
     try {
       const [computer, ...linked] = await pairThisBrowser(window, secret, {
         fetch: (url, init) => fetch(url, init),
         label: getClientLabel(),
         phoneId: getRuntimeId(),
+        saved: savedProfiles,
+        watching,
       });
       if (!computer) return;
       // Computers the Pane app already linked with this one come along. The browser links none itself:
       // each computer's browser app has its own storage, so it never sees the others.
       setSavedProfiles(previous => withNewProfiles(previous, linked));
-      await connectProfile(computer);
+      // A read-only link never takes the place of full access this browser already has.
+      const saved = tokenAccess(computer.token) === 'read' ? savedProfiles.find(profile => profile.id === computer.id && tokenAccess(profile.token) !== 'read') : undefined;
+      await connectProfile(saved ?? computer);
     } catch (error) {
       setLastError(error instanceof Error ? pairingErrorText(error) : 'Pairing failed.');
     }
-  }, [connectProfile, setLastError]);
+  }, [connectProfile, savedProfiles, setLastError]);
 
   // Reconnects to the last used host once on open; a notification tap picks its own host instead.
   useEffect(() => {
@@ -652,6 +760,7 @@ export function RemotePwaApp() {
   const disconnect = useCallback(() => {
     activeRuntimeRef.current?.disconnect();
     activeRuntimeRef.current = null;
+    setHostAccess(undefined);
     setAutoConnectPaused(true);
     updateConnection(INITIAL_CONNECTION);
     resetHostState();
@@ -661,6 +770,7 @@ export function RemotePwaApp() {
   const cancelReconnect = useCallback(() => {
     activeRuntimeRef.current?.disconnect();
     activeRuntimeRef.current = null;
+    setHostAccess(undefined);
     setReconnectingProfile(null);
     updateConnection(INITIAL_CONNECTION);
   }, []);
@@ -796,10 +906,11 @@ export function RemotePwaApp() {
     navigationRequestRef.current += 1;
     personOpenedPaneRef.current = sessionId;
     setSelectedPaneScope({ paneId: sessionId, scope });
+    closeTodos();
     requestView(`pane:${sessionId}`);
     selectSession(sessionId);
     setSidebarOpen(false);
-  }, [requestView, selectSession]);
+  }, [closeTodos, requestView, selectSession]);
 
   /** A worker line's Open in the Session orchestrator's chat: that worker's Pane, as its row under the Session. */
   const openWorkerPane = useCallback((paneId: string, orchestrationSessionId: string) => {
@@ -824,10 +935,11 @@ export function RemotePwaApp() {
     // The create request can finish after a switch to another host.
     if (adapter !== activeRuntimeRef.current) return;
     navigationRequestRef.current += 1;
+    closeTodos();
     requestView(`session:${view.session.id}`);
     openSession(view, { showChat: true });
     void refreshOrchestrationSessions(adapter);
-  }, [adapter, openSession, refreshOrchestrationSessions, requestView]);
+  }, [adapter, closeTodos, openSession, refreshOrchestrationSessions, requestView]);
 
   const sidebarActions = useMemo<RemoteSidebarActions>(() => ({
     selectPane: selectRemoteSession,
@@ -855,6 +967,7 @@ export function RemotePwaApp() {
     }),
     createPane: openCreateSession,
     openSession: (sessionId) => {
+      closeTodos();
       requestView(`session:${sessionId}`);
       setSidebarOpen(false);
       void openRemoteOrchestrationSession(sessionId).then(opened => { if (!opened) cancelRequest(); });
@@ -864,11 +977,15 @@ export function RemotePwaApp() {
       await runtime.updateOrchestrationSession(session.id, { isPinned: session.isPinned !== true });
       await refreshOrchestrationSessions(runtime);
     }),
-    setSessionArchived: (session, archived) => void runSidebarAction(session.id, archived ? 'Failed to archive Session' : 'Failed to restore Session', async (runtime) => {
-      await runtime.updateOrchestrationSession(session.id, { archived });
-      setArchivedSessionToast(current => archived ? session : current?.id === session.id ? null : current);
-      await refreshOrchestrationSessions(runtime);
-    }),
+    setSessionArchived: (session, archived) => {
+      // Asks before archiving, as archiving a pane does; restoring and Undo need no confirm.
+      if (archived && !window.confirm(`Archive Session "${session.name || 'Untitled'}"?`)) return;
+      void runSidebarAction(session.id, archived ? 'Failed to archive Session' : 'Failed to restore Session', async (runtime) => {
+        await runtime.updateOrchestrationSession(session.id, { archived });
+        setArchivedSessionToast(current => archived ? session : current?.id === session.id ? null : current);
+        await refreshOrchestrationSessions(runtime);
+      });
+    },
     setSessionPaused: (session, paused) => void runSidebarAction(session.id, paused ? 'Failed to pause Session' : 'Failed to resume Session', async (runtime) => {
       const note = await runtime.setPaused({ kind: 'session', id: session.id }, paused);
       await Promise.all([refreshOrchestrationSessions(runtime), refreshProjects(runtime)]);
@@ -877,7 +994,14 @@ export function RemotePwaApp() {
     reloadSessions: () => void refreshOrchestrationSessions(adapter),
     loadArchived: () => void loadArchived(adapter),
     refresh: () => void resyncHost(adapter),
-  }), [adapter, cancelRequest, loadArchived, loadArchivedIfShown, openCreateOrchestrationSession, openCreateSession, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, requestView, resyncHost, runSidebarAction, selectRemoteSession]);
+  }), [adapter, cancelRequest, closeTodos, loadArchived, loadArchivedIfShown, openCreateOrchestrationSession, openCreateSession, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, requestView, resyncHost, runSidebarAction, selectRemoteSession]);
+
+  // Links in a chat: Open in Pane opens a tab on the host, as the desktop does; the browser and clipboard are this device's.
+  const linkActions = useMemo<LinkActions | null>(() => adapter && ({
+    openInPane: async (paneId, url) => { await adapter.invoke('runpane:panels:open', [{ paneId, url, placement: 'split', source: 'user' }]); },
+    openInBrowser: async url => { window.open(url, '_blank', 'noopener,noreferrer'); },
+    copy: url => navigator.clipboard.writeText(url),
+  }), [adapter]);
 
   const dismissArchivedSessionToast = useCallback(() => setArchivedSessionToast(null), []);
   const archivedSessionToastElement = archivedSessionToast && (
@@ -896,6 +1020,7 @@ export function RemotePwaApp() {
       const nextProjects = await refreshProjects(adapter);
       const createdSessionId = nextProjects ? findSessionIdByName(nextProjects, projectId, sessionName) : null;
       if (createdSessionId) {
+        closeTodos();
         requestView(`pane:${createdSessionId}`);
         selectSession(createdSessionId);
         setSidebarOpen(false);
@@ -905,7 +1030,7 @@ export function RemotePwaApp() {
     }
 
     setSidebarOpen(false);
-  }, [adapter, refreshProjects, requestView, selectSession]);
+  }, [adapter, closeTodos, refreshProjects, requestView, selectSession]);
 
   // With the host's resume-on-open setting, a paused tab the person opens resumes: the tab shown
   // when they pick a Pane or Session, or a tab they pick. Tabs kept loaded out of sight never count.
@@ -957,7 +1082,8 @@ export function RemotePwaApp() {
   }, [adapter]);
 
   useEffect(() => {
-    if (!adapter || !activeProfile || !isNativeMobile()) return;
+    // A computer this device only watches sends it no alerts.
+    if (!adapter || !activeProfile || !isNativeMobile() || readOnly) return;
     let cancelled = false;
     void (async () => {
       const pushError = await setupNativePush(activeProfile, adapter);
@@ -970,7 +1096,7 @@ export function RemotePwaApp() {
       if (!cancelled) setLastError(error instanceof Error ? error.message : 'Could not set up notifications.');
     });
     return () => { cancelled = true; };
-  }, [adapter, activeProfile, setLastError]);
+  }, [adapter, activeProfile, readOnly, setLastError]);
 
   const changePushControl = useCallback((key: 'needsInputEnabled' | 'completedEnabled', value: boolean) => {
     if (!adapter) return;
@@ -1047,17 +1173,41 @@ export function RemotePwaApp() {
     void loadPanels(selectedSessionId, adapter);
   }, [adapter, loadPanels, selectedSessionId]);
 
+  const sidebarTodos = todosAvailable ? { open: todosRoute !== null, onOpen: openTodos } : undefined;
+  const openSessionId = openOrchestrationSession?.session.id ?? '';
+  const sessionTodosWaiting = useSessionTodosWaiting(openSessionId);
+  const openName = openOrchestrationSession
+    // The list carries renames (such as a first-message name); the open snapshot does not.
+    ? (orchestrationSessions.find(session => session.id === openOrchestrationSession.session.id)?.name ?? openOrchestrationSession.session.name) || 'Untitled'
+    : selectedSession ? selectedSession.name || 'Untitled' : null;
+  // The open Session's to-dos (T-23): the same list as the desktop's To-dos tab, full screen, with back.
+  const sessionTodos = todosAvailable && openOrchestrationSession && openName ? {
+    waiting: sessionTodosWaiting,
+    onOpen: () => {
+      setTodosSession({ id: openSessionId, name: openName });
+      navigateTodos({ screen: 'list' });
+    },
+  } : undefined;
+  /** A to-do's "Open its Session": the Session itself, here. */
+  const openTodoSession = (sessionId: string) => {
+    closeTodos();
+    requestView(`session:${sessionId}`);
+    void openRemoteOrchestrationSession(sessionId).then(opened => { if (!opened) cancelRequest(); });
+  };
+
   const connectionBar = (
     <RelayConnectionBar profile={activeProfile ?? reconnectingProfile ?? savedProfiles[0]} status={connectionStatus} lastError={lastError} />
   );
-  if (profilesLoading) return <main className="flex min-h-dvh items-center justify-center bg-bg-primary text-text-secondary">Loading saved connections…</main>;
+  // What follows is unknown until the saved connections are read (a reconnect, a pairing join, or
+  // the connection screen), so the screen stays blank; reading local storage is near-instant.
+  if (profilesLoading) return <main className="min-h-dvh bg-bg-primary"><LoadingStatus label="Loading saved connections" /></main>;
   if (pendingJoin) {
     return (
       <RemotePairJoinScreen
         join={pendingJoin.join}
         onLink={() => {
           setPendingJoin(null);
-          void pairFromLink(pendingJoin.secret);
+          void pairFromLink(pendingJoin.secret, pendingJoin.join.access === 'read');
         }}
         onCancel={() => setPendingJoin(null)}
       />
@@ -1124,6 +1274,7 @@ export function RemotePwaApp() {
                 actionId={sidebarActionId}
                 actions={sidebarActions}
                 selectedPane={selectedPaneScope}
+                todos={sidebarTodos}
                 onClose={() => setSidebarOpen(false)}
                 className="flex h-full w-full shadow-2xl"
               />
@@ -1133,130 +1284,151 @@ export function RemotePwaApp() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+      {/* Once for the whole app, outside the drawer: links in chats need it whether or not the drawer is open. */}
+      {linkActions && <LinkPopoverHost actions={linkActions} />}
 
       <RemoteSidebar
         loading={loading}
         actionId={sidebarActionId}
         actions={sidebarActions}
         selectedPane={selectedPaneScope}
+        todos={sidebarTodos}
         className="hidden w-80 shrink-0 md:flex"
       />
       <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <RemoteStatusBar
-          profile={activeProfile}
-          openName={openOrchestrationSession
-            // The list carries renames (such as a first-message name); the open snapshot does not.
-            ? (orchestrationSessions.find(session => session.id === openOrchestrationSession.session.id)?.name ?? openOrchestrationSession.session.name) || 'Untitled'
-            : selectedSession ? selectedSession.name || 'Untitled' : null}
-          status={connectionStatus}
-          lastError={lastError}
-          lastSeenAt={lastSeenAt}
-          updateIntent={updateIntent}
-          onRetry={() => adapter.retryNow()}
-          onDisconnect={disconnect}
-          onOpenSidebar={openSidebar}
-        />
-        {connectionBar}
-
-        {isNativeMobile() && (
-          <details className="border-b border-border-primary bg-surface-secondary px-3 py-2 text-sm">
-            <summary className="cursor-pointer font-medium text-text-secondary">Notifications {pushStatus?.registration === 'registered' ? 'enabled' : 'setup'}</summary>
-            <p className="mt-2 text-text-tertiary">{pushStatus?.message ?? 'Allow notifications to receive host attention alerts.'}</p>
-            <label className="mt-2 flex items-center gap-2 text-text-secondary">
-              <input type="checkbox" disabled={pushStatus?.registration !== 'registered'} checked={pushControls.needsInputEnabled} onChange={event => changePushControl('needsInputEnabled', event.target.checked)} />
-              Alert when a Pane needs input
-            </label>
-            <label className="mt-2 flex items-center gap-2 text-text-secondary">
-              <input type="checkbox" disabled={pushStatus?.registration !== 'registered'} checked={pushControls.completedEnabled} onChange={event => changePushControl('completedEnabled', event.target.checked)} />
-              Alert when a turn completes
-            </label>
-          </details>
+        {todosRoute && (
+          <RemoteTodos
+            route={todosRoute}
+            onNavigate={navigateTodos}
+            onReplace={setTodosRoute}
+            onBack={backTodos}
+            onOpenSidebar={openSidebar}
+            onOpenSession={openTodoSession}
+            hostLabel={activeProfile.label}
+            sessionAgents={affordances.sessionAgents}
+            status={connectionStatus}
+            session={todosSession ?? undefined}
+          />
         )}
+        {/* Kept mounted under To-dos, so its terminals and chats don't start over on the way back. */}
+        <div className={todosRoute ? 'hidden' : 'contents'}>
+          <RemoteStatusBar
+            profile={activeProfile}
+            openName={openName}
+            status={connectionStatus}
+            lastError={lastError}
+            lastSeenAt={lastSeenAt}
+            updateIntent={updateIntent}
+            onRetry={() => adapter.retryNow()}
+            onDisconnect={disconnect}
+            onOpenSidebar={openSidebar}
+            todos={sessionTodos}
+          />
+          {connectionBar}
 
-        {openOrchestrationSession && <SessionBlockers sessionId={openOrchestrationSession.session.id} fallback={openOrchestrationSession.session.blockers} />}
+          {isNativeMobile() && !readOnly && (
+            <details className="border-b border-border-primary bg-surface-secondary px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-medium text-text-secondary">Notifications {pushStatus?.registration === 'registered' ? 'enabled' : 'setup'}</summary>
+              <p className="mt-2 text-text-tertiary">{pushStatus?.message ?? 'Allow notifications to receive host attention alerts.'}</p>
+              <label className="mt-2 flex items-center gap-2 text-text-secondary">
+                <input type="checkbox" disabled={pushStatus?.registration !== 'registered'} checked={pushControls.needsInputEnabled} onChange={event => changePushControl('needsInputEnabled', event.target.checked)} />
+                Alert when a Pane needs input
+              </label>
+              <label className="mt-2 flex items-center gap-2 text-text-secondary">
+                <input type="checkbox" disabled={pushStatus?.registration !== 'registered'} checked={pushControls.completedEnabled} onChange={event => changePushControl('completedEnabled', event.target.checked)} />
+                Alert when a turn completes
+              </label>
+            </details>
+          )}
 
-        <RemotePanelTabs
-          panels={selectedPanels}
-          selectedPanelId={selectedPanel?.id ?? null}
-          creating={creatingTerminal}
-          customCommands={affordances.customCommands}
-          onSelectPanel={selectPanel}
-          onCreateTerminal={createTerminal}
-          onCreateBrowser={createBrowser}
-          onCreateChat={affordances.chatTabsEnabled && adapter ? agent => void createChat({ agent }) : undefined}
-          chatAgents={chatAgents}
-          onCreateProfileChat={affordances.chatTabsEnabled && adapter ? () => setProfileDialogOpen(true) : undefined}
-        />
+          {openOrchestrationSession && <SessionBlockers sessionId={openOrchestrationSession.session.id} fallback={openOrchestrationSession.session.blockers} />}
 
-        {profileDialogOpen && (
-          <AgentFarmProfileDialog onClose={() => setProfileDialogOpen(false)} onCreate={launch => createChat({ launch })} />
-        )}
+          <RemotePanelTabs
+            panels={selectedPanels}
+            selectedPanelId={selectedPanel?.id ?? null}
+            creating={creatingTerminal}
+            customCommands={affordances.customCommands}
+            onSelectPanel={selectPanel}
+            onCreateTerminal={createTerminal}
+            onCreateBrowser={createBrowser}
+            onCreateChat={affordances.chatTabsEnabled && adapter ? agent => void createChat({ agent }) : undefined}
+            chatAgents={chatAgents}
+            onCreateProfileChat={affordances.chatTabsEnabled && adapter ? () => setProfileDialogOpen(true) : undefined}
+          />
 
-        <RemoteSessionList
-          session={selectedSession}
-          panels={selectedPanels}
-          onCreateTerminal={createTerminal}
-        />
+          {profileDialogOpen && (
+            <AgentFarmProfileDialog onClose={() => setProfileDialogOpen(false)} onCreate={launch => createChat({ launch })} />
+          )}
 
-        {selectedSession && terminalPanels
-          .filter(panel => panel.id === selectedPanel?.id || mountedTerminalPanelIds.includes(panel.id))
-          .map(panel => {
-            const selected = panel.id === selectedPanel?.id;
-            return (
-              <div
-                key={panel.id}
-                id={getRemotePanelTabPanelId(panel.id)}
-                role="tabpanel"
-                aria-labelledby={getRemotePanelTabId(panel.id)}
-                hidden={!selected}
-                tabIndex={0}
-                className={selected ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : undefined}
-              >
-                <RemoteTerminalPanel
-                  adapter={adapter}
-                  panel={panel}
-                  sessionId={selectedSession.id}
-                  connectionStatus={connectionStatus}
-                  shortcuts={affordances.terminalShortcuts}
-                  shortcutsLoading={affordancesLoading}
-                  voiceTranscription={affordances.voiceTranscription}
-                  onRefreshShortcuts={() => { void loadAffordances(adapter); }}
-                />
-              </div>
-            );
-          })}
+          <RemoteSessionList
+            session={selectedSession}
+            panels={selectedPanels}
+            onCreateTerminal={createTerminal}
+          />
 
-        {selectedSession && selectedPanel && selectedPanel.type !== 'terminal' && (
-          <div
-            id={getRemotePanelTabPanelId(selectedPanel.id)}
-            role="tabpanel"
-            aria-labelledby={getRemotePanelTabId(selectedPanel.id)}
-            tabIndex={0}
-            className="flex min-h-0 flex-1 flex-col overflow-hidden"
-          >
-            {selectedPanel.type === 'browser' && (
-              <RemoteBrowserPanel panel={selectedPanel} ports={listeningPorts} onRefreshPorts={refreshListeningPorts} onNavigate={url => navigateBrowser(selectedPanel, url)} onRequestAddress={requestPhoneAddress} onError={setLastError} onRelayAddress={isRelayComputer ? relayAddress : undefined} />
-            )}
-            {selectedPanel.type === 'explorer' && adapter && (
-              <RemoteExplorerPanel key={selectedPanel.id} adapter={adapter} panelId={selectedPanel.id} sessionId={selectedPanel.sessionId} ports={listeningPorts} onError={setLastError} />
-            )}
-            {selectedPanel.type === 'chat' && adapter && (
-              <Suspense fallback={null}>
-                <RemoteChatTab key={selectedPanel.id} adapter={adapter} panel={selectedPanel} panels={selectedPanels} connected={connectionStatus === 'connected'}
-                  onOpenWorker={openWorkerPane} onSelectPanel={selectPanel} />
-              </Suspense>
-            )}
-            {selectedPanel.type === 'device' && deviceClient && (
-              <DeviceClientContext.Provider value={deviceClient}>
-                <DevicePanel key={selectedPanel.id} panel={selectedPanel} isActive />
-              </DeviceClientContext.Provider>
-            )}
-            {selectedPanel.type === 'diff' && adapter && (
-              <RemoteDiffPanel key={selectedPanel.id} adapter={adapter} sessionId={selectedPanel.sessionId} />
-            )}
-            {!phoneShows(selectedPanel) && <UnsupportedPanel session={selectedSession} panel={selectedPanel} />}
-          </div>
-        )}
+          {selectedSession && terminalPanels
+            .filter(panel => panel.id === selectedPanel?.id || mountedTerminalPanelIds.includes(panel.id))
+            .map(panel => {
+              const selected = panel.id === selectedPanel?.id;
+              return (
+                <div
+                  key={panel.id}
+                  id={getRemotePanelTabPanelId(panel.id)}
+                  role="tabpanel"
+                  aria-labelledby={getRemotePanelTabId(panel.id)}
+                  hidden={!selected}
+                  tabIndex={0}
+                  className={selected ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : undefined}
+                >
+                  <RemoteTerminalPanel
+                    adapter={adapter}
+                    panel={panel}
+                    sessionId={selectedSession.id}
+                    connectionStatus={connectionStatus}
+                    shortcuts={affordances.terminalShortcuts}
+                    shortcutsLoading={affordancesLoading}
+                    voiceTranscription={affordances.voiceTranscription}
+                    onRefreshShortcuts={() => { void loadAffordances(adapter); }}
+                  />
+                </div>
+              );
+            })}
+
+          {selectedSession && selectedPanel && selectedPanel.type !== 'terminal' && (
+            <div
+              id={getRemotePanelTabPanelId(selectedPanel.id)}
+              role="tabpanel"
+              aria-labelledby={getRemotePanelTabId(selectedPanel.id)}
+              tabIndex={0}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              {selectedPanel.type === 'browser' && adapter && (
+                // The page's own copy, or the host's stream while an agent acts on it.
+                <RemoteStreamedBrowser key={selectedPanel.id} adapter={adapter} panel={selectedPanel} hostName={activeProfile?.label ?? listeningPorts?.host ?? 'the computer'} ownCopy={onViewLive => (
+                  <RemoteBrowserPanel panel={selectedPanel} ports={listeningPorts} onRefreshPorts={refreshListeningPorts} onNavigate={url => navigateBrowser(selectedPanel, url)} onRequestAddress={requestPhoneAddress} onError={setLastError} onRelayAddress={isRelayComputer ? relayAddress : undefined} onViewLive={onViewLive} />
+                )} />
+              )}
+              {selectedPanel.type === 'explorer' && adapter && (
+                <RemoteExplorerPanel key={selectedPanel.id} adapter={adapter} panelId={selectedPanel.id} sessionId={selectedPanel.sessionId} ports={listeningPorts} onError={setLastError} />
+              )}
+              {selectedPanel.type === 'chat' && adapter && (
+                <Suspense fallback={null}>
+                  <RemoteChatTab key={selectedPanel.id} adapter={adapter} panel={selectedPanel} panels={selectedPanels} worktreePath={selectedSession.worktreePath} connected={connectionStatus === 'connected'}
+                    onOpenWorker={openWorkerPane} onSelectPanel={selectPanel} />
+                </Suspense>
+              )}
+              {selectedPanel.type === 'device' && deviceClient && (
+                <DeviceClientContext.Provider value={deviceClient}>
+                  <DevicePanel key={selectedPanel.id} panel={selectedPanel} isActive />
+                </DeviceClientContext.Provider>
+              )}
+              {selectedPanel.type === 'diff' && adapter && (
+                <RemoteDiffPanel key={selectedPanel.id} adapter={adapter} sessionId={selectedPanel.sessionId} />
+              )}
+              {!phoneShows(selectedPanel) && <UnsupportedPanel session={selectedSession} panel={selectedPanel} />}
+            </div>
+          )}
+        </div>
       </section>
 
       {createSessionProject && (

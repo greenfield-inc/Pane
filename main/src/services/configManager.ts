@@ -19,7 +19,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
-import { restampCardsOn, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import { restampCardsOn, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
 import {
   boundary,
   decodeBoundary,
@@ -164,6 +164,7 @@ export class ConfigManager extends EventEmitter {
       runScript: undefined,
       ...DEFAULT_APPEARANCE,
       highContrast: false,
+      reduceTransparency: false,
       terminalFontFamily: 'Geist Mono',
       terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
       terminalPowerMode: 'performance',
@@ -174,6 +175,8 @@ export class ConfigManager extends EventEmitter {
       chatTabsEnabled: true,
       autopilotEnabled: false,
       notesEnabled: false,
+      todosEnabled: false,
+      sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
       keepAwakeWhilePluggedIn: false,
@@ -211,6 +214,7 @@ export class ConfigManager extends EventEmitter {
       remoteDaemon: createDefaultRemoteDaemonConfig(),
       keyboardShortcutsEnabled: true,
       commandPaletteShortcutEnabled: true,
+      arrowKeysOpenSessions: true,
       // A fresh install starts on the VS Code keymap, so it has nothing to be told.
       keymapNotice: 'seen',
       terminalShortcuts: [
@@ -412,6 +416,11 @@ export class ConfigManager extends EventEmitter {
     const cardsOnRestamped = lastRead ? restampCardsOn(lastRead, this.config) : null;
     if (cardsOnRestamped !== null) {
       this.config.notifyCardsOnChangedAt = cardsOnRestamped;
+      shouldPersistMigration = true;
+    }
+    const healthRestamped = lastRead ? restampHealthNotifications(lastRead, this.config) : null;
+    if (healthRestamped !== null) {
+      this.config.machineHealthNotificationsChangedAt = healthRestamped;
       shouldPersistMigration = true;
     }
     // A config from before install ids keeps the id this run created (the defaults' or the last read's).
@@ -699,6 +708,9 @@ export class ConfigManager extends EventEmitter {
     }
     if (!('notifyCardsOnChangedAt' in rawUpdates)) {
       next.notifyCardsOnChangedAt = restampCardsOn(current, next) ?? next.notifyCardsOnChangedAt;
+    }
+    if (!('machineHealthNotificationsChangedAt' in rawUpdates)) {
+      next.machineHealthNotificationsChangedAt = restampHealthNotifications(current, next) ?? next.machineHealthNotificationsChangedAt;
     }
     this.validateAppearanceUpdate(updates);
     if (!this.applyKeyboardShortcutOverrides(next.keyboardShortcutOverrides, next)) {

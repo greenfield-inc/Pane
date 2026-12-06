@@ -70,9 +70,13 @@ pub struct Config {
     )]
     pub acme_directory: String,
 
-    /// The CA domain the DNS helper names in CAA records: the only CA that may issue for <D> and
-    /// computer names, with no wildcard for all of <D>. Empty serves no CAA records.
-    #[arg(long, env = "PANE_RELAY_CAA_ISSUER", default_value = "letsencrypt.org")]
+    /// The CA domains the DNS helper names in CAA records, comma-separated: the only CAs that may
+    /// issue for <D> and computer names, with no wildcard for all of <D>. Empty serves no CAA records.
+    #[arg(
+        long,
+        env = "PANE_RELAY_CAA_ISSUER",
+        default_value = "letsencrypt.org,pki.goog"
+    )]
     pub caa_issuer: String,
 
     /// Development mode: generate a self-signed certificate when --cert/--key are absent.
@@ -136,14 +140,10 @@ pub struct Config {
     #[arg(long, env = "PANE_RELAY_MAX_CONNECTIONS", default_value_t = 20_000)]
     pub max_connections: usize,
 
-    /// Per computer and client address: client bytes a minute before slowing
-    /// that address (refused at twice this).
-    #[arg(
-        long,
-        env = "PANE_RELAY_LIMIT_BYTES_PER_MIN",
-        default_value_t = 50_000_000
-    )]
-    pub limit_bytes_per_min: u64,
+    /// Per computer and client address: sustained client traffic in Mbit/s, both
+    /// directions together. Past it that address is slowed to this rate, never cut off.
+    #[arg(long, env = "PANE_RELAY_LIMIT_MBIT_PER_SEC", default_value_t = 500)]
+    pub limit_mbit_per_sec: u64,
 
     /// Per computer and client address: new client connections a minute before
     /// slowing that address (refused at twice this).
@@ -178,13 +178,11 @@ pub struct Config {
     #[arg(long, hide = true, default_value_t = 600)]
     pub txt_ttl_secs: u64,
 
-    /// Per client address across all computers: bytes a minute before slowing (refused at twice this).
-    #[arg(
-        long,
-        env = "PANE_RELAY_LIMIT_IP_BYTES_PER_MIN",
-        default_value_t = 200_000_000
-    )]
-    pub limit_ip_bytes_per_min: u64,
+    /// Per client address across all computers and the iroh relay: sustained traffic in
+    /// Mbit/s; past it the address is slowed to this rate, never cut off. The default is
+    /// half of an e2-small relay's 2 Gbit/s, so one address cannot fill a relay.
+    #[arg(long, env = "PANE_RELAY_LIMIT_IP_MBIT_PER_SEC", default_value_t = 1000)]
+    pub limit_ip_mbit_per_sec: u64,
 
     /// Per client address across all computers: new connections a minute before
     /// slowing (refused at twice this).
@@ -253,14 +251,54 @@ pub struct Config {
     #[arg(long, hide = true, default_value = "https://fcm.googleapis.com")]
     pub fcm_url: String,
 
-    /// The metadata server's token URL for keyless FCM (tests).
+    /// Google Cloud project whose Public CA API mints computers' one-time EAB keys for Google
+    /// Trust Services, with the VM's attached service account (GCE metadata server). Needs
+    /// --acme-email, which computers register their accounts with. Unset, computers asking for one
+    /// get `unconfigured`.
+    #[arg(long, env = "PANE_RELAY_EAB_PROJECT")]
+    pub eab_project: Option<String>,
+
+    /// Per computer: EAB keys a day before answering `throttled`.
+    #[arg(long, env = "PANE_RELAY_LIMIT_EAB_PER_DAY", default_value_t = 3)]
+    pub limit_eab_per_day: u64,
+
+    /// Across this relay's computers: EAB keys an hour before answering `throttled`. Four
+    /// relays at the default stay under Google Trust Services' 100 new accounts an hour per project.
+    #[arg(long, env = "PANE_RELAY_LIMIT_EAB_PER_HOUR", default_value_t = 20)]
+    pub limit_eab_per_hour: u64,
+
+    /// Google Cloud project whose Cloud Logging gets the hourly `relay usage` line (counts only),
+    /// written with the VM's attached service account (GCE metadata server), which needs
+    /// `roles/logging.logWriter`. Without it the line goes to the relay's own log only.
+    #[arg(long, env = "PANE_RELAY_USAGE_PROJECT")]
+    pub usage_project: Option<String>,
+
+    #[arg(long, hide = true, default_value = "https://logging.googleapis.com")]
+    pub logging_url: String,
+
+    /// How often the relay logs its `relay usage` line (tests).
+    #[arg(long, hide = true, default_value_t = 3600)]
+    pub usage_period_secs: u64,
+
+    #[arg(long, hide = true, default_value = "https://publicca.googleapis.com")]
+    pub publicca_url: String,
+
     #[arg(
         long,
         hide = true,
-        env = "PANE_RELAY_FCM_METADATA_URL",
+        default_value = "https://preprod-publicca.googleapis.com"
+    )]
+    pub publicca_staging_url: String,
+
+    /// The metadata server's token URL for keyless FCM, EAB keys and usage lines (tests).
+    #[arg(
+        long,
+        hide = true,
+        alias = "fcm-metadata-url",
+        env = "PANE_RELAY_METADATA_URL",
         default_value = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
     )]
-    pub fcm_metadata_url: String,
+    pub metadata_url: String,
 
     /// Overrides the service account's token_uri.
     #[arg(long, hide = true)]

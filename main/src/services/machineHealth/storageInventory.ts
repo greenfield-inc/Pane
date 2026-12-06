@@ -6,10 +6,14 @@ import { measureSizes, type SizeRequest, type SizeResult } from './sizeWalker';
 import { PANE_SCRATCH_FOLDER } from '../../../../shared/constants/paneFolders';
 import { appBackupPath } from '../../../../packages/runpane/src/updateArtifacts';
 import { RESERVE_WORKTREE_PREFIX } from '../worktreePoolManager';
+// archivePathKey folds case on Windows: git's spelling of a path must never read as "git does not know it".
+import { archiveErrorCode, archivePathKey } from '../archiveCleanupFilesystem';
 
 const DAY = 86_400_000;
 /** Unmatched agent temp is offered once nothing in it changed for this long. */
 const AGENT_TEMP_IDLE_MS = 2 * DAY;
+/** A folder a failed worktree removal left behind is offered once nothing in it changed for this long. */
+const ORPHAN_IDLE_MS = DAY;
 
 /** Paths are file-system paths (a WSL project's are converted for Node's fs). */
 export interface InventoryPane {
@@ -72,6 +76,8 @@ async function listDir(dir: string): Promise<string[]> {
 const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 /** Resolves symlinks (macOS reports process cwds under /private/tmp, not /tmp). */
 const real = (folder: string) => realpath(folder).catch(() => path.resolve(folder));
+/** No `.git` file or folder at its top, so it is no checkout and holds no commits. Any doubt counts as a checkout. */
+const hasNoGitEntry = (folder: string) => lstat(path.join(folder, '.git')).then(() => false, error => archiveErrorCode(error) === 'ENOENT');
 
 /**
  * Lists every reclaimable item with its owner, tier and logical size, and each
@@ -173,10 +179,16 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
   // An adopted worktree is the person's: archive keeps it on purpose, so it is never offered here.
   const archivedByPath = new Map(withWorktree.filter(pane => pane.archived && pane.ownedByPane && !pane.isMainRepo).map(pane => [path.resolve(pane.worktreePath), pane]));
   const inFlight = deps.archiveJobsInFlight();
-  const gitWorktrees = new Map<string, Array<{ path: string; branch?: string }>>();
+  /** Per project; null when git could not be asked, which is never read as "not a worktree". */
+  const gitWorktrees = new Map<string, Array<{ path: string; branch?: string }> | null>();
   for (const pane of panes) {
-    if (!gitWorktrees.has(pane.projectPath)) gitWorktrees.set(pane.projectPath, await deps.listGitWorktrees(pane).catch(() => []));
+    if (!gitWorktrees.has(pane.projectPath)) gitWorktrees.set(pane.projectPath, await deps.listGitWorktrees(pane).catch(() => null));
   }
+  /** True only when every project's git answered and none lists the folder; any doubt keeps git's own command as the hint. */
+  const unknownToGit = (folder: string) => {
+    const answers = [...gitWorktrees.values()];
+    return answers.length > 0 && answers.every(worktrees => !!worktrees && worktrees.length > 0 && !worktrees.some(entry => archivePathKey(entry.path) === archivePathKey(folder)));
+  };
   // Pane Chat and Session folders live in Pane's data folder; only project worktree folders are scanned here.
   const paneDir = path.resolve(deps.paneDir);
   for (const root of new Set(deps.worktreeRoots().map(root => path.resolve(root)).filter(root => !inside(root, paneDir)))) {
@@ -199,11 +211,28 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
           addItem({ kind: 'archived-pane-folder', tier: 2, path: full, sessionId: archived.id, projectPath: archived.projectPath, reason: `Left at the path of ${archived.name}, which is archived. Its branch stays.` });
           continue;
         }
+        // What a failed removal leaves: the archived Pane's own folder (it predates the archive), which git
+        // answered for and no longer lists, and which is no checkout. Offered once it has sat untouched.
+        const worktrees = gitWorktrees.get(archived.projectPath);
+        const unregistered = !!worktrees && worktrees.length > 0 && !worktrees.some(entry => archivePathKey(entry.path) === archivePathKey(full));
+        if (unregistered && born <= archived.updatedAt && await hasNoGitEntry(full) && !await busy(full)) {
+          size({ path: full }, result => {
+            if (!result.exists || result.totalBytes === 0) return;
+            const idle = now - result.newestMs >= ORPHAN_IDLE_MS;
+            items.push(idle
+              ? { id: `orphaned-worktree-folder:${full}`, kind: 'orphaned-worktree-folder', tier: 2, path: full, sizeBytes: result.totalBytes, modifiedAt: result.newestMs, sessionId: archived.id, projectPath: archived.projectPath,
+                reason: `Left behind when the worktree of ${archived.name}, which is archived, could not be fully removed. Git no longer lists it and it holds no checkout. Its branch stays.` }
+              : { id: `foreign-worktree:${full}`, kind: 'foreign-worktree', tier: 3, path: full, sizeBytes: result.totalBytes, modifiedAt: result.newestMs, sessionId: null,
+                reason: `Left at the path of archived ${archived.name}; something in it changed in the last day, so Pane leaves it for now.`, howToFree: 'Wait a day, then run `runpane machine cleanup --kind orphaned-worktree-folder`.' });
+          });
+          continue;
+        }
       }
       addItem({
         kind: 'foreign-worktree', tier: 3, path: full, sessionId: null,
         reason: archived ? `At the path of archived ${archived.name}, but git does not show it as that Pane's worktree.` : 'A worktree or folder Pane did not create.',
-        howToFree: `git worktree remove "${full}"`,
+        // `git worktree remove` only works on a folder git lists; one it has forgotten is deleted like any folder.
+        howToFree: unknownToGit(full) ? `Git does not list it as a worktree. Delete ${full} once you no longer need it.` : `git worktree remove "${full}"`,
       });
     }
   }
@@ -248,7 +277,7 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
   const paneUsage = [...usage.values()];
   const buckets: DiskBuckets = {
     paneWorktrees: paneUsage.reduce((sum, pane) => sum + pane.worktreeBytes - pane.dependencyBytes, 0) - scratchTotals.inWorktrees
-      + items.filter(item => item.kind === 'foreign-worktree' || item.kind === 'archived-pane-folder').reduce((sum, item) => sum + item.sizeBytes, 0),
+      + items.filter(item => item.kind === 'foreign-worktree' || item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder').reduce((sum, item) => sum + item.sizeBytes, 0),
     dependencies: paneUsage.reduce((sum, pane) => sum + pane.dependencyBytes, 0),
     qaAndScratch: paneUsage.reduce((sum, pane) => sum + pane.scratchBytes, 0),
     agentTemp: agentTempTotal.bytes,
@@ -270,8 +299,9 @@ export interface RecheckDeps {
  * Re-checks one item just before cleanup acts on it, so a cached inventory is
  * never trusted: the target still exists, no Pane opened since uses it, its
  * Pane is still archived or paused when that was the reason, an archived
- * Pane's folder is still the worktree git made for it, and loose agent temp is
- * still untouched for 2 days.
+ * Pane's folder is still the worktree git made for it, loose agent temp is
+ * still untouched for 2 days, and a folder a failed removal left is still
+ * unknown to git, no checkout, and untouched for a day.
  */
 export async function recheckItem(item: ReclaimItem, deps: RecheckDeps): Promise<string | null> {
   if (item.kind === 'agent-temp' && !item.sessionId) {
@@ -304,6 +334,23 @@ export async function recheckItem(item: ReclaimItem, deps: RecheckDeps): Promise
       const folder = await stat(full).catch(() => undefined);
       const born = folder ? folder.birthtimeMs || folder.ctimeMs : Infinity;
       return listed?.branch === owner.branch && born <= owner.updatedAt ? null : 'Git no longer shows it as that archived Pane\'s worktree.';
+    }
+    case 'orphaned-worktree-folder': {
+      if (!owner?.archived) return 'Its Pane is no longer archived.';
+      const key = archivePathKey(item.path);
+      if (openPanes.some(worktreePath => archivePathKey(worktreePath) === key)) return 'A Pane that is open now uses it.';
+      if (!await hasNoGitEntry(item.path)) return 'It holds a git checkout now.';
+      let worktrees;
+      try {
+        worktrees = await deps.listGitWorktrees(owner);
+      } catch {
+        return 'Pane could not check it with git.';
+      }
+      if (worktrees.length === 0) return 'Pane could not check it with git.';
+      if (worktrees.some(entry => archivePathKey(entry.path) === key)) return 'Git shows it as a worktree now.';
+      const [result] = await (deps.measure ?? measureSizes)([{ path: item.path }]);
+      if (!result?.exists) return 'It is already gone.';
+      return deps.now() - result.newestMs < ORPHAN_IDLE_MS ? 'Something in it changed in the last day.' : null;
     }
     default:
       return null;

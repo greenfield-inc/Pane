@@ -54,6 +54,7 @@ export function AutopilotRailButton({ buttonClass, activeClass, idleClass }: { b
     <button
       type="button"
       data-testid="compact-autopilot"
+      data-sidebar-destination
       data-compact-rail-item
       onClick={navigateToAutopilot}
       aria-label={`Autopilot, ${autopilotRowLabel(snapshot)}`}

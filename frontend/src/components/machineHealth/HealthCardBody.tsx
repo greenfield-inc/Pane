@@ -1,9 +1,9 @@
-import { Archive, Ghost, HardDrive, MemoryStick, Moon, Sparkles, TrendingUp } from 'lucide-react';
+import { HardDrive, Moon, Sparkles } from 'lucide-react';
 import type { MachineHealthCard } from '../../../../shared/types/machineHealth';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { cn } from '../../utils/cn';
 import { formatBytes, formatMB } from '../../../../shared/utils/formatBytes';
-import { cardTitle } from './healthCardActions';
+import { cardTitle, KIND_ICON } from './healthCardActions';
 
 const NOT_NOW = 'Not now';
 const PAUSE_IDLE = 'Pause idle Panes';
@@ -12,7 +12,7 @@ export interface HealthCardBodyProps {
   item: NotifyItem & { machineHealth: MachineHealthCard };
   /** Answers the card with one of its choices; it runs on the machine that raised it. */
   onAnswer: (choice: string) => void;
-  /** Opens Pane Chat on this screen's machine with the card's list. */
+  /** Hands the card's list to an agent in a Clean up Session and shows it. */
   onAskAgent: () => void;
   /** Opens Resources with the card's machine selected; absent until the page exists here. */
   onReview?: () => void;
@@ -21,7 +21,6 @@ export interface HealthCardBodyProps {
   compact?: boolean;
 }
 
-const KIND_ICON = { disk: HardDrive, memory: MemoryStick, leak: TrendingUp, finished: Archive, leftovers: Ghost } as const;
 
 /** A small rising line of the process's memory across the window. */
 function Sparkline({ series }: { series: number[] }) {
@@ -43,6 +42,8 @@ export function HealthCardBody({ item, onAnswer, onAskAgent, onReview, machineNa
   const card = item.machineHealth;
   const choices = (item.choices ?? []).map(choice => choice.label);
   const primary = choices.find(label => label !== NOT_NOW && label !== PAUSE_IDLE);
+  // A disk card only warns; an older linked Pane's still brings a cleanup to ask an agent about.
+  const canAsk = card.kind !== 'disk' || card.rows.length > 0;
   const Icon = KIND_ICON[card.kind];
   const largest = Math.max(1, ...card.rows.map(row => row.bytes));
   const rowsTitle = card.kind === 'memory' ? `Using the most memory${machineName ? ` on ${machineName}` : ''}`
@@ -98,19 +99,19 @@ export function HealthCardBody({ item, onAnswer, onAskAgent, onReview, machineNa
         </div>
       )}
 
-      <div className={cn('grid gap-3', onReview ? 'grid-cols-2' : 'grid-cols-1')}>
+      <div className={cn('grid gap-3', onReview && canAsk ? 'grid-cols-2' : 'grid-cols-1')}>
         {onReview && (
           <button type="button" onClick={onReview}
             className="flex flex-col items-start gap-1 rounded-lg bg-interactive px-4 py-3 text-left text-text-on-interactive hover:bg-interactive-hover">
-            <span className="flex items-center gap-2 font-medium"><HardDrive className="h-4 w-4" aria-hidden="true" />{machineName ? `Review on ${machineName}` : 'Review in Resources'}</span>
-            <span className="text-sm opacity-90">{machineName ? `Opens Resources with ${machineName} selected.` : 'Opens Resources so you pick what to clean.'}</span>
+            <span className="flex items-center gap-2 font-medium"><HardDrive className="h-4 w-4" aria-hidden="true" />{machineName ? `Review on ${machineName}` : canAsk ? 'Review in Resources' : 'Open Resources'}</span>
+            <span className="text-sm opacity-90">{machineName ? `Opens Resources with ${machineName} selected.` : canAsk ? 'Opens Resources so you pick what to clean.' : 'Shows what uses the disk.'}</span>
           </button>
         )}
-        <button type="button" onClick={onAskAgent}
+        {canAsk && <button type="button" onClick={onAskAgent}
           className="flex flex-col items-start gap-1 rounded-lg border border-border-primary px-4 py-3 text-left hover:bg-surface-hover">
           <span className="flex items-center gap-2 font-medium text-text-primary"><Sparkles className="h-4 w-4" aria-hidden="true" />Ask an agent</span>
-          <span className="text-sm text-text-secondary">{machineName ? `Opens Pane Chat with this list; the agent works on ${machineName}.` : 'Opens Pane Chat with this list; the agent asks you before it changes anything.'}</span>
-        </button>
+          <span className="text-sm text-text-secondary">{machineName ? `Opens a Session with this list; the agent works on ${machineName}.` : 'Opens a Session with this list; the agent asks you before it changes anything.'}</span>
+        </button>}
       </div>
 
       {card.pauseOffer && card.pauseOffer.paneCount > 0 && choices.includes(PAUSE_IDLE) && (

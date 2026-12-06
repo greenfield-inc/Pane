@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../../ui/Button';
 import { Textarea } from '../../ui/Input';
+import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from '../../ui/Skeleton';
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled } from '../../../stores/configStore';
+import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isTodosEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
 import { useAutopilotStore } from '../../../stores/autopilotStore';
@@ -85,30 +86,58 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           description="Time from your action to the result on screen, over the last 200 runs of each. Never leaves this device."
           align="start"
         >
-          {journeyTimings?.length ? (
-            <table className="text-xs text-text-secondary tabular-nums">
-              <thead className="text-text-tertiary">
-                <tr>
-                  <th className="pr-4 text-left font-medium">Journey</th>
-                  <th className="px-2 text-right font-medium">p50</th>
-                  <th className="px-2 text-right font-medium">p75</th>
-                  <th className="pl-2 text-right font-medium">Runs</th>
-                </tr>
-              </thead>
-              <tbody>
-                {journeyTimings.map((timing) => (
-                  <tr key={timing.journey}>
-                    <td className="pr-4">{JOURNEY_LABELS[timing.journey]}</td>
-                    <td className="px-2 text-right">{formatDuration(timing.p50Ms)}</td>
-                    <td className="px-2 text-right">{formatDuration(timing.p75Ms)}</td>
-                    <td className="pl-2 text-right">{timing.count}</td>
+          <SkeletonSwap loading={!journeyTimings} skeleton={
+            <>
+              <Skeleton>
+                <table className="text-xs tabular-nums">
+                  <thead>
+                    <tr>
+                      <th className="pr-4 text-left font-medium"><TextBone text="Journey" /></th>
+                      <th className="px-2 text-right font-medium"><TextBone text="p50" /></th>
+                      <th className="px-2 text-right font-medium"><TextBone text="p75" /></th>
+                      <th className="pl-2 text-right font-medium"><TextBone text="Runs" /></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.values(JOURNEY_LABELS).map((label) => (
+                      <tr key={label}>
+                        <td className="pr-4"><TextBone text={label} /></td>
+                        <td className="px-2 text-right"><TextBone text="000 ms" /></td>
+                        <td className="px-2 text-right"><TextBone text="000 ms" /></td>
+                        <td className="pl-2 text-right"><TextBone text="000" /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Skeleton>
+              <LoadingStatus label="Loading journey timings" />
+            </>
+          }>
+            {journeyTimings?.length ? (
+              <table className="text-xs text-text-secondary tabular-nums">
+                <thead className="text-text-tertiary">
+                  <tr>
+                    <th className="pr-4 text-left font-medium">Journey</th>
+                    <th className="px-2 text-right font-medium">p50</th>
+                    <th className="px-2 text-right font-medium">p75</th>
+                    <th className="pl-2 text-right font-medium">Runs</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <span className="text-xs text-text-tertiary">{journeyTimings ? 'No timings yet' : 'Loading'}</span>
-          )}
+                </thead>
+                <tbody>
+                  {journeyTimings.map((timing) => (
+                    <tr key={timing.journey}>
+                      <td className="pr-4">{JOURNEY_LABELS[timing.journey]}</td>
+                      <td className="px-2 text-right">{formatDuration(timing.p50Ms)}</td>
+                      <td className="px-2 text-right">{formatDuration(timing.p75Ms)}</td>
+                      <td className="pl-2 text-right">{timing.count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <span className="text-xs text-text-tertiary">No timings yet</span>
+            )}
+          </SkeletonSwap>
         </SettingRow>
       </SettingsSection>
 
@@ -189,6 +218,30 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             label="Notes"
             value={isNotesEnabled(config)}
             onSave={(value) => persistence.saveConfig('notes', { notesEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="todos"
+          label="To-dos"
+          description="Add To-dos: the work list Pane keeps moving, with its page, each Session's To-dos tab, to-do approvals, and runpane todos for agents. Turning it off hides it and stops its reminders; every saved to-do and its Session is kept. New Sessions and agents pick up the change."
+          saveState={persistence.saveStates.todos}
+        >
+          <ImmediateToggle
+            label="To-dos"
+            value={isTodosEnabled(config)}
+            onSave={(value) => persistence.saveConfig('todos', { todosEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="profiles"
+          label="Profiles"
+          description="Run agents through Pane's own Agent Farm: the agent-farm command in Pane's terminals, chat tab profiles and Session moves use the copy bundled with Pane, with its own profiles. Its telemetry stays off until you turn it on in AI & Agents. Turning it off puts back the agent-farm on your PATH and Agent Farm's own telemetry setting; your profiles and settings are kept, and so is a telemetry setting you made before. The next command in an open terminal, and new tabs and Sessions, pick up the change; in a login Bash or Git Bash terminal that already ran agent-farm, run hash -r or open a new terminal."
+          saveState={persistence.saveStates.profiles}
+        >
+          <ImmediateToggle
+            label="Profiles"
+            value={isProfilesEnabled(config)}
+            onSave={(value) => persistence.saveConfig('profiles', { sessionProfilesEnabled: value })}
           />
         </SettingRow>
         <SettingRow
