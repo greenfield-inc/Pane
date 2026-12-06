@@ -90,7 +90,9 @@ export function diffLines(diff: string): { kind: 'add' | 'remove' | 'hunk' | 'co
   const lines = diff.split('\n');
   const start = lines.findIndex(line => line.startsWith('@@'));
   if (start < 0) return [];
-  return lines.slice(start).filter((line, index, all) => index < all.length - 1 || line !== '').map(line => ({
+  const shown = lines.slice(start);
+  if (shown.at(-1) === '') shown.pop();
+  return shown.map(line => ({
     kind: line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'remove' : 'context',
     text: line,
   }));

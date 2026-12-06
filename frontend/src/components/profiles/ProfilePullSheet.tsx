@@ -270,6 +270,10 @@ function ConflictSide({ label, text }: { label: string; text: string | null }) {
  * GitHub copy of the source if you have none, a branch, the pull request. Signed out, Pane saves a
  * patch and opens GitHub's compare page. Your copy in Pane doesn't change.
  */
+function openUrl(url: string): void {
+  void window.electronAPI?.openExternal?.(url);
+}
+
 export function ProposeSheet({ plugin, onClose, notify }: { plugin: ProfilePlugin; onClose: () => void; notify: (text: string) => void }) {
   const load = useProfilesStore(state => state.proposal);
   const propose = useProfilesStore(state => state.propose);
@@ -301,7 +305,7 @@ export function ProposeSheet({ plugin, onClose, notify }: { plugin: ProfilePlugi
     setBusy(true);
     setError(null);
     try {
-      const done = await propose(plugin.name, { title: title.trim(), body, files: proposal.files.map(file => file.path).filter(file => chosen.has(file)) });
+      const done = await propose(plugin.name, { title: title.trim(), body, files: proposal.files.flatMap(file => chosen.has(file.path) ? [file.path] : []) });
       setResult(done);
       notify(done.kind === 'pull-request' ? `Opened a pull request to ${proposal.repository}.` : `Saved a patch for ${proposal.repository} and opened GitHub’s compare page.`);
       setBusy(false);
@@ -310,8 +314,6 @@ export function ProposeSheet({ plugin, onClose, notify }: { plugin: ProfilePlugi
       setBusy(false);
     }
   };
-
-  const openUrl = (url: string) => { void window.electronAPI?.openExternal?.(url); };
 
   return (
     <Modal isOpen onClose={onClose} size="lg" ariaLabel={`Propose changes to ${proposal?.repository ?? 'the source'}`}>
