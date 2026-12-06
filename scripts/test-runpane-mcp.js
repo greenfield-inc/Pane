@@ -929,6 +929,7 @@ test('serves the core toolset by default, and named toolsets or read-only on req
     'docs_read', 'docs_search', 'doctor', 'links_create',
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
+    'profiles_install', 'profiles_sources_add', 'profiles_sources_list', 'profiles_sources_remove', 'profiles_uninstall',
     'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
     'theme_read', 'theme_set',
     'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
@@ -1111,6 +1112,234 @@ test('links_create returns a pane:// link and explains bad ids', async () => {
     assert.equal(bad.isError, true);
     assert.match(bad.content[0].text, /`repos_list`/);
   }, { args: [] });
+});
+
+// `runpane profiles` (T-164 P-16): Browse profiles' install, uninstall and sources, for an agent the person asks.
+const PROFILES_SOURCE = 'github.com/greenfield-inc/pane-profiles';
+const PROFILES_CATALOG = {
+  sources: [
+    { repository: 'https://github.com/greenfield-inc/pane-profiles', key: PROFILES_SOURCE, label: 'greenfield-inc/pane-profiles', owner: 'Greenfield', kind: 'pane', branch: 'main', commit: 'abc1234' },
+    { repository: 'https://github.com/acme/agent-plugins', key: 'github.com/acme/agent-plugins', label: 'acme/agent-plugins', owner: 'acme', kind: 'added', error: 'GitHub\'s rate limit is used up until 10:00.' },
+  ],
+  plugins: [{ name: 'greenfield', version: '1.2.0', path: '', source: PROFILES_SOURCE, profiles: ['coder', 'reviewer'], installedVersion: '1.2.0' }],
+  profiles: [
+    { ref: 'greenfield/coder', plugin: 'greenfield', name: 'coder', source: PROFILES_SOURCE, title: 'Coder', photo: '<svg xmlns="http://www.w3.org/2000/svg"></svg>', agents: [{ alias: 'qa', agent: 'tester' }], skills: ['tdd'], recommended: true, installed: true },
+    { ref: 'greenfield/reviewer', plugin: 'greenfield', name: 'reviewer', source: PROFILES_SOURCE, agents: [], skills: [], recommended: false, installed: false },
+  ],
+  github: { signedIn: false },
+  removedForks: [{ plugin: 'acme', removedAt: Date.UTC(2026, 11, 1), expiresAt: Date.UTC(2026, 11, 31) }],
+};
+const FOUND_SOURCE = {
+  kind: 'found', source: { repository: 'https://github.com/acme/agent-plugins' }, key: 'github.com/acme/agent-plugins', label: 'acme/agent-plugins', branch: 'main',
+  plugins: [{ name: 'research', profiles: ['Researcher', 'Reviewer'] }, { name: 'ops', profiles: ['Deployer'] }],
+};
+const LOOKUPS = {
+  'acme/agent-plugins': FOUND_SOURCE,
+  'acme/private': { kind: 'not-found', label: 'acme/private', signedIn: true, account: 'octocat' },
+  'acme/signed-out': { kind: 'not-found', label: 'acme/signed-out', signedIn: false },
+  'acme/empty': { kind: 'no-plugins', label: 'acme/empty', branch: 'main' },
+  'greenfield-inc/pane-profiles': { kind: 'already-added', label: 'greenfield-inc/pane-profiles', key: PROFILES_SOURCE },
+};
+const PROFILES_STUB = {
+  'runpane:profiles:install': ([request]) => ({
+    plugin: request.ref.split('/')[0], profile: request.ref, version: '1.2.0', profiles: ['greenfield/coder', request.ref],
+    downloaded: request.ref.startsWith('acme/'), restored: request.restore === true,
+  }),
+  'runpane:profiles:uninstall': ([request]) => (request.ref.includes('/')
+    ? { plugin: request.ref.split('/')[0], removed: [request.ref], pluginRemoved: false }
+    : { plugin: request.ref, removed: [`${request.ref}/researcher`, `${request.ref}/writer`], pluginRemoved: true, keptFork: `/pane/profiles/forks/.removed/${request.ref}` }),
+  'runpane:profiles:sources:list': PROFILES_CATALOG,
+  'runpane:profiles:sources:add': ([request]) => LOOKUPS[request.source],
+  'runpane:profiles:sources:remove': ([request]) => ({ removed: `github.com/${request.source}` }),
+};
+
+test('runpane profiles sends one request per command, needs --yes to change anything, and prints each answer', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-profiles-'));
+  try {
+    await withStubDaemon(paneDir, PROFILES_STUB, async (requests) => {
+      const run = (...args) => runCli(['profiles', ...args, '--pane-dir', paneDir]);
+      const sent = () => requests.splice(0).map(({ channel, args }) => ({ channel, args }));
+
+      // install: the ref is a word before or after the options; --restore asks for the kept fork's edits.
+      assert.deepEqual(await run('install', 'greenfield/reviewer', '--yes'), {
+        status: 0,
+        stdout: 'Installed greenfield/reviewer (greenfield 1.2.0).\ngreenfield profiles in Profiles now: greenfield/coder, greenfield/reviewer\n',
+        stderr: '',
+      });
+      const restored = await run('install', '--restore', '--yes', 'acme/researcher', '--json');
+      assert.equal(restored.status, 0, restored.stderr);
+      assert.deepEqual(JSON.parse(restored.stdout), { plugin: 'acme', profile: 'acme/researcher', version: '1.2.0', profiles: ['greenfield/coder', 'acme/researcher'], downloaded: true, restored: true });
+      assert.deepEqual(sent(), [
+        { channel: 'runpane:profiles:install', args: [{ ref: 'greenfield/reviewer', yes: true }] },
+        { channel: 'runpane:profiles:install', args: [{ ref: 'acme/researcher', yes: true, restore: true }] },
+      ]);
+
+      // Without --yes (outside a terminal) or without the ref, nothing reaches Pane.
+      const unconfirmed = await run('install', 'greenfield/reviewer', '--json');
+      assert.equal(unconfirmed.status, 1);
+      assert.equal(JSON.parse(unconfirmed.stdout).error.code, 'ERR_RUNPANE_CONFIRMATION_REQUIRED');
+      const noRef = await run('install', '--yes', '--json');
+      assert.equal(noRef.status, 1);
+      assert.deepEqual(JSON.parse(noRef.stdout).error, {
+        code: 'PROFILES_INVALID',
+        message: 'runpane profiles install needs the profile to install, as plugin/profile. Nothing was changed.',
+        next: 'Run `runpane profiles install <plugin/profile> --yes`; `runpane profiles sources list` shows the sources and their profiles.',
+      });
+      const twoRefs = await run('uninstall', 'acme/a', 'acme/b', '--yes');
+      assert.equal(twoRefs.status, 1);
+      assert.match(twoRefs.stderr, /takes one plugin\/profile, but got 2: acme\/a acme\/b/);
+      const wrongFlag = await run('install', 'acme/a', '--check', '--yes');
+      assert.equal(wrongFlag.status, 1);
+      assert.match(wrongFlag.stderr, /--check is only valid with/);
+      assert.deepEqual(sent(), []);
+
+      // uninstall: one profile is hidden; a plugin's name removes the plugin and keeps the fork.
+      assert.equal((await run('uninstall', 'greenfield/reviewer', '--yes')).stdout, 'Hid greenfield/reviewer from Profiles; greenfield stays installed.\n');
+      assert.equal((await run('uninstall', 'acme', '--yes')).stdout, [
+        'Uninstalled acme: removed acme/researcher, acme/writer and the plugin\'s files.',
+        'Your edits are kept for 30 days at /pane/profiles/forks/.removed/acme; `runpane profiles install acme/researcher --restore --yes` brings them back.',
+        '',
+      ].join('\n'));
+      assert.deepEqual(sent(), [
+        { channel: 'runpane:profiles:uninstall', args: [{ ref: 'greenfield/reviewer', yes: true }] },
+        { channel: 'runpane:profiles:uninstall', args: [{ ref: 'acme', yes: true }] },
+      ]);
+
+      // sources list: a line per source, its profiles indented with installed marks; photos only in --json.
+      const list = await run('sources', 'list');
+      assert.equal(list.stdout, [
+        'greenfield-inc/pane-profiles  pane  main',
+        '  greenfield/coder  installed',
+        '  greenfield/reviewer',
+        'acme/agent-plugins  added  error: GitHub\'s rate limit is used up until 10:00.',
+        'Kept edits of acme until 2026-12-31T00:00:00.000Z: `runpane profiles install acme/<profile> --restore --yes` brings them back.',
+        'gh is signed out, so Pane reads GitHub without a token, at a lower rate limit. `gh auth login` raises it.',
+        '',
+      ].join('\n'));
+      assert.ok(!list.stdout.includes('<svg'));
+      assert.deepEqual(JSON.parse((await run('sources', 'list', '--refresh', '--json')).stdout), PROFILES_CATALOG);
+      assert.deepEqual(sent(), [
+        { channel: 'runpane:profiles:sources:list', args: [{}] },
+        { channel: 'runpane:profiles:sources:list', args: [{ refresh: true }] },
+      ]);
+
+      // sources add: --check looks it up without --yes and saves nothing.
+      assert.deepEqual(await run('sources', 'add', '--check', 'acme/agent-plugins'), {
+        status: 0,
+        stdout: [
+          'Found acme/agent-plugins on main: 2 plugins.',
+          '  research: Researcher, Reviewer',
+          '  ops: Deployer',
+          'Nothing was saved. `runpane profiles sources add acme/agent-plugins --yes` adds it.',
+          '',
+        ].join('\n'),
+        stderr: '',
+      });
+      assert.equal((await run('sources', 'add', 'acme/agent-plugins', '--yes')).stdout, [
+        'Added acme/agent-plugins (main): 2 plugins.',
+        '  research: Researcher, Reviewer',
+        '  ops: Deployer',
+        'Install one with `runpane profiles install <plugin/profile> --yes`.',
+        '',
+      ].join('\n'));
+      assert.deepEqual(JSON.parse((await run('sources', 'add', 'acme/agent-plugins', '--yes', '--json')).stdout), FOUND_SOURCE);
+      const privateRepo = await run('sources', 'add', 'acme/private', '--check', '--json');
+      assert.equal(privateRepo.status, 1);
+      assert.deepEqual(JSON.parse(privateRepo.stdout).error, {
+        code: 'PROFILE_SOURCE_NOT_FOUND',
+        message: 'acme/private is private or doesn\'t exist, as far as octocat (the GitHub account gh is signed in as) can see. Nothing was saved.',
+        next: 'Check the address, or sign in to gh as an account that can see it (`gh auth login`).',
+      });
+      const signedOut = await run('sources', 'add', 'acme/signed-out', '--yes');
+      assert.equal(signedOut.status, 1);
+      assert.match(signedOut.stderr, /^acme\/signed-out is private or doesn't exist; gh is signed out, so Pane could only see public repositories\. Nothing was saved\.\nNext: .*gh auth login/);
+      const empty = await run('sources', 'add', 'acme/empty', '--yes');
+      assert.equal(empty.status, 1);
+      assert.match(empty.stderr, /^acme\/empty \(main\) has no Pane plugins\. A plugin is a folder with a plugin\.yaml and at least one profiles\/\*\.yaml\. Nothing was saved\./);
+      assert.deepEqual(await run('sources', 'add', 'greenfield-inc/pane-profiles', '--yes'), {
+        status: 0, stdout: `greenfield-inc/pane-profiles is already one of your sources (${PROFILES_SOURCE}). Nothing changed.\n`, stderr: '',
+      });
+      const addUnconfirmed = await run('sources', 'add', 'acme/agent-plugins', '--json');
+      assert.equal(JSON.parse(addUnconfirmed.stdout).error.code, 'ERR_RUNPANE_CONFIRMATION_REQUIRED');
+      assert.deepEqual(sent(), [
+        { channel: 'runpane:profiles:sources:add', args: [{ source: 'acme/agent-plugins', check: true }] },
+        { channel: 'runpane:profiles:sources:add', args: [{ source: 'acme/agent-plugins', yes: true }] },
+        { channel: 'runpane:profiles:sources:add', args: [{ source: 'acme/agent-plugins', yes: true }] },
+        { channel: 'runpane:profiles:sources:add', args: [{ source: 'acme/private', check: true }] },
+        { channel: 'runpane:profiles:sources:add', args: [{ source: 'acme/signed-out', yes: true }] },
+        { channel: 'runpane:profiles:sources:add', args: [{ source: 'acme/empty', yes: true }] },
+        { channel: 'runpane:profiles:sources:add', args: [{ source: 'greenfield-inc/pane-profiles', yes: true }] },
+      ]);
+
+      // sources remove.
+      assert.equal((await run('sources', 'remove', 'acme/agent-plugins', '--yes')).stdout, 'Removed the source github.com/acme/agent-plugins. Plugins installed from it stay.\n');
+      assert.deepEqual(sent(), [{ channel: 'runpane:profiles:sources:remove', args: [{ source: 'acme/agent-plugins', yes: true }] }]);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('Pane refusing runpane profiles (the Profiles switch off) reaches the caller with its code and next step', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-profiles-off-'));
+  const off = { code: 'PROFILES_OFF', message: 'Profiles is off on this computer, so runpane profiles changes nothing.', next: 'Ask the person to turn it on in Settings > Advanced > Experimental > Profiles.' };
+  try {
+    await withStubDaemon(paneDir, { 'runpane:profiles:sources:list': fail(off) }, async () => {
+      const result = await runCli(['profiles', 'sources', 'list', '--json', '--pane-dir', paneDir]);
+      assert.equal(result.status, 1);
+      assert.deepEqual(JSON.parse(result.stdout), { ok: false, error: off });
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('the profiles tools take the ref or source as an input, keep the --yes rule, and return their advertised shapes', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-profiles-mcp-'));
+  try {
+    await withStubDaemon(paneDir, PROFILES_STUB, async (requests) => {
+      await withMcpClient(async (client) => {
+        const tools = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool]));
+        const install = tools.get('profiles_install');
+        assert.deepEqual(install.inputSchema.required, ['ref']);
+        assert.equal(install.inputSchema.properties.restore.type, 'boolean');
+        assert.equal(install.inputSchema.properties.yes.type, 'boolean');
+        assert.equal(install.annotations.readOnlyHint, false);
+        const add = tools.get('profiles_sources_add');
+        assert.deepEqual(add.inputSchema.required, ['source']);
+        assert.equal(add.inputSchema.properties.check.type, 'boolean');
+        assert.equal(tools.get('profiles_sources_list').annotations.readOnlyHint, true);
+        assert.equal(tools.get('profiles_sources_list').inputSchema.properties.refresh.type, 'boolean');
+
+        const refused = await client.callTool({ name: 'profiles_install', arguments: { ref: 'greenfield/reviewer', paneDir } });
+        assert.equal(refused.isError, true);
+        assert.match(refused.content[0].text, /yes: true/);
+        assert.deepEqual(requests.splice(0), []);
+
+        const calls = [
+          ['profiles_install', { ref: 'greenfield/reviewer', restore: true, yes: true }],
+          ['profiles_uninstall', { ref: 'acme', yes: true }],
+          ['profiles_sources_list', { refresh: true }],
+          ['profiles_sources_add', { source: 'acme/agent-plugins', check: true }],
+          ['profiles_sources_remove', { source: 'acme/agent-plugins', yes: true }],
+        ];
+        for (const [name, input] of calls) {
+          const result = await client.callTool({ name, arguments: { ...input, paneDir } });
+          assert.equal(result.isError, undefined, `${name}: ${result.content[0].text}`);
+          assertMatchesAdvertisedSchema(tools.get(name), result.structuredContent);
+        }
+        assert.deepEqual(requests.splice(0).map(({ channel, args }) => ({ channel, args })), [
+          { channel: 'runpane:profiles:install', args: [{ ref: 'greenfield/reviewer', yes: true, restore: true }] },
+          { channel: 'runpane:profiles:uninstall', args: [{ ref: 'acme', yes: true }] },
+          { channel: 'runpane:profiles:sources:list', args: [{ refresh: true }] },
+          { channel: 'runpane:profiles:sources:add', args: [{ source: 'acme/agent-plugins', check: true }] },
+          { channel: 'runpane:profiles:sources:remove', args: [{ source: 'acme/agent-plugins', yes: true }] },
+        ]);
+      });
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
 });
 
 test('parity tools call the app daemon channel with the pane id and keep the --yes rule', async () => {

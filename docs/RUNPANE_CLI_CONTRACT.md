@@ -377,6 +377,11 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `theme read`: Show Pane's own theme: what is selected, the Custom theme, every colour token with its current value, the stable selectors, and the guide for restyling Pane.
 - `theme set`: Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens, CSS and its shape) and select it, or switch to another theme. Pane restyles within a second.
 - `theme reset`: Delete the Custom theme and go back to the theme it was built on.
+- `profiles install`: Install a profile from your profile sources so it shows in Profiles, only when the person asks: fetches its plugin when it isn't here yet and shows only that profile.
+- `profiles uninstall`: Hide a profile from Profiles, only when the person asks. Its plugin's last profile, or a plugin's name, removes the plugin.
+- `profiles sources list`: List your profile sources, the profiles each one offers, and which of them are installed.
+- `profiles sources add`: Add a profile source (a GitHub repository, owner/repo or tree link, or another Git URL) after looking it up, only when the person asks. --check looks it up and saves nothing.
+- `profiles sources remove`: Remove a profile source you added, only when the person asks. Plugins installed from it stay.
 - `panes list`: List Pane sessions in a saved repository.
 - `panes cost`: Report estimated token cost per Pane, with per-model breakdown and cache efficiency.
 - `workspace state`: Read one workspace snapshot of every Pane and CLI panel.
@@ -551,6 +556,12 @@ runpane theme read [--json] [--pane-dir <path>]
 runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json] [--pane-dir <path>]
 runpane theme set --theme <id> [--json] [--pane-dir <path>]
 runpane theme reset [--json] [--pane-dir <path>]
+runpane profiles install <ref> [--restore] --yes [--json] [--pane-dir <path>]
+runpane profiles uninstall <ref> --yes [--json] [--pane-dir <path>]
+runpane profiles sources list [--refresh] [--json] [--pane-dir <path>]
+runpane profiles sources add <source> --yes [--json] [--pane-dir <path>]
+runpane profiles sources add <source> --check [--json] [--pane-dir <path>]
+runpane profiles sources remove <source> --yes [--json] [--pane-dir <path>]
 runpane panes list [--repo <selector>] [--json] [--pane-dir <path>]
 runpane panes cost [--repo <selector>] [--pane <pane-id>] [--json] [--pane-dir <path>]
 runpane workspace state [--repo <selector>] [--json] [--pane-dir <path>]
@@ -960,6 +971,8 @@ These flags are consumed by local daemon-control commands:
 --escalate
 --remind-me
 --web
+--restore
+--refresh
 ```
 
 `runpane doctor --json`, `runpane repos list`, `runpane panes ...`, and `runpane panels ...` commands use or describe the local framed daemon socket/pipe for a running Pane app. `--pane-dir` points the wrapper at a non-default Pane data directory, such as `PANE_DIR=~/.pane_test` in development. `runpane agent-context` is local/offline and can be used before Pane is running. `agent-context` and `version` accept and ignore `--pane-dir`, so one `--pane-dir` can be passed to every runpane command. In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`. From WSL, if the user runs Windows Pane, use Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane`), which reaches the Windows named-pipe daemon through WSL interop; older Pane builds need `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane ...'`.

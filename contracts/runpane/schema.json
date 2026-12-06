@@ -1060,6 +1060,12 @@
         "theme read",
         "theme set",
         "theme reset",
+        "profiles",
+        "profiles install",
+        "profiles uninstall",
+        "profiles sources list",
+        "profiles sources add",
+        "profiles sources remove",
         "panes",
         "panes list",
         "panes cost",
@@ -1338,6 +1344,24 @@
           "$ref": "#/$defs/helpLines"
         },
         "theme reset": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "profiles": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "profiles install": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "profiles uninstall": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "profiles sources list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "profiles sources add": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "profiles sources remove": {
           "$ref": "#/$defs/helpLines"
         },
         "panes": {

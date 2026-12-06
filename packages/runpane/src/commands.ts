@@ -101,6 +101,12 @@ export interface ParsedArgs {
   themeColors?: string;
   themeCss?: string;
   themeCorners?: string;
+  /** `runpane profiles`: the plugin/profile (install, uninstall) or source (sources add, remove), given as a word. */
+  profileTarget?: string;
+  /** `profiles install --restore`, `profiles sources list --refresh`, `profiles sources add --check`. */
+  profileRestore?: boolean;
+  profileRefresh?: boolean;
+  profileCheck?: boolean;
   /** `runpane machine cleanup --kind`: checked against the contract's reclaim kinds when it runs. */
   kind?: string;
   timeoutMs?: number;
@@ -318,7 +324,7 @@ const formatSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.artifactForm
 const channelSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.channels);
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/u;
-const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'workspace', 'lock', 'machine', 'loops', 'todos', 'secrets', 'autopilot', 'devices', 'browser']);
+const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'workspace', 'lock', 'machine', 'loops', 'todos', 'secrets', 'autopilot', 'devices', 'browser', 'profiles']);
 const LOCK_DURATION_PATTERN = /^(\d+)(ms|s|m|h)?$/u;
 const LOCK_DURATION_UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
 const MAX_LOCK_DURATION_MS = 86_400_000;
@@ -358,7 +364,9 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--kind', ['machine cleanup', 'todos attach']],
   ['--done-when', ['todos create', 'todos update']],
   ['--parent', ['todos create', 'panels create']],
-  ['--check', ['todos update', 'notify']],
+  ['--check', ['todos update', 'notify', 'profiles sources add']],
+  ['--restore', ['profiles install']],
+  ['--refresh', ['profiles sources list']],
   ['--uncheck', ['todos update']],
   ['--label', ['todos attach']],
   ['--no-start', ['todos create']],
@@ -607,9 +615,10 @@ function takeWorkspaceMachine(args: string[]): string | undefined {
   return args.splice(1, 1)[0];
 }
 
-/** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; Autopilot's answer, close and rewrite take one; link takes the link; profiles show and launch take the profile's name. */
-function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'todoArgs' | 'secretNames'> {
+/** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; Autopilot's answer, close and rewrite take one; link takes the link; profiles install, uninstall and sources add|remove take one plugin/profile or source. */
+function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'todoArgs' | 'secretNames' | 'profileTarget'> {
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
+  if (PROFILE_TARGET_COMMANDS.has(command)) return takeProfileTarget(command, args);
   if (command === 'link') return args[0] !== undefined && !args[0].startsWith('-') ? { pairingLink: args.shift() ?? '' } : {};
   if (AUTOPILOT_ITEM_COMMANDS.has(command)) {
     return args[0] !== undefined && !args[0].startsWith('-') ? { item: args.shift() ?? '' } : {};
@@ -653,6 +662,27 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
     return { workspacePath: args.shift() };
   }
   return {};
+}
+
+/** The profiles commands that take one word: the plugin/profile, or the source. */
+const PROFILE_TARGET_COMMANDS: ReadonlySet<string> = new Set(['profiles install', 'profiles uninstall', 'profiles sources add', 'profiles sources remove']);
+
+/**
+ * The one word a profiles command takes, before, between or after its options. `--check` is a
+ * switch here, though `todos update --check` takes a value.
+ */
+function takeProfileTarget(command: string, args: string[]): Pick<ParsedArgs, 'profileTarget'> {
+  const words: string[] = [];
+  for (let index = 0; index < args.length;) {
+    const arg = args[index];
+    if (OPTION_TOKEN_PATTERN.test(arg)) index += LOCAL_VALUE_FLAGS.has(arg) && arg !== '--check' ? 2 : 1;
+    else words.push(...args.splice(index, 1));
+  }
+  if (words.length > 1) {
+    const what = command.startsWith('profiles sources') ? 'source' : 'plugin/profile';
+    throw new RunpaneError('PROFILES_INVALID', `runpane ${command} takes one ${what}, but got ${words.length}: ${words.join(' ')}. Nothing was changed.`, `Run it once for each ${what}.`);
+  }
+  return words.length === 1 ? { profileTarget: words[0] } : {};
 }
 
 /**
@@ -855,9 +885,13 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
     if (isLocalCommand && owners && !owners.includes(parsed.command)) {
       throw new Error(`${arg} is only valid with runpane ${owners.join(' or runpane ')}.`);
     }
-    // `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
+    // `todos update --check <n,...>` takes a value; on notify and profiles sources add `--check` is a switch.
     if (parsed.command === 'notify' && arg === '--check') {
       parsed.notifyCheck = true;
+      continue;
+    }
+    if (parsed.command === 'profiles sources add' && arg === '--check') {
+      parsed.profileCheck = true;
       continue;
     }
     // `notify --took <id|Q-n> answer|question`: the word after the id says how the reply was taken.
@@ -1072,6 +1106,14 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
   }
   if (flag === '--web') {
     parsed.web = true;
+    return;
+  }
+  if (flag === '--restore') {
+    parsed.profileRestore = true;
+    return;
+  }
+  if (flag === '--refresh') {
+    parsed.profileRefresh = true;
     return;
   }
   if (flag === '--fix') {

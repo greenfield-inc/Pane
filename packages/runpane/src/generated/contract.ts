@@ -1489,6 +1489,101 @@ const CONTRACT_SECTION_11 = [
     "localControl": true
   },
   {
+    "name": "profiles install",
+    "summary": "Install a profile from your profile sources so it shows in Profiles, only when the person asks: fetches its plugin when it isn't here yet and shows only that profile.",
+    "usage": [
+      "runpane profiles install <ref> [--restore] --yes [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "idempotent": true,
+    "openWorld": true,
+    "wrappers": [
+      "npm"
+    ],
+    "toolsets": [
+      "core"
+    ],
+    "jsonSchemas": [
+      "profileInstallResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "profiles uninstall",
+    "summary": "Hide a profile from Profiles, only when the person asks. Its plugin's last profile, or a plugin's name, removes the plugin.",
+    "usage": [
+      "runpane profiles uninstall <ref> --yes [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "wrappers": [
+      "npm"
+    ],
+    "toolsets": [
+      "core"
+    ],
+    "jsonSchemas": [
+      "profileUninstallResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "profiles sources list",
+    "summary": "List your profile sources, the profiles each one offers, and which of them are installed.",
+    "usage": [
+      "runpane profiles sources list [--refresh] [--json] [--pane-dir <path>]"
+    ],
+    "openWorld": true,
+    "wrappers": [
+      "npm"
+    ],
+    "toolsets": [
+      "core"
+    ],
+    "jsonSchemas": [
+      "profileCatalogResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "profiles sources add",
+    "summary": "Add a profile source (a GitHub repository, owner/repo or tree link, or another Git URL) after looking it up, only when the person asks. --check looks it up and saves nothing.",
+    "usage": [
+      "runpane profiles sources add <source> --yes [--json] [--pane-dir <path>]",
+      "runpane profiles sources add <source> --check [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "additive": true,
+    "openWorld": true,
+    "wrappers": [
+      "npm"
+    ],
+    "toolsets": [
+      "core"
+    ],
+    "jsonSchemas": [
+      "profileSourceLookupResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "profiles sources remove",
+    "summary": "Remove a profile source you added, only when the person asks. Plugins installed from it stay.",
+    "usage": [
+      "runpane profiles sources remove <source> --yes [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "wrappers": [
+      "npm"
+    ],
+    "toolsets": [
+      "core"
+    ],
+    "jsonSchemas": [
+      "profileSourceRemoveResult"
+    ],
+    "localControl": true
+  },
+  {
     "name": "panes list",
     "summary": "List Pane sessions in a saved repository.",
     "usage": [
@@ -4446,6 +4541,14 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--web",
       "description": "runpane links create: print a start link in its https://runpane.com/open form, for web pages."
+    },
+    {
+      "name": "--restore",
+      "description": "profiles install: bring back your edits from the plugin's kept fork."
+    },
+    {
+      "name": "--refresh",
+      "description": "profiles sources list: ask every source again instead of using the cached listing."
     }
   ]
 } as const;
@@ -4508,6 +4611,11 @@ const CONTRACT_SECTION_13 = {
       "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  runpane theme set --theme <id> [--json]",
       "  runpane theme reset [--json]",
+      "  runpane profiles install <plugin/profile> [--restore] --yes [--json]",
+      "  runpane profiles uninstall <plugin/profile|plugin> --yes [--json]",
+      "  runpane profiles sources list [--refresh] [--json]",
+      "  runpane profiles sources add <url|owner/repo|tree link> (--yes|--check) [--json]",
+      "  runpane profiles sources remove <source> --yes [--json]",
       "  runpane sessions list [--json] [--pane-dir <path>]",
       "  runpane sessions create --from-json <path|-> [--json] [--pane-dir <path>]",
       "  runpane sessions get --session <id|name> [--json] [--pane-dir <path>]",
@@ -4924,6 +5032,74 @@ const CONTRACT_SECTION_13 = {
     "theme reset": [
       "  runpane theme reset [--json] [--pane-dir <path>]",
       "Deletes the Custom theme and selects the theme it was built on."
+    ],
+    "profiles": [
+      "  runpane profiles <install|uninstall|sources> [options]",
+      "Installs and uninstalls profiles from your profile sources, and adds or removes sources. Behind the Profiles switch (Settings > Advanced > Experimental > Profiles).",
+      "Use the commands that change something only when the person asks.",
+      "  runpane profiles install <plugin/profile> [--restore] --yes [--json]",
+      "  runpane profiles uninstall <plugin/profile|plugin> --yes [--json]",
+      "  runpane profiles sources list [--refresh] [--json]",
+      "  runpane profiles sources add <url|owner/repo|tree link> (--yes|--check) [--json]",
+      "  runpane profiles sources remove <source> --yes [--json]"
+    ],
+    "profiles install": [
+      "Usage:",
+      "  runpane profiles install <plugin/profile> [--restore] --yes [--json] [--pane-dir <path>]",
+      "",
+      "Installs one profile so it shows in Profiles, fetching its plugin first when it isn't here. Only the profile you name shows.",
+      "",
+      "Options:",
+      "  --restore                      Bring back your edits from the plugin's kept fork",
+      "  --yes                          Confirm the change",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
+    ],
+    "profiles uninstall": [
+      "Usage:",
+      "  runpane profiles uninstall <plugin/profile|plugin> --yes [--json] [--pane-dir <path>]",
+      "",
+      "Hides one profile from Profiles. Its plugin's last profile, or a plugin's name, removes the plugin. Pane's own greenfield plugin stays; its profiles can be hidden.",
+      "",
+      "Options:",
+      "  --yes                          Confirm the change",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
+    ],
+    "profiles sources list": [
+      "Usage:",
+      "  runpane profiles sources list [--refresh] [--json] [--pane-dir <path>]",
+      "",
+      "Lists your profile sources, the profiles each one offers, and which are installed.",
+      "",
+      "Options:",
+      "  --refresh                      Ask every source again instead of using the cached listing",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
+    ],
+    "profiles sources add": [
+      "Usage:",
+      "  runpane profiles sources add <url|owner/repo|tree link> --yes [--json] [--pane-dir <path>]",
+      "  runpane profiles sources add <url|owner/repo|tree link> --check [--json] [--pane-dir <path>]",
+      "",
+      "Looks the source up and adds it when it holds a plugin: a folder with a plugin.yaml and at least one profiles/*.yaml.",
+      "",
+      "Options:",
+      "  --check                        Only look it up; save nothing (needs no --yes)",
+      "  --yes                          Confirm the change",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
+    ],
+    "profiles sources remove": [
+      "Usage:",
+      "  runpane profiles sources remove <source> --yes [--json] [--pane-dir <path>]",
+      "",
+      "Removes a source you added. Plugins installed from it stay.",
+      "",
+      "Options:",
+      "  --yes                          Confirm the change",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
     ],
     "panes": [
       "Pane session commands.",
@@ -7828,6 +8004,74 @@ const CONTRACT_SECTION_13 = {
     "theme reset": [
       "  python -m runpane theme reset [--json] [--pane-dir <path>]",
       "Deletes the Custom theme and selects the theme it was built on."
+    ],
+    "profiles": [
+      "  python -m runpane profiles <install|uninstall|sources> [options]",
+      "Installs and uninstalls profiles from your profile sources, and adds or removes sources. Behind the Profiles switch (Settings > Advanced > Experimental > Profiles).",
+      "Use the commands that change something only when the person asks.",
+      "  python -m runpane profiles install <plugin/profile> [--restore] --yes [--json]",
+      "  python -m runpane profiles uninstall <plugin/profile|plugin> --yes [--json]",
+      "  python -m runpane profiles sources list [--refresh] [--json]",
+      "  python -m runpane profiles sources add <url|owner/repo|tree link> (--yes|--check) [--json]",
+      "  python -m runpane profiles sources remove <source> --yes [--json]"
+    ],
+    "profiles install": [
+      "Usage:",
+      "  python -m runpane profiles install <plugin/profile> [--restore] --yes [--json] [--pane-dir <path>]",
+      "",
+      "Installs one profile so it shows in Profiles, fetching its plugin first when it isn't here. Only the profile you name shows.",
+      "",
+      "Options:",
+      "  --restore                      Bring back your edits from the plugin's kept fork",
+      "  --yes                          Confirm the change",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
+    ],
+    "profiles uninstall": [
+      "Usage:",
+      "  python -m runpane profiles uninstall <plugin/profile|plugin> --yes [--json] [--pane-dir <path>]",
+      "",
+      "Hides one profile from Profiles. Its plugin's last profile, or a plugin's name, removes the plugin. Pane's own greenfield plugin stays; its profiles can be hidden.",
+      "",
+      "Options:",
+      "  --yes                          Confirm the change",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
+    ],
+    "profiles sources list": [
+      "Usage:",
+      "  python -m runpane profiles sources list [--refresh] [--json] [--pane-dir <path>]",
+      "",
+      "Lists your profile sources, the profiles each one offers, and which are installed.",
+      "",
+      "Options:",
+      "  --refresh                      Ask every source again instead of using the cached listing",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
+    ],
+    "profiles sources add": [
+      "Usage:",
+      "  python -m runpane profiles sources add <url|owner/repo|tree link> --yes [--json] [--pane-dir <path>]",
+      "  python -m runpane profiles sources add <url|owner/repo|tree link> --check [--json] [--pane-dir <path>]",
+      "",
+      "Looks the source up and adds it when it holds a plugin: a folder with a plugin.yaml and at least one profiles/*.yaml.",
+      "",
+      "Options:",
+      "  --check                        Only look it up; save nothing (needs no --yes)",
+      "  --yes                          Confirm the change",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
+    ],
+    "profiles sources remove": [
+      "Usage:",
+      "  python -m runpane profiles sources remove <source> --yes [--json] [--pane-dir <path>]",
+      "",
+      "Removes a source you added. Plugins installed from it stay.",
+      "",
+      "Options:",
+      "  --yes                          Confirm the change",
+      "  --json                         Print machine-readable output",
+      "  --pane-dir <path>              Connect to a specific Pane data directory"
     ],
     "panes": [
       "Pane session commands.",
@@ -21659,6 +21903,472 @@ const CONTRACT_SECTION_16 = {
     },
     "additionalProperties": false
   },
+  "profileInstallResult": {
+    "type": "object",
+    "required": [
+      "plugin",
+      "profile",
+      "version",
+      "profiles",
+      "downloaded",
+      "restored"
+    ],
+    "properties": {
+      "plugin": {
+        "type": "string"
+      },
+      "profile": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "profiles": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "downloaded": {
+        "type": "boolean"
+      },
+      "restored": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false
+  },
+  "profileUninstallResult": {
+    "type": "object",
+    "required": [
+      "plugin",
+      "removed",
+      "pluginRemoved"
+    ],
+    "properties": {
+      "plugin": {
+        "type": "string"
+      },
+      "removed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "pluginRemoved": {
+        "type": "boolean"
+      },
+      "keptFork": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "profileCatalogResult": {
+    "type": "object",
+    "required": [
+      "sources",
+      "plugins",
+      "profiles",
+      "github",
+      "removedForks"
+    ],
+    "properties": {
+      "sources": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "repository",
+            "key",
+            "label",
+            "owner",
+            "kind"
+          ],
+          "properties": {
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ref": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "label": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "pane",
+                "known",
+                "installed",
+                "added"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "type": "number"
+            },
+            "refreshesAt": {
+              "type": "number"
+            },
+            "error": {
+              "type": "string"
+            },
+            "webUrl": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "plugins": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "version",
+            "path",
+            "source",
+            "profiles"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "profiles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "installedVersion": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "profiles": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "ref",
+            "plugin",
+            "name",
+            "source",
+            "agents",
+            "skills",
+            "recommended",
+            "installed"
+          ],
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "plugin": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "photo": {
+              "type": "string"
+            },
+            "photoRefused": {
+              "type": "string"
+            },
+            "harness": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "effort": {
+              "type": "string"
+            },
+            "variants": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "agents": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "alias",
+                  "agent"
+                ],
+                "properties": {
+                  "alias": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "skills": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "recommended": {
+              "type": "boolean"
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "filesUrl": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "github": {
+        "type": "object",
+        "required": [
+          "signedIn"
+        ],
+        "properties": {
+          "signedIn": {
+            "type": "boolean"
+          },
+          "remaining": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "resetAt": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "removedForks": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "plugin",
+            "removedAt",
+            "expiresAt"
+          ],
+          "properties": {
+            "plugin": {
+              "type": "string"
+            },
+            "removedAt": {
+              "type": "number"
+            },
+            "expiresAt": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "profileSourceLookupResult": {
+    "type": "object",
+    "required": [
+      "kind",
+      "label"
+    ],
+    "oneOf": [
+      {
+        "required": [
+          "kind",
+          "source",
+          "key",
+          "label",
+          "branch",
+          "plugins"
+        ],
+        "properties": {
+          "kind": {
+            "const": "found"
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "repository"
+            ],
+            "properties": {
+              "repository": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ref": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "profiles"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "profiles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      {
+        "required": [
+          "kind",
+          "label",
+          "signedIn"
+        ],
+        "properties": {
+          "kind": {
+            "const": "not-found"
+          },
+          "label": {
+            "type": "string"
+          },
+          "signedIn": {
+            "type": "boolean"
+          },
+          "account": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      {
+        "required": [
+          "kind",
+          "label",
+          "branch"
+        ],
+        "properties": {
+          "kind": {
+            "const": "no-plugins"
+          },
+          "label": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      {
+        "required": [
+          "kind",
+          "label",
+          "key"
+        ],
+        "properties": {
+          "kind": {
+            "const": "already-added"
+          },
+          "label": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    ]
+  },
+  "profileSourceRemoveResult": {
+    "type": "object",
+    "required": [
+      "removed"
+    ],
+    "properties": {
+      "removed": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
   "askResult": {
     "type": "object",
     "required": [
@@ -30554,6 +31264,220 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "The person's way back from any Custom theme; an agent switches away with `runpane theme set --theme <id>` instead."
+      ]
+    },
+    "profiles install": {
+      "name": "profiles install",
+      "summary": "Install a profile from your profile sources so it shows in Profiles, only when the person asks: fetches its plugin when it isn't here yet and shows only that profile.",
+      "details": "Installs one profile, named plugin/profile as `runpane profiles sources list` shows it. When its plugin isn't on this computer Pane fetches it first; only the profile you name shows in Profiles, and installing another profile of the same plugin needs no download. --restore brings back the person's edits from the plugin's kept fork (Pane keeps them for 30 days after an uninstall). With --json it prints {plugin, profile, version, profiles, downloaded, restored}.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<ref>",
+          "required": true,
+          "description": "The profile to install, as plugin/profile."
+        },
+        {
+          "name": "--restore",
+          "required": false,
+          "description": "Bring back the person's edits from the plugin's kept fork.",
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "--yes",
+          "required": true,
+          "description": "Confirm the change, once the person asked for it."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane profiles install greenfield/reviewer --yes --json"
+      ],
+      "jsonSchemas": [
+        "profileInstallResult"
+      ],
+      "notes": [
+        "Behind the Profiles switch: with it off every profiles command fails with PROFILES_OFF and changes nothing; ask the person to turn it on in Settings > Advanced > Experimental > Profiles.",
+        "Changes this computer's profiles and, through sync, the person's other computers'. Run it only when the person asked; without --yes it fails with ERR_RUNPANE_CONFIRMATION_REQUIRED and changes nothing."
+      ]
+    },
+    "profiles uninstall": {
+      "name": "profiles uninstall",
+      "summary": "Hide a profile from Profiles, only when the person asks. Its plugin's last profile, or a plugin's name, removes the plugin.",
+      "details": "Hides one profile (plugin/profile) from Profiles. Its plugin's last profile, or a plugin's name alone, removes the plugin's files too. Pane's own greenfield plugin can't be removed, though its profiles can be hidden. When the person had edited the plugin, its fork is kept for 30 days and `runpane profiles install <ref> --restore` brings it back. With --json it prints {plugin, removed, pluginRemoved, keptFork}.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<ref>",
+          "required": true,
+          "description": "The profile to hide, as plugin/profile, or a plugin's name to remove the whole plugin."
+        },
+        {
+          "name": "--yes",
+          "required": true,
+          "description": "Confirm the change, once the person asked for it."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane profiles uninstall acme/researcher --yes --json"
+      ],
+      "jsonSchemas": [
+        "profileUninstallResult"
+      ],
+      "notes": [
+        "Behind the Profiles switch: with it off every profiles command fails with PROFILES_OFF and changes nothing; ask the person to turn it on in Settings > Advanced > Experimental > Profiles.",
+        "Changes this computer's profiles and, through sync, the person's other computers'. Run it only when the person asked; without --yes it fails with ERR_RUNPANE_CONFIRMATION_REQUIRED and changes nothing."
+      ]
+    },
+    "profiles sources list": {
+      "name": "profiles sources list",
+      "summary": "List your profile sources, the profiles each one offers, and which of them are installed.",
+      "details": "Lists every profile source (Pane's own, the known ones Pane ships, those of plugins installed here, and the ones the person added), the plugins and profiles each offers, and which profiles are installed. Pane reads GitHub through its API with gh's token and caches each listing; --refresh asks the sources again. With --json it prints the whole catalog: sources, plugins, profiles (with their photo SVG text), github (signed in, rate limit) and removedForks.",
+      "requiresPaneDaemon": true,
+      "mutates": false,
+      "arguments": [
+        {
+          "name": "--refresh",
+          "required": false,
+          "description": "Ask every source again instead of using the cached listing.",
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane profiles sources list --json"
+      ],
+      "jsonSchemas": [
+        "profileCatalogResult"
+      ],
+      "notes": [
+        "Behind the Profiles switch: with it off every profiles command fails with PROFILES_OFF and changes nothing; ask the person to turn it on in Settings > Advanced > Experimental > Profiles."
+      ]
+    },
+    "profiles sources add": {
+      "name": "profiles sources add",
+      "summary": "Add a profile source (a GitHub repository, owner/repo or tree link, or another Git URL) after looking it up, only when the person asks. --check looks it up and saves nothing.",
+      "details": "Looks the source up first and saves it only when it holds at least one plugin; a plugin is a folder with a plugin.yaml and at least one profiles/*.yaml. Takes https://github.com/<owner>/<repo>, owner/repo, a /tree/<branch>/<folder> link, another Git URL, or a local repository's absolute path. A source that is private or doesn't exist fails with PROFILE_SOURCE_NOT_FOUND, naming the GitHub account Pane asked as; one without plugins fails with PROFILE_SOURCE_NO_PLUGINS; one already added prints kind already-added and changes nothing. Added sources sync to the person's other computers. With --json it prints the look-up: {kind: found, source, key, label, branch, plugins} or {kind: already-added, label, key}.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<source>",
+          "required": true,
+          "description": "The source: a GitHub URL, owner/repo, a /tree/<branch>/<folder> link, or another Git URL."
+        },
+        {
+          "name": "--check",
+          "required": false,
+          "description": "Only look it up: print what it holds and save nothing. Needs no --yes.",
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "--yes",
+          "required": false,
+          "description": "Confirm the change, once the person asked for it. Not needed with --check."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane profiles sources add acme/agent-plugins --check --json",
+        "runpane profiles sources add https://github.com/acme/agent-plugins/tree/main/plugins --yes --json"
+      ],
+      "jsonSchemas": [
+        "profileSourceLookupResult"
+      ],
+      "notes": [
+        "Behind the Profiles switch: with it off every profiles command fails with PROFILES_OFF and changes nothing; ask the person to turn it on in Settings > Advanced > Experimental > Profiles.",
+        "Adds to the person's sources on every computer they sync. Run it only when the person asked; without --yes (and without --check) it fails with ERR_RUNPANE_CONFIRMATION_REQUIRED and saves nothing."
+      ]
+    },
+    "profiles sources remove": {
+      "name": "profiles sources remove",
+      "summary": "Remove a profile source you added, only when the person asks. Plugins installed from it stay.",
+      "details": "Removes a source the person added, named by its key, URL or owner/repo as `runpane profiles sources list` shows it. Plugins installed from it stay. Pane's own and known sources can't be removed (PROFILE_SOURCE_UNKNOWN). With --json it prints {removed} with the source's key.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<source>",
+          "required": true,
+          "description": "The source to remove: its key, URL or owner/repo."
+        },
+        {
+          "name": "--yes",
+          "required": true,
+          "description": "Confirm the change, once the person asked for it."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane profiles sources remove acme/agent-plugins --yes --json"
+      ],
+      "jsonSchemas": [
+        "profileSourceRemoveResult"
+      ],
+      "notes": [
+        "Behind the Profiles switch: with it off every profiles command fails with PROFILES_OFF and changes nothing; ask the person to turn it on in Settings > Advanced > Experimental > Profiles.",
+        "Changes this computer's profiles and, through sync, the person's other computers'. Run it only when the person asked; without --yes it fails with ERR_RUNPANE_CONFIRMATION_REQUIRED and changes nothing."
       ]
     },
     "devices list": {
