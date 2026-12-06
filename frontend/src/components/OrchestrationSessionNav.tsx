@@ -50,7 +50,6 @@ import { ProfileChangedDot, ProfileSwitchConfirm, SessionProfileMenuItems } from
 import { profileSwitchText, type ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { plainProfileRef } from '../../../shared/agentProfiles';
 import { cursorFollowEnabled, sessionCursorAttributes, settleOnSession, useRowShowsInstantly, useWindowMachineId } from '../services/sessionCursor';
-import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { switchMark } from '../../../shared/switchMarks';
 
 interface OrchestrationSessionNavProps {
