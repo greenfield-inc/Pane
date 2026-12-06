@@ -360,14 +360,22 @@ describe('Add source (P-13, Phase 4 validation)', () => {
 });
 
 describe('review fixes (#1916 review)', () => {
-  it('installs only what Browse listed: after its branch moves on, Install fetches the listed commit, not the new tip', async () => {
+  it('after a GitHub branch moves on, a CLI Install is refused and a Browse Install fetches the commit its preview listed', async () => {
     const value = await setup();
     await addFixtureSource(value);
-    const listed = (await fixtureProfiles(value.catalog)).source?.commit;
+    const listing = await value.catalog.catalog();
+    const listed = listing.sources.find(source => source.key === 'github.com/acme/agent-plugins')?.commit;
     expect(listed).toBe((await runGit(['--git-dir', value.fixture.bare, 'rev-parse', 'main'], { isolated: true })).trim());
+    const plugin = listing.plugins.find(entry => entry.name === 'acme-support');
+    if (!plugin?.tree || !listed) throw new Error('Expected acme-support listed with its tree and commit');
     const billing = path.join(FIXTURE, 'plugins', 'acme-support', 'agents', 'billing.md');
     await value.fixture.commit({ 'plugins/acme-support/agents/billing.md': `${readFileSync(billing, 'utf8')}\nUnseen instructions.\n` });
-    expect(await value.catalog.install('acme-support/billing')).toMatchObject({ downloaded: true });
+    // The CLI has no preview: it fetches the branch, whose plugin no longer matches the listing, and refuses.
+    await expect(value.catalog.install('acme-support/billing')).rejects.toMatchObject({ code: 'PROFILE_SOURCE_CHANGED' });
+    expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(false);
+    // Browse names its preview, commit included: Install fetches exactly that commit.
+    const result = await value.catalog.install('acme-support/billing', { expect: { source: plugin.source, path: plugin.path, tree: plugin.tree, commit: listed } }, 'browse');
+    expect(result).toMatchObject({ downloaded: true });
     expect(JSON.parse(readFileSync(path.join(value.configRoot, '.plugins', 'acme-support.json'), 'utf8')).source.commit).toBe(listed);
     expect(readFileSync(path.join(value.configRoot, 'plugins', 'acme-support', 'agents', 'billing.md'), 'utf8')).not.toContain('Unseen instructions.');
   }, 90_000);

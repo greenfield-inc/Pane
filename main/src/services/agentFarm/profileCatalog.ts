@@ -452,7 +452,10 @@ export class ProfileCatalogService {
     const fetch: PluginFetchSpec = { repository: source.repository, tree };
     const commitish = source.ref ?? source.branch;
     if (commitish) fetch.ref = commitish;
-    const commit = expect ? expect.commit : source.commit;
+    // A preview's commit is fetched itself. Without a preview (the CLI) a GitHub source is fetched at its
+    // branch and checked against the listed tree, so a branch that moved is refused rather than the older
+    // plugin installed quietly (#1916 review); other hosts keep pinning the commit they listed.
+    const commit = expect ? expect.commit : githubRepository(source.repository) ? undefined : source.commit;
     if (commit) fetch.commit = commit;
     if (folder) fetch.path = folder;
     return { fetch, label: source.label };
