@@ -1,3 +1,5 @@
+import { sessionIsUnread } from '../../../shared/sessionUnread';
+import { sessionAgentTabShown } from '../utils/sessionReplyVisible';
 import { registerRemoteWorkspaceRestore } from '../utils/remoteRestoration';
 import { useApprovalColumnStore } from '../stores/approvalColumnStore';
 import { SessionApprovalColumn, SessionApprovalsButton } from './approvals/SessionApprovals';
@@ -208,15 +210,7 @@ function SessionWorkspace() {
     void select({ sessionId }, { automatic: true }).catch(() => undefined);
   }, [select]);
 
-  // The Session on screen counts as opened when it shows (a launch restores one without a click)
-  // and each time the window comes back to it: a phone's Recent lists Sessions by when they were opened.
-  const shownChatPaneId = sessions.find(session => session.id === selectedSessionId)?.internalSessionId;
-  useEffect(() => {
-    if (!shownChatPaneId) return;
-    const markOpened = () => { void API.sessions.markViewed(shownChatPaneId).catch(() => undefined); };
-    markOpened();
-    return window.electronAPI?.events?.onWindowFocusChanged?.(focused => { if (focused) markOpened(); });
-  }, [shownChatPaneId]);
+  useReadWhileShown(sessions.find(session => session.id === selectedSessionId));
 
   // Something always has to be selected for the layout to have a starting tile;
   // what the layout already shows beats an arbitrary first Session.
@@ -417,11 +411,64 @@ interface SessionTileProps {
 const ignoreTileEvent = () => undefined;
 
 /**
+ * Reads a Session the person has settled on (the workspace's selected Session, or one beside its
+ * approval): it counts as opened when it shows and each time the window comes back to it (a phone's
+ * Recent lists Sessions by when they were opened), and a reply that lands while the window has focus
+ * is read at once only while the person can see it: the window has native focus and the Session's
+ * agent tab is in front (not the Overview, To-dos or another tab), so the sidebar never bolds the
+ * Session on screen and never clears a reply nobody saw (review #1764 F-1). A hover preview never calls it.
+ */
+function useReadWhileShown(session: OrchestrationSessionSummary | undefined): void {
+  const chatPaneId = session?.internalSessionId;
+  // Each new unread reply, even one that lands before the last view has cleared the one before.
+  const unreadReply = session && sessionIsUnread(session) ? session.readState?.replied : undefined;
+  const agentPanelIds = useMemo(() => (session ? Object.values(session.panelIds) : []), [session]);
+  const replyShown = usePanelStore(state => (chatPaneId ? sessionAgentTabShown(state.layouts[chatPaneId], agentPanelIds) : false));
+  const windowFocused = useNativeWindowFocus();
+  useEffect(() => {
+    if (!chatPaneId) return;
+    const markOpened = () => { void API.sessions.markViewed(chatPaneId).catch(() => undefined); };
+    markOpened();
+    return window.electronAPI?.events?.onWindowFocusChanged?.(focused => { if (focused) markOpened(); });
+  }, [chatPaneId]);
+  useEffect(() => {
+    if (!chatPaneId || unreadReply === undefined || !replyShown || !windowFocused) return;
+    void API.sessions.markViewed(chatPaneId).catch(() => undefined);
+  }, [chatPaneId, unreadReply, replyShown, windowFocused]);
+}
+
+/**
+ * Whether the BrowserWindow itself has focus, from the main process: document.hasFocus() can stay
+ * true for a blurred Electron window. Outside Electron it falls back to the document's focus events.
+ */
+function useNativeWindowFocus(): boolean {
+  const [focused, setFocused] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const electronWindow = window.electronAPI?.window;
+    const onFocusChanged = window.electronAPI?.events?.onWindowFocusChanged;
+    if (electronWindow?.isFocused && onFocusChanged) {
+      let live = true;
+      electronWindow.isFocused().then(value => { if (live) setFocused(value); }).catch(() => undefined);
+      const unsubscribe = onFocusChanged(value => setFocused(value));
+      return () => { live = false; unsubscribe?.(); };
+    }
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    return () => { window.removeEventListener('focus', onFocus); window.removeEventListener('blur', onBlur); };
+  }, []);
+  return focused;
+}
+
+/**
  * One Session shown live beside something else (Approvals' right side): the same workspace as
  * its tile, with its orchestrator tab, chat or terminal, and its tab controls kept inside it.
  */
 export function SessionBeside({ sessionId }: { sessionId: string }) {
   const tile = useMemo((): SessionTileNode => ({ type: 'session', id: `beside-${sessionId}`, sessionId }), [sessionId]);
+  // Shown here because the person settled on its approval: reading it here reads it.
+  useReadWhileShown(useOrchestrationSessionStore(state => state.sessions.find(session => session.id === sessionId)));
   return <SessionTile tile={tile} isFocused tiled={false} inline draggedSessionId={null} onFocus={ignoreTileEvent} onDropSession={ignoreTileEvent} />;
 }
 
