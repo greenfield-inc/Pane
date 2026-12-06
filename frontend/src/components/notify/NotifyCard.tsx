@@ -643,6 +643,11 @@ function QuestionCard({
         answerText(note);
         return true;
       }
+      // A note goes with the person's own pick, never with where J/K left the highlight.
+      if (expanded && selected >= 0 && note.trim()) {
+        answerChoice(selected, note);
+        return true;
+      }
       answerChoice(lit, expanded ? note : undefined);
       return true;
     }

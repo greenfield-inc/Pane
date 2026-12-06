@@ -195,6 +195,10 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
       }
       // The secret field sends on Enter itself.
       if (event.key === 'Enter' && !event.isComposing && !event.defaultPrevented) {
+        // Enter on a focused control outside the choices (Close, Skip, Send, a link) is that
+        // control's own: it never answers with the highlight (review F-1).
+        const control = event.target instanceof Element ? event.target.closest('button, a[href], [role="button"], select, summary') : null;
+        if (control && !control.closest('[role="listbox"]')) return;
         event.preventDefault();
         // A held Enter that answered the last card never answers this one (review F-1).
         if (event.repeat || enterHeld()) return;

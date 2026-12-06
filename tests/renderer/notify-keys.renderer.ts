@@ -43,6 +43,26 @@ test.describe('the strip card (T-113)', () => {
     await expect(highlighted(page)).toContainText('Postgres table');
   });
 
+  // Review follow-up: a note goes with the person's own pick, not where J/K left the highlight.
+  test('with a pick and a note, Enter sends the pick, wherever J/K moved the highlight', async ({ page }) => {
+    await page.goto('/renderer-tests/notify-keys.html?surface=strip&details');
+    const card = page.getByTestId('notify-card');
+    await card.hover();
+    await expect(highlighted(page)).toContainText('Redis');
+    await page.keyboard.press('1');
+    await expect(page.locator('[aria-pressed="true"]')).toContainText('Postgres table');
+    await page.keyboard.press('j');
+    await expect(highlighted(page)).not.toContainText('Postgres table');
+    await page.getByPlaceholder(/Add a note/).fill('after the migration');
+    await page.mouse.click(1, 1);
+    await card.hover();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    const sent = JSON.stringify((await commands(page))[0]);
+    expect(sent).toContain('Postgres table');
+    expect(sent).toContain('after the migration');
+  });
+
   test('⌘ or Ctrl with J/K does nothing of theirs', async ({ page }) => {
     await page.goto('/renderer-tests/notify-keys.html?surface=strip');
     await page.getByTestId('notify-card').hover();
@@ -107,6 +127,17 @@ test.describe('Answer all (T-113)', () => {
     await expect.poll(() => commands(page)).toHaveLength(1);
     await page.waitForTimeout(200);
     expect(await commands(page)).toHaveLength(1);
+  });
+
+  // Review F-1 follow-up: Enter on a focused control is that control's, never an answer.
+  test('Enter on the focused Close button closes, and sends no choice', async ({ page }) => {
+    await page.goto('/renderer-tests/notify-keys.html?surface=round');
+    const round = page.getByTestId('notify-round');
+    await expect(round.locator('[data-highlighted="true"]')).toContainText('Redis');
+    await round.getByRole('button', { name: 'Close', exact: true }).first().focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    expect(await commands(page)).toEqual([]);
   });
 
   // Review F-2: J/K move a highlight, not a pick, so a note typed after them goes as a reply alone.
