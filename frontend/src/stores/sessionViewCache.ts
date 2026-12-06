@@ -247,7 +247,13 @@ function readPeek(target: SessionViewTarget): Promise<SessionViewEntry | null> {
  * its chat's agent and, with `select`, saves the selection. The entry it returns replaces
  * the held one. Calls for the same Session while one is in flight share it.
  */
-export function openSessionView(target: SessionViewTarget, { select = false, resume = true }: { select?: boolean; resume?: boolean } = {}): Promise<OrchestrationSessionOpenResult<Session>> {
+/** How a Session is opened: whether it is saved as selected, and whether a paused chat resumes. */
+export interface SessionViewOpenOptions {
+  select?: boolean;
+  resume?: boolean;
+}
+
+export function openSessionView(target: SessionViewTarget, { select = false, resume = true }: SessionViewOpenOptions = {}): Promise<OrchestrationSessionOpenResult<Session>> {
   const { sessionId } = target;
   const pending = opens.get(sessionId);
   // A selecting open is never folded into a reading one: it saves something the other does not.

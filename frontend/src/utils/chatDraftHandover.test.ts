@@ -99,3 +99,18 @@ describe('the note beside a handed-over text outlives a remount of its chat (rev
     expect(rememberedDraftNote('panel-a')).toBeNull();
   });
 });
+
+describe('a handed-over draft and the draft already in the box (#1781 review F-1)', () => {
+  it('conflicts with other text, or with attachments whatever the text', async () => {
+    const { draftConflicts } = await import('./chatDraftHandover');
+    expect(draftConflicts('ship it', { text: 'half a thought', attachments: 0 })).toBe(true);
+    expect(draftConflicts('ship it', { text: 'ship it', attachments: 1 })).toBe(true);
+    expect(draftConflicts('ship it', { text: '', attachments: 2 })).toBe(true);
+  });
+
+  it('does not conflict with an empty box, or the same text', async () => {
+    const { draftConflicts } = await import('./chatDraftHandover');
+    expect(draftConflicts('ship it', { text: '', attachments: 0 })).toBe(false);
+    expect(draftConflicts('ship it', { text: '  ship it ', attachments: 0 })).toBe(false);
+  });
+});

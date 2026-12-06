@@ -324,6 +324,28 @@ describe('typing, Enter or a click engages, and what was typed arrives once (T-1
     expect(taken).toEqual([expect.objectContaining({ text: 'ship it', send: true })]);
   });
 
+  it('a chat there that already holds a draft keeps it: the typed text comes back to the kept bar, unsent, even after Enter (#1781 review F-1)', async () => {
+    const switched = deferred<MachineSelectOutcome>();
+    const { engage, handover, taken, stopTaking, state } = await setup(() => switched.promise);
+    // The chat on that machine already holds a draft the person left there.
+    stopTaking();
+    handover.acceptChatDraft('panel-b', draft => handover.declineChatDraft('panel-b', draft));
+    engage.holdRemoteText(target, 'ship it');
+    engage.engageRemoteSession(target, 'enter', { send: true });
+    switched.resolve({ ok: true });
+    await vi.waitFor(() => expect(state().engaging?.switched).toBe(true));
+    handover.chatTabShown('panel-b');
+
+    expect(taken).toEqual([]);
+    expect(state().held[engage.engageKey(target)]).toEqual({ text: 'ship it', send: false });
+    const kept = engage.keptEngage(state());
+    expect(kept).toMatchObject({ ...target, text: 'ship it', pending: false });
+    expect(kept?.message).toContain('already holds a draft');
+    // Its Enter's minute passing sends nothing and changes nothing.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state().held[engage.engageKey(target)]).toEqual({ text: 'ship it', send: false });
+  });
+
   it('a failed switch keeps the text unsent beside the reason, and sends nothing', async () => {
     const { engage, handover, taken, state, shownError } = await setup(async () => ({ ok: false, error: 'Build box stopped answering.' }));
     engage.holdRemoteText(target, 'ship it');

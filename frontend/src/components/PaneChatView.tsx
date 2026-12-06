@@ -58,6 +58,7 @@ import { useRemoteSessionView } from '../stores/remoteSessionView';
 import { RemoteSessionTileBody } from './RemoteSessionView';
 import { SessionShowContext, type SessionShow } from '../contexts/SessionShowContext';
 import { QuietSkeletons } from './ui/Skeleton';
+import { tileOpenOptions } from '../utils/tileOpenOptions';
 import {
   cachedSessionView,
   isOpening,
@@ -736,10 +737,10 @@ function CachedSessionTileBody({ sessionId, record, hostId, chrome }: {
     if (peeking) {
       if (!held) void peekSessionView(target).catch(fail);
     } else if ((!opened || stale) && !isOpening(sessionId)) {
-      void openSessionView(target).catch(fail);
+      void openSessionView(target, tileOpenOptions(sessionId, quietSessionId)).catch(fail);
     }
     return () => { cancelled = true; };
-  }, [sessionId, internalSessionId, hostId, peeking, held, opened, stale, retry]);
+  }, [sessionId, internalSessionId, hostId, peeking, held, opened, stale, retry, quietSessionId]);
 
   const display = entry ?? shown;
   const view = useMemo(() => {

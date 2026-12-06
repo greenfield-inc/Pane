@@ -125,3 +125,30 @@ export function onChatTabShown(listener: (panelId: string) => void): () => void 
   shownListeners.add(listener);
   return () => { shownListeners.delete(listener); };
 }
+
+const declinedListeners = new Set<(panelId: string, draft: LaunchDraft) => void>();
+
+/**
+ * The chat tab `panelId` did not take a handed-over draft: its own message box already holds a
+ * different draft or attachments, which the handover would have replaced (or sent along, #1781
+ * review F-1). Whoever handed it over keeps the text, unsent, for the person to move across.
+ */
+export function declineChatDraft(panelId: string, draft: LaunchDraft): void {
+  for (const listener of declinedListeners) listener(panelId, draft);
+}
+
+/** Calls `listener` with each draft a chat tab declined; returns the unsubscribe. */
+export function onChatDraftDeclined(listener: (panelId: string, draft: LaunchDraft) => void): () => void {
+  declinedListeners.add(listener);
+  return () => { declinedListeners.delete(listener); };
+}
+
+/**
+ * Whether a handed-over draft would replace what the person left in this chat's message box: other
+ * text, or attachments (restored or still being restored), which an Enter would send along.
+ */
+export function draftConflicts(incoming: string, box: { text: string; attachments: number }): boolean {
+  if (box.attachments > 0) return true;
+  const left = box.text.trim();
+  return left !== '' && left !== incoming.trim();
+}

@@ -50,7 +50,7 @@ import { useSurfaceFind } from '../find/surfaceFind';
 import { useFindBarOpen } from '../find/findController';
 import { leftAway, useTurnWindow } from './turnWindow';
 import { takeLaunchDraft, type LaunchDraft } from '../../utils/launchOutline';
-import { acceptChatDraft, chatTabShown, draftNoteStays, handOverChatDraft, pendingSendStep, rememberDraftNote, rememberedDraftNote, sendDeadline, type DraftNote } from '../../utils/chatDraftHandover';
+import { acceptChatDraft, chatTabShown, declineChatDraft, draftConflicts, draftNoteStays, handOverChatDraft, pendingSendStep, rememberDraftNote, rememberedDraftNote, sendDeadline, type DraftNote } from '../../utils/chatDraftHandover';
 import { useWindowLink } from '../../stores/windowLink';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { AgentMessagesContext, useAgentMessageRecords, useAgentMessagesView } from './agentMessagesContext';
@@ -606,7 +606,19 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       box.setSelectionRange(draft.selectionStart, draft.selectionEnd);
     };
     // What was typed into this Session on another machine while the window switched here (T-132).
-    const stopAccepting = acceptChatDraft(panelId, take);
+    // It never replaces a draft the person left here, nor goes out with that draft's attachments:
+    // the box stays as it was, and the typed text is kept unsent beside the Session (#1781 review F-1).
+    const takeHandedOver = (draft: LaunchDraft) => {
+      const box = runtime.thread.composer.getState();
+      const attachments = Math.max(box.attachments.length, draftAttachments.get(viewer)?.length ?? 0);
+      if (draftConflicts(draft.text, { text: box.text || viewer.snapshot().draft, attachments })) {
+        switchMark('chat:draft', { panelId, status: 'declined' });
+        declineChatDraft(panelId, draft);
+        return;
+      }
+      take(draft);
+    };
+    const stopAccepting = acceptChatDraft(panelId, takeHandedOver);
     const stopLaunch = takeLaunchDraft(panelId, input, take);
     return () => {
       stopAccepting();

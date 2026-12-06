@@ -24,7 +24,7 @@ import { showActionError } from '../stores/errorStore';
 import { switchFailureReason } from '../utils/switchErrorText';
 import { useWindowLink } from '../stores/windowLink';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
-import { chatDraftTakerMounted, handOverChatDraft, onChatDraftTaker, onChatTabShown } from '../utils/chatDraftHandover';
+import { chatDraftTakerMounted, handOverChatDraft, onChatDraftDeclined, onChatDraftTaker, onChatTabShown } from '../utils/chatDraftHandover';
 import { useAllMachinesStore, isMachineDimmed } from '../stores/allMachinesStore';
 import { cachedRemoteSession, heldRemoteChat, remoteSessionKey } from '../stores/remoteSessionView';
 import { chatTabViewer, firstPaintWindow } from '../../../shared/chatTabViewer';
@@ -107,6 +107,8 @@ let listening = false;
 let linkUp = true;
 /** Chat tabs whose live mount takes what was typed into their Session and not delivered yet. */
 const undelivered = new Map<string, EngageTarget>();
+/** Each chat tab's last handover: the Session it came from, for a chat that declines it. */
+const handedOver = new Map<string, EngageTarget>();
 /** The last engage that landed: its Session, the chat that took the text, when, and the window's switch then. */
 let landed: (EngageTarget & { panelId: string; at: number; switchTicket: number }) | undefined;
 
@@ -206,6 +208,10 @@ function listen(): void {
   onChatDraftTaker(panelId => {
     const target = undelivered.get(panelId);
     if (target) deliverHeld({ ...target, panelId }, { focused: false, sends: true });
+  });
+  onChatDraftDeclined((panelId, draft) => {
+    const target = handedOver.get(panelId);
+    if (target) keepDeclined(target, panelId, draft.text);
   });
   onChatTabShown(panelId => {
     const engaging = useRemoteEngage.getState().engaging;
@@ -602,7 +608,20 @@ function deliverHeld(engaging: EngageTarget & { panelId?: string }, { focused, s
   else if (!focused) draft.note = 'Not sent yet: you typed this while the window switched to this machine. Press Enter to send it.';
   // If the chat itself can't send it before the deadline, it says the same as this view would (D-22).
   if (draft.send) draft.expiredNote = notSentReason(target);
+  handedOver.set(panelId, target);
   handOverChatDraft(panelId, draft);
+}
+
+/**
+ * The chat there kept the draft the person left in it (#1781 review F-1): what was typed comes back
+ * into the hold, never sending, and the kept bar shows it with why, for the person to move across.
+ */
+function keepDeclined(target: EngageTarget, panelId: string, text: string): void {
+  const key = engageKey(target);
+  clearTimeout(sendExpiries.get(key));
+  sendExpiries.delete(key);
+  const message = `Not put in: ${sessionName(target)}'s message box on ${machineName(target.machineId)} already holds a draft, which stays as it was. What you typed is kept here, unsent: "${text}".`;
+  useRemoteEngage.setState(state => ({ held: { ...state.held, [key]: { text, send: false } }, failure: { ...target, panelId, message } }));
 }
 
 /**

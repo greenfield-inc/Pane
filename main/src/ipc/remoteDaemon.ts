@@ -33,6 +33,7 @@ import { boundary, decodeBoundary, type JsonObject } from '../../../shared/valid
 import os from 'os';
 import path from 'path';
 import type { AppServices } from './types';
+import type { AppConfig } from '../types/config';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import {
   createPaneRemoteConnectionImportPayload,
@@ -72,7 +73,7 @@ interface RemoteDaemonHandlerServices {
   app?: Pick<AppServices['app'], 'isPackaged'>;
   getMainWindow?: AppServices['getMainWindow'];
   analyticsManager?: AppServices['analyticsManager'];
-  configManager: Pick<AppServices['configManager'], 'getConfig' | 'updateConfig'> & {
+  configManager: Pick<AppServices['configManager'], 'getConfig' | 'updateConfig' | 'updateConfigWith'> & {
     getPreferredShell?: () => string;
   };
   dependencies?: RemoteDaemonHandlerDependencies;
@@ -132,27 +133,34 @@ export function registerRemoteDaemonHandlers(
     try {
       const current = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
       const result = await transition(current);
-      const next = normalizeRemoteDaemonConfig(result.next(getRemoteDaemonConfig(configManager.getConfig().remoteDaemon)));
+      // Every write below is built inside the config write queue, from the config as it is then: a
+      // Remote Access save still being written when the dial is ready lands first and is kept, not
+      // replaced by a copy read before it (#1781 review F-3).
+      const transitioned = (latest: Pick<AppConfig, 'remoteDaemon'>): RemoteDaemonConfig => normalizeRemoteDaemonConfig(result.next(getRemoteDaemonConfig(latest.remoteDaemon)));
+      const planned = normalizeRemoteDaemonConfig(result.next(getRemoteDaemonConfig(configManager.getConfig().remoteDaemon)));
       // A switch whose dial was ready, cancelled before it was committed (an arrow, QA 1781 F-3): the
       // window never showed the new machine, so the machine it shows is written back instead.
-      const switchedTo = next.client.mode === 'remote' && result.resyncRenderer ? next.client.activeProfileId : null;
+      const switchedTo = planned.client.mode === 'remote' && result.resyncRenderer ? planned.client.activeProfileId : null;
       const cancelledBeforeCommit = (): boolean => switchedTo !== null && remotePaneClientController.takeCancelBeforeCommit(switchedTo);
+      // Only the client selection goes back to what it was; everything else is the latest config's.
       const stayPut = (latest: RemoteDaemonConfig): RemoteDaemonConfig => normalizeRemoteDaemonConfig({ ...latest, client: { ...latest.client, mode: current.client.mode, activeProfileId: current.client.activeProfileId } });
       const refuse = (): PaneError => new PaneError('ERR_REMOTE_SWITCH_CANCELLED', 'The switch was cancelled before it finished.', 'Nothing to do: the window stays on the machine it shows.');
 
       if (cancelledBeforeCommit()) {
-        await configManager.updateConfig({ remoteDaemon: stayPut(next) });
+        await configManager.updateConfigWith(latest => ({ remoteDaemon: stayPut(transitioned(latest)) }));
         throw refuse();
       }
+      let next = planned;
       try {
-        await configManager.updateConfig({ remoteDaemon: next });
+        const written = await configManager.updateConfigWith(latest => ({ remoteDaemon: transitioned(latest) }));
+        next = getRemoteDaemonConfig(written.remoteDaemon);
       } catch (error) {
         // Not committed: the connection it dialed closes and the window stays where it is.
         if (switchedTo !== null) remotePaneClientController.abandonActivation(switchedTo);
         throw error;
       }
       if (cancelledBeforeCommit()) {
-        await configManager.updateConfig({ remoteDaemon: stayPut(getRemoteDaemonConfig(configManager.getConfig().remoteDaemon)) });
+        await configManager.updateConfigWith(latest => ({ remoteDaemon: stayPut(getRemoteDaemonConfig(latest.remoteDaemon)) }));
         throw refuse();
       }
       if (result.resyncRenderer) {

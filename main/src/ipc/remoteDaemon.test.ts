@@ -59,6 +59,7 @@ interface IpcMainStub {
 interface ConfigManagerStub {
   getConfig(): { remoteDaemon?: RemoteDaemonConfig };
   updateConfig(updates: { remoteDaemon?: RemoteDaemonConfig }): Promise<{ remoteDaemon?: RemoteDaemonConfig }>;
+  updateConfigWith(update: (current: { remoteDaemon?: RemoteDaemonConfig }) => { remoteDaemon?: RemoteDaemonConfig }): Promise<{ remoteDaemon?: RemoteDaemonConfig }>;
 }
 
 function createIpcMainStub(): IpcMainStub {
@@ -83,6 +84,37 @@ function createConfigManagerStub(initialConfig?: RemoteDaemonConfig): ConfigMana
       remoteDaemon = updates.remoteDaemon;
       return { remoteDaemon };
     },
+    async updateConfigWith(update) {
+      remoteDaemon = update({ remoteDaemon }).remoteDaemon;
+      return { remoteDaemon };
+    },
+  };
+}
+
+/** Writes in one queue, as ConfigManager's are; `holdWrites` keeps the next write in progress until released. */
+function createQueuedConfigManagerStub(): ConfigManagerStub & { holdWrites(): () => void } {
+  let remoteDaemon: RemoteDaemonConfig | undefined;
+  let queue: Promise<void> = Promise.resolve();
+  let hold: Promise<void> | undefined;
+  const enqueue = (write: () => void): Promise<{ remoteDaemon?: RemoteDaemonConfig }> => {
+    const held = hold;
+    const run = queue.then(async () => {
+      if (held) await held;
+      write();
+      return { remoteDaemon };
+    });
+    queue = run.then(() => undefined, () => undefined);
+    return run;
+  };
+  return {
+    getConfig: () => ({ remoteDaemon }),
+    updateConfig: updates => enqueue(() => { remoteDaemon = updates.remoteDaemon; }),
+    updateConfigWith: update => enqueue(() => { remoteDaemon = update({ remoteDaemon }).remoteDaemon; }),
+    holdWrites() {
+      let release = (): void => undefined;
+      hold = new Promise(resolve => { release = resolve; });
+      return () => { hold = undefined; release(); };
+    },
   };
 }
 
@@ -104,6 +136,9 @@ function createClientDroppingConfigManagerStub(initialConfig: RemoteDaemonConfig
           }
         : undefined;
       return { remoteDaemon };
+    },
+    async updateConfigWith(update) {
+      return this.updateConfig(update({ remoteDaemon }));
     },
   };
 }
@@ -1138,6 +1173,36 @@ describe('remote daemon IPC', () => {
     expect(saved?.host.config).toMatchObject({ enabled: true, listenPort: 42199 });
   });
 
+  it('keeps a Remote Access save still being written when the dial is ready: the switch writes inside the queue (#1781 review F-3)', async () => {
+    const ipcMain = createIpcMainStub();
+    const configManager = createQueuedConfigManagerStub();
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+    const upsertProfile = ipcMain.handlers.get('remote-daemon:upsert-connection-profile');
+    const updateClientState = ipcMain.handlers.get('remote-daemon:update-client-state');
+    const updateHostConfig = ipcMain.handlers.get('remote-daemon:update-host-config');
+    let connected: (() => void) | undefined;
+    vi.spyOn(remotePaneClientController, 'activateProfile').mockImplementation(() => new Promise((resolve) => {
+      connected = () => resolve({ mode: 'remote', status: 'connected', activeProfileId: 'profile-1', activeProfileLabel: 'Mac mini', activeBaseUrl: 'http://127.0.0.1:42137', lastError: null });
+    }));
+    vi.spyOn(remotePaneClientController, 'commitActivation').mockImplementation(() => undefined);
+    await upsertProfile?.({}, { id: 'profile-1', label: 'Mac mini', baseUrl: 'http://127.0.0.1:42137', token: 'secret-token', transport: 'http+sse' });
+
+    const switching = updateClientState?.({}, { activeProfileId: 'profile-1', mode: 'remote' });
+    await vi.waitFor(() => expect(connected).toBeDefined());
+    // A host setting is saved and still being written when the dial is ready.
+    const release = configManager.holdWrites();
+    const saving = updateHostConfig?.({}, { enabled: true, listenHost: '127.0.0.1', listenPort: 42199 });
+    connected?.();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    release();
+    await expect(saving).resolves.toMatchObject({ success: true });
+    await expect(switching).resolves.toMatchObject({ success: true });
+
+    const saved = configManager.getConfig().remoteDaemon;
+    expect(saved?.client).toMatchObject({ activeProfileId: 'profile-1', mode: 'remote' });
+    expect(saved?.host.config).toMatchObject({ enabled: true, listenPort: 42199 });
+  });
+
   it('a switch cancelled after its dial was ready, before it commits, keeps the machine the window shows and commits nothing (QA 1781 F-3)', async () => {
     const ipcMain = createIpcMainStub();
     const configManager = createConfigManagerStub();
@@ -1176,7 +1241,7 @@ describe('remote daemon IPC', () => {
     vi.spyOn(remotePaneClientController, 'activateProfile').mockResolvedValue({ mode: 'remote', status: 'restoring', activeProfileId: 'profile-1', activeProfileLabel: 'Mac mini', activeBaseUrl: 'http://127.0.0.1:42137', lastError: null });
     const commit = vi.spyOn(remotePaneClientController, 'commitActivation').mockImplementation(() => undefined);
     const abandon = vi.spyOn(remotePaneClientController, 'abandonActivation').mockImplementation(() => undefined);
-    vi.spyOn(configManager, 'updateConfig').mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(configManager, 'updateConfigWith').mockRejectedValueOnce(new Error('disk full'));
 
     await expect(updateClientState?.({}, { activeProfileId: 'profile-1', mode: 'remote' })).resolves.toMatchObject({ success: false });
     expect(abandon).toHaveBeenCalledWith('profile-1');
