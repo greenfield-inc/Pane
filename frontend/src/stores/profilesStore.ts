@@ -440,6 +440,9 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
       return result.upstream;
     },
     undoPull: async (plugin) => {
+      // Undo puts files back and drops the plugin's copies here: unsaved edits would go with them (review 6209439263).
+      const unsaved = Object.keys(get().drafts).filter(key => key.startsWith(`${plugin}/`)).length;
+      if (unsaved) throw new Error(`${plugin} has ${unsaved === 1 ? 'an unsaved edit' : `${unsaved} unsaved edits`}. Save or discard ${unsaved === 1 ? 'it' : 'them'} first, then undo the pull. Nothing changed.`);
       replaced(plugin, applied(await answer(api().undoPull(plugin), profileSaveResultSchema), { upstream: false }));
       await get().loadUpstream(plugin);
     },

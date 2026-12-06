@@ -192,3 +192,17 @@ describe('the opened fork\'s source card (T-164 Phase 5, QA F-1, F-2)', () => {
     await vi.waitFor(() => expect(useProfilesStore.getState().upstream.dcouple?.value?.lastPull).toBeUndefined(), { timeout: UPSTREAM_RELOAD_DELAY_MS + 1000 });
   });
 });
+
+describe('Undo pull with unsaved edits (review 6209439263)', () => {
+  afterEach(() => { useProfilesStore.setState({ upstream: {} }); });
+
+  it('refuses before anything is sent, and keeps the edit', async () => {
+    const undoPull = vi.fn(() => Promise.resolve({ success: true, data: { plugin: plugin('dcouple'), path: 'agents/dcouple.md' } }));
+    vi.stubGlobal('window', { electronAPI: { profiles: { undoPull, upstream: () => Promise.resolve({ success: true, data: {} }) } } });
+    const key = fileKey('dcouple', 'skills/report/SKILL.md');
+    useProfilesStore.setState({ overview: { machine: 'this-mac', plugins: [plugin('dcouple')] }, drafts: { [key]: 'Typed after the pull.' } });
+    await expect(useProfilesStore.getState().undoPull('dcouple')).rejects.toThrow('Save or discard it first');
+    expect(undoPull).not.toHaveBeenCalled();
+    expect(useProfilesStore.getState().drafts[key]).toBe('Typed after the pull.');
+  });
+});

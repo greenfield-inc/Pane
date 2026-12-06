@@ -6,7 +6,7 @@ import { cn } from '../../utils/cn';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { QUIET_TEXT_CONTROL } from './profileFork';
-import { choicesFor, diffLines, fileStatusLabel, isResolved, openConflicts, plural, resolvedText, sourceName, upstreamLine } from './profilePull';
+import { choicesFor, diffLines, fileStatusLabel, isResolved, openConflicts, plural, resolvedText, sourceName, unsavedLine, upstreamKind, upstreamLine, withChosenFiles } from './profilePull';
 
 /**
  * Pull from source and Propose changes (T-164 rev 2, P-14; sheets R9 and R10; simplified design
@@ -26,6 +26,7 @@ export function UpstreamCard({ plugin, onReview, onGoBack, notify }: { plugin: P
   const upstream = useProfilesStore(state => state.upstream[plugin.name]);
   const loadUpstream = useProfilesStore(state => state.loadUpstream);
   const undoPull = useProfilesStore(state => state.undoPull);
+  const unsaved = useProfilesStore(state => Object.keys(state.drafts).filter(key => key.startsWith(`${plugin.name}/`)).length);
   const [undoing, setUndoing] = useState(false);
   // Read the source each time the fork opens: it may have moved since the card last showed (QA F-2).
   useEffect(() => {
@@ -45,13 +46,16 @@ export function UpstreamCard({ plugin, onReview, onGoBack, notify }: { plugin: P
     }
   };
 
-  return <UpstreamCardContent upstream={upstream} undoing={undoing} onReview={onReview} onGoBack={onGoBack} onUndo={() => { void undo(); }} onRetry={() => { void loadUpstream(plugin.name); }} />;
+  return <UpstreamCardContent plugin={plugin.name} upstream={upstream} undoing={undoing} unsaved={unsaved} onReview={onReview} onGoBack={onGoBack} onUndo={() => { void undo(); }} onRetry={() => { void loadUpstream(plugin.name); }} />;
 }
 
 /** The card's words and buttons, apart from the store. Nothing to say: nothing shows. */
-export function UpstreamCardContent({ upstream, undoing, onReview, onGoBack, onUndo, onRetry }: {
+export function UpstreamCardContent({ plugin, upstream, undoing, unsaved, onReview, onGoBack, onUndo, onRetry }: {
+  plugin: string;
   upstream: UpstreamState | undefined;
   undoing: boolean;
+  /** Unsaved edits in the plugin: Undo pull waits for them, as Pull does. */
+  unsaved: number;
   onReview: () => void;
   onGoBack: () => void;
   onUndo: () => void;
@@ -68,8 +72,8 @@ export function UpstreamCardContent({ upstream, undoing, onReview, onGoBack, onU
   const value: PluginUpstream | undefined = upstream?.value;
   if (!value) return null;
   const line = upstreamLine(value);
-  if (!line) return null;
-  const kind = value.lastPull ? 'pulled' : value.changes > 0 ? 'changes' : 'matches';
+  const kind = upstreamKind(value);
+  if (!line || !kind) return null;
   return (
     <section className="mx-4 mt-3 flex items-center gap-3 rounded-2xl bg-surface-secondary px-4 py-3 shadow-sm" data-testid="profiles-upstream" data-kind={kind} aria-label="Source">
       <div className="min-w-0 flex-1">
@@ -78,10 +82,12 @@ export function UpstreamCardContent({ upstream, undoing, onReview, onGoBack, onU
           {kind === 'changes' && 'Nothing changes until you pull them in.'}
           {kind === 'pulled' && 'Undo pull puts every file back as it was, until you save again.'}
           {kind === 'matches' && 'Nothing of yours is left in it, so going back to the original loses nothing.'}
+          {kind !== 'pulled' && value.lastPull && ` You can still undo your last pull (${plural(value.lastPull.changes, 'change')}).`}
         </p>
+        {value.lastPull && unsaved > 0 && <p className="truncate text-[12px] text-text-tertiary" data-testid="profiles-undo-needs">{unsavedLine(plugin, unsaved)}</p>}
       </div>
       {kind === 'changes' && <button type="button" className={PILL} data-testid="profiles-review-changes" onClick={onReview}>Review changes</button>}
-      {kind === 'pulled' && <button type="button" className={QUIET_TEXT_CONTROL} data-testid="profiles-undo-pull" disabled={undoing} onClick={onUndo}>{undoing ? 'Undoing…' : 'Undo pull'}</button>}
+      {value.lastPull && <button type="button" className={QUIET_TEXT_CONTROL} data-testid="profiles-undo-pull" disabled={undoing || unsaved > 0} onClick={onUndo}>{undoing ? 'Undoing…' : 'Undo pull'}</button>}
       {kind === 'matches' && <button type="button" className={PILL} data-testid="profiles-upstream-go-back" onClick={onGoBack}>Go back to the original</button>}
     </section>
   );
@@ -210,7 +216,7 @@ export function PullSheetContent({ plugin, preview, error, busy, unsaved, select
       {error && <p role="alert" className="mt-3 text-[12.5px] text-status-error">{error}</p>}
       <div className="mt-4 flex items-center gap-3">
         <p className="flex-1 text-[12.5px] text-text-secondary" data-testid="profiles-pull-needs">
-          {unsaved > 0 ? `Save or discard your unsaved ${unsaved === 1 ? 'edit' : 'edits'} in ${plugin} first.` : open.length ? `${plural(open.length, 'file')} ${open.length === 1 ? 'needs' : 'need'} you before you can pull.` : ''}
+          {unsaved > 0 ? unsavedLine(plugin, unsaved) : open.length ? `${plural(open.length, 'file')} ${open.length === 1 ? 'needs' : 'need'} you before you can pull.` : ''}
         </p>
         <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
         <Button type="button" disabled={blocked || busy} data-testid="profiles-pull-confirm" onClick={onPull}>{busy ? 'Pulling…' : `Pull ${plural(preview.changes, 'change')}`}</Button>
@@ -319,7 +325,18 @@ export function ProposeSheet({ plugin, onClose, notify }: { plugin: ProfilePlugi
     <Modal isOpen onClose={onClose} size="lg" ariaLabel={`Propose changes to ${proposal?.repository ?? 'the source'}`}>
       <ProposeSheetContent proposal={proposal} title={title} body={body} chosen={chosen} error={error} busy={busy} result={result}
         onTitle={setTitle} onBody={setBody}
-        onToggle={file => setChosen(current => { const next = new Set(current); if (next.has(file)) next.delete(file); else next.add(file); return next; })}
+        onToggle={file => {
+          const next = new Set(chosen);
+          if (next.has(file)) next.delete(file);
+          else next.add(file);
+          // Pane's own title and description follow the chosen files; yours stay as you wrote them.
+          if (proposal) {
+            const text = withChosenFiles(proposal, chosen, next, { title, body });
+            setTitle(text.title);
+            setBody(text.body);
+          }
+          setChosen(next);
+        }}
         onCancel={onClose} onPropose={() => { void run(); }} onOpen={openUrl} />
     </Modal>
   );

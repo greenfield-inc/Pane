@@ -221,3 +221,24 @@ export const pluginProposeResultSchema: BoundarySchema<PluginProposeResult> = bo
 export function hasConflictMarkers(text: string): boolean {
   return /^(<{7}|={7}|>{7})(?: |$)/m.test(text);
 }
+
+/** A proposal's title and description: the commit message and the pull request's text. */
+export interface PluginProposalText {
+  title: string;
+  body: string;
+}
+
+/**
+ * The Propose changes sheet's default title and description for the files being sent (R10). Main
+ * prefills it from every changed file; the sheet makes it again from the files still chosen, so an
+ * unchecked file is never named in what goes out (review 6209439263).
+ */
+export function proposalText(plugin: string, files: PluginProposalFile[]): PluginProposalText {
+  const title = files.length === 1 ? `${plugin}: update ${files[0].path}` : `${plugin}: update ${files.length} files`;
+  const body = [
+    `Changes to ${plugin} made in Pane.`,
+    '',
+    ...files.map(file => `- ${file.path} (${file.status === 'added' ? 'new, ' : file.status === 'removed' ? 'removed, ' : ''}+${file.added} −${file.removed})`),
+  ].join('\n');
+  return { title, body };
+}

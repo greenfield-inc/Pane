@@ -5,7 +5,7 @@ import path from 'path';
 import { promisify } from 'util';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { repositoryName, type PluginManagement } from '../../../../shared/types/pluginManagement';
-import type { PluginProposal, PluginProposalFile, PluginProposeRequest, PluginProposeResult } from '../../../../shared/types/pluginPull';
+import { proposalText, type PluginProposal, type PluginProposalFile, type PluginProposeRequest, type PluginProposeResult } from '../../../../shared/types/pluginPull';
 import { decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
 import { stderrSchema } from './pluginFork';
@@ -108,12 +108,7 @@ export async function proposal(context: PluginProposeContext, plugin: string, ma
   const { base, yours } = await yourChanges(context, plugin, management, bundled);
   const files = await changedFiles(context, plugin, base, yours);
   const account = await signedInAccount(context.gh ?? runGh);
-  const title = files.length === 1 ? `${plugin}: update ${files[0].path}` : `${plugin}: update ${files.length} files`;
-  const body = [
-    `Changes to ${plugin} made in Pane.`,
-    '',
-    ...files.map(file => `- ${file.path} (${file.status === 'added' ? 'new, ' : file.status === 'removed' ? 'removed, ' : ''}+${file.added} −${file.removed})`),
-  ].join('\n');
+  const { title, body } = proposalText(plugin, files);
   const result: PluginProposal = { plugin, repository: `${target.owner}/${target.repo}`, path: target.path, files, signedIn: !!account, title, body };
   if (account) result.account = account;
   return result;

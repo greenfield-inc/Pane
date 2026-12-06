@@ -869,9 +869,10 @@ source: the default branch's head for a repository (fetched into the cache at
 `<PANE_DIR>/agent-farm/updates/<plugin>.git`), or for greenfield the copy in
 Pane's bundle (Q-2). The card under the header says "N new changes in
 <source>" (commits touching the plugin's folder since the fork's base) with
-**Review changes**; right after a pull, **Undo pull**; and once your files are
-exactly the source's, "Your copy matches <source> now" with **Go back to the
-original**. A source it can't reach is one quiet line with Check again. The card reads
+**Review changes**, else once your files are exactly the source's, "Your copy
+matches <source> now" with **Go back to the original**, else "Pulled N changes".
+**Undo pull** sits beside any of them while the last pull can be undone, and waits,
+as Pull does, until the plugin has no unsaved edits. A source it can't reach is one quiet line with Check again. The card reads
 the source each time the fork opens, and again after a save, Go back or a synced
 save, one read per plugin at a time.
 
@@ -905,7 +906,8 @@ record).
 on a fork with a GitHub source, and on greenfield, whose pull requests go to
 greenfield-inc/agent-farm under `plugins/greenfield/`. The sheet is prefilled
 with a title, a description and your changed files since the base, with line
-counts. Signed in to gh, Pane makes your GitHub copy of the source if needed
+counts; unchecking a file rewrites Pane's own title and description for the files
+still chosen, and leaves text you wrote alone. Signed in to gh, Pane makes your GitHub copy of the source if needed
 (`gh api -X POST repos/<owner>/<repo>/forks`), branches `pane/<plugin>-<time>`
 from the source's default branch, applies your diff of the chosen files under the
 plugin's folder (`PROFILE_PROPOSE_CONFLICT` when the source changed the same

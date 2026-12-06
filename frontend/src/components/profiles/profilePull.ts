@@ -1,6 +1,9 @@
 import { repositoryName, sourceRepository } from '../../../../shared/types/pluginManagement';
 import {
   hasConflictMarkers,
+  proposalText,
+  type PluginProposal,
+  type PluginProposalText,
   type PluginPullChoice,
   type PluginPullFile,
   type PluginPullPreview,
@@ -38,12 +41,41 @@ export function fileStatusLabel(file: PluginPullFile, resolved: boolean): string
   }
 }
 
+/**
+ * What the card leads with (state 7): the source's new changes first, then a copy that matches it,
+ * then the last pull. Undo pull is offered beside any of them while it can run (review 6209439263).
+ */
+export function upstreamKind(upstream: PluginUpstream): 'changes' | 'matches' | 'pulled' | undefined {
+  if (upstream.changes > 0) return 'changes';
+  if (upstream.matches) return 'matches';
+  if (upstream.lastPull) return 'pulled';
+  return undefined;
+}
+
 /** The card's main line for a fork's source (state 7), or undefined when it has nothing to say. */
 export function upstreamLine(upstream: PluginUpstream): string | undefined {
-  if (upstream.lastPull) return `Pulled ${plural(upstream.lastPull.changes, 'change')} from ${sourceName(upstream)}.`;
-  if (upstream.changes > 0) return `${plural(upstream.changes, 'new change')} in ${sourceName(upstream)}`;
-  if (upstream.matches) return `Your copy matches ${sourceName(upstream)} now.`;
-  return undefined;
+  switch (upstreamKind(upstream)) {
+    case 'changes': return `${plural(upstream.changes, 'new change')} in ${sourceName(upstream)}`;
+    case 'matches': return `Your copy matches ${sourceName(upstream)} now.`;
+    case 'pulled': return upstream.lastPull ? `Pulled ${plural(upstream.lastPull.changes, 'change')} from ${sourceName(upstream)}.` : undefined;
+    default: return undefined;
+  }
+}
+
+/** Why unsaved edits stop Pull and Undo pull: either would put files back under them. */
+export function unsavedLine(plugin: string, unsaved: number): string {
+  return `Save or discard your unsaved ${unsaved === 1 ? 'edit' : 'edits'} in ${plugin} first.`;
+}
+
+/**
+ * The proposal's title and description after the chosen files changed: what Pane wrote is written
+ * again for the files still chosen, and what you wrote stays as you wrote it.
+ */
+export function withChosenFiles(proposal: PluginProposal, before: ReadonlySet<string>, after: ReadonlySet<string>, current: PluginProposalText): PluginProposalText {
+  const text = (chosen: ReadonlySet<string>) => proposalText(proposal.plugin, proposal.files.filter(file => chosen.has(file.path)));
+  const was = text(before);
+  const now = text(after);
+  return { title: current.title === was.title ? now.title : current.title, body: current.body === was.body ? now.body : current.body };
 }
 
 /** The source as the card names it: `owner/repo`, or Pane's bundle with its version. */
