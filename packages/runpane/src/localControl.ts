@@ -949,6 +949,8 @@ interface PanelInputRequest {
   source?: 'user' | 'agent';
   /** panels submit only. */
   expectReport?: boolean;
+  /** panels submit only: type nothing unless an agent, not the shell, has the foreground. */
+  agentOnly?: boolean;
 }
 
 interface PanelInputResult {

@@ -16436,6 +16436,10 @@ const CONTRACT_SECTION_16 = {
       },
       "operationId": {
         "type": "string"
+      },
+      "agentOnly": {
+        "type": "boolean",
+        "description": "true writes only while an agent, not the tab's shell, has the foreground, checked right before each write; otherwise nothing is typed and the result is blocked. `agents send --session` sets it."
       }
     },
     "additionalProperties": false

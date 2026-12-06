@@ -1525,6 +1525,8 @@ export interface RunpanePanelSubmitRequest {
   source?: 'user' | 'agent';
   /** The sender waits for a `runpane report`: journal `agent.report.missing` if the agent goes ready or exits without one. */
   expectReport?: boolean;
+  /** Write only while an agent, not the tab's shell, has the foreground; otherwise type nothing and return blocked (`agents send --session`). */
+  agentOnly?: boolean;
 }
 
 export type RunpanePanelVerification = 'observed' | 'unverifiable';

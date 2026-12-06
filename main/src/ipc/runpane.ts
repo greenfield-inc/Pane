@@ -1786,10 +1786,16 @@ export function registerRunpaneHandlers(
     if (moving?.by === 'move') throw sessionMovingError(moving);
     // An owed answer goes only to an agent: re-read the foreground right before each write, since the
     // agent may have quit back to the shell since Notify checked (F-7).
-    const shellTookOver = () => agentOnlySubmits.has(panel.id) && terminalPanelManager.getForegroundProcess(panel.id)?.isShell === true;
-    const beforeDelivery = () => {
+    // A request marked agentOnly (`agents send --session`) gets the same check and comes back blocked (review F-1).
+    const shellHasForeground = () => terminalPanelManager.getForegroundProcess(panel.id)?.isShell === true;
+    const shellTookOver = () => agentOnlySubmits.has(panel.id) && shellHasForeground();
+    const notAgentMessage = 'No agent is running in this tab: its shell has the foreground, so Pane typed nothing. The message was not delivered.';
+    /** False when an agentOnly request found the shell in the foreground: write nothing and return `notAgent()`. */
+    const beforeDelivery = (): boolean => {
       if (shellTookOver()) throw new PaneError('ERR_NOTIFY_TAB_NOT_AGENT', 'The agent in this tab exited before Pane typed the answer, so Pane typed nothing.', 'Pane keeps the answer owed and tries again when an agent is at its prompt.');
+      if (normalized.agentOnly && shellHasForeground()) return false;
       deliver();
+      return true;
     };
     const blocked = (message: string): RunpanePanelSubmitResult => ({
       ok: false, panelId: panel.id, paneId: panel.sessionId, inputBytes: 0,
@@ -1798,6 +1804,8 @@ export function registerRunpaneHandlers(
       blocked: { kind: 'agent-prompt', message, suggestedCommand: panelScreenCommand(panel.id) },
       nextCommand: panelScreenCommand(panel.id),
     });
+    const notAgent = () => blocked(notAgentMessage);
+    if (normalized.agentOnly && shellHasForeground()) return notAgent();
     if (normalized.interrupt && !normalized.input.trim()) return blocked('An interrupt submission needs replacement text; no input was sent.');
 
     let beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
@@ -1840,7 +1848,7 @@ export function registerRunpaneHandlers(
       if (agentType === 'cursor') {
         const generation = terminalPanelManager.getOutputGeneration(panel.id);
         const input = ensureSubmitEnter(stagedInput);
-        beforeDelivery();
+        if (!beforeDelivery()) return notAgent();
         terminalPanelManager.writeToTerminal(panel.id, input);
         const screen = await waitForPanelScreen(panel, current =>
           panelHasFreshOutputSince(panel.id, generation) &&
@@ -1878,6 +1886,7 @@ export function registerRunpaneHandlers(
       // Claude takes a separately written Enter while it works (it queues
       // the message), so staging never waits for it to be idle.
       if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
+      if (normalized.agentOnly && shellHasForeground()) return notAgent();
       const staged = await stageComposerText(panel, agentType, stagedInput);
       const submission = await submitComposerForPanel(panel, normalized.interrupt ? 'enter' : 'auto', {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
@@ -1933,7 +1942,7 @@ export function registerRunpaneHandlers(
       : undefined;
     const probe = probeBase ? { ...probeBase, sentAtMs: Date.now() } : undefined;
     const outputGenerationBeforeWrite = terminalPanelManager.getOutputGeneration(panel.id);
-    beforeDelivery();
+    if (!beforeDelivery()) return notAgent();
     terminalPanelManager.writeToTerminal(panel.id, input);
     const verification = probe
       ? await verifyComposerSubmitted(panel, beforeScreen, outputGenerationBeforeWrite, probe)
@@ -4290,7 +4299,8 @@ async function submitComposerForPanel(
   panel: ToolPanel,
   strategy: RunpanePanelSubmitComposerStrategy | undefined,
   delivery: { cwd: string | undefined; text?: string },
-  beforeDelivery?: () => void,
+  /** Runs right before the submit write; returning false writes nothing and blocks (an agentOnly submit found the shell). */
+  beforeDelivery?: () => boolean | void,
 ): Promise<RunpanePanelSubmitComposerResult> {
   const beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
   const agentType = screenAgentType(beforeScreen);
@@ -4310,7 +4320,18 @@ async function submitComposerForPanel(
   const probeBase = composerDeliveryProbe(panel, delivery.cwd, agentType, delivery.text);
   const probe = probeBase ? { ...probeBase, sentAtMs: Date.now() } : undefined;
   const outputGenerationBeforeSubmit = terminalPanelManager.getOutputGeneration(panel.id);
-  beforeDelivery?.();
+  if (beforeDelivery?.() === false) {
+    const suggestedCommand = panelScreenCommand(panel.id);
+    return {
+      ok: false, panelId: panel.id, paneId: panel.sessionId, inputBytes: 0, strategy: submit.strategy, sequenceName: submit.sequenceName,
+      verifiedSubmitted: false, sentAt: new Date().toISOString(), nextCommand: suggestedCommand,
+      blocked: {
+        kind: 'agent-prompt',
+        message: 'No agent is running in this tab: its shell has the foreground, so Pane pressed nothing. The message was not delivered.',
+        suggestedCommand,
+      },
+    };
+  }
   terminalPanelManager.writeToTerminal(panel.id, submit.input);
   let inputBytes = Buffer.byteLength(submit.input, 'utf8');
   let verification = await verifyComposerSubmitted(panel, beforeScreen, outputGenerationBeforeSubmit, probe);
@@ -5707,6 +5728,7 @@ function parsePanelSubmitRequest(value: PaneCommandValue): RunpanePanelSubmitReq
     attachments: parseAttachments(value.attachments, optionalBoolean(value.asFilePointer), 'Panel submit request'),
     source: value.source === 'user' || value.source === 'agent' ? value.source : undefined,
     expectReport: optionalBoolean(value.expectReport),
+    agentOnly: optionalBoolean(value.agentOnly),
   };
 }
 

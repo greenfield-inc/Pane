@@ -233,6 +233,8 @@ test('npm: agents send resolves a Session by name or ID and submits to its curre
         ['runpane:sessions:get', session.name], ['runpane:panels:submit', 'orchestrator'],
         ['runpane:sessions:get', session.id], ['runpane:panels:submit', 'orchestrator'],
       ]);
+      // A Session's orchestrator may have exited to its shell: the submit asks Pane to type only to an agent (review F-1).
+      assert.ok(calls.filter(([channel]) => channel === 'runpane:panels:submit').every(([, request]) => request.agentOnly === true));
       await assert.rejects(
         async () => main(['agents', 'send', '--session', session.id, '--panel', 'different', '--text', 'Hello', '--yes']),
         /exactly one/

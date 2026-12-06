@@ -195,7 +195,9 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   }
   const { paneId, panelId } = await identifyRecipient(parsed);
   await confirmMutation(parsed);
+  // A Session's orchestrator tab may have dropped back to its shell: never type a message there (review F-1).
   const request = buildPanelInputRequest({ ...parsed, panelId }, 'submit');
+  if (parsed.sessionId) request.agentOnly = true;
   const sent = await invokeDaemon('runpane:panels:submit', [request], panelSubmitResultSchema, { paneDir: parsed.paneDir });
   const delivered = sent.ok && sent.verifiedSubmitted;
   const statusTarget = parsed.sessionId ? `--panel ${panelId}` : `--pane ${paneId}`;
