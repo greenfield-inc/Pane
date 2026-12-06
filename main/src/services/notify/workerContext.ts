@@ -344,7 +344,8 @@ export function workerCard(summary: string | undefined, question: string, option
   const statusLink = summaryPath && options.statusLabel ? [{ label: options.statusLabel, path: summaryPath }] : [];
   const fitted = fitLinks([...statusLink, ...(card.links ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
   const compact = options.compact || card.compact ? { ...card.compact, ...options.compact } : undefined;
-  const fields = { title: question, context: fitted.context, choices: card.choices, questions: card.questions, links: fitted.links.length ? fitted.links : undefined, compact };
+  const summaryPage = html ? summaryPath : card.summaryPage;
+  const fields = { title: question, context: fitted.context, choices: card.choices, questions: card.questions, links: fitted.links.length ? fitted.links : undefined, compact, summaryPage };
   const fileWarnings = file?.overLimit && !card.choices && !card.questions
     ? [`The status file is over ${MAX_STATUS_FILE / 1024} KB and Pane found no whole needs_you in its first ${MAX_STATUS_FILE / 1024} KB, so the card has no buttons or file links. Put needs_you near the top of the file, or shorten the file, and report again.`]
     : [];

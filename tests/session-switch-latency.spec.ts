@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { dismissDialogs, isolatedPane, launchIsolated, type IsolatedPane } from './isolatedPane';
 import type { SwitchMark } from '../shared/switchMarks';
+import { windowsProgramToStart } from '../main/src/utils/windowsProgram';
 
 declare global {
   /** The rAF probe's result for the switch in flight (switchTo below). */
@@ -225,17 +226,24 @@ async function switchTo(page: Page, session: Seeded, trigger: Trigger, scenario:
     window.addEventListener('click', input, { capture: true, once: true });
     window.addEventListener('keydown', input, { capture: true, once: true });
     const laidOut = (element: Element | null | undefined) => !!element && element.getClientRects().length > 0;
-    /** The last message's marker is inside the conversation's scroll viewport, not just somewhere in its text. */
+    /**
+     * The last message's marker itself (not its whole paragraph) lies wholly inside the conversation's
+     * scroll viewport and above the composer, which floats over the viewport's bottom (#1731 review F-2).
+     */
     const markerOnScreen = (region: Element) => {
       if (!laidOut(region) || !region.textContent?.includes(mark)) return false;
       const viewport = region.getBoundingClientRect();
+      const footer = region.parentElement?.querySelector(':scope > .chat-composer-footer');
+      const clearBottom = footer && laidOut(footer) ? Math.min(viewport.bottom, footer.getBoundingClientRect().top) : viewport.bottom;
       const walker = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent?.includes(mark)) continue;
+        const at = node.textContent?.indexOf(mark) ?? -1;
+        if (at < 0) continue;
         const range = document.createRange();
-        range.selectNodeContents(node);
-        const text = range.getBoundingClientRect();
-        return text.height > 0 && text.bottom > viewport.top && text.top < viewport.bottom;
+        range.setStart(node, at);
+        range.setEnd(node, at + mark.length);
+        const rects = Array.from(range.getClientRects()).filter(rect => rect.height > 0);
+        return rects.length > 0 && rects.every(rect => rect.top >= viewport.top && rect.bottom <= clearBottom);
       }
       return false;
     };
@@ -380,7 +388,8 @@ function writeReport(): string {
 }
 
 function meta(): Meta {
-  const git = (args: string[]) => { try { return execFileSync('git', args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
+  // Named through windowsProgram (AGENTS.md): on Windows a bare `git` could run a git.exe from the repository.
+  const git = (args: string[]) => { try { return execFileSync(windowsProgramToStart('git'), args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
   return { commit: git(['rev-parse', 'HEAD']), branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), platform: `${process.platform}-${process.arch}`, renderer: 'production (frontend/dist via vite preview)', at: new Date().toISOString() };
 }
 

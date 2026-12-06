@@ -20,14 +20,14 @@ interface Advance {
   /** Answered (the next card says it was sent, with Undo), or dismissed (nothing to say). */
   sent: boolean;
   open: (itemId: string) => void;
-  /** Nothing else waits on this surface. */
-  caughtUp: () => void;
+  /** Nothing else waits on this surface: it goes back to where the person was (T-156). */
+  nothingLeft: () => void;
   /** Puts keyboard focus in the next card once it renders (the DOM's, by default). */
   focus?: (surface: ApprovalSurface, itemId: string) => void;
 }
 
 /**
- * What a column moves on to, counts as left, and leaves "All caught up" for (T-88): a card that
+ * What a column moves on to, counts as left, and goes back for (T-88, T-156): a card that
  * waits on the person now, not dismissed, and not a reply an agent is reading or asking about
  * (Send moves past those, J14). A dismissed card still waits in Approvals and can be picked by
  * hand, but never comes back by itself.
@@ -42,14 +42,14 @@ export function canAdvanceTo(item: NotifyItem): boolean {
  * keyboard focus on its first question so the person keeps going from the keyboard. Returns it, or
  * undefined when nothing else waits.
  */
-export function advanceApproval({ surface, order, before = order, fromId, items, sent, open, caughtUp, focus = focusApprovalSoon }: Advance): string | undefined {
+export function advanceApproval({ surface, order, before = order, fromId, items, sent, open, nothingLeft, focus = focusApprovalSoon }: Advance): string | undefined {
   const byId = new Map(items.map((item) => [item.id, item]));
   const next = nextAfterAnswer(placeAnswered(order, before, fromId), fromId, (id) => {
     const item = byId.get(id);
     return item !== undefined && canAdvanceTo(item);
   });
   if (!next) {
-    caughtUp();
+    nothingLeft();
     useApprovalColumnStore.getState().noteAdvanced(surface, null);
     return undefined;
   }
@@ -65,7 +65,7 @@ export function advanceApproval({ surface, order, before = order, fromId, items,
 }
 
 /**
- * Whether keyboard focus still belongs to `surface`: in its column or "All caught up", or nowhere
+ * Whether keyboard focus still belongs to `surface`: in its column, or nowhere
  * (the card that held it just went). Focus the person put anywhere else stays there.
  */
 function ownsFocus(surface: ApprovalSurface): boolean {

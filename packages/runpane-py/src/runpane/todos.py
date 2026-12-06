@@ -305,7 +305,11 @@ def run_todos(parsed: Any) -> int:
         _set(request, "noAttachments", parsed.no_attachments)
         raw = _call(parsed, "review", request)
         result = {"ok": True, "todo": _todo_json(raw["todo"]), "approvalId": raw.get("approvalId")}
-        return _emit(parsed, result, [f"Sent for review: {format_todo_line(result['todo'])} (approval {result['approvalId']})"])
+        # The card was posted; its warnings follow, one line each, as notify's do (T-157).
+        warnings = [str(warning) for warning in raw.get("warnings") or []]
+        if warnings:
+            result["warnings"] = warnings
+        return _emit(parsed, result, [f"Sent for review: {format_todo_line(result['todo'])} (approval {result['approvalId']})", *(f"Warning: {warning}" for warning in warnings)])
     if command == "todos done":
         request = ref_request(parsed)
         _set(request, "personSaid", parsed.person_said)

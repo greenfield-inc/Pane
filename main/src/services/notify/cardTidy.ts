@@ -147,6 +147,7 @@ export function tidyCard(card: CardFields): TidiedCard | undefined {
   if (choices) tidied.choices = choices;
   if (questions) tidied.questions = questions;
   if (allLinks.length) tidied.links = allLinks;
+  if (card.summaryPage) tidied.summaryPage = card.summaryPage;
   if ([...tidied.title].length > CARD_TITLE_REFUSE) return undefined;
   const asSent: TidiedCard['asSent'] = { title };
   if (card.context !== undefined) asSent.context = card.context;
