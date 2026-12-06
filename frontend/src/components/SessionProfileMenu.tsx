@@ -52,8 +52,9 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
   const back = () => { setSubmenu(null); itemRef.current?.focus(); };
   // A profile Agent Farm no longer has can't be reloaded: the person picks one again (T-83 P3).
   const gone = session?.agentProfileGone === true;
-  // A Session with a snapshot can always reload it, even one whose lead runs in a terminal (D-9).
-  const reloadable = !!session?.agentProfile || !!session?.agentFarmSnapshot;
+  // A Session with a snapshot can always reload it, even one whose lead runs in a terminal (D-9); an Agent
+  // Farm terminal lead restarts on its profile (T-171 PR B).
+  const reloadable = !!session?.agentProfile || !!session?.agentFarmSnapshot || (!!session?.terminalLead && !session.terminalLead.refused);
   const canReload = reloadable && !gone;
   const reloadNote = !reloadable ? 'no profile' : gone ? 'profile gone' : session?.agentProfileChanged ? null : 'up to date';
   return (<>
@@ -132,7 +133,7 @@ function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, onBack, onPick 
     else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onBack(); }
     else if (event.key === 'Enter' && document.activeElement === filterRef.current) {
       event.preventDefault();
-      const first = shown.find(choice => choice.ref !== current);
+      const first = shown.find(choice => choice.ref !== current && !choice.unavailable);
       if (first) onPick(first);
     }
     // Every key stays in the submenu: the Session menu under it moves its own focus on arrows.
@@ -157,11 +158,13 @@ function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, onBack, onPick 
             className="h-7 w-full rounded-md border border-border-primary bg-surface-secondary px-2 text-[13px] text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-interactive"
           />
         </div>
+        {session.terminalLead?.refused && <p className="px-3 pb-1.5 text-[12px] text-text-tertiary" data-testid="session-switch-profile-terminal">{session.terminalLead.refused} Start a new Session with the profile, or switch this Session to chat first.</p>}
         <div ref={listRef} role="menu" aria-label="Switch profile">
           {shown.map(choice => {
             const heading = !query && choice.group === 'profiles' && lastGroup !== 'profiles';
             lastGroup = choice.group;
             const selected = choice.ref === current;
+            const unavailable = selected ? undefined : choice.unavailable;
             return (
               <div key={choice.key}>
                 {heading && <>
@@ -171,15 +174,19 @@ function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, onBack, onPick 
                 <PopoverButton
                   role="menuitemradio"
                   aria-checked={selected}
+                  // Focusable while unavailable, so arrow keys reach it and its reason is announced (T-171 PR B).
+                  aria-disabled={unavailable ? true : undefined}
+                  title={unavailable}
                   data-testid={`session-switch-choice-${choice.key}`}
-                  onClick={() => { if (!selected) onPick(choice); }}
-                  className="py-1.5"
+                  onClick={() => { if (!selected && !unavailable) onPick(choice); }}
+                  className={cn('py-1.5', unavailable && 'cursor-not-allowed')}
                 >
-                  <span className="flex items-center gap-2">
+                  <span className={cn('flex items-center gap-2', unavailable && 'opacity-50')}>
                     <ProfileAvatar profileRef={choice.avatarRef} agent={choice.agent} size={18} />
                     <span className="flex min-w-0 flex-1 flex-col leading-tight">
                       <span className="truncate text-[13px]">{choice.label}</span>
                       <span className="truncate text-[11px] text-text-tertiary">{choice.detail}</span>
+                      {unavailable && <span className="sr-only">{unavailable}</span>}
                     </span>
                     <span className="flex h-4 w-4 shrink-0 items-center justify-center">{selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}</span>
                   </span>

@@ -190,13 +190,51 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   its reply ends, and the result says so (`applied`: `now` or `after-turn`).
   `previous` is what to switch back to: for a Session without a profile, the
   profile its lead tab really started.
+- A lead that runs in a terminal (Chat tabs off, or a Session that kept its
+  terminal) switches and reloads too, when it runs `agent-farm run` natively with
+  Agent Farm's own resume (T-171). Pane saves the change on the tab
+  (`pendingRelaunch`), waits for the end of the lead's turn (so a lead can switch
+  itself; `applied` is `after-turn`), then stops it as Pause does (Ctrl+C twice)
+  and starts it again. A Switch between Claude profiles restarts it as
+  `agent-farm run <profile> --snapshot <new snapshot> --resume <id> --switch-profile`
+  (Agent Farm 0.3.2): the conversation goes on under the new profile, Agent Farm
+  prints a new launch ID, and later restarts resume that ID without the flag.
+  Claude Code ignores a new system prompt on `--resume`, so Agent Farm 0.3.3
+  (which Pane bundles) hands every resumed Claude the profile's instructions
+  through a SessionStart hook, marked as replacing any earlier ones; a Reload
+  and a switch back to an earlier profile take effect the same way. A
+  Reload restarts it as `<its command> --resume <id> --reload` (without
+  `--snapshot`, which Agent Farm won't take with `--reload`; both land on the same
+  content-addressed snapshot in the Session folder). Before anything stops, Pane
+  runs `agent-farm run <profile> --snapshot <folder> --explain` and refuses a
+  profile that wouldn't start (`SESSION_PROFILE_UNSTARTABLE`). If the restarted
+  lead prints an Agent Farm `error:` line or exits within 20 seconds without
+  printing its `AGENT_FARM_SESSION_ID` line (no launch record, no saved
+  conversation), Pane puts the tab back on its old command and snapshot, runs it
+  again in the same conversation, restores the Session's profile, and logs
+  "Switch to X failed: <reason>; back on Y". Where Pane can't see the foreground
+  process (Windows and the pty host), the restart's command ends by printing
+  `PANE_RELAUNCH_EXIT=<nonce>:<code>`, so a shell failure counts as an exit too.
+  The command is written in the lead's own shell (cmd.exe and PowerShell quote
+  differently from zsh). A change saved before a quit applies at the next start;
+  the new launch ID and the end of the change are saved in one write, so a quit
+  right after never adds `--switch-profile` to the new launch. A lead with no
+  saved launch to resume refuses the change, since it couldn't keep the
+  conversation, and so does a lead that is restarting on its last change
+  (`SESSION_PROFILE_RELAUNCH`: try again once it has restarted). A switch that starts a new conversation (Claude to Codex, or
+  between Codex profiles) stays refused for a terminal lead, as does any switch of
+  a terminal that runs a wrapper, a custom resume command or WSL
+  (`SESSION_PROFILE_TERMINAL`): switch the Session to chat first, or start a new
+  Session. The menu greys out those rows and says why (`terminalLead` on the
+  Session's summary).
 - `sessions update` doesn't change a Session's profile: a `launchCommand` that runs
   another Agent Farm profile than the one the agent starts with is refused with
   `SESSION_PROFILE_USE_SWITCH`, naming the `switch-profile` command, and nothing
   changes. A chat lead never reads the record's launch command again, so before
   this the change was accepted and silently ignored. The same profile with other
-  `--arg`s is still a launch command change, and a terminal lead that doesn't run
-  through Agent Farm yet still takes an `agent-farm run` command. `sessions get` returns the profile the
+  `--arg`s is still a launch command change, and a terminal lead that
+  switch-profile can't switch (one that doesn't run through Agent Farm, a wrapper,
+  a custom resume, WSL) still takes an `agent-farm run` command as given. `sessions get` returns the profile the
   agent really starts as `effectiveProfile` (`{ref, source}`, where `source` is
   `agentProfile`, `lead-tab` for what its lead tab starts, or `agent` for the agent
   on its own), and `launchCommandIgnored` (`{ref, next}`) when an older record's
@@ -220,11 +258,12 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   Switch profile, which take a new snapshot. The lead and tabs opened after that
   get it; agents already running keep theirs until they close. A Session whose
   lead runs in a terminal (a promoted or resumed conversation, WSL, a wrapper or
-  custom resume command, or Chat tabs off) gets a snapshot too. Its Reload profile
-  takes a new snapshot without restarting the lead, so only tabs opened afterwards
-  use it. The lead keeps the snapshot it started with, even across a Pane restart,
-  and its tab can't be closed: to run a lead on the new snapshot, start a new
-  Session. If a Reload or Switch can't save its snapshot, it changes nothing and
+  custom resume command, or Chat tabs off) gets a snapshot too. A terminal lead
+  that runs `agent-farm run` restarts on the new snapshot with Reload, as above.
+  Any other terminal lead's Reload takes a new snapshot without restarting the
+  lead (`applied`: `snapshot-only`), so only tabs opened afterwards use it; that
+  lead keeps the snapshot it started with, even across a Pane restart, and its tab
+  can't be closed: to run it on the new snapshot, start a new Session. If a Reload or Switch can't save its snapshot, it changes nothing and
   says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded."). If the snapshot
   can't be saved when the Session is created, the Session is still created
   without one. Its activity then says "No Agent Farm snapshot", and its agents
@@ -489,6 +528,19 @@ out of Pinned until it is restored. RunPane can set the same preference with
 `sessions pin` or `sessions unpin --session <id|name>`. Create JSON accepts
 `isPinned` (default false), and update JSON accepts it without changing the
 preference when omitted.
+
+**Arrow keys open chat Sessions** (Settings > Shortcuts, on by default). With a
+Session row focused, **↑** and **↓** show each chat Session as the cursor reaches
+it, and keyboard focus stays in the sidebar. A Session shown before paints at
+once; one not opened since Pane started shows its newest messages as they were
+saved, without starting its agent. The cursor *settles* when it rests on a row
+for a second, or you press **Enter** (which also moves focus into the message
+box), **Space**, start typing, or click into the Session: only then is the
+Session selected and its agent started. Passing over a Session never starts its
+agent or resumes a paused one; Enter or a click resumes it when **Resume a
+paused Pane when you open it** is on. Sessions whose agent runs in a terminal,
+Pane and project rows, the All machines view and a window showing another
+machine keep Enter. With the setting off, the arrows only move the cursor.
 
 Drag a Session up or down in Pinned, in Sessions, or in the compact rail to
 change its place; a line shows where it will land. With a Session row focused,

@@ -50,6 +50,7 @@ import { registerSetupHandlers } from './setup';
 import { registerLoopHandlers } from './loops';
 import { registerTodoHandlers } from './todos';
 import { registerProfileHandlers } from './profiles';
+import { registerAgentMessageHandlers } from './agentMessages';
 import { registerMissionControlHandlers } from './missionControl';
 import { createDaemonBridgeRouter, registerDaemonBridgeHandlers } from './daemon';
 import { registerPermissionHandlers } from './permissions';
@@ -227,6 +228,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   if (services.loopManager) registerLoopHandlers(ipcMain, services.loopManager, commandRegistry);
   registerTodoHandlers(ipcMain, services, commandRegistry);
   registerProfileHandlers(ipcMain, services, undefined, commandRegistry);
+  registerAgentMessageHandlers(ipcMain, services, commandRegistry);
   registerMissionControlHandlers(ipcMain, services, commandRegistry);
   registerOnboardingHandlers(ipcMain, services);
   registerDaemonBridgeHandlers(ipcMain, bridgeRouter);

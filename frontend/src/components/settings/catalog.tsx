@@ -177,7 +177,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Shortcuts',
     description: 'Application and terminal snippet hotkeys, and game controllers.',
     icon: Keyboard,
-    settingIds: ['keyboard-shortcuts', 'command-palette-shortcut', 'keyboard-shortcut-map', 'controller', 'kitty-keyboard', 'terminal-shortcuts'],
+    settingIds: ['keyboard-shortcuts', 'arrow-keys-open-sessions', 'command-palette-shortcut', 'keyboard-shortcut-map', 'controller', 'kitty-keyboard', 'terminal-shortcuts'],
     aliases: ['hotkeys', 'keyboard', 'keybindings', 'keybinding', 'rebind', 'remap', 'agent shortcut', 'snippets', 'kitty', 'key reporting', 'controller', 'gamepad', 'game controller', 'xbox', 'playstation', 'nintendo', 'button letters'],
   },
   {

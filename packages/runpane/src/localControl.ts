@@ -10,6 +10,7 @@ import { confirmMutation } from './daemonActions';
 import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { parseReportOptions, type NotifyChoice, type NotifySubQuestion } from './notify';
+import { waitForMessageReply } from './messages';
 import {
   CONVERSATION_ID_PATTERN,
   CONVERSATION_SOURCES,
@@ -77,6 +78,8 @@ interface OrchestrationSessionRecord {
   effectiveProfile?: { ref: string; source: 'agentProfile' | 'lead-tab' | 'agent' };
   /** The launch command names another profile than `effectiveProfile`, which nothing starts; `next` switches to it. */
   launchCommandIgnored?: { ref: string; next: string };
+  /** The lead runs in a terminal; `refused` says why it can't change profile (T-171 PR B). */
+  terminalLead?: { refused?: string };
   internalSessionId: string;
   /** Each agent's Session panel id, keyed by agent id; older Pane versions send fewer agents. */
   panelIds: JsonObject;
@@ -981,6 +984,10 @@ interface PanelInputRequest {
   source?: 'user' | 'agent';
   /** panels submit only. */
   expectReport?: boolean;
+  /** panels submit `--await-reply`: Pane holds the reply for this call from before the message is typed. */
+  awaitReply?: boolean;
+  /** panels submit `--for-person`: the person's own words, passed on; no reply line. */
+  personWords?: boolean;
 }
 
 interface PanelInputResult {
@@ -1057,6 +1064,8 @@ interface PanelSubmitResult {
   /** Epoch of the pre-dispatch journal position. */
   epoch?: string;
   ok: boolean;
+  /** T-104: the message's id when an agent's tab sent it to another agent's tab. */
+  messageId?: string;
   generation?: number;
   panelId: string;
   paneId?: string;
@@ -1616,6 +1625,7 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   agentProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, hash: boundary.string })),
   effectiveProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, source: boundary.enumeration('agentProfile', 'lead-tab', 'agent') })),
   launchCommandIgnored: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, next: boundary.nonEmptyString })),
+  terminalLead: boundary.optional(boundary.object({ refused: boundary.optional(boundary.nonEmptyString) })),
   internalSessionId: boundary.nonEmptyString,
   panelIds: boundary.jsonObject,
   launchCommand: boundary.optional(boundary.string),
@@ -2174,6 +2184,7 @@ export const panelSubmitResultSchema: BoundarySchema<PanelSubmitResult> = bounda
   nextCommand: boundary.optional(boundary.string),
   epoch: boundary.optional(boundary.string),
   generation: boundary.optional(boundary.number),
+  messageId: boundary.optional(boundary.string),
 });
 const panelSubmitComposerResultSchema: BoundarySchema<PanelSubmitComposerResult> = boundary.object({
   ok: boundary.boolean,
@@ -2671,7 +2682,7 @@ export async function runSessionsSetAgent(parsed: ParsedArgs): Promise<number> {
 const PROFILE_APPLIED = {
   now: 'its agent restarts on it now',
   'after-turn': 'its agent restarts on it when it finishes the reply it is in',
-  'snapshot-only': 'its lead runs in a terminal and keeps running as it is; tabs opened from now on take the new snapshot',
+  'snapshot-only': 'its lead runs in a terminal that doesn\'t run through Agent Farm and keeps running as it is; tabs opened from now on take the new snapshot',
 } as const satisfies Record<RunpaneSessionProfileReloadResult['applied'], string>;
 
 export async function runSessionsSwitchProfile(parsed: ParsedArgs): Promise<number> {
@@ -4354,6 +4365,16 @@ export async function runPanelsSubmit(parsed: ParsedArgs): Promise<number> {
   if (parsed.waitForResult && result.ok) {
     return waitForDispatchResult(parsed, { paneId: result.paneId, panelId: result.panelId, since: result.generation, epoch: result.epoch });
   }
+  if (parsed.awaitReply && result.ok) {
+    if (!result.messageId) {
+      throw new RunpaneError(
+        'ERR_AWAIT_REPLY_NOT_A_MESSAGE',
+        `Pane sent the text to panel ${result.panelId}, but not as an agent-to-agent message, so there is no reply to wait for.`,
+        'Run --await-reply from an agent\'s Pane tab (PANE_PANEL_ID set) to another agent\'s tab, without --source user.',
+      );
+    }
+    return waitForMessageReply(parsed, result.messageId);
+  }
 
   if (parsed.json) {
     printJson(result);
@@ -4362,6 +4383,7 @@ export async function runPanelsSubmit(parsed: ParsedArgs): Promise<number> {
     const verified = result.verifiedSubmitted ? ' verified' : ' unverified';
     console.log(`${verb} ${result.inputBytes} byte${result.inputBytes === 1 ? '' : 's'} via ${result.sequenceName} to panel ${result.panelId}.${verified}`);
     printDelivery(result.delivery);
+    if (result.messageId) console.log(`Message ${result.messageId}: the reply comes back to this tab as "reply: ${result.messageId} → …".`);
     if (result.blocked) {
       console.log(`Blocked: ${result.blocked.message}`);
     }
@@ -4675,6 +4697,7 @@ export function buildPanelInputRequest(parsed: ParsedArgs, command: 'input' | 's
     interrupt: parsed.interrupt || undefined,
     source: parsed.source === 'user' || parsed.source === 'agent' ? parsed.source : undefined,
     expectReport: command === 'submit' ? parsed.expectReport : undefined,
+    personWords: command === 'submit' && parsed.forPerson ? true : undefined,
   };
 }
 
