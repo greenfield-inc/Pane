@@ -185,7 +185,8 @@ function approvalsFrame(page: Page) {
   return page.evaluate(() => {
     const list = document.querySelector<HTMLElement>('[data-testid="approvals-queue"]');
     const beside = document.querySelector<HTMLElement>('[data-testid="approvals-beside"]');
-    const reply = document.querySelector<HTMLElement>('[data-testid="approval-reply-box"], textarea[aria-label="Reply"]');
+    // The reply field is the composer's frame (T-152), not the bare textarea inside it.
+    const reply = document.querySelector<HTMLElement>('[data-pane-part="approval-composer"]');
     if (!list || !beside || !reply) throw new Error('Approvals is missing a region');
     const probe = document.createElement('div');
     probe.style.backgroundColor = 'var(--color-window-base)';
