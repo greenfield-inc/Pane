@@ -15,6 +15,8 @@ import {
   type HandOver, type RequesterUpdate, type WakeLine,
 } from './todoMessages';
 import { clockText, durationText, isKnownZone, nextMorning, snoozeWhen } from './snoozeClock';
+import { reviewLinks } from './reviewLinks';
+import { checkReviewSummary } from './reviewSummary';
 import { SUPERVISOR, dayOf, decideSupervisorAction, lastMovedAt, reminderText, attachReminderText, stuckCardText, type SupervisorInputs } from './supervisorRules';
 import { STATUS_ORDER, deriveTodoStatus, workingTabOf } from './todoStatus';
 import { NO_WAKE, type LinkedApproval, type StoredWake, type TodoPatch, type TodoStore } from './todoStore';
@@ -52,6 +54,9 @@ export interface CreatedTodoSession {
 
 export type TypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
 
+/** A review card's References chips (T-157): the five most useful, then "+N more". */
+const REVIEW_REFERENCES_MAX = 5;
+
 export interface TodoCard {
   id: string;
   title: string;
@@ -64,6 +69,8 @@ export interface TodoCard {
   /** Text the title and subtitle sum up, shown in full on the Summary. */
   summarySections?: NotifySummarySection[];
   links?: NotifyLink[];
+  /** A review card's attachments left off its References (T-154): its "+N more" opens the to-do. */
+  moreAttachments?: number;
   todo: TodoRecord;
   kind: 'review' | 'stuck' | 'question' | 'reminder';
   /** The tab whose question this is; its answer is typed there. Absent: Pane's own card. */
@@ -1014,7 +1021,7 @@ export class TodoService extends EventEmitter {
 
   // ── Review, done, drop ──────────────────────────────────────────────────
 
-  async review(number: number, options: { summary?: string; noAttachments?: string }, actor: TodoActor): Promise<{ todo: TodoRecord; approvalId: string }> {
+  async review(number: number, options: { summary?: string; noAttachments?: string }, actor: TodoActor): Promise<{ todo: TodoRecord; approvalId: string; warnings?: string[] }> {
     const todo = this.require(number);
     this.requireOpen(todo, 'sent for review');
     const count = this.attachmentCount(todo);
@@ -1022,8 +1029,8 @@ export class TodoService extends EventEmitter {
       throw new PaneError('ERR_TODO_REVIEW_NO_ATTACHMENTS', `${todo.ref} has no attachments, so there is nothing for the person to review. Nothing was sent.`,
         `Attach what you are asking them to review (runpane todos attach ${todo.ref} <file|url>), or pass --no-attachments "<why>".`);
     }
-    const groups = this.attachmentGroups(todo);
-    const links: NotifyLink[] = groups.flatMap(group => group.attachments).slice(0, 6).map(attachment => /^https?:/.test(attachment.target) ? { label: attachment.label.slice(0, 80), url: attachment.target } : { label: attachment.label.slice(0, 80), path: attachment.target });
+    // References only (T-154): each file once, the plan, PR and explainer first, at most five (T-157); "+N more" opens the to-do.
+    const { links, more } = reviewLinks(this.attachmentGroups(todo), REVIEW_REFERENCES_MAX);
     // Asking again replaces the open review card, so one waits (T-19).
     const reviewTitle = `Review ${todo.ref}: `;
     for (const open of this.store.waitingApprovals()) {
@@ -1031,15 +1038,18 @@ export class TodoService extends EventEmitter {
       if (open.linked && open.todoNumber === number && open.title.startsWith(reviewTitle)) this.host.closeCard(open.id, 'Replaced by a newer review request');
     }
     const id = randomUUID();
-    const context = [options.summary?.trim(), count === 0 ? `No attachments: ${options.noAttachments?.trim()}` : `Attachments: ${groups.flatMap(group => group.attachments).map(attachment => `${attachment.kind} · ${attachment.label}`).join('; ')}`].filter(Boolean).join('\n\n');
+    // The subtitle is the agent's summary; the attachments show as References, never listed in it.
+    const context = [options.summary?.trim(), count === 0 ? `No attachments: ${options.noAttachments?.trim()}` : undefined].filter(Boolean).join('\n\n') || undefined;
     const updated = this.progress(todo, { state: 'in_review', ...this.endWake(number, `${this.actorName(actor)} asked for your review`) });
     this.event(updated, `${this.actorName(actor)} asked for your review${options.summary ? `: ${options.summary.trim()}` : ''}`, 'agent', this.actorName(actor));
     this.notifyRequester(updated, 'review');
-    void this.host.ask({ id, title: `Review ${todo.ref}: ${todo.title}`, context, choices: ['Accept', 'Ask for changes'], links, todo: updated, kind: 'review' })
+    void this.host.ask({ id, title: `Review ${todo.ref}: ${todo.title}`, context, choices: ['Accept', 'Ask for changes'], links, moreAttachments: more, todo: updated, kind: 'review' })
       .then(result => this.onReviewAnswered(number, result))
       .catch(error => this.host.log(`[Todos] ${todo.ref} review failed`, error));
     this.changed();
-    return { todo: updated, approvalId: id };
+    // Posted anyway; the agent hears what would make the card decidable on its own (T-157).
+    const warnings = checkReviewSummary(options.summary);
+    return warnings.length ? { todo: updated, approvalId: id, warnings } : { todo: updated, approvalId: id };
   }
 
   private onReviewAnswered(number: number, result: NotifyResult): void {

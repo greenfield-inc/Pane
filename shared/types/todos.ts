@@ -457,7 +457,8 @@ export interface RunpaneTodoDetachResult { ok: true; todo: string; detached: num
 /** `warnings`: the card check's softer misses (as `runpane notify` prints them); present only when there are some. */
 export interface RunpaneTodoAskResult { ok: true; todo: string; routedTo: 'requester' | 'person'; approvalId: string | null; warnings?: string[] }
 export interface RunpaneTodoCommentResult { ok: true; todo: string; activityId: number; warnings?: string[] }
-export interface RunpaneTodoReviewResult { ok: true; todo: RunpaneTodo; approvalId: string }
+/** Review `warnings`: what would make the review card decidable on its own (T-157); it was posted anyway. */
+export interface RunpaneTodoReviewResult { ok: true; todo: RunpaneTodo; approvalId: string; warnings?: string[] }
 export interface RunpaneTodoArchiveResult { ok: true; todo: string; archived: string[]; kept: Array<{ name: string; reason: string }>; sessionArchived: boolean }
 export interface RunpaneTodoStartResult { ok: true; todo: RunpaneTodo; queued: boolean }
 

@@ -110,6 +110,11 @@ export interface NotifyTodoLink {
    * machines; on screen a link is matched with the card's `machineId`. Absent from older machines.
    */
   installId?: string;
+  /**
+   * A review card's attachments left off its References (T-154), shown as "+N more", which opens
+   * the to-do's page. Absent or 0: every attachment is a reference.
+   */
+  moreAttachments?: number;
 }
 
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */

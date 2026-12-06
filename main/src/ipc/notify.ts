@@ -234,6 +234,7 @@ const todoLinkSchema = boundary.object({
   title: boundary.string,
   kind: boundary.optional(boundary.enumeration('review', 'stuck', 'question', 'reminder')),
   installId: boundary.optional(boundary.string),
+  moreAttachments: boundary.optional(boundary.number),
 });
 /**
  * A card's to-do link, read on its own (T-51): one this Pane can't read (a newer machine's kind, say) leaves the

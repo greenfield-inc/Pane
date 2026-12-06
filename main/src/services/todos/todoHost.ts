@@ -168,6 +168,7 @@ export function createTodoHost(services: AppServices, commandRegistry: PaneComma
             : { ui: 'ask', title: card.title, context: card.context, links: card.links };
       if (card.summarySections?.length) question.summarySections = card.summarySections;
       question.todo = { number: card.todo.number, title: card.todo.title, kind: card.kind };
+      if (card.moreAttachments) question.todo.moreAttachments = card.moreAttachments;
       const installId = services.configManager.getConfig().machineId;
       if (installId) question.todo.installId = installId;
       return queue.ask({ id: card.id, question, source });

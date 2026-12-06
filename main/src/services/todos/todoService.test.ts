@@ -93,6 +93,36 @@ describe('TodoService', () => {
       expect(host.cards[0].context).toContain('No attachments: a one-line config change');
     });
 
+    it('puts only the summary in a review card’s subtitle, and its attachments once each as References, plan and PR first (T-154)', async () => {
+      const todo = await service.create({ title: 'Switching' }, person);
+      for (const target of ['/r/a.md', '/r/b.md', '/r/c.md', '/r/d.md', '/r/a.md', '/r/plan.html', '/r/switching-explainer.html']) {
+        now += 1000;
+        service.attach(todo.number, { target }, { kind: 'agent' });
+      }
+      now += 1000;
+      service.attach(todo.number, { target: 'https://github.com/o/r/pull/7' }, { kind: 'agent' });
+      const summary = 'Switching is instant on every machine.\nTry it: arrow to the other Mac.\nAccept means: the switching PR merges; nothing blocks it.';
+      const result = await service.review(todo.number, { summary }, { kind: 'agent' });
+      const card = host.cards[0];
+      expect(card.context).toBe(summary);
+      // The five most useful (T-157); the rest are on the to-do's page.
+      expect(card.links?.map(link => link.label)).toEqual(['plan.html', 'PR #7', 'switching-explainer.html', 'a.md', 'd.md']);
+      expect(card.moreAttachments).toBe(2);
+      expect(result.warnings).toBeUndefined();
+    });
+
+    it('warns, and still posts, when a review summary can’t be decided from alone (T-157)', async () => {
+      const todo = await service.create({ title: 'Switching' }, person);
+      service.attach(todo.number, { target: '/r/plan.html' }, { kind: 'agent' });
+      const result = await service.review(todo.number, { summary: 'Merge after T-87.' }, { kind: 'agent' });
+      expect(host.cards).toHaveLength(1);
+      expect(result.warnings).toEqual([
+        expect.stringContaining('no "Try it:" line'),
+        expect.stringContaining('no "Accept means:" line'),
+        expect.stringContaining('names T-87 only by id'),
+      ]);
+    });
+
     it('a sub-to-do’s attachment satisfies its parent’s review check', async () => {
       const parent = await service.create({ title: 'Parent' }, person);
       const sub = await service.create({ title: 'Sub', parentNumber: parent.number }, person);

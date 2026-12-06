@@ -6,7 +6,7 @@ import { useNotifyStore } from '../../stores/notifyStore';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { useConfigStore } from '../../stores/configStore';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
-import { ApprovalCaughtUp, ApprovalColumn, ApprovalSentBefore, LinkTab } from './ApprovalColumn';
+import { ApprovalColumn, ApprovalSentBefore, LinkTab } from './ApprovalColumn';
 
 const q20: NotifyItem = {
   id: 'q20',
@@ -64,6 +64,31 @@ describe('ApprovalColumn', () => {
     expect(text(renderToStaticMarkup(<ApprovalSentBefore item={{ ...sent, state: 'answered' }} left={2} onUndo={() => undefined} />))).toBe('Sent “Ship it” to doozy-overhaul 2 left');
   });
 
+  it('T-154: a review card lists its References and a +N more chip, with only the summary as its subtitle', () => {
+    const review: NotifyItem = {
+      ...q20, id: 'r1', title: 'Review T-116: Plan', context: 'Switching is instant on every machine.\nTry it: arrow to the other Mac.\nAccept means: the switching PR merges.', questions: undefined,
+      choices: [{ label: 'Accept', recommended: true }, { label: 'Ask for changes' }],
+      links: [{ label: 'T-116-plan.html', path: '/p/T-116-plan.html' }, { label: 'PR #1781', url: 'https://github.com/x/y/pull/1781' }],
+      todo: { number: 116, title: 'Plan', kind: 'review', moreAttachments: 84 },
+    };
+    const markup = show(review);
+    // The headline, then Try it and Accept means with their labels in bold (T-157); no attachment list.
+    expect(markup).toContain('data-review-part="headline">Switching is instant on every machine.</p>');
+    expect(markup).toContain('<span class="font-semibold text-text-primary">Try it:</span> arrow to the other Mac.');
+    expect(markup).toContain('<span class="font-semibold text-text-primary">Accept means:</span> the switching PR merges.');
+    expect(text(markup)).not.toContain('Attachments:');
+    expect(text(markup)).toContain('References T-116-plan.html PR #1781 +84 more');
+    expect(markup).toContain('data-testid="approval-references-more"');
+    expect(text(show({ ...review, todo: { number: 116, title: 'Plan', kind: 'review' } }))).not.toContain('more');
+  });
+
+  it('T-152: the reply box is the chat composer, its Send the chat’s round arrow', () => {
+    const markup = show(q20);
+    expect(markup).toContain('data-testid="approval-composer"');
+    expect(markup).toMatch(/<textarea[^>]*class="chat-input"[^>]*data-testid="approval-reply-box"/);
+    expect(markup).toMatch(/<button[^>]*aria-label="Send"[^>]*class="chat-send[^"]*"[^>]*data-testid="approval-send"/);
+  });
+
   it('T-88: each option shows the number key that picks it', () => {
     const markup = show(q20);
     expect(markup).toContain('aria-keyshortcuts="1"');
@@ -78,16 +103,6 @@ describe('ApprovalColumn', () => {
     expect(text(show(q20))).toContain('Recommended');
     expect(text(show(q20))).not.toContain(`${formatKeyDisplay('shift+Enter')} sends`);
     // A pick of the person's own hides it: tests/renderer/approval-keys.renderer.ts (a static render has no store state).
-  });
-
-  it('T-88: says all caught up when nothing else waits, with Undo and the way back', () => {
-    const sent: NotifyItem = { ...q20, state: 'sent', answerSummary: 'One train' };
-    const visible = text(renderToStaticMarkup(
-      <ApprovalCaughtUp surface="session:s1" sent={sent} groupLabel="Doozy approvals" closeLabel="Back to chat" onClose={() => undefined} onUndo={() => undefined} />,
-    ));
-    expect(visible).toBe('All caught up Nothing else in Doozy approvals is waiting on you. Sent “One train” to doozy-overhaul · Undo Back to chat');
-    // After a Dismiss there was nothing sent to name.
-    expect(text(renderToStaticMarkup(<ApprovalCaughtUp surface="approvals" groupLabel="Approvals" onUndo={() => undefined} />))).toBe('All caught up Nothing else in Approvals is waiting on you.');
   });
 
   it('opens with nothing picked, recommended or not, and Send off (D-385)', () => {

@@ -302,7 +302,9 @@ export function registerTodoHandlers(ipcMain: IpcMainHandleLike, services: TodoH
   register('runpane:todos:review', async (value: PaneCommandValue): Promise<RunpaneTodoReviewResult> => {
     const request = decodeBoundary(value, boundary.object({ todo: boundary.string, summary: optionalString, noAttachments: optionalString, ...callerField }));
     const result = await service().review(requireRef(request.todo), { summary: request.summary, noAttachments: request.noAttachments }, agentActor(request.callerPanelId));
-    return { ok: true, todo: runpaneTodo(service(), result.todo.number), approvalId: result.approvalId };
+    const reply: RunpaneTodoReviewResult = { ok: true, todo: runpaneTodo(service(), result.todo.number), approvalId: result.approvalId };
+    if (result.warnings?.length) reply.warnings = result.warnings;
+    return reply;
   });
 
   register('runpane:todos:done', (value: PaneCommandValue): RunpaneTodoResult => {

@@ -187,6 +187,11 @@ export interface ParsedArgs {
    * Unset leaves it to the daemon, which expects one for work an agent sent.
    */
   expectReport?: boolean;
+  /** `sessions switch-profile` (T-171): the Agent Farm profile, its variant, the new-conversation consent and the stale-read guard. */
+  switchProfile?: string;
+  switchVariant?: string;
+  newConversation?: boolean;
+  expectedRevision?: number;
   /** inbox ack: clear every item of the Session. */
   all?: boolean;
   /** inbox ack: the item ids to clear. */
@@ -329,6 +334,10 @@ const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolea
 const AUTOPILOT_ITEM_COMMANDS = new Set(['autopilot answer', 'autopilot close', 'autopilot rewrite']);
 /** Flags only some commands own; on any other they are refused rather than ignored. */
 const FLAG_OWNERS = new Map<string, readonly string[]>([
+  ['--profile', ['sessions switch-profile']],
+  ['--variant', ['sessions switch-profile']],
+  ['--new-conversation', ['sessions switch-profile']],
+  ['--expect-revision', ['sessions switch-profile']],
   ['--relays', ['notify']],
   ['--about-session', ['notify']],
   ['--questions', ['notify', 'report', 'todos ask', 'todos comment']],
@@ -1089,6 +1098,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
     parsed.handoffTemplate = true;
     return;
   }
+  if (flag === '--new-conversation') {
+    parsed.newConversation = true;
+    return;
+  }
   if (flag === '--expect-report' || flag === '--no-expect-report') {
     const expectReport = flag === '--expect-report';
     if (parsed.expectReport === !expectReport) throw new Error('Pass either --expect-report or --no-expect-report, not both.');
@@ -1293,6 +1306,18 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--tool-command') {
     parsed.toolCommand = value;
+    return;
+  }
+  if (flag === '--profile') {
+    parsed.switchProfile = value;
+    return;
+  }
+  if (flag === '--variant') {
+    parsed.switchVariant = value;
+    return;
+  }
+  if (flag === '--expect-revision') {
+    parsed.expectedRevision = parseNonNegativeIntegerFlag(flag, value);
     return;
   }
   if (flag === '--agent-farm') {
