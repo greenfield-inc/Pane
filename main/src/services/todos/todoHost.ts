@@ -159,9 +159,14 @@ export function createTodoHost(services: AppServices, commandRegistry: PaneComma
         ? { name: owner?.name ?? card.todo.ref, agent: owner?.agent ?? 'Agent', paneId: asker.sessionId, panelId: asker.id }
         : { name: card.todo.ref, agent: 'Pane' };
       if (!asker && owner) source.session = { id: owner.id, name: owner.name, paneId: owner.ownPaneId };
-      const question: NotifyQuestion = card.choices.length > 0
-        ? { ui: 'options', title: card.title, context: card.context, choices: card.choices.map((label, index) => ({ label, recommended: index === 0 })), links: card.links }
-        : { ui: 'ask', title: card.title, context: card.context, links: card.links };
+      const question: NotifyQuestion = card.questions?.length
+        ? { ui: 'options', title: card.title, context: card.context, questions: card.questions, links: card.links }
+        : card.options?.length
+          ? { ui: 'options', title: card.title, context: card.context, choices: card.options, links: card.links }
+          : card.choices.length > 0
+            ? { ui: 'options', title: card.title, context: card.context, choices: card.choices.map((label, index) => ({ label, recommended: index === 0 })), links: card.links }
+            : { ui: 'ask', title: card.title, context: card.context, links: card.links };
+      if (card.summarySections?.length) question.summarySections = card.summarySections;
       question.todo = { number: card.todo.number, title: card.todo.title, kind: card.kind };
       if (card.moreAttachments) question.todo.moreAttachments = card.moreAttachments;
       const installId = services.configManager.getConfig().machineId;
