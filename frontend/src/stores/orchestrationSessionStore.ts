@@ -256,6 +256,8 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     set(state => ({ selectedSessionId: intended.id, cursorSessionId: undefined, quietSessionId: resume ? undefined : intended.id, selectionRevision: state.selectionRevision + 1, availability: 'ready', error: null, selectionError: null }));
     try {
       const result = await openSessionView({ sessionId: intended.id, internalSessionId: intended.internalSessionId, hostId }, { select: true, resume });
+      // `resume: false` leaves it to main: a chat main started (it was not paused there) is not quiet (#1777 review F-2).
+      if (!resume && result.chat && result.chat.status !== 'stopped' && get().quietSessionId === intended.id) set({ quietSessionId: undefined });
       // A list that landed meanwhile (a rename, an archive) is newer than this one: keep it.
       if (generation === operationGeneration && result.list && listsApplied === listsBefore) {
         refreshSequence += 1;
