@@ -10,7 +10,7 @@ import { invokeChannel, useDaemon } from '@/daemon';
 import { addChatImage } from '@/features/chatTab/chatAddedImages';
 import { chatImageProblem } from '@/features/chatTab/chatComposer';
 import { useTheme } from '@/theme';
-import { Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { failureHaptic, Icon, pressedOpacity, Skeleton, SkeletonSwap, Text } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
 /** Frames over the phone's connection: about twice a second while the tab is shown. */
@@ -140,6 +140,13 @@ export function DeviceTab({ panel, panels }: { panel: ToolPanel; panels: readonl
       setNotice('The screenshot did not work. Try again.');
     }
   };
+  /** Take over, or hand the device back; a refusal shows where the device's name does. */
+  const setDriver = (by: 'person' | 'agent') => {
+    invokeChannel(client, 'devices:driver', [panel.id, by]).catch(() => {
+      failureHaptic();
+      setNotice(by === 'person' ? 'Taking over did not work. Try again.' : 'Handing the device back did not work. Try again.');
+    });
+  };
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(undefined), 4_000);
@@ -196,7 +203,7 @@ export function DeviceTab({ panel, panels }: { panel: ToolPanel; panels: readonl
       {controls && driver && (
         <View testID="device-driver" style={[styles.chip, { borderColor: driver.by === 'agent' ? colors.accent : colors.border }]}>
           <Text variant="footnote" numberOfLines={1}>{driver.by === 'person' ? (driver.agentWaiting ? `You're driving · ${driver.agentWaiting} is waiting` : "You're driving") : `${driver.agent} is driving`}</Text>
-          <Pressable testID="device-driver-action" accessibilityRole="button" onPress={() => { void invokeChannel(client, 'devices:driver', [panel.id, driver.by === 'person' ? 'agent' : 'person']).catch(() => undefined); }}>
+          <Pressable testID="device-driver-action" accessibilityRole="button" hitSlop={10} onPress={() => setDriver(driver.by === 'person' ? 'agent' : 'person')} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
             <Text variant="footnote" style={{ color: colors.accentText }}>{driver.by === 'person' ? `Hand to ${driver.agentWaiting ?? agentTab?.agent ?? 'agent'}` : 'Take over'}</Text>
           </Pressable>
         </View>

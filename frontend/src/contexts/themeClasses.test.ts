@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { THEME_CLASSES } from './themeContextValue';
+import { SHARP_THEMES } from '../../../shared/theme/themeCatalog';
 
 /**
  * frontend/index.html stamps the theme classes before React loads (to avoid a
@@ -43,5 +44,13 @@ describe('index.html theme bootstrap', () => {
     for (const [theme, classes] of Object.entries(THEME_CLASSES)) {
       expect(['light', 'dark'], `${theme} must start with a base class`).toContain(classes[0]);
     }
+  });
+
+  it('keeps the bootstrap list of sharp themes equal to the catalog, so the first frame draws the right window base', () => {
+    const list = /const sharpThemes = \[([^\]]*)\];/.exec(INDEX_HTML);
+    expect(list).not.toBeNull();
+    const sharp = [...(list?.[1] ?? '').matchAll(/'([\w-]+)'/g)].map((m) => m[1]);
+    expect(sharp.sort()).toEqual([...SHARP_THEMES].sort());
+    expect(INDEX_HTML).toContain("setAttribute('data-pane-base'");
   });
 });

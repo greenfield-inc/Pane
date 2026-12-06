@@ -13,6 +13,8 @@ export interface ControllerTarget {
   insertText(text: string): void;
   /** Y: the chat's Send, or Enter on its own in a terminal. */
   send(): void;
+  /** "Send when I stop" may send here: a chat, or a terminal running an agent. A plain shell never gets Enter by itself. */
+  sendsOnStop(): boolean;
   jumpToBottom(): void;
   /** The D-pad, A and the key pad's keys; terminals only. */
   pressKey?(key: TerminalKey): void;
@@ -58,15 +60,39 @@ export function useControllerTarget(ref: RefObject<Element | null>, target: Cont
       kind,
       insertText: text => latest.current.insertText(text),
       send: () => latest.current.send(),
+      sendsOnStop: () => latest.current.sendsOnStop(),
       jumpToBottom: () => latest.current.jumpToBottom(),
       pressKey: key => latest.current.pressKey?.(key),
     });
   }, [ref, panelId, kind]);
 }
 
+/** The target a tab registered, whether or not it has focus: the one its own mic writes into. */
+export function controllerTargetFor(panelId: string): ControllerTarget | null {
+  let found: ControllerTarget | null = null;
+  for (const [element, target] of targets) {
+    if (target.panelId !== panelId) continue;
+    // A tab drawn in two places (or registered again) answers with the one on screen.
+    if (element.isConnected && isShown(element)) return target;
+    found ??= target;
+  }
+  return found;
+}
+
 function isShown(element: Element): boolean {
   const rect = element.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
+}
+
+/** Whether tab `panelId` is on screen, behind another tab ('hidden'), or closed ('gone'). */
+export function controllerTargetPresence(panelId: string): 'shown' | 'hidden' | 'gone' {
+  let presence: 'hidden' | 'gone' = 'gone';
+  for (const [element, target] of targets) {
+    if (target.panelId !== panelId) continue;
+    if (element.isConnected && isShown(element)) return 'shown';
+    presence = 'hidden';
+  }
+  return presence;
 }
 
 /** The target focus is in, else the one in the focused split of the main area. */

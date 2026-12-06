@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hold menu, a pinned Pane: a pin. Drawn white: the hold menu tints it (HoldMenu.kt). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp"
+  android:height="24dp"
+  android:viewportWidth="24"
+  android:viewportHeight="24">
+  <path android:fillColor="#FFFFFFFF" android:pathData="M8,3h8v2l-1,1v5l3,3v2h-5v6l-1,1l-1,-1v-6h-5v-2l3,-3v-5l-1,-1z" />
+</vector>

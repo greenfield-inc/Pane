@@ -13,6 +13,7 @@ import { DeviceLifecycle, type DeviceRecord } from './deviceLifecycle';
 import { probeDevices, type DeviceCapabilities, type ProbeEnvironment } from './deviceProbe';
 import { LiveFrames } from './deviceStream';
 import { getShellPath } from '../../utils/shellPath';
+import { windowsCommandShell } from '../../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
 
@@ -152,7 +153,7 @@ export class DeviceService {
     this.node = options.node ?? paneNode();
     this.helpers = new DeviceHelpers({ root: options.root, findExecutable: options.findExecutable, machineName: options.machineName });
     this.lifecycle = new DeviceLifecycle({ now: this.now, cap: () => Math.min(4, Math.max(1, options.maxBooted())) });
-    this.jobs = new DeviceJobs({ shell: () => process.platform === 'win32' ? { executable: 'cmd.exe', args: (command) => ['/d', '/s', '/c', `"${command}"`], verbatim: true } : { executable: process.env.SHELL || '/bin/sh', args: (command) => ['-lc', command] } });
+    this.jobs = new DeviceJobs({ shell: () => process.platform === 'win32' ? { executable: windowsCommandShell(), args: (command) => ['/d', '/s', '/c', `"${command}"`], verbatim: true } : { executable: process.env.SHELL || '/bin/sh', args: (command) => ['-lc', command] } });
     const saved = this.readState();
     for (const [id, made] of Object.entries(saved.made)) for (const paneId of made.users) this.lifecycle.restoreUser(id, paneId);
     // Only a device whose boot Pane recorded counts as Pane's: an older list without boots does not.
@@ -1111,7 +1112,7 @@ export class DeviceService {
     if (!capabilities.android.ready || !/^Pane_Android(_\d+)?$/.test(name)) throw new PaneError('ERR_DEVICE_REMOVE_FAILED', `Pane could not delete ${name}: it deletes only its own emulators, with the Android SDK's avdmanager.`, 'Delete it in Android Studio\'s Device Manager.');
     const env = capabilities.android.javaHome ? { ...process.env, JAVA_HOME: capabilities.android.javaHome } : process.env;
     try {
-      if (process.platform === 'win32') await execFileAsync('cmd.exe', ['/d', '/s', '/c', `"${capabilities.android.avdmanager}" delete avd -n ${name}`], { env, timeout: 120_000, windowsVerbatimArguments: true });
+      if (process.platform === 'win32') await execFileAsync(windowsCommandShell(), ['/d', '/s', '/c', `"${capabilities.android.avdmanager}" delete avd -n ${name}`], { env, timeout: 120_000, windowsVerbatimArguments: true });
       else await execFileAsync(capabilities.android.avdmanager, ['delete', 'avd', '-n', name], { env, timeout: 120_000 });
     } catch (cause) {
       throw new PaneError('ERR_DEVICE_REMOVE_FAILED', `Pane could not delete ${name}: ${reasonOf(cause)}`, 'Try `runpane devices free --all` again in a minute.');

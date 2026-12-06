@@ -157,7 +157,7 @@ export function SupportPaneDialog({ isOpen, onClose }: SupportPaneDialogProps) {
       closeOnEscape
       showCloseButton
     >
-      <div className="p-6 border-b border-border-primary">
+      <div className="pane-glass-divider p-6 border-b border-border-primary">
         <div className="flex items-center">
           <img src={paneLogo} alt="Pane" className="h-10 w-10 mr-3" />
           <h1 className="text-lg font-semibold text-text-primary">Support Pane</h1>
@@ -684,7 +684,7 @@ export default function OnboardingDialog({ isOpen, onClose, fromHome = false }: 
     if (isPairing) return <PairPhoneDialog isOpen onClose={onClose} />;
     return (
       <Modal ariaLabel="Take your agents with you" isOpen={isOpen} onClose={onClose} size="md" initialFocusRef={titleRef} closeOnOverlayClick={false}>
-        <div className="p-6 border-b border-border-primary">
+        <div className="pane-glass-divider p-6 border-b border-border-primary">
           <div className="flex items-center">
             <img src={paneLogo} alt="Pane" className="h-10 w-10 mr-3" />
             <h1 ref={titleRef} tabIndex={-1} className="text-lg font-semibold text-text-primary outline-none">Take your agents with you</h1>
@@ -737,7 +737,7 @@ export default function OnboardingDialog({ isOpen, onClose, fromHome = false }: 
         closeOnEscape={fromHome}
         showCloseButton={fromHome}
       >
-        <div className="p-6 border-b border-border-primary">
+        <div className="pane-glass-divider p-6 border-b border-border-primary">
           <div className="flex items-center">
             <img src={paneLogo} alt="Pane" className="h-10 w-10 mr-3" />
             <h1 ref={titleRef} tabIndex={-1} className="text-lg font-semibold text-text-primary outline-none">
@@ -783,7 +783,7 @@ export default function OnboardingDialog({ isOpen, onClose, fromHome = false }: 
       closeOnEscape={fromHome}
       showCloseButton={fromHome}
     >
-      <div className="p-6 border-b border-border-primary">
+      <div className="pane-glass-divider p-6 border-b border-border-primary">
         <div className="flex items-center">
           <img src={paneLogo} alt="Pane" className="h-10 w-10 mr-3" />
           <h1 ref={titleRef} tabIndex={-1} className="text-lg font-semibold text-text-primary outline-none">Open your project</h1>
