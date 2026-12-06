@@ -135,6 +135,8 @@ runpane sessions update --session <id|name> --from-json <path|-> [--json] [--pan
 runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]
+runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]
+runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]
 runpane sessions detach --session <id|name> [--pane <pane-id>] [--json] [--pane-dir <path>]
 runpane sessions overview --session <id|name> [--json] [--pane-dir <path>]
@@ -150,7 +152,7 @@ runpane loops run --loop <loop-id> --yes --json
 runpane todos create "Keyboard sheet" --done-when "Sheet opens with ?" --repo pane --json
 runpane todos attach T-12 tmp/plan/cover-sheet.html --kind plan --json
 runpane todos ask T-12 "Should the sheet list chat shortcuts too?" --json
-runpane todos review T-12 --summary "Ready; see the PR." --json
+runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\nTry it: press ? in a chat.\nAccept means: the sheet PR merges; nothing blocks it.' --json
 runpane todos snooze T-12 --until tomorrow --note "Check Sentry after the deploy" --json
 runpane agents start --repo active --name fix-login --agent claude --prompt "Fix the login redirect" --yes --json
 runpane agents start --pane <pane-id> --agent codex --prompt "Review the PR from this branch and report findings" --yes --json
@@ -265,6 +267,8 @@ The desktop app treats one consumer name specially: while a `runpane watch --as 
 `sessions pin` and `sessions unpin` set the Session pin star through the existing UI update path. Create JSON accepts `isPinned` (default false); update JSON preserves the pin when the field is omitted.
 
 `sessions set-agent` switch the durable terminal agent for a named Session.
+
+`sessions switch-profile` and `sessions reload-profile` switch or reload the Agent Farm profile a Session's agent runs, as its right-click menu does, from Pane on the computer the Session runs on. A switch that starts a new conversation needs `--new-conversation`; the agent restarts when it finishes the reply it is in (`applied`). `sessions update` refuses a `launchCommand` that runs another profile with SESSION_PROFILE_USE_SWITCH, and `sessions get` returns the profile the agent really starts as `effectiveProfile`.
 
 `sessions associate` associate a user-visible Pane with a named Session.
 
@@ -407,6 +411,10 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `panels screen`: Read a compact current-screen view from a terminal panel.
 - `panels input`: Send input bytes to a terminal panel.
 - `panels submit`: Send and submit text to a terminal panel, including idle agent composers.
+- `reply`: Answer a message another agent sent you: Pane types the reply into the sender's tab.
+- `messages list`: List the agent-to-agent messages this tab sent or received, newest first.
+- `messages show`: Show one agent-to-agent message and its replies.
+- `messages wait`: Wait for the reply to a message you sent, and print it.
 - `panels submit-composer`: Submit an agent composer using the panel-appropriate key sequence.
 - `panels wait`: Wait for a terminal panel to initialize, become ready/idle, or contain text.
 - `panels resume`: Restart a stopped terminal panel in place, resuming its agent's conversation.
@@ -452,6 +460,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `sessions get`: Read one durable named orchestration Session.
 - `sessions update`: Update a Session overview from structured JSON; isPinned sets the UI pin star.
 - `sessions set-agent`: Switch the durable terminal agent for a named Session.
+- `sessions switch-profile`: Switch the Agent Farm profile a Session's agent runs, as the Session's Switch profile menu does.
+- `sessions reload-profile`: Reload a Session's profile: its agent takes the profile's current files and keeps its conversation.
 - `sessions associate`: Associate a user-visible Pane with a named Session.
 - `sessions detach`: Detach a Pane from a named Session.
 - `sessions overview`: Read a live status, activity, git, and pull request overview for a named Session.
@@ -586,7 +596,11 @@ runpane panels list --pane <pane-id> [--json] [--pane-dir <path>]
 runpane panels output --panel <panel-id> [--limit <count>] [--json] [--pane-dir <path>]
 runpane panels screen --panel <panel-id> [--limit <count>] [--json] [--pane-dir <path>]
 runpane panels input --panel <panel-id> (--text <text>|--keys <name,...>|--input-file <path|->) [--source user|agent] --yes [--json] [--pane-dir <path>]
-runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--source user|agent] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json] [--pane-dir <path>]
+runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--source user|agent] [--expect-report|--no-expect-report] [--for-person] [--wait|--await-reply] [--timeout <duration>] --yes [--json] [--pane-dir <path>]
+runpane reply <message> <text> [--input-file <path|->] [--json] [--pane-dir <path>]
+runpane messages list [--panel <panel-id>] [--all] [--limit <count>] [--json] [--pane-dir <path>]
+runpane messages show <message> [--json] [--pane-dir <path>]
+runpane messages wait <message> [--timeout <duration>] [--json] [--pane-dir <path>]
 runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json] [--pane-dir <path>]
 runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json] [--pane-dir <path>]
 runpane panels resume --panel <panel-id> [--wait-ready] [--ready-timeout-ms <ms>] --yes [--json] [--pane-dir <path>]
@@ -642,6 +656,8 @@ runpane sessions create --from-json <path|-> [--json] [--pane-dir <path>]
 runpane sessions get --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions update --session <id|name> --from-json <path|-> [--json] [--pane-dir <path>]
 runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]
+runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]
+runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions associate --session <id|name> --pane <pane-id> [--json] [--pane-dir <path>]
 runpane sessions detach --session <id|name> [--pane <pane-id>] [--json] [--pane-dir <path>]
 runpane sessions overview --session <id|name> [--json] [--pane-dir <path>]
@@ -915,6 +931,9 @@ These flags are consumed by local daemon-control commands:
 --person-said <words>
 --until <time>
 --todo <T-n>
+--profile <ref>
+--variant <name>
+--expect-revision <n>
 --json
 --wait-ready
 --no-focus
@@ -960,6 +979,9 @@ These flags are consumed by local daemon-control commands:
 --escalate
 --remind-me
 --web
+--await-reply
+--for-person
+--new-conversation
 ```
 
 `runpane doctor --json`, `runpane repos list`, `runpane panes ...`, and `runpane panels ...` commands use or describe the local framed daemon socket/pipe for a running Pane app. `--pane-dir` points the wrapper at a non-default Pane data directory, such as `PANE_DIR=~/.pane_test` in development. `runpane agent-context` is local/offline and can be used before Pane is running. `agent-context` and `version` accept and ignore `--pane-dir`, so one `--pane-dir` can be passed to every runpane command. In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`. From WSL, if the user runs Windows Pane, use Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane`), which reaches the Windows named-pipe daemon through WSL interop; older Pane builds need `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane ...'`.

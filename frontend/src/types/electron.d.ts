@@ -57,6 +57,8 @@ import type {
   OrchestrationAssociationInput,
   OrchestrationSessionCreateInput,
   OrchestrationSessionListResult,
+  OrchestrationSessionOpenOptions,
+  OrchestrationSessionOpenResult,
   OrchestrationSessionSummary,
   OrchestrationSessionArchivePreview,
   OrchestrationSessionArchiveResult,
@@ -86,6 +88,7 @@ import type { RelayLinkOpenedEvent, RelayPairedEvent, RelayStatus } from '../../
 import type { StartLinkAnswer, StartLinkRequest } from '../../../shared/types/startLinks';
 import type { UpdateCapabilities } from '../../../shared/types/updater';
 import type { SessionImportProgress, SessionImportRunResult, SessionImportScan } from '../../../shared/types/sessionImport';
+import type { AgentMessageRecord } from '../../../shared/types/agentMessages';
 import type { TodoAction, TodoActionResult, TodoCreateInput, TodoDetail, TodoRecord, TodosSnapshot } from '../../../shared/types/todos';
 import type {
   ProjectDashboardData,
@@ -328,6 +331,10 @@ interface ElectronAPI {
     select: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>>;
     create: (input: OrchestrationSessionCreateInput) => Promise<IPCResponse<OrchestrationSessionView<Session>>>;
     get: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionView<Session>>>;
+    /** Reads a Session to show it, changing nothing and starting no agent (T-87). */
+    peek?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>>;
+    /** `get`, its tabs, layout and chat in one call; starts the chat's agent, and with `select` saves the selection. */
+    open?: (selector: OrchestrationSessionSelector, options?: OrchestrationSessionOpenOptions) => Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>>;
     update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     /** Saves the order of the listed Sessions among the places they hold; leaves every Session record unchanged. */
     reorder: (sessionIds: string[]) => Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>>;
@@ -400,6 +407,11 @@ interface ElectronAPI {
     detail: (number: number) => Promise<IPCResponse<TodoDetail>>;
     create: (input: TodoCreateInput) => Promise<IPCResponse<TodoRecord>>;
     act: (action: TodoAction) => Promise<IPCResponse<TodoActionResult>>;
+  };
+  // Agent-to-agent messages (T-104): one tab's messages, sent and received, newest first (docs/AGENT_MESSAGES.md)
+  agentMessages: {
+    /** Newest first, at most 200 (or `limit`); `before` (the oldest ref you have, "M-12") reads the page older than it. */
+    forPanel: (panelId: string, page?: { before?: string | number; limit?: number }) => Promise<IPCResponse<AgentMessageRecord[]>>;
   };
   // Mission Control — every agent pane across all sessions
   missionControl: {
@@ -678,6 +690,7 @@ interface ElectronAPI {
     /** Loops or their runs changed; read them again with `loops.list`. */
     onLoopsChanged: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
+    onAgentMessagesChanged: (callback: () => void) => () => void;
     onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => () => void;
     onArchiveProgress: (callback: (progress: ArchiveProgressSnapshot) => void) => () => void;
     onListeningPortsChanged: (callback: (snapshot: ListeningPortsSnapshot) => void) => () => void;

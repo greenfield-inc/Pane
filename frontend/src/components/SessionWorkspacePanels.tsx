@@ -1,3 +1,4 @@
+import { useCollapseWhenMaximized } from './expand/useExpandHotkeys';
 import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 import { createPortal } from 'react-dom';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
@@ -34,6 +35,9 @@ import { INSPECTOR_TAB_ROW, inspectorTabClass } from './inspectorTabStyle';
 import { escapeApprovalColumn, useLeaveOnClose } from './approvals/useSplitOverlay';
 import { useProjectViewActionsStore, type ProjectViewActions } from '../stores/projectViewActionsStore';
 import { announceTerminalReflow } from '../utils/terminalReflow';
+import { switchMark } from '../../../shared/switchMarks';
+import { useSessionShow } from '../contexts/SessionShowContext';
+import { rememberCachedLayout, rememberCachedPanels } from '../stores/sessionViewCache';
 import {
   activatePanelInLayout,
   addPanelToGroup,
@@ -223,6 +227,17 @@ export function SessionWorkspacePanels({
     return () => observer.disconnect();
   }, []);
   const [loaded, setLoaded] = useState(false);
+  // What the Session view cache holds for this Session (T-87): its tabs and layouts, read
+  // in one call, so the layout is placed before the first paint instead of after three reads.
+  const show = useSessionShow();
+  const prefetched = show.entry?.view.internalSession.id === sessionId ? show.entry : undefined;
+  const prefetchedRef = useRef(prefetched);
+  // Shown by the sidebar cursor and not settled: nothing is saved (layout, active tab).
+  const peekingRef = useRef(show.peeking);
+  useLayoutEffect(() => {
+    prefetchedRef.current = prefetched;
+    peekingRef.current = show.peeking;
+  }, [prefetched, show.peeking]);
   // The split layout measures itself before its panels paint: for those first
   // frames the stage keeps the skeleton the terminal's own mask then takes over.
   const [stageUnderlay, setStageUnderlay] = useState(true);
@@ -290,6 +305,7 @@ export function SessionWorkspacePanels({
     // The host keeps it as the last-used layout; this desktop keeps its own.
     panelApi.setLayout(pending.sessionId, pending.layout).catch(() => {});
     rememberPaneLayout(pending.hostId, pending.sessionId, pending.layout);
+    rememberCachedLayout(pending.sessionId, pending.layout);
   }, []);
   const hostId = useConfigStore(state => state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : undefined);
   // The host this Session's layout was loaded from, so writes land in its memory.
@@ -325,6 +341,8 @@ export function SessionWorkspacePanels({
     const store = usePanelStore.getState();
     store.setLayout(sessionId, repaired);
     store.setFocusedGroup(sessionId, focusedGroupId);
+    // A Session the cursor only passes over is shown as it was left, and nothing of it is saved (T-87).
+    if (peekingRef.current) return;
     const focusedPanelId = findGroup(repaired.root, focusedGroupId)?.activePanelId;
     // The Overview and To-dos have no panel record, so the host keeps the last real tab as the active one.
     if (focusedPanelId && focusedPanelId !== sessionOverviewTabId(sessionId) && focusedPanelId !== sessionTodosTabId(sessionId) && store.activePanels[sessionId] !== focusedPanelId) {
@@ -336,18 +354,17 @@ export function SessionWorkspacePanels({
     persistTimer.current = setTimeout(flushLayout, 300);
   }, [sessionId, flushLayout]);
   useEffect(() => flushLayout, [sessionId, flushLayout]);
+  // Leaving the Session hands its tabs to the Session view cache, as they are now (T-87).
+  useEffect(() => () => rememberCachedPanels(sessionId, usePanelStore.getState().panels[sessionId]), [sessionId]);
 
-  useEffect(() => {
+  // A layout effect: with the tabs and layout already held (the Session view cache), the
+  // layout is placed in this commit, before the first paint.
+  useLayoutEffect(() => {
     let cancelled = false;
     setLoaded(false);
     setError(null);
-    void panelApi.loadPanelsForSession(sessionId).then(async saved => {
-      if (cancelled) return;
-      usePanelStore.getState().setPanels(sessionId, saved);
-      // applyLayout below remembers whatever this desktop shows first.
-      const remembered = await readPaneLayout(hostIdRef.current, sessionId);
-      const stored = remembered ?? await panelApi.getLayout(sessionId);
-      if (cancelled) return;
+    switchMark('panels:start', { sessionId });
+    const place = (saved: ToolPanel[], stored: SessionPanelLayout | null) => {
       const live = usePanelStore.getState().panels[sessionId] ?? saved;
       // The Session moves to its chat a moment before the terminal closes; that terminal's slot is already the chat's.
       const replaced = live.find(panel => panel.id === agentPanelId)?.metadata?.replacesPanelId;
@@ -370,9 +387,25 @@ export function SessionWorkspacePanels({
       const agentNew = isProfilesEnabled(useConfigStore.getState().config) && stored?.version === 1 && !layoutPanelIds(base).has(agentPanelId);
       applyLayout(agentNew ? activatePanelInLayout(reconciled, agentPanelId) : reconciled);
       setLoaded(true);
-    }).catch(error => {
-      if (!cancelled) setError(error instanceof Error ? error.message : 'Could not load Session tools');
-    });
+      switchMark('panels:loaded', { sessionId });
+    };
+    const held = prefetchedRef.current;
+    if (held) {
+      usePanelStore.getState().setPanels(sessionId, held.panels);
+      place(held.panels, held.remembered ?? held.layout);
+    } else {
+      void panelApi.loadPanelsForSession(sessionId).then(async saved => {
+        if (cancelled) return;
+        usePanelStore.getState().setPanels(sessionId, saved);
+        // applyLayout below remembers whatever this desktop shows first.
+        const remembered = await readPaneLayout(hostIdRef.current, sessionId);
+        const stored = remembered ?? await panelApi.getLayout(sessionId);
+        if (cancelled) return;
+        place(saved, stored);
+      }).catch(error => {
+        if (!cancelled) setError(error instanceof Error ? error.message : 'Could not load Session tools');
+      });
+    }
     const events = window.electronAPI.events;
     const created = events.onPanelCreated(panel => {
       if (panel.sessionId !== sessionId) return;
@@ -574,6 +607,8 @@ export function SessionWorkspacePanels({
   const stageRef = useRef<HTMLDivElement>(null);
   useRegionActions(stageRef, { toggleMaximize: canMaximize ? () => toggleMaximize() : undefined });
   const [asideMaximized, setAsideMaximized] = useState(false);
+  // Maximized, the Session's sidebar spreads over the splits: an expanded tab collapses (K-1).
+  useCollapseWhenMaximized(asideMaximized);
   const asideRef = useRef<HTMLElement>(null);
   useRegionActions(asideRef, {
     toggleMaximize: () => setAsideMaximized(value => !value),
@@ -765,7 +800,7 @@ export function SessionWorkspacePanels({
         {!trailingSlot && titleBarActions}
       </div>}
       {error && <p role="alert" className="px-3 py-1 text-xs text-status-error">{error}</p>}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden" data-expand-stage>
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden" inert={asideMaximized ? true : undefined}>
           <div ref={stageRef} data-focus-region="main" className="relative min-h-0 flex-1">
             {stageUnderlay && (isSplit || primary?.activePanelId === agentPanelId) && <div className="absolute inset-0 flex">
@@ -806,7 +841,7 @@ export function SessionWorkspacePanels({
             {approval.render('Close split', approval.onClose, approvalFocused)}
           </div>
         )}
-        {showSidebar && <aside ref={asideRef} data-focus-region="right-panel" aria-label={`Session ${SESSION_INSPECTOR_LABELS[shownSidebarTab].toLowerCase()}`}
+        {showSidebar && <aside ref={asideRef} data-focus-region="right-panel" data-expand-keep aria-label={`Session ${SESSION_INSPECTOR_LABELS[shownSidebarTab].toLowerCase()}`}
           // Maximized, it covers the stage and terminal, which keep their size underneath (P4).
           className={asideMaximized
             ? 'absolute inset-0 z-20 flex min-w-0 flex-col bg-column'

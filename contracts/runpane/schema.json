@@ -1093,6 +1093,10 @@
         "panels input",
         "panels screen",
         "panels submit",
+        "reply",
+        "messages list",
+        "messages show",
+        "messages wait",
         "panels submit-composer",
         "panels wait",
         "panels resume",
@@ -1149,6 +1153,8 @@
         "sessions pause",
         "sessions resume",
         "sessions set-agent",
+        "sessions switch-profile",
+        "sessions reload-profile",
         "sessions associate",
         "sessions detach",
         "sessions overview",
@@ -1439,6 +1445,18 @@
         "panels submit": {
           "$ref": "#/$defs/helpLines"
         },
+        "reply": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages show": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages wait": {
+          "$ref": "#/$defs/helpLines"
+        },
         "panels submit-composer": {
           "$ref": "#/$defs/helpLines"
         },
@@ -1590,6 +1608,12 @@
           "$ref": "#/$defs/helpLines"
         },
         "sessions set-agent": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions switch-profile": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions reload-profile": {
           "$ref": "#/$defs/helpLines"
         },
         "sessions associate": {
