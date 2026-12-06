@@ -24,7 +24,7 @@ Object.assign(env, {
   CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CURSOR_CONFIG_DIR: path.join(home, '.cursor'),
   APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
   XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'),
-  GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_CONFIG_NOSYSTEM: '1', PANE_DISABLE_LAUNCH_INTRO: '1',
 });
 const authored = { 'AGENTS.md': '# Authored instructions\nKeep this file unchanged.\n', 'CLAUDE.md': '# Authored Claude instructions\nNative QA fixture.\n' };
 function git(args, cwd = repo) { return execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim(); }

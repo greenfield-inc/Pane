@@ -8,7 +8,7 @@ export function useAllMachinesTree() {
   const machines = useAllMachinesStore((state) => state.machines);
   const snapshots = useAllMachinesStore((state) => state.snapshots);
   const entries = useAllMachinesStore((state) => state.entries);
-  // Re-derives dimming when a machine's offline grace ends.
+  // Re-derives which rows are offline when a machine's offline grace ends.
   const clock = useAllMachinesStore((state) => state.clock);
   const sessionOrder = useAllMachinesStore((state) => state.layout.sessions);
   const paneOrder = useAllMachinesStore((state) => state.layout.panes);

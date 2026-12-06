@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentChatMessage } from '../../../../shared/types/agentChat';
 import type { ChatTabClient, ChatTabEvent, ChatTabView } from '../../../../shared/types/chatTab';
-import { ChatTabViewer, ChatTabViewerRegistry } from '../../../../shared/chatTabViewer';
+import { ChatTabViewer, ChatTabViewerRegistry, DELIVERY_GRACE_MS } from '../../../../shared/chatTabViewer';
 import { STREAM_FRAME_MS } from '../../../../shared/constants/streamCadence';
 
 const message = (index: number): AgentChatMessage => ({ id: `m${index}`, role: index % 2 ? 'assistant' : 'user', parts: [{ type: 'text', text: `message ${index}` }] });
@@ -30,7 +30,7 @@ function host(count: number) {
     onEvent: callback => { events.add(callback); return () => events.delete(callback); },
     onState: () => () => undefined,
     send: unused, receipt: unused, unqueue: unused, sendNow: unused, editQueued: unused, clear: unused, stopTask: unused, configure: unused, cancel: unused, permission: unused, answer: unused, restart: unused, signIn: unused,
-    conversations: unused, resume: unused, dismissBanner: unused, agents: unused,
+    conversations: unused, resume: unused, dismissBanner: unused, agents: unused, files: unused,
   };
   /** Appends a message on the host; `deliver: false` loses the event on the way. */
   const append = (deliver = true) => {
@@ -114,6 +114,93 @@ describe('chat tab viewer window (F-8)', () => {
     await viewer.jumpToLatest();
     expect(viewer.snapshot().hasNewer).toBe(false);
     expect(ids(viewer).at(-1)).toBe('m2000');
+  });
+});
+
+describe('chat tab viewer delivery', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const request = { operationId: 'op', text: 'hello' };
+  /** A send whose answer the test decides. */
+  const attempt = () => {
+    let answer!: (sent: boolean) => void;
+    let fail!: (error: Error) => void;
+    const promise = new Promise<boolean>((resolve, reject) => { answer = resolve; fail = reject; });
+    return { run: () => promise, answer, fail };
+  };
+  /** What the composer shows: the warning needs a pending send that nothing is confirming. */
+  const unconfirmed = (viewer: ChatTabViewer) => !!viewer.snapshot().pendingDelivery && !viewer.snapshot().confirmingDelivery;
+
+  it('does not call a send unconfirmed while its answer is on the way', async () => {
+    const viewer = new ChatTabViewer(host(1).client, 'p');
+    const seen: boolean[] = [];
+    viewer.subscribe(() => { seen.push(unconfirmed(viewer)); });
+    const send = attempt();
+    const sent = viewer.confirmDelivery(request, async () => {
+      const ok = await send.run();
+      viewer.setPendingDelivery(undefined);
+      return ok;
+    });
+    expect(viewer.snapshot().pendingDelivery).toEqual(request);
+    expect(unconfirmed(viewer)).toBe(false);
+    send.answer(true);
+    await expect(sent).resolves.toBe(true);
+    expect(viewer.snapshot().pendingDelivery).toBeUndefined();
+    expect(seen).not.toContain(true);
+  });
+
+  it('calls a send unconfirmed once it fails without a receipt', async () => {
+    const viewer = new ChatTabViewer(host(1).client, 'p');
+    const send = attempt();
+    const sent = viewer.confirmDelivery(request, send.run);
+    send.fail(new Error('The connection dropped.'));
+    await expect(sent).rejects.toThrow('The connection dropped.');
+    expect(viewer.snapshot().pendingDelivery).toEqual(request);
+    expect(unconfirmed(viewer)).toBe(true);
+  });
+
+  it('calls a send unconfirmed when no answer comes within the grace period', async () => {
+    vi.useFakeTimers();
+    const viewer = new ChatTabViewer(host(1).client, 'p');
+    const send = attempt();
+    const sent = viewer.confirmDelivery(request, send.run);
+    vi.advanceTimersByTime(DELIVERY_GRACE_MS - 1);
+    expect(unconfirmed(viewer)).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(unconfirmed(viewer)).toBe(true);
+    send.answer(false);
+    await sent;
+  });
+
+  it('keeps the warning up while an unconfirmed send is checked or retried', async () => {
+    const viewer = new ChatTabViewer(host(1).client, 'p');
+    viewer.setPendingDelivery(request);
+    const seen: boolean[] = [];
+    viewer.subscribe(() => { seen.push(unconfirmed(viewer)); });
+    const check = attempt();
+    const checked = viewer.confirmDelivery(request, check.run);
+    expect(unconfirmed(viewer)).toBe(true);
+    check.answer(false);
+    await checked;
+    expect(unconfirmed(viewer)).toBe(true);
+    expect(seen).not.toContain(false);
+  });
+
+  it('lets an older attempt that ends late leave a newer send alone', async () => {
+    vi.useFakeTimers();
+    const viewer = new ChatTabViewer(host(1).client, 'p');
+    const first = attempt();
+    const firstSent = viewer.confirmDelivery(request, first.run);
+    vi.advanceTimersByTime(DELIVERY_GRACE_MS);
+    viewer.setPendingDelivery(undefined);
+    const second = attempt();
+    const next = { operationId: 'op-2', text: 'again' };
+    const secondSent = viewer.confirmDelivery(next, second.run);
+    first.answer(false);
+    await firstSent;
+    expect(viewer.snapshot().pendingDelivery).toEqual(next);
+    expect(unconfirmed(viewer)).toBe(false);
+    second.answer(true);
+    await secondSent;
   });
 });
 

@@ -1,6 +1,6 @@
 import { dehydrate, hashKey, hydrate, type DehydratedState, type Query, type QueryClient } from '@tanstack/react-query';
 
-import { hostIdHash } from '@/auth/hosts';
+import { keepMachineFiles, machineFileName, type SavedStateFiles } from './machineFiles';
 
 /** A saved file with any other version is discarded. */
 const VERSION = 1;
@@ -26,16 +26,8 @@ const SAVED_CHANNELS = new Set([
 /** Lists kept for the Panes and Sessions read most recently: their tabs, and a Session's name and members. */
 const RECENT_CHANNELS = new Set(['panels:list', 'orchestration-sessions:get']);
 
-/** Files by name, one per machine; the name carries nothing of the machine's token. */
-export interface SavedStateFiles {
-  read(name: string): string | null;
-  write(name: string, text: string): void;
-  remove(name: string): void;
-  /** Every saved file's name. */
-  list(): string[];
-}
-
-const fileName = (machineId: string) => `${hostIdHash(machineId)}.json`;
+export { keepMachineFiles, machineFileName, type SavedStateFiles };
+const fileName = machineFileName;
 
 /**
  * Keeps each machine's last-known lists on the phone, so a launch, a return or a switch paints
@@ -95,8 +87,7 @@ export function createSavedState(queryClient: QueryClient, files: SavedStateFile
     forget,
     /** Deletes every file that belongs to none of `machineIds`. */
     keepOnly(machineIds: readonly string[]) {
-      const kept = new Set(machineIds.map(fileName));
-      for (const name of files.list()) if (!kept.has(name)) files.remove(name);
+      keepMachineFiles(files, machineIds);
     },
     /** Writes every pending change now, as the app goes to the background. */
     flush() {

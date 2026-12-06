@@ -15,7 +15,7 @@ import { whenShown } from './approvalKeys';
 import { focusChatSoon } from '../../services/regionFocus';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { useTodosStore } from '../../stores/todosStore';
-import { todoRefOf } from '../todos/sessionTodos';
+import { todoRefOf } from '../../../../shared/sessionTodos';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 
 /**
@@ -139,11 +139,13 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
   );
 }
 
+// The line floats over the chat's conversation in the dock, so each tint is mixed onto the card
+// surface rather than over transparent: the conversation never shows through it (T-137).
 const LINE_TONE = {
   muted: 'bg-surface-tertiary text-text-secondary',
-  warning: 'bg-status-warning/10 text-status-warning-on-tint',
-  info: 'bg-status-info/10 text-status-info-on-tint',
-  success: 'bg-status-success/10 text-status-success-on-tint',
+  warning: 'bg-[color-mix(in_srgb,var(--color-status-warning)_10%,var(--color-surface-primary))] text-status-warning-on-tint',
+  info: 'bg-[color-mix(in_srgb,var(--color-status-info)_10%,var(--color-surface-primary))] text-status-info-on-tint',
+  success: 'bg-[color-mix(in_srgb,var(--color-status-success)_10%,var(--color-surface-primary))] text-status-success-on-tint',
 } satisfies Record<ApprovalStatus['tone'], string>;
 
 /**

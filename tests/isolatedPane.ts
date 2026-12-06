@@ -63,6 +63,8 @@ export function isolatedPane(prefix: string, extra: Record<string, string> = {},
     CODEX_HOME: path.join(home, '.codex'),
     XDG_CONFIG_HOME: path.join(home, '.config'),
     PANE_DISABLE_OS_INTEGRATION: '1',
+    // A fresh profile's first launch plays the launch animation over the app; journeys start past it.
+    PANE_DISABLE_LAUNCH_INTRO: '1',
     // No Tailscale discovery: a test Pane never probes the person's real machines (D-288).
     PANE_DISABLE_TAILSCALE: '1',
     NODE_ENV: 'development',

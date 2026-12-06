@@ -1,14 +1,16 @@
+import { isReadOnlyHost } from './readOnlyHostStore';
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import type { TodoAction, TodoActionResult, TodoCreateInput, TodoDetail, TodoListRow, TodoRecord, TodosSnapshot } from '../../../shared/types/todos';
 import { isMac } from '../utils/platformUtils';
 import { LOCAL_MACHINE_ID, type MachineCommand, type MachineConnectionsEvent, type MachineEventChannel, type MachineState } from '../../../shared/types/machineConnections';
 import { otherMachines } from '../components/todos/todoList';
-import { approvalsByTodo, emptyTodoScope, todoApprovalScope, type TodoApprovalScope } from '../components/todos/sessionTodos';
+import { approvalsByTodo, emptyTodoScope, todoApprovalScope, type TodoApprovalScope } from '../../../shared/sessionTodos';
 import { machineOfItem, todoKey, todoRefOn, type TodoKey } from '../../../shared/todoKey';
 import { sessionTodoEntries } from '../components/todos/sessionTodosList';
 import type { TodoEntry } from '../components/todos/todoList';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
+import { newestFirst } from '../../../shared/approvalOrder';
 import { isTodosEnabled, shownHostId, useConfigStore } from './configStore';
 import { boundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import { showActionError } from './errorStore';
@@ -50,8 +52,11 @@ export interface TodosApi {
   act: (action: TodoAction) => Promise<TodosAnswer<TodoActionResult>>;
   /** `todos:changed`: something on the host changed its to-dos. Returns the unsubscribe. */
   onChanged: (listener: () => void) => () => void;
-  /** An attached file or a description's image, read from the to-do's machine (an HTML page as its text where the app can't load a file URL). */
-  readDoc: (path: string) => Promise<AutopilotDocument>;
+  /**
+   * An attached file or a description's image, read from the to-do's machine (an HTML page as its text where the app can't load a file URL).
+   * `bytes` asks the web app's host for a non-text file's bytes too, to download or share; the desktop opens the file itself and ignores it.
+   */
+  readDoc: (path: string, options?: { bytes?: boolean }) => Promise<AutopilotDocument>;
   /** A web address, outside the app. */
   openUrl: (url: string) => void;
   /** Absent where the app can't pick or save a file (the web app): 📎 then stays out of the composer. */
@@ -74,7 +79,8 @@ function electronTodosApi(): TodosApi | null {
     onChanged: (listener) => api.events.onTodosChanged(listener),
     readDoc: (path) => api.autopilot.readDoc(path),
     openUrl: (url) => { void api.openExternal(url); },
-    files: {
+    // A read-only computer takes no files, so nothing picks, pastes or drops one.
+    files: isReadOnlyHost() ? undefined : {
       pick: async () => {
         const response = await api.dialog.openFile().catch(() => null);
         return response?.success ? response.data ?? null : null;
@@ -126,6 +132,13 @@ interface RemoteTodoAnswer {
 
 interface RemoteAnswerData {
   number?: number;
+}
+
+/** `act` and `create` run on the computer this window shows; one it only watches takes neither (a key can still ask). */
+function refusedReadOnly(): boolean {
+  if (!isReadOnlyHost()) return false;
+  showActionError('Read only', 'This computer gives you read-only access, so its to-dos can’t be changed from here. Nothing was changed.');
+  return true;
 }
 
 /** What another machine's `todos:act` or `todos:create` answered, as far as the screen needs it. */
@@ -318,6 +331,7 @@ export const useTodosStore = create<TodosState>((set, get) => ({
   },
 
   create: async (input) => {
+    if (refusedReadOnly()) return null;
     try {
       const api = todosApi();
       if (!api) throw new Error('To-dos are not available here.');
@@ -335,6 +349,7 @@ export const useTodosStore = create<TodosState>((set, get) => ({
   },
 
   act: async (action) => {
+    if (refusedReadOnly()) return null;
     try {
       const api = todosApi();
       if (!api) throw new Error('To-dos are not available here.');
@@ -758,7 +773,7 @@ export function useSessionTodoApprovals(sessionId: string, machineId?: string): 
   const rows = useTodosStore(state => machineRows(state, machine, shownHost));
   const scope = useSessionTodoScope(sessionId, machineId);
   return useMemo(() => {
-    const waiting = sessionTodoApprovals(items, scope).sort((a, b) => a.createdAt - b.createdAt);
+    const waiting = sessionTodoApprovals(items, scope).sort(newestFirst);
     return { items: waiting, byTodo: approvalsByTodo(waiting, rows ?? [], machine), machineId: machine };
   }, [items, rows, scope, machine]);
 }

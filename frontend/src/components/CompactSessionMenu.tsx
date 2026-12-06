@@ -1,3 +1,4 @@
+import { useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { API } from '../utils/api';
 import { Modal, ModalBody, ModalHeader, ModalFooter } from './ui/Modal';
 import { Input } from './ui/Input';
@@ -10,7 +11,7 @@ import { Archive, Pin, ArrowUpRight, Pencil, FolderPlus, FolderMinus, ChevronLef
 import { runPauseAction } from '../utils/pause';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import type { Session } from '../types/session';
-import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { useTodoSessionIds } from '../stores/todosStore';
 import { isTodoSession } from './orchestrationSessionVisibility';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
@@ -37,9 +38,10 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
   const orchestrationSessions = useOrchestrationSessionStore(state => state.sessions);
   const refreshOrchestrationSessions = useOrchestrationSessionStore(state => state.refresh);
   const todoSessionIds = useTodoSessionIds();
+  const readOnly = useReadOnlyHost();
   const paneId = menu?.session.id;
-  const memberOf: OrchestrationSessionRecord[] = [];
-  const addableTo: OrchestrationSessionRecord[] = [];
+  const memberOf: OrchestrationSessionSummary[] = [];
+  const addableTo: OrchestrationSessionSummary[] = [];
   for (const session of orchestrationSessions) {
     if (isArchivedOrchestrationSession(session)) continue;
     const member = session.associations.some(association => association.paneId === paneId);
@@ -73,7 +75,7 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
     <TerminalPopover
       // Remounting on the swap re-measures the menu, so a long Session list repositions to fit the viewport.
       key={picking ? 'picker' : 'actions'}
-      visible={menu !== null}
+      visible={menu !== null && !readOnly}
       x={menu?.x ?? 0}
       y={menu?.y ?? 0}
       onClose={close}
@@ -83,7 +85,7 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
           <PopoverButton role="menuitem" onClick={() => setPicking(false)}>
             <span className="flex items-center gap-2"><ChevronLeft className="h-4 w-4" />Back</span>
           </PopoverButton>
-          <div className="my-1 border-t border-border-primary" />
+          <div className="pane-glass-divider my-1 border-t border-border-primary" />
           {addableTo.map(session => (
             <PopoverButton key={session.id} role="menuitem" onClick={() => void changeMembership(session.id, 'add')}>
               <span className="block max-w-64 truncate">{session.name}</span>
@@ -116,7 +118,7 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
         <PopoverButton role="menuitem" onClick={() => { if (menu) setRenaming(menu.session); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename Pane…</span>
         </PopoverButton>
-        {(addableTo.length > 0 || memberOf.length > 0) && <div className="my-1 border-t border-border-primary" />}
+        {(addableTo.length > 0 || memberOf.length > 0) && <div className="pane-glass-divider my-1 border-t border-border-primary" />}
         {addableTo.length > 0 && (
           <PopoverButton role="menuitem" aria-haspopup="menu" onClick={() => setPicking(true)}>
             <span className="flex items-center gap-2"><FolderPlus className="h-4 w-4" />Add to Session<ChevronRight className="ml-auto h-4 w-4" /></span>
@@ -129,7 +131,7 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
         ))}
         {/* Archive sits last, past the divider: the menu opens under the cursor,
             so the top slot is the one clicked by reflex. */}
-        <div className="my-1 border-t border-border-primary" />
+        <div className="pane-glass-divider my-1 border-t border-border-primary" />
         <PopoverButton role="menuitem" variant="danger" onClick={onArchive}>
           <span className="flex items-center gap-2">
             <Archive className="h-4 w-4" />
@@ -156,11 +158,13 @@ function RenameWorktreeDialog({ session, onClose }: { session: Session; onClose:
 }
 
 /** Asks for a new name and saves it with `save`, which throws to show why it failed. */
-export function RenameDialog({ noun, initialName, save, onClose }: {
+export function RenameDialog({ noun, initialName, save, onClose, selectOnOpen = false }: {
   noun: 'Pane' | 'Session';
   initialName: string;
   save: (name: string) => Promise<void>;
   onClose: () => void;
+  /** Opens with the name selected, so typing replaces it (the title's double-click, T-63 build 18 QA). */
+  selectOnOpen?: boolean;
 }) {
   const [name, setName] = useState(initialName);
   const [busy, setBusy] = useState(false);
@@ -179,7 +183,8 @@ export function RenameDialog({ noun, initialName, save, onClose }: {
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>
       <ModalHeader title={`Rename ${noun}`} />
       <ModalBody>
-        <Input label={`${noun} name`} autoFocus value={name} disabled={busy} onChange={event => setName(event.target.value)} fullWidth />
+        <Input label={`${noun} name`} autoFocus value={name} disabled={busy} onChange={event => setName(event.target.value)} fullWidth
+          onFocus={selectOnOpen ? event => event.currentTarget.select() : undefined} />
         {error && <p role="alert" className="mt-2 text-sm text-status-error">{error}</p>}
       </ModalBody>
       <ModalFooter>

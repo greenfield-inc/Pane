@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { ArrowUp, ChevronRight, CircleCheck, CircleHelp, Navigation, PanelRight, ShieldAlert } from 'lucide-react';
-import type { NotifyAnswer, NotifyItem } from '../../../../shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem } from '../../../../shared/types/notify';
 import { canClose, canOverride, canReopen, decisionLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { decisionModel, type DecisionModel } from '../../../../shared/autopilotDecision';
 import { cn } from '../../utils/cn';
@@ -96,7 +96,7 @@ export function AutopilotDecisionCard({ item, current, onMakeCurrent }: { item: 
     const decision = decisionLine(item);
     const correction = item.corrections?.at(-1);
     return (
-      <div className="overflow-hidden rounded-2xl ring-1 ring-border-secondary" data-testid="autopilot-decision" data-state={model.state}>
+      <div className="overflow-hidden rounded-2xl bg-surface-primary ring-1 ring-border-secondary" data-testid="autopilot-decision" data-state={model.state}>
         <div className="flex items-start gap-2.5 px-3.5 py-2.5">
           <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-text-tertiary" aria-hidden="true" />
           <span className="min-w-0 flex-1">
@@ -162,7 +162,7 @@ export function AutopilotDecisionCard({ item, current, onMakeCurrent }: { item: 
           {item.relay ? relayReadOnlyLine({ ...item, machine: machineLabel(item, machines) }) : `${item.source.agent} is asking in the terminal now.`}
         </p>
       ) : (
-        <AnswerControls model={model} onAnswer={(answer) => runNotify({ type: 'answer', id: item.id, answer })} />
+        <AnswerControls model={model} onAnswer={(answer) => runNotify(notifyAnswerCommand(item, answer))} />
       )}
       {closing ? (
         <ItemCloseForm item={item} onCommand={runNotify} onCancel={() => setClosing(false)} className="border-t border-border-primary px-3.5 py-2.5" />

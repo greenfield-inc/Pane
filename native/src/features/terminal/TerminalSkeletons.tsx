@@ -1,9 +1,7 @@
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { monoFontFamily, useTheme, withAlpha } from '@/theme';
+import { monoFontFamily, useDisplayPreferences, useTheme, withAlpha } from '@/theme';
 import { Skeleton } from '@/ui';
-
-import { TERMINAL_FONT_SIZE } from './terminalSize';
 
 const LINE_WIDTHS = ['62%', '38%', '84%', '50%', '72%', '28%'] as const;
 
@@ -36,18 +34,12 @@ export function TerminalSkeleton({ testID, label, lineHeight = 16, style }: {
 /** The tab strip (PanelTabs) before any tab is known: two tabs and the + in its footprint. */
 export function PanelTabsSkeleton() {
   const theme = useTheme();
-  const { colors } = theme;
-  const tab = { borderTopLeftRadius: theme.radius.md, borderTopRightRadius: theme.radius.md, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 };
+  // On the page's wash with no line, as PanelTabs draws its chips.
   return (
-    <View
-      testID="panel-tabs-skeleton"
-      accessible
-      accessibilityLabel="Loading tabs"
-      style={[styles.bar, { borderBottomColor: colors.border, backgroundColor: colors.surfaceRaised }]}
-    >
+    <View testID="panel-tabs-skeleton" accessible accessibilityLabel="Loading tabs" style={styles.bar}>
       <View style={styles.tabs}>
-        <Skeleton width={112} height={36} style={tab} />
-        <Skeleton width={96} height={36} style={tab} />
+        <Skeleton width={112} height={36} radius={theme.radius.md} style={styles.tab} />
+        <Skeleton width={96} height={36} radius={theme.radius.md} style={styles.tab} />
       </View>
       <Skeleton width={30} height={30} radius={theme.radius.md} style={styles.add} />
     </View>
@@ -61,6 +53,7 @@ export function PanelTabsSkeleton() {
  */
 export function KeptScreen({ text, rows, height }: { text: string; rows: number; height: number }) {
   const { terminal } = useTheme();
+  const fontSize = useDisplayPreferences(state => state.terminalFontSize);
   const lineHeight = rows > 0 && height > 0 ? (height - KEPT_INSET.paddingTop - 8) / rows : 14;
   return (
     <View
@@ -76,7 +69,7 @@ export function KeptScreen({ text, rows, height }: { text: string; rows: number;
           numberOfLines={1}
           ellipsizeMode="clip"
           allowFontScaling={false}
-          style={{ fontFamily: monoFontFamily, fontSize: TERMINAL_FONT_SIZE, lineHeight, height: lineHeight, color: terminal.foreground }}
+          style={{ fontFamily: monoFontFamily, fontSize, lineHeight, height: lineHeight, color: terminal.foreground }}
         >
           {line}
         </Text>
@@ -90,8 +83,9 @@ const KEPT_INSET = { paddingTop: 12, paddingHorizontal: 14 };
 
 const styles = StyleSheet.create({
   screen: { flex: 1, padding: 8 },
-  // PanelTabs' bar, tabs and + button.
-  bar: { minHeight: 40, flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 8, paddingTop: 4, borderBottomWidth: 1 },
+  // PanelTabs' bar, chips and + button.
+  bar: { minHeight: 48, flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 8 },
   tabs: { flex: 1, flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
-  add: { marginBottom: 3 },
+  tab: { marginBottom: 6 },
+  add: { marginBottom: 9 },
 });

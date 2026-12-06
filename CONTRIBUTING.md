@@ -118,6 +118,10 @@ app:
   `~/.codex/AGENTS.md`, as the installed app does. Point `CLAUDE_CONFIG_DIR`
   and `CODEX_HOME` at temporary folders, or set
   `PANE_DISABLE_OS_INTEGRATION=1` to leave them alone.
+- **The launch animation** plays over the app the first time a fresh data
+  directory opens (`frontend/src/launchIntro/`). Set
+  `PANE_DISABLE_LAUNCH_INTRO=1` to start straight in the app; the Playwright
+  launchers set it. Click the Pane mark at the top left to replay it.
 - A copy of a real `sessions.db` makes the dev build reconcile reserve worktrees
   in the real repositories it lists. Use a fresh data directory unless you need
   real data.
@@ -304,7 +308,9 @@ through its daemon socket under that folder, never the network. Start the
 target with `PANE_MOVE_TEST_PEERS` too (naming the source, so you can also move
 back): a dev build that has test peers handles the move's incoming calls as
 remote commands, the way they arrive over Tailscale, so it hits the same checks
-as a real move. Packaged builds ignore the variable.
+as a real move. Packaged builds ignore the variable. Profile sync uses the same peers, so three
+instances that name each other in `PANE_MOVE_TEST_PEERS` sync profiles among
+themselves.
 
 ## Code Style
 

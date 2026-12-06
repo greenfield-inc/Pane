@@ -3,7 +3,7 @@ import { Archive, ArrowUp, ChevronDown, ChevronRight, CircleCheck, CircleHelp, E
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
-import { archiveApprovals, runNotify, sendArchived, undoArchive, useNotifyStore } from '../../stores/notifyStore';
+import { archiveApprovals, runNotify, sendArchived, sendNotify, undoArchive, useNotifyStore } from '../../stores/notifyStore';
 import { canClose } from '../../../../shared/approvalReceipts';
 import { Tooltip } from '../ui/Tooltip';
 import { UndoToast } from '../ui/UndoToast';
@@ -20,7 +20,10 @@ import { Dropdown } from '../ui/Dropdown';
 import { relativeAge, withMachineLabels } from '../notify/notifyFormat';
 import { useNow } from '../notify/useNow';
 import { SessionBeside } from '../PaneChatView';
-import { ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
+import { ApprovalCaughtUp, ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
+import { advanceApproval, canAdvanceTo } from './approvalAdvance';
+import { noteSwitchIntent } from './approvalMotion';
+import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { cardChip } from './approvalCard';
 import { approvalStatus } from '../../../../shared/approvalStatus';
 import { APPROVALS_SORTS, approvalIdsInListOrder, approvalRowLines, besideOf, connectedOf, groupApprovals, groupCountText, offlineRowText, readApprovalsSort, saveApprovalsSort, type ApprovalGroup, type ApprovalsSort, type ApprovalsTab, type Beside, type OfflineRow } from './approvalGroups';
@@ -81,7 +84,7 @@ const ARCHIVE_KEYS = new Set(['Backspace', 'Delete']);
 function GroupHeader({ group, mark, count, archiveLabel, onArchiveAll }: { group: ApprovalGroup; mark: ReactNode; count: string; archiveLabel?: string; onArchiveAll?: () => void }) {
   const Icon = group.holder === 'you' ? Inbox : group.holder === 'agent' ? Send : group.autopilot ? Navigation : group.project ? Folder : group.session ? MessageSquare : GitBranch;
   return (
-    <div className={cn('flex items-center gap-2 border-b border-border-secondary bg-surface-secondary px-3 py-2 text-[12.5px] font-semibold', group.autopilot ? 'text-autopilot-on-tint' : 'text-text-primary')} data-testid="approvals-group">
+    <div className={cn('flex items-center gap-2 rounded-lg bg-surface-secondary px-3 py-2 text-[12.5px] font-semibold', group.autopilot ? 'text-autopilot-on-tint' : 'text-text-primary')} data-testid="approvals-group">
       <Icon className={cn('h-3.5 w-3.5 shrink-0', group.autopilot ? 'text-autopilot' : 'text-text-tertiary')} aria-hidden="true" />
       <span className="min-w-0 truncate">{group.label}</span>
       {group.machine && (
@@ -435,6 +438,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
     if (current && gone.has(current)) {
       const index = order.indexOf(current);
       next = order.slice(index + 1).find((id) => !gone.has(id)) ?? order.slice(0, index).reverse().find((id) => !gone.has(id));
+      if (next) noteSwitchIntent('approvals', { to: next, dir: order.indexOf(next) > index ? 1 : -1, done: 'archived' });
       selectApproval(next ?? null);
     }
     archiveApprovals(targets);
@@ -448,11 +452,58 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   const archived = useNotifyStore((state) => state.archived);
   useEffect(() => sendArchived, []);
 
+  // Send or Dismiss moves on to the next approval down the list, focus in its first question; none
+  // left, the column says all caught up (T-88). Only Waiting moves on: Done today has nothing to send.
+  const noteAdvanced = useApprovalColumnStore((state) => state.noteAdvanced);
+  // All caught up after this approval was answered (`sent`) or dismissed. `gone`: it has since been
+  // seen answered or dismissed, so it waiting again means it was undone or changed, not a late snapshot.
+  const [caughtUp, setCaughtUp] = useState<{ from: string; sent: boolean; gone: boolean } | null>(null);
+  // The list as it is now, for a Send or Dismiss that returns after it changed (review S-2).
+  const latestOrder = useRef(order);
+  latestOrder.current = order;
+  /** `before`: the order when it was sent. Nothing moves when the person picked another card meanwhile. */
+  const advanceFrom = (id: string, sent: boolean, before: readonly string[]) => {
+    if (tab !== 'waiting') return false;
+    if (useNavigationStore.getState().selectedApprovalId !== id) return true;
+    advanceApproval({
+      surface: 'approvals',
+      order: latestOrder.current,
+      before,
+      fromId: id,
+      items: useNotifyStore.getState().snapshot?.items ?? [],
+      sent,
+      open: (next) => { setDismissed(false); setCaughtUp(null); selectApproval(next); },
+      caughtUp: () => { setDismissed(true); setCaughtUp({ from: id, sent, gone: false }); selectApproval(null); },
+    });
+    return true;
+  };
+
+  // An approval that waits again while all caught up opens at once: a new one, an older one updated
+  // or reopened, or the last one undone from another screen (review S-1). Nothing is being typed.
+  const fromItem = caughtUp ? items.find((item) => item.id === caughtUp.from) : undefined;
+  const fromGone = caughtUp !== null && !caughtUp.gone && (!fromItem || !canAdvanceTo(fromItem));
+  useEffect(() => {
+    if (fromGone) setCaughtUp((current) => (current ? { ...current, gone: true } : current));
+  }, [fromGone]);
+  const arrived = caughtUp !== null && tab === 'waiting'
+    ? shown.find((item) => canAdvanceTo(item) && (item.id !== caughtUp.from || caughtUp.gone))?.id
+    : undefined;
+  useEffect(() => {
+    if (!arrived) return;
+    setCaughtUp(null);
+    setDismissed(false);
+    selectApproval(arrived);
+  }, [arrived, selectApproval]);
+
+  // Narrow, the column beside the list shows only with something in it: an approval, or All
+  // caught up with its Undo and way back (review M-2).
+  const besideShown = Boolean(selected) || (caughtUp !== null && tab === 'waiting');
+
   // The list stays compact rows; the selected approval opens in the column beside it (P4).
   const stopId = selected?.id ?? shown[0]?.id;
   const renderItem = (item: NotifyItem) => (
     <ItemRow key={item.id} item={item} now={now} selected={item.id === selected?.id} tabbable={item.id === stopId}
-      onSelect={(fromKeyboard) => { focusCard.current = fromKeyboard; setDismissed(false); selectApproval(item.id); }}
+      onSelect={(fromKeyboard) => { focusCard.current = fromKeyboard; setDismissed(false); noteAdvanced('approvals', null); selectApproval(item.id); }}
       onArchive={archivable(item) ? () => archive([item]) : undefined} />
   );
   // ↑↓ move through the list and the approval follows; ↩ or → go into it (D-381).
@@ -543,14 +594,20 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   const enabled = snapshot?.settings.enabled ?? true;
   const importError = snapshot?.importError;
   return (
-    <div ref={screenRef} onKeyDown={screenKey} className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary min-[1100px]:flex-row" data-testid="notify-inbox" data-focus-region="approvals">
+    <div ref={screenRef} onKeyDown={screenKey} className="pane-approvals-screen flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary min-[1100px]:flex-row" data-testid="notify-inbox" data-focus-region="approvals">
       <section
         aria-label="Approvals"
         // Stacked (a narrow window), the list takes the height when nothing shows beside it.
-        className={cn('flex min-h-0 flex-col border-b border-border-primary bg-bg-secondary min-[1100px]:max-h-none min-[1100px]:w-[400px] min-[1100px]:flex-none min-[1100px]:shrink-0 min-[1100px]:border-b-0 min-[1100px]:border-r', !selected ? 'flex-1' : 'max-h-[45%] shrink-0')}
+        className={cn('pane-approvals-list relative flex min-h-0 flex-col border-b border-border-primary bg-bg-secondary min-[1100px]:max-h-none min-[1100px]:w-[400px] min-[1100px]:flex-none min-[1100px]:shrink-0 min-[1100px]:border-b-0 min-[1100px]:border-r', !besideShown ? 'flex-1' : 'max-h-[45%] shrink-0')}
         style={listSized ? { width: listResize.renderedPx } : undefined}
         data-testid="approvals-queue"
       >
+        {/* On the list's right edge, as Autopilot's chat does: the open approval beside it clips
+            on Layers (a rounded platform), so the handle and its focus ring live on this side. */}
+        {listSized && (
+          <OuterResizeSeparator label="Resize approvals list" orientation="vertical" value={listResize.effectivePx}
+            minimum={listResize.floor} maximum={listResize.cap} className="!left-auto -right-1" {...listResize.separatorHandlers} />
+        )}
         <header className="flex h-[50px] shrink-0 items-center gap-2.5 px-4">
           <h1 className="text-[15px] font-semibold text-text-primary">Approvals</h1>
           <div role="tablist" aria-label="Approvals" className="inline-flex gap-0.5 rounded-[9px] bg-surface-tertiary p-[3px] text-[12.5px]">
@@ -603,7 +660,8 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
                 {groups.map((group) => {
                   const toArchive = tab === 'waiting' ? group.items.filter(archivable) : [];
                   return (
-                  <div key={group.key} className="group/box overflow-hidden rounded-xl border border-border-secondary bg-surface-primary" data-testid="approvals-group-box">
+                  // The list column has no platform of its own (glass D2): a group is its header and its rows, on the base.
+                  <div key={group.key} className="group/box" data-testid="approvals-group-box">
                     <GroupHeader group={group} mark={machineMark(group.machineId)} count={groupCountText(group, tab)}
                       archiveLabel={toArchive.length === group.items.length ? 'Archive all' : `Archive ${toArchive.length}`}
                       onArchiveAll={toArchive.length > 1 ? () => archive(toArchive) : undefined} />
@@ -637,20 +695,16 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
         </div>
       </section>
 
-      <section aria-label="Beside the approval" className={cn('relative min-h-0 min-w-0 flex-1 flex-col', !selected ? 'hidden min-[1100px]:flex' : 'flex')} data-testid={APPROVALS_BESIDE_ID}>
+      <section aria-label="Beside the approval" className={cn('pane-approvals-beside relative min-h-0 min-w-0 flex-1 flex-col', !besideShown ? 'hidden min-[1100px]:flex' : 'flex')} data-testid={APPROVALS_BESIDE_ID}>
         {/* Below the approval's header and tabs, as in a Session's column. */}
         <FindBar panelId={APPROVALS_SCREEN_FIND_ID} className={selected ? 'top-[5.5rem]' : undefined} />
-        {/* On the list's edge (this section's left), above the list's own border. */}
-        {listSized && (
-          <OuterResizeSeparator label="Resize approvals list" orientation="vertical" value={listResize.effectivePx}
-            minimum={listResize.floor} maximum={listResize.cap} {...listResize.separatorHandlers} />
-        )}
         {selected && (
           <ApprovalColumn
             surface="approvals"
             itemId={selected.id}
             order={order}
-            onSelect={selectApproval}
+            onSelect={(id) => { setCaughtUp(null); selectApproval(id); }}
+            onSent={() => { advanceFrom(selected.id, true, order); }}
             groupLabel={tab === 'waiting' ? 'Approvals' : 'Done today'}
             // Dismiss answers nothing: the item stays in the list (and leaves the floating strip).
             closeLabel="Dismiss"
@@ -658,6 +712,14 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
               // The column goes, its row stays: a focus inside the column moves to that row.
               const hadFocus = Boolean(document.activeElement?.closest('[data-testid="approvals-beside"]'));
               const id = selected.id;
+              const before = order;
+              // On Waiting, the next approval opens in its place once the dismiss is accepted (T-88);
+              // a refused one (machine offline, say) leaves the card here to try again.
+              if (tab === 'waiting') {
+                void (selected.state === 'waiting' ? sendNotify({ type: 'dismiss', id }) : Promise.resolve(true))
+                  .then((accepted) => { if (accepted) advanceFrom(id, false, before); });
+                return;
+              }
               if (selected.state === 'waiting') runNotify({ type: 'dismiss', id });
               setDismissed(true);
               selectApproval(null);
@@ -667,7 +729,12 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
             renderOrigin={() => origin}
           />
         )}
-        {!selected && (
+        {!selected && caughtUp !== null && tab === 'waiting' && (
+          <ApprovalCaughtUp surface="approvals" sent={caughtUp.sent ? items.find((item) => item.id === caughtUp.from) : undefined} groupLabel="Approvals"
+            closeLabel="Back to where you were" onClose={toggleApprovals}
+            onUndo={() => { runNotify({ type: 'undo', id: caughtUp.from }); setCaughtUp(null); setDismissed(false); selectApproval(caughtUp.from); }} />
+        )}
+        {!selected && (caughtUp === null || tab !== 'waiting') && (
           <div className="m-auto flex flex-col items-center gap-2 text-[13px] text-text-tertiary">
             <Inbox className="h-5 w-5" aria-hidden="true" />
             {shown.length === 0 ? 'When an agent asks you something, it opens here.' : 'Select an approval to open it here.'}

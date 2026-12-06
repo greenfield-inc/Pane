@@ -9,12 +9,13 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { pathToFileURL } from 'url';
 import { rejectWithPaneErrorText, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
-import { getPaneWebviewContextMap } from '../core/runtime';
+import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { databaseService } from '../services/database';
-import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, decodeSessionPanelLayout, pausedMarkOf } from '../../../shared/types/panels';
+import { parseStoredPanelLayout } from '../services/sessionSnapshotSources';
+import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, pausedMarkOf } from '../../../shared/types/panels';
 import type { AppServices } from './types';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
@@ -700,27 +701,24 @@ export function registerPanelHandlers(
   // Layout get/set for split tab groups
   commandRegistry.register('panels:get-layout', async (sessionId: string) => {
     try {
-      const raw = databaseService.getSessionPanelLayout(sessionId);
-      if (!raw) return { success: true, data: null };
-      try {
-        // The same decoder reads each desktop's own layout memory.
-        const parsed = decodeSessionPanelLayout(JSON.parse(raw));
-        if (parsed) return { success: true, data: parsed };
-      } catch {
-        // Malformed JSON should never brick a session
-      }
-      console.warn('[IPC] Corrupt panel_layout JSON for session', sessionId);
-      return { success: true, data: null };
+      return { success: true, data: parseStoredPanelLayout(sessionId, databaseService.getSessionPanelLayout(sessionId)) };
     } catch (error) {
       console.error('[IPC] Failed to get panel layout:', error);
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
 
+  // A phone showing the Pane follows the desktop's split (`panel:layoutChanged`); it reads the layout itself.
+  const saveLayout = (sessionId: string, layoutJson: string | null) => {
+    if (databaseService.getSessionPanelLayout(sessionId) === layoutJson) return;
+    databaseService.setSessionPanelLayout(sessionId, layoutJson);
+    getPaneEventSink().send('panel:layoutChanged', { sessionId });
+  };
+
   commandRegistry.register('panels:set-layout', async (sessionId: string, layout: SessionPanelLayout | null) => {
     try {
       if (layout === null) {
-        databaseService.setSessionPanelLayout(sessionId, null);
+        saveLayout(sessionId, null);
         return { success: true };
       }
 
@@ -755,7 +753,7 @@ export function registerPanelHandlers(
 
       const cleanedRoot = stripUnknownIds(layout.root);
       if (!cleanedRoot) {
-        databaseService.setSessionPanelLayout(sessionId, null);
+        saveLayout(sessionId, null);
         return { success: true };
       }
 
@@ -763,7 +761,7 @@ export function registerPanelHandlers(
         ...layout,
         root: cleanedRoot,
       };
-      databaseService.setSessionPanelLayout(sessionId, JSON.stringify(cleanedLayout));
+      saveLayout(sessionId, JSON.stringify(cleanedLayout));
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to set panel layout:', error);
