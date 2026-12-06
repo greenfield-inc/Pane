@@ -614,6 +614,9 @@ export async function pull(context: PluginPullContext, plugin: string, managemen
   await fs.writeFile(pullRecordFile(context.configRoot, plugin), `${JSON.stringify(record, null, 2)}\n`);
   // The files become the merge's, then the branch moves: a failure in between leaves your copy's commit as HEAD.
   const run = (args: string[]) => repo(args, { workTree: pluginRoot(context.configRoot, plugin) });
+  // Fork commits stage in a private index, so the fork's own index has no stat data: refresh it, or
+  // Git calls every file "not uptodate". A file that really changed still stops the merge below.
+  await run(['update-index', '-q', '--refresh']).catch(() => undefined);
   await run(['read-tree', '-u', '-m', previous, mergeCommit]);
   await repo(['update-ref', '-m', message, 'HEAD', mergeCommit, previous]);
   await repo(['update-ref', BASE_REF, prepared.sourceCommit]);
@@ -660,6 +663,7 @@ export async function undoPull(context: PluginPullContext, plugin: string): Prom
   }
   const repo = forkRepo(context, plugin);
   const run = (args: string[]) => repo(args, { workTree: pluginRoot(context.configRoot, plugin) });
+  await run(['update-index', '-q', '--refresh']).catch(() => undefined);
   await run(['read-tree', '-u', '-m', record.merge, record.previous]);
   await repo(['update-ref', '-m', 'Undo pull', 'HEAD', record.previous, record.merge]);
   const installed = await refExists(repo, BEFORE_PULL_INSTALLED_REF) ? await revParse(repo, BEFORE_PULL_INSTALLED_REF) : undefined;
