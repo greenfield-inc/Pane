@@ -560,8 +560,8 @@ function SideSwitch({ side, onSelect }: { side: ResourcesSide; onSelect: (side: 
     <div role="group" aria-label="Page view" className="inline-flex divide-x divide-border-primary overflow-hidden rounded-md border border-border-primary">
       {SIDES.map(option => (
         <button key={option.side} type="button" aria-pressed={side === option.side} onClick={() => onSelect(option.side)}
-          className={cn('h-7 px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive',
-            side === option.side ? 'bg-surface-tertiary font-medium text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
+          className={cn('h-9 whitespace-nowrap px-3 text-xl font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive',
+            side === option.side ? 'bg-surface-tertiary text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
           {option.label}
         </button>
       ))}
@@ -608,7 +608,7 @@ export function ResourcesView() {
 
   const header = (
     <header className="flex flex-wrap items-center gap-3">
-      <h1 className="text-xl font-semibold text-text-primary">Resources</h1>
+      <h1 className="sr-only">Resources</h1>
       <SideSwitch side={side} onSelect={setSide} />
       {side === 'resources' && (
         <>

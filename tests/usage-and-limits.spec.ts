@@ -285,6 +285,9 @@ test('the Resources page switches to Usage & Limits and starts on Resources each
   const view = page.getByTestId('resources-view');
   const usageSide = view.getByRole('button', { name: 'Usage & Limits', exact: true });
   await expect(view.getByRole('button', { name: 'Resources', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(view.getByRole('heading', { name: 'Resources' })).toHaveClass('sr-only');
+  const toggle = view.getByRole('group', { name: 'Page view' });
+  const resourcesBox = await toggle.boundingBox();
   await capture(page, testInfo, '07-resources-side.png');
 
   await usageSide.click();
@@ -294,7 +297,15 @@ test('the Resources page switches to Usage & Limits and starts on Resources each
   await expect(view.getByRole('button', { name: 'Ask an agent to clean up' })).toHaveCount(0);
   await expect(view.getByRole('button', { name: 'Measure storage again' })).toHaveCount(0);
   await expect(view.getByRole('heading', { name: 'Usage & limits' })).toHaveCount(0);
+  expect(await toggle.boundingBox()).toEqual(resourcesBox);
   await capture(page, testInfo, '08-resources-usage-side.png');
+  await page.setViewportSize({ width: 720, height: 760 });
+  await expect(usageSide).toBeInViewport({ ratio: 1 });
+  await capture(page, testInfo, '09-resources-usage-side-narrow.png');
+  await view.getByRole('button', { name: 'Resources', exact: true }).click();
+  await expect(usageSide).toBeInViewport({ ratio: 1 });
+  await capture(page, testInfo, '10-resources-side-narrow.png');
+  await usageSide.click();
 
   await openResources.click();
 
