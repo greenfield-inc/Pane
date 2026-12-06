@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { decisionModel, type DecisionModel } from '@shared/autopilotDecision';
@@ -13,8 +13,9 @@ import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useNotifyShared } from '@/features/notify/hooks';
-import { useTheme } from '@/theme';
-import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { scaleType, useTheme } from '@/theme';
+import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { useAvoidsKeyboard } from '@/features/layout/wideLayout';
 
 import { answerBar, cardState, contextSource, itemPosition, relatedDocs, stackEntryFor, type CardState, type RelatedDoc, autopilotItems } from './autopilot';
 import { DecisionCard, DecisionCardSkeleton, useDecisionAnswer } from './DecisionCard';
@@ -37,6 +38,7 @@ function openDoc(notifyId: string, doc: RelatedDoc) {
  * and the answer buttons fixed at the bottom. Answering goes back to the chat where you were.
  */
 export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
+  const avoidsKeyboard = useAvoidsKeyboard();
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -44,7 +46,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   const notify = useNotifyShared();
   const autopilot = useAutopilot();
   const item = autopilotItems(autopilot.data, notify.data?.items).find(candidate => candidate.id === notifyId);
-  const answer = useDecisionAnswer(notifyId, backToChat);
+  const answer = useDecisionAnswer(notifyId, item, backToChat);
   const model = item ? decisionModel(item) : undefined;
   const sort = useApprovalSort(state => state.sort);
   const position = itemPosition(autopilot.data, notifyId, approvalOrder(notify.data, sort));
@@ -70,7 +72,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   }
 
   return (
-    <KeyboardAvoidingView testID="autopilot-item-screen" behavior="padding" style={[styles.fill, { backgroundColor: colors.surface }]}>
+    <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
       <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
@@ -87,7 +89,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
         <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
       </View>
       {model ? <AnswerBar model={model} state={cardState(item)} answer={answer} bottom={insets.bottom} /> : null}
-    </KeyboardAvoidingView>
+    </KeyboardAvoider>
   );
 }
 
@@ -199,7 +201,7 @@ function AnswerBar({ model, state, answer, bottom }: { model: DecisionModel; sta
     content = (
       <>
         <TextInput testID="autopilot-answer-text" accessibilityLabel="Your answer" placeholder="Type your answer" placeholderTextColor={colors.textMuted}
-          value={text} onChangeText={setText} multiline style={[styles.input, styles.fill, { color: colors.text, borderColor: colors.border, borderRadius: theme.radius.md }]} />
+          value={text} onChangeText={setText} multiline style={[scaleType(styles.input, theme.uiScale), styles.fill, { color: colors.text, borderColor: colors.border, borderRadius: theme.radius.md }]} />
         <Button testID="autopilot-answer-send" title="Send" loading={answer.busy} disabled={!text.trim()} onPress={() => answer.answer({ text: text.trim() })} />
       </>
     );

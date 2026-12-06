@@ -29,7 +29,7 @@ function NumberField({ label, unit, saved, min, max, onSave }: NumberFieldProps)
   return (
     <div className="flex items-center gap-2">
       <label htmlFor={id} className="sr-only">{label}</label>
-      <input id={id} type="number" inputMode="numeric" min={min} max={max} step={1} value={text} aria-invalid={invalid || undefined}
+      <input id={id} type="number" inputMode="numeric" min={min} max={max} step={1} value={text} aria-invalid={invalid || undefined} data-pane-part="input"
         onChange={event => setText(event.target.value)} onBlur={save} onKeyDown={event => { if (event.key === 'Enter') save(); }}
         className={cn('w-20 rounded-md border bg-surface-primary px-2 py-1 text-sm text-text-primary', invalid ? 'border-status-error' : 'border-border-primary')} />
       <span className="text-sm text-text-secondary">{unit}</span>

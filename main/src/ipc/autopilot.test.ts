@@ -7,7 +7,7 @@ import { AutopilotManager } from '../services/autopilot/autopilotManager';
 import { NotifyQueue } from '../services/notify/notifyQueue';
 import { DEFAULT_NOTIFY_SETTINGS, NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
 import { parsePaneDaemonFrame, type PaneDaemonCaller } from '../../../shared/types/daemon';
-import { readDocument, refusePersonOnly } from './autopilot';
+import { readDocument, refusePersonOnly, streamDocumentMedia } from './autopilot';
 
 let root: string;
 let queue: NotifyQueue;
@@ -185,6 +185,96 @@ describe('autopilot:read-doc', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.alloc(2 * 1024 * 1024 + 1, 'a'));
     expect(readDocument(manager, file, { inline: true, links: () => [file] })).toMatchObject({ kind: 'missing', message: 'big.log is larger than 2 MiB; open it in Pane instead.' });
+  });
+
+  // An audio file linked from a card showed its bytes as garbled text; it plays instead.
+  it('gives the desktop an audio or video file as a stream to play, never as text', () => {
+    const file = path.join(root, 'linked', 'take-1.mp3');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0xff, 0xfb, 0x90]));
+    expect(readDocument(manager, file, { links: () => [file] })).toEqual({ kind: 'media', path: file, mediaKind: 'audio', size: 8, url: `pane-media://doc/${encodeURIComponent(file)}` });
+    const video = path.join(root, 'linked', 'demo.mp4');
+    fs.writeFileSync(video, Buffer.alloc(16));
+    expect(readDocument(manager, video, { links: () => [video] })).toMatchObject({ kind: 'media', mediaKind: 'video' });
+  });
+
+  it('tells another screen a linked file is audio, with no stream it couldn\'t reach', () => {
+    const file = path.join(root, 'linked', 'take-1.wav');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.alloc(16));
+    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toEqual({ kind: 'media', path: file, mediaKind: 'audio', size: 16 });
+  });
+
+  it('streams a linked audio file in byte ranges, and refuses one nothing links', async () => {
+    const file = path.join(root, 'linked', 'take-1.mp3');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.from('0123456789'));
+    const doc = readDocument(manager, file, { links: () => [file] });
+    if (doc.kind !== 'media' || !doc.url) throw new Error('expected a media stream');
+    const url = new URL(doc.url);
+    const ranged = await streamDocumentMedia(manager, new Request(doc.url, { headers: { Range: 'bytes=2-5' } }), url, () => [file]);
+    expect(ranged.status).toBe(206);
+    expect(ranged.headers.get('Content-Type')).toBe('audio/mpeg');
+    expect(ranged.headers.get('Content-Range')).toBe('bytes 2-5/10');
+    expect(await ranged.text()).toBe('2345');
+    expect((await streamDocumentMedia(manager, new Request(doc.url), url, () => [])).status).toBe(403);
+    // Only audio and video stream here: a linked text file is read through readDocument, not this route.
+    const notes = path.join(root, 'linked', 'notes.txt');
+    fs.writeFileSync(notes, 'secret');
+    const notesUrl = new URL(`pane-media://doc/${encodeURIComponent(notes)}`);
+    expect((await streamDocumentMedia(manager, new Request(notesUrl), notesUrl, () => [notes])).status).toBe(403);
+  });
+
+  // A PDF linked from an approval showed its bytes (%PDF-1.4, streams…) as text on the phone and the desktop.
+  it('gives the desktop a PDF as a stream for its viewer, never as text', async () => {
+    const file = path.join(root, 'linked', 'terms.pdf');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '%PDF-1.4\n1 0 obj\n<</Title (Terms)>>\nendobj\n');
+    const doc = readDocument(manager, file, { links: () => [file] });
+    expect(doc).toEqual({ kind: 'pdf', path: file, size: 43, url: `pane-media://doc/${encodeURIComponent(file)}` });
+    if (doc.kind !== 'pdf' || !doc.url) throw new Error('expected a PDF stream');
+    const streamed = await streamDocumentMedia(manager, new Request(doc.url), new URL(doc.url), () => [file]);
+    expect(streamed.status).toBe(200);
+    expect(streamed.headers.get('Content-Type')).toBe('application/pdf');
+    expect(await streamed.text()).toContain('%PDF-1.4');
+    expect((await streamDocumentMedia(manager, new Request(doc.url), new URL(doc.url), () => [])).status).toBe(403);
+  });
+
+  it('sends another screen a PDF as its bytes, and only says it is a PDF when it is over 8 MiB', () => {
+    const file = path.join(root, 'linked', 'Terms.PDF');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const bytes = Buffer.from('%PDF-1.4\n\xff\xfe\x00 binary');
+    fs.writeFileSync(file, bytes);
+    expect(readDocument(manager, file, { inline: true, links: () => [file] })).toEqual({ kind: 'pdf', path: file, size: bytes.length, data: bytes.toString('base64') });
+    const big = path.join(root, 'linked', 'scan.pdf');
+    fs.writeFileSync(big, Buffer.alloc(8 * 1024 * 1024 + 1, 'a'));
+    expect(readDocument(manager, big, { inline: true, links: () => [big] })).toEqual({ kind: 'pdf', path: big, size: 8 * 1024 * 1024 + 1 });
+    // Not a file anything links: no bytes leave for it.
+    expect(readDocument(manager, big, { inline: true, bytes: true }).kind).toBe('missing');
+  });
+
+  it('answers a file that is not text (zip, docx, unknown) as a file, whatever its size, with bytes only when asked', () => {
+    const dir = path.join(root, 'linked');
+    fs.mkdirSync(dir, { recursive: true });
+    const zip = path.join(dir, 'export.zip');
+    const zipBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00]);
+    fs.writeFileSync(zip, zipBytes);
+    const links = () => [zip, path.join(dir, 'report.docx'), path.join(dir, 'model.bin'), path.join(dir, 'build.log'), path.join(dir, 'empty')];
+    expect(readDocument(manager, zip, { links })).toEqual({ kind: 'file', path: zip, size: 10 });
+    expect(readDocument(manager, zip, { inline: true, links })).toEqual({ kind: 'file', path: zip, size: 10 });
+    expect(readDocument(manager, zip, { inline: true, bytes: true, links })).toEqual({ kind: 'file', path: zip, size: 10, data: zipBytes.toString('base64') });
+    // The desktop reads its own disk: it is never sent the bytes.
+    expect(readDocument(manager, zip, { bytes: true, links })).toEqual({ kind: 'file', path: zip, size: 10 });
+    // Over the 2 MiB a text file may be, and over the 8 MiB sent to another screen: still a file, without bytes.
+    fs.writeFileSync(links()[1], Buffer.concat([zipBytes, Buffer.alloc(8 * 1024 * 1024)]));
+    expect(readDocument(manager, links()[1], { inline: true, bytes: true, links })).toEqual({ kind: 'file', path: links()[1], size: 8 * 1024 * 1024 + 10 });
+    fs.writeFileSync(links()[2], Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x80, 0x81]));
+    expect(readDocument(manager, links()[2], { inline: true, links }).kind).toBe('file');
+    // Text stays text: a log with colour codes, non-ASCII, and an empty file.
+    fs.writeFileSync(links()[3], '\x1b[32m✓ built\x1b[0m in 2 s\r\n\tdone — ok\n');
+    expect(readDocument(manager, links()[3], { inline: true, links })).toMatchObject({ kind: 'text', text: expect.stringContaining('✓ built') });
+    fs.writeFileSync(links()[4], '');
+    expect(readDocument(manager, links()[4], { inline: true, links })).toEqual({ kind: 'text', text: '', path: links()[4] });
   });
 
   it('serves an SVG as an image data URL, which an <img> shows without running its scripts', () => {

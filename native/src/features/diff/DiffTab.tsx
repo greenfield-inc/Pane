@@ -9,6 +9,7 @@ import { useDaemon } from '@/daemon';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { EmptyState, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
 
+import { shareText } from '../share/share';
 import { TabFooter } from '../tabs/TabFooter';
 import { changeBadge, DiffError, inlinePatch, parsePatch, versusLabel, type PatchRow } from './diff';
 import { BRANCH_SCOPE, useChanges, useFileDiff, useFollowChanges, useRefreshChanges } from './useDiff';
@@ -165,12 +166,12 @@ function FilePatch({ sessionId, scope, file, fill, onShowAll }: {
   const diff = useFileDiff(sessionId, scope, file.previousPath ? { path: file.path, previousPath: file.previousPath } : { path: file.path });
   return (
     <SkeletonSwap loading={diff.isPending} skeleton={<PatchSkeleton fill={fill} />} style={fill ? styles.fill : undefined}>
-      {diff.isPending ? null : <PatchBody diff={diff} fill={fill} onShowAll={onShowAll} />}
+      {diff.isPending ? null : <PatchBody path={file.path} diff={diff} fill={fill} onShowAll={onShowAll} />}
     </SkeletonSwap>
   );
 }
 
-function PatchBody({ diff, fill, onShowAll }: { diff: Exclude<ReturnType<typeof useFileDiff>, { isPending: true }>; fill?: boolean; onShowAll?: () => void }) {
+function PatchBody({ path, diff, fill, onShowAll }: { path: string; diff: Exclude<ReturnType<typeof useFileDiff>, { isPending: true }>; fill?: boolean; onShowAll?: () => void }) {
   const { colors } = useTheme();
   if (diff.isError) {
     const tooLarge = diff.error instanceof DiffError && diff.error.code === 'diff-too-large';
@@ -189,6 +190,20 @@ function PatchBody({ diff, fill, onShowAll }: { diff: Exclude<ReturnType<typeof 
   if (rows.length === 0) {
     return <View style={[styles.patchState, fill && styles.center]}><Text variant="subhead" tone="secondary">No text changes (a binary file, or only its mode changed).</Text></View>;
   }
+  // The patch as text, for a review comment, a chat or a note.
+  const { patch } = diff.data;
+  const share = (
+    <Pressable
+      testID="diff-patch-share"
+      accessibilityRole="button"
+      accessibilityLabel={`Share the patch of ${path}`}
+      onPress={() => shareText({ title: path, text: patch })}
+      style={({ pressed }) => [styles.patchShare, { opacity: pressed ? 0.6 : 1 }]}
+    >
+      <Icon ios="square.and.arrow.up" android="share" size={14} color={colors.accentText} />
+      <Text variant="subhead" style={{ color: colors.accentText }}>Share patch</Text>
+    </Pressable>
+  );
   if (fill) {
     return (
       <LegendList
@@ -198,6 +213,7 @@ function PatchBody({ diff, fill, onShowAll }: { diff: Exclude<ReturnType<typeof 
         estimatedItemSize={20}
         recycleItems
         renderItem={({ item }) => <PatchLine row={item} />}
+        ListFooterComponent={share}
       />
     );
   }
@@ -210,6 +226,7 @@ function PatchBody({ diff, fill, onShowAll }: { diff: Exclude<ReturnType<typeof 
           <Text variant="subhead" style={{ color: colors.accentText }}>{`${inline.hidden.toLocaleString()} more lines · Show the whole patch`}</Text>
         </Pressable>
       ) : null}
+      {share}
     </View>
   );
 }
@@ -272,6 +289,7 @@ const styles = StyleSheet.create({
   patch: { paddingBottom: 4 },
   patchLine: { fontSize: 13, lineHeight: 20, paddingHorizontal: 10 },
   patchState: { padding: 16 },
+  patchShare: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 16 },
   // A patch line is 20 pt; the summary's callout text 20.
   patchBone: { height: 20, justifyContent: 'center', paddingHorizontal: 10 },
   boneCallout: { marginVertical: 3 },

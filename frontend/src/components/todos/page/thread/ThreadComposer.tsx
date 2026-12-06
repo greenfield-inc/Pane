@@ -86,12 +86,12 @@ export function ThreadComposer({ detail, phone = false }: ThreadComposerProps) {
     ? { name: chatTarget.name, agentId: detail.agentId }
     : { name: orchestrator?.name ?? 'orchestrator', agentId: orchestrator?.agentId };
   return (
-    <div className={phone ? 'shrink-0 border-t border-border-primary bg-bg-primary px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2' : 'shrink-0 px-7 pb-3.5 pt-2.5'} data-testid="todo-composer">
+    <div className={phone ? 'needs-full-access shrink-0 border-t border-border-primary bg-bg-primary px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2' : 'needs-full-access shrink-0 px-7 pb-3.5 pt-2.5'} data-testid="todo-composer">
       <div
         onDragOver={drop.onDragOver}
         onDragLeave={drop.onDragLeave}
         onDrop={drop.onDrop}
-        className={cn('mx-auto rounded-[10px] border', phone ? 'max-w-none' : 'max-w-[760px]', 'bg-surface-primary px-3 pb-1.5 pt-2.5 focus-within:border-border-hover', drop.dragging ? 'border-interactive' : 'border-border-primary')}
+        className={cn('mx-auto rounded-[10px] border', phone ? 'max-w-none' : 'max-w-[760px]', 'bg-field px-3 pb-1.5 pt-2.5 focus-within:border-border-focus', drop.dragging ? 'border-interactive' : 'pane-field-edge border-transparent')}
         data-dragging={drop.dragging || undefined}
       >
         {todo.snooze && <HeldHint snooze={todo.snooze} onWakeAndSend={() => void wakeAndSend()} />}

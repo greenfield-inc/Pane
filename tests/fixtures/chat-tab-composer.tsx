@@ -2,8 +2,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
 import { LinkPopoverHost } from '../../frontend/src/components/links/LinkPopover';
+import { RealDictation } from './real-dictation';
+import { useDictationStore } from '../../frontend/src/stores/dictationStore';
 import type { AgentChatConfigOption } from '../../shared/types/agentChat';
-import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
+import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
@@ -103,11 +105,11 @@ const workers = params.has('agents') ? [
   { paneId: 'pw', name: 'approvals-global', state: 'waiting' as const, label: 'Waiting' },
   { paneId: 'pi', name: 'release-notes', state: 'idle' as const, label: 'Idle' },
 ] : undefined;
-const actions = { onOpenWorker: (paneId: string, panelId?: string) => { window.qaCalls.push(`open:${paneId}:${panelId ?? ''}`); } };
+const actions = { onOpenFile: async (path: string) => { window.qaCalls.push(`file:${path}`); return !path.includes('gone'); }, onOpenWorker: (paneId: string, panelId?: string) => { window.qaCalls.push(`open:${paneId}:${panelId ?? ''}`); } };
 const pr = params.has('status') ? { number: 1272, url: 'https://github.com/greenfield-inc/Pane/pull/1272', state: 'OPEN' } : undefined;
 if (params.has('cleared')) view.clearedAt = '2026-11-08T14:04:00.000Z';
 // ?files=1 copies dropped files "to the host" (D-139); what was copied and sent is kept for the test.
-declare global { interface Window { qaCopied: string[]; qaSent: ChatTabSend[]; qaCalls: string[]; qaAnswers: ChatTabAnswer[]; qaReleaseCopies?: () => void } }
+declare global { interface Window { qaCopied: string[]; qaSent: ChatTabSend[]; qaCalls: string[]; qaAnswers: ChatTabAnswer[]; qaReleaseCopies?: () => void; qaReleaseSend?: () => void } }
 window.qaCopied = [];
 window.qaSent = [];
 window.qaCalls = [];
@@ -115,18 +117,54 @@ window.qaAnswers = [];
 const holdCopies = params.has('holdCopies');
 let release: Promise<void> = Promise.resolve();
 if (holdCopies) release = new Promise(resolve => { window.qaReleaseCopies = resolve; });
-const saveFile = params.has('files') ? async ({ name }: File) => {
+const saveFile = params.get('files') === '1' ? async ({ name }: File) => {
   await release;
   if (name.startsWith('fail')) throw new Error('the host is offline');
   window.qaCopied.push(name);
   return `/repo/.pane/files/${name}`;
 } : undefined;
+// ?mentions=all|files: what the composer can mention; an older host sends none. ?files=fail|hang: the host's file search.
+const mentions = params.get('mentions');
+if (mentions) view.mentions = mentions === 'all' ? { files: true, skills: true } : { files: true };
+if (params.has('skills')) view.commands = [
+  { name: 'simplify', description: 'Review the changed code for reuse and cleanups', skill: true },
+  { name: 'ui-options', description: 'Build three real design options for a screen', skill: true },
+  { name: 'rewrite-simply', description: 'Rewrite or audit human-facing prose for clarity', skill: true },
+  { name: 'compact', description: 'Summarize the conversation so far' },
+  { name: 'review', description: 'Review a pull request' },
+];
+const file = (path: string): ChatTabFile => ({ path, isDirectory: false });
+const folder = (path: string): ChatTabFile => ({ path, isDirectory: true });
+const changed = (path: string): ChatTabFile => ({ path, isDirectory: false, changed: true });
+const FILES: ChatTabFile[] = [file('frontend/src/components/chatTab/ChatComposerControls.tsx'), file('native/src/features/chatTab/ChatTabComposer.tsx'), file('native/src/features/chatTab/chatComposer.ts'), file('shared/chatComposerControls.ts'), folder('native/src/features/composer'), file('frontend/src/components/chatTab/composerControls.test.ts'), file('tests/chat-composer-layout.spec.ts'), file('docs/my notes.md')];
+const EMPTY_FILES: ChatTabFile[] = params.get('placeholder') === 'session' ? [folder('plans'), folder('reports'), file('decisions.md'), file('AGENTS.md')]
+  : [changed('frontend/src/components/chatTab/ChatTabPanel.tsx'), changed('frontend/src/components/chatTab/chatTab.css'), folder('docs'), folder('frontend'), folder('main'), folder('native'), file('README.md')];
+declare global { interface Window { qaQueries: string[] } }
+window.qaQueries = [];
+// ?sent=<text>: a message already sent.
+// ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
+const sendParam = params.get('send');
+const sentText = params.get('sent');
+if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async () => [], send: async (_panel, request) => { window.qaSent.push(request); return { operationId: request.operationId, state: 'accepted' }; }, receipt: async () => undefined,
+  get: async () => structuredClone(view), history: async () => [], send: async (_panel, request) => {
+    window.qaSent.push(request);
+    if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
+    if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
+    return { operationId: request.operationId, state: 'accepted' };
+  },
+  receipt: async () => { if (sendParam === 'lost') throw new Error('The connection to the host dropped.'); return undefined; },
   unqueue: async (_panel, id) => { window.qaCalls.push(`unqueue:${id}`); }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
   editQueued: async (_panel, id, text) => { window.qaCalls.push(`edit:${id}:${text}`); }, clear: async () => { window.qaCalls.push('clear'); }, stopTask: async (_panel, id) => { window.qaCalls.push(`stopTask:${id}`); }, cancel: async () => {}, permission: async () => {}, answer: async (_panel, _id, response) => { window.qaAnswers.push(response); }, restart: async () => {}, signIn: async () => ({ panelId: 'composer' }),
   configure: async (_panel, id, value) => { window.qaCalls.push(`configure:${id}:${value}`); }, onEvent: () => () => {},
   onState: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
+  files: async (_panel, query) => {
+    window.qaQueries.push(query);
+    if (params.get('files') === 'fail') throw new Error('git failed');
+    if (params.get('files') === 'hang') return new Promise(() => {});
+    if (!query) return structuredClone(EMPTY_FILES);
+    return structuredClone(FILES.filter(file => file.path.toLowerCase().includes(query.toLowerCase())));
+  },
   conversations: async () => structuredClone(conversations),
   resume: async (_panel, sessionId) => {
     if (params.has('busy')) throw new Error("Error invoking remote method 'daemon:invoke': Error [CHAT_RESUME_BUSY]: Claude is in the middle of a turn, so the chat stayed on this conversation. Next: Stop the turn or wait for it to finish, then pick again.");
@@ -147,16 +185,53 @@ if (params.has('links')) {
     openExternal: async (url: string) => { window.qaOpened.push(`external ${url}`); return { success: true }; },
   } });
 }
+// ?dictation=<state>: the composer's mic as the desktop draws it, in one state of a recording; window.qaDictation(state)
+// moves it to another. A press on the mic, or Esc while listening, is kept in qaCalls as "dictate:<panel>".
+type DictationState = Partial<ReturnType<typeof useDictationStore.getState>>;
+const HEARD = { heard: 'run the tests again and show me', hearing: 'only the failures' };
+const IDLE: DictationState = {};
+const DICTATION = new Map<string, DictationState>([
+  ['key', {}],
+  ['no-key', { host: { availableModes: [], defaultMode: 'streaming' } }],
+  ['loading', { host: null }],
+  ['starting', { phase: 'starting', panelId: 'composer' }],
+  ['listening', { phase: 'listening', panelId: 'composer', ...HEARD }],
+  ['finishing', { phase: 'transcribing', panelId: 'composer', ...HEARD }],
+  ['elsewhere', { phase: 'listening', panelId: 'another-tab' }],
+  ['error', { problem: { text: 'The voice connection dropped. Kept what was heard.', action: null, panelId: 'composer' } }],
+  ['no-permission', { problem: { text: 'Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.', action: { kind: 'system-settings', label: 'Open microphone settings', page: 'privacy' }, panelId: 'composer' } }],
+  ['try-again', { problem: { text: 'Windows is blocking the microphone. Turn on "Microphone access" and "Let desktop apps access your microphone" in Settings › Privacy & security › Microphone, then try again.', action: { kind: 'retry', label: 'Try again' }, panelId: 'composer' } }],
+]);
+declare global { interface Window { qaDictation: (state: string) => void } }
+window.qaDictation = state => {
+  // An unknown name leaves the mic idle with a key. A recording in progress began seven seconds ago.
+  const named = DICTATION.get(state) ?? IDLE;
+  useDictationStore.setState({
+  ready: true, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null,
+  host: { availableModes: ['streaming'], defaultMode: 'streaming' },
+  toggle: panelId => { window.qaCalls.push(`dictate:${panelId ?? ''}`); },
+  act: () => { window.qaCalls.push('act'); },
+  dismiss: () => useDictationStore.setState({ problem: null }),
+    ...named,
+    startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,
+  });
+};
+const dictationParam = params.get('dictation');
+// ?dictation=real: the desktop's own dictation layer runs over the panel, so the mic records for real
+// (the test supplies the microphone, the voice service and window.electronAPI).
+const realDictation = dictationParam === 'real';
+if (dictationParam && !realDictation) window.qaDictation(dictationParam);
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
 const render = (mounted: boolean) => root.render(<StrictMode>
   <div className="bg-bg-secondary" style={{ height: '100vh', display: 'flex' }}>
     <div data-testid="column" className="bg-bg-primary" style={{ width, height: '100%', borderRight: '1px solid var(--color-border-primary)' }}>
-      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={params.get('placeholder') ?? 'Message Autopilot…'} pr={pr} workers={workers} actions={actions} />}
+      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} />}
     </div>
   </div>
   <LinkPopoverHost />
+  {realDictation && <RealDictation />}
 </StrictMode>);
 declare global { interface Window { qaSwitchAway: () => Promise<void> } }
 window.qaSwitchAway = async () => {

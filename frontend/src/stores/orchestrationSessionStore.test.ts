@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionRecord, OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -148,7 +148,7 @@ describe('Session selection per desktop', () => {
 describe('Session order', () => {
   // SAFETY: Order tests read only record ids.
   const four = ['a', 'b', 'c', 'd'].map(id => ({ id, name: id.toUpperCase() } as OrchestrationSessionRecord));
-  const ids = (records: OrchestrationSessionRecord[]) => records.map(record => record.id);
+  const ids = (records: ReadonlyArray<{ id: string }>) => records.map(record => record.id);
   const reorder = vi.fn();
   async function orderStore() {
     vi.resetModules();
@@ -205,7 +205,7 @@ describe('the sidebar cursor (T-87)', () => {
   });
 
   it('settles with one selecting open call and selects at once', async () => {
-    const reply = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; list: { sessions: OrchestrationSessionRecord[]; selectedSessionId: string } } }>();
+    const reply = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; list: { sessions: OrchestrationSessionSummary[]; selectedSessionId: string } } }>();
     const open = vi.fn().mockReturnValue(reply.promise);
     const store = await setupWithOpen(open);
     store.getState().showAtCursor('b');
@@ -221,7 +221,7 @@ describe('the sidebar cursor (T-87)', () => {
   });
 
   it('a newer settle wins over a slower one', async () => {
-    const first = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; list: { sessions: OrchestrationSessionRecord[]; selectedSessionId: string } } }>();
+    const first = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; list: { sessions: OrchestrationSessionSummary[]; selectedSessionId: string } } }>();
     const open = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce({ success: true, data: { view: null, panels: [], layout: null } });
     const store = await setupWithOpen(open);
     const slow = store.getState().settle('b', null);
@@ -254,7 +254,7 @@ describe('the sidebar cursor (T-87)', () => {
   });
 
   it('keeps a list that landed while the settle read, instead of the settle\'s own', async () => {
-    const reply = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; list: { sessions: OrchestrationSessionRecord[]; selectedSessionId: string } } }>();
+    const reply = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; list: { sessions: OrchestrationSessionSummary[]; selectedSessionId: string } } }>();
     const open = vi.fn().mockReturnValue(reply.promise);
     const store = await setupWithOpen(open);
     const settling = store.getState().settle('b', null);
@@ -266,5 +266,129 @@ describe('the sidebar cursor (T-87)', () => {
     await settling;
     expect(store.getState().sessions.find(session => session.id === 'b')?.name).toBe('B renamed');
     expect(store.getState().selectedSessionId).toBe('b');
+  });
+});
+
+describe('landing on the Session pressed on another machine (T-128)', () => {
+  // The rig in #1767 found Enter on another machine's Session showing the host's own last-used one.
+  it('lands on the pressed Session even when a select from the restored layout is still in flight', async () => {
+    const layoutSelect = deferred<ReturnType<typeof reply>>();
+    select.mockReturnValueOnce(layoutSelect.promise);
+    list.mockResolvedValue(reply('a'));
+    const store = await setup();
+
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    store.setState({ sessions });
+    const layout = store.getState().select({ sessionId: 'a' });
+    await store.getState().refresh({ adoptServerSelection: true });
+    store.getState().preferSelection('b');
+    layoutSelect.resolve(reply('a'));
+    await layout;
+    await store.getState().refresh({ adoptServerSelection: true });
+
+    expect(store.getState().selectedSessionId).toBe('b');
+  });
+
+  it('keeps the pressed Session through the switch, which clears the outgoing host\'s Sessions', async () => {
+    list.mockResolvedValue(reply('a'));
+    const store = await setup();
+
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    await store.getState().load();
+
+    expect(store.getState().selectedSessionId).toBe('b');
+    expect(store.getState().selectionRevision).toBeGreaterThan(0);
+  });
+
+  it('lands only once, so a later click on the new host is not undone', async () => {
+    list.mockResolvedValue(reply('a'));
+    select.mockResolvedValue(reply('a'));
+    const store = await setup();
+
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    await store.getState().load();
+    await store.getState().select({ sessionId: 'a' });
+    await store.getState().refresh({ adoptServerSelection: true });
+
+    expect(store.getState().selectedSessionId).toBe('a');
+  });
+
+  // #1767 review F-12: the first open to a machine landed on its Onboarding Session, later ones on the host's own selection.
+  it('first open: an automatic select of the host\'s Onboarding Session after the landing leaves the pressed Session shown', async () => {
+    list.mockResolvedValue(reply('a'));
+    const store = await setup();
+
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    await store.getState().load();
+    // The restored layout or first-run state picks the host's Onboarding Session after the list landed.
+    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+
+    expect(store.getState().selectedSessionId).toBe('b');
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it('later opens: the host\'s own selection, in every list and automatic select through the restore, never replaces the pressed Session', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    list.mockResolvedValue(reply('a'));
+    select.mockResolvedValue(reply('a'));
+    const store = await setup();
+
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    await store.getState().refresh({ adoptServerSelection: true });
+    await store.getState().refresh();
+    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    store.getState().settleLanding();
+    now.mockReturnValue(1_900);
+    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    await store.getState().refresh({ adoptServerSelection: true });
+    expect(store.getState().selectedSessionId).toBe('b');
+    expect(select).not.toHaveBeenCalled();
+
+    // A second after the restore ends, the layout may pick again.
+    now.mockReturnValue(2_100);
+    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    expect(store.getState().selectedSessionId).toBe('a');
+    now.mockRestore();
+  });
+
+  it('a landing taken after the restore ended is held for a second only (review F-3)', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(5_000);
+    // The restore's list doesn't have the pressed Session yet.
+    list.mockResolvedValueOnce({ success: true, data: { sessions: [sessions[0]], selectedSessionId: 'a' } });
+    list.mockResolvedValue(reply('a'));
+    select.mockResolvedValue(reply('a'));
+    const store = await setup();
+
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    await store.getState().refresh({ adoptServerSelection: true });
+    store.getState().settleLanding();
+    // A later change notice lists it: the landing is taken now, after the restore.
+    await store.getState().refresh();
+    expect(store.getState().selectedSessionId).toBe('b');
+    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    expect(store.getState().selectedSessionId).toBe('b');
+
+    now.mockReturnValue(6_100);
+    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    expect(store.getState().selectedSessionId).toBe('a');
+    now.mockRestore();
+  });
+
+  it('drops a landing that a newer press or a cancelled switch replaced', async () => {
+    list.mockResolvedValue(reply('a'));
+    const store = await setup();
+
+    store.getState().landOn('b');
+    store.getState().landOn(undefined);
+    store.getState().invalidateHost();
+    await store.getState().load();
+
+    expect(store.getState().selectedSessionId).toBe('a');
   });
 });

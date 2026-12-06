@@ -68,8 +68,12 @@ export class TerminalStateEmulator {
   private win32InputMode = false;
   private mouseEncoding: 1006 | 1016 | undefined;
   private readonly programStatus = new ProgramStatusRecords();
+  // A program that reports over OSC 7501 has its OSC 9;4 progress ignored until a full reset, as the spec asks.
+  private programStatusReported = false;
   /** Called when a program asks whether this terminal reads OSC 7501 (`OSC 7501 ; ? ST`). */
   onProgramStatusQuery: (() => void) | undefined;
+  /** Called with the body of each OSC 7577 resume report; the owner of the terminal's token verifies it. */
+  onProgramResumeReport: ((body: string) => void) | undefined;
 
   constructor(cols: number, rows: number) {
     this.terminal = new Terminal({
@@ -104,6 +108,7 @@ export class TerminalStateEmulator {
       this.win32InputMode = false;
       this.mouseEncoding = undefined;
       this.programStatus.reset();
+      this.programStatusReported = false;
       return false;
     });
     this.terminal.parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
@@ -123,7 +128,13 @@ export class TerminalStateEmulator {
     // OSC 7501: programs report their own status (agentStatus/programStatus.ts).
     this.terminal.parser.registerOscHandler(7501, (data) => {
       if (data.trim() === '?') this.onProgramStatusQuery?.();
-      else this.programStatus.report(data);
+      else if (this.programStatus.report(data)) this.programStatusReported = true;
+      return true;
+    });
+    // OSC 7577: a program reports the command that resumes it (programResume/programResume.ts).
+    // The body `?` is reserved and ignored.
+    this.terminal.parser.registerOscHandler(7577, (data) => {
+      if (data !== '?') this.onProgramResumeReport?.(data);
       return true;
     });
     // OSC 133 A: a new shell prompt began, so running programs have ended.
@@ -264,9 +275,12 @@ export class TerminalStateEmulator {
     return this.currentTitle;
   }
 
-  /** Latest OSC 9;4 progress payload (e.g. "4;0"), preserved after dispose. */
+  /**
+   * Latest OSC 9;4 progress payload (e.g. "4;0"), preserved after dispose.
+   * Empty once the program has reported over OSC 7501, until a full reset.
+   */
   getOscProgress(): string {
-    return this.currentProgress;
+    return this.programStatusReported ? '' : this.currentProgress;
   }
 
   /** The most urgent OSC 7501 record, preserved after dispose. */

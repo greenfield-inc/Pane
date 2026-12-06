@@ -30,6 +30,8 @@ import { cn } from '../utils/cn';
 import { openPaneTarget } from './terminal/openPaneLink';
 import { rememberOnMachine } from '../utils/machineRowActions';
 import { OrchestrationSessionForm } from './CreateOrchestrationSessionDialog';
+import { CreateNewPage } from './createNew/CreateNewPage';
+import { isProfilesEnabled, useConfigStore } from '../stores/configStore';
 import { CreatePaneForm } from './CreateSessionDialog';
 import { MachineMark } from './machines/MachineMark';
 import { SegmentedControl } from './settings/SettingsControls';
@@ -37,7 +39,11 @@ import { Modal, ModalBody, ModalFooter, ModalHeader } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Bone, Skeleton, TextBone, LoadingStatus, useSkeletonHold } from './ui/Skeleton';
 
-interface NewDialogProps {
+export interface NewDialogProps {
+  /** Create New (Profiles on) only: open as New Session (the + beside Sessions), else as last used. */
+  initialMode?: 'session' | 'pane';
+  /** Create New only: opened from a project's +, so it starts on this computer with `defaultProjectId` picked. */
+  fromProject?: boolean;
   /** The repositories of the machine the app is on. */
   projects: Project[];
   defaultProjectId?: number;
@@ -151,7 +157,13 @@ function MachinePicker({ machines, selectedId, lastUsedId, disabled, onPick }: {
 
 // One modal owns focus for both forms. The section + controls continue to use
 // the standalone dialogs around these same forms.
-export function NewDialog({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose }: NewDialogProps) {
+export function NewDialog(props: NewDialogProps) {
+  // With Profiles on (T-63 round 6), New is the New Session page in the main area; off, it stays as it was.
+  const profiles = useConfigStore(state => isProfilesEnabled(state.config));
+  return profiles ? <CreateNewPage {...props} /> : <ClassicNewDialog {...props} />;
+}
+
+function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose }: NewDialogProps) {
   const [kind, setKind] = useState<'session' | 'pane'>('session');
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
@@ -267,12 +279,12 @@ export function NewDialog({ projects, defaultProjectId, machines: entries, onSwi
               <div className="mb-2 text-sm font-medium leading-5"><TextBone text="Repository" /></div>
               <div className="flex h-[38px] items-center rounded border border-border-primary px-3"><Bone className="h-3.5 w-36" /></div>
             </div>
-            <div className="border-b border-border-primary px-6 pb-5 pt-6">
+            <div className="pane-glass-divider border-b border-border-primary px-6 pb-5 pt-6">
               <div className="mb-2 flex items-center gap-2 text-sm font-medium leading-5"><Bone className="h-4 w-4" /><TextBone text="Base Branch" /></div>
               <div className="flex h-[38px] items-center gap-2 rounded-md border border-border-primary px-3"><Bone className="h-4 w-4 shrink-0" /><Bone className="h-3.5 w-28" /></div>
               <p className="mt-2 text-xs"><TextBone text="Remote branches will automatically track the remote for git pull/push." /></p>
             </div>
-            <div className="border-b border-border-primary px-6 pb-5 pt-6">
+            <div className="pane-glass-divider border-b border-border-primary px-6 pb-5 pt-6">
               <div className="mb-2 text-sm font-medium leading-5"><TextBone text="Pane Name" /></div>
               <div className="h-[38px] rounded-input border border-border-primary" />
             </div>

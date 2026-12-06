@@ -3,8 +3,9 @@ import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
 import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand } from './agents/agentIdentity';
+import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { assertDirectOpenCodeLaunchCommand } from './agents/opencodeLaunch';
-import { prepareSessionWorkspace, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace } from './sessionWorkspace';
+import { prepareSessionWorkspace, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -14,8 +15,15 @@ import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
 import { sessionChatLaunch } from './chatTabs/launch';
+import { agentFarmConfigRoot, createPaneSessionSnapshot, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
+import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
+import { retiredProfileError } from './agentFarm/retiredProfiles';
+import { installedPluginHash, profilePlugin } from './agentFarm/agentFarmProfiles';
+import { dividerProfiles, launchProfileRef, plainProfileAgent, plainProfileRef, profileDisplayName, profileSwitchEffect } from '../../../shared/agentProfiles';
+import { profilesEnabled } from './agentFarm/profilesFeature';
+import type { AgentFarmProfileList, SessionAgentProfile } from '../../../shared/types/agentFarmProfiles';
 import type { SessionAdoption } from './chatTabs/switchToChat';
-import type { ChatPanelState } from '../../../shared/types/chatTab';
+import type { ChatConversationExport, ChatDivider, ChatPanelState, ChatTabLaunch, ChatTabRelaunch } from '../../../shared/types/chatTab';
 import type { NotifySession } from '../../../shared/types/notify';
 
 /** What a Session needs from the host's chat tabs. */
@@ -23,11 +31,37 @@ export interface SessionChatTabs {
   ensure(panelId: string): Promise<void>;
   isRunning(panelId: string): boolean;
   agentState(panelId: string): AgentState;
+  /** Reload or Switch profile: restart on a new launch once the agent's reply ends (T-63). */
+  relaunch(panelId: string, request: ChatTabRelaunch): void;
+  /**
+   * Saves the whole conversation in the Session folder for a new conversation to read: `transcript` is
+   * the file, absent when the conversation has nothing in it. Throws when it can't be saved whole.
+   */
+  exportConversation(panelId: string): ChatConversationExport;
+  stop(panelId: string, reason: { message: string; next: string }): Promise<void>;
+  /** The agent is in a reply. */
+  replying(panelId: string): boolean;
+}
+
+/** What a Session needs from Pane's own Agent Farm (T-63). */
+export interface SessionAgentFarm {
+  /** An installed plugin's content hash, or undefined when it isn't installed. */
+  pluginHash(plugin: string): Promise<string | undefined>;
+  profiles(): Promise<AgentFarmProfileList>;
+  /** The harness a profile variant (`plugin/profile:variant`) really runs, or undefined when it can't be read. */
+  harness(ref: string): Promise<string | undefined>;
+  /** Saves a snapshot of every installed plugin in a Session folder (T-110), with its path relative to that folder. */
+  snapshot(sessionFolder: string): Promise<SessionSnapshot>;
+  /** The receipt-listed files' hash of each plugin in a snapshot folder (absolute), by plugin name. */
+  snapshotHashes(snapshotFolder: string): Promise<Record<string, string>>;
+  /** The same hash of an installed plugin (its receipt-listed files as they are now), or undefined when it isn't installed. */
+  receiptHash(plugin: string): Promise<string | undefined>;
 }
 import { terminalPanelManager } from './terminalPanelManager';
 import { databaseService } from './database';
 import type { ConfigManager } from './configManager';
 import type { SessionManager } from './sessionManager';
+import { parseSessionTimestampMs } from './paneInactivity';
 import type { Session } from '../types/session';
 import type { SkillCacheManager } from './skillCacheManager';
 import type { PaneChatManager } from './paneChatManager';
@@ -36,6 +70,7 @@ import type { TerminalAgentReport, ToolPanel, TerminalPanelState, TerminalPaused
 import type { AgentState } from '../../../shared/types/agentStatus';
 import {
   LEGACY_ORCHESTRATION_SESSION_ID,
+  ORCHESTRATION_SESSION_DETAIL_FIELDS,
   ORCHESTRATION_SESSION_INTERNAL_ID_PREFIX,
   resolveSessionRetention,
   type OrchestrationActivity,
@@ -48,8 +83,12 @@ import {
   type OrchestrationPanelReport,
   type OrchestrationReport,
   type OrchestrationSessionCreateInput,
+  type OrchestrationSessionListOptions,
   type OrchestrationSessionListResult,
+  type OrchestrationSessionSummary,
   type OrchestrationSessionOverview,
+  type OrchestrationSessionProfileSwitch,
+  type OrchestrationSessionProfileSwitchRequest,
   type OrchestrationSessionRecord,
   type OrchestrationSessionSelector,
   type OrchestrationSessionStatus,
@@ -73,7 +112,9 @@ import { SessionActivityService, type SessionActivityMembers } from './sessionAc
 import type { WorkspaceSessionMembership } from './workspaceJournal';
 import { agentReportData, readPanelAgentReport } from './agentReport';
 import { paneChatFirstPrompt } from './paneChatMigrateOffer';
+import { readOnlyPaneCaller } from '../daemon/commandRegistry';
 import { PaneError, reasonOf } from '../../../shared/paneError';
+import { transcriptPrompt } from './chatTabs/transcriptFile';
 import type { SessionMoveMark } from '../../../shared/types/sessionMove';
 import { releaseMoveHolds } from './sessionMove/restore';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
@@ -94,6 +135,8 @@ const PANE_CHAT_AGENTS: readonly PaneChatAgent[] = CONFIGURED_AGENT_IDS;
 
 const ORCHESTRATION_SESSION_TITLE = 'Session';
 const ORCHESTRATION_BOOTSTRAP_VERSION = 2;
+/** How often listing Sessions hashes their profiles' plugins again, for the changed mark (T-63). */
+const PLUGIN_HASH_INTERVAL_MS = 10_000;
 
 function getOrchestrationPanelId(sessionId: string, agent: PaneChatAgent): string {
   return `${ORCHESTRATION_SESSION_PANEL_PREFIX}${sessionId}_${agent}`;
@@ -140,15 +183,23 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
-  async list(): Promise<OrchestrationSessionListResult> {
+  /** Every Session in order; `{ summary: true }` leaves out what only a full record's readers need (T-127). */
+  async list(): Promise<OrchestrationSessionListResult>;
+  async list(options: OrchestrationSessionListOptions | undefined): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
+  async list(options?: OrchestrationSessionListOptions): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
-      return {
-        sessions: orderedSessions(data).map(record => this.withPaused(clone(record))),
-        selectedSessionId: data.selectedSessionId,
-      };
+      // A profile edited since shows its changed mark once the hashes are read (an event follows).
+      void this.refreshPluginHashes().catch(error => console.warn(`[Sessions] Could not check Sessions' profiles for changes: ${reasonOf(error)}`));
+      return this.listed(data, options);
     });
+  }
+
+  /** The list a read answers with, from the store data it just read or wrote. */
+  private listed(data: OrchestrationSessionStoreData, options: OrchestrationSessionListOptions | undefined): OrchestrationSessionListResult<OrchestrationSessionSummary> {
+    const sessions = orderedSessions(data).map(record => this.withComputed(options?.summary ? summaryOf(record) : clone(record)));
+    return { sessions, selectedSessionId: data.selectedSessionId };
   }
 
   /**
@@ -157,7 +208,9 @@ export class OrchestrationSessionManager extends EventEmitter {
    * another list, ones created during a drag) keep theirs. Unknown ids are ignored. The Sessions
    * themselves are untouched: no revision, timestamp or activity changes.
    */
-  async reorder(sessionIds: string[]): Promise<OrchestrationSessionListResult> {
+  async reorder(sessionIds: string[]): Promise<OrchestrationSessionListResult>;
+  async reorder(sessionIds: string[], options: OrchestrationSessionListOptions | undefined): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
+  async reorder(sessionIds: string[], options?: OrchestrationSessionListOptions): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
@@ -165,25 +218,26 @@ export class OrchestrationSessionManager extends EventEmitter {
       const nextData: OrchestrationSessionStoreData = { ...data, order };
       this.store.write(nextData);
       this.emit('changed', { sessionId: sessionIds.find(id => order.includes(id)) ?? '', kind: 'reordered' });
-      return { sessions: orderedSessions(nextData).map(record => this.withPaused(clone(record))), selectedSessionId: nextData.selectedSessionId };
+      return this.listed(nextData, options);
     });
   }
 
-  async select(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionListResult> {
+  async select(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionListResult>;
+  async select(selector: OrchestrationSessionSelector, options: OrchestrationSessionListOptions | undefined): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
+  async select(selector: OrchestrationSessionSelector, options?: OrchestrationSessionListOptions): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const session = this.findSession(this.store.read(), selector);
       if (session.archived === true) {
         throw new Error(`Session ${session.name} is archived; restore it before selecting it`);
       }
+      // Opening a Session views its chat Pane, which is when the Session counts as last opened.
+      this.sessionManager.markSessionAsViewed(session.internalSessionId);
       const data = this.store.read();
       const next: OrchestrationSessionStoreData = { ...data, selectedSessionId: session.id };
       this.store.write(next);
       this.emit('changed', { sessionId: session.id, kind: 'selected' });
-      return {
-        sessions: orderedSessions(next).map(record => this.withPaused(clone(record))),
-        selectedSessionId: next.selectedSessionId,
-      };
+      return this.listed(next, options);
     });
   }
 
@@ -211,7 +265,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         : data.selectedSessionId;
       this.store.write({ ...replaced, selectedSessionId });
       this.emitChanged(next, 'updated', selectedSessionId !== data.selectedSessionId);
-      return this.withPaused(clone(next));
+      return this.withComputed(clone(next));
     });
   }
 
@@ -308,7 +362,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   async get(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionRecord> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      return this.withPaused(clone(this.findSession(this.store.read(), selector)));
+      return this.withComputed(clone(this.findSession(this.store.read(), selector)));
     });
   }
 
@@ -321,6 +375,12 @@ export class OrchestrationSessionManager extends EventEmitter {
       }
       if (record.move?.state === 'arriving') {
         throw new PaneError('ERR_SESSION_ARRIVING', `Session ${record.name} is still arriving from ${record.move.machine}, so it can't open yet.`, `Wait for the move to finish on ${record.move.machine}.`);
+      }
+      if (readOnlyPaneCaller()) {
+        // A read-only device's view creates no tab and moves no one's last-used tab.
+        const shown = panelManager.getPanel(record.panelIds[record.agent]);
+        if (!shown) throw new PaneError('ERR_SESSION_NOT_OPENED', `Session ${record.name} has no agent tab yet, and a read-only device can't open one.`, 'Ask the computer\'s owner to open the Session there, then try again.');
+        return await this.viewFromRecord(record, shown);
       }
       this.createInternalSession(record);
       const panel = await this.ensurePanelForAgent(record);
@@ -438,8 +498,15 @@ export class OrchestrationSessionManager extends EventEmitter {
       const defaultAgent = normalizePaneChatAgent(config.defaultOrchestratorAgent);
       const agent = explicitAgent ?? launchAgent(launchCommand.trim() || agentTerminalCommand(defaultAgent), customResume)
         ?? defaultAgent;
-      resolveSessionAgent(agent, launchCommand, customResume);
-      this.assertAgentSupported(agent, input.runtime);
+      const explicitProfile = input.agentProfile ? await this.explicitAgentProfile(input, !!sourcePanel, terminal) : undefined;
+      // A profile names its own agent and replaces the launch command and custom resume.
+      const sessionAgent = explicitProfile?.agent ?? agent;
+      const sessionLaunchCommand = explicitProfile ? '' : launchCommand;
+      const sessionResume = explicitProfile ? null : customResume;
+      resolveSessionAgent(sessionAgent, sessionLaunchCommand, sessionResume);
+      this.assertAgentSupported(sessionAgent, input.runtime);
+      const agentProfile = explicitProfile?.profile ?? (sourcePanel || terminal(sessionAgent) ? undefined
+        : await this.implicitAgentProfile({ agent: sessionAgent, runtime: input.runtime, resume: input.resume, customResume: sessionResume, launchCommand: sessionLaunchCommand }));
       const record: OrchestrationSessionRecord = {
         // Omitted runtime is the native host; 'windows' is a legacy name for it.
         runtime: input.runtime === 'wsl' ? 'wsl' : undefined,
@@ -451,9 +518,9 @@ export class OrchestrationSessionManager extends EventEmitter {
         archived: false,
         isPinned: input.isPinned ?? false,
         todoNumber: input.todoNumber,
-        agent,
-        launchCommand,
-        customResume,
+        agent: sessionAgent,
+        launchCommand: sessionLaunchCommand,
+        customResume: sessionResume,
         resume: input.resume,
         openingPrompt: input.openingPrompt?.trim() || undefined,
         profile: input.profile ?? this.configManager.getConfig().defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
@@ -476,6 +543,21 @@ export class OrchestrationSessionManager extends EventEmitter {
         createdAt: now,
         updatedAt: now,
       };
+      if (agentProfile) record.agentProfile = agentProfile;
+      // How it starts is kept (D-510): a Session started through Agent Farm keeps its private CODEX_HOME.
+      const started = this.chatLaunch(record);
+      record.startedThrough = started && 'launch' in started && started.launch.kind === 'profile' && started.launch.fromSession ? 'agent-farm' : 'direct';
+      // T-110 (D-4): every Profiles-on Session gets one snapshot, before its lead first starts.
+      if (this.profilesOn()) {
+        try { record.agentFarmSnapshot = (await this.agentFarm().snapshot(sessionWorkspacePath(record.id))).path; }
+        catch (error) {
+          console.warn(`[Sessions] ${record.name} has no Agent Farm snapshot, so its agents read the installed plugins as before: ${reasonOf(error)}`);
+          // Review F-2: the Session says it isn't pinned, so a greenfield update reaching it is no surprise.
+          // Only a Session with a profile has a Reload profile that can act; any other one starts over (QA r3).
+          const way = record.agentProfile ? 'until Reload profile' : 'for as long as it runs. Start a new Session to get one';
+          record.activity.push(this.activity('updated', `No Agent Farm snapshot: Agent Farm couldn't save one (${reasonOf(error)}), so this Session's agents read the installed plugins ${way}.`, 'user'));
+        }
+      }
       const next: OrchestrationSessionStoreData = {
         ...data,
         selectedSessionId: record.id,
@@ -565,6 +647,18 @@ export class OrchestrationSessionManager extends EventEmitter {
         activity: [...current.activity],
       };
       if (input.name !== undefined) delete nextRecord.nameIsDefault;
+      // A Session that runs through Agent Farm keeps doing so with its new agent or launch command.
+      if (current.agentProfile && (agentChanging || input.launchCommand !== undefined || input.customResume !== undefined)) {
+        let agentProfile = await this.implicitAgentProfile(nextRecord);
+        // A named profile stays while the agent does: a new launch command for the same agent doesn't drop it,
+        // but one that runs another agent does (review F-2), as an explicit agent change already did.
+        if (agentProfile && nextRecord.agent === current.agent && !plainProfileAgent(current.agentProfile.ref) && plainProfileAgent(agentProfile.ref)) {
+          const hash = await this.agentFarm().pluginHash(profilePlugin(current.agentProfile.ref));
+          agentProfile = hash === undefined ? agentProfile : { ref: current.agentProfile.ref, hash };
+        }
+        if (agentProfile) nextRecord.agentProfile = agentProfile;
+        else delete nextRecord.agentProfile;
+      }
       // Restore here: a Session that moved away runs here again, so it is no longer marked moved.
       if (input.archived === false && nextRecord.move?.state === 'moved') delete nextRecord.move;
       if (nextRecord.move && nextRecord.move.state !== 'moved' && input.archived !== undefined) {
@@ -609,7 +703,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.emitChanged(nextRecord, input.report ? 'report' : 'updated', selectedSessionId !== data.selectedSessionId);
       // Every way of archiving (the app, a phone, the CLI, another machine) passes here.
       if (isArchiving) this.emit('archived', nextRecord.id);
-      return this.withPaused(clone(nextRecord));
+      return this.withComputed(clone(nextRecord));
     });
   }
 
@@ -623,6 +717,366 @@ export class OrchestrationSessionManager extends EventEmitter {
       const panel = await this.ensurePanelForAgent(updated);
       return this.viewFromRecord(updated, panel);
     });
+  }
+
+  /**
+   * Switch profile (T-63): the Session's agent runs `ref` from its next start, which waits for the
+   * current reply. Between profiles of an agent that keeps its conversations (Claude) the conversation
+   * goes on (session/load); otherwise (Claude and Codex, or Codex profiles, whose homes Agent Farm keeps
+   * per profile) a new conversation starts in the Session's tab for that agent and is given the old
+   * transcript. The Session's folder, Panes, to-dos and approvals stay. Undo is a switch back.
+   *
+   * `request.expect` is what the person agreed to; the switch is refused when the Session or the
+   * switch's effect changed since (review F-1), and when the outgoing conversation can't be saved
+   * whole for a new one (review F-3).
+   */
+  async switchProfile(selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest, source: 'user' | 'agent' = 'user'): Promise<OrchestrationSessionProfileSwitch> {
+    const outcome = 'The Session was not switched.';
+    const ref = request.ref;
+    this.refuseProfilesOff(outcome);
+    const target = await this.profileTarget(ref, request.agent, outcome);
+    // Review F-3: the cheap refusals come before the snapshot, which writes a folder.
+    const before = this.switchChecks(await this.get(selector), target, ref, request, outcome);
+    const snapshot = before.effect === 'current' ? undefined : await this.newSnapshot(selector, outcome);
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = this.findSession(data, selector);
+      const { fromPanel, toPanel, effect, agentChanging, previous } = this.switchChecks(current, target, ref, request, outcome);
+      if (effect === 'current') return { session: this.withComputed(clone(current)), previous, effect };
+      const name = profileDisplayName(ref);
+      const next: OrchestrationSessionRecord = {
+        ...current, agent: target.agent, agentProfile: target.profile,
+        revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity],
+      };
+      if (snapshot) next.agentFarmSnapshot = snapshot.path;
+      if (agentChanging) { next.launchCommand = ''; next.customResume = undefined; next.resume = undefined; }
+      // A launch command that runs its own Agent Farm profile gives way to the switched one, args and all (review F-2).
+      const own = this.chatLaunch(current);
+      if (own && 'launch' in own && own.launch.kind === 'profile' && own.launch.fromSession !== true) next.launchCommand = '';
+      const chat = this.chatLaunch(next);
+      if (!chat || !('launch' in chat)) {
+        throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, and ${current.name} can't run one now${chat && 'terminalReason' in chat ? `: ${chat.terminalReason}` : '.'} ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
+      }
+      const reason = agentChanging
+        ? `${configuredAgent(target.agent).title} can't continue a ${configuredAgent(current.agent).title} conversation, so Pane started a new one when this Session switched to ${name}.`
+        : `${configuredAgent(target.agent).title} keeps each profile's conversations apart, so Pane started a new one when this Session switched to ${name}.`;
+      // The outgoing conversation is saved before anything changes; a failure, or history not at hand, refuses the switch (review F-3).
+      let transcript: string | undefined;
+      if (effect === 'new-conversation') {
+        try { transcript = this.chatTabs().exportConversation(fromPanel.id).transcript; }
+        catch (error) {
+          throw new PaneError('SESSION_PROFILE_TRANSCRIPT', `${current.name}'s conversation could not be saved for ${name} (${reasonOf(error).replace(/\.$/, '')}). ${outcome}`, error instanceof PaneError && error.next ? error.next : 'Try the switch again.');
+        }
+      }
+      const divider = effect === 'kept' ? `Switched to ${name} · conversation kept`
+        : `Switched to ${name} · new ${configuredAgent(target.agent).title} conversation${transcript ? ', given the transcript' : ''}`;
+      next.activity.push(this.activity('updated', `${divider}.`, source));
+      this.trimActivity(next);
+      this.store.write(replaceSession(data, next));
+      const relaunch: ChatTabRelaunch = { launch: chat.launch, divider };
+      if (effect === 'new-conversation') relaunch.newConversation = transcript ? { transcript, reason } : { reason };
+      if (!agentChanging) {
+        this.chatTabs().relaunch(fromPanel.id, relaunch);
+      } else {
+        if (toPanel) this.chatTabs().relaunch(toPanel.id, relaunch);
+        else await this.ensurePanelForAgent(next, false, { divider: { leading: true, text: divider, at: new Date().toISOString(), ...dividerProfiles(launchProfileRef(next.agent, chat.launch), undefined) }, transcript, reason });
+        void this.chatTabs().stop(fromPanel.id, { message: `${current.name} now runs ${name}, in its ${configuredAgent(target.agent).title} tab.`, next: `Switch the Session back to a ${configuredAgent(current.agent).title} profile to use this tab again.` })
+          .catch(error => console.warn(`[Sessions] ${current.name}'s ${configuredAgent(current.agent).title} tab did not stop: ${reasonOf(error)}`));
+      }
+      this.pluginHashes.set(profilePlugin(ref), target.profile.hash);
+      if (snapshot) this.snapshotChanged.delete(next.id);
+      this.emitChanged(next, 'updated');
+      return { session: this.withComputed(clone(next)), previous, effect };
+    });
+  }
+
+  /** What a Switch to `ref` does to `current`, or why it is refused, before anything is written. */
+  private switchChecks(current: OrchestrationSessionRecord, target: { profile: SessionAgentProfile; agent: PaneChatAgent }, ref: string, request: OrchestrationSessionProfileSwitchRequest, outcome: string) {
+    const fromPanel = this.profileChatPanel(current, 'switched');
+    const previous = { agent: current.agent, ref: current.agentProfile?.ref };
+    const effect = profileSwitchEffect(previous, { agent: target.agent, ref });
+    const agentChanging = target.agent !== current.agent;
+    const toPanel = agentChanging ? panelManager.getPanel(current.panelIds[target.agent]) : fromPanel;
+    if (effect !== 'current') {
+      // What the person saw when they chose must still hold: a new conversation is never started unasked (review F-1).
+      if (request.expect.agent !== previous.agent || (request.expect.ref ?? undefined) !== previous.ref || request.expect.effect !== effect) {
+        throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed since you chose ${profileDisplayName(ref)}${effect === 'new-conversation' ? ', and the switch would now start a new conversation' : ''}. ${outcome}`, 'Open the Session\'s menu and choose the profile again.');
+      }
+      this.assertAgentSupported(target.agent, current.runtime);
+      if (toPanel && toPanel.type !== 'chat') {
+        throw new PaneError('SESSION_PROFILE_TERMINAL', `${current.name}'s ${configuredAgent(target.agent).title} tab is a terminal, which can't run a profile. ${outcome}`, `Start a new Session with ${profileDisplayName(ref)}.`);
+      }
+      // A new conversation is given the transcript as it stands, so the reply in progress must end first.
+      if (effect === 'new-conversation' && this.chatTabs().replying(fromPanel.id)) {
+        throw new PaneError('SESSION_PROFILE_BUSY', `${current.name}'s ${configuredAgent(current.agent).title} is still replying. ${outcome}`, `Switch to ${profileDisplayName(ref)} again when the reply ends, or press Stop first.`);
+      }
+    }
+    return { fromPanel, toPanel, effect, agentChanging, previous };
+  }
+
+  /**
+   * Reload profile (T-63): the Session's agent takes its profile's saved files at its next start, which
+   * waits for the current reply, and continues the conversation. A Session whose lead runs in a
+   * terminal (D-9) takes a new snapshot only: its lead keeps running, and tabs opened afterwards get it.
+   */
+  async reloadProfile(selector: OrchestrationSessionSelector, source: 'user' | 'agent' = 'user'): Promise<OrchestrationSessionRecord> {
+    const outcome = 'Nothing was reloaded.';
+    this.refuseProfilesOff(outcome);
+    // Review F-3: every refusal comes before the snapshot, which writes a folder.
+    const before = await this.get(selector);
+    const mode = this.reloadMode(before, outcome);
+    let checked: { ref: string; hash: string } | undefined;
+    if (mode === 'lead' && before.agentProfile) {
+      await this.bringProfileCurrent(before.agentProfile.ref);
+      checked = await this.reloadableProfile(before, before.agentProfile.ref, outcome);
+    }
+    // T-110 (D-2): the lead, and tabs opened from now on, move to a new snapshot of what is installed.
+    const snapshot = await this.newSnapshot(selector, outcome);
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = this.findSession(data, selector);
+      if (this.reloadMode(current, outcome) !== mode) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed while it was reloading. ${outcome}`, 'Reload profile again.');
+      const next: OrchestrationSessionRecord = { ...current, revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity] };
+      if (snapshot) next.agentFarmSnapshot = snapshot.path;
+      if (mode === 'snapshot') {
+        next.activity.push(this.activity('updated', 'Reloaded the Session\'s Agent Farm snapshot · its lead keeps running as it is, and tabs opened from now on use the new one. The lead keeps the snapshot it started with: to run a lead on the new one, start a new Session.', source));
+        this.trimActivity(next);
+        this.store.write(replaceSession(data, next));
+        if (snapshot) this.snapshotChanged.delete(next.id);
+        this.emitChanged(next, 'updated');
+        return this.withComputed(clone(next));
+      }
+      const profile = current.agentProfile;
+      if (!profile || !checked || checked.ref !== profile.ref) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed profile while it was reloading. ${outcome}`, 'Reload profile again.');
+      const panel = this.profileChatPanel(current, 'reloaded');
+      const name = profileDisplayName(profile.ref);
+      next.agentProfile = { ref: profile.ref, hash: checked.hash };
+      const chat = this.chatLaunch(next);
+      if (!chat || !('launch' in chat)) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which are off on this computer. ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
+      const divider = `Reloaded ${name} · conversation kept`;
+      next.activity.push(this.activity('updated', `${divider}.`, source));
+      this.trimActivity(next);
+      this.store.write(replaceSession(data, next));
+      this.chatTabs().relaunch(panel.id, { launch: chat.launch, divider });
+      this.pluginHashes.set(profilePlugin(profile.ref), checked.hash);
+      if (snapshot) this.snapshotChanged.delete(next.id);
+      this.emitChanged(next, 'updated');
+      return this.withComputed(clone(next));
+    });
+  }
+
+  /**
+   * How a Reload applies to a Session (D-9): `lead` restarts a chat lead on its profile; `snapshot`
+   * takes a new snapshot only, for a Session with one whose lead runs in a terminal. Anything else is
+   * refused, with `outcome`.
+   */
+  private reloadMode(record: OrchestrationSessionRecord, outcome: string): 'lead' | 'snapshot' {
+    if (record.archived === true || record.move) {
+      this.profileChatPanel(record, 'reloaded');
+    }
+    const lead = panelManager.getPanel(record.panelIds[record.agent]);
+    if (lead?.type === 'chat') {
+      // Review r2 N-5: a Session created with Profiles on whose agent or launch command later took no profile.
+      if (!record.agentProfile) {
+        const why = record.agentFarmSnapshot ? `has no profile now: its agent or launch command changed to one without one` : 'started before Sessions had profiles';
+        throw new PaneError('SESSION_PROFILE_NONE', `${record.name} ${why}, so it has none to reload. ${outcome}`, 'Use Switch profile to give it one.');
+      }
+      // Review r2 F-3: refused before the snapshot, which writes a folder.
+      if (this.configManager.getConfig().chatTabsEnabled !== true) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which are off on this computer. ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
+      return 'lead';
+    }
+    if (record.agentFarmSnapshot) return 'snapshot';
+    if (!record.agentProfile) throw new PaneError('SESSION_PROFILE_NONE', `${record.name} started before Sessions had profiles, so it has none to reload. ${outcome}`, 'Use Switch profile to give it one.');
+    this.profileChatPanel(record, 'reloaded');
+    return 'lead';
+  }
+
+  /** A chat lead's profile as Reload takes it: its plugin's hash, refused when the plugin or the profile is gone. */
+  private async reloadableProfile(record: OrchestrationSessionRecord, ref: string, outcome: string): Promise<{ ref: string; hash: string }> {
+    const hash = await this.agentFarm().pluginHash(profilePlugin(ref));
+    if (hash === undefined) throw new PaneError('SESSION_PROFILE_UNKNOWN', `The plugin of ${ref} isn't installed in this computer's Pane. ${outcome}`, 'Restart Pane so it sets up its Agent Farm, or switch the Session to another profile.');
+    // A ref Agent Farm no longer lists (T-83 P3), or a variant its profile no longer has (review F-6): the person picks a profile again.
+    if (!plainProfileAgent(ref.split(':')[0])) {
+      const list = await this.agentFarm().profiles();
+      if (!list.error && !profileListed(list, ref)) {
+        if (!this.goneProfiles.has(ref)) { this.goneProfiles.add(ref); this.emitChanged(record, 'updated'); }
+        throw new PaneError('SESSION_PROFILE_GONE', `${record.name} runs the profile ${ref}, which this computer's Agent Farm no longer has. ${outcome}`, 'Pick a profile again: right-click the Session, then Switch profile.');
+      }
+    }
+    return { ref, hash };
+  }
+
+  /**
+   * A new snapshot of what is installed, for a Switch or Reload (T-110), saved in the Session's folder.
+   * Undefined for a Session that can't be found here (the caller's own lookup refuses it); a snapshot
+   * that can't be saved refuses the change with `outcome`.
+   */
+  private async newSnapshot(selector: OrchestrationSessionSelector, outcome: string): Promise<SessionSnapshot | undefined> {
+    const record = await this.get(selector).catch(() => undefined);
+    if (!record || record.archived === true || record.move) return undefined;
+    try { return await this.agentFarm().snapshot(sessionWorkspacePath(record.id)); }
+    catch (error) {
+      if (error instanceof PaneError) throw new PaneError(error.code, `${error.message} ${outcome}`, error.next);
+      throw new PaneError('AGENT_FARM_SNAPSHOT_FAILED', `Agent Farm couldn't save ${record.name}'s snapshot: ${reasonOf(error)}. ${outcome}`, 'Restart Pane, then try again.');
+    }
+  }
+
+  /** Switch and Reload exist only with Profiles on (T-63); off, Sessions behave as on main. */
+  private refuseProfilesOff(outcome: string): void {
+    if (this.profilesOn()) return;
+    throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles is off on this computer, so a Session's profile can't change. ${outcome}`, 'Turn on Profiles in Settings > Advanced > Experimental, then try again.');
+  }
+
+  /** The Session's agent tab, a chat tab, for a Switch or Reload; refused for one that can't change profile now. */
+  private profileChatPanel(record: OrchestrationSessionRecord, done: 'switched' | 'reloaded'): ToolPanel {
+    const outcome = done === 'switched' ? 'The Session was not switched.' : 'Nothing was reloaded.';
+    if (record.archived === true) throw new PaneError('SESSION_ARCHIVED', `${record.name} is archived. ${outcome}`, 'Restore it first.');
+    if (record.move) throw new PaneError('ERR_SESSION_MOVING', `${record.name} ${record.move.state === 'moved' ? `moved to ${record.move.machine}` : record.move.state === 'arriving' ? `is arriving from ${record.move.machine}` : `is moving to ${record.move.machine}`}. ${outcome}`, record.move.state === 'moved' ? `Change it on ${record.move.machine}.` : 'Wait for the move to finish.');
+    const panel = panelManager.getPanel(record.panelIds[record.agent]);
+    if (panel?.type !== 'chat') {
+      throw new PaneError('SESSION_PROFILE_TERMINAL', `${record.name} runs its agent in a terminal, which can't change profile. ${outcome}`, 'Start a new Session with the profile, or switch this Session to chat first.');
+    }
+    return panel;
+  }
+
+  /** Each profile plugin's newest hash, for the changed mark; refreshed when Sessions are listed (see refreshPluginHashes). */
+  private readonly pluginHashes = new Map<string, string>();
+  /** Profiles (refs without a variant) live Sessions run that Agent Farm's list no longer has, for the gone mark (T-83 P3). */
+  private readonly goneProfiles = new Set<string>();
+  /** Each snapshot folder's plugin hashes; a snapshot never changes once written (T-110). */
+  private readonly snapshotHashes = new Map<string, Record<string, string>>();
+  /** Sessions with a snapshot in which some plugin differs from the installed one, for the changed mark (T-110). */
+  private readonly snapshotChanged = new Set<string>();
+  /** Each installed plugin's receipt-listed files' hash, which a snapshot's plugins compare with (review r2). */
+  private readonly receiptHashes = new Map<string, string>();
+  private pluginHashesCheckedAt = 0;
+  private pluginHashesChecking?: Promise<void>;
+
+  private profileWatch: ReturnType<typeof setInterval> | null = null;
+
+  /**
+   * Re-checks the plugins every 10 s on the host, so a Session's Changed dot lights while nothing
+   * lists Sessions (an idle sidebar, QA F1). Started once at startup; reads nothing with Profiles off.
+   */
+  watchProfileChanges(): void {
+    if (this.profileWatch) return;
+    this.profileWatch = setInterval(() => {
+      void this.refreshPluginHashes(false, 'timer').catch(error => console.warn(`[Sessions] Could not check Sessions' profiles for changes: ${reasonOf(error)}`));
+    }, PLUGIN_HASH_INTERVAL_MS);
+    this.profileWatch.unref?.();
+  }
+
+  stopWatchingProfileChanges(): void {
+    if (this.profileWatch) clearInterval(this.profileWatch);
+    this.profileWatch = null;
+  }
+
+  /**
+   * Hashes the plugins live Sessions run, at most every few seconds, and announces the Sessions whose
+   * profile changed since (T-63). PR 5's Save calls it after a save, with `force`.
+   */
+  refreshPluginHashes(force = false, from: 'list' | 'timer' = 'list'): Promise<void> {
+    // With Profiles off nothing shows the mark, so no plugin is read.
+    if (!this.profilesOn()) return Promise.resolve();
+    // The gone mark lists Agent Farm's profiles (a process): listing and Save refresh it on its own
+    // throttle, so the 10 s hash check never holds it back (review r2 N-1); the timer never runs it.
+    const gone = from === 'timer' ? Promise.resolve() : this.refreshGoneMarks(force);
+    return Promise.all([gone, this.refreshHashes(force)]).then(() => undefined);
+  }
+
+  private goneCheckedAt = 0;
+  private goneChecking?: Promise<void>;
+
+  /** Marks live Sessions whose profile Agent Farm no longer lists, at most every 10 s unless forced. */
+  private refreshGoneMarks(force: boolean): Promise<void> {
+    if (this.goneChecking) return this.goneChecking;
+    if (!force && Date.now() - this.goneCheckedAt < PLUGIN_HASH_INTERVAL_MS) return Promise.resolve();
+    this.goneCheckedAt = Date.now();
+    this.goneChecking = (async () => {
+      const sessions = this.store.read().sessions.filter(session => session.archived !== true && !session.move && session.agentProfile);
+      const goneChanged = await this.refreshGoneProfiles(sessions.map(session => session.agentProfile!.ref));
+      for (const session of sessions) if (goneChanged.has(session.agentProfile!.ref)) this.emitChanged(session, 'updated');
+    })().finally(() => { this.goneChecking = undefined; });
+    return this.goneChecking;
+  }
+
+  /** Hashes the plugins live Sessions run and marks those whose profile or snapshot changed (see refreshPluginHashes). */
+  private refreshHashes(force: boolean): Promise<void> {
+    if (this.pluginHashesChecking) return this.pluginHashesChecking;
+    if (!force && Date.now() - this.pluginHashesCheckedAt < PLUGIN_HASH_INTERVAL_MS) return Promise.resolve();
+    this.pluginHashesCheckedAt = Date.now();
+    this.pluginHashesChecking = (async () => {
+      const live = this.store.read().sessions.filter(session => session.archived !== true && !session.move);
+      const sessions = live.filter(session => session.agentProfile);
+      // T-110: a Session with a snapshot compares every plugin in it, so plugins workers run count too.
+      const snapshotted = live.filter(session => session.agentFarmSnapshot);
+      const held = new Map<string, Record<string, string>>();
+      for (const session of snapshotted) held.set(session.id, await this.snapshotHashesOf(session));
+      // Review F-4: a Session with a snapshot is marked from its snapshot, never from the whole-folder hash.
+      const plugins = [...new Set(sessions.filter(session => !session.agentFarmSnapshot).map(session => profilePlugin(session.agentProfile!.ref)))];
+      // Only what a snapshot would copy counts: a cache or .DS_Store beside the plugin's files never marks a Session.
+      for (const plugin of new Set([...held.values()].flatMap(hashes => Object.keys(hashes)))) {
+        const hash = await this.agentFarm().receiptHash(plugin).catch(() => undefined);
+        if (hash === undefined) this.receiptHashes.delete(plugin); else this.receiptHashes.set(plugin, hash);
+      }
+      const changed = new Set<string>();
+      for (const plugin of plugins) {
+        const hash = await this.agentFarm().pluginHash(plugin).catch(() => undefined);
+        if (hash === undefined || this.pluginHashes.get(plugin) === hash) continue;
+        this.pluginHashes.set(plugin, hash);
+        changed.add(plugin);
+      }
+      const flipped = new Set<string>();
+      for (const session of snapshotted) {
+        // A plugin no longer installed here doesn't count: Reload couldn't take it either.
+        const differs = Object.entries(held.get(session.id) ?? {}).some(([plugin, hash]) => { const installed = this.receiptHashes.get(plugin); return installed !== undefined && installed !== hash; });
+        if (differs === this.snapshotChanged.has(session.id)) continue;
+        if (differs) this.snapshotChanged.add(session.id); else this.snapshotChanged.delete(session.id);
+        flipped.add(session.id);
+      }
+      for (const session of live) {
+        const own = !session.agentFarmSnapshot && !!session.agentProfile && changed.has(profilePlugin(session.agentProfile.ref));
+        if (own || flipped.has(session.id)) this.emitChanged(session, 'updated');
+      }
+    })().finally(() => { this.pluginHashesChecking = undefined; });
+    return this.pluginHashesChecking;
+  }
+
+  /** The plugin hashes of a Session's snapshot, read once per snapshot; empty when it can't be read. */
+  private async snapshotHashesOf(record: OrchestrationSessionRecord): Promise<Record<string, string>> {
+    const folder = snapshotLocation(sessionWorkspacePath(record.id), record.agentFarmSnapshot ?? '');
+    const cached = this.snapshotHashes.get(folder);
+    if (cached) return cached;
+    try {
+      const hashes = await this.agentFarm().snapshotHashes(folder);
+      this.snapshotHashes.set(folder, hashes);
+      return hashes;
+    } catch (error) {
+      console.warn(`[Sessions] Could not read ${record.name}'s Agent Farm snapshot for changes: ${reasonOf(error)}`);
+      return {};
+    }
+  }
+
+  /**
+   * Marks the refs (with their variants) among `refs` that Agent Farm's list no longer has, and returns
+   * those whose mark changed. Pane's plain profiles are never gone, and a list that couldn't be read
+   * changes nothing.
+   */
+  private async refreshGoneProfiles(refs: readonly string[]): Promise<Set<string>> {
+    const named = [...new Set(refs.filter(ref => !plainProfileAgent(ref.split(':')[0])))];
+    const changed = new Set<string>();
+    if (!named.length) return changed;
+    const list = await this.agentFarm().profiles().catch(() => undefined);
+    if (!list || list.error) return changed;
+    for (const ref of named) {
+      const gone = !profileListed(list, ref);
+      if (gone === this.goneProfiles.has(ref)) continue;
+      if (gone) this.goneProfiles.add(ref); else this.goneProfiles.delete(ref);
+      changed.add(ref);
+    }
+    return changed;
   }
 
   /**
@@ -734,7 +1188,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         this.sessionManager.emit('session-updated', pane);
       }
       this.emitChanged(nextRecord, 'associated', false, joined ? [input.paneId] : []);
-      return this.withPaused(clone(nextRecord));
+      return this.withComputed(clone(nextRecord));
     });
   }
 
@@ -771,7 +1225,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.trimActivity(nextRecord);
       this.store.write(replaceSession(data, nextRecord));
       this.emitChanged(nextRecord, 'associated', false, joined ? [member.paneId] : []);
-      return this.withPaused(clone(nextRecord));
+      return this.withComputed(clone(nextRecord));
     });
   }
 
@@ -823,7 +1277,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.trimActivity(nextRecord);
       this.store.write(replaceSession(data, nextRecord));
       this.emitChanged(nextRecord, 'detached', false, removed.map(item => item.paneId));
-      return this.withPaused(clone(nextRecord));
+      return this.withComputed(clone(nextRecord));
     });
   }
 
@@ -959,7 +1413,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     return record ? this.pausablePaneIdsOf(record) : [];
   }
 
-  private pausablePaneIdsOf(record: OrchestrationSessionRecord): string[] {
+  private pausablePaneIdsOf(record: Pick<OrchestrationSessionRecord, 'associations' | 'internalSessionId'>): string[] {
     const members = record.associations.map(association => association.paneId)
       .filter(paneId => this.sessionManager.getSession(paneId)?.archived === false);
     return [...new Set([record.internalSessionId, ...members])];
@@ -974,15 +1428,30 @@ export class OrchestrationSessionManager extends EventEmitter {
     }
   }
 
-  /** A Session is paused when its chat and every Pane in it are paused; computed on read, never stored. */
-  private withPaused(record: OrchestrationSessionRecord): OrchestrationSessionRecord {
+  /**
+   * Adds what a read computes, never stored: `paused` when its chat and every Pane in it are paused,
+   * `openedAt`, its chat Pane's last view, and `agentProfileChanged` when the profile's plugin changed
+   * since the Session's agent took it (T-63).
+   */
+  private withComputed<Session extends OrchestrationSessionSummary>(record: Session): Session {
+    const profile = record.agentProfile;
+    const newest = profile && this.profilesOn() ? this.pluginHashes.get(profilePlugin(profile.ref)) : undefined;
+    const gone = !!profile && this.profilesOn() && this.goneProfiles.has(profile.ref);
+    // Review F-1 (D-9): the mark shows only where Reload can act on it (any Session with a snapshot, or a chat lead's profile).
+    const changed = record.agentFarmSnapshot ? this.profilesOn() && this.snapshotChanged.has(record.id)
+      : newest !== undefined && newest !== profile?.hash && panelManager.getPanel(record.panelIds[record.agent])?.type === 'chat';
+    const agentProfileChanged = !gone && changed ? true as const : undefined;
+    const agentProfileGone = gone ? true as const : undefined;
+    const viewedAt = this.sessionManager.getSession(record.internalSessionId)?.lastViewedAt;
+    const openedMs = viewedAt ? parseSessionTimestampMs(viewedAt) : NaN;
+    const openedAt = Number.isNaN(openedMs) ? undefined : new Date(openedMs).toISOString();
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
       const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;
-      if (!mark) return { ...record, paused: undefined };
+      if (!mark) return { ...record, paused: undefined, openedAt, agentProfileChanged, agentProfileGone };
       if (!latest || mark.at > latest.at) latest = mark;
     }
-    return { ...record, paused: latest };
+    return { ...record, paused: latest, openedAt, agentProfileChanged, agentProfileGone };
   }
 
   /**
@@ -1383,9 +1852,12 @@ export class OrchestrationSessionManager extends EventEmitter {
     }
   }
 
-  private async ensurePanelForAgent(record: OrchestrationSessionRecord, terminal = false): Promise<ToolPanel> {
+  /** `switched`: a Switch profile opens this tab: its conversation starts with the divider and is given the transcript. */
+  private async ensurePanelForAgent(record: OrchestrationSessionRecord, terminal = false, switched?: { divider: ChatDivider; transcript?: string; reason: string }): Promise<ToolPanel> {
     if (!Object.values(record.panelIds).some(id => this.agentStarted(id))) {
       prepareSessionWorkspace(record.id, record.profile, record);
+      // A profile written while Profiles was on doesn't follow the agent once it is off.
+      if (!this.throughAgentFarm(record)) clearSessionProfile(sessionWorkspacePath(record.id));
     }
     await this.finishPromotion(record);
     const panelId = record.panelIds[record.agent];
@@ -1400,8 +1872,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     if (chat && 'launch' in chat && agentConfig(record.agent)?.chat) {
       const workspace = sessionRuntimePath(sessionWorkspacePath(record.id), record);
       const state: ChatPanelState = { agent: record.agent, launch: chat.launch, cwd: workspace, status: 'starting', orchestrationSessionId: record.id, sessionFolder: workspace };
-      const opening = this.firstPrompt(record);
+      const opening = switched ? switched.transcript && transcriptPrompt(switched.transcript, switched.reason) : this.firstPrompt(record);
       if (opening) state.initialInput = opening;
+      if (switched) state.dividers = [switched.divider];
       const panel = await panelManager.createPanel({
         id: panelId, sessionId: record.internalSessionId, type: 'chat',
         title: `${record.name} · ${configuredAgent(record.agent).title}`,
@@ -1425,12 +1898,140 @@ export class OrchestrationSessionManager extends EventEmitter {
    * tab. Sessions that resume or promote a terminal conversation, run in WSL, use a truly
    * custom resume, or launch a wrapper keep their terminal (`sessionChatLaunch` says why).
    */
-  private chatLaunch(record: OrchestrationSessionRecord) {
+  private chatLaunch(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'promotedFrom' | 'customResume' | 'launchCommand' | 'agentProfile' | 'startedThrough'> & Partial<Pick<OrchestrationSessionRecord, 'id' | 'agentFarmSnapshot'>>) {
     if (this.configManager.getConfig().chatTabsEnabled !== true) return undefined;
-    return sessionChatLaunch({
+    const result = sessionChatLaunch({
       agent: record.agent, runtime: record.runtime, resume: record.resume, promoted: !!record.promotedFrom, customResume: record.customResume,
       launchCommand: record.launchCommand?.trim() || agentTerminalCommand(record.agent),
     });
+    // T-63: a Session with a profile runs it through Agent Farm; the agent on its own is pane/<agent>,
+    // which keeps the full access its launch command gave it. A launch command's own profile stays as it is.
+    // With Profiles off (Settings › Advanced), a saved profile is ignored and the agent starts as on main,
+    // unless the Session started through Agent Farm (D-510).
+    // A launch command's profile other than the Session's (a Switch, review F-2) gives way to the Session's.
+    if (!record.agentProfile || !this.throughAgentFarm(record) || !('launch' in result)) return result;
+    if (result.launch.kind === 'profile' && result.launch.profile === record.agentProfile.ref) return result;
+    // Marked as Pane's choice, so the tab starts its agent on its own again once Profiles is off (review F-5),
+    // unless the Session started through Agent Farm, which keeps it (D-510).
+    const launch: ChatTabLaunch = { kind: 'profile', profile: record.agentProfile.ref, fromSession: true };
+    if (record.startedThrough === 'agent-farm') launch.keepsAgentFarm = true;
+    if (result.launch.fullAccess === true || (result.launch.kind === 'agent' && result.launch.mode)) launch.fullAccess = true;
+    // T-110: the lead resolves from the Session's snapshot at every start, so a restart keeps its version.
+    if (record.id && record.agentFarmSnapshot) launch.snapshot = snapshotLocation(sessionWorkspacePath(record.id), record.agentFarmSnapshot);
+    return { launch };
+  }
+
+  private agentFarmPort?: SessionAgentFarm;
+  private receiptHashCache?: ReceiptHashes;
+  private profileSyncPort?: (plugin: string) => Promise<void>;
+
+  /**
+   * Profile sync (T-63 PR 6): brings a profile's plugin up to date from your other computers before a
+   * Session starts, switches to or reloads it. Waits a few seconds at most and never throws.
+   */
+  attachProfileSync(port: (plugin: string) => Promise<void>): void { this.profileSyncPort = port; }
+
+  private async bringProfileCurrent(ref: string): Promise<void> {
+    if (plainProfileAgent(ref.split(':')[0])) return;
+    await this.profileSyncPort?.(profilePlugin(ref)).catch(error => console.warn(`[Sessions] ${ref} wasn't brought up to date from your other computers: ${reasonOf(error)}`));
+  }
+
+  /** Settings › Advanced › Profiles (T-63): off, Sessions start their agent directly, as before T-63. */
+  private profilesOn(): boolean { return profilesEnabled(this.configManager.getConfig()); }
+
+  /**
+   * Whether a Session's agent runs through Pane's Agent Farm now: always for one that started through it
+   * (D-510), so its conversation stays where it was saved; otherwise only while Profiles is on.
+   */
+  private throughAgentFarm(record: Pick<OrchestrationSessionRecord, 'startedThrough'>): boolean {
+    return record.startedThrough === 'agent-farm' || this.profilesOn();
+  }
+
+  /** Pane's own Agent Farm, for a Session's profile; tests pass their own. */
+  attachAgentFarm(port: SessionAgentFarm): void { this.agentFarmPort = port; }
+
+  private agentFarm(): SessionAgentFarm {
+    return this.agentFarmPort ?? {
+      pluginHash: plugin => installedPluginHash(agentFarmConfigRoot(getAppDirectory()), plugin),
+      profiles: () => listPaneAgentFarmProfiles(getAppDirectory()),
+      harness: ref => paneAgentFarmHarness(getAppDirectory(), ref),
+      snapshot: folder => createPaneSessionSnapshot(getAppDirectory(), folder),
+      snapshotHashes: snapshotPluginHashes,
+      // One cache for the life of the host: a plugin is reread only when its files change on disk (review F-4).
+      receiptHash: plugin => (this.receiptHashCache ??= new ReceiptHashes(agentFarmConfigRoot(getAppDirectory()))).hash(plugin),
+    };
+  }
+
+  /**
+   * The profile a new chat Session runs when the caller named none (T-63): the launch command's own
+   * Agent Farm profile, or the agent on its own (`pane/<agent>`). Undefined when the Session keeps a
+   * terminal, its agent isn't one Agent Farm runs, or Pane's plugin isn't installed: it then starts
+   * its agent directly, as before. Always undefined while Profiles is off, so a Session created or
+   * changed then has no profile, except one that started through Agent Farm (D-510).
+   */
+  private async implicitAgentProfile(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'customResume' | 'launchCommand' | 'startedThrough'>): Promise<SessionAgentProfile | undefined> {
+    if (!this.throughAgentFarm(record)) return undefined;
+    const chat = this.chatLaunch({ ...record, promotedFrom: undefined, agentProfile: undefined });
+    if (!chat || !('launch' in chat)) return undefined;
+    const ref = chat.launch.kind === 'profile' ? chat.launch.profile : plainProfileRef(record.agent);
+    if (!ref) return undefined;
+    const hash = await this.agentFarm().pluginHash(profilePlugin(ref));
+    if (hash === undefined) {
+      console.warn(`[Sessions] ${ref} isn't installed in Pane's Agent Farm, so the Session starts ${configuredAgent(record.agent).title} directly.`);
+      return undefined;
+    }
+    return { ref, hash };
+  }
+
+  /** The profile a caller named for a new Session, and the agent it runs; refused when it can't start. */
+  private async explicitAgentProfile(input: OrchestrationSessionCreateInput, promoted: boolean, terminal: (agent: PaneChatAgent) => boolean): Promise<{ profile: SessionAgentProfile; agent: PaneChatAgent }> {
+    const ref = input.agentProfile ?? '';
+    const refuse = (code: string, message: string, next: string): never => { throw new PaneError(code, `${message} No Session was created.`, next); };
+    if (!this.profilesOn()) refuse('SESSION_PROFILE_UNSUPPORTED', `Profiles is off on this computer, so the Session can't start with ${ref}.`, 'Turn on Profiles in Settings > Advanced > Experimental, or leave out the profile.');
+    if (promoted || input.resume) refuse('SESSION_PROFILE_UNSUPPORTED', `A Session that continues an earlier conversation can't start with the profile ${ref}.`, 'Create the Session without a profile.');
+    if (input.runtime === 'wsl') refuse('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which don't run in WSL, so the Session can't start with ${ref}.`, 'Create a native Session, or leave out the profile.');
+    if (this.configManager.getConfig().chatTabsEnabled !== true) refuse('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which are off on this computer, so the Session can't start with ${ref}.`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
+    const target = await this.profileTarget(ref, input.agent, 'No Session was created.');
+    if (terminal(target.agent)) return refuse('SESSION_PROFILE_UNSUPPORTED', `This app can't show the chat tab a profile runs in, so the Session can't start with ${ref}.`, 'Create the Session from the desktop app, or leave out the profile.');
+    return target;
+  }
+
+  /**
+   * The agent a profile runs and its plugin's hash, for a new Session or a Switch (T-63); refused with
+   * `outcome` ("No Session was created.") when the profile isn't here or Pane can't run its agent.
+   */
+  private async profileTarget(ref: string, agentHint: PaneChatAgent | undefined, outcome: string): Promise<{ profile: SessionAgentProfile; agent: PaneChatAgent }> {
+    await this.bringProfileCurrent(ref);
+    const refuse = (code: string, message: string, next: string): never => { throw new PaneError(code, `${message} ${outcome}`, next); };
+    const [qualified, variant] = ref.split(':');
+    const plain = plainProfileAgent(qualified);
+    let agent: PaneChatAgent | undefined = plain;
+    if (plain && variant) refuse('SESSION_PROFILE_UNKNOWN', `${qualified} has no variants, so ${ref} can't start.`, `Name ${qualified} without a variant.`);
+    if (!agent) {
+      const list: AgentFarmProfileList = await this.agentFarm().profiles();
+      const entry = list.profiles.find(candidate => candidate.ref === qualified);
+      // A name Agent Farm 0.3.0 retired says so, and which profiles replace it (D-510).
+      const retired = entry || list.error ? undefined : retiredProfileError(qualified);
+      if (retired) return refuse(retired.code, retired.message, retired.next ?? '');
+      if (!entry) return refuse('SESSION_PROFILE_UNKNOWN', `This computer's Pane has no Agent Farm profile named ${qualified}.${list.error ? ` ${list.error}` : ''}`, 'List them with agent-farm profiles list in a Pane terminal, or install the profile\'s plugin first.');
+      if (variant && !entry.variants?.some(candidate => candidate.name === variant)) {
+        refuse('SESSION_PROFILE_UNKNOWN', `${qualified} has no variant named ${variant}.`, entry.variants?.length ? `Pick one of ${entry.variants.map(candidate => candidate.name).join(', ')}.` : `Name ${qualified} without a variant.`);
+      }
+      // The list gives only the default variant's harness; Agent Farm says another variant's, checked
+      // before anything is saved, so the chat can't refuse it later (review F-4).
+      const otherVariant = !!variant && variant !== entry.defaultVariant;
+      const harness = otherVariant ? await this.agentFarm().harness(ref) : entry.harness;
+      if (!harness) return refuse('SESSION_PROFILE_UNKNOWN', `Pane couldn't read which agent the variant ${ref} runs from its Agent Farm.`, 'Restart Pane so it sets up its Agent Farm, then try again.');
+      if (otherVariant && agentHint && normalizePaneChatAgent(agentHint) !== harness) {
+        refuse('SESSION_PROFILE_AGENT_MISMATCH', `The variant ${ref} runs ${harness}, not ${agentHint}.`, `Pass agent ${harness}, or leave out agent so the profile picks it.`);
+      }
+      agent = normalizePaneChatAgent(harness);
+      if (!agentConfig(agent)?.chat?.adapter || agent !== harness) refuse('SESSION_PROFILE_UNSUPPORTED', `The profile ${ref} runs ${harness}, which Pane can't start through Agent Farm.`, 'Pick a Claude or Codex profile.');
+    }
+    if (!agent) return refuse('SESSION_PROFILE_UNSUPPORTED', `Pane can't tell which agent ${ref} runs.`, 'Pick a Claude or Codex profile.');
+    const hash = await this.agentFarm().pluginHash(profilePlugin(ref));
+    if (hash === undefined) return refuse('SESSION_PROFILE_UNKNOWN', `The plugin of ${ref} isn't installed in this computer's Pane.`, 'Restart Pane so it sets up its Agent Farm, or install the plugin, then try again.');
+    return { profile: { ref, hash }, agent };
   }
 
   /** Why a Session with chat tabs on runs in a terminal, for its overview. */
@@ -1495,6 +2096,9 @@ export class OrchestrationSessionManager extends EventEmitter {
       nextCustomState.agentSessionId = undefined;
       nextCustomState.hasClaudeSessionId = undefined;
       nextCustomState.wasInterrupted = undefined;
+    }
+    if (current?.agentSessionId !== nextCustomState.agentSessionId) {
+      clearPanelSessionIdLog(panel.id);
     }
     if (current?.agentSessionId && current.agentSessionId !== nextCustomState.agentSessionId) {
       console.log(`[OrchestrationSessionManager] Session ${record.id} panel ${panel.id}: saved conversation ${current.agentSessionId} ${nextCustomState.agentSessionId ? `replaced by ${nextCustomState.agentSessionId}` : 'cleared'} by the Session's launch (agent ${current.agentType ?? 'unknown'} -> ${desired.agentType}, resume ${current.customResume?.mode ?? 'none'} -> ${desired.customResume?.mode ?? 'none'}).`);
@@ -1604,7 +2208,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       panel,
       agent: record.agent,
       cwd: sessionRuntimePath(sessionWorkspacePath(record.id), record),
-      guidePath: sessionRuntimePath(await this.ensureGuidePath(), record),
+      // Making sure the guide is there writes it; a read-only device runs no agent that reads it.
+      guidePath: readOnlyPaneCaller() ? '' : sessionRuntimePath(await this.ensureGuidePath(), record),
       started: this.agentStarted(panel.id),
     };
   }
@@ -1693,6 +2298,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       panels: [],
       machine: { ...machine, state: 'unreachable' },
     };
+    // A read-only device reaches this computer, not the owner's other ones through it.
+    if (readOnlyPaneCaller()) return known;
     const read = await this.remoteMachines?.readPane(machine.id, association.paneId).catch(() => undefined);
     if (!read || read === 'unreachable') return known;
     if (read === 'older-pane') return { ...known, machine: { ...machine, state: 'older-pane' } };
@@ -1898,6 +2505,15 @@ function replaceSession(data: OrchestrationSessionStoreData, record: Orchestrati
   return { ...data, sessions: data.sessions.map(session => session.id === record.id ? record : session) };
 }
 
+/** A copy of the record without the fields a summary list leaves out; the stored record is untouched. */
+function summaryOf(record: OrchestrationSessionRecord): OrchestrationSessionSummary {
+  // Drop them before cloning, so the long activity log is never copied.
+  const summary: Partial<OrchestrationSessionRecord> = { ...record };
+  for (const field of ORCHESTRATION_SESSION_DETAIL_FIELDS) delete summary[field];
+  // SAFETY: Every field but the detail fields came from a whole record, and those were just removed.
+  return clone(summary as OrchestrationSessionSummary);
+}
+
 function clone<Value>(value: Value): Value {
   // SAFETY: Values cloned here are constrained by the Session boundary types and contain JSON data only.
   return JSON.parse(JSON.stringify(value)) as Value;
@@ -1941,6 +2557,25 @@ function newestAgentReport(panels: readonly ToolPanel[]): (TerminalAgentReport &
 
 function isInspectorPanel(panel: ToolPanel): boolean {
   return panel.type === 'explorer' || panel.type === 'diff';
+}
+
+/**
+ * Whether Agent Farm's list still has a Session's profile: as a profile, or as an agent a profile links
+ * to, which a Session started from a launch link's command runs (T-83 P3). A list with nothing from the
+ * ref's plugin (Pane's first start, before it installs greenfield) proves nothing, so it counts as listed;
+ * Reload then refuses a plugin that stays missing on its own (SESSION_PROFILE_UNKNOWN).
+ */
+/**
+ * Whether Agent Farm's list still has `ref` (`plugin/profile[:variant]`): the profile with that variant
+ * when the list names its variants (review F-6), or an agent a profile links to.
+ */
+function profileListed(list: AgentFarmProfileList, ref: string): boolean {
+  const [qualified, variant] = ref.split(':');
+  const plugin = qualified.split('/')[0];
+  if (!list.profiles.some(entry => entry.plugin === plugin)) return true;
+  const entry = list.profiles.find(candidate => candidate.ref === qualified);
+  if (entry) return !variant || !entry.variants?.length || entry.variants.some(candidate => candidate.name === variant);
+  return !!list.linked?.some(linked => linked === qualified || linked === `${plugin}/*`);
 }
 
 function missingPanel(panelId: string): OrchestrationPanelOverview {

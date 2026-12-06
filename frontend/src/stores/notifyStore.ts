@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../components/todos/sessionTodos';
+import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../shared/sessionTodos';
 import { isOpenForSession } from '../../../shared/approvalOpen';
 import { machineOfItem } from '../../../shared/todoKey';
 import { countsAsWaiting, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../shared/types/notify';
