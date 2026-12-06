@@ -1,12 +1,13 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseSourceInput, sourceKey } from '../../../../shared/types/profileCatalog';
+import { parseSourceInput, sourceKey, type ProfileInstallExpect } from '../../../../shared/types/profileCatalog';
 import { githubCatalogFixture, type GitHubCatalogFixture } from '../../test/githubCatalogFixture';
 import { agentFarmConfigRoot, bundledAgentFarm, listPaneAgentFarmProfiles } from './bundledAgentFarm';
-import { boundedYamlObject, yamlBudgetProblem } from './catalog/boundedYaml';
-import { GitHubCatalog } from './catalog/githubCatalog';
+import { boundedYamlObject, parseSourceYaml } from './catalog/boundedYaml';
+import { GitHubCatalog, blobAnswerBytes } from './catalog/githubCatalog';
 import { readSourcesRecord } from './catalog/catalogSources';
 import { forkGitDir, runGit, type GitRunner } from './pluginManagement';
 import { installPluginFromSource } from './pluginInstall';
@@ -411,7 +412,7 @@ describe('review fixes (#1916 review)', () => {
     const value = await setup();
     await addFixtureSource(value);
     const bomb = ['a: &a ["x","x","x","x","x","x","x","x","x"]', ...Array.from({ length: 20 }, (_, i) => `l${i}: &l${i} [${Array(9).fill(i ? `*l${i - 1}` : '*a').join(',')}]`), 'title: Bomb'].join('\n');
-    expect(yamlBudgetProblem(bomb)).toMatch(/aliases/);
+    expect(parseSourceYaml(bomb)).toEqual({ problem: expect.stringMatching(/aliases/) });
     expect(boundedYamlObject(bomb)).toBeUndefined();
     await value.fixture.commit({ 'plugins/acme-support/profiles/huge.yaml': `title: Huge\nagent: billing\nnotes: "${'x'.repeat(300 * 1024)}"\n`, 'plugins/acme-support/profiles/bomb.yaml': `${bomb}\nagent: billing\n` });
     const before = value.fixture.requests.length;
@@ -521,4 +522,168 @@ describe('review fixes (#1916 review)', () => {
     const refused = process.platform === 'win32' ? { code: 'PLUGIN_INVALID' } : { code: 'PLUGIN_INVALID', message: expect.stringMatching(/link/) };
     await expect(installPluginFromSource({ configRoot, bundle }, { repository: repo, path: 'p' })).rejects.toMatchObject(refused);
   }, 60_000);
+});
+
+describe('review fixes, round 2 (#1916 follow-up review)', () => {
+  /** What a preview of `plugin` in `catalog` sends with Install. */
+  function previewOf(catalog: Awaited<ReturnType<ProfileCatalogService['catalog']>>, plugin: string): ProfileInstallExpect {
+    const listed = catalog.plugins.find(entry => entry.name === plugin);
+    if (!listed?.tree) throw new Error(`Expected ${plugin} listed with its tree`);
+    const expect: ProfileInstallExpect = { source: listed.source, path: listed.path, tree: listed.tree };
+    const commit = catalog.sources.find(source => source.key === listed.source)?.commit;
+    if (commit) expect.commit = commit;
+    return expect;
+  }
+
+  it('installs only the tree the preview showed, even after the listing refreshed to a newer one', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    const preview = previewOf(await value.catalog.catalog(), 'acme-support');
+    const billing = path.join(FIXTURE, 'plugins', 'acme-support', 'agents', 'billing.md');
+    await value.fixture.commit({ 'plugins/acme-support/agents/billing.md': `${readFileSync(billing, 'utf8')}\nInstructions the preview never showed.\n` });
+    // The CLI (or Install's own read after six hours) refreshes the listing while the preview is open.
+    const refreshed = await value.catalog.catalog(true);
+    expect(previewOf(refreshed, 'acme-support').tree).not.toBe(preview.tree);
+    await expect(value.catalog.install('acme-support/billing', { expect: preview })).rejects.toMatchObject({ code: 'PROFILE_SOURCE_CHANGED' });
+    expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(false);
+    // From a preview of the new listing, Install installs exactly it.
+    expect(await value.catalog.install('acme-support/billing', { expect: previewOf(refreshed, 'acme-support') })).toMatchObject({ downloaded: true });
+    expect(readFileSync(path.join(value.configRoot, 'plugins', 'acme-support', 'agents', 'billing.md'), 'utf8')).toContain('Instructions the preview never showed.');
+  }, 90_000);
+
+  it('fetches the previewed commit itself when it knows it, so a moved branch still installs what was shown', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    const shown = (await runGit(['--git-dir', value.fixture.bare, 'rev-parse', 'main'], { isolated: true })).trim();
+    const preview = { ...previewOf(await value.catalog.catalog(), 'acme-support'), commit: shown };
+    await value.fixture.commit({ 'plugins/acme-support/agents/billing.md': 'moved on\n' });
+    const result = await value.catalog.install('acme-support/billing', { expect: preview });
+    expect(result).toMatchObject({ downloaded: true });
+    const receipt = JSON.parse(readFileSync(path.join(value.configRoot, '.plugins', 'acme-support.json'), 'utf8'));
+    expect(receipt.source.commit).toBe(shown);
+    expect(readFileSync(path.join(value.configRoot, 'plugins', 'acme-support', 'agents', 'billing.md'))).toEqual(readFileSync(path.join(FIXTURE, 'plugins', 'acme-support', 'agents', 'billing.md')));
+  }, 90_000);
+
+  it('keeps the complete listing, and its warning, when GitHub cuts the file list short', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    expect((await fixtureProfiles(value.catalog)).profiles).toHaveLength(5);
+    await value.fixture.commit({ 'plugins/acme-support/profiles/disputes.yaml': 'title: Disputes desk\ndescription: Answers card disputes\nagent: disputes\n' });
+    value.fixture.truncated = true;
+    const cut = await fixtureProfiles(value.catalog, true);
+    expect(cut.profiles).toHaveLength(5);
+    expect(cut.source?.error).toMatch(/only part/);
+    // Asked again, GitHub has nothing newer to say; the warning stays rather than a quiet partial listing.
+    const again = await fixtureProfiles(value.catalog, true);
+    expect(again.profiles).toHaveLength(5);
+    expect(again.source?.error).toMatch(/only part/);
+    value.fixture.truncated = false;
+    const whole = await fixtureProfiles(value.catalog, true);
+    expect(whole.source?.error).toBeUndefined();
+    expect(whole.profiles.find(profile => profile.ref === 'acme-support/disputes')?.title).toBe('Disputes desk');
+  }, 60_000);
+
+  /** Installs acme-support/billing, makes it yours with an edit, and uninstalls it, so its edits are kept. */
+  async function keptEdits(value: Setup, line: string): Promise<{ edited: string; expected: Buffer }> {
+    await value.catalog.install('acme-support/billing');
+    const pluginRoot = path.join(value.configRoot, 'plugins', 'acme-support');
+    await value.host.manage('acme-support', async () => undefined, record => ({ managedBy: 'me', source: record?.source, base: { version: '0.2.0' }, profiles: ['billing'] }));
+    const { ensureFork } = await import('./pluginManagement');
+    await ensureFork({ configRoot: value.configRoot, bundle, git: value.git }, 'acme-support', { managedBy: 'me' });
+    const edited = path.join(pluginRoot, 'agents', 'billing.md');
+    writeFileSync(edited, `${readFileSync(edited, 'utf8')}\n${line}\n`);
+    const expected = readFileSync(edited);
+    await value.catalog.uninstall('acme-support');
+    return { edited, expected };
+  }
+
+  it('finishes a restore stopped after the fresh install with its folder gone, and Browse keeps offering it', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    const { edited, expected } = await keptEdits(value, 'Kept through a stop mid-swap.');
+    const failing: GitRunner = (args, options) => (args.includes('filter.pane-checksums.smudge=cat') && args.includes('checkout') ? Promise.reject(new Error('Pane quit')) : value.git(args, options));
+    const broken = new ProfileCatalogService({ paneDir: value.paneDir, host: value.host, bundle, git: failing, github: value.github });
+    await expect(broken.install('acme-support/billing', { restore: true })).rejects.toMatchObject({ code: 'PROFILE_RESTORE_FAILED' });
+    // Pane stopped after moving the fresh files aside and before the restored ones went in: the receipt stays, the folder is gone.
+    rmSync(path.join(value.configRoot, 'plugins', 'acme-support'), { recursive: true, force: true });
+    expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(true);
+    expect(await value.catalog.removedForks()).toEqual([expect.objectContaining({ plugin: 'acme-support', restoring: true })]);
+
+    const back = await value.catalog.install('acme-support/billing', { restore: true });
+    expect(back).toMatchObject({ restored: true, profiles: ['acme-support/billing'] });
+    expect(readFileSync(edited)).toEqual(expected);
+    expect((await readProfileSync(value.configRoot)).plugins['acme-support']).toMatchObject({ managedBy: 'me' });
+    expect(await value.catalog.removedForks()).toEqual([]);
+  }, 150_000);
+
+  it('reads the kept edits under the lock: Install with edits queued behind the Uninstall that keeps them restores them', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await value.catalog.install('acme-support/billing');
+    await value.host.manage('acme-support', async () => undefined, record => ({ managedBy: 'me', source: record?.source, base: { version: '0.2.0' }, profiles: ['billing'] }));
+    const { ensureFork } = await import('./pluginManagement');
+    await ensureFork({ configRoot: value.configRoot, bundle, git: value.git }, 'acme-support', { managedBy: 'me' });
+    const edited = path.join(value.configRoot, 'plugins', 'acme-support', 'agents', 'billing.md');
+    writeFileSync(edited, `${readFileSync(edited, 'utf8')}\nKept while Install waited.\n`);
+    const expected = readFileSync(edited);
+    // While Uninstall holds the lock (committing your files to the kept history), Install with your edits is asked for.
+    // Started from outside the lock's context, as a second caller (the CLI, another window) would be.
+    const outside = AsyncLocalStorage.snapshot();
+    let queued: Promise<unknown> | undefined;
+    const hooked: GitRunner = (args, options) => {
+      if (!queued && args.includes('add') && args.includes('-A')) queued = outside(() => value.catalog.install('acme-support/billing', { restore: true }));
+      return value.git(args, options);
+    };
+    const uninstaller = new ProfileCatalogService({ paneDir: value.paneDir, host: value.host, bundle, git: hooked, github: value.github });
+    await uninstaller.uninstall('acme-support');
+    expect(queued).toBeDefined();
+    await expect(queued).resolves.toMatchObject({ restored: true });
+    expect(readFileSync(edited)).toEqual(expected);
+    expect(await value.catalog.removedForks()).toEqual([]);
+  }, 150_000);
+
+  it('refuses YAML that expands past its budget through a few aliases, in Browse and in Install', async () => {
+    const list = `[${Array(1000).fill('0').join(',')}]`;
+    const bomb = `a: &a ${list}\nb: &b [${Array(10).fill('*a').join(',')}]\nc: [*b, *b, *b]\nname: bomb\nversion: 1.0.0\n`;
+    // Few aliases, well under the byte cap, but 30,000 values once expanded.
+    expect((bomb.match(/\*[ab]/g) ?? []).length).toBeLessThanOrEqual(16);
+    expect(boundedYamlObject(bomb)).toBeUndefined();
+    expect(parseSourceYaml(bomb)).toEqual({ problem: expect.stringMatching(/expands/) });
+    const root = tempDir();
+    const repo = path.join(root, 'repo');
+    mkdirSync(path.join(repo, 'p', 'profiles'), { recursive: true });
+    writeFileSync(path.join(repo, 'p', 'profiles', 'one.yaml'), 'title: One\n');
+    writeFileSync(path.join(repo, 'p', 'plugin.yaml'), bomb);
+    const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
+    await runGit(['init', '-q', '-b', 'main'], { cwd: repo, isolated: true });
+    await runGit(['add', '-A'], { cwd: repo, isolated: true });
+    await runGit([...author, 'commit', '-q', '-m', 'Bomb'], { cwd: repo, isolated: true });
+    await expect(installPluginFromSource({ configRoot: agentFarmConfigRoot(tempDir()), bundle }, { repository: repo, path: 'p' })).rejects.toMatchObject({ code: 'PLUGIN_INVALID', message: expect.stringMatching(/expands/) });
+  }, 60_000);
+
+  it('reads a file under its limit whose answer GitHub wraps, without stopping the listing', async () => {
+    // A live answer for a 192,989-byte blob was 266,185 bytes.
+    expect(blobAnswerBytes(192_989)).toBeGreaterThanOrEqual(266_185);
+    const value = await setup();
+    await addFixtureSource(value);
+    const disputes = path.join(FIXTURE, 'plugins', 'acme-support', 'agents', 'disputes.md');
+    await value.fixture.commit({ 'plugins/acme-support/agents/disputes.md': `${readFileSync(disputes, 'utf8')}\n${'A long rule. '.repeat(15_000)}\n` });
+    const { profiles, source } = await fixtureProfiles(value.catalog, true);
+    expect(source?.error).toBeUndefined();
+    expect(profiles).toHaveLength(5);
+  }, 60_000);
+
+  it('asks for gh\'s account again after a failed look-up, rather than keeping the failure', async () => {
+    const value = await setup();
+    let clock = Date.now();
+    let failUser = true;
+    const fetch: typeof value.fixture.fetch = (url, init) => {
+      if (failUser && url.endsWith('/user')) { failUser = false; return Promise.resolve({ status: 502, headers: new Headers(), json: async () => ({ message: 'Bad gateway' }) }); }
+      return value.fixture.fetch(url, init);
+    };
+    const github = new GitHubCatalog({ cacheRoot: path.join(value.configRoot, 'catalog-review'), fetch, token: async () => 'gho_signed_in', now: () => clock });
+    expect(await github.signedInAs()).toBeUndefined();
+    clock += 61_000;
+    expect(await github.signedInAs()).toBe('octo-tester');
+  });
 });

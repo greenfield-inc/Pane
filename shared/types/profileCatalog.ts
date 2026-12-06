@@ -86,6 +86,26 @@ export interface ProfileCatalogPlugin {
   profiles: string[];
   /** The version on this computer, when the plugin is installed here. */
   installedVersion?: string;
+  /** The Git tree SHA of its folder in this listing: what a preview shows, and what Install from it installs. */
+  tree?: string;
+}
+
+/**
+ * What a preview showed, which Install takes exactly (#1916 review): the source, the plugin's folder in
+ * it and that folder's tree, and the source's commit when Pane knew it. A different tree is refused.
+ */
+export interface ProfileInstallExpect {
+  source: string;
+  path: string;
+  tree: string;
+  commit?: string;
+}
+
+export interface ProfileInstallOptions {
+  /** Bring back your edits from the plugin's kept fork history. */
+  restore?: boolean;
+  /** The preview's plugin; without it (the CLI), Install takes the plugin as Pane lists it now. */
+  expect?: ProfileInstallExpect;
 }
 
 /** What Browse shows. */
@@ -112,6 +132,8 @@ export interface ProfileRemovedFork {
   removedAt: number;
   /** When Pane deletes it. */
   expiresAt: number;
+  /** A restore began and hasn't finished: Install with your edits picks it up again. */
+  restoring?: boolean;
 }
 
 /** Add source's look-up, before anything is saved (P-13, R17). */
@@ -211,6 +233,7 @@ export const profileCatalogSchema: BoundarySchema<ProfileCatalog> = boundary.obj
     source: boundary.string,
     profiles: boundary.array(boundary.string),
     installedVersion: boundary.optional(boundary.string),
+    tree: boundary.optional(boundary.string),
   })),
   profiles: boundary.array(profileSchema),
   github: boundary.object({
@@ -219,7 +242,18 @@ export const profileCatalogSchema: BoundarySchema<ProfileCatalog> = boundary.obj
     limit: boundary.optional(boundary.number),
     resetAt: boundary.optional(boundary.number),
   }),
-  removedForks: boundary.array(boundary.object({ plugin: boundary.string, removedAt: boundary.number, expiresAt: boundary.number })),
+  removedForks: boundary.array(boundary.object({ plugin: boundary.string, removedAt: boundary.number, expiresAt: boundary.number, restoring: boundary.optional(boundary.boolean) })),
+});
+
+/** Install's options as the renderer sends them. */
+export const profileInstallOptionsSchema: BoundarySchema<ProfileInstallOptions> = boundary.object({
+  restore: boundary.optional(boundary.boolean),
+  expect: boundary.optional(boundary.object({
+    source: boundary.string,
+    path: boundary.string,
+    tree: boundary.nonEmptyString,
+    commit: boundary.optional(boundary.string),
+  })),
 });
 
 export const profileSourceLookupSchema: BoundarySchema<ProfileSourceLookup> = boundary.union(

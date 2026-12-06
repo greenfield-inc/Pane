@@ -8,7 +8,7 @@ import { bundledAgentFarmProcess, runAgentFarm, type AgentFarmRunner, type Bundl
 import { runGit, type GitRunner } from './pluginManagement';
 import { agentFarmReason, pluginFiles } from './profileEditor';
 import { svgPhotoProblem } from './svgPhotoCheck';
-import { MAX_SOURCE_YAML_BYTES, boundedYamlObject, yamlBudgetProblem } from './catalog/boundedYaml';
+import { MAX_SOURCE_YAML_BYTES, boundedYamlObject, parseSourceYaml } from './catalog/boundedYaml';
 
 /**
  * Installing a plugin from a Git source (T-164 P-5, P-12): fetch → pack → validate → install, in
@@ -47,6 +47,8 @@ export interface PluginFetchSpec {
    * installs instructions nobody saw (#1916 review).
    */
   tree?: string;
+  /** The commit the person looked at, fetched first when the host serves it; else `ref`, checked against `tree`. */
+  commit?: string;
 }
 
 interface FetchedPlugin {
@@ -89,7 +91,10 @@ async function fetchPlugin(context: PluginInstallContext, spec: PluginFetchSpec)
     await git(['init', '-q', '--bare', repo], { isolated: true });
     try {
       // Your Git config stays in (credentials, proxies) for the fetch only; a prompt never waits.
-      await git(['--git-dir', repo, 'fetch', '-q', '--depth', '1', '--no-tags', spec.repository, spec.ref ?? 'HEAD'], { isolated: false, timeoutMs: FETCH_TIMEOUT_MS });
+      const fetchRef = (ref: string) => git(['--git-dir', repo, 'fetch', '-q', '--depth', '1', '--no-tags', spec.repository, ref], { isolated: false, timeoutMs: FETCH_TIMEOUT_MS });
+      // The previewed commit itself when the host lets Pane ask for it; `tree` is checked either way.
+      const pinned = spec.commit ? await fetchRef(spec.commit).then(() => true, () => false) : false;
+      if (!pinned) await fetchRef(spec.ref ?? 'HEAD');
     } catch (error) {
       throw new PaneError('PLUGIN_FETCH_FAILED', `Pane couldn't fetch ${spec.ref ? `${spec.ref} of ` : ''}${spec.repository} (${reasonOf(error)}). Nothing was installed.`, 'Check you can reach the repository (and are signed in with git or gh for a private one), then try again.');
     }
@@ -130,13 +135,10 @@ async function readManifest(fetched: Pick<FetchedPlugin, 'root' | 'folder'>): Pr
   if (!stat.isFile()) throw refuse('plugin.yaml is a link or not a file');
   if (stat.size > MAX_SOURCE_YAML_BYTES) throw refuse(`plugin.yaml is over ${MAX_SOURCE_YAML_BYTES / 1024} KB`);
   const text = await fs.readFile(file, 'utf8');
-  const problem = yamlBudgetProblem(text);
-  if (problem) throw refuse(`plugin.yaml can't be read: ${problem}`);
-  let data: JsonObject | undefined;
-  try { data = decodeOptionalBoundary(yaml.load(text), boundary.jsonObject); }
-  catch (error) { throw new PaneError('PLUGIN_INVALID', `The plugin's plugin.yaml can't be read (${reasonOf(error)}). Nothing was installed.`, 'Tell the source\'s owner; a plugin needs a plugin.yaml with its name and version.'); }
-  if (!data) throw new PaneError('PLUGIN_INVALID', 'The plugin\'s plugin.yaml isn\'t a mapping of fields. Nothing was installed.', 'A plugin is a folder with plugin.yaml and at least one profiles/*.yaml.');
-  return data;
+  // The same budget as Browse's listing: size, aliases and expanded values, all before anything copies it.
+  const parsed = parseSourceYaml(text);
+  if ('problem' in parsed) throw new PaneError('PLUGIN_INVALID', `The plugin's plugin.yaml can't be read: ${parsed.problem}. Nothing was installed.`, 'Tell the source\'s owner; a plugin needs a plugin.yaml with its name and version.');
+  return parsed.data;
 }
 
 /**

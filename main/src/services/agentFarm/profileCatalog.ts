@@ -14,6 +14,8 @@ import {
   type ProfileCatalogPlugin,
   type ProfileCatalogProfile,
   type ProfileCatalogSource,
+  type ProfileInstallExpect,
+  type ProfileInstallOptions,
   type ProfileInstallResult,
   type ProfileRemovedFork,
   type ProfileSourceKind,
@@ -60,6 +62,8 @@ interface RemovedFork {
   source?: { repository?: string; commit?: string; path?: string };
   base?: { version: string; commit?: string };
   profiles?: string[];
+  /** A restore began (#1916 review): it is finished by Install with your edits, whatever state the plugin is in. */
+  restoring?: boolean;
 }
 
 const removedForkSchema: BoundarySchema<RemovedFork> = boundary.object({
@@ -69,6 +73,7 @@ const removedForkSchema: BoundarySchema<RemovedFork> = boundary.object({
   source: boundary.optional(boundary.object({ repository: boundary.optional(boundary.string), commit: boundary.optional(boundary.string), path: boundary.optional(boundary.string) })),
   base: boundary.optional(boundary.object({ version: boundary.string, commit: boundary.optional(boundary.string) })),
   profiles: boundary.optional(boundary.array(boundary.string)),
+  restoring: boundary.optional(boundary.boolean),
 });
 
 export interface ProfileCatalogOptions {
@@ -88,6 +93,8 @@ interface InstallOutcome {
   version: string;
   all: string[];
   repository?: PluginSource;
+  /** The kept fork it restored, read under the lock. */
+  removed?: RemovedFork;
 }
 
 /** What Uninstall did under the lock: the profiles left showing (one hidden), or the plugin removed. */
@@ -225,6 +232,7 @@ export class ProfileCatalogService {
         const shown = installedVersion === undefined ? [] : shownProfiles(record, await this.pluginProfiles(plugin.name));
         const entryPlugin: ProfileCatalogPlugin = { name: plugin.name, version: plugin.version, path: plugin.path, source: key, profiles: plugin.profiles.map(profile => profile.name) };
         if (installedVersion !== undefined) entryPlugin.installedVersion = installedVersion;
+        if (plugin.tree) entryPlugin.tree = plugin.tree;
         plugins.push(entryPlugin);
         for (const listed of plugin.profiles) {
           const ref = `${plugin.name}/${listed.name}`;
@@ -326,12 +334,14 @@ export class ProfileCatalogService {
       const plugin = file.slice(0, -'.json'.length);
       const removed = await this.readRemoved(plugin);
       if (!removed) continue;
-      if (this.now() - removed.removedAt > REMOVED_FORK_MS) {
+      if (this.now() - removed.removedAt > REMOVED_FORK_MS && !removed.restoring) {
         await fs.rm(path.join(folder, `${plugin}.git`), { recursive: true, force: true }).catch(() => undefined);
         await fs.rm(path.join(folder, file), { force: true }).catch(() => undefined);
         continue;
       }
-      kept.push({ plugin, removedAt: removed.removedAt, expiresAt: removed.removedAt + REMOVED_FORK_MS });
+      const entry: ProfileRemovedFork = { plugin, removedAt: removed.removedAt, expiresAt: removed.removedAt + REMOVED_FORK_MS };
+      if (removed.restoring) entry.restoring = true;
+      kept.push(entry);
     }
     return kept.sort((a, b) => b.removedAt - a.removedAt);
   }
@@ -349,27 +359,32 @@ export class ProfileCatalogService {
    * (installed or not, which profiles show) is made under sync's lock, so two Installs at once never
    * undo each other (#1916 review).
    */
-  async install(ref: string, options: { restore?: boolean } = {}): Promise<ProfileInstallResult> {
+  async install(ref: string, options: ProfileInstallOptions = {}): Promise<ProfileInstallResult> {
     const { plugin, profile } = parseProfileRef(ref);
     if (!profile) throw new PaneError('PROFILE_REF_INVALID', `Install takes one profile, plugin/profile; "${ref}" is a plugin.`, 'Pass the profile, such as greenfield/orchestrator.');
     // A plugin with no management state yet is classified first; the pass takes sync's lock itself.
     if ((await readProfileSync(this.configRoot)).plugins[plugin]?.managedBy === undefined && await this.installedVersion(plugin) !== undefined) await this.options.host.migrate();
-    const removed = options.restore ? await this.readRemoved(plugin) : undefined;
-    if (options.restore && !removed) throw new PaneError('PROFILE_NO_KEPT_EDITS', `Pane keeps no edits of ${plugin} to bring back.`, 'Install it without bringing edits back.');
     const context = { configRoot: this.configRoot, bundle: this.bundle(), run: this.options.run, git: this.options.git };
     let shown: string[] = [];
+    // Everything below, the kept fork's archive included (read, used, then deleted), happens under sync's
+    // lock, the same lock Uninstall keeps an archive under (#1916 review).
     const outcome = await this.options.host.manage(plugin, async (): Promise<InstallOutcome> => {
+      const removed = options.restore ? await this.readRemoved(plugin) : undefined;
+      if (options.restore && !removed) throw new PaneError('PROFILE_NO_KEPT_EDITS', `Pane keeps no edits of ${plugin} to bring back.`, 'Install it without bringing edits back.');
+      // The restore is recorded before anything changes, so one that stops anywhere is finished by the next
+      // Install with your edits, whatever the receipt and the plugin's folder say, and Browse keeps offering it.
+      if (removed && !removed.restoring) await this.writeRemoved({ ...removed, restoring: true });
       const version = await this.installedVersion(plugin);
       if (version !== undefined) {
+        // A restore picked up again: your files come back first, then the profile is looked for in them.
+        if (removed) await this.restoreFork(plugin);
         const all = await this.pluginProfiles(plugin);
         if (!all.includes(profile)) {
           throw new PaneError('PROFILE_NOT_IN_VERSION', `${plugin} ${version}, the version you have, has no profile ${profile}; a newer version adds it.`, `Update ${plugin} first (Profiles › Update), then install ${plugin}/${profile}.`);
         }
-        // A restore that stopped part way after its fresh install resumes here: the kept history is still there.
-        if (removed) await this.restoreFork(plugin);
-        return { downloaded: false, version, all };
+        return { downloaded: false, version, all, removed };
       }
-      const listed = await this.listedSource(plugin, profile);
+      const listed = await this.listedSource(plugin, profile, options.expect);
       const result = await installPluginFromSource(context, listed.fetch, packed => {
         if (packed.name !== plugin) throw new PaneError('PLUGIN_INVALID', `${listed.label} now names this plugin ${packed.name}, not ${plugin}. Nothing was installed.`, 'Refresh Browse profiles, then try again.');
         if (!packed.profiles.includes(profile)) throw new PaneError('PLUGIN_INVALID', `${plugin} on ${listed.label} no longer has the profile ${profile}. Nothing was installed.`, 'Refresh Browse profiles, then try again.');
@@ -377,8 +392,9 @@ export class ProfileCatalogService {
       if (removed) await this.restoreFork(plugin);
       const repository: PluginSource = { repository: listed.fetch.repository, commit: result.commit };
       if (listed.fetch.path) repository.path = listed.fetch.path;
-      return { downloaded: true, version: result.version, all: result.profiles, repository };
+      return { downloaded: true, version: result.version, all: result.profiles, repository, removed };
     }, (record, done): PluginManagement | undefined => {
+      const removed = done.removed;
       if (removed) {
         shown = [...new Set([...(removed.profiles ?? []), profile])].filter(name => done.all.includes(name)).sort();
         const management: PluginManagement = { ...baseManagement(record, plugin), managedBy: 'me', profiles: shown };
@@ -394,31 +410,46 @@ export class ProfileCatalogService {
       if (shown.includes(profile)) return undefined;
       shown = [...shown, profile].sort();
       return { ...baseManagement(record, plugin), profiles: shown };
+    }, async done => {
+      // The kept history goes only once the record that makes the plugin yours is saved, still under the lock.
+      if (done.removed) await this.discardRemoved(plugin);
     });
-    // The kept history goes only once the record that makes the plugin yours is saved.
-    if (removed) await this.discardRemoved(plugin);
     this.listing = null;
-    return { plugin, profile: `${plugin}/${profile}`, version: outcome.version, profiles: shown.map(name => `${plugin}/${name}`), downloaded: outcome.downloaded, restored: !!removed };
+    return { plugin, profile: `${plugin}/${profile}`, version: outcome.version, profiles: shown.map(name => `${plugin}/${name}`), downloaded: outcome.downloaded, restored: !!outcome.removed };
   }
 
   /**
-   * Where Install fetches `plugin` from: the source Browse listed it in, at the folder tree it listed,
-   * so a branch that moved on since can't install something the person didn't see (#1916 review).
+   * Where Install fetches `plugin` from. From a preview, exactly what it showed (`expect`: the source, the
+   * plugin's folder and its tree, and the commit when known), whatever the listing says now; from the CLI,
+   * the source and folder tree Pane lists now. A fetch whose folder differs is refused (#1916 review).
    */
-  private async listedSource(plugin: string, profile: string): Promise<{ fetch: PluginFetchSpec; label: string }> {
+  private async listedSource(plugin: string, profile: string, expect?: ProfileInstallExpect): Promise<{ fetch: PluginFetchSpec; label: string }> {
     const catalog = await this.catalog();
-    const listed = catalog.profiles.find(entry => entry.ref === `${plugin}/${profile}`);
-    const listedPlugin = catalog.plugins.find(entry => entry.name === plugin);
-    const source = catalog.sources.find(entry => entry.key === listed?.source);
-    if (!listed || !listedPlugin || !source) {
-      throw new PaneError('PROFILE_NOT_LISTED', `None of your sources lists ${plugin}/${profile}.`, 'Run `runpane profiles sources list` to see your sources, add the one it comes from with `runpane profiles sources add`, then try again.');
+    const notListed = () => new PaneError('PROFILE_NOT_LISTED', `None of your sources lists ${plugin}/${profile}.`, 'Run `runpane profiles sources list` to see your sources, add the one it comes from with `runpane profiles sources add`, then try again.');
+    let sourceKeyed: string | undefined;
+    let pluginPath: string;
+    let tree: string | undefined;
+    if (expect) {
+      sourceKeyed = expect.source;
+      pluginPath = expect.path;
+      tree = expect.tree;
+    } else {
+      const listed = catalog.profiles.find(entry => entry.ref === `${plugin}/${profile}`);
+      const listedPlugin = catalog.plugins.find(entry => entry.name === plugin);
+      if (!listed || !listedPlugin) throw notListed();
+      sourceKeyed = listed.source;
+      pluginPath = listedPlugin.path;
+      tree = listedPlugin.tree;
     }
-    const tree = this.listed.get(source.key)?.listing.plugins.find(entry => entry.name === plugin)?.tree;
+    const source = catalog.sources.find(entry => entry.key === sourceKeyed);
+    if (!source) throw notListed();
     if (!tree) throw new PaneError('PROFILE_SOURCE_CHANGED', `Pane's listing of ${source.label} doesn't say exactly which files ${plugin} has, so it won't install it unseen. Nothing was installed.`, 'Refresh Browse profiles, look at the profile again, then Install.');
-    const folder = [source.path, listedPlugin.path].filter(Boolean).join('/');
+    const folder = [source.path, pluginPath].filter(Boolean).join('/');
     const fetch: PluginFetchSpec = { repository: source.repository, tree };
     const commitish = source.ref ?? source.branch;
     if (commitish) fetch.ref = commitish;
+    const commit = expect ? expect.commit : source.commit;
+    if (commit) fetch.commit = commit;
     if (folder) fetch.path = folder;
     return { fetch, label: source.label };
   }
@@ -476,6 +507,9 @@ export class ProfileCatalogService {
    */
   private async keepFork(plugin: string, record: ProfileSyncRecord, version: string, profiles: string[]): Promise<string> {
     const git = this.options.git ?? runGit;
+    // An archive whose restore hasn't finished is your edits, not yet back: it stays as it is.
+    const pending = await this.readRemoved(plugin);
+    if (pending?.restoring) return path.join(this.configRoot, 'forks', '.removed', `${plugin}.git`);
     const gitDir = forkGitDir(this.configRoot, plugin);
     if (!await fs.stat(gitDir).then(() => true, () => false)) {
       await ensureFork({ configRoot: this.configRoot, bundle: this.options.bundle, git: this.options.git }, plugin, managementOf(record));
@@ -494,7 +528,7 @@ export class ProfileCatalogService {
     const kept: RemovedFork = { plugin, removedAt: this.now(), version, profiles };
     if (record.source && 'repository' in record.source) kept.source = record.source;
     if (record.base) kept.base = record.base;
-    await writeAtomic(path.join(folder, `${plugin}.json`), `${JSON.stringify(kept, null, 2)}\n`);
+    await this.writeRemoved(kept);
     return target;
   }
 
@@ -542,6 +576,12 @@ export class ProfileCatalogService {
     } finally {
       await fs.rm(stage, { recursive: true, force: true }).catch(() => undefined);
     }
+  }
+
+  private async writeRemoved(removed: RemovedFork): Promise<void> {
+    const folder = path.join(this.configRoot, 'forks', '.removed');
+    await fs.mkdir(folder, { recursive: true });
+    await writeAtomic(path.join(folder, `${removed.plugin}.json`), `${JSON.stringify(removed, null, 2)}\n`);
   }
 
   /** Deletes a kept history once a restore is recorded. */

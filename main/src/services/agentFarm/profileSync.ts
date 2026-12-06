@@ -560,9 +560,10 @@ export class ProfileSyncHost {
    * plugin's record is brought up to date, then `update` gives its new management fields, or
    * undefined to leave them. The record becomes a new save (now, on this computer), so the next sync
    * sends it and the other computers show the same profiles. A plugin Pane hasn't recorded yet (Pane's
-   * own, unchanged) gets its first record here. Refused while the Profiles switch is off.
+   * own, unchanged) gets its first record here. `saved`, when given, runs after the record is written,
+   * still under the lock. Refused while the Profiles switch is off.
    */
-  manage<T>(plugin: string, work: () => Promise<T>, update: (record: ProfileSyncRecord | undefined, result: T) => PluginManagement | undefined): Promise<T> {
+  manage<T>(plugin: string, work: () => Promise<T>, update: (record: ProfileSyncRecord | undefined, result: T) => PluginManagement | undefined, saved?: (result: T) => Promise<void>): Promise<T> {
     if (!PROFILE_NAME_PATTERN.test(plugin) || plugin === 'pane') throw new PaneError('PROFILE_NAME_INVALID', `"${plugin}" isn't a plugin Pane manages, so nothing was changed.`, 'Pass a plugin name from `runpane profiles sources list`.');
     return this.lock.run(async () => {
       this.requireOn();
@@ -580,6 +581,8 @@ export class ProfileSyncHost {
       const { managedBy: _managedBy, source: _source, base: _base, profiles: _profiles, skipped: _skipped, ...save } = record;
       data.plugins[plugin] = { ...save, ...management, savedAt: Math.max(this.now(), record.savedAt + 1), machine: this.options.machine() };
       await writeProfileSync(this.configRoot, data);
+      // Still under the lock, and only once the record is written: what must not go before it (a kept fork's archive).
+      await saved?.(result);
       return result;
     });
   }

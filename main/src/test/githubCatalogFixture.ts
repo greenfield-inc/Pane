@@ -37,6 +37,8 @@ export interface GitHubCatalogFixture {
   resetAt: number;
   /** Answer 404 for the repository, as GitHub does for a private one you can't open. */
   hidden: boolean;
+  /** Answer the file list cut short (`truncated: true`, the acme-eng plugin left out), as GitHub does for a large repository. */
+  truncated: boolean;
   /** Commits `files` (relative path → content; null removes) on main, in the repository and its bare copy. */
   commit(files: Record<string, string | null>, message?: string): Promise<string>;
   dispose(): void;
@@ -69,6 +71,7 @@ export async function githubCatalogFixture(options: { owner: string; repo: strin
     remaining: 5000,
     resetAt: Date.now() + 60 * 60_000,
     hidden: false,
+    truncated: false,
     git: (args, runOptions) => runGit(args.map(arg => (arg === url || arg === `${url}.git` ? bare : arg)), runOptions),
     fetch: async (address, init) => {
       const route = address.replace('https://api.github.com', '');
@@ -82,6 +85,8 @@ export async function githubCatalogFixture(options: { owner: string; repo: strin
           'x-ratelimit-reset': String(Math.floor(fixture.resetAt / 1000)),
         });
         if (etag) headers.set('etag', etag);
+        // As GitHub sends it, so Pane's byte cap on an answer is checked against real sizes.
+        if (body !== undefined) headers.set('content-length', String(Buffer.byteLength(JSON.stringify(body))));
         return { status, headers, json: async () => body };
       };
       if (fixture.remaining <= 0) return answer(403, { message: 'API rate limit exceeded' });
@@ -108,12 +113,15 @@ export async function githubCatalogFixture(options: { owner: string; repo: strin
           const [mode, type, blob, size] = meta.trim().split(/\s+/);
           return type === 'tree' ? { path: file, mode, type, sha: blob } : { path: file, mode, type, sha: blob, size: Number(size) };
         });
+        if (fixture.truncated) return respond({ sha, truncated: true, tree: entries.filter(entry => !entry.path.includes('acme-eng')) });
         return respond({ sha, truncated: false, tree: entries });
       }
       const blob = /^\/git\/blobs\/([0-9a-f]{40})$/.exec(rest);
       if (blob) {
         const content = await runGit(['--git-dir', bare, 'cat-file', 'blob', blob[1]], { isolated: true });
-        return respond({ sha: blob[1], encoding: 'base64', content: Buffer.from(content, 'utf8').toString('base64'), size: Buffer.byteLength(content) });
+        // GitHub wraps a blob's base64 every 60 characters.
+        const encoded = Buffer.from(content, 'utf8').toString('base64').replace(/.{60}/g, '$&\n');
+        return respond({ sha: blob[1], encoding: 'base64', content: encoded, size: Buffer.byteLength(content) });
       }
       fixture.remaining -= 1;
       return answer(404, { message: 'Not Found' });

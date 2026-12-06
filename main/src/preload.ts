@@ -1,6 +1,7 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import type { LoopInput } from '../../shared/types/loop';
+import type { ProfileInstallOptions } from '../../shared/types/profileCatalog';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
 import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
@@ -458,7 +459,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     lookupSource: (input: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:source-lookup', input),
     addSource: (input: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:source-add', input),
     removeSource: (input: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:source-remove', input),
-    install: (ref: string, options?: { restore?: boolean }): Promise<IPCResponse> => ipcRenderer.invoke('profiles:install', ref, options ?? {}),
+    install: (ref: string, options?: ProfileInstallOptions): Promise<IPCResponse> => ipcRenderer.invoke('profiles:install', ref, options ?? {}),
     uninstall: (ref: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:uninstall', ref),
     /** Each computer's sync state, whenever a sync starts or ends (T-63 PR 6). */
     onSyncStatus: (callback: (status: ProfileSyncStatus) => void) => {

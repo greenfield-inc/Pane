@@ -33,8 +33,16 @@ const RESERVE = 2;
 const CACHED_BLOB_BYTES = 128 * 1024;
 /** The most of one answer Pane reads (#1916 review): GitHub's largest file list, untruncated, is well under it. */
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
-/** A blob's answer is its content in base64 inside JSON: about 4/3 of its size, plus a little. */
-const blobAnswerBytes = (size: number) => Math.ceil(size / 3) * 4 + 4096;
+/**
+ * A blob's answer is its content in base64 inside JSON: 4/3 of its size, wrapped by GitHub every 60
+ * characters with a line break JSON writes as `\\n` (2 more bytes a line), plus the answer's other fields.
+ */
+export function blobAnswerBytes(size: number): number {
+  const encoded = Math.ceil(size / 3) * 4;
+  return encoded + 2 * Math.ceil(encoded / 60) + 8192;
+}
+/** How long a failed look-up of gh's account is remembered before Pane asks again. */
+const ACCOUNT_RETRY_MS = 60_000;
 /** The cache's format: one written before Install was bound to each plugin's folder tree is read again. */
 const CACHE_FORMAT = 2;
 
@@ -189,7 +197,7 @@ export class GitHubCatalog {
   private rates: Record<string, Rate> = {};
   private rateLoaded = false;
   /** The account gh is signed in as, for the credential it was read with. */
-  private account: { credential: string; login?: string } | undefined;
+  private account: { credential: string; login?: string; until?: number } | undefined;
   /** The credential of the last request, whose limit a refusal is about. */
   private lastCredential: string | undefined;
   /** Requests sent, for tests and logs. */
@@ -241,11 +249,12 @@ export class GitHubCatalog {
   /** The account gh is signed in as, for "Pane asked as …"; undefined when signed out. */
   async signedInAs(): Promise<string | undefined> {
     const credential = await this.credential();
-    if (this.account?.credential === credential) return this.account.login;
+    // A found account is kept for its credential; a failed look-up only for a minute, then asked again.
+    if (this.account?.credential === credential && (this.account.login !== undefined || (this.account.until ?? 0) > this.now())) return this.account.login;
     if (credential === 'anonymous' || await this.limited()) return undefined;
     const answer = await this.get('/user').catch(() => undefined);
     const login = answer?.status === 200 ? decodeOptionalBoundary(answer.body ?? null, userSchema)?.login : undefined;
-    this.account = { credential, login };
+    this.account = login !== undefined ? { credential, login } : { credential, until: this.now() + ACCOUNT_RETRY_MS };
     return login;
   }
 
@@ -346,8 +355,17 @@ export class GitHubCatalog {
       if (treeAnswer.status !== 200) throw new Error(`GitHub answered ${treeAnswer.status} for the file list`);
       const tree = decodeOptionalBoundary(treeAnswer.body ?? null, treeSchema);
       if (!tree) throw new Error('GitHub\'s file list couldn\'t be read');
-      cache.treeEtag = treeAnswer.etag;
-      if (sameBranch && cache.treeSha === tree.sha && cache.plugins) {
+      // A file list GitHub cut short is an incomplete read (#1916 review): the last complete listing and its
+      // validators stay, so no later 304 can keep a partial listing without its warning.
+      const truncated = tree.truncated === true;
+      const truncatedError = `GitHub listed only part of ${owner}/${repo}'s files, so some plugins may be missing.`;
+      if (truncated) {
+        const before = await this.readCache(file);
+        if (before.plugins) return this.cached(before, { error: `${truncatedError} Pane shows what it listed before.` });
+      } else {
+        cache.treeEtag = treeAnswer.etag;
+      }
+      if (!truncated && sameBranch && cache.treeSha === tree.sha && cache.plugins) {
         cache.refreshedAt = this.now();
         await this.writeCache(file, cache);
         return this.cached(cache, {});
@@ -386,8 +404,10 @@ export class GitHubCatalog {
         if (sha) plugin.tree = sha;
       }
       Object.assign(cache, { format: CACHE_FORMAT, branch, treeSha: tree.sha, plugins, refreshedAt: this.now(), blobs: kept });
+      // A partial list with nothing before it is shown, with its warning, but never saved.
+      if (truncated) return this.cached(cache, { error: truncatedError });
       await this.writeCache(file, cache);
-      return this.cached(cache, tree.truncated ? { error: `GitHub listed only part of ${owner}/${repo}'s files, so some plugins may be missing.` } : {});
+      return this.cached(cache, {});
     } catch (error) {
       // A read that failed part way keeps the last complete listing and its validators: nothing above was
       // written, so the next refresh asks again rather than taking a partial listing for the new tree.

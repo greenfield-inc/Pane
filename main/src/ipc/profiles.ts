@@ -2,6 +2,7 @@ import type { IpcMain } from 'electron';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { profileDetailsSchema, profileFileChangesSchema } from '../../../shared/types/profileEditor';
+import { profileInstallOptionsSchema } from '../../../shared/types/profileCatalog';
 import { PROFILE_SYNC_CHANGED_EVENT, PROFILE_SYNC_CHANNELS } from '../../../shared/types/profileSync';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getPaneEventSink } from '../core/runtime';
@@ -233,7 +234,7 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     changed();
     return result;
   };
-  const installOptions = boundary.optional(boundary.object({ restore: boundary.optional(boundary.boolean) }));
+  const installOptions = boundary.optional(profileInstallOptionsSchema);
   ipcMain.handle('profiles:catalog', (_event, refresh: PaneCommandValue) => respond(async () => { await migrate(); return catalog.catalog(decodeBoundary(refresh ?? false, boundary.boolean)); }));
   ipcMain.handle('profiles:source-lookup', (_event, input: PaneCommandValue) => respond(() => catalog.lookup(decodeBoundary(input, text))));
   ipcMain.handle('profiles:source-add', (_event, input: PaneCommandValue) => respond(() => afterChange(() => catalog.addSource(decodeBoundary(input, text)))));
