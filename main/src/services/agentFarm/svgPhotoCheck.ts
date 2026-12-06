@@ -6,7 +6,7 @@
  * nothing, as a second guard. Keep it in step with Agent Farm's when that changes.
  */
 
-const PHOTO_LIMIT_BYTES = 64 * 1024;
+export const PHOTO_LIMIT_BYTES = 64 * 1024;
 
 const ELEMENTS = new Set(['svg', 'g', 'defs', 'title', 'desc', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'linearGradient', 'radialGradient', 'stop', 'style', 'use']);
 const NAMED = new Map([['script', 'a <script> element'], ['foreignObject', 'a <foreignObject> element'], ['image', 'an <image> element'], ['iframe', 'an <iframe> element'], ['a', 'an <a> link']]);

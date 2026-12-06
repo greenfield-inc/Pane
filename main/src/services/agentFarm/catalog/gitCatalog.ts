@@ -6,7 +6,7 @@ import type { ProfileSourceSpec } from '../../../../../shared/types/profileCatal
 import { boundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../../shared/validation/boundaryDecoder';
 import { runGit, type GitRunner } from '../pluginManagement';
 import { writeAtomic } from '../profileEditor';
-import { readCatalog, type ListedPlugin } from './catalogParse';
+import { SourceReadFailed, readCatalog, type ListedPlugin } from './catalogParse';
 import { listedPluginsSchema, type SourceListing } from './githubCatalog';
 
 /**
@@ -18,8 +18,11 @@ import { listedPluginsSchema, type SourceListing } from './githubCatalog';
  */
 
 const CLONE_TIMEOUT_MS = 120_000;
+/** The cache's format: one written before each plugin carried its folder tree is listed again. */
+const CACHE_FORMAT = 2;
 
 interface GitCacheFile {
+  format?: number;
   branch: string;
   commit: string;
   plugins: ListedPlugin[];
@@ -27,6 +30,7 @@ interface GitCacheFile {
 }
 
 const cacheSchema: BoundarySchema<GitCacheFile> = boundary.object({
+  format: boundary.optional(boundary.number),
   branch: boundary.string,
   commit: boundary.string,
   plugins: listedPluginsSchema,
@@ -70,6 +74,7 @@ export class GitCatalog {
     let cache: GitCacheFile | undefined;
     try { cache = decodeOptionalBoundary(JSON.parse(await fs.readFile(cacheFile, 'utf8')), cacheSchema); }
     catch { cache = undefined; }
+    if (cache?.format !== CACHE_FORMAT) cache = undefined;
     const fromCache = (error?: string): SourceListing => {
       const listing: SourceListing = cache ? { plugins: cache.plugins, branch: cache.branch, commit: cache.commit, refreshedAt: cache.refreshedAt } : { plugins: [] };
       if (error) listing.error = error;
@@ -99,9 +104,18 @@ export class GitCatalog {
       const plugins = await readCatalog({
         paths,
         // A blob the partial clone doesn't have yet is fetched from the remote here, with your credentials.
-        read: async relative => Buffer.from(await git(['--git-dir', clone, 'cat-file', 'blob', `HEAD:${prefix ? `${prefix}/` : ''}${relative}`], { isolated: false, timeoutMs: CLONE_TIMEOUT_MS }), 'utf8'),
+        // A read that fails (the remote went away) stops the listing, which keeps the one before (#1916 review).
+        read: async relative => {
+          try { return Buffer.from(await git(['--git-dir', clone, 'cat-file', 'blob', `HEAD:${prefix ? `${prefix}/` : ''}${relative}`], { isolated: false, timeoutMs: CLONE_TIMEOUT_MS }), 'utf8'); }
+          catch (error) { throw new SourceReadFailed(`git couldn't read ${relative} from ${spec.repository} (${reasonOf(error)})`); }
+        },
       });
-      cache = { branch: head.branch, commit, plugins, refreshedAt: this.now() };
+      // Each plugin's folder tree at this commit, so Install takes only exactly what this listing shows.
+      for (const plugin of plugins) {
+        const at = [prefix, plugin.path].filter(Boolean).join('/');
+        plugin.tree = (await git(['--git-dir', clone, 'rev-parse', at ? `HEAD:${at}` : 'HEAD^{tree}'], { isolated: true })).trim();
+      }
+      cache = { format: CACHE_FORMAT, branch: head.branch, commit, plugins, refreshedAt: this.now() };
       await writeAtomic(cacheFile, JSON.stringify(cache));
       return fromCache();
     } catch (error) {

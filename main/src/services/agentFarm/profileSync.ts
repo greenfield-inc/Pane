@@ -589,11 +589,17 @@ export class ProfileSyncHost {
     return readSourcesRecord(this.configRoot);
   }
 
-  /** Saves your added sources as a new save here, which the next sync sends to your other computers. */
-  saveSources(sources: ProfileSourceSpec[]): Promise<ProfileSourcesRecord> {
+  /**
+   * Changes your added sources as a new save here, which the next sync sends to your other computers.
+   * `edit` gets the sources as they are under the lock and returns the new list, or undefined for no
+   * change, so two edits at once (or one and an arriving sync) never drop each other (#1916 review).
+   */
+  editSources(edit: (current: ProfileSourceSpec[]) => ProfileSourceSpec[] | undefined): Promise<ProfileSourcesRecord | undefined> {
     return this.lock.run(async () => {
       this.requireOn();
       const previous = await readSourcesRecord(this.configRoot);
+      const sources = edit(previous?.sources ?? []);
+      if (!sources) return undefined;
       const record: ProfileSourcesRecord = { sources, savedAt: Math.max(this.now(), (previous?.savedAt ?? 0) + 1), machine: this.options.machine() };
       await writeSourcesRecord(this.configRoot, record);
       return record;

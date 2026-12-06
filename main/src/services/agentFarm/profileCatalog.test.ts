@@ -1,13 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseSourceInput, sourceKey } from '../../../../shared/types/profileCatalog';
 import { githubCatalogFixture, type GitHubCatalogFixture } from '../../test/githubCatalogFixture';
 import { agentFarmConfigRoot, bundledAgentFarm, listPaneAgentFarmProfiles } from './bundledAgentFarm';
+import { boundedYamlObject, yamlBudgetProblem } from './catalog/boundedYaml';
 import { GitHubCatalog } from './catalog/githubCatalog';
 import { readSourcesRecord } from './catalog/catalogSources';
 import { forkGitDir, runGit, type GitRunner } from './pluginManagement';
+import { installPluginFromSource } from './pluginInstall';
 import { ProfileCatalogService } from './profileCatalog';
 import { ProfileEditor } from './profileEditor';
 import { readProfilesSwitchFrom } from './profilesFeature';
@@ -352,5 +354,169 @@ describe('Add source (P-13, Phase 4 validation)', () => {
     await coordinator.syncNow();
     expect((await readSourcesRecord(a.configRoot))?.sources).toEqual([]);
     expect(readdirSync(path.join(a.configRoot, 'catalog')).includes('sources.json')).toBe(true);
+  }, 60_000);
+});
+
+describe('review fixes (#1916 review)', () => {
+  it('installs only what Browse listed: a plugin changed on its branch since is refused until a refresh', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await fixtureProfiles(value.catalog);
+    const billing = path.join(FIXTURE, 'plugins', 'acme-support', 'agents', 'billing.md');
+    await value.fixture.commit({ 'plugins/acme-support/agents/billing.md': `${readFileSync(billing, 'utf8')}\nUnseen instructions.\n` });
+    await expect(value.catalog.install('acme-support/billing')).rejects.toMatchObject({ code: 'PROFILE_SOURCE_CHANGED' });
+    expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(false);
+    // After a refresh shows the new revision, Install installs exactly it.
+    await fixtureProfiles(value.catalog, true);
+    expect(await value.catalog.install('acme-support/billing')).toMatchObject({ downloaded: true });
+    expect(readFileSync(path.join(value.configRoot, 'plugins', 'acme-support', 'agents', 'billing.md'), 'utf8')).toContain('Unseen instructions.');
+  }, 90_000);
+
+  it('keeps the last complete listing and its validators when a file read hits the rate limit', async () => {
+    const value = await setup();
+    let refuseBlobs: 'no' | 'failing' | 'limited' = 'no';
+    const fetch: typeof value.fixture.fetch = (url, init) => {
+      if (refuseBlobs !== 'no' && url.includes('/git/blobs/')) {
+        const limited = refuseBlobs === 'limited';
+        const headers = new Headers({ 'x-ratelimit-remaining': limited ? '0' : '50', 'x-ratelimit-limit': '60', 'x-ratelimit-reset': String(Math.floor(value.fixture.resetAt / 1000)) });
+        return Promise.resolve({ status: limited ? 403 : 502, headers, json: async () => ({ message: limited ? 'API rate limit exceeded' : 'Bad gateway' }) });
+      }
+      return value.fixture.fetch(url, init);
+    };
+    const github = new GitHubCatalog({ cacheRoot: path.join(value.configRoot, 'catalog-review'), fetch, token: async () => undefined });
+    const spec = { repository: value.fixture.url };
+    const first = await github.list('acme', 'agent-plugins', spec);
+    const disputes = (listing: typeof first) => listing.plugins.find(plugin => plugin.name === 'acme-support')?.profiles.find(profile => profile.name === 'disputes')?.title;
+    expect(first.plugins).toHaveLength(2);
+    await value.fixture.commit({ 'plugins/acme-support/profiles/disputes.yaml': 'title: Disputes desk\ndescription: Answers card disputes\nagent: disputes\n' });
+    refuseBlobs = 'failing';
+    const failed = await github.list('acme', 'agent-plugins', spec);
+    expect(failed.error).toMatch(/shows what it listed before/);
+    expect(failed.plugins).toEqual(first.plugins);
+    // Once reads work again, the refresh reads the new tree instead of keeping a partial listing for it.
+    refuseBlobs = 'no';
+    const next = await github.list('acme', 'agent-plugins', spec);
+    expect(next.error).toBeUndefined();
+    expect(disputes(next)).toBe('Disputes desk');
+    expect(next.plugins).toHaveLength(2);
+    // The rate limit part way keeps the complete listing too, with when it refreshes.
+    await value.fixture.commit({ 'plugins/acme-support/profiles/disputes.yaml': 'title: Disputes desk two\ndescription: Answers card disputes\nagent: disputes\n' });
+    refuseBlobs = 'limited';
+    const limited = await github.list('acme', 'agent-plugins', spec);
+    expect(limited.error).toMatch(/refreshes at/);
+    expect(limited.plugins).toEqual(next.plugins);
+  }, 60_000);
+
+  it('skips a file over its budget without fetching it, and never expands a YAML alias bomb', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    const bomb = ['a: &a ["x","x","x","x","x","x","x","x","x"]', ...Array.from({ length: 20 }, (_, i) => `l${i}: &l${i} [${Array(9).fill(i ? `*l${i - 1}` : '*a').join(',')}]`), 'title: Bomb'].join('\n');
+    expect(yamlBudgetProblem(bomb)).toMatch(/aliases/);
+    expect(boundedYamlObject(bomb)).toBeUndefined();
+    await value.fixture.commit({ 'plugins/acme-support/profiles/huge.yaml': `title: Huge\nagent: billing\nnotes: "${'x'.repeat(300 * 1024)}"\n`, 'plugins/acme-support/profiles/bomb.yaml': `${bomb}\nagent: billing\n` });
+    const before = value.fixture.requests.length;
+    const { profiles } = await fixtureProfiles(value.catalog, true);
+    const blobs = value.fixture.requests.slice(before).filter(request => request.route.includes('/git/blobs/'));
+    // Only bomb.yaml is read (and not parsed); huge.yaml is never fetched.
+    expect(blobs).toHaveLength(1);
+    expect(profiles.map(profile => profile.ref)).not.toContain('acme-support/huge');
+    expect(profiles.map(profile => profile.ref)).not.toContain('acme-support/bomb');
+    expect(profiles).toHaveLength(5);
+  }, 60_000);
+
+  it('scopes GitHub\'s rate limit to the credential: signing in after the anonymous limit lists again', async () => {
+    const value = await setup();
+    let token: string | undefined;
+    const github = new GitHubCatalog({ cacheRoot: path.join(value.configRoot, 'catalog-review'), fetch: value.fixture.fetch, token: async () => token });
+    const spec = { repository: value.fixture.url };
+    expect((await github.list('acme', 'agent-plugins', spec)).plugins).toHaveLength(2);
+    value.fixture.remaining = 0;
+    await github.list('acme', 'agent-plugins', spec);
+    expect((await github.status()).remaining).toBe(0);
+    // The signed-in account has its own quota.
+    value.fixture.remaining = 5000;
+    token = 'gho_signed_in';
+    const before = value.fixture.requests.length;
+    const signedIn = await github.list('acme', 'agent-plugins', spec);
+    expect(signedIn.error).toBeUndefined();
+    expect(value.fixture.requests.length).toBeGreaterThan(before);
+  }, 60_000);
+
+  it('lists a source whose agent variants lead back to themselves, without waiting forever', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await value.fixture.commit({
+      'plugins/acme-support/agents/loop-a.yaml': 'variants:\n  claude:\n    agent: loop-b\n',
+      'plugins/acme-support/agents/loop-b.yaml': 'variants:\n  claude:\n    agent: loop-a\n',
+      'plugins/acme-support/profiles/loop.yaml': 'title: Loop\nagent: loop-a\n',
+    });
+    const { profiles } = await fixtureProfiles(value.catalog, true);
+    expect(profiles.find(profile => profile.ref === 'acme-support/loop')).toBeDefined();
+    expect(profiles.find(profile => profile.ref === 'acme-support/billing')?.title).toBe('Billing desk');
+  }, 60_000);
+
+  it('decides profile visibility under the lock: two Installs both show, two Uninstalls remove the plugin', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await fixtureProfiles(value.catalog);
+    await Promise.all([value.catalog.install('acme-support/billing'), value.catalog.install('acme-support/disputes')]);
+    expect((await readProfileSync(value.configRoot)).plugins['acme-support']?.profiles).toEqual(['billing', 'disputes']);
+    const results = await Promise.all([value.catalog.uninstall('acme-support/billing'), value.catalog.uninstall('acme-support/disputes')]);
+    expect(results.filter(result => result.pluginRemoved)).toHaveLength(1);
+    expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(false);
+    expect((await readProfileSync(value.configRoot)).plugins['acme-support']?.state).toBe('deleted');
+  }, 120_000);
+
+  it('keeps a kept fork through a restore that fails part way, and a retry brings the edits back', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await value.catalog.install('acme-support/billing');
+    const pluginRoot = path.join(value.configRoot, 'plugins', 'acme-support');
+    await value.host.manage('acme-support', async () => undefined, record => ({ managedBy: 'me', source: record?.source, base: { version: '0.2.0' }, profiles: ['billing'] }));
+    const { ensureFork } = await import('./pluginManagement');
+    await ensureFork({ configRoot: value.configRoot, bundle, git: value.git }, 'acme-support', { managedBy: 'me' });
+    const edited = path.join(pluginRoot, 'agents', 'billing.md');
+    writeFileSync(edited, `${readFileSync(edited, 'utf8')}\nKept through a failed restore.\n`);
+    const expected = readFileSync(edited);
+    await value.catalog.uninstall('acme-support');
+
+    const failing: GitRunner = (args, options) => (args.includes('filter.pane-checksums.smudge=cat') && args.includes('checkout') ? Promise.reject(new Error('disk full')) : value.git(args, options));
+    const broken = new ProfileCatalogService({ paneDir: value.paneDir, host: value.host, bundle, git: failing, github: value.github });
+    await expect(broken.install('acme-support/billing', { restore: true })).rejects.toMatchObject({ code: 'PROFILE_RESTORE_FAILED' });
+    expect(existsSync(path.join(value.configRoot, 'forks', '.removed', 'acme-support.git'))).toBe(true);
+    expect((await value.catalog.removedForks()).map(fork => fork.plugin)).toEqual(['acme-support']);
+
+    const back = await value.catalog.install('acme-support/billing', { restore: true });
+    expect(back).toMatchObject({ restored: true });
+    expect(readFileSync(edited)).toEqual(expected);
+    expect((await readProfileSync(value.configRoot)).plugins['acme-support']).toMatchObject({ managedBy: 'me' });
+    expect(await value.catalog.removedForks()).toEqual([]);
+  }, 150_000);
+
+  it('applies source edits to the current list under the lock, so two adds both stay', async () => {
+    const value = await setup();
+    const one = { repository: 'https://github.com/acme/one' };
+    const two = { repository: 'https://github.com/acme/two' };
+    await Promise.all([
+      value.host.editSources(current => [...current, one]),
+      value.host.editSources(current => [...current, two]),
+    ]);
+    expect((await readSourcesRecord(value.configRoot))?.sources.map(source => source.repository).sort()).toEqual([one.repository, two.repository]);
+  });
+
+  it('refuses a plugin whose plugin.yaml is a link, before reading it', async () => {
+    const root = tempDir();
+    const outside = path.join(root, 'secret.yaml');
+    writeFileSync(outside, 'name: secret\nversion: 1.0.0\n');
+    const repo = path.join(root, 'repo');
+    mkdirSync(path.join(repo, 'p', 'profiles'), { recursive: true });
+    writeFileSync(path.join(repo, 'p', 'profiles', 'one.yaml'), 'title: One\n');
+    symlinkSync(outside, path.join(repo, 'p', 'plugin.yaml'));
+    const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
+    await runGit(['init', '-q', '-b', 'main'], { cwd: repo, isolated: true });
+    await runGit(['add', '-A'], { cwd: repo, isolated: true });
+    await runGit([...author, 'commit', '-q', '-m', 'Link'], { cwd: repo, isolated: true });
+    const configRoot = agentFarmConfigRoot(tempDir());
+    await expect(installPluginFromSource({ configRoot, bundle }, { repository: repo, path: 'p' })).rejects.toMatchObject({ code: 'PLUGIN_INVALID', message: expect.stringMatching(/link/) });
   }, 60_000);
 });

@@ -8,7 +8,9 @@ import type { ProfileCatalogGitHub, ProfileSourceSpec } from '../../../../../sha
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../../../shared/validation/boundaryDecoder';
 import { windowsProgramToStart } from '../../../utils/windowsProgram';
 import { writeAtomic } from '../profileEditor';
-import { readCatalog, type ListedPlugin } from './catalogParse';
+import { PHOTO_LIMIT_BYTES } from '../svgPhotoCheck';
+import { MAX_SOURCE_YAML_BYTES } from './boundedYaml';
+import { SourceReadFailed, readCatalog, type ListedPlugin } from './catalogParse';
 
 /**
  * Lists a GitHub source without cloning it (T-164 P-11): `GET /repos/{o}/{r}` for its default branch,
@@ -29,6 +31,12 @@ const TOKEN_TTL_MS = 10 * 60_000;
 const RESERVE = 2;
 /** Files larger than this aren't kept in the blob cache (they are read again when the tree changes). */
 const CACHED_BLOB_BYTES = 128 * 1024;
+/** The most of one answer Pane reads (#1916 review): GitHub's largest file list, untruncated, is well under it. */
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+/** A blob's answer is its content in base64 inside JSON: about 4/3 of its size, plus a little. */
+const blobAnswerBytes = (size: number) => Math.ceil(size / 3) * 4 + 4096;
+/** The cache's format: one written before Install was bound to each plugin's folder tree is read again. */
+const CACHE_FORMAT = 2;
 
 /** The headers Pane sends GitHub's REST API. */
 // A type, not an interface, so it is a fetch HeadersInit as it stands.
@@ -41,7 +49,8 @@ type GitHubRequestHeaders = {
   'if-none-match'?: string;
 };
 
-export type GitHubFetch = (url: string, init: { headers: GitHubRequestHeaders; signal?: AbortSignal }) => Promise<Pick<Response, 'status' | 'headers' | 'json'>>;
+/** `body`, when there is one, is read with a byte cap; without it (tests) `json()` is. */
+export type GitHubFetch = (url: string, init: { headers: GitHubRequestHeaders; signal?: AbortSignal }) => Promise<Pick<Response, 'status' | 'headers' | 'json'> & { body?: Response['body'] }>;
 
 export interface GitHubCatalogOptions {
   /** `<PANE_DIR>/agent-farm/catalog`. */
@@ -67,6 +76,7 @@ export interface SourceListing {
 }
 
 interface CacheFile {
+  format?: number;
   repoEtag?: string;
   defaultBranch?: string;
   branch?: string;
@@ -96,10 +106,12 @@ export const listedPluginsSchema: BoundarySchema<ListedPlugin[]> = boundary.arra
   name: boundary.string,
   version: boundary.string,
   path: boundary.string,
+  tree: boundary.optional(boundary.string),
   profiles: boundary.array(listedProfileSchema),
 }));
 
 const cacheSchema: BoundarySchema<CacheFile> = boundary.object({
+  format: boundary.optional(boundary.number),
   repoEtag: boundary.optional(boundary.string),
   defaultBranch: boundary.optional(boundary.string),
   branch: boundary.optional(boundary.string),
@@ -111,6 +123,14 @@ const cacheSchema: BoundarySchema<CacheFile> = boundary.object({
 });
 
 const rateSchema = boundary.object({ remaining: boundary.number, limit: boundary.number, resetAt: boundary.number });
+/** GitHub's limit per credential: gh's account (by a hash of its token) or no sign-in. */
+const ratesSchema = boundary.record(rateSchema);
+
+interface Rate {
+  remaining: number;
+  limit: number;
+  resetAt: number;
+}
 const repoSchema = boundary.object({ default_branch: boundary.string });
 const treeSchema = boundary.object({
   sha: boundary.string,
@@ -126,6 +146,33 @@ interface Answer {
   etag?: string;
 }
 
+/** An answer's body as JSON, reading at most `cap` bytes; over it, a SourceReadFailed. */
+async function boundedJson(response: Awaited<ReturnType<GitHubFetch>>, cap: number): Promise<JsonValue | undefined> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > cap) throw new SourceReadFailed(`GitHub's answer is ${declared} bytes, over Pane's ${cap}-byte limit`);
+  const body = response.body;
+  if (!body) return decodeOptionalBoundary(await response.json(), boundary.json);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > cap) {
+      await reader.cancel().catch(() => undefined);
+      throw new SourceReadFailed(`GitHub's answer is over Pane's ${cap}-byte limit`);
+    }
+    chunks.push(value);
+  }
+  return decodeOptionalBoundary(JSON.parse(Buffer.concat(chunks).toString('utf8')), boundary.json);
+}
+
+/** The largest a file the listing reads may be: photos as Agent Farm allows, YAML and Markdown as Pane parses. */
+function readBudget(file: string): number {
+  return /\.svg$/i.test(file) ? PHOTO_LIMIT_BYTES : MAX_SOURCE_YAML_BYTES;
+}
+
 /** gh's token for github.com, or undefined when gh is missing or signed out. */
 async function ghToken(): Promise<string | undefined> {
   try {
@@ -138,9 +185,13 @@ async function ghToken(): Promise<string | undefined> {
 
 export class GitHubCatalog {
   private token: { value?: string; expires: number } | undefined;
-  private rate: { remaining: number; limit: number; resetAt: number } | undefined;
+  /** GitHub's limit for each credential (#1916 review: signing in after the anonymous limit isn't blocked by it). */
+  private rates: Record<string, Rate> = {};
   private rateLoaded = false;
-  private account: string | undefined;
+  /** The account gh is signed in as, for the credential it was read with. */
+  private account: { credential: string; login?: string } | undefined;
+  /** The credential of the last request, whose limit a refusal is about. */
+  private lastCredential: string | undefined;
   /** Requests sent, for tests and logs. */
   requests = 0;
 
@@ -157,8 +208,18 @@ export class GitHubCatalog {
   private async loadRate(): Promise<void> {
     if (this.rateLoaded) return;
     this.rateLoaded = true;
-    try { this.rate = decodeOptionalBoundary(JSON.parse(await fs.readFile(this.ratePath(), 'utf8')), rateSchema); }
-    catch { this.rate = undefined; }
+    try { this.rates = decodeOptionalBoundary(JSON.parse(await fs.readFile(this.ratePath(), 'utf8')), ratesSchema) ?? {}; }
+    catch { this.rates = {}; }
+  }
+
+  /** The credential Pane asks with now: a hash of gh's token, or `anonymous`. */
+  private async credential(): Promise<string> {
+    const token = await this.bearer();
+    return token ? `gh-${createHash('sha256').update(token).digest('hex').slice(0, 16)}` : 'anonymous';
+  }
+
+  private async rate(): Promise<Rate | undefined> {
+    return this.rates[await this.credential()];
   }
 
   private async bearer(): Promise<string | undefined> {
@@ -172,26 +233,37 @@ export class GitHubCatalog {
   async status(): Promise<ProfileCatalogGitHub> {
     await this.loadRate();
     const status: ProfileCatalogGitHub = { signedIn: !!await this.bearer() };
-    if (this.rate) Object.assign(status, this.rate);
+    const rate = await this.rate();
+    if (rate) Object.assign(status, rate);
     return status;
   }
 
   /** The account gh is signed in as, for "Pane asked as …"; undefined when signed out. */
   async signedInAs(): Promise<string | undefined> {
-    if (this.account) return this.account;
-    if (!await this.bearer() || this.limited()) return undefined;
+    const credential = await this.credential();
+    if (this.account?.credential === credential) return this.account.login;
+    if (credential === 'anonymous' || await this.limited()) return undefined;
     const answer = await this.get('/user').catch(() => undefined);
-    this.account = answer?.status === 200 ? decodeOptionalBoundary(answer.body ?? null, userSchema)?.login : undefined;
-    return this.account;
+    const login = answer?.status === 200 ? decodeOptionalBoundary(answer.body ?? null, userSchema)?.login : undefined;
+    this.account = { credential, login };
+    return login;
   }
 
   /** When GitHub's limit lets Pane ask again, while it is (nearly) used up; undefined while it isn't. */
-  private limited(reserve = 0): number | undefined {
-    if (!this.rate || this.rate.resetAt <= this.now()) return undefined;
-    return this.rate.remaining <= reserve ? this.rate.resetAt : undefined;
+  private async limited(reserve = 0): Promise<number | undefined> {
+    let rate = await this.rate();
+    // Limited: ask gh for its token again first, so signing in (or switching accounts) counts at once.
+    if (rate && rate.resetAt > this.now() && rate.remaining <= reserve) {
+      this.token = undefined;
+      rate = await this.rate();
+    }
+    if (!rate || rate.resetAt <= this.now()) return undefined;
+    return rate.remaining <= reserve ? rate.resetAt : undefined;
   }
 
-  private async get(route: string, etag?: string): Promise<Answer> {
+  private async get(route: string, etag?: string, cap = MAX_RESPONSE_BYTES): Promise<Answer> {
+    const credential = await this.credential();
+    this.lastCredential = credential;
     const headers: GitHubRequestHeaders = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'Pane' };
     const token = await this.bearer();
     if (token) headers.authorization = `Bearer ${token}`;
@@ -202,12 +274,12 @@ export class GitHubCatalog {
     const limit = Number(response.headers.get('x-ratelimit-limit'));
     const reset = Number(response.headers.get('x-ratelimit-reset'));
     if (response.headers.get('x-ratelimit-remaining') !== null && Number.isFinite(remaining) && Number.isFinite(reset)) {
-      this.rate = { remaining, limit: Number.isFinite(limit) ? limit : 0, resetAt: reset * 1000 };
+      this.rates[credential] = { remaining, limit: Number.isFinite(limit) ? limit : 0, resetAt: reset * 1000 };
       await fs.mkdir(this.options.cacheRoot, { recursive: true });
-      await writeAtomic(this.ratePath(), JSON.stringify(this.rate)).catch(() => undefined);
+      await writeAtomic(this.ratePath(), JSON.stringify(this.rates)).catch(() => undefined);
     }
     const answer: Answer = { status: response.status, etag: response.headers.get('etag') ?? undefined };
-    if (response.status === 200) answer.body = decodeOptionalBoundary(await response.json(), boundary.json);
+    if (response.status === 200) answer.body = await boundedJson(response, cap);
     return answer;
   }
 
@@ -217,8 +289,10 @@ export class GitHubCatalog {
   }
 
   private async readCache(file: string): Promise<CacheFile> {
-    try { return decodeOptionalBoundary(JSON.parse(await fs.readFile(file, 'utf8')), cacheSchema) ?? {}; }
-    catch { return {}; }
+    try {
+      const cache = decodeOptionalBoundary(JSON.parse(await fs.readFile(file, 'utf8')), cacheSchema);
+      return cache?.format === CACHE_FORMAT ? cache : {};
+    } catch { return {}; }
   }
 
   /** The cached listing, as it is, with why it wasn't refreshed. */
@@ -243,7 +317,7 @@ export class GitHubCatalog {
     await this.loadRate();
     const file = this.cachePath(owner, repo, spec);
     const cache = await this.readCache(file);
-    const limitedUntil = this.limited(reserve);
+    const limitedUntil = await this.limited(reserve);
     if (limitedUntil) return this.cached(cache, { refreshesAt: limitedUntil, error: this.rateLimitedError(limitedUntil) });
     try {
       const repoAnswer = await this.get(`/repos/${owner}/${repo}`, cache.defaultBranch ? cache.repoEtag : undefined);
@@ -289,27 +363,49 @@ export class GitHubCatalog {
           if (!entry) throw new Error(`${relative} isn't in the source`);
           const known = cache.blobs?.[entry.sha] ?? kept[entry.sha];
           if (known !== undefined) { kept[entry.sha] = known; return Buffer.from(known, 'base64'); }
-          const answer = await this.get(`/repos/${owner}/${repo}/git/blobs/${entry.sha}`);
+          // Over its budget, a file is skipped without being fetched (#1916 review); the listing reads on.
+          const budget = readBudget(relative);
+          if (entry.size !== undefined && entry.size > budget) throw new Error(`${relative} is ${entry.size} bytes, over the ${budget}-byte limit`);
+          let answer: Answer;
+          try { answer = await this.get(`/repos/${owner}/${repo}/git/blobs/${entry.sha}`, undefined, blobAnswerBytes(entry.size ?? budget)); }
+          catch (error) { throw error instanceof SourceReadFailed ? error : new SourceReadFailed(`GitHub didn't answer for ${relative} (${reasonOf(error)})`); }
+          if (answer.status === 403 || answer.status === 429) throw new SourceReadFailed(`GitHub refused ${relative} for its rate limit`, true);
           const blob = answer.status === 200 ? decodeOptionalBoundary(answer.body ?? null, blobSchema) : undefined;
-          if (!blob) throw new Error(`GitHub answered ${answer.status} for ${relative}`);
+          if (!blob) throw new SourceReadFailed(`GitHub answered ${answer.status} for ${relative}`);
           const bytes = blob.encoding === 'base64' ? Buffer.from(blob.content.replace(/\s/g, ''), 'base64') : Buffer.from(blob.content, 'utf8');
+          if (bytes.length > budget) throw new Error(`${relative} is ${bytes.length} bytes, over the ${budget}-byte limit`);
           if (bytes.length <= CACHED_BLOB_BYTES) kept[entry.sha] = bytes.toString('base64');
           return bytes;
         },
       });
-      Object.assign(cache, { branch, treeSha: tree.sha, plugins, refreshedAt: this.now(), blobs: kept });
+      // Each plugin's folder tree, so Install takes only exactly what this listing shows.
+      const folders = new Map(tree.tree.filter(entry => entry.type === 'tree').map(entry => [entry.path, entry.sha]));
+      for (const plugin of plugins) {
+        const at = [folder, plugin.path].filter(Boolean).join('/');
+        const sha = at ? folders.get(at) : tree.sha;
+        if (sha) plugin.tree = sha;
+      }
+      Object.assign(cache, { format: CACHE_FORMAT, branch, treeSha: tree.sha, plugins, refreshedAt: this.now(), blobs: kept });
       await this.writeCache(file, cache);
       return this.cached(cache, tree.truncated ? { error: `GitHub listed only part of ${owner}/${repo}'s files, so some plugins may be missing.` } : {});
     } catch (error) {
-      return this.cached(cache, { error: `Pane couldn't list ${owner}/${repo} from GitHub (${reasonOf(error)})${cache.plugins ? ', so it shows what it listed before' : ''}.` });
+      // A read that failed part way keeps the last complete listing and its validators: nothing above was
+      // written, so the next refresh asks again rather than taking a partial listing for the new tree.
+      const before = await this.readCache(file);
+      if (error instanceof SourceReadFailed && error.rateLimited) {
+        const resetAt = (await this.rate())?.resetAt ?? this.now() + 60 * 60_000;
+        return this.cached(before, { refreshesAt: resetAt, error: this.rateLimitedError(resetAt) });
+      }
+      return this.cached(before, { error: `Pane couldn't list ${owner}/${repo} from GitHub (${reasonOf(error)})${before.plugins ? ', so it shows what it listed before' : ''}.` });
     }
   }
 
   /** The cached listing when GitHub refused for its rate limit. */
   private rateStop(answer: Answer, cache: CacheFile): SourceListing | undefined {
     if (answer.status !== 403 && answer.status !== 429) return undefined;
-    const resetAt = this.rate?.resetAt && this.rate.resetAt > this.now() ? this.rate.resetAt : this.now() + 60 * 60_000;
-    if (this.rate && this.rate.remaining > 0 && answer.status === 403) return undefined;
+    const rate = this.rates[this.lastCredential ?? 'anonymous'];
+    const resetAt = rate?.resetAt && rate.resetAt > this.now() ? rate.resetAt : this.now() + 60 * 60_000;
+    if (rate && rate.remaining > 0 && answer.status === 403) return undefined;
     return this.cached(cache, { refreshesAt: resetAt, error: this.rateLimitedError(resetAt) });
   }
 

@@ -1,7 +1,7 @@
 import path from 'path';
-import yaml from 'js-yaml';
 import { boundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../../shared/validation/boundaryDecoder';
 import { svgPhotoProblem } from '../svgPhotoCheck';
+import { boundedYamlObject } from './boundedYaml';
 
 /**
  * Reads the plugins and profiles of a source from its files, without installing anything (T-164
@@ -10,6 +10,24 @@ import { svgPhotoProblem } from '../svgPhotoCheck';
  * profiles/*.yaml. Per profile it reads the profile's YAML, its main agent's front-matter and its
  * photo, and nothing else, so a listing costs about three reads per profile.
  */
+
+/**
+ * A read that failed for a reason outside the file (the network, GitHub's rate limit), not because the
+ * file is bad: the parser never treats it as a skipped file, so a reader keeps its last complete
+ * listing instead of saving a partial one (#1916 review).
+ */
+export class SourceReadFailed extends Error {
+  constructor(message: string, readonly rateLimited = false) {
+    super(message);
+    this.name = 'SourceReadFailed';
+  }
+}
+
+/** Skips a file the parser can't use, but lets a failed read through to the reader. */
+function skipped<T>(error: Error): T | undefined {
+  if (error instanceof SourceReadFailed) throw error;
+  return undefined;
+}
 
 /** A source's files: every path (relative, with `/`), and a read of one. */
 export interface CatalogFiles {
@@ -36,6 +54,8 @@ export interface ListedPlugin {
   version: string;
   /** Its folder in the source; empty at the root. */
   path: string;
+  /** The Git tree SHA of its folder at the listed commit: Install installs only exactly this (#1916 review). */
+  tree?: string;
   profiles: ListedProfile[];
 }
 
@@ -57,10 +77,7 @@ function pluginFolders(paths: readonly string[]): string[] {
   return folders.sort();
 }
 
-function yamlObject(text: string): JsonObject | undefined {
-  try { return decodeOptionalBoundary(yaml.load(text), boundary.jsonObject); }
-  catch { return undefined; }
-}
+const yamlObject = boundedYamlObject;
 
 /** A Markdown file's YAML front-matter, when it has one. */
 function frontMatter(text: string): JsonObject | undefined {
@@ -114,9 +131,11 @@ async function readPlugin(files: CatalogFiles, folder: string): Promise<ListedPl
     .sort();
   /** An agent's front-matter, read once: `agents/<name>.md`, or a variant set's default variant. */
   const agents = new Map<string, Promise<JsonObject | undefined>>();
-  const agentData = (agent: string, depth = 0): Promise<JsonObject | undefined> => {
+  // `chain` is the variant sets being resolved: one that leads back to itself has no main agent, rather
+  // than waiting on its own pending read forever (#1916 review).
+  const agentData = (agent: string, depth = 0, chain: readonly string[] = []): Promise<JsonObject | undefined> => {
     const own = agent.startsWith(`${name}/`) ? agent.slice(name.length + 1) : agent;
-    if (!NAME.test(own)) return Promise.resolve(undefined);
+    if (!NAME.test(own) || chain.includes(own)) return Promise.resolve(undefined);
     const cached = agents.get(own);
     if (cached) return cached;
     const read = (async () => {
@@ -124,16 +143,18 @@ async function readPlugin(files: CatalogFiles, folder: string): Promise<ListedPl
       if (depth < 2 && has.has(at(`agents/${own}.yaml`))) {
         const set = yamlObject((await files.read(at(`agents/${own}.yaml`))).toString('utf8'));
         const next = set ? defaultAgent(set).agent : undefined;
-        return next ? agentData(next, depth + 1) : undefined;
+        return next ? agentData(next, depth + 1, [...chain, own]) : undefined;
       }
       return undefined;
-    })().catch(() => undefined);
+    })().catch(error => skipped<JsonObject>(error));
     agents.set(own, read);
     return read;
   };
   const profiles: ListedProfile[] = [];
   for (const profileName of profileNames) {
-    const data = yamlObject((await files.read(at(`profiles/${profileName}.yaml`))).toString('utf8').replace(/^﻿/, ''));
+    // A profile file that can't be read (over its budget) skips that profile, not its plugin.
+    const bytes = await files.read(at(`profiles/${profileName}.yaml`)).catch(error => skipped<Buffer>(error));
+    const data = bytes ? yamlObject(bytes.toString('utf8').replace(/^﻿/, '')) : undefined;
     if (!data) continue;
     const profile: ListedProfile = { name: profileName, agents: [], skills: [] };
     const title = text(data.title);
@@ -161,7 +182,7 @@ async function readPlugin(files: CatalogFiles, folder: string): Promise<ListedPl
       if (path.posix.dirname(file) !== at('profiles').replace(/\/$/, '') || !has.has(file)) {
         profile.photoRefused = 'it is not next to the profile';
       } else {
-        const bytes = await files.read(file).catch(() => undefined);
+        const bytes = await files.read(file).catch(error => skipped<Buffer>(error));
         const problem = bytes ? svgPhotoProblem(bytes) : 'it could not be read';
         if (problem) profile.photoRefused = problem;
         else if (bytes) profile.photo = bytes.toString('utf8');
@@ -176,7 +197,7 @@ async function readPlugin(files: CatalogFiles, folder: string): Promise<ListedPl
 export async function readCatalog(files: CatalogFiles): Promise<ListedPlugin[]> {
   const plugins: ListedPlugin[] = [];
   for (const folder of pluginFolders(files.paths)) {
-    const plugin = await readPlugin(files, folder).catch(() => undefined);
+    const plugin = await readPlugin(files, folder).catch(error => skipped<ListedPlugin>(error));
     if (plugin && !plugins.some(entry => entry.name === plugin.name)) plugins.push(plugin);
   }
   return plugins;

@@ -8,6 +8,7 @@ import { bundledAgentFarmProcess, runAgentFarm, type AgentFarmRunner, type Bundl
 import { runGit, type GitRunner } from './pluginManagement';
 import { agentFarmReason, pluginFiles } from './profileEditor';
 import { svgPhotoProblem } from './svgPhotoCheck';
+import { MAX_SOURCE_YAML_BYTES, boundedYamlObject, yamlBudgetProblem } from './catalog/boundedYaml';
 
 /**
  * Installing a plugin from a Git source (T-164 P-5, P-12): fetch → pack → validate → install, in
@@ -40,9 +41,17 @@ export interface PluginFetchSpec {
   repository: string;
   ref?: string;
   path?: string;
+  /**
+   * The Git tree SHA of the plugin's folder the person looked at (Browse's listing). Given, a fetch
+   * whose folder differs (the branch moved on and changed the plugin) is refused, so Install never
+   * installs instructions nobody saw (#1916 review).
+   */
+  tree?: string;
 }
 
 interface FetchedPlugin {
+  /** The checkout the plugin's folder is in. */
+  root: string;
   /** The plugin's folder, checked out. */
   folder: string;
   /** The commit fetched. */
@@ -90,7 +99,13 @@ async function fetchPlugin(context: PluginInstallContext, spec: PluginFetchSpec)
     } catch (error) {
       throw new PaneError('PLUGIN_FETCH_FAILED', `${spec.repository} at ${commit.slice(0, 7)} has no folder ${folderPath || '(root)'} (${reasonOf(error)}). Nothing was installed.`, 'Refresh Browse profiles to list the source again, then try again.');
     }
-    return { folder: folderPath ? path.join(tree, ...folderPath.split('/')) : tree, commit, dispose };
+    if (spec.tree) {
+      const fetchedTree = (await git(['--git-dir', repo, 'rev-parse', folderPath ? `${commit}:${folderPath}` : `${commit}^{tree}`], { isolated: true })).trim();
+      if (fetchedTree !== spec.tree) {
+        throw new PaneError('PROFILE_SOURCE_CHANGED', `The plugin in ${spec.repository} has changed since Browse profiles listed it (now at ${commit.slice(0, 7)}), so Pane didn't install what you haven't seen. Nothing was installed.`, 'Refresh Browse profiles, look at the profile again, then Install.');
+      }
+    }
+    return { root: tree, folder: folderPath ? path.join(tree, ...folderPath.split('/')) : tree, commit, dispose };
   } catch (error) {
     await dispose();
     throw error;
@@ -98,11 +113,29 @@ async function fetchPlugin(context: PluginInstallContext, spec: PluginFetchSpec)
 }
 
 /** The fields of a plugin.yaml Pane reads, or a PaneError naming what is wrong. */
-async function readManifest(folder: string): Promise<JsonObject> {
+/**
+ * The fields of a plugin.yaml Pane reads, or a PaneError naming what is wrong. The plugin's folder must
+ * be inside the checkout and plugin.yaml a regular file there, both checked before anything is read: a
+ * link in the source can't make Pane read a file of this computer (#1916 review).
+ */
+async function readManifest(fetched: Pick<FetchedPlugin, 'root' | 'folder'>): Promise<JsonObject> {
+  const refuse = (why: string) => new PaneError('PLUGIN_INVALID', `The plugin's ${why}. Nothing was installed.`, 'Tell the source\'s owner: a plugin is a folder of regular files, with no links.');
+  const root = await fs.realpath(fetched.root);
+  const folder = await fs.realpath(fetched.folder).catch(() => undefined);
+  const relative = folder === undefined ? undefined : path.relative(root, folder);
+  if (relative === undefined || relative.startsWith('..') || path.isAbsolute(relative) || folder !== path.join(root, path.relative(fetched.root, fetched.folder))) throw refuse('folder is a link, or leads outside the repository');
+  const file = path.join(folder, 'plugin.yaml');
+  const stat = await fs.lstat(file).catch(() => undefined);
+  if (!stat) throw new PaneError('PLUGIN_INVALID', 'The plugin has no plugin.yaml. Nothing was installed.', 'A plugin is a folder with plugin.yaml and at least one profiles/*.yaml.');
+  if (!stat.isFile()) throw refuse('plugin.yaml is a link or not a file');
+  if (stat.size > MAX_SOURCE_YAML_BYTES) throw refuse(`plugin.yaml is over ${MAX_SOURCE_YAML_BYTES / 1024} KB`);
+  const text = await fs.readFile(file, 'utf8');
+  const problem = yamlBudgetProblem(text);
+  if (problem) throw refuse(`plugin.yaml can't be read: ${problem}`);
   let data: JsonObject | undefined;
-  try { data = decodeOptionalBoundary(yaml.load(await fs.readFile(path.join(folder, 'plugin.yaml'), 'utf8')), boundary.jsonObject); }
+  try { data = decodeOptionalBoundary(yaml.load(text), boundary.jsonObject); }
   catch (error) { throw new PaneError('PLUGIN_INVALID', `The plugin's plugin.yaml can't be read (${reasonOf(error)}). Nothing was installed.`, 'Tell the source\'s owner; a plugin needs a plugin.yaml with its name and version.'); }
-  if (!data) throw new PaneError('PLUGIN_INVALID', 'The plugin has no plugin.yaml. Nothing was installed.', 'A plugin is a folder with plugin.yaml and at least one profiles/*.yaml.');
+  if (!data) throw new PaneError('PLUGIN_INVALID', 'The plugin\'s plugin.yaml isn\'t a mapping of fields. Nothing was installed.', 'A plugin is a folder with plugin.yaml and at least one profiles/*.yaml.');
   return data;
 }
 
@@ -111,8 +144,8 @@ async function readManifest(folder: string): Promise<JsonObject> {
  * with `source` (repository, commit and folder) and per-file SHA-256 checksums, which Agent Farm
  * checks at install and keeps in the receipt.
  */
-async function packPlugin(context: Pick<PluginInstallContext, 'configRoot'>, fetched: Pick<FetchedPlugin, 'folder' | 'commit'>, spec: PluginFetchSpec): Promise<PackedPlugin> {
-  const manifest = await readManifest(fetched.folder);
+async function packPlugin(context: Pick<PluginInstallContext, 'configRoot'>, fetched: Pick<FetchedPlugin, 'root' | 'folder' | 'commit'>, spec: PluginFetchSpec): Promise<PackedPlugin> {
+  const manifest = await readManifest(fetched);
   const name = decodeOptionalBoundary(manifest.name, boundary.string) ?? '';
   const version = decodeOptionalBoundary(manifest.version, boundary.string) ?? '';
   if (!NAME.test(name)) throw new PaneError('PLUGIN_INVALID', `The plugin's name ${JSON.stringify(name)} isn't one Agent Farm accepts. Nothing was installed.`, 'Tell the source\'s owner: a plugin name is lowercase letters, digits, - and _.');
@@ -153,7 +186,7 @@ async function withoutRefusedPhotos(folder: string, listed: string[]): Promise<{
   const has = new Set(listed);
   for (const file of listed.filter(entry => /^profiles\/[^/]+\.ya?ml$/.test(entry))) {
     const content = (await read(file)).toString('utf8');
-    const data = decodeOptionalBoundary(yaml.load(content), boundary.jsonObject);
+    const data = boundedYamlObject(content);
     const photo = decodeOptionalBoundary(data?.photo, boundary.string);
     if (!data || !photo) continue;
     const target = path.posix.normalize(`profiles/${photo}`);

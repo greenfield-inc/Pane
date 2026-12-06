@@ -101,11 +101,12 @@ export async function githubCatalogFixture(options: { owner: string; repo: strin
         const ref = decodeURIComponent(tree[1]);
         const sha = (await git(['--git-dir', bare, 'rev-parse', `${ref}^{tree}`]).catch(() => '')).trim();
         if (!sha) { fixture.remaining -= 1; return answer(404, { message: 'Not Found' }); }
-        const lines = (await git(['--git-dir', bare, 'ls-tree', '-r', '-l', sha])).split('\n').filter(Boolean);
+        // As GitHub answers: every file and every folder (`-t`), folders without a size.
+        const lines = (await git(['--git-dir', bare, 'ls-tree', '-r', '-t', '-l', sha])).split('\n').filter(Boolean);
         const entries = lines.map(line => {
           const [meta, file] = line.split('\t');
           const [mode, type, blob, size] = meta.trim().split(/\s+/);
-          return { path: file, mode, type, sha: blob, size: Number(size) };
+          return type === 'tree' ? { path: file, mode, type, sha: blob } : { path: file, mode, type, sha: blob, size: Number(size) };
         });
         return respond({ sha, truncated: false, tree: entries });
       }
