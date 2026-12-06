@@ -3,6 +3,7 @@ import { Inbox } from 'lucide-react';
 import { notifyItem, selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
 import { sessionTodoMachine, sessionTodoScope, useShownHostId } from '../../stores/todosStore';
 import { openSessionApproval, useApprovalColumnStore } from '../../stores/approvalColumnStore';
+import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
 import { ApprovalColumn } from './ApprovalColumn';
 import { ApprovalOrigin } from './ApprovalOrigin';
 import { firstToOpen, readyCount, sessionApprovals, sessionColumnNext } from './approvalCard';
@@ -65,7 +66,6 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
   const surface = `session:${sessionId}` as const;
   const open = useApprovalColumnStore((state) => state.open[surface]);
   const close = useApprovalColumnStore((state) => state.close);
-  const showCaughtUp = useApprovalColumnStore((state) => state.showCaughtUp);
   const waiting = useSessionApprovals(sessionId);
   const machine = sessionTodoMachine(undefined, useShownHostId());
   const selected = useNotifyStore((state) => notifyItem(state.snapshot, open?.itemId));
@@ -90,8 +90,9 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
       inChat={inChat}
       focused={focused}
       renderOrigin={(item) => <ApprovalOrigin item={item} />}
-      // Send moves on to the Session's next approval, or says all caught up (T-88); the chat's
-      // status line still names who reads the reply (P7).
+      // Send moves on to the Session's next approval (T-88); after the last one the column goes,
+      // back to its "Back to …" place, and a toast says what was sent (T-156). The chat's status
+      // line still names who reads the reply (P7).
       onSent={() => {
         const fromId = open.itemId;
         // The person opened another card while it was sending: leave their pick alone.
@@ -106,7 +107,10 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
           items,
           sent: true,
           open: (id) => openSessionApproval(sessionId, id),
-          caughtUp: () => showCaughtUp(surface, fromId),
+          nothingLeft: () => {
+            onClose();
+            useApprovalSentToastStore.getState().show(fromId, () => openSessionApproval(sessionId, fromId));
+          },
         });
       }}
     />

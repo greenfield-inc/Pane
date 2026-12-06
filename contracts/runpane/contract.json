@@ -7240,19 +7240,25 @@
         "Send a to-do to the person for review: Pane shows a review card with its attachments.",
         "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
         "",
+        "The summary is the card's subtitle: the person decides from it alone, without the Session. Write it in three parts, one per line:",
+        "  <a headline of what was built, in plain words>",
+        "  Try it: <steps the person can follow to see it working>",
+        "  Accept means: <which PRs merge and in what order, and what blocks them, in words>",
+        "Name what an id is beside it (\"T-87 (the base switching PR)\"), never a bare T-n, Q-n, D-n or #n. Pane posts the card anyway and prints a warning for each part missing and each bare id.",
+        "",
         "Rules:",
         "  - `runpane todos review` needs at least one attachment, or `--no-attachments \"<why>\"` when there is truly nothing to show.",
         "  - Attach every plan, mock-up, design, PR, findings or decision page to its to-do with `runpane todos attach` as soon as it exists, not at the end: the person reviews the to-do from its attachments.",
         "",
         "Options:",
         "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
-        "  --summary <text>               What changed and what to look at, in a few lines.",
+        "  --summary <text>               A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line.",
         "  --no-attachments <why>         Why there is nothing to attach; required when the to-do has no attachments.",
         "  --json                         Print machine-readable output.",
         "  --pane-dir <path>              Connect to a specific Pane data directory.",
         "",
         "Example:",
-        "  runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+        "  runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
       ],
       "todos done": [
         "Usage:",
@@ -9872,19 +9878,25 @@
         "Send a to-do to the person for review: Pane shows a review card with its attachments.",
         "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
         "",
+        "The summary is the card's subtitle: the person decides from it alone, without the Session. Write it in three parts, one per line:",
+        "  <a headline of what was built, in plain words>",
+        "  Try it: <steps the person can follow to see it working>",
+        "  Accept means: <which PRs merge and in what order, and what blocks them, in words>",
+        "Name what an id is beside it (\"T-87 (the base switching PR)\"), never a bare T-n, Q-n, D-n or #n. Pane posts the card anyway and prints a warning for each part missing and each bare id.",
+        "",
         "Rules:",
         "  - `runpane todos review` needs at least one attachment, or `--no-attachments \"<why>\"` when there is truly nothing to show.",
         "  - Attach every plan, mock-up, design, PR, findings or decision page to its to-do with `runpane todos attach` as soon as it exists, not at the end: the person reviews the to-do from its attachments.",
         "",
         "Options:",
         "  <todo>                         The to-do, as T-12 or 12. Find it with `runpane todos list`.",
-        "  --summary <text>               What changed and what to look at, in a few lines.",
+        "  --summary <text>               A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line.",
         "  --no-attachments <why>         Why there is nothing to attach; required when the to-do has no attachments.",
         "  --json                         Print machine-readable output.",
         "  --pane-dir <path>              Connect to a specific Pane data directory.",
         "",
         "Example:",
-        "  python -m runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+        "  python -m runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
       ],
       "todos done": [
         "Usage:",
@@ -10120,7 +10132,7 @@
       "runpane todos create \"Keyboard sheet\" --done-when \"Sheet opens with ?\" --repo pane --json",
       "runpane todos attach T-12 tmp/plan/cover-sheet.html --kind plan --json",
       "runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json",
-      "runpane todos review T-12 --summary \"Ready; see the PR.\" --json",
+      "runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json",
       "runpane todos snooze T-12 --until tomorrow --note \"Check Sentry after the deploy\" --json",
       "runpane agents start --repo active --name fix-login --agent claude --prompt \"Fix the login redirect\" --yes --json",
       "runpane agents start --pane <pane-id> --agent codex --prompt \"Review the PR from this branch and report findings\" --yes --json",
@@ -23488,6 +23500,12 @@
         },
         "approvalId": {
           "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false
@@ -32199,7 +32217,7 @@
       "todos review": {
         "name": "todos review",
         "summary": "Send a to-do to the person for review: Pane shows a review card with its attachments.",
-        "details": "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat.",
+        "details": "Moves the to-do to In review and posts the person's review card (approvalId). Their Accept lets an agent mark it done; their changes come back on its chat. The summary is the card's subtitle, and the person decides from it alone: write a headline of what was built, then a \"Try it:\" line with steps they can follow, then an \"Accept means:\" line saying which PRs merge, in what order, and what blocks them, in words. Name what an id is beside it, never a bare T-n, Q-n, D-n or #n; the result's warnings name each part missing and each bare id.",
         "requiresPaneDaemon": true,
         "mutates": true,
         "arguments": [
@@ -32212,7 +32230,7 @@
             "name": "--summary",
             "value": "<text>",
             "required": false,
-            "description": "What changed and what to look at, in a few lines."
+            "description": "A headline of what was built, then \"Try it:\" steps and \"Accept means:\" (what merges, in what order, what blocks it), one per line."
           },
           {
             "name": "--no-attachments",
@@ -32233,7 +32251,7 @@
           }
         ],
         "examples": [
-          "runpane todos review T-12 --summary \"Sheet and approvals ship; see the PR.\" --json"
+          "runpane todos review T-12 --summary $'The shortcut sheet opens with ? anywhere.\\nTry it: press ? in a chat.\\nAccept means: the sheet PR merges; nothing blocks it.' --json"
         ],
         "jsonSchemas": [
           "todoReviewResult"

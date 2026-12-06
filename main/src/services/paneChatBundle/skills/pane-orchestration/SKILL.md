@@ -689,8 +689,13 @@ attachments first. `runpane docs read --doc docs/TODOS.md` has the whole model.
   `runpane todos comment T-n "<text>"`, at most 2,000 characters. The person
   reads the full turn in the Session chat.
 - **Done.** When every done-when check is met, run
-  `runpane todos review T-n --summary "<what to look at>"` (it needs
-  attachments, or `--no-attachments "<why>"`). After the person's Accept, do
+  `runpane todos review T-n --summary "<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>"`
+  (it needs attachments, or `--no-attachments "<why>"`). The summary is the
+  card the person decides from, without this Session: a plain headline of
+  what was built; `Try it:` with steps they can follow; `Accept means:` with
+  which PRs merge, in what order, and what blocks them, in words. Say what an
+  id is beside it ("T-87 (the base switching PR)"), never a bare T-n, Q-n,
+  D-n or #n; Pane warns on each. After the person's Accept, do
   the wrap-up: merge only if they asked for that, clean up, and archive the
   to-do's Panes with `runpane todos archive T-n`. Then run
   `runpane todos done T-n`. Never mark a top-level to-do done before the
