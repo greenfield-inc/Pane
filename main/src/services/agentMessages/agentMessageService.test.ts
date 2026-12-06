@@ -80,6 +80,7 @@ describe('AgentMessageService', () => {
     expect(service.beginMessage({ callerPanelId: undefined, receiverPanelId: 'b', body: 'hi' })).toBeUndefined();
     expect(service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'hi', source: 'user' })).toBeUndefined();
     expect(service.beginMessage({ callerPanelId: 'shell', receiverPanelId: 'b', body: 'hi' })).toBeUndefined();
+    expect(service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'shell', body: 'pwd' })).toBeUndefined();
     expect(service.beginMessage({ callerPanelId: 'b', receiverPanelId: 'b', body: 'hi' })).toBeUndefined();
     expect(service.list()).toEqual([]);
   });
@@ -248,6 +249,20 @@ describe('AgentMessageService', () => {
       await service.flush();
       expect(typedReplies()).toHaveLength(1);
       expect(service.show(1).replies[0]).toMatchObject({ state: 'delivered', deliveredVia: 'tab' });
+    });
+
+    it('still types a queued reply after the waiter answers it', async () => {
+      service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+      host.busy.add('a');
+      const waiting = service.waitForReply(1, 1000);
+      await service.reply({ to: 1, body: 'A', callerPanelId: 'b' });
+      await expect(waiting).resolves.toMatchObject({ ref: 'M-2', state: 'queued' });
+      await service.reply({ to: 2, body: 'Thanks', callerPanelId: 'a' });
+      expect(service.show(2).message).toMatchObject({ state: 'queued', replies: ['M-3'] });
+      host.busy.delete('a');
+      await service.flush();
+      expect(host.typed.filter(entry => entry.panelId === 'a')).toHaveLength(1);
+      expect(service.show(2).message).toMatchObject({ state: 'answered', deliveredVia: 'tab', replies: ['M-3'] });
     });
 
     it('answers as soon as the reply is recorded, before its typing ends', async () => {

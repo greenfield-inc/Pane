@@ -5375,7 +5375,7 @@ async function checkMessagesParity() {
     ['messages', 'list', '--all', '--limit', '5'],
     ['messages', 'show', '12'],
     ['messages', 'wait', 'M-12', '--timeout', '30m'],
-    ['messages', 'wait', 'M-12', '--timeout', '1s'],
+    ['messages', 'wait', 'M-12', '--timeout', '0'],
     ['reply', 'M-12', 'Yes, until Friday.', '--json'],
   ];
   const invalidArgvs = [
@@ -5432,7 +5432,7 @@ async function checkMessagesParity() {
     { channel: 'runpane:messages:list', args: [{ callerPanelId: 'panel-caller', all: true, limit: 5 }] },
     { channel: 'runpane:messages:show', args: [{ message: 'M-12' }] },
     { channel: 'runpane:messages:wait', args: [{ message: 'M-12', timeoutMs: 1_800_000 }] },
-    { channel: 'runpane:messages:wait', args: [{ message: 'M-12', timeoutMs: 1000 }] },
+    { channel: 'runpane:messages:wait', args: [{ message: 'M-12', timeoutMs: 0 }] },
   ]);
   assert.strictEqual(calls.length, argvs.length, 'every mistake is refused before any call');
   assert.ok(errors.every((message) => message?.endsWith('Nothing was sent.')), errors.join('\n'));

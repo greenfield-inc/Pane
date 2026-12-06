@@ -132,7 +132,7 @@ export class AgentMessageService extends EventEmitter {
   isAgentMessage(input: { callerPanelId: string | undefined; receiverPanelId: string; body: string; source?: 'user' | 'agent'; personWords?: boolean }): boolean {
     if (!input.callerPanelId || input.source === 'user' || input.callerPanelId === input.receiverPanelId || !input.body.trim()) return false;
     if (input.personWords || input.body.trimStart().startsWith(PERSON_RELAY_PREFIX)) return false;
-    return this.host.panel(input.callerPanelId)?.agent === true && this.host.panel(input.receiverPanelId) !== null;
+    return this.host.panel(input.callerPanelId)?.agent === true && this.host.panel(input.receiverPanelId)?.agent === true;
   }
 
   /** After `panels submit`: the message reached the tab, or it didn't and why. */
@@ -141,7 +141,7 @@ export class AgentMessageService extends EventEmitter {
     // A replayed submit (same operation id) may succeed after its first try failed.
     if (!message || (message.state !== 'sending' && !(outcome.ok && message.state === 'undelivered'))) return;
     if (outcome.ok) this.store.markDelivered(number, this.now());
-    else this.store.setState(number, 'undelivered', { reason: outcome.reason, at: this.now() });
+    else this.store.markUndelivered(number, outcome.reason);
     this.changed();
   }
 
@@ -160,12 +160,12 @@ export class AgentMessageService extends EventEmitter {
     // The reply goes back to whoever sent the original; its sender is whoever answers it (the person when no tab ran the command).
     const replier = caller ? party(caller) : input.callerPanelId ? original.receiver : PERSON;
     const reply = this.store.create({ kind: 'reply', replyTo: original.number, sender: replier, receiver: original.sender, body, state: 'queued', now: this.now() });
-    this.store.setState(original.number, 'answered', { at: this.now() });
+    this.store.markAnswered(original.number, this.now());
     this.outbox.push(reply.number);
     this.changed();
     await this.flush();
-    const state = this.mustGet(reply.number).state;
-    return { reply: this.record(reply.number), delivery: state === 'delivered' ? 'delivered' : state === 'undelivered' ? 'undelivered' : 'queued' };
+    const record = this.record(reply.number);
+    return { reply: record, delivery: record.deliveredVia === 'tab' ? 'delivered' : record.state === 'undelivered' ? 'undelivered' : 'queued' };
   }
 
   /**
@@ -305,7 +305,7 @@ export class AgentMessageService extends EventEmitter {
       return undefined;
     }
     this.dropFromOutbox(reply.number);
-    this.store.setState(reply.number, 'delivered', { via: 'tab', at: this.now() });
+    this.store.markDelivered(reply.number, this.now());
     this.changed();
     return undefined;
   }
@@ -335,7 +335,7 @@ export class AgentMessageService extends EventEmitter {
 
   private settleUndelivered(reply: StoredMessage, why: string): void {
     this.dropFromOutbox(reply.number);
-    this.store.setState(reply.number, 'undelivered', { reason: why, at: this.now() });
+    this.store.markUndelivered(reply.number, why);
     this.host.log(`[Messages] ${messageRef(reply.number)} can't reach ${reply.receiver.name}: ${why}`);
     this.changed();
   }

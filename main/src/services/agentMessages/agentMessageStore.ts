@@ -172,21 +172,21 @@ export class AgentMessageStore {
     return rows.map(row => toStored(decodeBoundary(row, rowSchema)));
   }
 
-  setState(number: number, state: AgentMessageState, fields: { via?: 'tab'; reason?: string; at: number }): void {
-    if (state === 'delivered') {
-      this.db.prepare('UPDATE agent_messages SET state = ?, delivered_via = ?, delivered_at = ?, undelivered_reason = NULL WHERE number = ?').run(state, fields.via ?? 'tab', fields.at, number);
-    } else if (state === 'undelivered') {
-      this.db.prepare('UPDATE agent_messages SET state = ?, undelivered_reason = ? WHERE number = ?').run(state, fields.reason ?? null, number);
-    } else if (state === 'answered') {
-      this.db.prepare('UPDATE agent_messages SET state = ?, answered_at = COALESCE(answered_at, ?) WHERE number = ?').run(state, fields.at, number);
-    } else {
-      this.db.prepare('UPDATE agent_messages SET state = ? WHERE number = ?').run(state, number);
-    }
+  markUndelivered(number: number, reason: string): void {
+    this.db.prepare("UPDATE agent_messages SET state = 'undelivered', undelivered_reason = ? WHERE number = ?").run(reason, number);
   }
 
-  /** A message typed in: delivered, unless a reply already answered it. */
+  /** Preserve a pending reply's place in the outbox when a wait returns it before delivery. */
+  markAnswered(number: number, at: number): void {
+    this.db.prepare(`UPDATE agent_messages
+      SET state = CASE WHEN state = 'queued' OR (kind = 'reply' AND state = 'undelivered') THEN state ELSE 'answered' END,
+        answered_at = COALESCE(answered_at, ?) WHERE number = ?`).run(at, number);
+  }
+
   markDelivered(number: number, at: number): void {
-    this.db.prepare("UPDATE agent_messages SET state = CASE WHEN state = 'answered' THEN state ELSE 'delivered' END, delivered_via = 'tab', delivered_at = ? WHERE number = ?").run(at, number);
+    this.db.prepare(`UPDATE agent_messages
+      SET state = CASE WHEN answered_at IS NULL THEN 'delivered' ELSE 'answered' END,
+        delivered_via = 'tab', delivered_at = ?, undelivered_reason = NULL WHERE number = ?`).run(at, number);
   }
 
   prune(before: number): void {
