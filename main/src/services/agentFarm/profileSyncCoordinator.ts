@@ -3,6 +3,7 @@ import {
   PROFILE_SYNC_CHANNELS,
   PROFILE_SYNC_OFF_CODE,
   isNewerSave,
+  isNewerSources,
   profileSyncApplyResultSchema,
   profileSyncChunkSchema,
   profileSyncExportSchema,
@@ -264,6 +265,8 @@ export class ProfileSyncCoordinator {
       }
     }
 
+    if (!run.plugins) await this.syncSources(local, reached, deliver);
+
     this.check();
     const now = Date.now();
     const remembered = { ...memory } satisfies Record<string, ProfileSyncPeerMemory>;
@@ -295,6 +298,30 @@ export class ProfileSyncCoordinator {
     this.check();
     if (reached.length || Object.keys(remembered).length !== Object.keys(memory).length) await this.options.local.rememberPeers(remembered);
     if (again) this.request();
+  }
+
+  /**
+   * Your added sources (T-164 P-13): the newest save among the computers comes here, then goes to each
+   * computer that is behind. A computer whose Pane is older doesn't take them; it is left as it is.
+   */
+  private async syncSources(local: ProfileSyncState, reached: Reached[], deliver: (entry: Reached) => boolean): Promise<void> {
+    let newest = local.sources;
+    let from: Reached | undefined;
+    for (const entry of reached) {
+      if (isNewerSources(entry.state.sources, newest)) { newest = entry.state.sources; from = entry; }
+    }
+    if (!newest) return;
+    this.check();
+    if (from) {
+      try { await this.options.local.applySources(newest); }
+      catch (error) { console.warn(`[ProfileSync] Your added sources didn't arrive from ${from.peer.name}: ${reasonOf(error)}`); return; }
+    }
+    for (const entry of reached) {
+      if (entry === from || !deliver(entry) || !isNewerSources(newest, entry.state.sources)) continue;
+      this.check();
+      try { await call(entry.peer, PROFILE_SYNC_CHANNELS.sources, [newest], boundary.object({ applied: boundary.boolean })); }
+      catch (error) { console.warn(`[ProfileSync] Your added sources didn't reach ${entry.peer.name}: ${reasonOf(error)}`); }
+    }
   }
 
   /** An unreachable computer gets every save it hasn't had when it is next reached. */

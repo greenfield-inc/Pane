@@ -1,0 +1,310 @@
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parseSourceInput, sourceKey } from '../../../../shared/types/profileCatalog';
+import { githubCatalogFixture, type GitHubCatalogFixture } from '../../test/githubCatalogFixture';
+import { agentFarmConfigRoot, bundledAgentFarm, listPaneAgentFarmProfiles } from './bundledAgentFarm';
+import { GitHubCatalog } from './catalog/githubCatalog';
+import { readSourcesRecord } from './catalog/catalogSources';
+import { forkGitDir, runGit, type GitRunner } from './pluginManagement';
+import { ProfileCatalogService } from './profileCatalog';
+import { ProfileEditor } from './profileEditor';
+import { readProfilesSwitchFrom } from './profilesFeature';
+import { ProfileSyncHost, runProfileSyncCommand } from './profileSync';
+import { ProfileSyncCoordinator } from './profileSyncCoordinator';
+import { readProfileSync } from './profileSyncFile';
+import { svgPhotoProblem } from './svgPhotoCheck';
+
+const bundle = bundledAgentFarm();
+if (!bundle) throw new Error('Expected the pinned @greenfieldco/agent-farm package');
+const FIXTURE = path.join(__dirname, 'fixtures', 'catalog-source');
+
+const temporary: string[] = [];
+const fixtures: GitHubCatalogFixture[] = [];
+beforeEach(() => readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true })));
+afterEach(() => {
+  readProfilesSwitchFrom(() => undefined);
+  for (const fixture of fixtures.splice(0)) fixture.dispose();
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'pane-profile-catalog-')));
+  temporary.push(dir);
+  return dir;
+}
+
+/** Counts git fetches and clones, so a test can say no network was used. */
+function countingGit(inner: GitRunner): GitRunner & { network: string[][] } {
+  const network: string[][] = [];
+  const runner = ((args, options) => {
+    if (args.includes('fetch') || args.includes('clone') || args.includes('ls-remote')) network.push(args);
+    return inner(args, options);
+  }) as GitRunner & { network: string[][] };
+  runner.network = network;
+  return runner;
+}
+
+interface Setup {
+  paneDir: string;
+  configRoot: string;
+  fixture: GitHubCatalogFixture;
+  host: ProfileSyncHost;
+  catalog: ProfileCatalogService;
+  github: GitHubCatalog;
+  git: ReturnType<typeof countingGit>;
+}
+
+async function setup(options: { paneDir?: string; machine?: string; fixture?: GitHubCatalogFixture; token?: string } = {}): Promise<Setup> {
+  const paneDir = options.paneDir ?? tempDir();
+  const configRoot = agentFarmConfigRoot(paneDir);
+  const fixture = options.fixture ?? await githubCatalogFixture({ owner: 'acme', repo: 'agent-plugins', folder: FIXTURE, login: 'octo-tester' });
+  if (!options.fixture) fixtures.push(fixture);
+  const git = countingGit(fixture.git);
+  const host = new ProfileSyncHost({ paneDir, machine: () => options.machine ?? 'a-id', name: () => options.machine ?? 'studio', bundle, git });
+  const github = new GitHubCatalog({ cacheRoot: path.join(configRoot, 'catalog'), fetch: fixture.fetch, token: async () => options.token });
+  const catalog = new ProfileCatalogService({ paneDir, host, bundle, git, github });
+  return { paneDir, configRoot, fixture, host, catalog, github, git };
+}
+
+/** Adds the fixture's repository as a source you added, without the other shipped sources' network. */
+async function addFixtureSource(setupValue: Setup): Promise<void> {
+  const lookup = await setupValue.catalog.addSource(setupValue.fixture.url);
+  expect(lookup.kind).toBe('found');
+}
+
+/** The catalog's view of the fixture source only (Pane's own shipped source has no fixture, so it lists nothing). */
+async function fixtureProfiles(catalog: ProfileCatalogService, refresh = false) {
+  const listed = await catalog.catalog(refresh);
+  const key = 'github.com/acme/agent-plugins';
+  return { listed, profiles: listed.profiles.filter(profile => profile.source === key), source: listed.sources.find(source => source.key === key) };
+}
+
+describe('source input (P-13)', () => {
+  it('reads a GitHub URL, owner/repo, a tree link and another host', () => {
+    expect(parseSourceInput('https://github.com/acme/agent-plugins')).toEqual({ repository: 'https://github.com/acme/agent-plugins' });
+    expect(parseSourceInput('acme/agent-plugins')).toEqual({ repository: 'https://github.com/acme/agent-plugins' });
+    expect(parseSourceInput('https://github.com/acme/agent-plugins/tree/dev/plugins/acme-eng')).toEqual({ repository: 'https://github.com/acme/agent-plugins', ref: 'dev', path: 'plugins/acme-eng' });
+    expect(parseSourceInput('git@github.com:acme/agent-plugins.git')).toEqual({ repository: 'https://github.com/acme/agent-plugins' });
+    expect(parseSourceInput('https://gitlab.example.com/acme/plugins.git')).toEqual({ repository: 'https://gitlab.example.com/acme/plugins.git' });
+    expect(parseSourceInput('not a source')).toBeUndefined();
+    expect(sourceKey({ repository: 'https://github.com/Acme/Agent-Plugins.git' })).toBe('github.com/acme/agent-plugins');
+  });
+});
+
+describe('photo allowlist (P-11)', () => {
+  it('passes a plain SVG and refuses one with a script', () => {
+    expect(svgPhotoProblem(readFileSync(path.join(FIXTURE, 'plugins/acme-support/profiles/billing.svg')))).toBeUndefined();
+    expect(svgPhotoProblem(readFileSync(path.join(FIXTURE, 'plugins/acme-eng/profiles/flaky-hunter.svg')))).toMatch(/script/);
+  });
+});
+
+describe('Browse profiles: the catalog from a recorded GitHub fixture (Phase 4 validation)', () => {
+  it('lists exactly the 5 profiles with their details in at most 2 + 3×5 requests, without a clone on disk', async () => {
+    const value = await setup();
+    // Add source's look-up reads the listing; the catalog then reuses it.
+    await addFixtureSource(value);
+    const { profiles, source } = await fixtureProfiles(value.catalog);
+    // Pane's own shipped source has no fixture (one 404); the fixture's repository took the rest.
+    const fixtureRequests = value.fixture.requests.filter(request => request.route.startsWith('/repos/acme/agent-plugins'));
+    expect(fixtureRequests.length).toBeLessThanOrEqual(2 + 3 * 5);
+    expect(source).toMatchObject({ label: 'acme/agent-plugins', owner: 'acme', kind: 'added', branch: 'main' });
+    expect(profiles.map(profile => profile.ref).sort()).toEqual(['acme-eng/flaky-hunter', 'acme-eng/on-call', 'acme-eng/release-captain', 'acme-support/billing', 'acme-support/disputes']);
+    const billing = profiles.find(profile => profile.ref === 'acme-support/billing');
+    expect(billing).toMatchObject({ title: 'Billing desk', description: 'Refunds and chargebacks, with a human sign-off', harness: 'claude', model: 'claude-opus-5-5', effort: 'high', skills: ['refunds', 'tone'], agents: [{ alias: 'ledger', agent: 'ledger' }], installed: false });
+    expect(billing?.photo).toContain('<svg');
+    expect(profiles.find(profile => profile.ref === 'acme-eng/release-captain')).toMatchObject({ variants: ['claude', 'codex'], skills: ['changelog'] });
+    expect(profiles.find(profile => profile.ref === 'acme-eng/on-call')?.agents).toEqual([{ alias: 'pager', agent: 'flaky-hunter' }]);
+    // A photo with a script element is refused by the allowlist: the card shows initials.
+    const flaky = profiles.find(profile => profile.ref === 'acme-eng/flaky-hunter');
+    expect(flaky?.photo).toBeUndefined();
+    expect(flaky?.photoRefused).toMatch(/script/);
+    // No clone: the catalog folder holds only JSON caches.
+    const catalogRoot = path.join(value.configRoot, 'catalog');
+    expect(existsSync(path.join(catalogRoot, 'git'))).toBe(false);
+    expect(existsSync(path.join(catalogRoot, 'github.com', 'acme', 'agent-plugins.json'))).toBe(true);
+    expect(value.git.network).toEqual([]);
+  }, 60_000);
+
+  it('refreshes an unchanged source with conditional requests only, and reads no files', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    const before = value.fixture.requests.length;
+    const { profiles } = await fixtureProfiles(value.catalog, true);
+    const refresh = value.fixture.requests.slice(before).filter(request => request.route.startsWith('/repos/acme/agent-plugins'));
+    expect(profiles).toHaveLength(5);
+    expect(refresh.length).toBeGreaterThan(0);
+    expect(refresh.every(request => request.conditional && request.status === 304)).toBe(true);
+    expect(refresh.some(request => request.route.includes('/git/blobs/'))).toBe(false);
+  }, 60_000);
+
+  it('reads only the changed files when the tree changes', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await value.fixture.commit({ 'plugins/acme-support/profiles/disputes.yaml': 'title: Disputes desk\ndescription: Answers card disputes\nagent: disputes\n' });
+    const before = value.fixture.requests.length;
+    const { profiles } = await fixtureProfiles(value.catalog, true);
+    const blobs = value.fixture.requests.slice(before).filter(request => request.route.includes('/git/blobs/'));
+    expect(profiles.find(profile => profile.ref === 'acme-support/disputes')?.title).toBe('Disputes desk');
+    expect(blobs).toHaveLength(1);
+  }, 60_000);
+
+  it('with the rate limit used up, shows the cached listing with a refresh time, and Install still works', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    value.fixture.remaining = 0;
+    const { profiles, source } = await fixtureProfiles(value.catalog, true);
+    expect(profiles).toHaveLength(5);
+    expect(source?.refreshesAt).toBe(Math.floor(value.fixture.resetAt / 1000) * 1000);
+    expect(source?.error).toMatch(/refreshes at/);
+    const result = await value.catalog.install('acme-support/billing');
+    expect(result).toMatchObject({ plugin: 'acme-support', profiles: ['acme-support/billing'], downloaded: true });
+  }, 60_000);
+});
+
+describe('Install and Uninstall per profile (Q-4, Phase 4 validation)', () => {
+  it('installs a profile from a new plugin, shows only it, and installs its sibling next with no network', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    const result = await value.catalog.install('acme-support/billing');
+    expect(result).toMatchObject({ plugin: 'acme-support', version: '0.2.0', downloaded: true, restored: false });
+    // The receipt names the source, its commit and the plugin's folder.
+    const receipt = JSON.parse(readFileSync(path.join(value.configRoot, '.plugins', 'acme-support.json'), 'utf8'));
+    expect(receipt.source).toMatchObject({ repository: value.fixture.url, path: 'plugins/acme-support' });
+    expect(receipt.source.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect((await readProfileSync(value.configRoot)).plugins['acme-support']).toMatchObject({ managedBy: 'plugin', profiles: ['billing'], source: { repository: value.fixture.url, path: 'plugins/acme-support' } });
+
+    // Only that profile shows in Profiles and New.
+    const overview = await new ProfileEditor({ paneDir: value.paneDir, machine: () => 'studio', bundle }).list();
+    expect(overview.plugins.find(plugin => plugin.name === 'acme-support')?.profiles.map(profile => profile.ref)).toEqual(['acme-support/billing']);
+    const listed = await listPaneAgentFarmProfiles(value.paneDir);
+    expect(listed.profiles.map(entry => entry.ref).filter(ref => ref.startsWith('acme-support/'))).toEqual(['acme-support/billing']);
+    // The other stays not installed in Browse.
+    const { profiles } = await fixtureProfiles(value.catalog);
+    expect(profiles.find(profile => profile.ref === 'acme-support/disputes')?.installed).toBe(false);
+    expect(profiles.find(profile => profile.ref === 'acme-support/billing')?.installed).toBe(true);
+
+    // Installing its sibling makes no request at all.
+    const requests = value.fixture.requests.length;
+    const network = value.git.network.length;
+    const next = await value.catalog.install('acme-support/disputes');
+    expect(next).toMatchObject({ downloaded: false, profiles: ['acme-support/billing', 'acme-support/disputes'] });
+    expect(value.fixture.requests.length).toBe(requests);
+    expect(value.git.network.length).toBe(network);
+  }, 90_000);
+
+  it('uninstalls a profile (gone from New, so a Session using it shows profile gone) and the last one removes the plugin', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await value.catalog.install('acme-support/billing');
+    await value.catalog.install('acme-support/disputes');
+    const one = await value.catalog.uninstall('acme-support/billing');
+    expect(one).toEqual({ plugin: 'acme-support', removed: ['acme-support/billing'], pluginRemoved: false });
+    // A Session's gone check reads this same list: billing is no longer listed.
+    const listed = await listPaneAgentFarmProfiles(value.paneDir);
+    expect(listed.profiles.some(entry => entry.ref === 'acme-support/billing')).toBe(false);
+    expect(listed.profiles.some(entry => entry.ref === 'acme-support/disputes')).toBe(true);
+    // Its files stay inside the plugin, which other profiles may share.
+    expect(existsSync(path.join(value.configRoot, 'plugins', 'acme-support', 'profiles', 'billing.yaml'))).toBe(true);
+
+    const last = await value.catalog.uninstall('acme-support/disputes');
+    expect(last).toMatchObject({ plugin: 'acme-support', pluginRemoved: true });
+    expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(false);
+    expect((await readProfileSync(value.configRoot)).plugins['acme-support']?.state).toBe('deleted');
+  }, 90_000);
+
+  it('keeps a managed plugin\'s fork history for 30 days on uninstall and brings the edits back byte for byte', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await value.catalog.install('acme-support/billing');
+    // Make it yours: a fork with an edit (Phase 2 does this from Fork to edit; here the record and history are set directly).
+    const pluginRoot = path.join(value.configRoot, 'plugins', 'acme-support');
+    await value.host.manage('acme-support', async () => undefined, record => ({ managedBy: 'me', source: record?.source, base: { version: '0.2.0' }, profiles: ['billing'] }));
+    const { ensureFork } = await import('./pluginManagement');
+    expect(await ensureFork({ configRoot: value.configRoot, bundle, git: value.git }, 'acme-support', { managedBy: 'me' })).toBe(true);
+    const edited = path.join(pluginRoot, 'agents', 'billing.md');
+    writeFileSync(edited, `${readFileSync(edited, 'utf8')}\nMy own rule: always cc finance.\n`);
+    const expected = readFileSync(edited);
+
+    const result = await value.catalog.uninstall('acme-support');
+    expect(result.pluginRemoved).toBe(true);
+    expect(result.keptFork).toBe(path.join(value.configRoot, 'forks', '.removed', 'acme-support.git'));
+    expect(existsSync(path.join(value.configRoot, 'forks', '.removed', 'acme-support.git'))).toBe(true);
+    expect(existsSync(forkGitDir(value.configRoot, 'acme-support'))).toBe(false);
+    expect(existsSync(pluginRoot)).toBe(false);
+    const { removedForks } = await value.catalog.catalog();
+    expect(removedForks.map(fork => fork.plugin)).toEqual(['acme-support']);
+
+    const back = await value.catalog.install('acme-support/billing', { restore: true });
+    expect(back).toMatchObject({ restored: true, profiles: ['acme-support/billing'] });
+    expect(readFileSync(edited)).toEqual(expected);
+    expect(existsSync(forkGitDir(value.configRoot, 'acme-support'))).toBe(true);
+    expect((await runGit(['--git-dir', forkGitDir(value.configRoot, 'acme-support'), 'log', '-1', '--format=%s'], { isolated: true })).trim()).toBe('Kept when you uninstalled acme-support');
+    expect((await readProfileSync(value.configRoot)).plugins['acme-support']).toMatchObject({ managedBy: 'me', profiles: ['billing'] });
+    expect((await value.catalog.removedForks())).toEqual([]);
+  }, 120_000);
+
+  it('hides Pane\'s own profiles but never removes the plugin', async () => {
+    const value = await setup();
+    // A stand-in for bundled greenfield: installed straight from a folder, as Pane's bundle is.
+    const { installBundledAgentFarm } = await import('./bundledAgentFarm');
+    expect((await installBundledAgentFarm({ paneDir: value.paneDir, bundle, log: () => undefined })).state).toBe('ready');
+    await expect(value.catalog.uninstall('greenfield')).rejects.toMatchObject({ code: 'PROFILE_PLUGIN_BUILT_IN' });
+    const hidden = await value.catalog.uninstall('greenfield/seo');
+    expect(hidden.pluginRemoved).toBe(false);
+    expect((await readProfileSync(value.configRoot)).plugins.greenfield).toMatchObject({ state: 'pane', managedBy: 'plugin', profiles: ['business', 'orchestrator'] });
+    const shown = await value.catalog.install('greenfield/seo');
+    expect(shown).toMatchObject({ downloaded: false, profiles: ['greenfield/business', 'greenfield/orchestrator', 'greenfield/seo'] });
+  }, 90_000);
+});
+
+describe('Add source (P-13, Phase 4 validation)', () => {
+  it('lists a public source\'s plugins before saving anything', async () => {
+    const value = await setup();
+    const lookup = await value.catalog.lookup('acme/agent-plugins');
+    expect(lookup).toMatchObject({ kind: 'found', label: 'acme/agent-plugins', branch: 'main', plugins: [{ name: 'acme-eng', profiles: ['Flaky-test hunter', 'On-call', 'Release captain'] }, { name: 'acme-support', profiles: ['Billing desk', 'Disputes'] }] });
+    expect(await readSourcesRecord(value.configRoot)).toBeUndefined();
+  }, 60_000);
+
+  it('answers 404 with the private-or-not-found message naming the account asked as', async () => {
+    const value = await setup({ token: 'gho_fixture' });
+    value.fixture.hidden = true;
+    expect(await value.catalog.lookup('https://github.com/acme/agent-plugins')).toEqual({ kind: 'not-found', label: 'acme/agent-plugins', signedIn: true, account: 'octo-tester' });
+    const signedOut = await setup({ fixture: value.fixture });
+    expect(await signedOut.catalog.lookup('acme/agent-plugins')).toEqual({ kind: 'not-found', label: 'acme/agent-plugins', signedIn: false });
+    await expect(value.catalog.addSource('acme/agent-plugins')).resolves.toMatchObject({ kind: 'not-found' });
+    expect(await readSourcesRecord(value.configRoot)).toBeUndefined();
+  }, 60_000);
+
+  it('keeps Add disabled for a repository with no plugins', async () => {
+    const empty = tempDir();
+    writeFileSync(path.join(empty, 'README.md'), '# A website\n');
+    const fixture = await githubCatalogFixture({ owner: 'acme', repo: 'website', folder: empty });
+    fixtures.push(fixture);
+    const value = await setup({ fixture });
+    expect(await value.catalog.lookup('acme/website')).toEqual({ kind: 'no-plugins', label: 'acme/website', branch: 'main' });
+    expect(await value.catalog.addSource('acme/website')).toMatchObject({ kind: 'no-plugins' });
+    expect(await readSourcesRecord(value.configRoot)).toBeUndefined();
+  }, 60_000);
+
+  it('syncs an added source to the second linked computer', async () => {
+    const a = await setup({ machine: 'a-id' });
+    const b = await setup({ machine: 'b-id', fixture: a.fixture });
+    await addFixtureSource(a);
+    const coordinator = new ProfileSyncCoordinator({
+      local: a.host,
+      machine: () => 'a-id',
+      peers: () => [{ key: 'b', name: 'laptop', invoke: (channel, args) => runProfileSyncCommand(b.host, channel, args[0] ?? null) }],
+    });
+    await coordinator.syncNow();
+    expect((await readSourcesRecord(b.configRoot))?.sources).toEqual([{ repository: a.fixture.url }]);
+    const { source } = await fixtureProfiles(b.catalog);
+    expect(source?.kind).toBe('added');
+    // Removing it on B reaches A the same way.
+    await b.catalog.removeSource('acme/agent-plugins');
+    await coordinator.syncNow();
+    expect((await readSourcesRecord(a.configRoot))?.sources).toEqual([]);
+    expect(readdirSync(path.join(a.configRoot, 'catalog')).includes('sources.json')).toBe(true);
+  }, 60_000);
+});

@@ -1,0 +1,167 @@
+import { createHash, randomBytes } from 'crypto';
+import fs from 'fs/promises';
+import path from 'path';
+import yaml from 'js-yaml';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import { bundledAgentFarmProcess, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
+import { runGit, type GitRunner } from './pluginManagement';
+import { agentFarmReason, pluginFiles } from './profileEditor';
+
+/**
+ * Installing a plugin from a Git source (T-164 P-5, P-12): fetch → pack → validate → install, in
+ * that order, each step able to stop it with nothing changed. Browse's Install (Phase 4) and Update
+ * (Phase 3) share it: Update passes the commit it checked, Install the branch it listed.
+ *
+ * 1. fetch: a shallow fetch of one commit (or branch) into `drafts/.fetch-*`, with the person's own Git
+ *    credentials and no prompt, then a checkout of just the plugin's folder;
+ * 2. pack: Pane writes the plugin's sections and a plugin.yaml carrying `source: {repository, commit, path}`
+ *    and checksums (as `agent-farm plugin pack` does, plus the folder, P-16), so the receipt names it;
+ * 3. validate: `agent-farm plugin validate` on the pack;
+ * 4. install: `agent-farm plugin install`, which is atomic and keeps the old copy on failure.
+ * Nothing outside `<PANE_DIR>/agent-farm` is written, and the drafts are removed either way.
+ */
+
+/** The folders of a plugin Agent Farm reads, besides plugin.yaml. */
+const SECTIONS = ['profiles', 'agents', 'skills', 'instructions', 'references'];
+const FETCH_TIMEOUT_MS = 120_000;
+const NAME = /^[a-z][a-z0-9_-]*$/;
+
+export interface PluginInstallContext {
+  configRoot: string;
+  bundle: BundledAgentFarm;
+  run?: AgentFarmRunner;
+  git?: GitRunner;
+}
+
+/** A plugin in a Git repository: at `ref` (a branch or commit; the default branch when absent), in folder `path` (the root when absent). */
+export interface PluginFetchSpec {
+  repository: string;
+  ref?: string;
+  path?: string;
+}
+
+export interface FetchedPlugin {
+  /** The plugin's folder, checked out. */
+  folder: string;
+  /** The commit fetched. */
+  commit: string;
+  /** Removes the fetch. */
+  dispose: () => Promise<void>;
+}
+
+/** A packed plugin, ready to validate and install. */
+export interface PackedPlugin {
+  folder: string;
+  name: string;
+  version: string;
+  /** Its profiles, by name. */
+  profiles: string[];
+}
+
+/** Where drafts for one install go: inside `<PANE_DIR>/agent-farm/drafts`, which Pane already owns and cleans. */
+function draftFolder(configRoot: string, kind: string): string {
+  return path.join(configRoot, 'drafts', `.${kind}-${randomBytes(6).toString('hex')}`);
+}
+
+/** Step 1: a shallow fetch of the plugin's commit and a checkout of its folder. */
+export async function fetchPlugin(context: PluginInstallContext, spec: PluginFetchSpec): Promise<FetchedPlugin> {
+  const git = context.git ?? runGit;
+  const root = draftFolder(context.configRoot, 'fetch');
+  const repo = path.join(root, 'repo.git');
+  const tree = path.join(root, 'tree');
+  const dispose = () => fs.rm(root, { recursive: true, force: true }).catch(() => undefined);
+  const folderPath = (spec.path ?? '').replace(/^\/+|\/+$/g, '');
+  try {
+    await fs.mkdir(tree, { recursive: true });
+    await git(['init', '-q', '--bare', repo], { isolated: true });
+    try {
+      // Your Git config stays in (credentials, proxies) for the fetch only; a prompt never waits.
+      await git(['--git-dir', repo, 'fetch', '-q', '--depth', '1', '--no-tags', spec.repository, spec.ref ?? 'HEAD'], { isolated: false, timeoutMs: FETCH_TIMEOUT_MS });
+    } catch (error) {
+      throw new PaneError('PLUGIN_FETCH_FAILED', `Pane couldn't fetch ${spec.ref ? `${spec.ref} of ` : ''}${spec.repository} (${reasonOf(error)}). Nothing was installed.`, 'Check you can reach the repository (and are signed in with git or gh for a private one), then try again.');
+    }
+    const commit = (await git(['--git-dir', repo, 'rev-parse', 'FETCH_HEAD'], { isolated: true })).trim();
+    try {
+      await git(['--git-dir', repo, '--work-tree', tree, 'checkout', commit, '--', folderPath || '.'], { cwd: tree, isolated: true, index: path.join(root, 'index') });
+    } catch (error) {
+      throw new PaneError('PLUGIN_FETCH_FAILED', `${spec.repository} at ${commit.slice(0, 7)} has no folder ${folderPath || '(root)'} (${reasonOf(error)}). Nothing was installed.`, 'Refresh Browse profiles to list the source again, then try again.');
+    }
+    return { folder: folderPath ? path.join(tree, ...folderPath.split('/')) : tree, commit, dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}
+
+/** The fields of a plugin.yaml Pane reads, or a PaneError naming what is wrong. */
+async function readManifest(folder: string): Promise<JsonObject> {
+  let data: JsonObject | undefined;
+  try { data = decodeOptionalBoundary(yaml.load(await fs.readFile(path.join(folder, 'plugin.yaml'), 'utf8')), boundary.jsonObject); }
+  catch (error) { throw new PaneError('PLUGIN_INVALID', `The plugin's plugin.yaml can't be read (${reasonOf(error)}). Nothing was installed.`, 'Tell the source\'s owner; a plugin needs a plugin.yaml with its name and version.'); }
+  if (!data) throw new PaneError('PLUGIN_INVALID', 'The plugin has no plugin.yaml. Nothing was installed.', 'A plugin is a folder with plugin.yaml and at least one profiles/*.yaml.');
+  return data;
+}
+
+/**
+ * Step 2: packs the fetched plugin into `drafts/.pack-*`: its sections as they are, and plugin.yaml
+ * with `source` (repository, commit and folder) and per-file SHA-256 checksums, which Agent Farm
+ * checks at install and keeps in the receipt.
+ */
+export async function packPlugin(context: Pick<PluginInstallContext, 'configRoot'>, fetched: Pick<FetchedPlugin, 'folder' | 'commit'>, spec: PluginFetchSpec): Promise<PackedPlugin> {
+  const manifest = await readManifest(fetched.folder);
+  const name = decodeOptionalBoundary(manifest.name, boundary.string) ?? '';
+  const version = decodeOptionalBoundary(manifest.version, boundary.string) ?? '';
+  if (!NAME.test(name)) throw new PaneError('PLUGIN_INVALID', `The plugin's name ${JSON.stringify(name)} isn't one Agent Farm accepts. Nothing was installed.`, 'Tell the source\'s owner: a plugin name is lowercase letters, digits, - and _.');
+  const files = (await pluginFiles(fetched.folder)).filter(file => SECTIONS.includes(file.split('/')[0]));
+  const out = path.join(draftFolder(context.configRoot, 'pack'), name);
+  const checksums: Record<string, string> = {};
+  for (const file of files) {
+    const content = await fs.readFile(path.join(fetched.folder, ...file.split('/')));
+    checksums[file] = createHash('sha256').update(content).digest('hex');
+    const target = path.join(out, ...file.split('/'));
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, content);
+  }
+  const folderPath = (spec.path ?? '').replace(/^\/+|\/+$/g, '');
+  const source: JsonObject = { repository: spec.repository, commit: fetched.commit };
+  if (folderPath) source.path = folderPath;
+  const { checksums: _old, source: _oldSource, ...rest } = manifest;
+  await fs.mkdir(out, { recursive: true });
+  await fs.writeFile(path.join(out, 'plugin.yaml'), yaml.dump({ ...rest, source, checksums }, { lineWidth: -1 }));
+  const profiles = files.map(file => /^profiles\/([a-z][a-z0-9_-]*)\.yaml$/.exec(file)?.[1]).filter((profile): profile is string => !!profile);
+  return { folder: out, name, version, profiles };
+}
+
+/** Runs Agent Farm, turning its refusal into a PaneError that names the file and the reason. */
+async function agentFarm(context: PluginInstallContext, args: string[], packed: PackedPlugin, step: 'validate' | 'install'): Promise<void> {
+  try {
+    await (context.run ?? runAgentFarm)(bundledAgentFarmProcess(context.bundle, args, context.configRoot));
+  } catch (error) {
+    if (error instanceof PaneError) throw error;
+    const stderr = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr ?? '';
+    const reason = agentFarmReason({ stderr, fallback: reasonOf(error) }, [packed.folder], packed.name);
+    throw new PaneError(step === 'validate' ? 'PLUGIN_INVALID' : 'PLUGIN_INSTALL_FAILED', `${packed.name} ${packed.version} didn't pass ${step === 'validate' ? 'its checks' : 'Agent Farm\'s install'}: ${reason}. Nothing was installed.`, step === 'validate' ? 'Tell the source\'s owner what failed; Pane installs it once a version passes.' : 'Try again; if it repeats, restart Pane.');
+  }
+}
+
+/** Steps 3 and 4: validates the pack, then installs it. */
+export async function validateAndInstall(context: PluginInstallContext, packed: PackedPlugin): Promise<void> {
+  await agentFarm(context, ['plugin', 'validate', packed.folder], packed, 'validate');
+  await agentFarm(context, ['plugin', 'install', packed.folder], packed, 'install');
+}
+
+/** The whole install: fetch, pack, validate, install. Returns what was installed and the commit. */
+export async function installPluginFromSource(context: PluginInstallContext, spec: PluginFetchSpec, check?: (packed: PackedPlugin) => void): Promise<PackedPlugin & { commit: string }> {
+  const fetched = await fetchPlugin(context, spec);
+  let packed: PackedPlugin | undefined;
+  try {
+    packed = await packPlugin(context, fetched, spec);
+    check?.(packed);
+    await validateAndInstall(context, packed);
+    return { ...packed, commit: fetched.commit };
+  } finally {
+    await fetched.dispose();
+    if (packed) await fs.rm(path.dirname(packed.folder), { recursive: true, force: true }).catch(() => undefined);
+  }
+}

@@ -1,5 +1,6 @@
 import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
 import { pluginBaseSchema, pluginSourceSchema, type PluginManagedBy, type PluginManagement } from './pluginManagement';
+import { profileSourcesRecordSchema, type ProfileSourcesRecord } from './profileCatalog';
 
 /**
  * Profile sync across computers (T-63 PR 6). Each computer's `<PANE_DIR>/agent-farm/sync.json`
@@ -38,6 +39,11 @@ export interface ProfileSyncState {
   /** The name the sidebar gives it. */
   name: string;
   plugins: Record<string, ProfileSyncRecord>;
+  /**
+   * The sources you added to Browse profiles (T-164 P-13), when you added any; absent from an older
+   * Pane and from a reply about a few plugins only. The newest save wins, as for a plugin.
+   */
+  sources?: ProfileSourcesRecord;
 }
 
 /** The calls the desktop makes on each computer (its own included) to sync profiles. Owner's machines only. */
@@ -52,6 +58,8 @@ export const PROFILE_SYNC_CHANNELS = {
   write: 'profile-sync:write',
   /** Installs an arrived pack, or applies a deletion: `ProfileSyncApplyRequest` → `ProfileSyncApplyResult`. */
   apply: 'profile-sync:apply',
+  /** Takes the newest added sources (`ProfileSourcesRecord`) when they are newer than this computer's → `{ applied }`. */
+  sources: 'profile-sync:sources',
 } as const;
 
 /** The event a computer raises when one of its profiles changed, so the desktop syncs again. */
@@ -162,6 +170,7 @@ export const profileSyncStateSchema: BoundarySchema<ProfileSyncState> = boundary
   machine: boundary.string,
   name: boundary.string,
   plugins: boundary.record(profileSyncRecordSchema),
+  sources: boundary.optional(profileSourcesRecordSchema),
 });
 
 const fileSchema: BoundarySchema<ProfileSyncFile> = boundary.object({ path: boundary.nonEmptyString, bytes: boundary.number, sha256: boundary.string });
@@ -208,6 +217,14 @@ export const profileSyncStatusSchema: BoundarySchema<ProfileSyncStatus> = bounda
  * the computer with the lower id, so every computer picks the same one whatever order it reads them in.
  */
 export function isNewerSave(candidate: ProfileSyncRecord, current: ProfileSyncRecord | undefined): boolean {
+  if (!current) return true;
+  if (candidate.savedAt !== current.savedAt) return candidate.savedAt > current.savedAt;
+  return candidate.machine < current.machine;
+}
+
+/** Whether `candidate` is a newer save of your added sources than `current`, by the same rule as a plugin's. */
+export function isNewerSources(candidate: ProfileSourcesRecord | undefined, current: ProfileSourcesRecord | undefined): boolean {
+  if (!candidate) return false;
   if (!current) return true;
   if (candidate.savedAt !== current.savedAt) return candidate.savedAt > current.savedAt;
   return candidate.machine < current.machine;

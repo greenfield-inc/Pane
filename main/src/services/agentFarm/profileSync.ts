@@ -12,6 +12,7 @@ import {
   PROFILE_SYNC_CHANNELS,
   PROFILE_SYNC_OFF_CODE,
   isNewerSave,
+  isNewerSources,
   profileSyncApplyRequestSchema,
   profileSyncRecordSchema,
   managementOf,
@@ -26,7 +27,9 @@ import {
   type ProfileSyncState,
 } from '../../../../shared/types/profileSync';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
-import type { PluginMigrationMove } from '../../../../shared/types/pluginManagement';
+import type { PluginManagement, PluginMigrationMove } from '../../../../shared/types/pluginManagement';
+import { profileSourcesRecordSchema, type ProfileSourceSpec, type ProfileSourcesRecord } from '../../../../shared/types/profileCatalog';
+import { readSourcesRecord, writeSourcesRecord } from './catalog/catalogSources';
 import { fileDigest } from '../../../../packages/runpane/src/checkedCopy';
 import { MoveReceiver, writeRequestSchema, type WriteRequest, type WriteResult } from '../sessionMove/transfer';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
@@ -540,12 +543,73 @@ export class ProfileSyncHost {
     const only = plugins ? new Set(plugins) : undefined;
     const data = await this.lock.run(() => { this.requireOn(); return this.refreshUnlocked(false, only); });
     const records = only ? Object.fromEntries(Object.entries(data.plugins).filter(([name]) => only.has(name))) : data.plugins;
-    return { machine: this.options.machine(), name: this.options.name(), plugins: records };
+    const state: ProfileSyncState = { machine: this.options.machine(), name: this.options.name(), plugins: records };
+    const sources = only ? undefined : await readSourcesRecord(this.configRoot);
+    if (sources) state.sources = sources;
+    return state;
   }
 
   /** After a save here: records it, so the next sync sends it. Off, nothing is recorded. */
   async recordChange(): Promise<void> {
     await this.lock.run(async () => { if (this.on()) await this.refreshUnlocked(true); });
+  }
+
+  /**
+   * A change to who manages a plugin or which of its profiles show (T-164 P-3, P-12: Install and
+   * Uninstall per profile), made under sync's lock: `work` runs first (an install or uninstall), the
+   * plugin's record is brought up to date, then `update` gives its new management fields, or
+   * undefined to leave them. The record becomes a new save (now, on this computer), so the next sync
+   * sends it and the other computers show the same profiles. A plugin Pane hasn't recorded yet (Pane's
+   * own, unchanged) gets its first record here. Refused while the Profiles switch is off.
+   */
+  manage<T>(plugin: string, work: () => Promise<T>, update: (record: ProfileSyncRecord | undefined, result: T) => PluginManagement | undefined): Promise<T> {
+    if (!PROFILE_NAME_PATTERN.test(plugin) || plugin === 'pane') throw new PaneError('PROFILE_NAME_INVALID', `"${plugin}" isn't a plugin Pane manages, so nothing was changed.`, 'Pass a plugin name from `runpane profiles sources list`.');
+    return this.lock.run(async () => {
+      this.requireOn();
+      const result = await work();
+      const data = await this.refreshUnlocked(true, new Set([plugin]));
+      let record = data.plugins[plugin];
+      const management = update(record, result);
+      if (!management || record?.state === 'deleted') return result;
+      if (!record) {
+        if (!await present(this.pluginRoot(plugin))) return result;
+        const state: ProfileSyncRecordState = await this.isYours(plugin, undefined) ? 'saved' : 'pane';
+        const contents = await this.contents(plugin);
+        record = { state, hash: packHash(state, contents.files, contents.overrides), savedAt: 0, machine: this.options.machine() };
+      }
+      const { managedBy: _managedBy, source: _source, base: _base, profiles: _profiles, skipped: _skipped, ...save } = record;
+      data.plugins[plugin] = { ...save, ...management, savedAt: Math.max(this.now(), record.savedAt + 1), machine: this.options.machine() };
+      await writeProfileSync(this.configRoot, data);
+      return result;
+    });
+  }
+
+  /** The sources you added to Browse profiles (T-164 P-13), as this computer last saved them. */
+  sources(): Promise<ProfileSourcesRecord | undefined> {
+    return readSourcesRecord(this.configRoot);
+  }
+
+  /** Saves your added sources as a new save here, which the next sync sends to your other computers. */
+  saveSources(sources: ProfileSourceSpec[]): Promise<ProfileSourcesRecord> {
+    return this.lock.run(async () => {
+      this.requireOn();
+      const previous = await readSourcesRecord(this.configRoot);
+      const record: ProfileSourcesRecord = { sources, savedAt: Math.max(this.now(), (previous?.savedAt ?? 0) + 1), machine: this.options.machine() };
+      await writeSourcesRecord(this.configRoot, record);
+      return record;
+    });
+  }
+
+  /** Takes another computer's added sources when they are a newer save than this computer's. */
+  applySources(record: ProfileSourcesRecord): Promise<{ applied: boolean }> {
+    return this.lock.run(async () => {
+      this.requireOn();
+      const current = await readSourcesRecord(this.configRoot);
+      if (!isNewerSources(record, current)) return { applied: false };
+      await writeSourcesRecord(this.configRoot, record);
+      this.options.onApplied?.('');
+      return { applied: true };
+    });
   }
 
   /**
@@ -939,6 +1003,8 @@ export async function runProfileSyncCommand(host: ProfileSyncHost, channel: stri
       return host.write(decodeBoundary(request, writeRequestSchema));
     case PROFILE_SYNC_CHANNELS.apply:
       return host.apply(decodeBoundary(request, profileSyncApplyRequestSchema));
+    case PROFILE_SYNC_CHANNELS.sources:
+      return host.applySources(decodeBoundary(request, profileSourcesRecordSchema));
     default:
       throw new PaneError('ERR_UNKNOWN_CHANNEL', `"${channel}" isn't a profile sync call.`, 'Update Pane on both computers.');
   }

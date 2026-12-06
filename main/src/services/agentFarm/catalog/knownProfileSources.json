@@ -1,0 +1,9 @@
+{
+  "sources": [
+    {
+      "repository": "https://github.com/greenfield-inc/agent-farm",
+      "kind": "pane",
+      "recommended": ["greenfield/orchestrator"]
+    }
+  ]
+}
