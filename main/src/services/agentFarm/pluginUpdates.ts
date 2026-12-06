@@ -11,7 +11,6 @@ import {
   pluginUpdateRunSchema,
   updateCounts,
   versionLabel,
-  versionStaysLocal,
   type PluginKeptVersion,
   type PluginReinstallNotice,
   type PluginUpdate,
@@ -25,7 +24,7 @@ import {
   type PluginUpdateTarget,
   type PluginVersionRef,
 } from '../../../../shared/types/pluginUpdates';
-import { PROFILE_SYNC_CHANNELS, managementOf, profileSyncApplyRequestSchema, sameSave, type ProfileSyncApplyResult, type ProfileSyncRecord, type ProfileSyncState } from '../../../../shared/types/profileSync';
+import { managementOf, type ProfileSyncRecord, type ProfileSyncState } from '../../../../shared/types/profileSync';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import {
   BUNDLED_AGENT_FARM_PLUGINS,
@@ -43,8 +42,6 @@ import { runGit, type GitRunner } from './pluginManagement';
 import { defaultSourceReader, manifestVersionOf, type SourceReader } from './pluginSources';
 import { agentFarmReason, pluginFiles } from './profileEditor';
 import { readProfileSync, writeProfileSync } from './profileSyncFile';
-import { runProfileSyncCommand, type ProfileSyncHost } from './profileSync';
-import type { PaneCommandValue } from '../../daemon/commandRegistry';
 
 /**
  * Profile plugin updates (T-164 rev 2 P-4, P-5, P-6, P-8). Behind the Profiles switch: the caller
@@ -76,6 +73,10 @@ interface PluginUpdatesHost {
   setManagement(plugin: string, patch: Partial<PluginManagement>): Promise<boolean>;
   /** Brings `plugins`' records up to date with their files (ProfileSyncHost.state); throws while the switch is off. */
   state(from?: string, plugins?: readonly string[]): Promise<ProfileSyncState>;
+  /** Keeps a source-managed plugin's files as the version other computers have, before the first change here (pluginVersionSync.ts). */
+  keepSharedBase(plugin: string): Promise<void>;
+  /** Lets that copy go once the plugin is back on the shared version. */
+  settleSharedBase(plugin: string): Promise<void>;
 }
 
 /**
@@ -83,7 +84,16 @@ interface PluginUpdatesHost {
  * or returns (review): the scheme and host stay, the userinfo reads `***`.
  */
 export function redactCredentials(text: string): string {
-  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@');
+  return text
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@')
+    // Userinfo that lost its scheme ("user:token@host/repo", as a shortened label reads; review 2).
+    .replace(/(^|[\s'"(=])[^\s/@:'"()=]+:[^\s/@'"]+@(?=[^\s/@'"]+)/g, '$1***@');
+}
+
+/** A source as people read it, with any userinfo taken out of its repository first (review 2: a label never carries a token). */
+function sourceText(source: PluginSource | undefined): string | undefined {
+  if (!source || !('repository' in source)) return sourceLabel(source);
+  return redactCredentials(sourceLabel({ ...source, repository: source.repository.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1') }) ?? '') || undefined;
 }
 
 export interface PluginUpdatesOptions {
@@ -303,10 +313,11 @@ export class PluginUpdates {
         bundled: head.bundled,
         skipped: skipped.includes(head.to.commit),
       };
-      const from = head.bundled ? undefined : sourceLabel(management.source);
+      const from = head.bundled ? undefined : sourceText(management.source);
       if (from) update.source = management.source && 'repository' in management.source && management.source.path ? `${from} · ${management.source.path}` : from;
       if (head.files?.length) update.files = head.files;
-      if (failed && failed.commit === head.to.commit) update.failed = failed;
+      // A reason stored by an earlier Pane is redacted again on the way out (review 2).
+      if (failed && failed.commit === head.to.commit) update.failed = { ...failed, reason: redactCredentials(failed.reason) };
       updates.push(update);
     }
     const counted = updates.filter(updateCounts);
@@ -447,13 +458,13 @@ export class PluginUpdates {
   }
 
   /**
-   * P-3, D-517: a source-managed plugin's version is each computer's own. Run under sync's lock
-   * right after an install: the record takes the new files' hash, so no later refresh takes it for a
-   * new save, but keeps the save it was (its time, computer and state). Profile sync, here or on an
-   * older Pane, matches saves by those, so every computer still has this save and nothing is sent or
-   * installed elsewhere, now or later. `patch` (the source's commit, skipped versions) goes on in
-   * the same write. False when there is nothing to keep: no record, not a plugin of files (Pane's
-   * own plugins' versions never travel), or the switch is off.
+   * P-3, D-517: an Update changes no choice other computers share, so it isn't a new save. Run under
+   * sync's lock right after the install: the record takes the new files' hash, so no later refresh
+   * takes it for a new save, but keeps the save it was (its time, computer and state), and `patch`
+   * (the source's commit) goes on in the same write. A later save of the plugin (a title, a skipped
+   * version) travels with the version other computers have, not this one (pluginVersionSync.ts).
+   * False when there is nothing to keep: no record, not a plugin of files (Pane's own plugins'
+   * versions never travel), or the switch is off.
    */
   private async keepSaveLocal(plugin: string, before: ProfileSyncRecord | undefined, patch: Partial<PluginManagement>): Promise<boolean> {
     if (!before || before.state !== 'saved') return false;
@@ -587,10 +598,12 @@ export class PluginUpdates {
       } else {
         if (!source || !('repository' in source)) throw new PaneError('PLUGIN_SOURCE_UNREADABLE', `${plugin} has no source repository to update from.`, 'Check for updates again.');
         try { folder = await this.fetchCommit(source.repository, update.to.commit, source.path, work); }
-        catch (error) { return await fail(`Pane couldn't fetch ${update.to.commit.slice(0, 7)} from ${sourceLabel(source) ?? 'its source'} (${reasonOf(error)})`, false); }
+        catch (error) { return await fail(`Pane couldn't fetch ${update.to.commit.slice(0, 7)} from ${sourceText(source) ?? 'its source'} (${reasonOf(error)})`, false); }
         source = source.path ? { repository: source.repository, commit: update.to.commit, path: source.path } : { repository: source.repository, commit: update.to.commit };
       }
       await this.step(plugin, 'pack', index, total);
+      // Greenfield's key is its files' hash: a kept copy that no longer hashes to it is dropped (review 2).
+      if (update.bundled && await exists(target) && bundleKey(await receiptInventory(target)) !== update.to.commit) await fs.rm(target, { recursive: true, force: true });
       if (!await exists(target)) {
         const packing = path.join(work, 'pack');
         try {
@@ -598,6 +611,11 @@ export class PluginUpdates {
           else await this.run()(bundledAgentFarmProcess(bundle, ['plugin', 'pack', folder, packing], this.configRoot));
         } catch (error) {
           return await fail(agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) }), true);
+        }
+        // This Pane's bundle changed since the sheet showed it (a restart into a newer Pane before the
+        // check ran): exactly the confirmed copy installs, or nothing (review 2).
+        if (update.bundled && bundleKey(await receiptInventory(packing)) !== update.to.commit) {
+          throw new PaneError('PLUGIN_UPDATE_CHANGED', `${plugin}'s update in this Pane is now a different copy from the ${versionLabel(update.to)} you confirmed, so it wasn't installed. Nothing was changed.`, 'Open the Update sheet again to see the version this Pane has.');
         }
         await fs.mkdir(path.dirname(target), { recursive: true });
         await fs.rename(packing, target);
@@ -614,10 +632,12 @@ export class PluginUpdates {
       try {
         await this.options.host.exclusive(plugin, async () => {
           const before = (await readProfileSync(this.configRoot)).plugins[plugin];
+          await this.options.host.keepSharedBase(plugin);
           // Exactly the pack that passed its checks, greenfield's too (review).
           await this.run()(bundledAgentFarmProcess(bundle, ['plugin', 'install', target], this.configRoot));
           const patch: Partial<PluginManagement> = installedSource && 'repository' in installedSource ? { source: installedSource } : {};
           if (!await this.keepSaveLocal(plugin, before, patch) && patch.source) await this.options.host.setManagement(plugin, patch);
+          await this.options.host.settleSharedBase(plugin);
         });
       } catch (error) {
         return await fail(`Agent Farm couldn't install it (${agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) })})`, false);
@@ -710,18 +730,21 @@ export class PluginUpdates {
       const skipped = [...new Set([...this.skippedOf(plugin, records, await this.readStored()), current.commit])];
       try {
         await this.options.host.exclusive(plugin, async () => {
-          const before = (await readProfileSync(this.configRoot)).plugins[plugin];
+          await this.options.host.keepSharedBase(plugin);
           await this.run()(bundledAgentFarmProcess(bundle, ['plugin', 'install', this.versionDir(plugin, previous.commit)], this.configRoot));
           const patch: Partial<PluginManagement> = { skipped };
           if (source && 'repository' in source) patch.source = source.path ? { repository: source.repository, commit: previous.commit, path: source.path } : { repository: source.repository, commit: previous.commit };
-          if (!await this.keepSaveLocal(plugin, before, patch) && !await this.options.host.setManagement(plugin, patch)) {
+          // The skipped version is a shared choice, so the roll back is a new save once the lock goes
+          // (review 2); its files stay here (pluginVersionSync.ts).
+          if (!await this.options.host.setManagement(plugin, patch)) {
             const stored = await this.readStored();
             stored.skipped[plugin] = skipped;
             await this.writeStored(stored);
           }
+          await this.options.host.settleSharedBase(plugin);
         });
       } catch (error) {
-        result.reason = `Agent Farm couldn't install ${previous.version} (${agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) })})`;
+        result.reason = redactCredentials(`Agent Farm couldn't install ${previous.version} (${agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) })})`);
         return this.finish('rollback', [result]);
       }
       const stored = await this.readStored();
@@ -779,24 +802,4 @@ export function scheduleUpdateChecks(check: () => Promise<void>, intervalMs: num
   const timer = setInterval(runCheck, intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);
-}
-
-/**
- * The profile sync calls another computer makes on this one (ipc/profiles.ts), with one rule of
- * T-164 P-3 on top: Sync now from another computer doesn't replace a plugin managed by its source
- * when both hold the same save, as its version here is this computer's own (an older Pane sends
- * one; this Pane doesn't, see the coordinator). Everything else is runProfileSyncCommand's.
- */
-export async function runProfileSyncCommandKeepingVersions(host: ProfileSyncHost, configRoot: string, channel: string, request: PaneCommandValue): Promise<PaneCommandValue> {
-  if (channel === PROFILE_SYNC_CHANNELS.apply) {
-    const asked = decodeOptionalBoundary(request, profileSyncApplyRequestSchema);
-    if (asked?.force) {
-      const current = (await readProfileSync(configRoot)).plugins[asked.plugin];
-      if (current && sameSave(asked.record, current) && versionStaysLocal(current)) {
-        const kept: ProfileSyncApplyResult = { applied: false, record: current };
-        return kept;
-      }
-    }
-  }
-  return runProfileSyncCommand(host, channel, request);
 }

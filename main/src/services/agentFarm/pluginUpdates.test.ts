@@ -6,11 +6,13 @@ import { promisify } from 'util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginManagement } from '../../../../shared/types/pluginManagement';
 import { PLUGIN_UPDATE_CHECK_INTERVAL_MS } from '../../../../shared/types/pluginUpdates';
-import { PROFILE_SYNC_CHANNELS, sameSave, type ProfileSyncRecord } from '../../../../shared/types/profileSync';
+import { sameSave, type ProfileSyncRecord } from '../../../../shared/types/profileSync';
 import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm } from './bundledAgentFarm';
 import { runGit } from './pluginManagement';
-import { failedFile, PluginUpdates, redactCredentials, runProfileSyncCommandKeepingVersions, scheduleUpdateChecks, type PluginUpdatesOptions } from './pluginUpdates';
-import { ProfileSyncHost } from './profileSync';
+import { failedFile, PluginUpdates, redactCredentials, scheduleUpdateChecks, type PluginUpdatesOptions } from './pluginUpdates';
+import { PluginVersionSyncHost } from './pluginVersionSync';
+import { ProfileSyncHost, runProfileSyncCommand } from './profileSync';
+import { sendFile } from '../sessionMove/transfer';
 import { ProfileSyncCoordinator, type ProfileSyncPeer } from './profileSyncCoordinator';
 import { defaultSourceReader, githubReader, type HttpFetch } from './pluginSources';
 import { readProfileSync, writeProfileSync } from './profileSyncFile';
@@ -108,18 +110,38 @@ function tree(root: string): Map<string, string> {
 }
 
 /** Profile sync on one computer, as ipc/profiles.ts builds it: updates run under its lock and record there. */
-function syncHost(paneDir: string, id = 'a-id', name = 'studio'): ProfileSyncHost {
+function syncHost(paneDir: string, id = 'a-id', name = 'studio'): PluginVersionSyncHost {
+  return new PluginVersionSyncHost({ paneDir, machine: () => id, name: () => name, bundle });
+}
+
+/** A computer on an older Pane: Phase 1's profile sync, which installs whatever save arrives. */
+function olderHost(paneDir: string, id = 'b-id', name = 'build'): ProfileSyncHost {
   return new ProfileSyncHost({ paneDir, machine: () => id, name: () => name, bundle });
 }
 
+/** An older Pane's desktop sending `from`'s save of a plugin to `to`, as its coordinator pushes (Sync now: `force`). */
+async function olderPush(from: ProfileSyncHost, to: ProfileSyncHost, plugin: string, force: boolean) {
+  const exported = await from.export(plugin);
+  try {
+    const request: Parameters<ProfileSyncHost['apply']>[0] = { plugin, record: exported.record, force };
+    if (exported.transferId && exported.pack) {
+      request.pack = await sendFile({ write: write => to.write(write) }, exported.transferId, exported.pack.path, from.packFile(exported.transferId));
+      request.transferId = exported.transferId;
+    }
+    return await to.apply(request);
+  } finally {
+    if (exported.transferId) await from.discard(exported.transferId);
+  }
+}
+
 /** How the desktop reaches another computer: its daemon's commands, with answers as JSON on the wire. */
-function peer(name: string, host: ProfileSyncHost, paneDir: string): ProfileSyncPeer {
+function peer(name: string, host: ProfileSyncHost): ProfileSyncPeer {
   return {
     key: `machine-${name}`,
     name,
     async invoke(channel, args) {
       // As ipc/profiles.ts routes another computer's calls.
-      const answer = await runProfileSyncCommandKeepingVersions(host, agentFarmConfigRoot(paneDir), channel, JSON.parse(JSON.stringify(args[0] ?? null)));
+      const answer = await runProfileSyncCommand(host, channel, JSON.parse(JSON.stringify(args[0] ?? null)));
       return JSON.parse(JSON.stringify(answer ?? null));
     },
   };
@@ -354,47 +376,128 @@ describe('PluginUpdates (T-164 P-4..P-6)', { timeout: 120_000 }, () => {
     expect(receipt(paneDir, 'orchestra').source.commit).toBe(second);
   });
 
-  it('an Update and a Roll back stay on this computer: the linked computer keeps its version, now and on later syncs (P-3, D-517)', async () => {
-    const { paneDir, source, first, host, updates } = await setUp();
+  /** `orchestra` on two computers: installed on A, synced to B, then a newer commit in its source. */
+  async function twoComputers(options: { older?: boolean } = {}) {
+    const a = await setUp();
     const other = tempDir();
-    const otherHost = syncHost(other, 'b-id', 'build');
-    const desktop = new ProfileSyncCoordinator({ local: host, peers: () => [peer('build', otherHost, other)], machine: () => 'a-id' });
-    const otherDesktop = new ProfileSyncCoordinator({ local: otherHost, peers: () => [peer('studio', host, paneDir)], machine: () => 'b-id' });
-    // Installing the plugin reaches the other computer, as before.
+    const otherHost = options.older ? olderHost(other) : syncHost(other, 'b-id', 'build');
+    const desktop = new ProfileSyncCoordinator({ local: a.host, peers: () => [peer('build', otherHost)], machine: () => 'a-id' });
     await desktop.syncNow();
-    const marker = () => readFileSync(path.join(agentFarmConfigRoot(other), 'plugins', 'orchestra', 'agents', 'overseer.md'), 'utf8');
-    expect(marker()).toContain('APPLE');
+    const read = (paneDir: string) => readFileSync(path.join(agentFarmConfigRoot(paneDir), 'plugins', 'orchestra', 'agents', 'overseer.md'), 'utf8');
+    expect(read(other)).toContain('APPLE');
+    const second = await a.source.commit('second', pluginFiles('orchestra', '0.1.12', 'BANANA'));
+    await a.updates.check();
+    /** A title set on a computer: a new save of the plugin there. */
+    const retitle = async (paneDir: string, host: ProfileSyncHost, title: string) => {
+      writeFiles(path.join(agentFarmConfigRoot(paneDir), 'profile-overrides', 'orchestra'), { 'overseer.json': JSON.stringify({ title }) });
+      await host.recordChange();
+    };
+    const title = (paneDir: string) => readFileSync(path.join(agentFarmConfigRoot(paneDir), 'profile-overrides', 'orchestra', 'overseer.json'), 'utf8');
+    return { ...a, other, otherHost, desktop, second, marker: () => read(other), here: () => read(a.paneDir), retitle, title };
+  }
+
+  it('an Update stays on this computer: the linked computer keeps its version through sync and Sync now (P-3, D-517)', async () => {
+    const { paneDir, host, updates, other, otherHost, desktop, second, marker } = await twoComputers();
     const installed = await syncRecord(paneDir, 'orchestra');
-    const second = await source.commit('second', pluginFiles('orchestra', '0.1.12', 'BANANA'));
-    await updates.check();
     expect((await updates.update('orchestra')).results[0].ok).toBe(true);
     // The record has the new files' hash and source commit but is the same save, so nothing travels.
     const updated = await syncRecord(paneDir, 'orchestra');
     expect(updated?.hash).not.toBe(installed?.hash);
-    expect(updated?.source).toEqual({ repository: source.dir, commit: second });
     expect(sameSave(updated, installed)).toBe(true);
     await desktop.syncNow();
-    await otherDesktop.syncNow();
+    await new ProfileSyncCoordinator({ local: otherHost, peers: () => [peer('studio', host)], machine: () => 'b-id' }).syncNow();
     expect(marker()).toContain('APPLE');
-    // An older Pane's Sync now sends its same save again; this computer's version stays (without the
-    // rule the apply would go ahead, and fail here as it carries no files).
-    const older = await runProfileSyncCommandKeepingVersions(host, agentFarmConfigRoot(paneDir), PROFILE_SYNC_CHANNELS.apply, JSON.parse(JSON.stringify({ plugin: 'orchestra', record: await syncRecord(other, 'orchestra'), force: true })));
-    expect(older).toMatchObject({ applied: false });
     expect(receipt(paneDir, 'orchestra').source.commit).toBe(second);
-    // A later refresh sees no new save either.
     await host.state();
     expect(await syncRecord(paneDir, 'orchestra')).toEqual(updated);
+    expect((await syncRecord(other, 'orchestra'))?.source).toMatchObject({ commit: installed?.source && 'commit' in installed.source ? installed.source.commit : '' });
+  });
+
+  it('a title set after an Update reaches the linked computer without the version (review 2)', async () => {
+    const { paneDir, host, updates, other, desktop, second, marker, here, retitle, title } = await twoComputers();
+    expect((await updates.update('orchestra')).results[0].ok).toBe(true);
+    await retitle(paneDir, host, 'Night watch');
+    await desktop.request();
     await desktop.syncNow();
+    // The title arrived; the version didn't (without the fix the save carried BANANA's files and B installed them).
+    expect(title(other)).toContain('Night watch');
     expect(marker()).toContain('APPLE');
-    // Roll back stays here too, with its skipped version.
+    expect(here()).toContain('BANANA');
+    expect(receipt(paneDir, 'orchestra').source.commit).toBe(second);
+    // B's record is A's save, with B's own hash, so neither computer sees a new save afterwards.
+    const a = await syncRecord(paneDir, 'orchestra');
+    const b = await syncRecord(other, 'orchestra');
+    expect(sameSave(a, b)).toBe(true);
+    await desktop.syncNow();
+    expect(sameSave(await syncRecord(paneDir, 'orchestra'), await syncRecord(other, 'orchestra'))).toBe(true);
+    expect(marker()).toContain('APPLE');
+    expect(here()).toContain('BANANA');
+  });
+
+  it('a computer that missed the save before an Update gets it without the version (review 2)', async () => {
+    const { paneDir, host, updates, other, otherHost, marker, retitle, title } = await twoComputers();
+    // B is offline: A's title and then A's Update happen without it.
+    const alone = new ProfileSyncCoordinator({ local: host, peers: () => [], machine: () => 'a-id' });
+    await retitle(paneDir, host, 'Pager duty');
+    await alone.syncNow();
+    expect((await updates.update('orchestra')).results[0].ok).toBe(true);
+    // B is back: the save it missed arrives, with the version B has.
+    await new ProfileSyncCoordinator({ local: host, peers: () => [peer('build', otherHost)], machine: () => 'a-id' }).syncNow();
+    expect(title(other)).toContain('Pager duty');
+    expect(marker()).toContain('APPLE');
+    // B's own desktop reading A gets the same.
+    await new ProfileSyncCoordinator({ local: otherHost, peers: () => [peer('studio', host)], machine: () => 'b-id' }).syncNow();
+    expect(marker()).toContain('APPLE');
+  });
+
+  it('a computer on an older Pane keeps its version, and its Sync now leaves no pack behind here (review 2)', async () => {
+    const { paneDir, host, updates, other, otherHost, marker, here, retitle, title } = await twoComputers({ older: true });
+    expect((await updates.update('orchestra')).results[0].ok).toBe(true);
+    await retitle(paneDir, host, 'Night watch');
+    // The older Pane's desktop pulls A's new save: the shared version's files, not A's update.
+    await new ProfileSyncCoordinator({ local: otherHost, peers: () => [peer('studio', host)], machine: () => 'b-id' }).syncNow();
+    expect(title(other)).toContain('Night watch');
+    expect(marker()).toContain('APPLE');
+    // This Pane's desktop sends it the same way.
+    await retitle(paneDir, host, 'Night watch 2');
+    await new ProfileSyncCoordinator({ local: host, peers: () => [peer('build', otherHost)], machine: () => 'a-id' }).syncNow();
+    expect(title(other)).toContain('Night watch 2');
+    expect(marker()).toContain('APPLE');
+    // The older Pane's Sync now pushes its same save (with a pack) here: A keeps its version, and the
+    // arrived pack is removed.
+    const result = await olderPush(otherHost, host, 'orchestra', true);
+    expect(result.applied).toBe(false);
+    expect(here()).toContain('BANANA');
+    expect(readdirSync(path.join(agentFarmConfigRoot(paneDir), 'drafts', '.incoming'))).toEqual([]);
+    // B saves a new title: it arrives here, and A still keeps its version.
+    writeFiles(path.join(agentFarmConfigRoot(other), 'profile-overrides', 'orchestra'), { 'overseer.json': JSON.stringify({ title: 'From B' }) });
+    await otherHost.recordChange();
+    expect((await olderPush(otherHost, host, 'orchestra', false)).applied).toBe(true);
+    expect(title(paneDir)).toContain('From B');
+    expect(here()).toContain('BANANA');
+    expect(readdirSync(path.join(agentFarmConfigRoot(paneDir), 'drafts', '.incoming'))).toEqual([]);
+  });
+
+  it('a Roll back stays on this computer, and its skipped version reaches the linked computer (review 2)', async () => {
+    const { paneDir, source, first, updates, other, otherHost, desktop, second, marker, here } = await twoComputers();
+    // B confirmed the update on its own.
+    const otherUpdates = new PluginUpdates({ configRoot: agentFarmConfigRoot(other), host: otherHost, bundle, log: () => undefined });
+    await otherUpdates.check();
+    expect((await otherUpdates.update('orchestra', second)).results[0].ok).toBe(true);
+    expect(marker()).toContain('BANANA');
+    expect((await updates.update('orchestra')).results[0].ok).toBe(true);
     expect((await updates.rollback('orchestra')).results[0].ok).toBe(true);
     const rolled = await syncRecord(paneDir, 'orchestra');
-    expect(sameSave(rolled, installed)).toBe(true);
     expect(rolled?.skipped).toEqual([second]);
     expect(rolled?.source).toEqual({ repository: source.dir, commit: first });
     await desktop.syncNow();
-    expect(marker()).toContain('APPLE');
-    expect((await syncRecord(other, 'orchestra'))?.source).toEqual({ repository: source.dir, commit: first });
+    // The skipped version is shared; the version isn't: B stays on the update it confirmed.
+    expect((await syncRecord(other, 'orchestra'))?.skipped).toEqual([second]);
+    expect(marker()).toContain('BANANA');
+    expect((await syncRecord(other, 'orchestra'))?.source).toEqual({ repository: source.dir, commit: second });
+    expect(here()).toContain('APPLE');
+    // Back on the shared version, A keeps no copy of it any more.
+    expect(existsSync(path.join(agentFarmConfigRoot(paneDir), 'sync-base', 'orchestra'))).toBe(false);
   });
 
   it('keeps credentials in a source URL out of the log (review)', async () => {
@@ -407,6 +510,54 @@ describe('PluginUpdates (T-164 P-4..P-6)', { timeout: 120_000 }, () => {
     expect(logged.join('\n')).not.toContain('ghp_secret');
     expect(redactCredentials('ssh://git:pw@host/x and https://host/y')).toBe('ssh://***@host/x and https://host/y');
   });
+
+  it('keeps credentials out of a failed fetch\'s reason, log and stored run, for a repository with one path segment (review 2)', async () => {
+    const logged: string[] = [];
+    const { paneDir, first } = await setUp();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    const repository = 'https://pane-bot:ghp_secret@example.com/orchestra';
+    await record(paneDir, 'orchestra', { managedBy: 'plugin', source: { repository, commit: first } });
+    const target = 'b'.repeat(40);
+    writeFileSync(path.join(configRoot, 'updates.json'), JSON.stringify({ version: 1, heads: { orchestra: { from: { commit: first }, to: { version: '0.1.12', commit: target }, changes: [], bundled: false } }, failed: {}, versions: {}, upstream: {}, skipped: {} }));
+    // No network: the fetch fails as Git reports it, naming the URL with its credentials.
+    const git: PluginUpdatesOptions['git'] = async (args, options) => {
+      if (args[0] === 'fetch') throw new Error(`fatal: unable to access '${repository}/': Could not resolve host: example.com`);
+      return runGit(args, options);
+    };
+    const updates = new PluginUpdates({ configRoot, host: syncHost(paneDir), bundle, git, log: line => logged.push(line) });
+    expect((await updates.state()).updates[0].source).not.toMatch(/ghp_secret|pane-bot/);
+    const run = await updates.update('orchestra', target);
+    expect(run.results[0].ok).toBe(false);
+    const surfaced = [run.results[0].reason ?? '', logged.join('\n'), readFileSync(path.join(configRoot, 'updates.json'), 'utf8'), JSON.stringify(await updates.state())].join('\n');
+    expect(surfaced).toContain('example.com');
+    expect(surfaced).not.toMatch(/ghp_secret|pane-bot/);
+    expect(redactCredentials('from pane-bot:ghp_secret@example.com/orchestra (x)')).toBe('from ***@example.com/orchestra (x)');
+  });
+
+  it('greenfield installs only the bundle the person confirmed: a newer Pane\'s bundle isn\'t installed under an older candidate (review 2)', async () => {
+    const paneDir = tempDir();
+    await installBundledAgentFarm({ paneDir, profiles: true, log: () => undefined });
+    const root = tempDir();
+    cpSync(path.join(bundle!.root, 'plugins'), path.join(root, 'plugins'), { recursive: true });
+    const manifestFile = path.join(root, 'plugins', 'greenfield', 'plugin.yaml');
+    const shipped = readFileSync(manifestFile, 'utf8');
+    const installedVersion = () => JSON.parse(readFileSync(path.join(agentFarmConfigRoot(paneDir), '.plugins', 'greenfield.json'), 'utf8')).version;
+    const before = installedVersion();
+    const updates = new PluginUpdates({ configRoot: agentFarmConfigRoot(paneDir), host: syncHost(paneDir), bundle: { ...bundle!, root }, log: () => undefined });
+    writeFileSync(manifestFile, shipped.replace(/version: .*/, 'version: 0.1.99'));
+    const offered = (await updates.check()).updates[0];
+    expect(offered.to.version).toBe('0.1.99');
+    // Pane restarts into a build that ships 0.2.0, before its check: the stored candidate is still 0.1.99.
+    writeFileSync(manifestFile, shipped.replace(/version: .*/, 'version: 0.2.0'));
+    await expect(updates.update('greenfield', offered.to.commit)).rejects.toMatchObject({ code: 'PLUGIN_UPDATE_CHANGED' });
+    expect(installedVersion()).toBe(before);
+    expect(existsSync(path.join(agentFarmConfigRoot(paneDir), 'versions', 'greenfield', offered.to.commit))).toBe(false);
+    // The next check offers the bundle this Pane has, and that installs.
+    const now = (await updates.check()).updates[0];
+    expect(now.to.version).toBe('0.2.0');
+    expect((await updates.update('greenfield', now.to.commit)).results[0]).toMatchObject({ ok: true, to: { version: '0.2.0' } });
+    expect(installedVersion()).toBe('0.2.0');
+  }, 120_000);
 
   it('names the file a failed check points at', () => {
     expect(failedFile('profiles/overseer.yaml: skill "page" is named but skills/page/SKILL.md is missing')).toBe('profiles/overseer.yaml');

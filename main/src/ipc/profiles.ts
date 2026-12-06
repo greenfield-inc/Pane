@@ -6,10 +6,11 @@ import { PROFILE_SYNC_CHANGED_EVENT, PROFILE_SYNC_CHANNELS } from '../../../shar
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getPaneEventSink } from '../core/runtime';
 import { ProfileEditor, parseYaml } from '../services/agentFarm/profileEditor';
-import { ProfileSyncHost, profilesOffError } from '../services/agentFarm/profileSync';
+import { profilesOffError, runProfileSyncCommand } from '../services/agentFarm/profileSync';
 import { ProfileSyncCoordinator, type ProfileSyncPeer } from '../services/agentFarm/profileSyncCoordinator';
 import { profilesOn } from '../services/agentFarm/profilesFeature';
-import { PluginUpdates, runProfileSyncCommandKeepingVersions, scheduleUpdateChecks } from '../services/agentFarm/pluginUpdates';
+import { PluginUpdates, scheduleUpdateChecks } from '../services/agentFarm/pluginUpdates';
+import { PluginVersionSyncHost } from '../services/agentFarm/pluginVersionSync';
 import { agentFarmConfigRoot } from '../services/agentFarm/bundledAgentFarm';
 import { PLUGIN_UPDATES_CHANGED_EVENT, pluginUpdateTargetSchema } from '../../../shared/types/pluginUpdates';
 import type { MachineConnections } from '../services/machineConnections';
@@ -43,7 +44,7 @@ const SESSION_SYNC_WAIT_MS = 10_000;
 
 /** This computer's profile sync: its own records and packs, and (on a desktop) the sync across computers. */
 interface ProfileSyncService {
-  host: ProfileSyncHost;
+  host: PluginVersionSyncHost;
   coordinator: ProfileSyncCoordinator;
   /** Update checks, Update and Roll back (T-164 P-4..P-6). */
   updates: PluginUpdates;
@@ -88,7 +89,8 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   const name = () => computerName() || 'this computer';
   const machineId = () => services.configManager?.getConfig().machineId ?? 'unknown';
   let machines: MachineConnections | null = null;
-  const host = new ProfileSyncHost({
+  // A plugin managed by its source keeps its version on each computer through sync (T-164 P-3, D-517).
+  const host = new PluginVersionSyncHost({
     paneDir,
     machine: machineId,
     name,
@@ -292,7 +294,7 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
       if (!profilesOn()) throw profilesOffError();
       const teammate = teammatePaneCaller();
       if (teammate) throw new PaneError('ERR_PROFILE_SYNC_TEAMMATE', `${teammate} asked to sync profiles with this computer, and profiles sync only between one person's own computers. Nothing was changed.`, 'Share a profile by sending its files instead.');
-      return runProfileSyncCommandKeepingVersions(host, agentFarmConfigRoot(paneDir), channel, request ?? null);
+      return runProfileSyncCommand(host, channel, request ?? null);
     });
   }
 }
