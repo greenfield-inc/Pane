@@ -10,6 +10,7 @@ import type { ProjectEnvironment } from '../../../../shared/types/panels';
 import { DEFAULT_SESSION_PROFILE } from '../../../../shared/types/sessionProfile';
 import { DEFAULT_PANE_CHAT_AGENT, newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
 import { useMachineStates } from '../../hooks/useMachineStates';
+import { isAllMachinesOn, useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useConfigStore } from '../../stores/configStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
@@ -325,7 +326,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     return () => window.removeEventListener('keydown', leaveOnEscape, true);
   }, []);
 
-  // Run on: the machine you created on last, while it can take a create; else this computer.
+  // Run on: the sidebar's machine; under All machines, the machine you created on last while it
+  // can take a create, else this computer.
+  const allMachines = useAllMachinesStore(isAllMachinesOn);
   const states = useMachineStates();
   const currentId = entries.find(entry => entry.active)?.id ?? LOCAL_MACHINE_ID;
   const machines = useMemo(() => newMachines(states ?? [], entries, currentId), [states, entries, currentId]);
@@ -333,7 +336,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [pickedId, setPickedId] = useState<string | null>(() => fromProject ? currentId : null);
   // The draft stays on the machine it was shown with: once the list is known, the default is fixed,
   // and a machine that drops offline holds Create until it is back or another is picked (F-1).
-  const startingId = startingNewMachineId(machines);
+  const startingId = startingNewMachineId(machines, { allMachines });
   useEffect(() => {
     if (pickedId === null && states !== null && startingId) setPickedId(startingId);
   }, [pickedId, states, startingId]);
