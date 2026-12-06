@@ -1,5 +1,7 @@
+import { realpathSync } from 'fs';
+import path from 'path';
 import {
-  client, methods, RequestError, type ClientConnection, type ContentBlock, type CreateElicitationRequest, type CreateElicitationResponse,
+  client, methods, RequestError, type AvailableCommand, type ClientConnection, type ContentBlock, type CreateElicitationRequest, type CreateElicitationResponse,
   type ClientCapabilities, type InitializeResponse, type LoadSessionRequest, type LoadSessionResponse, type NewSessionRequest, type NewSessionResponse,
   type PromptResponse, type AnyMessage, type Stream, type RequestPermissionRequest, type SessionInfo, type SessionNotification, type RequestPermissionResponse, type SessionConfigOption, type SessionUpdate,
 } from '@agentclientprotocol/sdk';
@@ -32,11 +34,15 @@ export interface ChatTabRuntimeOptions {
   approveOnce?: () => boolean;
   /** Tell the agent Pane can run its terminal sign-in (ACP `auth.terminal`); only for agents launched as their own CLI. */
   terminalAuth?: boolean;
+  /** How the agent's command list marks a skill (the agents config's `chat.skills`). */
+  skills?: 'meta' | 'dollar';
   onApprovedOnce?: (request: RequestPermissionRequest) => void;
 }
 
 /** ACP's JSON-RPC code for "authentication required". */
 const AUTH_REQUIRED = RequestError.authRequired().code;
+/** ACP's JSON-RPC code for "resource not found": a load of a conversation the agent doesn't have. */
+const RESOURCE_NOT_FOUND = RequestError.resourceNotFound().code;
 const terminalSignIn = boundary.object({ args: boundary.optional(boundary.array(boundary.string)), env: boundary.optional(boundary.record(boundary.string)) });
 const rpcError = boundary.object({ code: boundary.number, message: boundary.optional(boundary.string), data: boundary.optional(boundary.json) });
 
@@ -64,7 +70,16 @@ const asyncTaskUpdate = boundary.object({
   asyncTaskId: boundary.string, taskType: boundary.optional(boundary.string), state: boundary.optional(boundary.string),
   name: boundary.optional(boundary.string), description: boundary.optional(boundary.string), canStop: boundary.optional(boundary.boolean),
 });
+/** claude-agent-acp's mark on a skill, for a client that announced the air extension. Its SKILL.md path stays here. */
+const skillMeta = boundary.object({ jetbrains: boundary.object({ air: boundary.object({ kind: boundary.literal('skill') }) }) });
 const stopResult = boundary.object({ stopped: boundary.optional(boundary.boolean) });
+/**
+ * ACP's steering extension (claude-agent-acp, codex-acp): delivers a message into the running turn,
+ * so the turn, its subagents and its background tasks go on. Advertised in `initialize`'s `_meta.steering`.
+ */
+const STEER = '_session/steering';
+const steeringMeta = boundary.object({ steering: boundary.object({ supported: boundary.optional(boundary.boolean) }) });
+const steerResult = boundary.object({ outcome: boundary.string });
 /**
  * The SDK refuses session updates outside the ACP schema, and claude-agent-acp's async
  * task updates are. They travel under a method of Pane's own, in place in the stream,
@@ -85,6 +100,12 @@ function withAsyncTasks(stream: Stream): Stream {
   };
 }
 type AsyncTaskUpdate = { sessionUpdate: string; asyncTaskId: string; taskType?: string; state?: string; name?: string; description?: string; canStop?: boolean };
+
+function normalizeFolder(folder: string): string {
+  try { folder = realpathSync.native(folder); }
+  catch { folder = path.resolve(folder); }
+  return process.platform === 'win32' ? folder.toLowerCase() : folder;
+}
 
 /**
  * One chat tab's ACP client connection to its adapter process. It never holds
@@ -125,6 +146,7 @@ export class ChatTabRuntime {
   supportsImages(): boolean { return this.initialization?.agentCapabilities?.promptCapabilities?.image === true; }
   canLoad(): boolean { return this.initialization?.agentCapabilities?.loadSession === true; }
   canList(): boolean { return Boolean(this.initialization?.agentCapabilities?.sessionCapabilities?.list); }
+  canSteer(): boolean { return decodeOptionalBoundary(this.initialization?._meta, steeringMeta)?.steering.supported === true; }
 
   /**
    * The agent's saved conversations in `cwd` (ACP session/list), following its cursor to the end.
@@ -132,6 +154,7 @@ export class ChatTabRuntime {
    */
   async list(cwd: string, limit = CHAT_CONVERSATION_LIMIT): Promise<{ sessions: SessionInfo[]; complete: boolean }> {
     if (!this.canList()) throw new PaneError('CHAT_LIST_UNSUPPORTED', 'This agent adapter cannot list saved conversations.', 'Update Pane, or keep working in this conversation.');
+    const target = normalizeFolder(cwd);
     const sessions: SessionInfo[] = [];
     const seen = new Set<string>();
     let cursor: string | undefined;
@@ -139,7 +162,10 @@ export class ChatTabRuntime {
     do {
       if (cursor) seen.add(cursor);
       const response = await this.bounded(this.agent().request(methods.agent.session.list, cursor ? { cwd, cursor } : { cwd })).catch(error => { throw chatFailure(error, { code: 'CHAT_LIST_FAILED', next: 'Try again, or keep working in this conversation.' }); });
-      sessions.push(...response.sessions);
+      for (const session of response.sessions) {
+        // Native ACP servers such as `agy acp` return conversations across all folders even when `cwd` is sent.
+        if (!session.cwd || normalizeFolder(session.cwd) === target) sessions.push(session);
+      }
       cursor = response.nextCursor ?? undefined;
     } while (cursor && !seen.has(cursor) && sessions.length < limit);
     const complete = !(cursor && !seen.has(cursor)) && sessions.length <= limit;
@@ -245,7 +271,9 @@ export class ChatTabRuntime {
     if (!this.canLoad()) throw new PaneError('CHAT_LOAD_UNSUPPORTED', 'This agent adapter cannot reopen a saved conversation.', 'Start a new chat tab, or update the adapter.');
     this.sessionId = request.sessionId;
     // History replay of a long session can take a while; it is bounded by the process, not a timer.
-    const response = await this.agent().request(methods.agent.session.load, request).catch(error => { throw chatFailure(error); });
+    const response = await this.agent().request(methods.agent.session.load, request).catch(error => {
+      throw chatFailure(error, decodeOptionalBoundary(error, rpcError)?.code === RESOURCE_NOT_FOUND ? { code: 'CHAT_CONVERSATION_NOT_FOUND', next: 'Press Restart.' } : undefined);
+    });
     this.configOptions = response.configOptions ?? [];
     this.options.onState();
     return response;
@@ -262,6 +290,17 @@ export class ChatTabRuntime {
       this.running = false;
       this.options.onState();
     }
+  }
+
+  /**
+   * Delivers `content` into the running turn: `injected`. `promptRequired` when no turn is running,
+   * so the caller sends it as a prompt; anything else (codex-acp's `failed`) delivered nothing.
+   */
+  async steer(content: ContentBlock[]): Promise<string> {
+    if (!this.sessionId) throw new PaneError('CHAT_NOT_READY', 'The conversation has not started yet. Nothing was sent.', 'Wait for the tab to finish starting.');
+    const result = await this.bounded(this.agent().request(STEER, { sessionId: this.sessionId, prompt: content, _meta: { steering: { idleBehavior: 'promptRequired' } } }))
+      .catch(error => { throw chatFailure(error, { code: 'CHAT_STEER_FAILED', next: 'The message stays queued and is sent when the turn ends.' }); });
+    return decodeBoundary(result, steerResult).outcome;
   }
 
   async cancel(): Promise<void> {
@@ -368,10 +407,19 @@ export class ChatTabRuntime {
     if (update.sessionUpdate === 'config_option_update') { this.configOptions = update.configOptions; this.options.onState(); }
     if (update.sessionUpdate === 'usage_update') { this.contextUsage = { used: update.used, size: update.size }; this.options.onState(); }
     if (update.sessionUpdate === 'available_commands_update') {
-      this.availableCommands = update.availableCommands.map(command => ({ name: command.name, description: command.description, hint: command.input && 'hint' in command.input ? command.input.hint : undefined }));
+      this.availableCommands = update.availableCommands.map(command => {
+        const entry: ChatTabCommand = { name: command.name, description: command.description, hint: command.input && 'hint' in command.input ? command.input.hint : undefined };
+        if (this.marksSkill(command)) entry.skill = true;
+        return entry;
+      });
       this.options.onState();
     }
     this.options.onUpdate(update);
+  }
+
+  private marksSkill(command: AvailableCommand): boolean {
+    if (this.options.skills === 'dollar') return command.name.startsWith('$');
+    return this.options.skills === 'meta' && decodeOptionalBoundary(command._meta, skillMeta) !== undefined;
   }
 
   /**

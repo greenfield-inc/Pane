@@ -12,6 +12,19 @@
  */
 import { create } from 'zustand';
 import { useNavigationStore } from '../stores/navigationStore';
+import { useProfilesStore } from '../stores/profilesStore';
+import { holdCursorThroughSwitch, machineSwitchInFlight, releaseSwitchCursorHold } from './switchCursorHold';
+import {
+  SESSION_CURSOR_ATTRIBUTE,
+  SESSION_CURSOR_MACHINE_ATTRIBUTE,
+  cursorFollowEnabled,
+  pauseSessionCursor,
+  pendingCursorSession,
+  settleSessionCursor,
+  showSessionAtCursor,
+  windowMachineId,
+} from './sessionCursor';
+import { engageKey, engageRemoteSession, holdRemoteText, onEngageSwitch, takesTyping, useRemoteEngage } from './remoteEngage';
 import {
   sidebarListKey,
   stepStop,
@@ -177,6 +190,39 @@ function focusInside(container: HTMLElement): boolean {
   return document.activeElement === container;
 }
 
+// --- Tiled Sessions (T-45) ---
+
+/**
+ * The focused tile of the Session layout, if Sessions are shown. Focus that
+ * enters any other tile selects that tile's Session, so whatever Enter or a
+ * tab key moves focus to is looked for only inside this one. A Session shown
+ * beside something else (an approval's origin, `data-session-inline`) is not
+ * a layout tile.
+ */
+const LAYOUT_TILE = '[data-session-tile]:not([data-session-inline])';
+
+function focusedSessionTile(): HTMLElement | null {
+  return queryShown(`${LAYOUT_TILE}[data-session-focused="true"]`)[0] ?? null;
+}
+
+/** Whether `element` belongs to `tile` itself, not to a Session shown inside it. */
+function ownedBy(tile: HTMLElement, element: Element): boolean {
+  return element.closest('[data-session-tile]') === tile;
+}
+
+/** A main-area split that holds the focus of its view (relative to the main region). */
+const FOCUSED_SPLIT = '[data-panel-group-id][data-group-focused="true"]';
+
+/**
+ * The shown elements of the main area matching `selector` (relative to the
+ * main region): within the focused Session tile when Sessions are tiled.
+ */
+function inMainArea(selector: string): HTMLElement[] {
+  const tile = focusedSessionTile();
+  const found = queryShown(`[data-focus-region="main"] ${selector}`);
+  return tile ? found.filter(element => ownedBy(tile, element)) : found;
+}
+
 function sidebarItems(): HTMLElement[] {
   return sortedByDocument(queryShown('[data-sidebar-item]'));
 }
@@ -238,12 +284,26 @@ export function stepFocus(delta: 1 | -1): void {
   if (target) focusStop(target);
 }
 
-/** Into the main area from the sidebar (Enter on a row): its focused group. */
+/**
+ * Into the main area from the sidebar (Enter on a row): its focused group.
+ *
+ * With Sessions tiled, only the focused tile holds what Enter just opened, and
+ * focusing any other tile selects that tile's Session (T-45). While the opened
+ * Session is still loading its tile has no group yet, so focus waits on the
+ * tile itself (not its first control, the tile's close button) rather than
+ * going to the first group on screen, which is another Session's.
+ */
 function focusMainArea(): void {
-  const stops = collectFocusStops();
+  const tile = focusedSessionTile();
+  const stops = collectFocusStops().filter(stop => !tile || ownedBy(tile, stop.ref));
   const target = stops.find(stop => stop.kind === 'group' && stop.preferred)
     ?? stops.find(stop => stop.kind === 'group' || stop.kind === 'main' || stop.kind === 'approvals');
-  if (target) focusStop(target);
+  if (target) {
+    focusStop(target);
+  } else if (tile) {
+    if (!tile.hasAttribute('tabindex')) tile.setAttribute('tabindex', '-1');
+    tile.focus({ preventScroll: true });
+  }
 }
 
 /**
@@ -254,7 +314,7 @@ export function focusActiveTabSoon(): void {
   const from = document.activeElement;
   if (from && from !== document.body && regionOf(from) !== 'main') return;
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    const group = queryShown('[data-focus-region="main"] [data-panel-group-id][data-group-focused="true"]')[0];
+    const group = inMainArea(FOCUSED_SPLIT)[0];
     if (group) focusInside(group);
   }));
 }
@@ -278,7 +338,9 @@ export function approvalColumnTabCount(column: HTMLElement): number {
 /**
  * The tab keys (next, previous, a number) show another of the column's tabs:
  * Decide, Summary, the references, the origin chat. Focus stays
- * in the column; if it was in the tab that went away, it lands on the column.
+ * in the column; if it was in the tab that went away, it lands on the tab
+ * just shown, so the next tab key still reaches Pane (a Summary frame or a
+ * page would keep it).
  */
 export function showApprovalColumnTab(column: HTMLElement, pick: (current: number, count: number) => number): void {
   const tabs = approvalColumnTabs(column);
@@ -286,7 +348,9 @@ export function showApprovalColumnTab(column: HTMLElement, pick: (current: numbe
   if (!next) return;
   next.click();
   requestAnimationFrame(() => {
-    if (column.isConnected && !column.contains(document.activeElement)) focusInside(column);
+    if (!column.isConnected || column.contains(document.activeElement)) return;
+    if (next.isConnected) next.focus({ preventScroll: true });
+    else focusInside(column);
   });
 }
 
@@ -438,6 +502,12 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
     sidebarCursor = next;
     next.focus({ preventScroll: false });
     next.scrollIntoView({ block: 'nearest' });
+    // Arrow keys open chat Sessions (T-87): the row's Session shows, and focus stays here.
+    if (cursorFollowEnabled()) {
+      const sessionId = next.getAttribute(SESSION_CURSOR_ATTRIBUTE);
+      if (sessionId) showSessionAtCursor(sessionId, next.getAttribute(SESSION_CURSOR_MACHINE_ATTRIBUTE) ?? undefined);
+      else pauseSessionCursor();
+    }
   };
 
   switch (sidebarListKey(event.key)) {
@@ -477,19 +547,33 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
       if (parent) moveTo(parent);
       return;
     }
-    case 'Enter':
+    case 'Enter': {
       event.preventDefault();
       releaseCursorHold?.();
+      releaseSwitchCursorHold();
       item.click();
-      // A toggle (a project or section) stays in the list; a row opens its work.
-      if (item.hasAttribute('aria-expanded')) refocus(item);
-      else requestAnimationFrame(() => requestAnimationFrame(() => {
+      const intoWork = () => {
         focusMainArea();
         // A chat that is still loading takes focus into its message box once it shows (D-328).
         const chat = chatShownInFocusedSplit();
         if (chat !== null) focusChatSoon(chat);
-      }));
+      };
+      // A toggle (a project or section) stays in the list; a row opens its work.
+      if (item.hasAttribute('aria-expanded')) { refocus(item); return; }
+      // A row on another machine: the cursor stays in the list until the switch lands (D-6).
+      const switching = machineSwitchInFlight();
+      if (switching) {
+        holdCursorThroughSwitch({
+          switching,
+          cursor: () => sidebarCursor,
+          findByKey: key => document.querySelector<HTMLElement>(`[data-sidebar-key="${CSS.escape(key)}"]`),
+          onLanded: () => requestAnimationFrame(() => requestAnimationFrame(intoWork)),
+        });
+        return;
+      }
+      requestAnimationFrame(() => requestAnimationFrame(intoWork));
       return;
+    }
     case ' ':
       event.preventDefault();
       holdSidebarCursor();
@@ -499,16 +583,47 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
     case 'Escape': {
       // In Approvals, Esc goes back to where you were before Approvals (D-251).
       if (useNavigationStore.getState().activeView === 'notify') return;
+      // On an open profile, Esc returns to the Profiles list, as it does from the tab (#1789 review F-5).
+      if (useNavigationStore.getState().activeView === 'profiles' && useProfilesStore.getState().place.level === 'profile') return;
       event.preventDefault();
       releaseCursorHold?.();
+      releaseSwitchCursorHold();
       const back = returnTarget;
       if (back?.isConnected && regionOf(back) !== 'sidebar') back.focus({ preventScroll: true });
       else focusMainArea();
       return;
     }
-    default:
+    default: {
+      // Typing on another machine's Session row starts its message (T-132): the key goes into that
+      // Session's box, which takes focus, and the Session engages there.
+      const machineId = item.getAttribute(SESSION_CURSOR_MACHINE_ATTRIBUTE);
+      const sessionId = item.getAttribute(SESSION_CURSOR_ATTRIBUTE);
+      if (event.key.length === 1 && cursorFollowEnabled() && sessionId && machineId && takesTyping({ machineId, sessionId }, windowMachineId())) {
+        event.preventDefault();
+        const target = { machineId, sessionId };
+        holdRemoteText(target, (useRemoteEngage.getState().held[engageKey(target)]?.text ?? '') + event.key);
+        engageRemoteSession(target, 'type');
+        return;
+      }
+      // Typing on the row settles what the cursor shows (T-87); the key keeps its own meaning.
+      if (event.key.length === 1 && pendingCursorSession()) settleSessionCursor();
+    }
   }
 }
+
+// A switch a 1 s rest started keeps the cursor in the list as Enter's does (D-6), and leaves it
+// there when it lands: the person was only looking (T-132).
+onEngageSwitch((cause) => {
+  if (cause !== 'rest') return;
+  const switching = machineSwitchInFlight();
+  if (!switching || !sidebarCursor?.isConnected || document.activeElement !== sidebarCursor) return;
+  holdCursorThroughSwitch({
+    switching,
+    cursor: () => sidebarCursor,
+    findByKey: key => document.querySelector<HTMLElement>(`[data-sidebar-key="${CSS.escape(key)}"]`),
+    onLanded: () => undefined,
+  });
+});
 
 // --- Enter goes to the chat (D-328) ---
 
@@ -523,8 +638,6 @@ const OWNS_ENTER = [
 const DIALOG = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
 const OVERLAY = `${DIALOG}, [role="menu"], [role="listbox"], [role="tree"], [role="grid"]`;
 
-const FOCUSED_SPLIT = '[data-focus-region="main"] [data-panel-group-id][data-group-focused="true"]';
-
 /** The message box of one chat tab, by its panel id. */
 function composerOf(panelId: string): HTMLElement | null {
   return queryShown(`[data-focus-region="main"] [data-chat-composer="${CSS.escape(panelId)}"]`)[0] ?? null;
@@ -536,8 +649,8 @@ function composerOf(panelId: string): HTMLElement | null {
  * back to the first chat in the main area.
  */
 function chatComposerOnScreen(): HTMLElement | null {
-  if (queryShown(FOCUSED_SPLIT).length > 0) return queryShown(`${FOCUSED_SPLIT} ${CHAT_COMPOSER}`)[0] ?? null;
-  return queryShown(`[data-focus-region="main"] ${CHAT_COMPOSER}`)[0] ?? null;
+  if (inMainArea(FOCUSED_SPLIT).length > 0) return inMainArea(`${FOCUSED_SPLIT} ${CHAT_COMPOSER}`)[0] ?? null;
+  return inMainArea(CHAT_COMPOSER)[0] ?? null;
 }
 
 /**
@@ -545,7 +658,7 @@ function chatComposerOnScreen(): HTMLElement | null {
  * null when it is something else, undefined when the tabs are not shown yet.
  */
 function chatShownInFocusedSplit(): string | null | undefined {
-  const tab = queryShown(`${FOCUSED_SPLIT} [role="tab"][aria-selected="true"][data-panel-id]`)[0];
+  const tab = inMainArea(`${FOCUSED_SPLIT} [role="tab"][aria-selected="true"][data-panel-id]`)[0];
   if (!tab) return undefined;
   return tab.getAttribute('data-panel-type') === 'chat' ? tab.getAttribute('data-panel-id') : null;
 }

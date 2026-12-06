@@ -98,6 +98,42 @@ const INSTALL_TIMEOUT_MS = 20 * 60_000;
 
 type ProjectContext = NonNullable<ReturnType<SessionManager['getProjectContextByProjectId']>>;
 
+/** Tells the person why a new worktree starts without the main checkout's node_modules. */
+function describeSkippedNodeModulesCopy(installCommand: string): string {
+  const packageManager = installCommand.split(' ')[0];
+  return `Not copying node_modules: ${packageManager} links it from its store during install`;
+}
+
+/** Tells the person why node_modules was copied although the project's package manager could have linked it. */
+export function describeInstallProgramNotRun(program: string, distribution: string | undefined): string[] {
+  if (!distribution) return [`${program} did not run, so node_modules was copied. Check that ${program} is installed and on the PATH`];
+  return [
+    `${program} did not run in the shell Pane uses for commands in ${distribution}, so node_modules was copied`,
+    `That shell does not read your profile, so ${program} installed with nvm, fnm, Volta or in ~/.local/bin is not found there. Install Node and ${program} for the whole system (for example in /usr/local/bin): sudo corepack enable, or sudo npm i -g ${program}`,
+  ];
+}
+
+/**
+ * pnpm exits with ERR_PNPM_IGNORED_BUILDS when dependencies have build scripts nobody approved.
+ * Returns the lines that say which packages and how to approve them, or null for another failure.
+ */
+export function ignoredBuildsLines(output: string): string[] | null {
+  if (!output.includes('ERR_PNPM_IGNORED_BUILDS')) return null;
+  // The names end at the sentence that follows them: `Ignored build scripts: esbuild@0.21.5, sharp. Run "pnpm approve-builds" ...`.
+  const listed = /Ignored build scripts:(.*)/.exec(output)?.[1] ?? '';
+  const names = listed
+    .split(/[,\s]+/)
+    .map(entry => entry.replace(/\.$/, '').replace(/(?!^)@[^@/]*$/, ''))
+    .filter(entry => /^(@[\w.-]+\/)?[\w.-]+$/.test(entry));
+  const cut = names.indexOf('Run');
+  const packages = [...new Set(cut === -1 ? names : names.slice(0, cut))];
+  const which = packages.length > 0 ? packages.join(', ') : 'some packages';
+  return [
+    `Dependency install failed: pnpm did not run the build scripts of ${which}, because nobody has approved them (ERR_PNPM_IGNORED_BUILDS)`,
+    `To approve them, run pnpm approve-builds in a terminal, or list them in pnpm-workspace.yaml under allowBuilds (onlyBuiltDependencies in pnpm 10), then run pnpm install`,
+  ];
+}
+
 /** One line summarizing worktree file sync failures, or null when nothing failed. */
 function describeFileSyncFailures(failures: WorktreeFileSyncFailure[]): string | null {
   if (failures.length === 0) return null;
@@ -552,12 +588,14 @@ export class TaskQueue {
     await this.writeSetupLines(sessionId, worktreePath, ctx, [`Setup failed: ${message}`]);
   }
 
-  /** File sync, dependency install, build script, then the session's own tool. */
-  private async runSetup(data: CreateSessionJob, session: Session, targetProject: Project, worktreePath: string, ctx: ProjectContext): Promise<void> {
-    const { prompt, permissionMode, toolType } = data;
-    const { sessionManager, claudeCodeManager } = this.options;
-
-    // Copy gitignored files (node_modules, .env, ...) before installing over them.
+  /**
+   * Pane's normal setup for a worktree: sync the ignored files the project lists, install
+   * dependencies, run the setup script. A Pane that moved here from another machine gets the same.
+   */
+  async runWorktreeSetup(session: Pick<Session, 'id'>, targetProject: Project, worktreePath: string, ctx: ProjectContext): Promise<void> {
+    const { sessionManager } = this.options;
+    // Copy gitignored files (.env, agent config, ...) before the install. node_modules is copied
+    // too, except where the install links it from the package manager's store (pnpm).
     const syncResult = await worktreeFileSyncService.syncWorktree(
       targetProject.path,
       worktreePath,
@@ -567,6 +605,17 @@ export class TaskQueue {
     );
     const syncWarning = describeFileSyncFailures(syncResult.failures);
     if (syncWarning) await this.writeSetupLines(session.id, worktreePath, ctx, [syncWarning]);
+    if (syncResult.nodeModulesCopySkipped && syncResult.installCommand) {
+      await this.writeSetupLines(session.id, worktreePath, ctx, [describeSkippedNodeModulesCopy(syncResult.installCommand)]);
+    }
+    if (syncResult.installProgramNotRun) {
+      await this.writeSetupLines(
+        session.id,
+        worktreePath,
+        ctx,
+        describeInstallProgramNotRun(syncResult.installProgramNotRun, ctx.commandRunner.wslContext?.distribution),
+      );
+    }
     if (syncResult.installCommand) {
       await this.installDependencies(session.id, syncResult.installCommand, worktreePath, ctx);
     }
@@ -615,6 +664,15 @@ export class TaskQueue {
       const buildResult = await sessionManager.runBuildScript(session.id, buildCommands, worktreePath, ctx.commandRunner);
       console.log(`[TaskQueue] Build script completed. Success: ${buildResult.success}`);
     }
+  }
+
+  /** File sync, dependency install, build script, then the session's own tool. */
+  private async runSetup(data: CreateSessionJob, session: Session, targetProject: Project, worktreePath: string, ctx: ProjectContext): Promise<void> {
+    const { prompt, permissionMode, toolType } = data;
+    const { sessionManager, claudeCodeManager } = this.options;
+
+    await this.runWorktreeSetup(session, targetProject, worktreePath, ctx);
+
 
     // Only start Claude if there's a prompt
     if (prompt && prompt.trim().length > 0) {
@@ -687,6 +745,8 @@ export class TaskQueue {
     await this.writeSetupLines(sessionId, worktreePath, ctx, [`Installing dependencies: ${installCommand}`]);
     const startedAt = Date.now();
     try {
+      // On Windows the executor starts the package manager by its full path from the PATH, so a
+      // tracked pnpm.cmd cannot run, and the install's own scripts see an ordinary environment.
       await ctx.commandRunner.execAsync(installCommand, worktreePath, { timeout: INSTALL_TIMEOUT_MS });
       const seconds = Math.round((Date.now() - startedAt) / 1000);
       await this.writeSetupLines(sessionId, worktreePath, ctx, [`Dependencies installed (${seconds} s)`]);
@@ -694,17 +754,20 @@ export class TaskQueue {
       // Best effort, as before: the Pane stays usable and the person can rerun the install.
       console.error(`[TaskQueue] Dependency install failed for session ${sessionId}:`, installError);
       let reason = 'unknown error';
+      let ignoredBuilds: string[] | null = null;
       try {
         const failure = decodeBoundary(installError, boundary.object({
           stderr: boundary.optional(boundary.string),
           stdout: boundary.optional(boundary.string),
           message: boundary.optional(boundary.string),
         }));
+        const output = `${failure.stderr ?? ''}\n${failure.stdout ?? ''}`;
+        ignoredBuilds = ignoredBuildsLines(output);
         reason = installError instanceof Error && 'code' in installError && installError.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
           ? `it printed more than ${COMMAND_OUTPUT_LIMIT / 1024 / 1024} MB of output`
-          : installFailureLine(`${failure.stderr ?? ''}\n${failure.stdout ?? ''}`) ?? firstLine(failure.message ?? reason);
+          : installFailureLine(output) ?? firstLine(failure.message ?? reason);
       } catch { /* "unknown error" still reports the failure. */ }
-      await this.writeSetupLines(sessionId, worktreePath, ctx, [`Dependency install failed: ${reason.slice(0, 200)}. Run ${installCommand} to retry.`]);
+      await this.writeSetupLines(sessionId, worktreePath, ctx, ignoredBuilds ?? [`Dependency install failed: ${reason.slice(0, 200)}. Run ${installCommand} to retry.`]);
     }
   }
 

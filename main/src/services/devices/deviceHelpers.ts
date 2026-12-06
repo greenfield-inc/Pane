@@ -4,8 +4,9 @@ import path from 'path';
 import { promisify } from 'util';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { hostCommand } from '../agentChat/hostCommand';
+import { besideItsNode, hostCommand } from '../agentChat/hostCommand';
 import { addDeviceHubPort, removeDeviceHubPort } from './deviceHubPorts';
+import type { EmulatorRequest } from './deviceService';
 
 const execFileAsync = promisify(execFile);
 
@@ -89,7 +90,7 @@ export class DeviceHelpers {
     const install = hostCommand(npm, ['install', '--prefix', folder, '--no-audit', '--no-fund', `--before=${RESOLVED_BEFORE}`,
       `agent-device@${DEVICE_HELPER_PINS.agentDevice}`, `expo-device-hub@${DEVICE_HELPER_PINS.hub}`], this.options.platform);
     try {
-      await execFileAsync(install.executable, install.args, { timeout: INSTALL_TIMEOUT_MS, windowsVerbatimArguments: install.windowsVerbatimArguments, maxBuffer: 16 * 1024 * 1024 });
+      await execFileAsync(install.executable, install.args, { env: besideItsNode(npm), timeout: INSTALL_TIMEOUT_MS, windowsVerbatimArguments: install.windowsVerbatimArguments, maxBuffer: 16 * 1024 * 1024 });
     } catch (cause) {
       rmSync(folder, { recursive: true, force: true });
       throw new PaneError('ERR_DEVICE_INSTALL_FAILED', `npm could not install Pane's device tools on ${this.options.machineName()}: ${reasonOf(cause)}. Nothing was installed.`, 'Check the network connection and that `npm install` works in a terminal, then try again.');
@@ -113,7 +114,7 @@ type HubDeviceAction =
   | { platform: 'ios' | 'android'; name: string; runtime: string; deviceType: string };
 
 /** A body for serve-emu's REST routes: a selected serial, a tap or swipe, a key, or nothing. */
-type EmulatorBody = { serial: string } | { x: number; y: number } | { x1: number; y1: number; x2: number; y2: number } | { key: 'home' | 'back' } | Record<string, never>;
+type EmulatorBody = { serial: string } | EmulatorRequest;
 
 /** The running device hub: loopback only, token required. The token never leaves this module's callers. */
 export interface RunningHub {

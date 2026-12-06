@@ -15,6 +15,7 @@ import {
   type CustomThemeState,
   type ThemeChoice,
 } from '../../../shared/types/customTheme';
+import type { ThemeCorners } from '../../../shared/theme/themeCatalog';
 import type { AppConfig } from '../types/config';
 
 /** The slice of ConfigManager the Custom theme needs: the selection lives in config.json. */
@@ -30,6 +31,17 @@ export interface CustomThemeSetRequest {
   colors?: Record<string, string | null>;
   /** Replaces the current CSS; empty text removes it. */
   css?: string;
+  /** The shape the window base follows; kept when unset. */
+  corners?: ThemeCorners;
+}
+
+/** A set request merged over the current theme, before checkCustomTheme accepts it. */
+interface CustomThemeCandidate {
+  base: Theme;
+  name?: string;
+  colors: Record<string, string>;
+  css?: string;
+  corners?: ThemeCorners;
 }
 
 const RELOAD_DEBOUNCE_MS = 100;
@@ -115,12 +127,14 @@ export class CustomThemeManager extends EventEmitter {
       if (value === null) delete colors[token];
       else colors[token] = value;
     }
-    const candidate = {
+    const corners = request.corners ?? current?.corners;
+    const candidate: CustomThemeCandidate = {
       base: request.base ?? current?.base ?? onScreen,
       ...(request.name !== undefined ? { name: request.name } : current?.name ? { name: current.name } : {}),
       colors,
       ...(request.css !== undefined ? { css: request.css } : current?.css ? { css: current.css } : {}),
     };
+    if (corners) candidate.corners = corners;
     const check = checkCustomTheme(candidate);
     if (!check.ok) {
       throw new PaneError('THEME_INVALID', `${check.reason} Nothing was changed.`, 'Fix that value and run `runpane theme set` again. `runpane theme read` lists the tokens, bases and selectors.');

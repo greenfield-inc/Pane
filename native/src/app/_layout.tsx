@@ -1,17 +1,38 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useIsFocused } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import * as SystemUI from 'expo-system-ui';
+import { useEffect, useState, type ReactNode } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
 import { DaemonProvider, queryClient } from '@/daemon';
+import { AndroidChrome } from '@/features/app/AndroidChrome';
+import { ReopenLastScreen } from '@/features/app/ReopenLastScreen';
+import { CheatSheet } from '@/features/controller/CheatSheet';
+import { ControllerInput } from '@/features/controller/ControllerInput';
+import { FocusRing, hideRingOnTouch } from '@/features/controller/FocusRing';
+import { AfterLaunch } from '@/features/launch/AfterLaunch';
+import { LaunchCover } from '@/features/launch/LaunchCover';
+import { LaunchReplay } from '@/features/launch/LaunchReplay';
+import { useLaunchDark } from '@/features/launch/launchStore';
+import { EdgeBack } from '@/features/layout/EdgeBack';
+import { WideFrame } from '@/features/layout/WideFrame';
+import { ScreenMotion } from '@/features/layout/ScreenMotion';
+import { useShowsBack, useWideLayout } from '@/features/layout/wideLayout';
+import { isOverlayRoute } from '@/features/app/reopenScreen';
 import { RelayComputerSync } from '@/features/hosts/RelayComputerSync';
 import { SharedCredentialSync } from '@/features/hosts/SharedCredentialSync';
 import { NotificationTapRouter, NotifyAlertCleanup } from '@/features/notifications/NotificationRouting';
 import { PushRegistrationSync } from '@/features/notifications/usePushSetup';
+import { ShareIntake } from '@/features/receive/ShareIntake';
+import { TerminalPrewarm } from '@/features/terminal/TerminalPrewarm';
+import { HoldMenuRouter } from '@/features/widgets/HoldMenuRouter';
+import { WidgetSnapshotSync } from '@/features/widgets/widgetSync';
 import { useTheme } from '@/theme';
+import { ActionMenuHost, ToastHost, useGlass } from '@/ui';
+import { ColumnActive } from '@/features/controller/focusContext';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -19,15 +40,32 @@ export { RouteErrorBoundary as ErrorBoundary } from '@/features/app/RouteErrorBo
 
 export default function RootLayout() {
   const theme = useTheme();
+  const launchDark = useLaunchDark();
   const hydrated = useHostsStore(state => state.hydrated);
   const hydrate = useHostsStore(state => state.hydrate);
   const activeHost = useActiveHost();
 
+  // The native splash leaves when the launch cover (its twin, drawn here) is on screen, not when the
+  // stores are read: hiding it before anything is drawn showed the window's bare background.
   useEffect(() => {
-    void hydrate().finally(() => SplashScreen.hideAsync());
+    void hydrate();
   }, [hydrate]);
+  // The first screen has drawn two frames after the commit that mounted it.
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    if (!hydrated) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setDrawn(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hydrated]);
 
-  if (!hydrated) return null;
+  // The window behind every screen: what shows under Android's navigation bar, behind a sheet's
+  // corners and while a screen resizes. The build sets it dark once; it follows the theme here.
+  const windowColor = theme.colors.background;
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(windowColor).catch(() => undefined);
+  }, [windowColor]);
 
   const base = theme.scheme === 'dark' ? DarkTheme : DefaultTheme;
   const navigationTheme = {
@@ -43,37 +81,74 @@ export default function RootLayout() {
   };
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider value={navigationTheme}>
-          <StatusBar style="auto" />
-          {activeHost ? (
-            <>
-              <DaemonProvider key={activeHost.id} profile={activeHost}>
-                <RootStack signedIn />
-                <NotifyAlertCleanup />
-                <RelayComputerSync />
-              </DaemonProvider>
-              <SharedCredentialSync />
-              <PushRegistrationSync />
-            </>
-          ) : (
-            <RootStack signedIn={false} />
-          )}
-          <NotificationTapRouter />
-        </ThemeProvider>
-      </QueryClientProvider>
+    <GestureHandlerRootView style={{ flex: 1 }} onStartShouldSetResponderCapture={hideRingOnTouch}>
+      {/* Light icons over the launch's dark (the cover, Launch D) in any theme; then the theme's own
+          base decides, not the system's: Folio stays light with the phone in dark. */}
+      <StatusBar style={launchDark || theme.scheme === 'dark' ? 'light' : 'dark'} />
+      {hydrated ? (
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider value={navigationTheme}>
+            {/* Android: a swipe from the window's left edge is Back, also with 3-button navigation. */}
+            <EdgeBack>
+            {activeHost ? (
+              <>
+                <DaemonProvider key={activeHost.id} profile={activeHost}>
+                  <WideFrame>
+                    <RootStack signedIn />
+                  </WideFrame>
+                  <TerminalPrewarm />
+                  <NotifyAlertCleanup />
+                  <RelayComputerSync />
+                </DaemonProvider>
+                <ReopenLastScreen hostId={activeHost.id} />
+                {/* Background upkeep starts once the first screen is up, so it never delays it. */}
+                <AfterLaunch>
+                  <SharedCredentialSync />
+                  <PushRegistrationSync />
+                </AfterLaunch>
+              </>
+            ) : (
+              <RootStack signedIn={false} />
+            )}
+            </EdgeBack>
+            <FocusRing scope="" />
+            <ControllerInput />
+            <CheatSheet />
+            <NotificationTapRouter />
+            <HoldMenuRouter />
+            <AfterLaunch>
+              <WidgetSnapshotSync />
+            </AfterLaunch>
+            {/* Over every screen: the app's one toast, and Android's long-press menu. */}
+            <ToastHost />
+            <ActionMenuHost />
+            <ShareIntake signedIn={!!activeHost} />
+            <AndroidChrome />
+            {/* Home's logo replays Launch D over everything, toasts and menus included. */}
+            <LaunchReplay />
+          </ThemeProvider>
+        </QueryClientProvider>
+      ) : null}
+      {/* The splash screen's twin, over everything from the first frame until the first screen has drawn. */}
+      <LaunchCover ready={drawn} />
     </GestureHandlerRootView>
   );
 }
 
 function RootStack({ signedIn }: { signedIn: boolean }) {
   const theme = useTheme();
+  // Beside the docked Home, a screen opened over "Nothing open" has nothing to go back to.
+  const headerBackVisible = useShowsBack() || !signedIn;
   // Settings screens sit on the grouped page color, header included.
   const grouped = { headerStyle: { backgroundColor: theme.colors.grouped }, headerShadowVisible: false, contentStyle: { backgroundColor: theme.colors.grouped } };
+  // Sheets are glass (Layers, muted): the screen behind shows through, stepped back (ScreenMotion).
+  const glass = useGlass();
+  const sheet = { presentation: 'formSheet', sheetGrabberVisible: true, sheetCornerRadius: theme.radius.hero, headerShown: false, contentStyle: { backgroundColor: glass.style.backgroundColor } } as const;
+  // Beside the docked Home, a screen that replaces another fades the old one out while the new one slides in (ScreenMotion).
+  const wide = useWideLayout(state => state.wide);
   return (
     // Swipe back from anywhere on the screen, not only the left edge.
-    <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal' }}>
+    <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="connect" options={{ headerShown: false }} />
       </Stack.Protected>
@@ -81,50 +156,60 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
         {/* The pane list is home, like the PWA's pane drawer; it draws its own header. */}
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="settings" options={{ title: 'Settings', headerLargeTitle: true, ...grouped }} />
+        <Stack.Screen name="settings/theme" options={{ title: 'Theme', ...grouped }} />
         <Stack.Screen name="settings/notifications" options={{ title: 'Notifications', ...grouped }} />
         <Stack.Screen name="settings/shortcuts" options={{ title: 'Shortcuts', ...grouped }} />
         <Stack.Screen name="settings/shortcut" options={{ presentation: 'modal', title: 'Edit shortcut' }} />
         <Stack.Screen name="settings/voice" options={{ title: 'Voice', ...grouped }} />
         <Stack.Screen name="settings/glasses" options={{ title: 'Glasses', ...grouped }} />
+        <Stack.Screen name="settings/controller" options={{ title: 'Controller', ...grouped }} />
         <Stack.Screen name="machine/[key]" options={{ title: '', ...grouped }} />
         <Stack.Screen
           name="machine/connect"
-          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true, headerShown: false }}
+          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
         {/* The terminal draws the PWA's top bar itself. */}
         <Stack.Screen name="pane/[paneId]/index" options={{ headerShown: false }} />
         <Stack.Screen
           name="pane/[paneId]/permission"
-          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true, headerShown: false }}
+          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
         <Stack.Screen
           name="pane/[paneId]/notify"
-          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true, headerShown: false }}
+          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
         <Stack.Screen
           name="notify/[notifyId]"
-          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true, headerShown: false }}
+          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
         <Stack.Screen
           name="pane/[paneId]/new-panel"
-          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true, headerShown: false }}
+          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
         <Stack.Screen name="session/[sessionId]" options={{ headerShown: false }} />
-        {/* The card above its Session's tabs; draws its own bar. */}
+        {/* An approval as the first tab of its Session's tabs; draws its own bar. */}
         <Stack.Screen name="approval/[notifyId]" options={{ headerShown: false }} />
-        {/* An approval's Summary page (P4), full screen with its own bar. */}
-        <Stack.Screen name="approval/summary/[notifyId]" options={{ headerShown: false }} />
         {/* Autopilot: its chat, an approval full screen, and a document full screen; each draws its own bar. */}
         <Stack.Screen name="autopilot/index" options={{ headerShown: false }} />
         <Stack.Screen name="autopilot/item/[notifyId]" options={{ headerShown: false }} />
         <Stack.Screen name="autopilot/doc" options={{ headerShown: false }} />
         <Stack.Screen
           name="new"
-          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.8, 1], sheetGrabberVisible: true, headerShown: false }}
+          options={{ ...sheet, sheetAllowedDetents: [0.8, 1] }}
         />
         <Stack.Screen
           name="sort-approvals"
-          options={{ presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true, headerShown: false }}
+          options={{ ...sheet, sheetAllowedDetents: 'fitToContents' }}
+        />
+        {/* A controller's − : the Recent switcher. */}
+        <Stack.Screen
+          name="recent"
+          options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
+        />
+        {/* What another app shared into Pane: pick the Pane or Session it goes to. */}
+        <Stack.Screen
+          name="share"
+          options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
         />
         {/* Home's Stale and Done today. */}
         <Stack.Screen name="history" options={{ title: 'History', headerLargeTitle: true, headerBackTitle: 'Home', headerBackButtonDisplayMode: 'default' }} />
@@ -140,4 +225,12 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
       <Stack.Screen name="open" options={{ presentation: 'transparentModal', animation: 'fade', headerShown: false }} />
     </Stack>
   );
+}
+
+/**
+ * A screen under the one in view (or under a sheet) keeps its controls out of the controller's reach.
+ * Screens (not sheets or modals) move with round 2's motion.
+ */
+function OnScreen({ routeKey, name, children }: { routeKey: string; name: string; children: ReactNode }) {
+  return <ColumnActive value={useIsFocused()}>{isOverlayRoute(name) ? children : <ScreenMotion routeKey={routeKey}>{children}</ScreenMotion>}</ColumnActive>;
 }

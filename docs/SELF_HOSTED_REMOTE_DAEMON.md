@@ -10,7 +10,7 @@ The intended flow is:
 2. Copy the generated `pane-remote://...` connection code.
 3. Paste it into desktop Pane under `Settings > Remote Access > Tailscale > Paste a connection code`, or open `https://runpane.com/app/` and paste it there.
 
-Pane saves the profile and attempts to connect immediately. Local desktop mode is unchanged until a remote profile is imported and activated.
+Pane saves the connection and attempts to connect immediately. Local desktop mode is unchanged until a saved connection is imported and activated.
 
 ## Workspaces or pairing codes?
 
@@ -241,18 +241,17 @@ SSH tunnel mode is mainly useful from desktop clients. For mobile browser access
 
 ### Browser tabs on the phone
 
-Add Tool → Browser opens a browser tab on the phone. A new tab lists the host's listening ports, and the Ports button in the address bar opens the same list. Tap a `web` port to open it; `tcp` ports read "desktop only". The address bar is editable and reads the host's own address, such as `localhost:5173/ on <host>`. Copy URL copies the address the phone actually loads, and Open in Safari opens it outside the app. Use Open in Safari for sites that refuse to load in a frame, such as github.com: the tab cannot tell when that happens.
+A browser tab's page runs on the host. The phone shows its own copy of the page until an agent acts on it, then a live stream of the host's page with the line **Live from &lt;host&gt;** and **Back to my copy**, and its own copy again 30 seconds after the last input by the agent or you, except on a page the agent typed into, which streams until **Back to my copy**. **View live** next to the address shows the host's page on any tab an agent has used ([On another screen](BROWSER_AGENTS.md#on-another-screen)). Host files and dev servers always load as a copy. While it streams, the PWA and the Pane phone app show the same parts: the address on top (tap to edit; Go loads it on the host), the live line, the tab's driver chip ("Claude Code is driving · Take over"), the page, and Back, Forward, Reload and a keyboard button (at the bottom on a phone-sized screen).
 
-How a host page reaches the phone:
+- **Watch.** While an agent drives, the page streams live with the agent's cursor and outline. Take over in the chip makes you the driver until Hand to.
+- **Drive.** Your first tap only takes control: the page resizes to the phone and gets its phone layout. After that a tap clicks, a drag scrolls and a long press is a right click.
+- **Type.** Tapping a text field opens the phone's keyboard; letters, autocorrect, dictation, Backspace and Enter reach the page. A password field uses the keyboard's secure mode, and nothing typed shows outside the page.
+- **Dialogs, files, downloads.** A page's alert, confirm or prompt opens as a sheet on the phone. A file picker opens the phone's own picker and sends the file to the host. A download saves on the host: "Downloaded report.pdf on &lt;host&gt;".
+- **When it stops.** The last frame stays, dimmed, with the reason: the host can't be reached (it resumes when back), the tab is asleep (tap to wake it, which reloads it from its URL), or the tab closed.
 
-- When a phone first opens a `web` port, Pane gives that port its own HTTPS address on the host's tailnet name, `https://<host>.ts.net:<n>`, with a `tailscale serve` handler; the tab shows the page under a second later. Pane picks `n` from 44300 up, so it never takes the dev server's own port number. Handlers exist only for opened ports because Tailscale drops its whole Serve config, other apps' handlers included, once a machine holds a few hundred.
-- Each handler points at a loopback preview proxy that checks the visitor's Tailscale login, sends the request to `localhost:<port>` as the dev server expects, carries live-reload WebSockets, and drops the headers that stop a page from loading in a frame.
-- HTML files opened in a browser tab (for example by `runpane panels open --url file://...`) load from one more Serve address, with the files beside them. Files outside the page's folder are refused.
-- A handler goes when its port stops listening, when Pane quits, and at the next launch after a crash. Quit spends at most 5 seconds removing them; a launch removes any it left. Pane changes only handlers it created: their targets start with `/pane-<hash of the Pane data directory>/`, so a dev build and the installed app never remove each other's.
+Streaming uses the PWA's or app's own connection to the host, so it works over every connection they support: the relay, Tailscale or the same network.
 
-Who can open these pages: the devices that **Who can connect** admits (see [Who is trusted](RUNPANE_WORKSPACES.md#who-is-trusted)). Phone pages need that setting on, Tailscale running on the host, and the phone on the same tailnet. A page in a frame cannot send the machine's password, so phone pages are off while password protection is on. A refused device sees "This page runs on &lt;host&gt;. Open it from a device signed in as &lt;login&gt;." A pairing code or SSH tunnel does not grant access to these pages: they need the phone on this tailnet, signed in with a login that setting admits. Navigation inside a page stays on the phone; the tab saves only the addresses you enter or pick.
-
-The Pane phone app shows page tabs with an address row (back, forward, address, reload, Open in Safari) and loads them through the same phone addresses. When the files address is off or the phone can't reach it, the app reads an HTML file through its own connection instead (`panels:read-browser-file`), so a self-contained page opens over a pairing code too; pages that load other files from their folder need the phone address. Entering an address saves it to the tab. Each case that can't load names its reason: nothing listens on the port, phone pages are off on that computer (with its reason), the phone is not on Tailscale, the computer is offline, or its Pane predates phone pages.
+The phone's own copy loads through phone addresses (a host on an older Pane streams nothing, so the phone keeps its copy with the line "&lt;host&gt; is on an older Pane. Showing your own copy."): when a phone first opens a `web` port, Pane gives that port its own HTTPS address on the host's tailnet name, `https://<host>.ts.net:<n>` (from 44300 up), with a `tailscale serve` handler and a loopback preview proxy that checks the visitor's Tailscale login. HTML files open in a browser tab load from one more Serve address, with the files beside them. A handler goes when its port stops listening, when Pane quits, and at the next launch after a crash, and Pane changes only handlers it created. These pages need **Who can connect** (see [Who is trusted](RUNPANE_WORKSPACES.md#who-is-trusted)) on, Tailscale on the host and the phone on the same tailnet, and are off while password protection is on.
 
 ### Files on the phone
 
@@ -260,7 +259,7 @@ Each pane's Explorer tab shows its worktree as a tree. Tap a text file to read a
 
 In the Pane phone app, Explorer lists the branch's changed files first, then opens one folder at a time with a path bar and search, and files are read-only: code with syntax colours, Markdown rendered or as source, and images up to 5 MB. Text over 1 MB and other binaries stay on the computer, with Copy path. Everything, images included, comes through the app's own connection, so it works over every connection the app supports. Editor tabs open their file in the same viewer. The Diff tab lists the branch's changes with their counts and shows each file's patch, and Run script tabs show the script's output live; both are read-only, so commit, revert and start or stop the script on the computer.
 
-Browsing and editing go through the PWA's own connection, so they work over every connection the PWA supports. Previews load from the same Serve address as HTML files in browser tabs, so they need what [browser tabs on the phone](#browser-tabs-on-the-phone) need: Tailscale on the host, password protection off, and a phone signed in to a login that **Who can connect** admits. Without that, a preview explains why it cannot load. Files outside the worktree are refused.
+Browsing and editing go through the PWA's own connection, so they work over every connection the PWA supports. Previews load from the same Serve address as HTML files in an older host's browser tabs, so they need what those phone pages need ([browser tabs on the phone](#browser-tabs-on-the-phone)): Tailscale on the host, password protection off, and a phone signed in to a login that **Who can connect** admits. Without that, a preview explains why it cannot load. Files outside the worktree are refused.
 
 ### Remote PWA Implementation Notes
 
@@ -268,18 +267,20 @@ The Remote Pane PWA is a browser runtime. It does not have `window.electronAPI`,
 
 ## Forwarded ports
 
-A desktop connected to a remote host reaches every port listening on the host as if it were local. Pane lists the host's ports on a new, empty browser tab and under the address bar's **Ports** button, and the desktop opens a matching listener on its own `127.0.0.1` and `::1` for each one. Only the desktop app sets up these listeners; the browser app and phones don't yet.
+A desktop connected to a remote host reaches every port listening on the host as if it were local: terminal links, live reload and its own copy of each browser tab use it. The desktop opens a matching listener on its own `127.0.0.1` and `::1` for each port the host lists. Only the desktop app sets up these listeners; the browser app and phones don't yet.
 
-- A browser tab at `localhost:5173` loads the host's dev server, live reload included. The address bar reads `localhost:5173` with **on &lt;host name&gt;**.
+While an agent acts on a browser tab, the desktop streams the host's own page instead, unless the tab shows a host file or dev server (see [On another screen](BROWSER_AGENTS.md#on-another-screen)). The stream's address bar has back, forward, reload and **Copy URL** (the host's address), and none of the Ports list, Find, DevTools or **Open in your browser**. The rest of this section describes the desktop's own copy.
+
+- A tab's own copy loads through these forwarded ports. Its address bar reads `localhost:5173` with **on &lt;host name&gt;**.
 - When something on the desktop already answers on 5173, the desktop uses the next free port, or any free port when the next 19 are taken too. The tab still reads `localhost:5173`, and the Ports list shows the local number as **here :5174**.
 - A tab never loads the desktop's own service in the host's place. While the host's Ports list is loading it waits, and when a port stops listening on the host it says the port isn't reachable, then loads once the port is back.
 - **Copy URL** copies the address that works on the desktop, for its system browser.
-- Clicking a `localhost` link in a terminal opens the host's server in your system browser, using the local port number if it moved. A link to a port that isn't forwarded right now doesn't open, so it never reaches the desktop's own service on that port.
+- Clicking a `localhost` link in a terminal opens the host's server in a browser tab beside it, or in your system browser when Settings › Links says so, using the local port number if it moved. A link to a port that isn't forwarded right now doesn't open, so it never reaches the desktop's own service on that port.
 - When a port closes on the host, the desktop closes its listener. Disconnecting closes all of them.
 
 Each connection the desktop accepts travels over the Pane connection as a WebSocket to `/ports/<port>` on the host, which connects to `localhost:<port>` there. The host accepts it only with the same sign-in as every other request, and only for a port in its current list. Listeners stay on loopback on both machines.
 
-Every client signed in to the host can reach these ports through that route: anyone holding a pairing code, and any Tailscale login that the Workspaces "Who can connect" setting allows. They reach every listening service, including databases that trust `localhost` and debugging ports such as a Node `--inspect` port, which runs code as you. Pane's own ports are forwarded too, and its remote API keeps its own sign-in. Forwarding can't be limited to some ports. If that is more access than you want, turn off the remote daemon listener in `Settings > Remote Access > Tailscale > Advanced` and set "Who can connect" to Off.
+Every client with full access to the host can reach these ports through that route: anyone holding a pairing code, and any Tailscale login that the Workspaces "Who can connect" setting allows. They reach every listening service, including databases that trust `localhost` and debugging ports such as a Node `--inspect` port, which runs code as you. Pane's own ports are forwarded too, and its remote API keeps its own sign-in. Forwarding can't be limited to some ports. If that is more access than you want, turn off the remote daemon listener in `Settings > Remote Access > Tailscale > Advanced` and set "Who can connect" to Off.
 
 ## Security Model
 
@@ -287,7 +288,7 @@ Every client signed in to the host can reach these ports through that route: any
 - Direct public or LAN binding is intentionally rejected.
 - Use SSH local forwarding, Tailscale Serve, or a trusted HTTPS reverse proxy that forwards to loopback.
 - Treat the generated `pane-remote://...` code like a secret. It contains the bearer token needed by the local client.
-- Any signed-in client can open a TCP connection to any port listening on the host. See [Forwarded ports](#forwarded-ports).
+- Any client with full access can open a TCP connection to any port listening on the host. A device paired [Read only](QR_PAIRING.md#full-access-or-read-only) can't; its level is part of its token, and an unknown or changed token is refused. See [Forwarded ports](#forwarded-ports).
 
 Tailscale Serve example generated by setup:
 
@@ -340,9 +341,9 @@ From `Pairing tools` on the same page:
 
 1. Enter a label such as `Office Mac mini`.
 2. Enter the base URL the client will use after tunneling, for example `http://127.0.0.1:42137`.
-3. Click `Create Paired Profile`.
+3. Click `Pair a device`.
 
-Pane adds a host-side allowed client record, adds a matching local profile, and shows the generated bearer token once.
+Pane adds a host-side allowed client record, adds a matching saved connection, and shows the generated bearer token once.
 
 ### 4. Start the Headless Daemon
 
@@ -360,13 +361,13 @@ On Windows the endpoint is `pipe:<pipe name>`. This is the local control endpoin
 
 ### 5. Connect the Desktop Client
 
-Use `Paste a connection code` under `Settings > Remote Access > Tailscale` for a generated code, or use `Save existing remote profile` under `Tailscale > Advanced > Pairing tools` with:
+Use `Paste a connection code` under `Settings > Remote Access > Tailscale` for a generated code, or use `Save existing connection` under `Tailscale > Advanced > Pairing tools` with:
 
-- label
+- connection name
 - base URL
 - bearer token
 
-Click `Save Remote Profile`, then pick the saved computer from `Settings > Remote Access > Computers` or the sidebar's machine menu.
+Click `Save connection`, then pick the saved computer from `Settings > Remote Access > Computers` or the sidebar's machine menu.
 
 ## Validation
 
@@ -386,7 +387,12 @@ When you connect to a host (a computer's row in Settings › Remote Access ›
 Computers, Paste a connection code, the sidebar's machine menu, or Retry), the
 main area shows a checklist of
 the connection's stages. The first stage that fails shows what went wrong and a
-fix. The same checklist appears when Pane gives up reconnecting after five
+fix. A computer this desktop heard from in the last 30 seconds (its dot is
+green) connects without the checklist. If its last address stops answering,
+Pane looks the computer up and tries once more; only when that also fails does
+the checklist show. Once the workspace loads the checklist closes by itself:
+nothing on it waits for a click. Pressing another computer while a connection is still being checked
+stops that check and leaves the window where it was. The same checklist appears when Pane gives up reconnecting after five
 minutes, and from **Retry now** on the "Reconnecting to <machine>…" banner. That
 banner appears once the connection has been down for 10 seconds; until then
 the workspace dims and the host dot pulses while Pane reconnects. A computer
@@ -398,6 +404,10 @@ without one reconnects. One failed request fails only itself; three requests in
 a row that get no answer reconnect. Reconnects wait 250 ms, 750 ms and 2 s, then
 double up to 30 s between tries. A computer linked through Pane's relay is
 retried at least every 5 seconds and never given up on while Pane is open.
+After an hour without an answer a relay computer is retried about once a
+minute. A saved relay computer that is not on screen and has not answered once
+since Pane opened slows down after two minutes. Either reconnects at once when
+it comes back and reaches this computer, when you switch to it, or on Retry.
 
 | Stage | Fails when | Fix |
 |---|---|---|
@@ -405,11 +415,11 @@ retried at least every 5 seconds and never given up on while Pane is open.
 | Host reachable | The host times out or its name does not resolve; a Tailscale machine is offline | Check that both computers are on the same network or tailnet |
 | Pane daemon running / Pane open | The host refuses the connection, or a proxy such as Tailscale Serve answers 502-504 | Start it, or Copy command |
 | Signed in | The host rejects this computer's token or password | Paste new code, or Enter password |
-| Versions match | The host runs a different Pane version (a warning; the workspace still loads) | Update it, or Update Pane on this computer |
+| Versions match | Never: a host on another Pane version connects all the same. The row names the older side, and the computer's row in the machine menu and in Settings says "Update available" | Update Pane on the older side when convenient |
 | Workspace loaded | The host answered but the workspace did not restore | Retry |
 
-**Start it** and **Update it** run one fixed command on the host over your own
-SSH config. They appear only when exactly one `Host` alias in `~/.ssh/config`
+**Start it** runs one fixed command on the host over your own
+SSH config. It appears only when exactly one `Host` alias in `~/.ssh/config`
 matches the host: its Tailscale machine name, or the first label of the host
 name in its address (`devbox` for `devbox.tail1234.ts.net`). Pane runs:
 
@@ -425,7 +435,9 @@ host yourself:
 | Fix | Code host (daemon) | Tailscale machine (Pane app) |
 |---|---|---|
 | Start it | `npx --yes runpane@latest daemon repair --yes` | `open -a Pane` (macOS hosts only; otherwise open Pane there) |
-| Update it | `npx --yes runpane@latest update && npx --yes runpane@latest daemon repair --yes` | `npx --yes runpane@latest update` |
+
+To update a host, run `npx --yes runpane@latest update` on it (then
+`npx --yes runpane@latest daemon repair --yes` for a code host's daemon).
 
 `daemon repair` uses the default daemon data directory, `~/.pane_remote`. For a
 host set up with another `--pane-dir`, run `runpane daemon repair --pane-dir
@@ -460,7 +472,7 @@ Check:
 
 - the daemon uses the same `PANE_DIR` that setup wrote
 - the tunnel/proxy forwards to the same loopback port as the host config
-- the client profile base URL matches the client-side tunnel endpoint
+- the saved connection's base URL matches the client-side tunnel endpoint
 - the `pane-remote://...` code was not truncated
 
 ### A remote action could not be confirmed
@@ -520,4 +532,4 @@ To the clipboard of the machine you are sitting at. In remote mode, dragging to 
 - No full live remote end-to-end CI harness yet
 # Mobile push notifications
 
-The native companion registers an APNs/FCM token with every computer it has saved. With a paired bearer token, the registration is scoped to that paired client and revalidated before every send. Over Tailscale Serve with no code, only the computer's owner login can register; the registration is filed under `tailnet:<login>` and the phone's install id, checked when it registers, and lasts until the phone revokes it or the provider reports the token dead. One owner login keeps at most 10 live registrations per computer, dropping the oldest. The daemon sends attention alerts for `blocked` transitions and for settled `working → idle` transitions of turns a person started; controls can disable either category per device. See [Native mobile](NATIVE_MOBILE.md) for the operator-only credentials and signing setup.
+The native companion registers an APNs/FCM token with every computer it has full access to. With a paired bearer token, the registration is scoped to that paired client and revalidated before every send. Over Tailscale Serve with no code, only the computer's owner login can register; the registration is filed under `tailnet:<login>` and the phone's install id, checked when it registers, and lasts until the phone revokes it or the provider reports the token dead. One owner login keeps at most 10 live registrations per computer, dropping the oldest. The daemon sends attention alerts for `blocked` transitions and for settled `working → idle` transitions of turns a person started; controls can disable either category per device. See [Native mobile](NATIVE_MOBILE.md) for the operator-only credentials and signing setup.

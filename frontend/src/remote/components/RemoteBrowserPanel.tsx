@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, List, Loader2, RotateCw } from 'lucide-react';
+import { Check, Copy, ExternalLink, List, Loader2, Radio, RotateCw } from 'lucide-react';
 import type { BrowserPanelState, ToolPanel } from '../../../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { PortsList } from '../../components/panels/browser/PortsList';
 import { normalizeUrl } from '../../components/panels/browser/browserUrl';
 import { cn } from '../../utils/cn';
+import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../components/ui/Skeleton';
 import { phonePage, relayPreview, relayPreviewSrc, type PhonePage, type RelayPreview } from '../../../../shared/utils/phonePage';
 import { isNativeMobile, openNativeExternalUrl } from '../runtime/nativeMobile';
 
@@ -20,6 +21,8 @@ interface RemoteBrowserPanelProps {
   onError(message: string): void;
   /** Set for a computer reached through Pane's servers: returns a one-time address for a page on it. */
   onRelayAddress?: (ask: RelayPreview['ask']) => Promise<string>;
+  /** A page an agent used on the computer: switch to its live page there. */
+  onViewLive?: () => void;
 }
 
 const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40';
@@ -29,12 +32,21 @@ const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center roun
  * address, with the host-relative address in the bar. A cross-origin frame cannot report a page
  * that refuses framing, so "Open in Safari" is always offered.
  */
-export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, onRequestAddress, onError, onRelayAddress }: RemoteBrowserPanelProps) {
+export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, onRequestAddress, onError, onRelayAddress, onViewLive }: RemoteBrowserPanelProps) {
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const url = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl ?? '';
   const [draft, setDraft] = useState<string | null>(null);
   const [portsOpen, setPortsOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  // An agent reopened the page after rewriting it (runpane panels open): load it again.
+  // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+  const reopenedAt = (panel.state.customState as BrowserPanelState | undefined)?.reopenedAt;
+  const lastReopenedAt = useRef(reopenedAt);
+  useEffect(() => {
+    if (!reopenedAt || reopenedAt === lastReopenedAt.current) return;
+    lastReopenedAt.current = reopenedAt;
+    setReloadKey(key => key + 1);
+  }, [reopenedAt]);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -145,6 +157,11 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
               <span className="min-w-0 max-w-[35%] truncate text-xs text-text-tertiary" title={`on ${page.host}`}>on {page.host}</span>
             )}
           </form>
+          {onViewLive && (
+            <button type="button" className={TOOL_BUTTON} aria-label="View live" title="View live" data-testid="browser-view-live" onClick={onViewLive}>
+              <Radio className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             className={cn(TOOL_BUTTON, portsOpen && 'bg-surface-hover text-text-primary')}
@@ -187,11 +204,23 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
           </div>
         </div>
       )}
-      {page?.kind === 'unavailable' && (
+      {page?.kind === 'unavailable' && !isOpening(page) ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           <p className="max-w-sm text-center text-sm text-text-secondary">{page.reason}</p>
         </div>
-      )}
+      ) : <SkeletonSwap loading={page?.kind === 'unavailable'} skeleton={
+        <>
+          <LoadingStatus label={page?.kind === 'unavailable' ? page.reason : OPENING_PAGE} />
+          {/* The page it loads is unknown: a generic page, a top bar over a heading and text. */}
+          <Skeleton className="flex min-h-0 flex-1 flex-col">
+            <div className="flex h-12 items-center gap-4 border-b border-border-primary px-4"><Bone className="h-5 w-20" /><Bone className="ml-auto h-5 w-5" /></div>
+            <div className="flex flex-col gap-3 px-4 pt-6">
+              <Bone className="mb-2 h-7 w-2/3" />
+              <Bone className="h-3.5 w-full" /><Bone className="h-3.5 w-4/5" />
+            </div>
+          </Skeleton>
+        </>
+      }>
       {src && (
         <iframe
           key={`${src}#${reloadKey}`}
@@ -204,8 +233,18 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
           className="min-h-0 w-full flex-1 border-0"
         />
       )}
+      </SkeletonSwap>}
     </div>
   );
+}
+
+const OPENING_PAGE = 'Opening this page…';
+
+/** A page still on its way (ports being read, an address being made), not one that failed. */
+function isOpening(page: Extract<PhonePage, { kind: 'unavailable' }>): boolean {
+  if (page.cause === 'reading') return true;
+  // A relay that failed keeps cause `starting` and says why in `reason`.
+  return page.cause === 'starting' && (page.request !== undefined || page.reason === OPENING_PAGE);
 }
 
 function currentPortOf(url: string): number | null {
@@ -254,5 +293,5 @@ function useRelayPage(url: string, panelId: string, onRelayAddress: RemoteBrowse
   if (!preview) return { kind: 'frame', src: url, address: url };
   const current = ticket?.key === `${url}#${reloadKey}` ? ticket : null;
   if (current && 'src' in current) return { kind: 'frame', src: current.src, address: preview.address };
-  return { kind: 'unavailable', address: preview.address, host: 'the computer', reason: current && 'error' in current ? current.error : 'Opening this page…', cause: 'starting' };
+  return { kind: 'unavailable', address: preview.address, host: 'the computer', reason: current && 'error' in current ? current.error : OPENING_PAGE, cause: 'starting' };
 }

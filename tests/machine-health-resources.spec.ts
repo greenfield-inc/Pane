@@ -52,6 +52,55 @@ test.describe('Resources page', () => {
     ]);
   });
 
+  test('Other apps opens into each app; stop asks once by name and runs on that machine; protected apps say why', async ({ page }) => {
+    await open(page, 'machine=local');
+    const memory = page.getByRole('region', { name: 'Memory' });
+    await memory.getByRole('button', { name: 'Other apps' }).click();
+    const apps = memory.getByLabel('Other apps', { exact: true }).getByRole('listitem');
+    await expect(apps.first()).toContainText('Google Chrome23 processes4.2 GB12%');
+    await expect(apps).toHaveCount(12);
+    await expect(memory.getByRole('img', { name: 'Finder cannot be stopped: Part of macOS. Pane never stops system processes.' })).toBeVisible();
+    await expect(memory.getByRole('img', { name: /^Terminal cannot be stopped: Pane runs inside it/ })).toBeVisible();
+    await expect(memory.getByRole('button', { name: 'Stop Finder' })).toHaveCount(0);
+    await memory.getByRole('button', { name: 'Show all 14 apps' }).click();
+    await expect(apps).toHaveCount(14);
+
+    await memory.getByRole('button', { name: 'Stop Slack' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Stop Slack?' });
+    await expect(dialog).toContainText('Pane ends Slack now (6 processes). Unsaved work in it may be lost.');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await memory.getByRole('button', { name: 'Stop node' }).click();
+    await expect(page.getByRole('dialog', { name: 'Stop node?' })).toContainText('Pane ends every node process outside this Pane now (2 processes), including ones started in other terminals.');
+    await page.getByRole('dialog', { name: 'Stop node?' }).getByRole('button', { name: 'Cancel' }).click();
+    expect(await page.evaluate(() => window.qaRuns)).toEqual([]);
+
+    await memory.getByRole('button', { name: 'Stop Google Chrome' }).click();
+    await page.getByRole('dialog', { name: 'Stop Google Chrome?' }).getByRole('button', { name: 'Stop Google Chrome' }).click();
+    await expect(memory.getByText('Google Chrome')).toHaveCount(0);
+    expect(await page.evaluate(() => window.qaRuns)).toEqual([
+      { machineId: 'local', command: { type: 'machine-health', action: 'stop-app', request: { key: '/Applications/Google Chrome.app', source: 'ui' } } },
+    ]);
+
+    await memory.getByRole('button', { name: 'Other apps' }).click();
+    await expect(memory.getByLabel('Other apps', { exact: true })).toHaveCount(0);
+  });
+
+  test('Other apps on a linked machine stops there; a Pane too old for the list says to update it', async ({ page }) => {
+    await open(page, 'machine=devbox');
+    const memory = page.getByRole('region', { name: 'Memory' });
+    await memory.getByRole('button', { name: 'Other apps' }).click();
+    await expect(memory.getByRole('img', { name: /^explorer cannot be stopped: Part of Windows/ })).toBeVisible();
+    await memory.getByRole('button', { name: 'Stop chrome' }).click();
+    await page.getByRole('dialog', { name: 'Stop chrome?' }).getByRole('button', { name: 'Stop chrome' }).click();
+    await expect.poll(() => page.evaluate(() => window.qaRuns)).toEqual([
+      { machineId: 'devbox', command: { type: 'machine-health', action: 'stop-app', request: { key: 'chrome', source: 'ui' } } },
+    ]);
+
+    await open(page, 'machine=local&apps=outdated');
+    await page.getByRole('region', { name: 'Memory' }).getByRole('button', { name: 'Other apps' }).click();
+    await expect(page.getByText('Update Pane on this machine to list its apps.')).toBeVisible();
+  });
+
   test('the switcher lists every machine: an older Pane asks for an update, an offline one says so', async ({ page }) => {
     await open(page, 'machine=local');
     await page.getByRole('button', { name: /Studio-Mac/ }).click();
@@ -62,6 +111,43 @@ test.describe('Resources page', () => {
     await expect(list.getByText('Offline')).toBeVisible();
     await list.getByText('build-box').click();
     await expect(page.getByRole('status')).toHaveText('Update Pane on this machine to see its health.');
+  });
+
+  test('switching machine replaces every section with the new machine\'s', async ({ page }) => {
+    await open(page, 'machine=devbox');
+    await expect(page.getByText('Runs on devbox').first()).toBeVisible();
+    await page.getByRole('button', { name: /devbox/ }).first().click();
+    await page.getByRole('listbox', { name: 'Machine' }).getByText('Studio-Mac').click();
+    await expect(page.getByText('Pressure high')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Recommendations/ })).toHaveCount(1);
+    await expect(page.getByRole('region', { name: 'Per Pane' })).toHaveCount(1);
+    await expect(page.getByText('Runs on devbox')).toHaveCount(0);
+  });
+
+  test('Ask an agent hands the request to a Clean up Session and shows it; a linked machine is reached by its saved id', async ({ page }) => {
+    await open(page, 'machine=devbox');
+    await page.getByRole('button', { name: 'Ask an agent to clean up' }).click();
+    await expect.poll(() => page.evaluate(() => window.qaSelected)).toEqual(['qa-session']);
+    const [ask] = await page.evaluate(() => window.qaInvokes.filter(call => call.channel === 'resource-monitor:machine-ask-agent'));
+    expect(ask.args).toEqual([{ name: 'Clean up devbox', prompt: expect.stringMatching(/^This is about the linked machine devbox\. Run each runpane command there as `runpane workspace devbox <command>`\. Help me free disk and memory on devbox\./) }]);
+    expect(await page.evaluate(() => window.qaSwitches)).toEqual([]);
+  });
+
+  test('with the window on the devbox, its own request runs there and a request about this computer switches back first', async ({ page }) => {
+    await open(page, 'machine=devbox&window=devbox');
+    await page.getByRole('button', { name: 'Ask an agent to clean up' }).click();
+    await expect.poll(() => page.evaluate(() => window.qaSelected.length)).toBe(1);
+    await page.getByRole('button', { name: /devbox/ }).first().click();
+    await page.getByRole('listbox', { name: 'Machine' }).getByText('Studio-Mac').click();
+    await expect(page.getByText('Pressure high')).toBeVisible();
+    await page.getByRole('button', { name: 'Ask an agent to clean up' }).click();
+    await expect.poll(() => page.evaluate(() => window.qaSelected.length)).toBe(2);
+    const asks = await page.evaluate(() => window.qaInvokes.filter(call => call.channel === 'resource-monitor:machine-ask-agent').map(call => call.args[0]));
+    expect(asks).toEqual([
+      { name: 'Clean up devbox', prompt: expect.stringMatching(/^Help me free disk and memory on devbox\./) },
+      { name: 'Clean up Studio-Mac', prompt: expect.stringMatching(/^Help me free disk and memory on Studio-Mac\./) },
+    ]);
+    expect(await page.evaluate(() => window.qaSwitches)).toEqual(['local']);
   });
 
   test('a machine that goes offline keeps its last reading, greyed, with every action off', async ({ page }) => {
@@ -79,6 +165,8 @@ test.describe('Resources page', () => {
     await open(page, 'machine=devbox&housekeeping=off');
     await expect(page.getByText('Pane on devbox does not clean up: another Pane there owns its data folder. Act from that Pane.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeDisabled();
+    await page.getByRole('region', { name: 'Memory' }).getByRole('button', { name: 'Other apps' }).click();
+    await expect(page.getByRole('button', { name: 'Stop chrome' })).toBeDisabled();
   });
 
   test('a leaking run-script process offers Restart, Stop and Ignore', async ({ page }) => {
@@ -93,6 +181,9 @@ test.describe('Resources page', () => {
   test('Settings saves only the changed key; Idle days refuses 0; Run now scans first', async ({ page }) => {
     await open(page, 'view=settings', 'Machine health');
     await expect(page.getByText('Stop leftover processes automatically')).toHaveCount(0);
+    await expect(page.getByText('When off, Pane still warns you when free disk drops below 5 GB.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'Cards and notifications' })).toHaveAttribute('aria-checked', 'false');
+    await page.getByRole('switch', { name: 'Cards and notifications' }).click();
     await page.getByRole('switch', { name: 'Archive finished Panes automatically' }).click();
     const idleDays = page.getByLabel('Idle days');
     await idleDays.fill('0');
@@ -101,7 +192,7 @@ test.describe('Resources page', () => {
     await page.getByRole('button', { name: 'Run now' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Scanning. Pane removes its leftovers when the scan ends' })).toBeVisible();
     expect(await page.evaluate(() => window.qaInvokes)).toEqual([{ channel: 'resource-monitor:machine-inventory', args: [{ refresh: true }] }]);
-    expect(await page.evaluate(() => window.qaConfigUpdates)).toEqual([{ machineHealth: { autoArchiveFinished: true } }]);
+    expect(await page.evaluate(() => window.qaConfigUpdates)).toEqual([{ machineHealth: { notifications: true } }, { machineHealth: { autoArchiveFinished: true } }]);
   });
 
   test('screenshots, light and dark', async ({ page }) => {
@@ -116,6 +207,11 @@ test.describe('Resources page', () => {
       await page.getByRole('region', { name: 'Per Pane' }).getByRole('button', { name: 'glassly-port' }).click();
       await page.getByRole('region', { name: 'Per Pane' }).scrollIntoViewIfNeeded();
       await page.getByRole('region', { name: 'Per Pane' }).screenshot({ path: `${shots}/resources-per-pane-processes-${theme}.png` });
+      await open(page, `machine=local&theme=${theme}`);
+      await page.getByRole('region', { name: 'Memory' }).getByRole('button', { name: 'Other apps' }).click();
+      await page.getByRole('region', { name: 'Memory' }).screenshot({ path: `${shots}/resources-other-apps-${theme}.png` });
+      await page.getByRole('button', { name: 'Stop Google Chrome' }).click();
+      await page.screenshot({ path: `${shots}/resources-other-apps-confirm-${theme}.png` });
       await open(page, `machine=devbox&theme=${theme}`);
       await page.getByRole('button', { name: /Review/ }).click();
       await page.screenshot({ path: `${shots}/resources-devbox-review-${theme}.png`, fullPage: true });
@@ -128,6 +224,7 @@ test.describe('Resources page', () => {
       await page.getByRole('button', { name: 'Run now' }).click();
       await expect(page.getByText(/^Scanning\. Pane removes its leftovers/)).toBeVisible();
       await page.screenshot({ path: `${shots}/settings-machine-health-${theme}.png`, fullPage: true });
+      await page.screenshot({ path: `${shots}/settings-machine-health-notifications-${theme}.png`, clip: { x: 250, y: 20, width: 800, height: 260 } });
     }
   });
 });

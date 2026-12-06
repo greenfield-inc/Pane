@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
-import { Linking, Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import { permissionSummary } from '@shared/chatTabPermissions';
@@ -9,37 +9,44 @@ import type { AgentChatPermission } from '@shared/types/agentChat';
 import type { ChatTabAnswer, ChatTabProblem, ChatTabQuestion, ChatTabQueuedPrompt } from '@shared/types/chatTab';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
-import { monoFontFamily, useTheme } from '@/theme';
+import { monoFontFamily, scaleType, useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
+import { useLinkRenderer } from '../links/LinkMenu';
 import { queuedLabel } from './chatComposer';
 
-/** A 44pt target in the chat palette. */
-export function DockButton({ title, onPress, disabled, primary, testID, style }: { title: string; onPress: () => void; disabled?: boolean; primary?: boolean; testID: string; style?: StyleProp<ViewStyle> }) {
+/**
+ * A 44pt target in the chat palette. `busy` dims it and spins beside the label, as ui/Button's
+ * busy state does; the spinner sits outside the button so its footprint never changes.
+ */
+export function DockButton({ title, onPress, disabled, busy, primary, testID, style }: { title: string; onPress: () => void; disabled?: boolean; busy?: boolean; primary?: boolean; testID: string; style?: StyleProp<ViewStyle> }) {
   const { chat } = useTheme();
-  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!disabled }} disabled={disabled}
+  const inactive = disabled || busy;
+  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!inactive, busy: !!busy }} disabled={inactive}
     onPress={() => { void Haptics.selectionAsync(); onPress(); }}
-    style={({ pressed }) => [styles.button, { backgroundColor: primary ? chat.primary : chat.muted, opacity: disabled ? 0.5 : pressed ? 0.75 : 1 }, style]}>
+    style={({ pressed }) => [styles.button, { backgroundColor: primary ? chat.primary : chat.muted, opacity: inactive ? 0.5 : pressed ? 0.75 : 1 }, style]}>
+    {busy && <ActivityIndicator size="small" color={chat.mutedForeground} style={styles.busy} />}
     <Text variant="callout" style={{ color: primary ? chat.onPrimary : chat.foreground }}>{title}</Text>
   </Pressable>;
 }
 
-export function ProblemBanner({ problem, agent, busy, onRestart, onSignIn }: { problem: ChatTabProblem; agent: string; busy: boolean; onRestart: () => void; onSignIn: () => void }) {
+export function ProblemBanner({ problem, agent, busy, readOnly, onRestart, onSignIn }: { problem: ChatTabProblem; agent: string; busy: boolean; /** Says what's wrong, with nothing to press. */ readOnly?: boolean; onRestart: () => void; onSignIn: () => void }) {
   const theme = useTheme();
   return <View testID="chat-problem" accessibilityLiveRegion="polite" style={[styles.card, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.border }]}>
     <Text variant="headline" style={{ color: theme.chat.foreground }}>{problem.message}</Text>
     <Text variant="subhead" style={{ color: theme.chat.mutedForeground }}>{problem.next}</Text>
-    <View style={styles.row}>
+    {readOnly ? null : <View style={styles.row}>
       {problem.action === 'sign-in' && <DockButton testID="chat-sign-in" title="Sign in on the computer" primary disabled={busy} onPress={onSignIn} />}
       {problem.action === 'install' && problem.url && <DockButton testID="chat-install" title={`Install ${agent}`} primary onPress={() => void Linking.openURL(problem.url!)} />}
       {problem.code !== 'unsupported-host' && <DockButton testID="chat-restart" title={problem.action === 'restart' ? 'Restart' : 'Retry'} primary={problem.action === 'restart'} disabled={busy} onPress={onRestart} />}
-    </View>
+    </View>}
   </View>;
 }
 
 function Plan({ text }: { text: string }) {
   const theme = useTheme();
-  const content = useMarkdown(text, { colorScheme: theme.scheme, styles: { text: { color: theme.chat.foreground, fontSize: 14, lineHeight: 20 } } });
+  const renderer = useLinkRenderer();
+  const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: { text: { color: theme.chat.foreground, fontSize: 14 * theme.uiScale, lineHeight: 20 * theme.uiScale } } });
   return <View style={[styles.detail, { borderColor: theme.chat.border, backgroundColor: theme.chat.background }]}>{content}</View>;
 }
 
@@ -70,7 +77,7 @@ function QuestionInput({ field, value, disabled, heading, onChange }: { field: Q
         }} />;
       })}</View>
       : <TextInput testID={`chat-field-${field.key}`} accessibilityLabel={field.title} placeholder={field.required ? 'Your answer' : 'Your own answer (optional)'} placeholderTextColor={theme.chat.mutedForeground} editable={!disabled}
-        value={typeof value === 'string' ? value : ''} onChangeText={onChange} style={[styles.input, { color: theme.chat.foreground, borderColor: theme.chat.border }]} />}
+        value={typeof value === 'string' ? value : ''} onChangeText={onChange} style={[scaleType(styles.input, theme.uiScale), { color: theme.chat.foreground, borderColor: theme.chat.border }]} />}
   </View>;
 }
 
@@ -145,6 +152,7 @@ export function QueueList({ queue, onRemove, label }: { queue: ChatTabQueuedProm
 
 const styles = StyleSheet.create({
   button: { minHeight: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14 },
+  busy: { position: 'absolute', right: '100%', marginRight: 8 },
   card: { borderWidth: 1, borderRadius: 16, padding: 12, gap: 10 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   choices: { gap: 8 },

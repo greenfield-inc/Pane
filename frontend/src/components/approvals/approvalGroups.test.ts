@@ -37,6 +37,12 @@ describe('Most recent', () => {
     expect(ids(queue.list)).toEqual(['asked-first-answered-last', 'update', 'asked-last-answered-first']);
   });
 
+  it('T-88: lists an updated approval by when its latest version was asked', () => {
+    const updated = item('updated', 1, { version: 2, revision: { asked: 'why?', whatChanged: ['reworded'], by: 'agent', at: 8 } });
+    const queue = groupApprovals([updated, item('newer', 5)], 'waiting', 'recent');
+    expect(ids(queue.list)).toEqual(['updated', 'newer']);
+  });
+
   it('keeps items asked in the same millisecond in one order, whatever order they arrive in', () => {
     const [a, b] = [item('a', 5), item('b', 5)];
     expect(ids(groupApprovals([a, b], 'waiting', 'recent').list)).toEqual(ids(groupApprovals([b, a], 'waiting', 'recent').list));
@@ -226,20 +232,20 @@ describe('Sidebar order', () => {
 });
 
 describe('the sort, remembered on this computer', () => {
-  it('reads each sort back, and Most recent from anything else', () => {
+  it('reads each sort back, and By Session when nothing valid is stored', () => {
     expect(parseApprovalsSort('session')).toBe('session');
     expect(parseApprovalsSort('project')).toBe('project');
     expect(parseApprovalsSort('recent')).toBe('recent');
     expect(parseApprovalsSort('sidebar')).toBe('sidebar');
-    expect(parseApprovalsSort('nonsense')).toBe('recent');
-    expect(parseApprovalsSort('toString')).toBe('recent');
-    expect(parseApprovalsSort(null)).toBe('recent');
+    expect(parseApprovalsSort('nonsense')).toBe('session');
+    expect(parseApprovalsSort('toString')).toBe('session');
+    expect(parseApprovalsSort(null)).toBe('session');
   });
 
-  it('reads a bad value, or a store that throws, as Most recent', () => {
+  it('reads a bad value, or a store that throws, as By Session', () => {
     expect(readApprovalsSort(() => 'project')).toBe('project');
-    expect(readApprovalsSort(() => '{"bad":1}')).toBe('recent');
-    expect(readApprovalsSort(() => { throw new Error('storage is blocked'); })).toBe('recent');
+    expect(readApprovalsSort(() => '{"bad":1}')).toBe('session');
+    expect(readApprovalsSort(() => { throw new Error('storage is blocked'); })).toBe('session');
   });
 
   it('saves the choice, and carries on when the store throws', () => {
@@ -324,16 +330,16 @@ describe('the Waiting list', () => {
     expect(groupApprovals(items, 'answered', 'recent').list.map(entry => entry.id)).toEqual(['old']);
   });
 
-  it('files stale items apart, oldest first, out of the count, and an offline machine\'s stale item stays in its row', () => {
+  it('files stale items apart, newest first, out of the count, and an offline machine\'s stale item stays in its row', () => {
     const items = [item('fresh', 5), item('newer', 3, { staleSince: 9 }), item('older', 2, { staleSince: 8 }), offline('gone', 'studio', { staleSince: 8 })];
     const queue = groupApprovals(items, 'waiting', 'recent');
     expect(queue.waiting).toBe(1);
-    expect(queue.stale.map(entry => entry.id)).toEqual(['older', 'newer']);
+    expect(queue.stale.map(entry => entry.id)).toEqual(['newer', 'older']);
     expect(queue.list.map(entry => entry.id)).toEqual(['fresh']);
     expect(queue.offline).toEqual([{ machineId: 'studio', machine: 'studio', count: 1 }]);
     expect(groupApprovals(items, 'answered', 'recent').stale).toEqual([]);
     // Every sort leaves the two where they are.
-    expect(groupApprovals(items, 'waiting', 'project').stale.map(entry => entry.id)).toEqual(['older', 'newer']);
+    expect(groupApprovals(items, 'waiting', 'project').stale.map(entry => entry.id)).toEqual(['newer', 'older']);
     expect(groupApprovals(items, 'waiting', 'session').offline).toEqual(queue.offline);
   });
 
@@ -380,5 +386,22 @@ describe('approvalRowLines', () => {
   it('marks a mirror from an older machine read-only', () => {
     const line = approvalRowLines(item('a', 1, { source, relay: { inboxItemId: 'i', worker: 'w', question: 'q' } }));
     expect(line.acted).toBe('Read-only');
+  });
+});
+
+describe('a to-do’s approval (D-408)', () => {
+  const ownSession = { id: 'todo-14', name: 'T-12 · Keyboard shortcut sheet', paneId: 'todo-pane', orchestrator: true };
+  const asked = item('q14', 5, {
+    source: { name: 'T-12 · Keyboard shortcut sheet', agent: 'Claude', session: ownSession, paneId: 'todo-pane' },
+    originKind: 'orchestrator',
+    todo: { number: 14, title: 'Build the sheet and approval keys' },
+  });
+
+  it('is grouped and named by its to-do, not its hidden Session', () => {
+    const queue = groupApprovals([asked, item('other', 6, { source: { name: 'x', agent: 'Claude', session: launch } })], 'waiting', 'session');
+    expect(queue.groups.map(group => group.label)).toContain('T-14 · Build the sheet and approval keys');
+    expect(queue.groups.map(group => group.label)).not.toContain('T-12 · Keyboard shortcut sheet');
+    expect(approvalRowLines(asked).origin).toBe('orchestrator in T-14 · Build the sheet and approval keys');
+    expect(besideOf(asked, 'local')).toMatchObject({ kind: 'session', sessionId: 'todo-14', name: 'T-14 · Build the sheet and approval keys' });
   });
 });

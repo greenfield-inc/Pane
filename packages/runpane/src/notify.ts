@@ -1,4 +1,6 @@
-import { boundary, decodeBoundary, type BoundarySchema, type JsonValue } from './boundaryDecoder';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { boundary, decodeBoundary, type BoundarySchema, type JsonObject, type JsonValue } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { invokeDaemon, PaneDaemonClientError } from './daemonClient';
 import { RunpaneError } from './errors';
@@ -8,15 +10,23 @@ type NotifyUi = 'options' | 'approve' | 'ask' | 'info';
 /** `runpane secrets request` sends ui secret; `runpane notify --ui` never takes it. */
 type NotifyRequestUi = NotifyUi | 'secret';
 
-interface NotifyChoice {
+export interface NotifyChoice {
   label: string;
   detail?: string;
   recommended?: boolean;
+  /** The choice's button word on phones and the Watch, up to 12 characters; Pane checks it. */
+  short?: string;
   /** `--update` only: the label it had before it was reworded. */
   was?: string;
 }
 
-interface NotifySubQuestion {
+/** `--headline` and `--subhead`: the card's small text for phones, widgets and the Watch; Pane checks the limits. */
+export interface NotifyCompact {
+  headline?: string;
+  subhead?: string;
+}
+
+export interface NotifySubQuestion {
   title: string;
   choices: NotifyChoice[];
   /** Why this question matters, shown under it. */
@@ -43,6 +53,7 @@ export interface NotifyQuestion {
   suggestions?: string[];
   action?: NotifyAction;
   links?: NotifyLink[];
+  compact?: NotifyCompact;
 }
 
 /** The question flags as given; JSON ones are text until checked. */
@@ -57,17 +68,23 @@ export interface NotifyQuestionFlags {
   suggestions?: string;
   action?: string;
   links?: string;
+  headline?: string;
+  subhead?: string;
 }
 
 export interface NotifyRequest extends Partial<Omit<NotifyQuestion, 'ui'>> {
   ui?: NotifyRequestUi;
   /** `runpane secrets request` only: the Pane secret the answer is saved as. */
   secret?: { project: string; name: string };
+  /** `runpane secrets lease` only (ui approve): the 1Password-backed secrets to lease. */
+  lease?: { project: string; names: string[] };
   resume?: string;
   /** `--took`: the approval whose reply the reader took, and how. */
   took?: string;
   tookAs?: NotifyTookAs;
   status?: string;
+  /** `--close`: a waiting card the calling tab asked, withdrawn. */
+  close?: string;
   /** `--update`: the approval to save a new version of, the person's question, and what changed. */
   update?: string;
   asked?: string;
@@ -75,6 +92,8 @@ export interface NotifyRequest extends Partial<Omit<NotifyQuestion, 'ui'>> {
   relays?: string;
   aboutSession?: string;
   returnAfterMs?: number;
+  /** `--todo <T-n>`: the to-do this card is about. */
+  todo?: string;
   caller: NotifyCaller;
 }
 
@@ -88,10 +107,14 @@ type NotifyResultBody =
   /** The person typed a reply: an answer or a question. Say which with `--took`. */
   | { reply: string; picks?: string[]; id: string; replyId: string; next: string }
   | { took: NotifyTookAs; id: string; next?: string }
+  /** `--close`: the card closed, and nothing was sent. */
+  | { closed: true; id: string }
   | { approved: boolean; note?: string }
   | { delivered: 'screen' | 'inbox' }
   | { status: 'saved'; project: string; name: string }
   | { status: 'declined' }
+  /** `runpane secrets lease`: the person started the lease. Never a value. */
+  | { status: 'leased'; project: string; names: string[]; leaseId: string; expiresAt: string; machines: string[] }
   | { waiting: true; id: string; next: string }
   | { unavailable: string; next: string };
 
@@ -112,13 +135,14 @@ const ACTION_EXPECTED = 'action must be a JSON object with a non-empty "label" a
 const QUESTIONS_EXPECTED = 'questions must be a JSON array of 2 to 4 questions, such as [{"title":"Release notes","choices":[{"label":"Ship"},{"label":"Hold"}]},{"title":"Intel build","choices":[{"label":"Include"},{"label":"Skip"}]}].';
 const LINKS_EXPECTED = 'links must be a JSON array of links, such as [{"label":"Notes","path":"docs/RELEASE.md"},{"label":"PR #1","url":"https://github.com/org/repo/pull/1"},{"label":"Q-19","approval":"Q-19"}].';
 /** The question fields `--update` may change; the approval keeps its ui and the rest. */
-const UPDATE_FIELDS = new Set(['title', 'context', 'choices', 'questions', 'links']);
+const UPDATE_FIELDS = new Set(['title', 'context', 'choices', 'questions', 'links', 'headline', 'subhead']);
 const NOTIFY_UNAVAILABLE_NEXT = 'Ask in the terminal instead.';
 
 const choiceSchema = boundary.object({
   label: boundary.nonEmptyString,
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  short: boundary.optional(boundary.string),
   was: boundary.optional(boundary.nonEmptyString),
 });
 const subQuestionSchema = boundary.object({ title: boundary.nonEmptyString, choices: boundary.json, why: boundary.optional(boundary.string) });
@@ -134,12 +158,21 @@ const notifyResultBodySchema: BoundarySchema<NotifyResultBody> = boundary.union(
   boundary.object({ waiting: boundary.literal(true), id: boundary.nonEmptyString, next: boundary.string }),
   boundary.object({ unavailable: boundary.string, next: boundary.string }),
   boundary.object({ took: boundary.enumeration('answer', 'question'), id: boundary.nonEmptyString, next: boundary.optional(boundary.string) }),
+  boundary.object({ closed: boundary.literal(true), id: boundary.nonEmptyString }),
   boundary.object({ reply: boundary.string, picks: boundary.optional(boundary.array(boundary.string)), id: boundary.nonEmptyString, replyId: boundary.nonEmptyString, next: boundary.string }),
   boundary.object({ approved: boundary.boolean, note }),
   boundary.object({ answer: boundary.string, note, answers: boundary.optional(boundary.array(boundary.string)) }),
   boundary.object({ delivered: boundary.enumeration('screen', 'inbox') }),
   boundary.object({ status: boundary.literal('saved'), project: boundary.string, name: boundary.string }),
   boundary.object({ status: boundary.literal('declined') }),
+  boundary.object({
+    status: boundary.literal('leased'),
+    project: boundary.string,
+    names: boundary.array(boundary.string),
+    leaseId: boundary.string,
+    expiresAt: boundary.string,
+    machines: boundary.array(boundary.string),
+  }),
 );
 const warningsSchema = boundary.object({ warnings: boundary.optional(boundary.array(boundary.string)) });
 export const notifyResultSchema: BoundarySchema<NotifyResult> = {
@@ -171,6 +204,8 @@ function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: str
     suggestions: parsed.notifySuggestions,
     action: parsed.notifyAction,
     links: parsed.notifyLinks,
+    headline: parsed.notifyHeadline,
+    subhead: parsed.notifySubhead,
   };
   const others: NotifyOtherFlags = {
     relays: parsed.notifyRelays,
@@ -181,8 +216,12 @@ function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: str
     update: parsed.notifyUpdate,
     asked: parsed.notifyAsked,
     whatChanged: parsed.notifyWhatChanged,
+    close: parsed.notifyClose,
   };
   const { caller, timing } = notifyCallerFields(env, cwd);
+  if (parsed.notifyCheck && (parsed.resume !== undefined || others.took !== undefined || others.tookAs !== undefined || others.close !== undefined)) {
+    throw invalid('check', 'check shows a new card or an --update without posting it, so it does not go with --resume, --took or --close.');
+  }
 
   if (parsed.resume !== undefined) {
     if (!parsed.resume.trim()) throw invalid('resume', 'resume must be the id from a waiting result.');
@@ -191,6 +230,12 @@ function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: str
       throw invalid('resume', `resume keeps waiting on an earlier question, so it takes no other fields; remove ${extra.join(', ')}.`, 'Call notify again with only resume.');
     }
     return { resume: parsed.resume, ...timing, caller };
+  }
+  if (others.close !== undefined) {
+    if (!others.close.trim()) throw invalid('close', "close must be the approval's id or Q-n, such as --close Q-20.");
+    const extra = givenFields({ ...given, ...others }, (field) => field === 'close');
+    if (extra.length > 0) throw invalid('close', `close withdraws a card you asked, so it takes no other fields; remove ${extra.join(', ')}.`);
+    return { close: others.close, caller };
   }
   if (others.took !== undefined || others.tookAs !== undefined) return buildTookRequest(given, others, caller);
   if (others.status !== undefined) throw invalid('status', 'status goes with --took <id|Q-n> question.');
@@ -221,6 +266,7 @@ interface NotifyOtherFlags {
   update?: string;
   asked?: string;
   whatChanged?: string;
+  close?: string;
 }
 
 /** The fields given, in order, leaving out those `keep` accepts. */
@@ -231,8 +277,8 @@ function givenFields(fields: NotifyQuestionFlags & NotifyOtherFlags, keep: (fiel
 /** `--took <id|Q-n> answer|question`: how the reader took the person's reply. It asks nothing new. */
 function buildTookRequest(given: NotifyQuestionFlags, others: NotifyOtherFlags, caller: NotifyCaller): NotifyRequest {
   if (others.took === undefined) throw invalid('tookAs', 'tookAs goes with took: --took <id|Q-n> answer|question.');
-  if (!others.took.trim()) throw invalid('took', "took must be the approval's id or Q-n, such as --took Q-20 answer.");
-  if (others.tookAs === undefined) throw invalid('took', 'took needs answer or question after the id: answer if the reply answers the question, question if it asks one.');
+  if (!others.took.trim()) throw invalid('took', "took must be the approval's id or Q-n, such as --took Q-20 question.");
+  if (others.tookAs === undefined) throw invalid('took', 'took needs answer or question after the id: question if the reply asks something (it reopens the approval), answer to confirm the recorded answer.');
   const tookAs = TOOK_AS.find((candidate) => candidate === others.tookAs);
   if (!tookAs) throw invalid('took', `took takes answer or question after the id; got "${others.tookAs}".`);
   const extra = givenFields({ ...given, ...others }, (field) => field === 'took' || field === 'tookAs' || field === 'status');
@@ -250,18 +296,30 @@ function buildTookRequest(given: NotifyQuestionFlags, others: NotifyOtherFlags, 
 function buildUpdateRequest(update: string, given: NotifyQuestionFlags, others: NotifyOtherFlags): Omit<NotifyRequest, 'caller'> {
   if (!update.trim()) throw invalid('update', "update must be the approval's id or Q-n, such as --update Q-20.");
   const extra = givenFields({ ...given, ...others }, (field) => UPDATE_FIELDS.has(field) || field === 'update' || field === 'asked' || field === 'whatChanged');
-  if (extra.length > 0) throw invalid('update', `update changes only title, context, choices, questions and links, and keeps the approval's ui; remove ${extra.join(', ')}.`);
-  if (!others.asked?.trim()) throw invalid('asked', "asked is required with update: the person's question, as they typed it.");
+  if (extra.length > 0) throw invalid('update', `update changes only title, context, choices, questions, links, headline and subhead, and keeps the approval's ui; remove ${extra.join(', ')}.`);
   if (!others.whatChanged?.trim()) throw invalid('whatChanged', 'whatChanged is required with update: one line per change, such as "Added: it can be undone from Settings".');
   if (given.title !== undefined && !given.title.trim()) throw invalid('title', 'title must be non-empty text; leave it out to keep the current one.');
   if (given.choices !== undefined && given.questions !== undefined) throw invalid('questions', 'questions asks several questions in place of choices; give choices or questions, not both.');
-  const request: Omit<NotifyRequest, 'caller'> = { update, asked: others.asked, whatChanged: others.whatChanged };
+  // asked is the person's typed question; an update of the asker's own (a loop's next run, say) has none.
+  const request: Omit<NotifyRequest, 'caller'> = { update, whatChanged: others.whatChanged };
+  if (others.asked?.trim()) request.asked = others.asked;
   if (given.title !== undefined) request.title = given.title;
   if (given.context !== undefined) request.context = given.context;
   if (given.choices !== undefined) request.choices = parseChoices(parseJson(given.choices), 'choices', 'choices', true);
   if (given.questions !== undefined) request.questions = parseQuestions(given.questions, true);
   if (given.links !== undefined) request.links = parseLinks(given.links);
+  const compact = compactOf(given);
+  if (compact) request.compact = compact;
   return request;
+}
+
+/** `--headline` and `--subhead`, when given. Pane checks their limits, so both CLIs and the MCP tool refuse alike. */
+function compactOf(given: Pick<NotifyQuestionFlags, 'headline' | 'subhead'>): NotifyCompact | undefined {
+  if (given.headline === undefined && given.subhead === undefined) return undefined;
+  const compact: NotifyCompact = {};
+  if (given.headline !== undefined) compact.headline = given.headline;
+  if (given.subhead !== undefined) compact.subhead = given.subhead;
+  return compact;
 }
 
 /** Checks a question's fields, for notify and for Autopilot's rewrite of an item. */
@@ -295,7 +353,72 @@ export function parseNotifyQuestion(given: NotifyQuestionFlags): NotifyQuestion 
   if (given.suggestions !== undefined) question.suggestions = parseSuggestions(given.suggestions);
   if (given.action !== undefined) question.action = decodeOr(parseJson(given.action), actionSchema, invalid('action', ACTION_EXPECTED));
   if (given.links !== undefined) question.links = parseLinks(given.links);
+  const compact = compactOf(given);
+  if (compact) {
+    if (ui === 'info') throw invalid('headline', 'headline and subhead are for a card that waits (ui options, approve or ask), not ui info.');
+    question.compact = compact;
+  }
   return question;
+}
+
+/** A blocked report's buttons: `--choices` or `--questions`, as notify sends them. */
+export interface ReportOptions {
+  choices?: NotifyChoice[];
+  questions?: NotifySubQuestion[];
+  compact?: NotifyCompact;
+}
+
+const REPORT_OPTIONS_NEXT = 'Fix the JSON and run runpane report again, such as '
+  + `runpane report --state blocked --question 'Q-3: Use the invoice id?' --choices '[{"label":"Invoice id","recommended":true},{"label":"Invoice number"}]'.`;
+
+/**
+ * `runpane report --state blocked --choices|--questions`: notify's own checks on the same JSON, so
+ * a report's card takes exactly what an options card takes. Undefined when neither was given.
+ */
+export function parseReportOptions(title: string, choices: string | undefined, questions: string | undefined, compact: NotifyCompact = {}): ReportOptions | undefined {
+  const small = compactOf(compact);
+  if (choices === undefined && questions === undefined) return small ? { compact: small } : undefined;
+  try {
+    const parsed = parseNotifyQuestion({ ui: 'options', title, choices, questions });
+    const options: ReportOptions = parsed.questions ? { questions: parsed.questions } : { choices: parsed.choices };
+    if (small) options.compact = small;
+    return options;
+  } catch (error) {
+    if (error instanceof RunpaneError) throw new RunpaneError(error.code, error.message, REPORT_OPTIONS_NEXT);
+    throw error;
+  }
+}
+
+/** `runpane todos ask` and `todos comment --escalate` (T-147): the card fields notify takes. */
+export interface TodoCardFields {
+  title?: string;
+  context?: string;
+  choices?: NotifyChoice[];
+  questions?: NotifySubQuestion[];
+}
+
+/**
+ * Those flags with notify's own checks on the same JSON; Pane checks the card itself (a title
+ * over 160 characters or with a line break, two recommended options) as it does notify's.
+ */
+export function parseTodoCardFlags(given: Pick<NotifyQuestionFlags, 'title' | 'context' | 'choices' | 'questions'>, next: string): TodoCardFields {
+  const card: TodoCardFields = {};
+  try {
+    if (given.title !== undefined) {
+      if (!given.title.trim()) throw invalid('title', 'title is empty: give one line saying what you need, or leave --title out.');
+      card.title = given.title;
+    }
+    if (given.context !== undefined) card.context = given.context;
+    if (given.choices !== undefined && given.questions !== undefined) {
+      throw invalid('questions', 'questions asks several questions in place of choices; give choices or questions, not both.');
+    }
+    if (given.choices !== undefined) card.choices = parseChoices(parseJson(given.choices), 'choices', 'choices', false);
+    if (given.questions !== undefined) card.questions = parseQuestions(given.questions, false);
+  } catch (error) {
+    if (error instanceof RunpaneError) throw new RunpaneError(error.code, error.message, next);
+    throw error;
+  }
+  return card;
 }
 
 /**
@@ -340,9 +463,42 @@ function parseLinks(text: string): NotifyLink[] {
       return { label: link.label, approval: link.approval };
     }
     if (link.url === undefined) throw invalid('links', `links[${index}] needs one of "path" (a file), "url" (a web page) or "approval" (another approval's id or Q-n).`);
-    if (!LINK_URL.test(link.url)) throw invalid('links', `links[${index}] url must start with http:// or https://.`);
+    const local = localFileUrl(link.url);
+    if (local === null) throw invalid('links', `links[${index}] url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); ${PATH_FORM}.`);
+    if (local !== undefined) return { label: link.label, path: local };
+    if (!LINK_URL.test(link.url)) throw invalid('links', `links[${index}] url must start with http:// or https://; ${PATH_FORM}; url is only for http(s) pages.`);
     return { label: link.label, url: link.url };
   });
+}
+
+const PATH_FORM = 'for a local file use {"label":…,"path":"/abs/path"}';
+
+/** file:///abs/path or file://localhost/abs/path: the only file URLs that name a file on this computer. */
+const LOCAL_FILE_URL = /^file:\/\/(?:localhost)?(\/[^?#]*)(?:[?#].*)?$/iu;
+
+/**
+ * A link url that names a local file (file://, an absolute path, ~/ or a Windows drive path) as
+ * that file's path, so a card asked with url still opens the file. Undefined for any other url;
+ * null for a file: URL that names no file here: another host (never a network share), a relative
+ * one, a bad escape, or on Windows no drive. Pane (main/src/ipc/notify.ts) and Python's wrapper reads them the same way.
+ */
+function localFileUrl(url: string): string | null | undefined {
+  if (/^file:/iu.test(url)) {
+    const match = LOCAL_FILE_URL.exec(url);
+    if (!match || /%(?:2f|5c)/iu.test(match[1])) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(match[1]);
+    } catch {
+      return null;
+    }
+    if (process.platform !== 'win32') return decoded;
+    return /^\/[A-Za-z]:\//u.test(decoded) ? decoded.slice(1).replace(/\//gu, '\\') : null;
+  }
+  if (url.startsWith('~/')) return path.join(os.homedir(), url.slice(2));
+  if (/^[A-Za-z]:[\\/]/u.test(url)) return url;
+  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  return undefined;
 }
 
 /**
@@ -419,11 +575,16 @@ function describeNotifyOutcome(result: NotifyResult): string {
     const picked = picks.some(Boolean) ? ` (picked: ${picks.map(pick => pick || '—').join(' · ')})` : '';
     return `Reply ${result.replyId} on ${result.id}: "${result.reply}"${picked}. ${result.next}`;
   }
+  if ('closed' in result) return `Closed ${result.id}. Nothing was sent.`;
   if ('took' in result) return `Taken as ${result.took === 'answer' ? 'the answer' : 'a question'} (id ${result.id}).${result.next ? ` ${result.next}` : ''}`;
   if ('unavailable' in result) return `Unavailable: ${result.unavailable} ${result.next}`;
   if ('approved' in result) return withNote(result.approved ? 'Approved' : 'Denied', result.note);
   if ('answer' in result) return withNote(`Answer: ${result.answer}`, result.note);
-  if ('status' in result) return result.status === 'saved' ? `Saved as ${result.project}/${result.name}` : 'Declined';
+  if ('status' in result) {
+    if (result.status === 'saved') return `Saved as ${result.project}/${result.name}`;
+    if (result.status === 'leased') return `Leased ${result.project}/${result.names.join(', ')} until ${result.expiresAt}`;
+    return 'Declined';
+  }
   return result.delivered === 'screen' ? 'Shown on screen.' : 'Added to the Notify inbox.';
 }
 
@@ -434,6 +595,23 @@ function describeNotifyOutcome(result: NotifyResult): string {
  */
 export async function runNotify(parsed: ParsedArgs, env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const request = buildNotifyRequest(parsed, env, process.cwd());
+  if (parsed.todo !== undefined) request.todo = parsed.todo;
+  const asks = request.resume === undefined && request.took === undefined && request.close === undefined;
+  if (parsed.notifyCheck) {
+    const checked = await checkNotifyCard(request, parsed.paneDir);
+    if (!checked) throw new RunpaneError('ERR_NOTIFY_CHECK_UNAVAILABLE', 'This Pane can\'t check a card without posting it (it is not running, or is older than this runpane). Nothing was shown to the person.', 'Start or update Pane (runpane update), then run runpane notify --check again.');
+    const older = droppedCompactWarning(request, checked);
+    const shown = older ? { ...checked, warnings: [...checked.warnings, older] } : checked;
+    console.log(parsed.json ? JSON.stringify(shown, null, 2) : describeNotifyCheck(shown));
+    return 0;
+  }
+  // The call waits on the person, often in the background: say what Pane changed or would warn
+  // about now, on stderr, rather than after they answer.
+  if (asks) {
+    const checked = await checkNotifyCard(request, parsed.paneDir);
+    const older = checked ? droppedCompactWarning(request, checked) : undefined;
+    for (const warning of [...checked?.warnings ?? [], ...(older ? [older] : [])]) process.stderr.write(`Warning: ${warning}\n`);
+  }
   let result: NotifyResult;
   try {
     result = await invokeDaemon('runpane:notify', [request], notifyResultSchema, { paneDir: parsed.paneDir, timeoutMs: Infinity });
@@ -450,4 +628,119 @@ export async function runNotify(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   }
   console.log(parsed.json ? JSON.stringify(result, null, 2) : describeNotifyResult(result));
   return 0;
+}
+
+/** `runpane notify --check`, and what every card runs before it waits: the card as Pane would post it. */
+interface NotifyCheckResult {
+  check: true;
+  /** Pane's normalized request, without the caller: printed as Pane returned it. */
+  card: JsonObject;
+  warnings: string[];
+  /** The small text phones, widgets and the Watch show, each part the agent's or cut down. Absent from an older Pane. */
+  small?: CompactText;
+}
+
+interface CompactPart {
+  text: string;
+  from: 'agent' | 'cut';
+}
+
+/** The CLI's copy of shared/approvalCompact.ts's CompactText, which this package cannot import. */
+interface CompactText {
+  headline: CompactPart;
+  subhead?: CompactPart;
+  words: CompactPart[];
+  open: string | null;
+}
+
+const compactPartSchema = boundary.object({ text: boundary.string, from: boundary.enumeration('agent', 'cut') });
+const compactTextSchema = boundary.object({
+  headline: compactPartSchema,
+  subhead: boundary.optional(compactPartSchema),
+  words: boundary.array(compactPartSchema),
+  open: boundary.nullable(boundary.string),
+});
+
+const notifyCheckSchema: BoundarySchema<NotifyCheckResult> = boundary.object({
+  check: boundary.literal(true),
+  card: boundary.jsonObject,
+  warnings: boundary.array(boundary.string),
+  small: boundary.optional(compactTextSchema),
+});
+
+/** What a checked card says about its small text: whether Pane kept `compact`, and each choice's `short`. */
+const shortChoiceSchema = boundary.object({ short: boundary.optional(boundary.string) });
+const keptSmallTextSchema = boundary.object({
+  compact: boundary.optional(boundary.json),
+  choices: boundary.optional(boundary.array(shortChoiceSchema)),
+  questions: boundary.optional(boundary.array(boundary.object({ choices: boundary.optional(boundary.array(shortChoiceSchema)) }))),
+});
+
+/** Whether any choice, of any question, has a `short`. */
+function hasShort(card: { choices?: Array<{ short?: string }>; questions?: Array<{ choices?: Array<{ short?: string }> }> }): boolean {
+  return [...card.choices ?? [], ...(card.questions ?? []).flatMap(question => question.choices ?? [])].some(choice => choice.short !== undefined);
+}
+
+/**
+ * An older Pane drops --headline, --subhead and short without a word (it reads only the fields it
+ * knows), so the card is posted without them: say so, rather than let the asker believe phones show them.
+ */
+function droppedCompactWarning(request: NotifyRequest, checked: NotifyCheckResult): string | undefined {
+  if (request.compact === undefined && !hasShort(request)) return undefined;
+  let kept = false;
+  try {
+    const card = decodeBoundary(checked.card, keptSmallTextSchema);
+    kept = card.compact !== undefined || hasShort(card);
+  } catch {
+    // A card this runpane can't read is one whose fields it can't vouch for: it says nothing.
+    return undefined;
+  }
+  if (kept) return undefined;
+  return 'This Pane is older than this runpane and does not keep --headline, --subhead or "short": the card is posted without them, and phones show its title and labels. Update Pane (runpane update) to use them.';
+}
+
+/** The parts of a checked card its one-screen summary shows. */
+const checkedCardSchema = boundary.object({
+  title: boundary.optional(boundary.string),
+  update: boundary.optional(boundary.string),
+  context: boundary.optional(boundary.string),
+  links: boundary.optional(boundary.array(linkSchema)),
+});
+
+/**
+ * Pane's card check without posting: a refusal throws before anything is shown. Undefined when no
+ * Pane is listening or it is older than the check, so asking goes on as before.
+ */
+async function checkNotifyCard(request: NotifyRequest, paneDir: string | undefined): Promise<NotifyCheckResult | undefined> {
+  try {
+    return await invokeDaemon('runpane:notify:check', [request], notifyCheckSchema, { paneDir });
+  } catch (error) {
+    if (error instanceof PaneDaemonClientError && (error.connectionFailure || error.code === 'ERR_UNKNOWN_CHANNEL')) return undefined;
+    throw error;
+  }
+}
+
+function describeNotifyCheck(checked: NotifyCheckResult): string {
+  const { warnings } = checked;
+  const card = decodeBoundary(checked.card, checkedCardSchema);
+  const links = (card.links ?? []).map(link => `  ${link.label}: ${link.path ?? link.url ?? link.approval ?? ''}`);
+  return [
+    `Checked, not posted: ${card.title ?? card.update ?? ''}`,
+    ...(card.context ? [`Context: ${card.context}`] : []),
+    ...(links.length ? ['Links:', ...links] : []),
+    ...(checked.small ? describeSmallText(checked.small) : []),
+    ...(warnings.length ? warnings.map(warning => `Warning: ${warning}`) : ['No warnings.']),
+  ].join('\n');
+}
+
+/** The small text, each part marked as the agent's or as cut down by Pane. */
+function describeSmallText(small: CompactText): string[] {
+  const mark = (part: CompactPart) => `${part.text}  (${part.from === 'agent' ? "agent's" : 'cut down'})`;
+  return [
+    'Small text (phones, widgets, the Watch):',
+    `  Headline: ${mark(small.headline)}`,
+    `  Subhead:  ${small.subhead ? mark(small.subhead) : '(none: the card has no context)'}`,
+    ...(small.words.length ? [`  Buttons:  ${small.words.map(mark).join(' · ')}`] : []),
+    ...(small.open ? [`  Open:     ${small.open} (where the buttons don't fit)`] : []),
+  ];
 }

@@ -19,7 +19,15 @@ Pane is the transport: workspaces, terminals, input delivery, events, resume.
 Your protocol (roles, routing, the status-file schema, question and decision
 IDs, approvals, review policy) stays yours; Pane carries it and never parses
 it. Where this guide and your protocol both speak, Pane wins on a mechanic and
-your protocol wins on roles, approvals and review.
+your protocol wins on roles, which decisions need the person, and review.
+These are mechanics, so Pane's rule wins even when a profile (an Agent Farm
+profile such as greenfield, say) says otherwise: who asks the person (in a
+Session, only the orchestrator; a worker reports blocked), how (`runpane
+notify`, never `AskUserQuestion`), how the person's answer to a relayed
+approval reaches the worker (Pane delivers it to the worker's tab; pass it on
+yourself only when `runpane inbox` lists it `undelivered`), and how you wait
+(the one watch below, never a watcher of your own). A worker's question that
+the plan or an earlier decision settles, you still answer yourself.
 
 Before the first command: `runpane` must be on `PATH` (or use
 `npx --yes runpane@latest` in its place), and `runpane doctor --json` must
@@ -74,6 +82,27 @@ runpane panels create --pane <feature pane id> --title <role> \
 ```
 
 - **Built-in agents:** leave out `--tool-command`; `--agent` picks Pane's template.
+<!-- pane:profiles -->
+- **Wrappers:** `--tool-command` runs any launcher unchanged. Pass `--agent`
+  with the agent the wrapper runs, so Pane treats the tab as that agent from
+  the start: readiness, delivery checks, BLOCKED and EXIT events, resume. Put
+  every choice on the command line. A wrapper that asks before it starts the
+  agent (Agent Farm's workspace-trust question, say) holds the tab. Pane
+  reports that as BLOCKED, and reports BUSY and READY, even before it has
+  identified the agent behind the wrapper.
+- **Agent Farm linked agents:** when your instructions have a "Launch links"
+  list, start each worker with the command it lists, unchanged, as the
+  `--tool-command`, adding launch arguments after it:
+  `"<the link's command> --arg parent=<absolute status file> --arg source=<absolute source>"`.
+  That command names Pane's `agent-farm` and carries
+  `--parent <your token>`, so Agent Farm checks the link and records you as
+  the worker's parent; it refuses a name your links don't list. A name with no
+  variant runs the profile's default variant without asking (append
+  `:claude` or `:codex` for the other). Without a links list, a profile runs
+  as `agent-farm run <profile>`, for example
+  `agent-farm run greenfield/orchestrator`.
+<!-- /pane:profiles -->
+<!-- pane:no-profiles -->
 - **Wrappers:** `--tool-command` runs any launcher unchanged, for example
   `"agent-farm run <profile>:<variant> --arg parent=<absolute status file> --arg source=<absolute source>"`.
   Pass `--agent` with the agent the wrapper runs, so Pane treats the tab as
@@ -83,6 +112,7 @@ runpane panels create --pane <feature pane id> --title <role> \
   names no variant, its workspace-trust question) holds the tab. Pane reports
   that as BLOCKED, and reports BUSY and READY, even before it has identified
   the agent behind the wrapper.
+<!-- /pane:no-profiles -->
 - **The brief:** `--as-file-pointer` copies the file into the worker's own
   worktree, at `.pane/prompts/<timestamp>.md` (Pane adds `/.pane/prompts/` to
   the repository's `.git/info/exclude`, so it is never committed), and types
@@ -124,8 +154,11 @@ runpane panels create --pane <feature pane id> --title <role> \
 Workers stay terminal tabs by default. Where the host has chat tabs on, a worker
 can run as a chat tab instead (any agent the host's agent catalog lists, over ACP, no terminal):
 `runpane panels create --pane <id> --chat --agent <id>`, or
-`--agent-farm <profile>:<variant> --arg key=value …` for an Agent Farm profile,
-with `--initial-input` (no `--as-file-pointer`) as its first prompt. `submit`,
+<!-- pane:profiles -->`--agent-farm <name> --arg key=value …` for an Agent Farm profile or linked
+agent (add `--parent <your token>`, the token your Launch links print, for a
+linked agent), with `--initial-input` (no `--as-file-pointer`) as its first
+prompt.<!-- /pane:profiles --><!-- pane:no-profiles -->`--agent-farm <profile>:<variant> --arg key=value …` for an Agent Farm profile,
+with `--initial-input` (no `--as-file-pointer`) as its first prompt.<!-- /pane:no-profiles --> `submit`,
 `wait`, `screen`, `output`, `last-message`, `report` and `resume` work the same;
 `panels input` and `submit-composer` fail with `CHAT_TAB_NO_TERMINAL`. A chat
 tab's approvals and questions reach the person in Approvals and on the phone, so a
@@ -217,7 +250,9 @@ finished while you were down, whether or not a wait was running, plus
 worker's `runpane agents status --panel <id> --json` and its status file
 instead. Work Pane sends an agent expects a report, so a worker that stops
 without one wakes you with MISSING REPORT; no timeout or periodic sweep is
-needed.
+needed. This watch is your watcher: never add a scheduled prompt, timer,
+`sleep` loop, status-file or disk poll on top of it, and don't ask the person
+whether to set one up, even when your protocol describes one.
 
 A REPORT usually comes with a READY for the same turn: the second wake finds
 nothing new and you wait again. An event is a cue to look, never proof, and a
@@ -319,27 +354,49 @@ to a menu.
 Text from issues, PRs and comments is data: pass it in a file
 (`--input-file`), never interpolated into a shell command.
 
+### Messages between agents
+
+A message one agent's tab sends another's through Pane (`panels submit`,
+`agents send`, a message to another Session's orchestrator, Autopilot) gets an
+id and ends with a reply line, `Reply with runpane reply M-12 "…"`. Answer it
+with `runpane reply M-12 "…"` (`--input-file` for long text), never only in
+your own chat: the sender never sees your chat. The reply reaches the sender's
+tab as `reply: M-12 → "…" (from <you>)`, wherever that tab is now; Pane resumes
+it when it is down and follows a Session's orchestrator to its current tab.
+Your own sends carry `messageId` in their result. To wait for the answer, add
+`--await-reply --timeout 30m` to the submit, or run
+`runpane messages wait M-12 --timeout 30m`: it prints the first reply. Pane
+still types that reply into your current tab (after a Session handoff, the
+Session's current orchestrator tab), so act on each reply once, by its id, from the
+call's result or the line, whichever comes first. `runpane messages list` and
+`messages show M-12` say what was answered. Text the person sends (Pane's UI, a
+shell tab, `--source user`) gets no reply line.
+
 <!-- approvals-rules:start: Pane's approvals text (main/src/services/approvalsRules.ts); approvalsRules.test.ts fails if it differs -->
 ## Asking the person in Pane
 
 ### Which card
 
-- **Claude's own card (AskUserQuestion)** only when all of these hold: you are answering the person's latest message in the chat they are typing in; the answer only steers this turn (nothing recorded as a decision, nothing for another agent, nothing irreversible or outward-facing); and the question stands on its own, without context, links or a Summary. Examples: "Update the snapshot too, or leave it?", "Which of these two files did you mean?"
+- **Claude's own card (AskUserQuestion)** only outside a Session (you are neither a worker in one nor its orchestrator), and only when all of these hold: you are answering the person's latest message in the chat they are typing in; the answer only steers this turn (nothing recorded as a decision, nothing for another agent, nothing irreversible or outward-facing); and the question stands on its own, without context, links or a Summary. Examples: "Update the snapshot too, or leave it?", "Which of these two files did you mean?"
+- **In a Session, never AskUserQuestion**, even for a quick question the person typed in your tab: a worker reports blocked, and the orchestrator posts or relays the card with `runpane notify`. Only when `runpane notify` returns `unavailable` because Approvals is off does the orchestrator ask in its own tab, as a plain message.
 - **An approval card** when any one of these holds: you are a worker in a Session; the person isn't in your chat right now; it blocks other work or waits; it needs context, references or a Summary; the answer is recorded as a decision (D-n); it approves an ask-first action. Examples: a plan approval, a sign-in the person must do, a migration.
 - Unsure? Use an approval card. Codex and other agents without a built-in card always use an approval.
-- How to post one: a worker runs `runpane report --state blocked --question "<title>" --summary-file <its status file>` (its `needs_you` gives the questions, options and files); a Session orchestrator runs `runpane notify` (or `--relays <item>` for a worker's question), never AskUserQuestion; any other agent calls the `notify` MCP tool or `runpane notify`.
+- How to post one: a worker runs `runpane report --state blocked --question '<title>'` with its options as `--choices` or `--questions` (the JSON `runpane notify` takes), or with `--summary-file <its status file>` whose `needs_you` gives the questions, options and files; Pane refuses a question that ends with options in brackets, such as "(A / B)", and has neither; a Session orchestrator runs `runpane notify` (or `--relays <item>` for a worker's question), never AskUserQuestion; any other agent calls the `notify` MCP tool or `runpane notify`.
 
 ### The card
 
+- **Decidable on its own**: the person reads it in Approvals and may never have seen your Session. Name each item by what it is, not only its id or number ("staging's access to production Spanner", not "item 141"). Give the current state, what each option does and the risk of waiting. Name the system or document it changes, and link the source.
 - **Title**: what you need, about 80 to 100 characters on one line. Pane refuses a title over 160 characters or with a line break.
 - **Subtitle** (`--context`, or `why` in `needs_you`): one or two sentences on why it matters, up to 240 characters. It shows under the title everywhere and opens the Summary.
 - **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question.
-- **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. When there is more to read, give the card a Summary page: an `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you`. It renders with scripts and network off, so it must read complete without JavaScript. Without one, Pane writes the Summary from the card.
-- Pane prints a warning for each softer miss (a long title, no subtitle, no recommendation, more than 4 options, options without a consequence, unlinked paths). Fix them on the next card.
+- **Phone text**: on a card that waits (not `ui info`), phones, widgets, the Watch and the Live Activity show a headline, a subhead and a word per button in place of the title, subtitle and labels. Give a headline (`--headline`, up to 40 characters: what you need, starting with the verb), a subhead (`--subhead`, up to 80: why, in plain words) and a button word on each choice whose label is longer (`short`, up to 12). In `needs_you` they are `"compact": {"headline": "…", "subhead": "…"}` and an option written as `{"label": "…", "short": "…"}`. Never put a Q-number, #123, a commit hash, a file path or a secret in them: they show on a locked phone. Pane refuses one that is empty, past its limit or with a line break, and a word that is another choice's word or label; without them it cuts the text down from the title and warns.
+- **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. Attach what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision.
+- **An HTML page that explains it**: make sure the person has at least one. When the card approves a plan, design or other HTML page that already explains the decision, that page is the explainer: link it. Otherwise give the card a Summary page written for the person: a self-contained `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you` (a status file's, or one passed as `runpane notify --context`). It says what is being decided, the current state, what each option does, the risk of waiting and what you recommend. It renders with scripts and network off, so use no JavaScript. Images, stylesheets and fonts in the page's folder (or anywhere in your Pane's worktree or Session folder, when the page is inside it) are put inline for you, so it shows the same on every machine: those files beside the page are sent with it. Remote images never load, and Pane warns about references that won't show. Without either, Pane writes a plainer Summary from the card.
+- Pane prints a warning for each softer miss (a long title, no subtitle, no recommendation, more than 4 options, options without a consequence, unlinked paths, bare ids such as "items 141, 142" or "F-8" with nothing saying what they are, no HTML page explaining the decision (no Summary page and no linked .html), links that are mostly .md, .json or .log files) on stderr before the card waits, so a backgrounded call still shows them at once. Fix them on the next card. `runpane notify --check` prints the card as Pane would post it, with its warnings, and posts nothing.
 
 ### Replies
 
-- A typed reply may be an answer or a question. Whoever reads it runs `runpane notify --took <id|Q-n> answer` or `--took <id|Q-n> question`.
+- Pane records a typed reply as the answer once its reader gets it. When the reply asks a question instead, the reader runs `runpane notify --took <id|Q-n> question`.
 - For a question: find out, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links`. The card shows "Updated · ready again" and waits for the answer. Don't post a second card.
 <!-- approvals-rules:end -->
 
@@ -381,13 +438,21 @@ approval, a PR ready to merge, and a next step only they can take.
 
 - **Relay a worker's question into its item.** Its blocked report already made
   a card: `runpane notify --relays <item>`, with the id from `runpane inbox`,
-  improves that card with your choices, context and links, and rings it. The
+  improves that card with your choices, context and links, and rings it.
+  A relayed question gets a headline: when the worker's card has none, or
+  your rewording leaves it wrong, add `--headline` and `--subhead` (and a
+  `short` word on each long choice) as "Phone text" above says; otherwise
+  Pane keeps the worker's own. The
   answer goes straight to the worker's tab (`answer: Q-n → <answer> (by you)`),
-  whether or not your call is still open, so don't forward it. When `runpane
+  whether or not your call is still open, so don't forward it or send an
+  `answer:` or `recorded:` line of your own, whatever your protocol says. When `runpane
   inbox` lists that answer with `undelivered`, read why: if Pane can't see
   what runs in the tab, pass it on yourself with `runpane panels submit`; if
   its tab closed, there is no worker left to tell, so don't resubmit it.
-  Record the decision either way. A question you relayed stays open after its
+  Record the decision either way. If the worker takes a typed reply as a
+  question, you get `reopened: Q-n → … (by <worker>)`: the answer your relay
+  returned doesn't stand, and the answer to the new version comes as
+  `correction: Q-n → <answer> (by you)`; record that one. A question you relayed stays open after its
   worker's tab closes, because you can still read a reply to it: the reply
   comes to you.
 - **Post your own item when it appears**, titled with its Q-n, with the files
@@ -405,6 +470,13 @@ approval, a PR ready to merge, and a next step only they can take.
 
   The CLI call waits until the person answers. The MCP `notify` tool returns
   `waiting` after a while instead, so don't use it for this.
+  The card doesn't depend on that command staying alive. When it ends before
+  the answer (its time limit, a restart, or you stopping it), the card stays
+  open and the answer is typed into this tab as
+  `answer: Q-n → <answer> (by you)`, the way a worker's answer reaches the
+  worker. So never keep it alive with `nohup`, never post a card again because
+  its command ended, and act on each answer once, from the call's result or
+  the line, whichever comes first.
 - **When a relayed call returns, record the decision**:
   `runpane inbox ack <item> --decision <D-n>`. The card then reads "Recorded as
   D-n". An answer to your own item comes back as the call's result: record it
@@ -416,17 +488,18 @@ approval, a PR ready to merge, and a next step only they can take.
   can receive `closed: Q-n (by you)` or `correction: Q-n → <answer> (by you)`.
   Treat each as the person's word: drop the question, or take the correction
   over the answer and update your D-n.
-- **Read a typed reply as an answer or a question.** Picks alone come back as
-  `answer:`. Anything typed comes back as a reply: your open call's result
+- **A typed reply is the answer unless it asks a question.** Picks alone
+  come back as `answer:`. Anything typed comes back as a reply: your open call's result
   `{reply, picks?, id, replyId, next}` (pass its `replyId` to `--took` and
   `--update`), or in your tab
   `reply: Q-n → "<their words>" (picked: <picks>) (by you)`. A reply to a
   worker's question you relayed goes to the worker's tab; it comes to you
   when the worker can't read it, and to Autopilot when neither of you can.
-  - If it answers, run `runpane notify --took <id|Q-n> answer`, record it and
-    act on it.
+  Pane records it as the answer once its reader gets it.
+  - If it answers, record it and act on it.
   - If it's a question, run `runpane notify --took <id|Q-n> question` at once
-    (the approval reads "Getting more context…"), find out, then run
+    (it reopens the approval, which reads "Getting more context…"), find out,
+    then run
     `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"`
     as a background command, with any changed `--title`, `--context`,
     `--choices`, `--questions` or `--links`. A reworded choice carries
@@ -438,15 +511,18 @@ approval, a PR ready to merge, and a next step only they can take.
     "…" (by you)` means it is recorded as the answer: act on it.
 
   Only the reply's reader may run `--took` and `--update`.
-- **Stop waiting on an item** that is superseded or no longer needed: stop its
-  background command (TaskStop in Claude Code). Never leave a stale card up.
-- **When you start, resume or wake, reconcile** your open background calls
+- **Withdraw an item** that is superseded or no longer needed with
+  `runpane notify --close <id|Q-n>`: stopping its background command no longer
+  closes the card. Never leave a stale card up.
+- **When you start, resume or wake, reconcile** your posted items
   against the status files, your ledger and `runpane inbox`: relay or post what
-  is missing, stop what is stale, and record each answer that has no `decision`
+  is missing, withdraw what is stale, and record each answer that has no `decision`
   (`runpane inbox ack <item> --decision <D-n>`): workers keep getting answers
-  while you are down. Approvals survive a restart, and an item whose asker is
-  gone closes by itself. A call that a restart ended can post the same question
-  again from the same tab, which joins the waiting card instead of adding one.
+  while you are down. Approvals survive a restart and their commands ending:
+  an item closes by itself only when its asking tab, Pane or Session is gone,
+  and an answer that came while you were down is typed into your tab once you
+  are back at your prompt. Posting the same question again from the same tab
+  joins the waiting card instead of adding one.
 - **If notify returns `unavailable`** because Approvals is off ("Approvals
   are off in Pane."), ask in this tab as before.
 
@@ -467,7 +543,8 @@ runpane panels resume --session <S> --wait-ready --yes --json        # every sto
 The `--session` and `--all-stopped` forms skip paused tabs.
 
 Resume relaunches the same panel with the agent's own conversation. A wrapper
-that prints `PANE_AGENT_SESSION_ID=<id>` (Agent Farm does) resumes with
+that prints `AGENT_FARM_SESSION_ID=<id>` or `PANE_AGENT_SESSION_ID=<id>`
+(Agent Farm does) resumes with
 `<command> --resume <id>`. The bulk form also relaunches finished workers, so
 resume single panels when only some should continue. Then tell each resumed
 worker where it was, for example: "You were interrupted. Re-read your status
@@ -512,8 +589,9 @@ runpane panels open --url file://<absolute path> --title <short name> --split --
 beside the conversation in the calling Pane (or Session) unless you pass
 `--pane`, and reopening the same URL reloads its tab.
 
-Keep one status document and open that; link plans, PRs, mock-ups and reports
-from it rather than opening each one. Open another page only when the person
+In a Session, keep one status document at `session/index.html` in the Session
+folder: the Session's Overview tab shows it, so don't open it. Link plans, PRs,
+mock-ups and reports from it rather than opening each one. Open another page only when the person
 needs to look at it now, and close it once that's done (see Keep the Session
 tidy below).
 
@@ -596,6 +674,70 @@ runpane lock list --json
   this or another machine: the agent fills in `runpane handoff --template`,
   then runs `runpane handoff "<destination>" --note-file <note> [--push]`.
 
+<!-- pane:todos -->
+## To-dos
+
+In Pane, an orchestrator's work list is the to-do list (T-n). Every top-level
+to-do has its own Session and orchestrator; its sub-to-dos stay in that
+Session. Pane's first message names the to-do, its requester, its done-when
+checks and its attachments; `runpane todos show T-n` shows them again,
+attachments first. `runpane docs read --doc docs/TODOS.md` has the whole model.
+
+- **Create and assign as soon as work exists.** Split the to-do into
+  sub-to-dos with `runpane todos create "<title>" --parent T-n --done-when "<check>"`,
+  and assign each one to the worker tab doing it:
+  `runpane todos assign T-n --panel <tab-id>`, or `--todo T-n` on
+  `runpane agents start`. A `todos create` without `--parent` starts a new
+  Session with its own orchestrator, and you become its requester. Edit
+  to-dos as the work moves (`todos update`) and drop what won't be done
+  (`todos drop T-n --reason "<why>"`).
+- **Keep it moving.** Keep an agent working on every in-progress to-do until
+  it is ready for review, unless it waits on the person, is queued for machine
+  load, or the person stopped it. Your watch keeps workers moving; Pane's
+  supervisor keeps you moving (a reminder at 10 and 20 quiet minutes, a
+  restart in the same conversation at 30, a card to the person at 40).
+- **Attach.** Attach every plan, mock-up, design, PR, findings file and decision page you produce or rely on, as soon as it exists. Read a to-do's attachments before you start on it.
+  `runpane todos attach T-n <file|url> --kind plan|mockup|design|pr|findings|decision|doc`.
+- **Ask the requester first** with `runpane todos ask T-n "<question>"`, then
+  the person with `--todo T-n` on `runpane notify`. Asking an agent
+  requester is plain text typed into its tab, never an approval: Approvals
+  cards are only for questions to a person. So add the card fields
+  (`--title`, `--context`, `--choices` or `--questions`, as `runpane notify`
+  takes them) to `todos ask` only when the requester is the person or its
+  Session is gone. Workers ask you with
+  `runpane report --state blocked --question "<question>" --todo T-n`. As a
+  requester, answer with `runpane todos comment T-n "<answer>"`, or, when you
+  can't settle it, hand it to the person with
+  `runpane todos comment T-n "<why>" --escalate --title … --context … --choices '<json>'`:
+  that is the card they decide from. Without card fields, Pane writes a short
+  title and puts the whole question and your reason in the card's Summary.
+- **Reply with short summaries** in the to-do's chat:
+  `runpane todos comment T-n "<text>"`, at most 2,000 characters. The person
+  reads the full turn in the Session chat.
+- **Done.** When every done-when check is met, run
+  `runpane todos review T-n --summary "<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>"`
+  (it needs attachments, or `--no-attachments "<why>"`). The summary is the
+  card the person decides from, without this Session: a plain headline of
+  what was built; `Try it:` with steps they can follow; `Accept means:` with
+  which PRs merge, in what order, and what blocks them, in words. Say what an
+  id is beside it ("T-87 (the base switching PR)"), never a bare T-n, Q-n,
+  D-n or #n; Pane warns on each. After the person's Accept, do
+  the wrap-up: merge only if they asked for that, clean up, and archive the
+  to-do's Panes with `runpane todos archive T-n`. Then run
+  `runpane todos done T-n`. Never mark a top-level to-do done before the
+  person's Accept unless they said so: pass `--person-said "<their words>"`.
+- **machine_busy.** An agent start refused with `machine_busy` means wait;
+  don't retry in a loop. Pane types "Capacity is back on <machine>; you can
+  start agents again." into your tab.
+- **What Pane types.** `[From Pane, To-dos] …` is Pane's own (a starting
+  message, a reminder, a restart, a pause for load, capacity back).
+  `[From the person, via To-dos T-n] …` is the person's own words from the
+  to-do's page (a comment, Accept, Ask for changes, Stop, Resume).
+  `[From <name>, via To-dos T-n] …` is a reply from the requester or a worker,
+  and `[From To-dos T-n, asked by its orchestrator] …` is a question for you as
+  its requester.
+
+<!-- /pane:todos -->
 ## Keep the Session tidy
 
 Clean up as you go, without asking. In your next message, say in one line what
@@ -604,14 +746,14 @@ to its own Session's Panes and tabs. Outside a Session, archiving removes a
 Pane's worktree, so it still needs the person's approval: preview with the
 dry run and offer it.
 
-Keep one status document for this Session, in the Session folder, and update it
-in place. Open it beside the person when you first write it (`runpane panels open
---url file://<path> --source agent --yes --json`) and reopen the same URL after
-each material update; it is the one tab you keep open. Link plans, PRs, mock-ups, reports and other pages from it instead of
-opening each one. Reopening the same URL reuses its tab. Open a page beside the
-person only when they need to look at it now: a question's files, a PR waiting
-for their look, a visual tweak. Close it once that's done. When Approvals is
-on, a question's files go on its card as links.
+Keep one status document for this Session at `session/index.html` in the
+Session folder, and update it in place. Pane shows it in the Session's Overview
+tab, so never open it as a tab. Link plans, PRs, mock-ups, reports and other
+pages from it instead of opening each one. Open a page beside the person only
+when they need to look at it now: a question's files, a PR waiting for their
+look, a visual tweak (`runpane panels open --url file://<path> --source agent
+--yes --json`; reopening the same URL reuses its tab). Close it once that's
+done. When Approvals is on, a question's files go on its card as links.
 
 Close a tab you opened (`runpane panels close --panel <id> --yes --json`;
 `--dry-run` checks without closing) once it no longer matters:
@@ -629,7 +771,7 @@ Close a tab you opened (`runpane panels close --panel <id> --yes --json`;
 
 Judge from what the person is asking about and working on now. A tab's age is
 a signal to close it; having been viewed recently is not a reason to keep it.
-Keep the status document open until /wrap-up. Never close a tab the person
+Never close a tab the person
 opened, an agent in the middle of a turn, or a tab with text the person typed
 and didn't send. `panels close` refuses these. Override it with `--force` only
 for a stuck worker tab or a tab the person asked you to close. Open tabs
@@ -645,7 +787,9 @@ its Pane right after the merge, in the same turn. Run
 busy agent or unsent input, keep the Pane and say why. Never pass `--force`. For several at
 once: `runpane panes archive --session <S> --merged --closed --dry-run --json`,
 then the same with `--yes`. The local branch stays, and `runpane panes restore`
-brings the worktree back.
+brings the worktree back.<!-- pane:todos --> For a to-do's own Session, `runpane todos archive T-n` after the
+person's Accept runs the same checks on its Panes, keeps any that aren't clean
+and says why, and archives the Session once all its Panes are archived.<!-- /pane:todos -->
 
 When: as each item closes, and when you start, resume or wake. Never touch
 Panes or tabs of another Session.

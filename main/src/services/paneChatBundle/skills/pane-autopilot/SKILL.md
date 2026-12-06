@@ -196,14 +196,13 @@ you). By default:
 
 - **Read replies their asker can't.** When the person types a reply on an
   approval and neither its asker nor the orchestrator that relayed it can read
-  it (or neither ran `--took` within 10 minutes), Pane types it into your chat:
+  it, Pane types it into your chat:
   `reply: Q-n → "<their words>" (picked: <picks>) (by you)`. Without a Q-n it
-  names the title and ends `[id <item id>]`. You are its reader now, so you
-  decide whether it answers or asks:
-  - If it answers, run `runpane notify --took <id|Q-n> answer --json`. Pane
-    records the reply as the answer and sends it to the asker.
+  names the title and ends `[id <item id>]`. You are its reader now, and Pane
+  has recorded the reply as the answer and sent it to the asker:
+  - If it answers, there is nothing more to do.
   - If it's a question, run `runpane notify --took <id|Q-n> question --json`
-    at once (the approval reads "Getting more context…"). Find out from its
+    at once (it reopens the approval, which reads "Getting more context…"). Find out from its
     links, its Session and its orchestrator, or answer from what you know,
     then run `runpane notify --update <id|Q-n> --asked "<their question>"
     --what-changed "<one line per change>" --json` with any changed `--title`,
@@ -327,13 +326,16 @@ orchestrator tab with `runpane sessions get --session <id> --json` (the
 `panelIds` entry for its `agent`), then:
 
 ```sh
-runpane panels submit --panel <orchestrator panel> --source agent --no-expect-report --yes --json \
+runpane panels submit --panel <orchestrator panel> --source agent --for-person --no-expect-report --yes --json \
   --text "[From the person, via Autopilot] <their question or instruction, in their words>"
 runpane panels wait --panel <orchestrator panel> --for idle --timeout-ms 600000 --json
 runpane panels last-message --panel <orchestrator panel> --json
 ```
 
-Run the wait as a background command. Relay the answer in your chat, short,
+`--for-person` sends the person's words as theirs: no `runpane reply` line,
+so the orchestrator answers in its chat, where you read it. Your own messages
+(`[From Autopilot] …`) go without it and carry a reply line; their answers
+reach your tab as `reply: M-n → "…"`. Run the wait as a background command. Relay the answer in your chat, short,
 and say whose it is ("Pane Fixes' orchestrator says: ..."). Never put words
 in the person's mouth: pass on what they said, not your own instruction.
 
@@ -356,7 +358,9 @@ up and ask:
    fields: a title of about 80 characters, context as why it matters, each
    choice with what it does (`detail`) and one `recommended`, and links to
    every reference, other approvals included
-   (`{"label":"Q-12","approval":"<id|Q-n>"}`).
+   (`{"label":"Q-12","approval":"<id|Q-n>"}`). Write it to decide on its own,
+   as the pane skill's "Asking the person in Pane" says: each item named by
+   what it is, not only its id.
 3. Put it on the stack: `runpane autopilot stack push --item <its id> --json`
    (the id is in the notify call's output; `runpane autopilot waiting --json`
    lists it too).

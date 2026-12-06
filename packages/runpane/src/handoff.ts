@@ -8,6 +8,8 @@ import { PaneDaemonClientError, resolvePaneDirectory, invokeDaemon, invokeRemote
 import { buildPaneCreateRequest, buildPanelCreateRequest, paneCreateResultSchema, panelCreateResultSchema, paneListResultSchema, panelListResultSchema, panelScreenResultSchema, panelSubmitResultSchema, repoListResultSchema, runpaneSessionListResultSchema, runpaneSessionResultSchema } from './localControl';
 import { CURSOR_NO_FORK, forkNativeSession, isNativeAgent, lastMessageSnippet, locateNativeSession, openCodeMessagesMissing, originalChanges, screenShows, sha256, snapshotOriginal, type NativeAgent, type NativeSession, type OriginalSnapshot } from './nativeSession';
 import { RunpaneError } from './errors';
+// Machine writes go through one request each; larger files go in parts joined on the destination.
+import { divergedCopy, WRITE_CHUNK_BYTES, type FileDigest } from './checkedCopy';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { readTailnet, resolveMachine, workspaceTarget, type TailnetMachine } from './workspace';
 import { agentModelArgs, agentTerminalCommand } from './agents';
@@ -31,7 +33,12 @@ export const HANDOFF_SECTIONS = [
 ] as const;
 
 const AGENTS = new Set<string>(RUNPANE_CONTRACT.enums.agents);
-const AGENT_ALIASES = new Map<string, RunpaneAgent>([['claude-code', 'claude'], ['cursor-agent', 'cursor'], ['codex-cli', 'codex']]);
+const AGENT_ALIASES = new Map<string, RunpaneAgent>([
+  ...RUNPANE_CONTRACT.enums.agents.map((id): [string, RunpaneAgent] => [RUNPANE_CONTRACT.agents.entries[id].label.toLowerCase(), id]),
+  ['claude-code', 'claude'],
+  ['cursor-agent', 'cursor'],
+  ['codex-cli', 'codex'],
+]);
 const EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const MODEL_PATTERN = /^(gpt-|o\d|claude-|opus|sonnet|haiku|fable|composer|gemini|grok)/i;
 const FILLER = new Set(['on', 'to', 'with', 'using', 'via', 'at', 'in', 'a', 'an', 'the', 'and', 'effort', 'reasoning', 'model', 'machine']);
@@ -100,9 +107,13 @@ export function parseDestination(text: string, machines: readonly TailnetMachine
   const effort = overrides.effort ?? efforts[0];
   if (model !== undefined && !/^[A-Za-z0-9._:/-]+$/.test(model)) throw new Error('Invalid model identifier. Use letters, numbers, dots, underscores, colons, slashes, or hyphens.');
   if (effort !== undefined && !EFFORTS.has(effort)) throw new Error(`Invalid effort. Use ${[...EFFORTS].join(', ')}.`);
-  // Only Claude and Codex take an effort flag (agentCommand).
-  if (effort !== undefined && agent !== 'claude' && agent !== 'codex') {
-    throw new Error(`${RUNPANE_CONTRACT.agents.entries[agent].label} effort is not supported. Omit --effort and effort text; nothing was committed or sent.`);
+  const agentModels: { flag: string; effortFlag?: string; effortConfig?: string; efforts?: readonly string[] } | undefined = RUNPANE_CONTRACT.agents.entries[agent].models;
+  const label = RUNPANE_CONTRACT.agents.entries[agent].label;
+  if (effort !== undefined && !agentModels?.effortFlag && !agentModels?.effortConfig) {
+    throw new Error(`${label} effort is not supported. Omit --effort and effort text; nothing was committed or sent.`);
+  }
+  if (effort !== undefined && agentModels?.efforts && !agentModels.efforts.includes(effort)) {
+    throw new Error(`${label} takes effort ${agentModels.efforts.join(', ')}, not ${effort}. Nothing was committed or sent.`);
   }
   if (model) destination.model = model;
   if (effort) destination.effort = effort;
@@ -315,7 +326,7 @@ interface Destination {
 async function remoteDestination(machine: TailnetMachine): Promise<Destination> {
   const target = workspaceTarget(machine);
   const probe = await invokeRemoteDaemon(target, 'runpane:machine:exec', [{ command: 'echo runpane-handoff', timeoutMs: 20_000 }], execResultSchema);
-  if (probe.exitCode !== 0) throw new Error(`Could not execute on ${machine.name}: ${probe.stderr || probe.stdout}`);
+  if (probe.exitCode !== 0) throw new Error(`Could not execute on ${machine.name}: ${probe.stderr || probe.stdout || (probe.exitCode === null ? 'its shell gave no exit code within 20 s' : `exit ${probe.exitCode}`)}`);
   if (machine.self && probe.os !== 'Windows') throw new Error(`Expected the Windows host, but ${machine.name} reports ${probe.os}. Nothing was committed or sent.`);
   const shell = probe.shell;
   // cmd has expansion rules that cannot safely represent arbitrary terminal prompts.
@@ -586,8 +597,6 @@ function describeCarry(carry: Carry, fork: boolean): ContinuityReport {
   };
 }
 
-/** Machine writes go through one request each; larger files go in parts joined on the destination. */
-const WRITE_CHUNK_BYTES = 8 * 1024 * 1024;
 
 /**
  * Where the session's main file already is in the destination's store, as a path under home,
@@ -615,11 +624,6 @@ async function existingCopy(destination: Destination, session: NativeSession): P
 function quoted(value: string, windows: boolean): string {
   // PowerShell also ends a single-quoted string at a typographic single quote.
   return windows ? `'${value.replace(/['‘’‚‛]/g, '$&$&')}'` : `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-interface FileDigest {
-  bytes: number;
-  sha256: string;
 }
 
 /** Size and sha256 of each file on the destination (paths under home), by index; missing files are left out. */
@@ -675,7 +679,7 @@ async function placeSession(destination: Destination, session: NativeSession, re
     const there = await destinationDigests(destination, placements.map(placement => placement.target));
     const diverged = placements.filter((placement, index) => {
       const digest = there.get(index);
-      return digest !== undefined && (digest.bytes > placement.bytes.length || sha256(placement.bytes.subarray(0, digest.bytes)) !== digest.sha256);
+      return digest !== undefined && divergedCopy(digest, placement.bytes.length, sha256(placement.bytes.subarray(0, digest.bytes)));
     });
     if (diverged.length) {
       throw new Error(`${destination.name}'s copy of ${session.agent} session ${session.id} has history this machine's copy doesn't (${diverged.map(placement => placement.target).join(', ')}): it was continued there after an earlier handoff. Nothing was copied, so that history is kept. Continue it on ${destination.name}, or hand it off from there back to here`);
@@ -1449,7 +1453,7 @@ async function handOffSession({ parsed, sessionId, destination, machines, self, 
   return 0;
 }
 
-/** The conversation id a new Session's agent tab records, which it resumes when first opened. */
+/** The conversation id a new Session's agent tab records, which it starts on. */
 async function sessionResumeId(remote: ReturnType<typeof workspaceTarget>, created: ReturnType<typeof runpaneSessionResultSchema.decode>): Promise<string | undefined> {
   if (!created.internalSessionId || !created.panelId) return undefined;
   const listed = await invokeRemoteDaemon(remote, 'runpane:panels:list', [{ paneId: created.internalSessionId }], panelListResultSchema);

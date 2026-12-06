@@ -100,6 +100,7 @@ export function MachineDetails({ machineId, controller, onBack, onNeedsPassword 
           </DetailRow>
         )}
         <DetailRow label="Status" detail={status.detail}><Value>{status.value}</Value></DetailRow>
+        {machine.versionNote && <DetailRow label="Update available" detail={machine.versionNote.text}><Value>{machine.versionNote.hostVersion}</Value></DetailRow>}
         {machine.tailnet?.paneVersion && (
           <DetailRow label="Pane" detail={`Version on ${machine.name}`}><Value>{machine.tailnet.paneVersion}</Value></DetailRow>
         )}

@@ -116,7 +116,17 @@ describe("a worker's card as runpane report posts it", () => {
 
   it('warns on a 120-character question with no subtitle, and posts it', () => {
     const card = workerCard(undefined, `${'word '.repeat(23)}ok?`);
-    expect(card.warnings).toEqual([expect.stringMatching(/^The title is/u), expect.stringMatching(/^No subtitle/u)]);
+    expect(card.warnings).toEqual([expect.stringMatching(/^The title is/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No HTML page explains/u), expect.stringMatching(/^No headline/u)]);
+  });
+
+  it("takes the worker's Summary page, an .html --summary-file or summary in needs_you, as the card's explainer", () => {
+    const choices = [{ label: 'Ship', detail: 'Goes out tonight.', recommended: true }, { label: 'Wait', detail: 'Ships Monday.' }];
+    const compact = { headline: 'Ship the PDF rename tonight', subhead: 'CI is green and the mock-ups are approved' };
+    expect(workerCard(undefined, 'Ship the invoice PDF rename tonight?', { summaryPath: '/work/api-fix/explainer.html', choices, compact }).warnings).toEqual([expect.stringMatching(/^No subtitle/u)]);
+    const named = JSON.stringify({ needs_you: { question: 'Ship the invoice PDF rename tonight?', why: 'CI is green and the mock-ups are approved.', summary: 'explainer.html', options: ['Ship (recommended)', 'Wait'], compact } });
+    expect(workerCard(named, 'Ship the invoice PDF rename tonight?').warnings).toEqual([]);
+    const bare = JSON.stringify({ needs_you: { question: 'Ship the invoice PDF rename tonight?', why: 'CI is green and the mock-ups are approved.', options: ['Ship (recommended)', 'Wait'], files: ['/work/api-fix/brief.md'], compact } });
+    expect(workerCard(bare, 'Ship the invoice PDF rename tonight?').warnings).toEqual([expect.stringMatching(/^No HTML page explains/u), expect.stringMatching(/^The card's links are all files written for agents/u)]);
   });
 
   it('keeps a card recorded before the check as it was sent when asked quietly', () => {
@@ -128,6 +138,72 @@ describe("a worker's .html --summary-file", () => {
   it('is its Summary page, never its subtitle', () => {
     const card = workerCard('<!doctype html><html><body><h1>Q-80</h1></body></html>', 'Q-80: Sign in to gcloud?', { summaryPath: '/w/Q-80-summary.html' });
     expect(card.context).toBeUndefined();
+  });
+});
+
+describe("a blocked report's own buttons (--choices, --questions)", () => {
+  const choices = [{ label: 'Invoice id', detail: 'Ids are stable', recommended: true }, { label: 'Invoice number', detail: 'Numbers can be reissued' }];
+  const status = JSON.stringify({ needs_you: { why: 'The PDF name depends on it.', questions: [{ q: 'Id or number?', options: ['Number (recommended)', 'Id'] }], files: ['/w/options.html'] } });
+
+  it('are the card buttons, before any needs_you options, which still give the subtitle and files', () => {
+    const card = workerCard(status, 'Q-3: Use the invoice id in the PDF filename?', { choices });
+    expect(card.choices).toEqual(choices);
+    expect(card.questions).toBeUndefined();
+    expect(card.context).toContain('The PDF name depends on it.');
+    expect(card.links).toEqual([{ label: 'options.html', path: '/w/options.html' }]);
+  });
+
+  it('give each of several questions its own buttons', () => {
+    const questions = [
+      { title: 'Filename key?', choices: [{ label: 'Id', recommended: true }, { label: 'Number' }] },
+      { title: 'Zip them?', why: 'Large batches', choices: [{ label: 'Yes', recommended: true }, { label: 'No' }] },
+    ];
+    const card = workerCard(undefined, 'Q-4: Two choices for the invoice export', { questions });
+    expect(card.questions).toEqual(questions);
+    expect(card.choices).toBeUndefined();
+  });
+
+  it('are still checked like any card: two recommended options are refused', () => {
+    const two = [{ label: 'A', recommended: true }, { label: 'B', recommended: true }];
+    expect(() => workerCard(undefined, 'Q-5: Which one?', { choices: two })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_RECOMMENDED' }));
+  });
+});
+
+describe('a blocked question with its options packed into the text', () => {
+  const packed = 'Q-3: Use the invoice id or number in the PDF filename? (Invoice id (recommended) / Invoice number)';
+
+  it('is refused with the fix when nothing else gives it buttons', () => {
+    expect(() => workerCard(undefined, packed)).toThrow(expect.objectContaining({
+      code: 'ERR_REPORT_PACKED_OPTIONS',
+      message: 'The question ends with its options in brackets, (Invoice id (recommended) / Invoice number), but the report gives no buttons for them, so the person would get a card with nothing to press. Nothing was shown to the person.',
+      next: expect.stringContaining('--choices'),
+    }));
+    expect(() => workerCard('Invoice PDFs', 'Ship it? (Yes / No)')).toThrow(expect.objectContaining({ code: 'ERR_REPORT_PACKED_OPTIONS' }));
+  });
+
+  it('names the rewording when the brackets hold a unit, and accepts the reworded question', () => {
+    expect(() => workerCard(undefined, 'Q-1: What rate limit should we set (requests / second)?')).toThrow(expect.objectContaining({
+      code: 'ERR_REPORT_PACKED_OPTIONS',
+      next: expect.stringContaining('word the unit as prose ("in requests per second")'),
+    }));
+    expect(workerCard(undefined, 'Q-1: What rate limit should we set, in requests per second?').title).toBe('Q-1: What rate limit should we set, in requests per second?');
+    expect(workerCard(undefined, 'Q-1: What rate limit should we set (requests/second)?').choices).toBeUndefined();
+  });
+
+  it('is accepted when --choices or the needs_you block gives the buttons', () => {
+    expect(workerCard(undefined, packed, { choices: [{ label: 'Invoice id', recommended: true }, { label: 'Invoice number' }] }).choices).toHaveLength(2);
+    const status = JSON.stringify({ needs_you: { questions: [{ q: 'Id or number?', options: ['Invoice id (recommended)', 'Invoice number'] }] } });
+    expect(workerCard(status, packed).choices).toHaveLength(2);
+  });
+
+  it('leaves an open question, or brackets that are not an option list, alone', () => {
+    expect(workerCard(undefined, 'Q-6: Which staging project should the backfill use?').choices).toBeUndefined();
+    expect(() => workerCard(undefined, 'Q-7: Should the CLI (and the MCP tool) refuse it?')).not.toThrow();
+    expect(() => workerCard(undefined, 'Q-8: Keep the and/or wording (iOS/Android)?')).not.toThrow();
+  });
+
+  it('keeps a report recorded before the check as it was sent', () => {
+    expect(workerCard(undefined, packed, { quietly: true }).title).toBe(packed);
   });
 });
 
@@ -197,7 +273,7 @@ describe("a worker's status file longer than the journal keeps", () => {
     fs.writeFileSync(big, JSON.stringify({ step: 'Late step', log: 'x'.repeat(300 * 1024), needs_you: { questions: [{ q: 'Ship?', options: ['Ship (recommended)', 'Wait'] }] } }));
     const card = workerCard(cutReport(big).summary, 'Q-8: Pick one', { quietly: true, summaryPath: big, readStatusFile: true });
     expect(card.choices).toBeUndefined();
-    expect(card.warnings).toEqual([expect.stringContaining('over 256 KB')]);
+    expect(card.warnings).toEqual([expect.stringContaining('over 256 KB'), expect.stringMatching(/^No HTML page explains/u), expect.stringMatching(/^No headline/u)]);
   });
 
   it('shows the status link and the first files, and names the files it has no room for', () => {

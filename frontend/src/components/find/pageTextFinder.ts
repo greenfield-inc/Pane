@@ -9,8 +9,16 @@ import { reportFindResult, syncFindMode, type FindAdapter, type FindMode, type F
 
 const MATCH_HIGHLIGHT = 'pane-find-match';
 const CURRENT_HIGHLIGHT = 'pane-find-current';
-/** Re-search this long after the content stops changing. */
+/** Re-check the tab's mode this long after the content stops changing. */
 const RERUN_DELAY_MS = 150;
+/**
+ * While the content changes, search again this long after the first change, then at most once
+ * per interval until it stops (the last change always gets a search). Each search re-reads the
+ * whole tab (about 55 ms for a 600-message chat), so a steady stream re-reads twice a second
+ * instead of on every chunk, and the count still moves while it streams.
+ */
+const RERUN_FIRST_MS = RERUN_DELAY_MS;
+const RERUN_INTERVAL_MS = 500;
 /**
  * Highlight at most this many matches either side of the current one, plus
  * the matches on screen; the count still covers every match. Painting 100k
@@ -32,25 +40,51 @@ const SKIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAR
  */
 const FIND_EMPTY_ATTRIBUTE = 'data-find-empty';
 
-// Every page-text tab contributes to the same two named highlights.
-const highlightsByTab = new Map<string, { all: Range[]; current: Range | null }>();
+// Every page-text tab contributes to the same two named highlights, kept per
+// window: a Summary frame paints its matches with its own highlight registry.
+const highlightsByTab = new Map<string, { all: Range[]; current: Range | null; view: HighlightWindow | null }>();
+
+type HighlightWindow = Window & typeof globalThis;
+const paintedWindows = new Set<HighlightWindow>();
+
+function windowOf(range: Range | null | undefined): HighlightWindow | null {
+  // SAFETY: a document's defaultView is a full Window with its own CSS and Highlight.
+  return (range?.startContainer.ownerDocument?.defaultView as HighlightWindow | null | undefined) ?? null;
+}
+
+function canHighlight(view: HighlightWindow): boolean {
+  return 'CSS' in view && 'highlights' in view.CSS && 'Highlight' in view;
+}
 
 function syncHighlights(): void {
-  if (!('CSS' in globalThis) || !('highlights' in CSS)) return;
-  const all: Range[] = [];
-  const current: Range[] = [];
+  const byWindow = new Map<HighlightWindow, { all: Range[]; current: Range[] }>();
   for (const entry of highlightsByTab.values()) {
-    all.push(...entry.all);
-    if (entry.current) current.push(entry.current);
+    if (!entry.view) continue;
+    const slot = byWindow.get(entry.view) ?? { all: [], current: [] };
+    slot.all.push(...entry.all);
+    if (entry.current) slot.current.push(entry.current);
+    byWindow.set(entry.view, slot);
   }
-  if (all.length) CSS.highlights.set(MATCH_HIGHLIGHT, new Highlight(...all));
-  else CSS.highlights.delete(MATCH_HIGHLIGHT);
-  if (current.length) {
-    const highlight = new Highlight(...current);
-    highlight.priority = 1;
-    CSS.highlights.set(CURRENT_HIGHLIGHT, highlight);
-  } else {
-    CSS.highlights.delete(CURRENT_HIGHLIGHT);
+  for (const view of paintedWindows) {
+    if (!byWindow.has(view)) byWindow.set(view, { all: [], current: [] });
+  }
+  for (const [view, { all, current }] of byWindow) {
+    // A frame that reloaded or went away keeps nothing to clear.
+    if (view.closed || !canHighlight(view)) {
+      paintedWindows.delete(view);
+      continue;
+    }
+    if (all.length) view.CSS.highlights.set(MATCH_HIGHLIGHT, new view.Highlight(...all));
+    else view.CSS.highlights.delete(MATCH_HIGHLIGHT);
+    if (current.length) {
+      const highlight = new view.Highlight(...current);
+      highlight.priority = 1;
+      view.CSS.highlights.set(CURRENT_HIGHLIGHT, highlight);
+    } else {
+      view.CSS.highlights.delete(CURRENT_HIGHLIGHT);
+    }
+    if (all.length || current.length) paintedWindows.add(view);
+    else paintedWindows.delete(view);
   }
 }
 
@@ -114,7 +148,7 @@ function collectPageText(root: Element): CollectedText {
 }
 
 function isScrollable(element: Element): boolean {
-  const style = getComputedStyle(element);
+  const style = (element.ownerDocument.defaultView ?? window).getComputedStyle(element);
   return /(auto|scroll)/.test(style.overflowY + style.overflowX)
     && (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth);
 }
@@ -123,7 +157,15 @@ function scrollRangeIntoView(range: Range, root: Element): void {
   const rect = range.getBoundingClientRect();
   let container: Element | null = range.startContainer.parentElement;
   while (container && container !== root && !isScrollable(container)) container = container.parentElement;
-  if (!container || !isScrollable(container)) return;
+  if (!container || !isScrollable(container)) {
+    // A Summary frame scrolls its own document, not an element inside it.
+    const frameScroller = root.ownerDocument !== document ? root.ownerDocument.scrollingElement : null;
+    if (!frameScroller) return;
+    const view = root.ownerDocument.defaultView;
+    const height = view?.innerHeight ?? 0;
+    if (rect.top < 0 || rect.bottom > height) frameScroller.scrollTop += rect.top - (height - rect.height) / 2;
+    return;
+  }
   const bounds = container.getBoundingClientRect();
   if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
     container.scrollTop += rect.top - bounds.top - (bounds.height - rect.height) / 2;
@@ -166,6 +208,7 @@ export function createPageTextAdapter(panelId: string, getRoot: () => HTMLElemen
   let text: { root: HTMLElement; nodes: Text[]; prepared: PreparedText } | null = null;
   let observer: MutationObserver | null = null;
   let rerunTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastRerun = -Infinity;
   // Match indexes painted now, as [from, to) intervals.
   let painted: Array<[number, number]> = [];
   let scrollRoot: HTMLElement | null = null;
@@ -239,7 +282,7 @@ export function createPageTextAdapter(panelId: string, getRoot: () => HTMLElemen
       // screen is inside `around`; skip the on-screen scan (it forces layout).
       const currentMatch = toRange(matches[current - 1]);
       if (currentMatch && text) scrollRangeIntoView(currentMatch, text.root);
-      highlightsByTab.set(panelId, { all, current: currentRange });
+      highlightsByTab.set(panelId, { all, current: currentRange, view: windowOf(all[0]) });
       syncHighlights();
       return;
     }
@@ -248,7 +291,7 @@ export function createPageTextAdapter(panelId: string, getRoot: () => HTMLElemen
       addInterval(visible, around);
       painted.push(visible);
     }
-    highlightsByTab.set(panelId, { all, current: currentRange });
+    highlightsByTab.set(panelId, { all, current: currentRange, view: windowOf(all[0]) });
     syncHighlights();
   };
 
@@ -293,28 +336,32 @@ export function createPageTextAdapter(panelId: string, getRoot: () => HTMLElemen
     rerunTimer = null;
   };
 
-  // Previews re-render (a file reloads, a notebook output arrives): search again.
+  const rerun = () => {
+    rerunTimer = null;
+    lastRerun = performance.now();
+    const latest = getRoot();
+    if (!query || !latest) return;
+    // The tab now shows the code editor or a no-text preview: don't search it.
+    if (pageTextFindMode(latest) !== 'text') {
+      syncFindMode(panelId);
+      return;
+    }
+    const previous = current;
+    matches = findInPrepared(pageText(latest).prepared, query);
+    current = matches.length ? Math.min(Math.max(previous, 1), matches.length) : 0;
+    paint(false);
+    reportFindResult(panelId, result());
+  };
+
+  // Previews re-render (a file reloads, a notebook output arrives) and chats stream: search again.
   const observe = (root: HTMLElement) => {
     if (observer) return;
     observer = new MutationObserver((records) => {
       if (records.every(record => record.target instanceof Element && record.target.closest('[data-find-bar]'))) return;
       text = null;
-      if (rerunTimer) clearTimeout(rerunTimer);
-      rerunTimer = setTimeout(() => {
-        rerunTimer = null;
-        const latest = getRoot();
-        if (!query || !latest) return;
-        // The tab now shows the code editor or a no-text preview: don't search it.
-        if (pageTextFindMode(latest) !== 'text') {
-          syncFindMode(panelId);
-          return;
-        }
-        const previous = current;
-        matches = findInPrepared(pageText(latest).prepared, query);
-        current = matches.length ? Math.min(Math.max(previous, 1), matches.length) : 0;
-        paint(false);
-        reportFindResult(panelId, result());
-      }, RERUN_DELAY_MS);
+      // A search is already due: it reads the content as it is then.
+      if (rerunTimer) return;
+      rerunTimer = setTimeout(rerun, Math.max(RERUN_FIRST_MS, lastRerun + RERUN_INTERVAL_MS - performance.now()));
     });
     observer.observe(root, { childList: true, subtree: true, characterData: true });
   };

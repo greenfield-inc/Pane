@@ -13,7 +13,7 @@ const AGENT = path.resolve('main/src/services/chatTabs/testing/scriptedAgent.mjs
 async function launch(paneDir: string, baseURL: string | undefined): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     args: [path.resolve('main/dist/main/src/index.js')],
-    env: { ...process.env, PANE_DIR: paneDir, NODE_ENV: 'development', VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port, PANE_CHAT_TEST_AGENT: AGENT },
+    env: { ...process.env, PANE_DIR: paneDir, NODE_ENV: 'development', VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port, PANE_CHAT_TEST_AGENT: AGENT, PANE_DISABLE_LAUNCH_INTRO: '1' },
   });
   // Notify's floating windows (notify.html) can open before the main window, so pick the main one by its address.
   const isMain = (candidate: Page): boolean => /^https?:|^file:/.test(candidate.url()) && !candidate.url().includes('notify.html');
@@ -51,7 +51,7 @@ test('a chat tab streams, asks for approval, and comes back after a restart with
     await page.getByText('New Task').first().click();
     await page.getByRole('button', { name: 'Add tool', exact: true }).first().click();
     await expect(page.getByRole('menuitem', { name: 'Claude', exact: true })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Agent Farm profile…', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Profile…', exact: true })).toBeVisible();
     await expect(page.getByText('In a terminal', { exact: true })).toBeVisible();
     await page.getByRole('menuitem', { name: 'Claude', exact: true }).click();
 
