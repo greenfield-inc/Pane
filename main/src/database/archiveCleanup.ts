@@ -28,7 +28,7 @@ const jobSchema = boundary.object({
   /** The file-system code of the failure (EBUSY, EPERM...), when it had one. */
   errorCode: boundary.optional(boundary.string),
   processes: boundary.optional(boundary.array(boundary.object({
-    pid: boundary.number, parent: boundary.number, started: boundary.string,
+    pid: boundary.number, parent: boundary.number, started: boundary.string, kernelStart: boundary.optional(boundary.string),
   }))),
 });
 
