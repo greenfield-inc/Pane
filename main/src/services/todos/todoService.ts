@@ -219,6 +219,23 @@ interface ReplyTarget {
   gone?: string;
 }
 
+/**
+ * The person's whole answer to a to-do question, as the asker reads it: their picks and their note
+ * together (review F-1), never the note alone. Several questions keep their order, joined with " · "
+ * as an answer's own picks are, with "(no pick)" where a question has none.
+ */
+export function questionAnswerText(result: NotifyResult): string | null {
+  const withNote = (decision: string, note: string | undefined) => (note?.trim() ? `${decision} (note: ${note.trim()})` : decision);
+  if ('answer' in result) return withNote(result.answer, result.note);
+  if ('reply' in result) {
+    const picks = result.picks ?? [];
+    if (!picks.some(Boolean)) return result.reply;
+    return withNote(picks.length > 1 ? picks.map(pick => pick || '(no pick)').join(' · ') : picks[0], result.reply);
+  }
+  if ('approved' in result) return withNote(result.approved ? 'Approved' : 'Denied', result.note);
+  return null;
+}
+
 export class TodoService extends EventEmitter {
   readonly gate: LoadGate;
   private readonly outbox: OutboxEntry[] = [];
@@ -854,6 +871,14 @@ export class TodoService extends EventEmitter {
     const name = this.actorName(actor);
     const orchestrator = this.orchestratorOf(todo.parentNumber !== null ? this.store.get(todo.parentNumber) ?? todo : todo);
     const fromRequester = todo.requester.kind === 'orchestrator' && actor.panelId !== undefined && actor.panelId === todo.requester.panelId;
+    if (options.escalate && options.card && !fromRequester) {
+      // Card fields only shape a card for the person, which only the requester's tab raises (review F-2).
+      throw new PaneError(
+        'ERR_TODO_ESCALATE_NOT_REQUESTER',
+        `Only the tab that asked for ${todo.ref} (${todo.requester.kind === 'orchestrator' ? todo.requester.name : 'the person'}) can escalate it to the person with a card, so nothing was posted and no card was raised.`,
+        `From the requester's tab, run runpane todos comment ${todo.ref} --escalate with the card flags; from here, drop --escalate and the card flags to post a plain comment.`,
+      );
+    }
     if (fromRequester && options.escalate) {
       const asked = this.store.activity(number).reverse().find(row => row.kind === 'event' && row.body.startsWith(ASKED_REQUESTER));
       // Checked before anything is stored: a refused card leaves no message behind.
@@ -979,7 +1004,7 @@ export class TodoService extends EventEmitter {
   private onQuestionAnswered(number: number, result: NotifyResult, askerPanelId: string | undefined): void {
     const todo = this.store.get(number);
     if (!todo) return;
-    const answer = 'answer' in result ? result.answer : 'reply' in result ? result.reply : 'approved' in result ? (result.approved ? 'Approved' : 'Denied') : null;
+    const answer = questionAnswerText(result);
     if (answer === null) return;
     this.progress(todo);
     this.event(todo, `You answered: ${answer}`, 'person', 'you');

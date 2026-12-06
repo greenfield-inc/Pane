@@ -130,7 +130,9 @@ an agent requester, they are ignored with a warning.
   when it is idle. Its answer (`runpane todos comment T-n "<answer>"`) comes
   back to the to-do's orchestrator. If it can't settle the question, it runs
   `runpane todos comment T-n "<why>" --escalate --title … --context …
-  --choices …` and the question comes to you as that card.
+  --choices …` and the question comes to you as that card. Only the
+  requester's own tab can escalate with card fields: from any other tab Pane
+  refuses them and posts nothing.
 - A question that comes to you has a short title, a one- or two-sentence
   subtitle and the options it was given. When nobody gave a title, Pane writes
   one from the question's first sentence (never the whole text). The whole
@@ -139,8 +141,9 @@ an agent requester, they are ignored with a warning.
 - When the requester is you, or the requesting Session is gone, the question
   comes to you as an approval linked to the to-do. Your answer, picked or
   typed, is typed into the tab that asked as `[From the person, via To-dos
-  T-n] Answer to your question: …`, or into the to-do's orchestrator when the
-  question came from outside a tab.
+  T-n] Answer to your question: …` (a pick with a note reads `<pick> (note:
+  <note>)`, and several questions' picks keep their order, joined by ` · `),
+  or into the to-do's orchestrator when the question came from outside a tab.
 
 The requester also gets one line when the to-do asks for review, is done, is
 dropped, or is stuck.

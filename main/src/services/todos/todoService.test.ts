@@ -481,6 +481,17 @@ describe('TodoService', () => {
       expect(host.cards[0]).toMatchObject({ title: 'Invoice currency for EU customers?', context: 'Billing can’t pick for the person.', options: [{ label: 'EUR' }, { label: 'USD' }] });
     });
 
+    it('refuses card fields on an escalation from a tab other than the requester’s, posting nothing (review F-2)', async () => {
+      const tab = host.addRequester();
+      const todo = await service.create({ title: 'Invoices' }, { kind: 'agent', panelId: tab });
+      await service.ask(todo.number, 'Which currency?', { kind: 'agent', panelId: 's1-orch' });
+      const before = service.detail(todo.number)?.activity.length;
+      await expect(service.comment(todo.number, 'Not mine to say.', { kind: 'agent', panelId: 's1-orch' }, { escalate: true, card: { title: 'Invoice currency?' } }))
+        .rejects.toMatchObject({ code: 'ERR_TODO_ESCALATE_NOT_REQUESTER', next: expect.stringContaining('--escalate') });
+      expect(service.detail(todo.number)?.activity.length).toBe(before);
+      expect(host.cards).toHaveLength(0);
+    });
+
     it('raises a long question for you with a short title when you are the requester, keeping it whole in the Summary (T-147)', async () => {
       const todo = await service.create({ title: 'Mine' }, person);
       const question = `Should the export include archived rows? ${'They matter for audits but double the file size. '.repeat(12)}`;
@@ -505,6 +516,22 @@ describe('TodoService', () => {
       await service.flush();
       expect(host.typedInto('w1').at(-1)).toBe('[From the person, via To-dos T-1] Answer to your question: The usual one');
       expect(host.typedInto('w1')).toHaveLength(2);
+    });
+
+    it('types a pick with a note as both, and several questions’ picks in order (review F-1)', async () => {
+      const todo = await service.create({ title: 'Ask me' }, person);
+      host.panels.set('w1', { name: 'implementer', sessionId: 's1', orchestrator: false });
+      await service.ask(todo.number, 'Bundle or split?', { kind: 'agent', panelId: 'w1' }, { choices: [{ label: 'Bundle both' }, { label: 'Split them' }] });
+      host.cards[0].answer({ reply: 'Only after the smoke test', picks: ['Bundle both'] });
+      await settle();
+      await service.flush();
+      expect(host.typedInto('w1').at(-1)).toBe('[From the person, via To-dos T-1] Answer to your question: Bundle both (note: Only after the smoke test)');
+      expect(service.detail(todo.number)?.activity.at(-1)?.body).toBe('You answered: Bundle both (note: Only after the smoke test)');
+      await service.ask(todo.number, 'Two things?', { kind: 'agent', panelId: 'w1' });
+      host.cards[1].answer({ reply: 'see the log', picks: ['EUR', '', 'Weekly'] });
+      await settle();
+      await service.flush();
+      expect(host.typedInto('w1').at(-1)).toBe('[From the person, via To-dos T-1] Answer to your question: EUR · (no pick) · Weekly (note: see the log)');
     });
 
     it('sends the answer to the to-do’s orchestrator when the question came from no tab (F-3)', async () => {
