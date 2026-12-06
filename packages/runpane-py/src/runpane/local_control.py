@@ -271,7 +271,7 @@ def run_sessions_set_agent(parsed: Any) -> int:
 PROFILE_APPLIED = {
     "now": "its agent restarts on it now",
     "after-turn": "its agent restarts on it when it finishes the reply it is in",
-    "snapshot-only": "its lead runs in a terminal and keeps running as it is; tabs opened from now on take the new snapshot",
+    "snapshot-only": "its lead runs in a terminal that doesn't run through Agent Farm and keeps running as it is; tabs opened from now on take the new snapshot",
 }
 
 

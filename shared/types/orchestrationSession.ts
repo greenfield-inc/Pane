@@ -176,6 +176,13 @@ export interface OrchestrationSessionRecord {
    * Computed when read, never stored.
    */
   launchCommandIgnored?: { ref: string; next: string };
+  /**
+   * The Session's lead runs in a terminal (T-171 PR B). Switch restarts it on another Claude profile in the
+   * same conversation, and Reload restarts it on its own; a switch that would start a new conversation is
+   * refused. `refused` says why it can't change profile at all (no Agent Farm, a wrapper, a custom resume,
+   * WSL). Computed when read, never stored.
+   */
+  terminalLead?: { refused?: string };
   agent: PaneChatAgent;
   /** Empty uses the selected built-in agent command. */
   launchCommand?: string;
