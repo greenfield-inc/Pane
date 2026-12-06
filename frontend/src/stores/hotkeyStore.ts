@@ -39,6 +39,7 @@ import {
   type KeyboardEventLike,
 } from '../../../shared/utils/keyboardChords';
 import { isMac } from '../utils/platformUtils';
+import { isReadOnlyHost } from './readOnlyHostStore';
 import { areKeyboardShortcutsEnabled, isCommandPaletteShortcutEnabled, useConfigStore } from './configStore';
 
 export interface HotkeyDefinition {
@@ -161,10 +162,45 @@ function rebuildIndex(hotkeys: Map<string, EffectiveHotkeyDefinition>): RebuiltH
   return { next, index };
 }
 
+/** How many surfaces cover the workspace now (the New Session page). */
+let workspaceCovers = 0;
+
+/**
+ * A page covering the workspace (the New Session page, T-63) turns off the
+ * commands that act on what it covers: the tab, Pane and terminal commands. The
+ * sidebar's and the app's own commands keep working. Returns the release.
+ */
+export function coverWorkspace(): () => void {
+  workspaceCovers += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    workspaceCovers -= 1;
+  };
+}
+
+/** Acts on the shown Pane or its tabs, so not while the workspace is covered. */
+function actsOnWorkspace(id: HotkeyId): boolean {
+  const entry = getCatalogEntry(id);
+  return !entry || entry.scope !== 'app' || entry.category === 'tabs';
+}
+
 function isGloballyAllowed(id: HotkeyId): boolean {
+  if (workspaceCovers > 0 && actsOnWorkspace(id)) return false;
   const config = useConfigStore.getState().config;
   return areKeyboardShortcutsEnabled(config)
     || (id === 'open-command-palette' && isCommandPaletteShortcutEnabled(config));
+}
+
+/** Commands that change the shown computer: off while it gives read-only access. */
+const CHANGES_HOST = new Set<string>([
+  'new-session', 'new-orchestration-session', 'new-project', 'open-add-tool', 'close-active-tab',
+  'archive-active-session', 'run-dev-server',
+  'git-commit', 'git-push', 'git-pull', 'git-soft-reset', 'git-rebase-from-main', 'git-merge-to-main',
+]);
+function changesHost(id: string): boolean {
+  return CHANGES_HOST.has(id) || id.startsWith('switch-to-chat-') || (id.startsWith('add-tool-') && id !== 'add-tool-explorer');
 }
 
 function isDefinitionEnabled(definition: EffectiveHotkeyDefinition): boolean {
@@ -416,6 +452,7 @@ export const useHotkeyStore = create<HotkeyStore>((set, get) => ({
       const registered = new Map(state.hotkeys);
       registered.set(definition.id, {
         ...definition,
+        ...(changesHost(definition.id) && { enabled: () => !isReadOnlyHost() && (definition.enabled?.() ?? true) }),
         keys: '',
         registeredKeys: definition.keys,
       });

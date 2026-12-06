@@ -34,6 +34,7 @@
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { spawnOnBundledConpty } from './bundledConpty';
 import { waitForSpawnedPid } from './spawnedPid';
 
 const loadHostModule = createRequire(__filename);
@@ -55,6 +56,7 @@ import type {
   PtyHostResponse,
   PtyHostSpawnError,
   PtyHostSpawnOpts,
+  PtyHostSpawnResult,
 } from './types';
 
 /**
@@ -104,6 +106,7 @@ const spawnOptsSchema = boundary.object({
   rows: boundary.number,
   env: boundary.jsonObject,
   name: boundary.optional(boundary.string),
+  bundledConpty: boundary.optional(boundary.boolean),
 });
 const requestSchema = boundary.union(
   boundary.object({ id: boundary.number, method: boundary.literal('spawn'), args: spawnOptsSchema }),
@@ -226,14 +229,22 @@ async function handleRequest(request: PtyHostRequest): Promise<void> {
 async function handleSpawn(id: number, opts: PtyHostSpawnOpts): Promise<void> {
   const ptyId = randomUUID();
   let ptyProcess: HostPty;
+  let bundledConpty = false;
   try {
-    ptyProcess = pty.spawn(opts.shell, opts.args, {
+    const options = {
       name: opts.name ?? 'xterm-256color',
       cwd: opts.cwd,
       cols: opts.cols,
       rows: opts.rows,
       env: opts.env,
-    });
+    };
+    if (opts.bundledConpty && process.platform === 'win32') {
+      const started = spawnOnBundledConpty(pty.spawn, opts.shell, opts.args, options);
+      ptyProcess = started.pty;
+      bundledConpty = started.bundledConpty;
+    } else {
+      ptyProcess = pty.spawn(opts.shell, opts.args, options);
+    }
   } catch (err) {
     let failure: SpawnFailure;
     try {
@@ -284,7 +295,7 @@ async function handleSpawn(id: number, opts: PtyHostSpawnOpts): Promise<void> {
   // Main keeps this pid for process-tree cleanup and port attribution.
   const pid = await waitForSpawnedPid(ptyProcess, () => exited);
   console.log(`[ptyHost] spawned ptyId=${ptyId} pid=${pid} shell=${opts.shell}`);
-  respondOk(id, { ptyId, pid });
+  respondOk(id, { ptyId, pid, bundledConpty });
   const frames = heldFrames;
   heldFrames = null;
   for (const frame of frames) rpcPort?.postMessage(frame);
@@ -408,7 +419,7 @@ function classifySpawnError(err: SpawnFailure): PtyHostSpawnError {
   return { code: 'OTHER', message };
 }
 
-function respondOk(id: number, result: { ptyId: string; pid: number } | undefined): void {
+function respondOk(id: number, result: PtyHostSpawnResult | undefined): void {
   if (!rpcPort) {
     return;
   }

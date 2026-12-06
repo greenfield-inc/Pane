@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import path from 'path';
 import { chatLaunchForTerminal, chatLaunchFromCommand, chatTabEnv, sessionChatLaunch, sessionFolderMeta } from './launch';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../../core/runtime';
@@ -8,6 +8,7 @@ import type { ToolPanel } from '../../../../shared/types/panels';
 import { AGENT_FARM_RESUME } from '../../../../shared/types/customCommandResume';
 import { withSessionFolderAccess } from '../agents/sessionFolderAccess';
 import { agentTerminalCommand } from '../../../../shared/agents';
+import { readProfilesSwitchFrom } from '../agentFarm/profilesFeature';
 
 describe('which terminal launches a chat tab can run', () => {
   it('runs the plain agent, keeping its skip-approvals flag as the session mode', () => {
@@ -23,6 +24,48 @@ describe('which terminal launches a chat tab can run', () => {
     expect(chatLaunchFromCommand('my-wrapper claude', 'claude')).toBeUndefined();
     expect(chatLaunchFromCommand('agent-farm run greenfield/x --model opus', 'claude')).toBeUndefined();
     expect(chatLaunchFromCommand('codex --yolo', 'claude')).toBeUndefined();
+  });
+
+  // T-83 P3: a launch link's command as Agent Farm prints it, run by Pane's bundled copy.
+  describe('a launch link\'s command', () => {
+    afterEach(() => readProfilesSwitchFrom(() => undefined));
+    const root = () => path.join(getAppDirectory(), 'agent-farm');
+    const shim = () => path.join(getAppDirectory(), 'bin', 'agent-farm');
+
+    it('runs the shim\'s path, Pane\'s own --config-root and --parent with Profiles on', () => {
+      readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+      expect(chatLaunchFromCommand(`${shim()} run greenfield/planner --config-root ${root()} --parent greenfield/orchestrator:claude@af-1 --arg docs=grain`, 'claude'))
+        .toEqual({ kind: 'profile', profile: 'greenfield/planner', args: { docs: 'grain' }, parent: 'greenfield/orchestrator:claude@af-1' });
+      expect(chatLaunchFromCommand('agent-farm run greenfield/reviewer:codex --parent=greenfield/orchestrator@af-2', 'codex'))
+        .toEqual({ kind: 'profile', profile: 'greenfield/reviewer:codex', parent: 'greenfield/orchestrator@af-2' });
+      expect(chatLaunchForTerminal(`${shim()} run greenfield/planner --config-root /elsewhere --parent p@1`, 'claude')).toEqual({ unsupported: '--config-root' });
+      expect(chatLaunchFromCommand('agent-farm run greenfield/planner --parent', 'claude')).toBeUndefined();
+    });
+
+    // Review F-4: a custom agent-farm the person named by its path is theirs, not Pane's shim.
+    it('keeps the terminal for any other agent-farm path with Profiles on', () => {
+      readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+      expect(chatLaunchFromCommand('/opt/tools/agent-farm run greenfield/planner', 'claude')).toBeUndefined();
+      expect(chatLaunchFromCommand(`${path.join(getAppDirectory(), 'elsewhere', 'agent-farm')} run greenfield/planner`, 'claude')).toBeUndefined();
+      expect(chatLaunchFromCommand(`${path.join(getAppDirectory(), 'bin', 'agent-farm-launch', 'agent-farm')} run greenfield/planner`, 'claude'))
+        .toEqual({ kind: 'profile', profile: 'greenfield/planner' });
+    });
+
+    // T-110: Agent Farm 0.3.1 prints --snapshot in each link line, so the tab keeps its parent's files.
+    it('carries a link line\'s --snapshot with Profiles on, and keeps the terminal with it off', () => {
+      readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+      expect(chatLaunchFromCommand(`${shim()} run greenfield/planner --config-root ${root()} --parent greenfield/orchestrator@af-1 --snapshot '/Users/me/.pane/sessions/s 1/.agent-farm/snapshots/d1'`, 'claude'))
+        .toEqual({ kind: 'profile', profile: 'greenfield/planner', parent: 'greenfield/orchestrator@af-1', snapshot: '/Users/me/.pane/sessions/s 1/.agent-farm/snapshots/d1' });
+      expect(chatLaunchFromCommand('agent-farm run greenfield/planner --snapshot', 'claude')).toBeUndefined();
+      readProfilesSwitchFrom(() => undefined);
+      expect(chatLaunchForTerminal('agent-farm run greenfield/planner --snapshot /s/d1', 'claude')).toEqual({ unsupported: '--snapshot' });
+    });
+
+    it('keeps the terminal with Profiles off, as on main', () => {
+      expect(chatLaunchFromCommand(`${shim()} run greenfield/planner`, 'claude')).toBeUndefined();
+      expect(chatLaunchFromCommand('agent-farm run greenfield/planner --parent greenfield/orchestrator@af-1', 'claude')).toBeUndefined();
+      expect(chatLaunchForTerminal('agent-farm run greenfield/planner --parent greenfield/orchestrator@af-1', 'claude')).toEqual({ unsupported: '--parent' });
+    });
   });
 });
 
@@ -120,5 +163,19 @@ describe('the environment a chat tab agent starts with', () => {
     const env = chatTabEnv(panel, { agent: 'claude', launch: { kind: 'agent' }, cwd: folder, status: 'starting', orchestrationSessionId: 'o-1' });
     expect(env.GIT_CEILING_DIRECTORIES).toBe(path.dirname(folder));
     expect(env.PANE_ORCHESTRATION_SESSION_ID).toBe('o-1');
+  });
+  // T-110 (D-4): an agent-farm command the agent runs reads the Session's snapshot; a lead's follows its launch's after a Reload.
+  it('exports the tab\'s Agent Farm snapshot with Profiles on, the launch\'s first', () => {
+    runtime();
+    try {
+      readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+      expect(chatTabEnv(panel, { agent: 'claude', launch: { kind: 'agent' }, cwd: '/w', status: 'starting', agentFarmSnapshot: '/s/.agent-farm/snapshots/d1' }).AGENT_FARM_SNAPSHOT).toBe('/s/.agent-farm/snapshots/d1');
+      expect(chatTabEnv(panel, { agent: 'claude', launch: { kind: 'profile', profile: 'greenfield/orchestrator', snapshot: '/s/.agent-farm/snapshots/d2' }, cwd: '/w', status: 'starting', agentFarmSnapshot: '/s/.agent-farm/snapshots/d1' }).AGENT_FARM_SNAPSHOT).toBe('/s/.agent-farm/snapshots/d2');
+      // Review F-5: an inherited value shows what Profiles off leaves alone, and what Profiles on drops.
+      vi.stubEnv('AGENT_FARM_SNAPSHOT', '/inherited/d0');
+      expect(chatTabEnv(panel, { agent: 'claude', launch: { kind: 'agent' }, cwd: '/w', status: 'starting' }).AGENT_FARM_SNAPSHOT).toBeUndefined();
+      readProfilesSwitchFrom(() => undefined);
+      expect(chatTabEnv(panel, { agent: 'claude', launch: { kind: 'agent' }, cwd: '/w', status: 'starting', agentFarmSnapshot: '/s/.agent-farm/snapshots/d1' }).AGENT_FARM_SNAPSHOT).toBe('/inherited/d0');
+    } finally { readProfilesSwitchFrom(() => undefined); vi.unstubAllEnvs(); }
   });
 });

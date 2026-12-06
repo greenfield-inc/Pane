@@ -6,7 +6,7 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled } from '../../../stores/configStore';
+import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isTodosEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
 import { useAutopilotStore } from '../../../stores/autopilotStore';
@@ -221,15 +221,27 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           />
         </SettingRow>
         <SettingRow
+          settingId="todos"
+          label="To-dos"
+          description="Add To-dos: the work list Pane keeps moving, with its page, each Session's To-dos tab, to-do approvals, and runpane todos for agents. Turning it off hides it and stops its reminders; every saved to-do and its Session is kept. New Sessions and agents pick up the change."
+          saveState={persistence.saveStates.todos}
+        >
+          <ImmediateToggle
+            label="To-dos"
+            value={isTodosEnabled(config)}
+            onSave={(value) => persistence.saveConfig('todos', { todosEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
           settingId="profiles"
           label="Profiles"
-          description="Add the Profiles page, the + menu's Profile… and runpane profiles: teams of agents that run a fixed workflow, one step per tab. Turning it off hides them; runs already started keep going."
+          description="Run agents through Pane's own Agent Farm: the agent-farm command in Pane's terminals, chat tab profiles and Session moves use the copy bundled with Pane, with its own profiles. Its telemetry stays off until you turn it on in AI & Agents. Turning it off puts back the agent-farm on your PATH and Agent Farm's own telemetry setting; your profiles and settings are kept, and so is a telemetry setting you made before. The next command in an open terminal, and new tabs and Sessions, pick up the change; in a login Bash or Git Bash terminal that already ran agent-farm, run hash -r or open a new terminal."
           saveState={persistence.saveStates.profiles}
         >
           <ImmediateToggle
             label="Profiles"
             value={isProfilesEnabled(config)}
-            onSave={(value) => persistence.saveConfig('profiles', { profilesEnabled: value })}
+            onSave={(value) => persistence.saveConfig('profiles', { sessionProfilesEnabled: value })}
           />
         </SettingRow>
         <SettingRow

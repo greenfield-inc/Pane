@@ -169,9 +169,10 @@ async function expectTabRowChrome(page: Page, row: Locator): Promise<void> {
       boxShadow: style.boxShadow,
     };
   });
+  // No line under the tab bar: the window base tells regions apart by tone (docs/APPEARANCE.md, Window base).
   expect(styles).toEqual({
     backgroundColor: expectedBackground,
-    borderBottomWidth: '1px',
+    borderBottomWidth: '0px',
     borderTopWidth: '0px',
     borderLeftWidth: '0px',
     borderRightWidth: '0px',

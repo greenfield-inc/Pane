@@ -35,8 +35,8 @@
         "tests/**/*.ts",
         "playwright*.ts"
       ],
-      "ignoreUnresolved": ["/usr/bin/time"],
-      "ignoreBinaries": ["lychee", "check"],
+      "ignoreUnresolved": ["/usr/bin/time", "/usr/bin/sqlite3"],
+      "ignoreBinaries": ["lychee", "check", "ffmpeg"],
       "ignoreDependencies": [
         "original-fs",
         "@agentclientprotocol/claude-agent-acp",
@@ -87,7 +87,7 @@
         "build-mcp-bridge.js"
       ],
       "project": ["src/**/*.ts", "build-mcp-bridge.js"],
-      "ignoreUnresolved": ["/bin/sh", "/usr/bin/security"],
+      "ignoreUnresolved": ["/bin/sh", "/bin/bash", "/usr/bin/security", "/usr/sbin/scutil"],
       "ignoreBinaries": [
         "plutil",
         "fc-list",
@@ -104,6 +104,10 @@
         "mkfifo"
       ]
     },
+    "packages/pane-cloud-contract": {
+      "entry": ["src/index.ts", "src/stubs/index.ts", "src/testing/index.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts"]
+    },
     "packages/runpane": {
       "entry": [
         "src/cli.ts",
@@ -116,7 +120,7 @@
       ],
       "project": ["src/**/*.ts", "scripts/**/*.js"],
       "ignoreBinaries": ["ditto"],
-      "ignoreUnresolved": ["/usr/bin/codesign", "/usr/bin/ditto", "/usr/sbin/spctl", "/usr/libexec/PlistBuddy", "/usr/bin/otool"]
+      "ignoreUnresolved": ["/usr/bin/codesign", "/usr/bin/ditto", "/usr/bin/open", "/usr/sbin/spctl", "/usr/libexec/PlistBuddy", "/usr/bin/otool", "/usr/sbin/scutil"]
     },
     "mobile": {
       "entry": ["capacitor.config.ts", "src/**/*.test.ts", "scripts/**/*.mjs"],
@@ -129,9 +133,9 @@
       ]
     },
     "native": {
-      "entry": ["index.ts", "src/app/**/*.tsx", "src/**/*.test.ts", "metro.config.js", "vitest.config.ts", "terminal-web/page.ts", "scripts/*.mjs"],
-      "project": ["index.ts", "src/**/*.{ts,tsx}", "metro.config.js", "vitest.config.ts", "terminal-web/*.ts", "scripts/*.mjs"],
-      "ignoreDependencies": ["expo-updates"]
+      "entry": ["index.ts", "src/app/**/*.tsx", "src/**/*.test.ts", "metro.config.js", "vitest.config.ts", "terminal-web/page.ts", "pdf-web/page.ts", "src/features/widgets/extension/entry.ts", "scripts/*.mjs"],
+      "project": ["index.ts", "src/**/*.{ts,tsx}", "metro.config.js", "vitest.config.ts", "terminal-web/*.ts", "pdf-web/*.ts", "scripts/*.mjs"],
+      "ignoreDependencies": ["expo-updates", "react-native-keyboard-controller"]
     },
     "glasses": {
       "entry": ["src/main.ts", "dev/gallery.ts", "dev/ambient.ts", "test/**/*.test.ts", "scripts/*.mjs", "vite.config.ts"],

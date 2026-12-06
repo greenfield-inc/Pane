@@ -101,8 +101,9 @@ export function HorizontalDetailPanel({
     <div
       ref={detailPanelRef}
       data-focus-region="right-panel"
+      data-expand-keep
       data-region-open={contentActive && !isCollapsed}
-      className={`pane-detail-panel pane-detail-panel-horizontal flex-shrink-0 bg-surface-primary flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${immersiveMode ? '' : 'border-t border-border-primary'}`}
+      className={`pane-detail-panel pane-detail-panel-horizontal flex-shrink-0 bg-column flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${immersiveMode ? '' : 'border-t border-border-primary'}`}
       style={immersiveMode
         ? { height: '0px' }
         : isCollapsed
@@ -116,7 +117,7 @@ export function HorizontalDetailPanel({
 
       <div
         className={maximized
-          ? 'pane-detail-panel-inner absolute inset-0 z-20 flex flex-col min-h-0 overflow-hidden bg-surface-primary'
+          ? 'pane-detail-panel-inner absolute inset-0 z-20 flex flex-col min-h-0 overflow-hidden bg-column'
           : 'pane-detail-panel-inner flex flex-col h-full min-h-0 overflow-hidden'}
         aria-hidden={!contentActive}
         inert={!contentActive ? true : undefined}

@@ -258,13 +258,24 @@ async function fakeLocalPane(paneDir, answer) {
 
 const UNKNOWN_CHANNEL = { error: { code: 'ERR_UNKNOWN_CHANNEL', message: 'No Pane daemon command registered for channel "computers:list".' } };
 
+/** What a computer answers a device paired Read only; it refuses every other command with 409. */
+const READ_ONLY_RESULTS = {
+  'remote:pwa-affordances': { os: 'macOS' },
+  'runpane:sessions:list': { ok: true, sessions: [] },
+  'runpane:panels:screen': { ok: true, panelId: 'panel-1', paneId: 'pane-1', source: 'scrollback', limit: 40, returnedLineCount: 1, hasMore: false, text: 'Compiling', nextCommand: 'runpane panels output --panel panel-1 --json', state: { running: true, initialized: true }, composer: { isPresent: true, hasUndeliveredText: false } },
+  'runpane:panels:last-message': { ok: false, panelId: 'panel-1', paneId: 'pane-1', reason: 'transcript-unavailable', message: 'No reply yet. Use `runpane panels screen --panel panel-1`.' },
+  'runpane:panels:list': { ok: true, paneId: 'pane-1', panels: [] },
+  'runpane:workspace:state': { ok: true, epoch: 'e1', generation: 4, entries: [{ gen: 4, at: '2026-11-25T10:00:00.000Z', kind: 'agent.busy', paneId: 'pane-1', paneName: 'fix-auth', panelId: 'panel-1', source: 'agent', baseline: true }] },
+};
+
 /**
  * Another computer with Tailscale signed out on this one: a real TLS server on localhost (trusted
  * through NODE_EXTRA_CA_CERTS, as a CA-issued certificate would be), a route that accepts TCP and
  * never answers (Tailscale signed out on the computer), and this machine's Pane listing what
- * `computers(addresses)` returns. `tailnet` is a `tailscale status` to report, or none.
+ * `computers(addresses)` returns. `tailnet` is a `tailscale status` to report, or none; `relay` is
+ * this machine's phone access (`relay:status`), or none.
  */
-async function withComputer({ computers, tailnet = null }, check) {
+async function withComputer({ computers, tailnet = null, relay = null }, check) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-computer-'));
   // Signed out unless `tailnet` is given; this fake comes first, so a real Tailscale app is never asked.
   const status = tailnet ?? { BackendState: 'NeedsLogin' };
@@ -290,6 +301,13 @@ async function withComputer({ computers, tailnet = null }, check) {
     request.on('end', () => {
       requests.push({ authorization: request.headers.authorization, channel: JSON.parse(body).channel });
       const reply = (status, payload) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(payload)); };
+      if (request.headers.authorization === 'Bearer pane_read_token') {
+        const { channel } = JSON.parse(body);
+        const result = READ_ONLY_RESULTS[channel];
+        return result ? reply(200, { ok: true, result }) : reply(409, { ok: false, error: {
+          code: 'ERR_READ_ONLY_ACCESS', message: `This device is paired Read only with this computer, so it can't use ${channel}. Nothing was run or changed.`, next: 'Ask the computer\'s owner for full access.',
+        } });
+      }
       if (!['Bearer link-token', 'Bearer tailscale-password'].includes(request.headers.authorization)) {
         return reply(401, { ok: false, error: { code: 'ERR_REMOTE_DAEMON_AUTH_INVALID', message: 'bad token' } });
       }
@@ -314,6 +332,7 @@ async function withComputer({ computers, tailnet = null }, check) {
   const pane = await fakeLocalPane(home, (channel) => {
     if (channel === 'computers:list') return listed.computers ?? UNKNOWN_CHANNEL;
     if (channel === 'relay:linked-computers') return listed.linkedComputers ?? UNKNOWN_CHANNEL;
+    if (channel === 'relay:status') return relay ?? UNKNOWN_CHANNEL;
     return { enabled: false, state: 'off', reason: 'Tailscale is signed out' };
   });
   const run = (...args) => new Promise((resolve) => {
@@ -355,6 +374,14 @@ test('a computer saved in Pane answers by name with its route\'s token when Tail
   });
 });
 
+test('a saved computer answers by its display label, as a Session mention names it (#1860 review F-3)', posixOnly, async () => {
+  await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    const read = await run('workspace', 'Travel Laptop', 'read', '~/notes.md');
+    assert.equal(read.output, 'from the laptop\n');
+    assert.equal(read.status, 0);
+  });
+});
+
 test('a computer whose key is not the one it linked with never receives the token', posixOnly, async () => {
   await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.other)])] }) }, async (run, requests) => {
     const read = await run('workspace', 'travel-laptop', 'read', '~/notes.md');
@@ -386,6 +413,45 @@ test('two saved computers with one name are told apart by relay id, and an unkno
     assert.match(read.output, /matches several machines: studio-mac \(relay-k7xq2m4n8p3r5t6v\), studio-mac \(relay-m2r9w4c6t8b1n3q5\)/);
     const unknown = await run('workspace', 'nope', 'read', '~/notes.md');
     assert.match(unknown.output, /studio-mac \(OS unknown, offline\)/);
+  });
+});
+
+test('list says why a saved computer cannot be reached instead of only "offline"', posixOnly, async () => {
+  // Nothing listens on port 1: the relay route is refused, as when the computer has no certificate yet.
+  const studio = { id: 'relay-k7xq2m4n8p3r5t6v', label: 'Studio Mac', routes: [{
+    id: 'relay:https://localhost:1/k7xq', kind: 'relay', source: 'link', baseUrl: 'https://localhost:1/k7xq', token: 'link-token',
+    relay: { computerId: 'k7xq2m4n8p3r5t6v', fingerprint: 'unused' },
+  }] };
+  await withComputer({ computers: () => ({ computers: [studio] }) }, async (run) => {
+    const list = await run('workspace', 'list');
+    assert.equal(list.status, 0, list.output);
+    const line = list.output.split('\n').find((text) => text.startsWith('studio-mac'));
+    assert.match(line, /: not reachable: Could not reach Pane on studio-mac \(https:\/\/localhost:1\/k7xq\): .*ECONNREFUSED/);
+    assert.doesNotMatch(line, /workspaces on/);
+    const json = await run('workspace', 'list', '--json');
+    const [listed] = JSON.parse(json.output).machines;
+    assert.match(listed.error, /ECONNREFUSED/);
+    assert.equal(listed.unreachable, undefined);
+  });
+});
+
+test('this machine says other computers reach it through Pane relay while Tailscale is signed out', posixOnly, async () => {
+  const relay = { enabled: true, phase: 'ready', address: 'https://k3x9linked0000aa.runpane.net', lastError: null };
+  await withComputer({ relay, computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    const list = await run('workspace', 'list');
+    assert.equal(list.status, 0, list.output);
+    assert.match(list.output.split('\n')[0], /\(this machine, \w+\): reachable through Pane relay \(https:\/\/k3x9linked0000aa\.runpane\.net\)\. Tailscale: off \(Tailscale is signed out\)/);
+  });
+});
+
+test('this machine says new pairings through Pane relay are paused while both certificate services refuse, and points to Tailscale', posixOnly, async () => {
+  const relay = { enabled: true, phase: 'error', address: null, lastError: 'refused', certificateLimit: { until: '2026-11-20T22:16:39Z' } };
+  await withComputer({ relay, computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    const list = await run('workspace', 'list');
+    assert.equal(list.status, 0, list.output);
+    assert.match(list.output.split('\n')[0], /\(this machine, \w+\): not accepting new phone pairings through Pane relay until .+: both certificate services are turning away new computers\. Connect with Tailscale instead\. Tailscale: off \(Tailscale is signed out\)/);
+    const json = await run('workspace', 'list', '--json');
+    assert.deepEqual(JSON.parse(json.output).self.relay.certificateLimit, { until: '2026-11-20T22:16:39Z' });
   });
 });
 
@@ -453,16 +519,98 @@ test('workspace list shows a saved computer without its route tokens', posixOnly
   });
 });
 
+// ---------------------------------------------------------------- a read-only computer
+
+const readRoute = (baseUrl, fingerprint) => ({ ...relayRoute(baseUrl, fingerprint), token: 'pane_read_token' });
+
+test('list marks a computer whose every saved route is read-only, and learns its OS', posixOnly, async () => {
+  await withComputer({ computers: ({ laptop, keys }) => ({ computers: [{ ...travelLaptop([readRoute(laptop, keys.laptop)]), os: undefined }] }) }, async (run) => {
+    const list = await run('workspace', 'list');
+    assert.match(list.output, /^travel-laptop \(macOS, online, read only\) \[Pane relay\]: joined through Pane relay$/m);
+    const [machine] = JSON.parse((await run('workspace', 'list', '--json')).output).machines;
+    assert.equal(machine.access, 'read');
+    assert.equal(machine.joined, true);
+    assert.equal(machine.info, undefined);
+    assert.equal(machine.error, undefined);
+    assert.deepEqual(machine.routes.map(({ kind, access, answered }) => ({ kind, access, answered })), [{ kind: 'relay', access: 'read', answered: true }]);
+  });
+  // As `relay:linked-computers` lists it.
+  const linkedComputers = ({ laptop, keys }) => ({
+    linkedComputers: [{ id: 'k3x9linked0000aa', name: 'Travel Laptop', address: laptop, token: 'pane_read_token', fingerprint: keys.laptop, access: 'read' }],
+  });
+  await withComputer({ computers: linkedComputers }, async (run) => {
+    assert.match((await run('workspace', 'list')).output, /^travel-laptop \(macOS, online, read only\)/m);
+  });
+});
+
+test('a full-access route goes before read-only ones, and the computer is not read only', posixOnly, async () => {
+  const computers = ({ laptop, keys }) => ({ computers: [travelLaptop([
+    readRoute(laptop, keys.laptop),
+    { id: `tailscale:${laptop}`, kind: 'tailscale', source: 'manual', baseUrl: laptop, token: 'tailscale-password' },
+  ])] });
+  await withComputer({ computers }, async (run, requests) => {
+    assert.equal((await run('workspace', 'travel-laptop', 'read', '~/notes.md')).output, 'from the laptop\n');
+    assert.deepEqual(requests.map((request) => request.authorization), ['Bearer tailscale-password']);
+    assert.doesNotMatch((await run('workspace', 'list')).output, /read only/);
+  });
+});
+
+test('a read-only computer answers looking, agents status included', posixOnly, async () => {
+  await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([readRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    const sessions = await run('workspace', 'travel-laptop', 'sessions', 'list', '--json');
+    assert.deepEqual(JSON.parse(sessions.output), { ok: true, sessions: [] });
+    const status = await run('workspace', 'travel-laptop', 'agents', 'status', '--panel', 'panel-1', '--json');
+    assert.equal(status.status, 0, status.output);
+    const answer = JSON.parse(status.output);
+    assert.equal(answer.status, 'working');
+    assert.equal(answer.screen, 'Compiling');
+    assert.equal(answer.link, undefined, 'a pane:// link would open on this machine');
+  });
+});
+
+test('follow-ups from another computer name it as it was named', posixOnly, async () => {
+  await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([readRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    const screen = JSON.parse((await run('workspace', 'k3x9linked0000aa', 'panels', 'screen', '--panel', 'panel-1', '--json')).output);
+    assert.equal(screen.nextCommand, 'runpane workspace k3x9linked0000aa panels output --panel panel-1 --json');
+    const message = JSON.parse((await run('workspace', 'travel-laptop', 'panels', 'last-message', '--panel', 'panel-1', '--json')).output);
+    assert.equal(message.message, 'No reply yet. Use `runpane workspace travel-laptop panels screen --panel panel-1`.');
+    const none = await run('workspace', 'travel-laptop', 'agents', 'status', '--pane', 'pane-1');
+    assert.match(none.output, /Start an agent in it with `runpane workspace travel-laptop agents start --pane pane-1/);
+  });
+});
+
+test('a read-only computer\'s refusal keeps its code and next step, and no other route is tried', posixOnly, async () => {
+  const computers = ({ laptop, keys }) => ({ computers: [travelLaptop([readRoute(laptop, keys.laptop), { ...readRoute(laptop, keys.laptop), id: 'second' }])] });
+  await withComputer({ computers }, async (run, requests) => {
+    for (const args of [
+      ['workspace', 'travel-laptop', 'exec', '--json', '--', 'ls'],
+      ['workspace', 'travel-laptop', 'panes', 'create', '--repo', 'active', '--name', 'fix', '--agent', 'claude', '--yes', '--json'],
+      ['ask', '--machine', 'travel-laptop', '--agent', 'claude', '--prompt', 'hi', '--json'],
+    ]) {
+      requests.length = 0;
+      const refused = await run(...args);
+      assert.equal(refused.status, 1, refused.output);
+      const { error } = JSON.parse(refused.output.slice(0, refused.output.indexOf('\n}\n') + 2));
+      assert.equal(error.code, 'ERR_READ_ONLY_ACCESS', refused.output);
+      assert.match(error.message, /^travel-laptop: This device is paired Read only/);
+      assert.equal(error.next, 'Ask the computer\'s owner for full access.');
+      assert.equal(requests.length, 1, args.join(' '));
+    }
+    const text = await run('workspace', 'travel-laptop', 'exec', '--', 'ls');
+    assert.match(text.output, /Next: Ask the computer's owner for full access\./);
+  });
+});
+
 // ---------------------------------------------------------------- runpane link
 
 const LINK = 'https://runpane.net/pair#s=secret&c=k7xq2m4n8p3r5t6v&n=parsa-devbox';
 
 /** This computer's Pane answering a link's preview and redemption. */
-async function withLinkPane(preview, check) {
+async function withLinkPane(preview, check, redeem) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-link-'));
   const pane = await fakeLocalPane(home, (channel) => (channel === 'relay:link-preview'
     ? { expiresAt: '2026-11-15T10:00:00.000Z', ...preview }
-    : { linked: ['parsa-devbox', 'build-box'] }));
+    : redeem ?? (preview.access ? { linked: ['parsa-devbox', 'build-box'], access: preview.access } : { linked: ['parsa-devbox', 'build-box'] })));
   const run = (...args) => new Promise((resolve) => {
     const child = spawn(process.execPath, [cli, 'link', ...args, '--pane-dir', home], { env: { ...process.env, RUNPANE_TELEMETRY_DISABLED: '1' } });
     let stdout = '';
@@ -491,7 +639,7 @@ test('runpane link on a computer with nothing linked asks too, naming who could 
     assert.equal(linked.status, 0, linked.stderr);
     assert.equal(linked.stdout, 'Linked with parsa-devbox and build-box. List them with: runpane workspace list\n');
     assert.deepEqual(requests.map(({ channel }) => channel), ['relay:link-preview', 'relay:redeem-link']);
-    assert.deepEqual(requests[1].args, [{ link: LINK }]);
+    assert.deepEqual(requests[1].args, [{ link: LINK, access: 'full' }]);
   });
 });
 
@@ -537,6 +685,21 @@ test('runpane link asks on a terminal, naming both sides, and links only on yes'
   });
 });
 
+const readOnlyLink = { maker: 'parsa-devbox', makerGroup: ['parsa-devbox', 'build-box'], here: [], needsConfirm: true, access: 'read' };
+
+test('runpane link says Read only and what it means, before and after a read-only link', posixOnly, async () => {
+  const meaning = /Read only: this computer sees the Sessions, agents, transcripts and terminal output of parsa-devbox and build-box, .* They can't reach this computer\./;
+  await withLinkPane(readOnlyLink, async (run, requests) => {
+    const { error } = JSON.parse((await run(LINK, '--json')).stdout);
+    assert.equal(error.code, 'ERR_LINK_NEEDS_CONFIRM');
+    assert.match(error.message, meaning);
+    assert.doesNotMatch(error.message, /run agents on this computer/);
+    assert.match((await run(LINK, '--yes')).stdout, meaning);
+    assert.deepEqual(requests[requests.length - 1].args, [{ link: LINK, access: 'read' }]);
+    assert.deepEqual(JSON.parse((await run(LINK, '--yes', '--json')).stdout), { ok: true, maker: 'parsa-devbox', linked: ['parsa-devbox', 'build-box'], access: 'read' });
+  });
+});
+
 test('the Python runpane link refuses and links the same way', posixOnly, async () => {
   const runPython = (home, ...args) => new Promise((resolve) => {
     const child = spawn(process.env.PYTHON || 'python3', ['-m', 'runpane', 'link', LINK, ...args, '--pane-dir', home], {
@@ -547,10 +710,40 @@ test('the Python runpane link refuses and links the same way', posixOnly, async 
     child.stdin.end();
     child.on('close', (status) => resolve({ status, stdout }));
   });
-  await withLinkPane(joinsGroups, async (run, requests, home) => {
+  const changed = { error: { code: 'ERR_LINK_LEVEL_CHANGED', message: 'parsa-devbox answered with another access level than the link showed, so nothing was linked.', next: 'Ask for a new link.' } };
+  for (const [preview, redeem] of [[joinsGroups], [readOnlyLink], [joinsGroups, changed]]) await withLinkPane(preview, async (run, requests, home) => {
     for (const args of [['--json'], ['--yes', '--json']]) {
       const [npm, python] = [await run(LINK, ...args), await runPython(home, ...args)];
       assert.deepEqual({ status: python.status, output: JSON.parse(python.stdout) }, { status: npm.status, output: JSON.parse(npm.stdout) }, args.join(' '));
+      if (redeem && args.includes('--yes')) assert.deepEqual(JSON.parse(npm.stdout).error, changed.error);
     }
+    assert.equal(requests.at(-1).args[0].access, preview.access ?? 'full');
+  }, redeem);
+});
+
+// An isolated test Pane (tests/isolatedPane.ts) sets PANE_DISABLE_TAILSCALE=1: neither CLI may run
+// Tailscale there, or it would list and reach the person's real machines (D-288).
+test('with PANE_DISABLE_TAILSCALE=1 neither CLI runs Tailscale, so no machine is found', posixOnly, () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-no-tailscale-'));
+  const ran = path.join(home, 'tailscale-ran');
+  fs.writeFileSync(path.join(home, 'tailscale'), `#!/bin/sh\ntouch '${ran}'\ncat <<'EOF'\n${JSON.stringify(status)}\nEOF\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${home}${path.delimiter}${process.env.PATH}`, PANE_DIR: home, RUNPANE_TELEMETRY_DISABLED: '1', PANE_DISABLE_TAILSCALE: '1' };
+
+  const npm = spawnSync(process.execPath, [cli, 'workspace', 'parsa-devbox', 'read', '/x'], { cwd: home, encoding: 'utf8', timeout: 20_000, env });
+  const npmOutput = `${npm.stdout}${npm.stderr}`;
+  // It reached discovery and found no Tailscale, not a spawn failure or a timeout before it (#1767 review F-16).
+  assert.equal(npm.error, undefined, `the npm CLI did not run: ${npm.error}`);
+  assert.equal(npm.status, 1, npmOutput);
+  assert.match(npmOutput, /needs Tailscale or a computer saved in Pane, and this machine has neither: Tailscale is not installed\./, npmOutput);
+  assert.doesNotMatch(npmOutput, /Could not reach Pane on parsa-devbox/, npmOutput);
+  assert.equal(fs.existsSync(ran), false, `the npm CLI ran tailscale: ${npmOutput}`);
+
+  const python = process.env.PYTHON || 'python3';
+  const py = spawnSync(python, ['-c', 'import json\nfrom runpane.workspaces import read_tailnet\nprint(json.dumps(read_tailnet()))'], {
+    cwd: home, encoding: 'utf8', timeout: 20_000,
+    env: { ...env, PYTHONPATH: path.join(__dirname, '..', 'packages', 'runpane-py', 'src'), PYTHONDONTWRITEBYTECODE: '1' },
   });
+  assert.equal(py.status, 0, py.stderr);
+  assert.deepEqual(JSON.parse(py.stdout), { ok: false, reason: 'Tailscale is not installed', fix: 'Install Tailscale from https://tailscale.com/download and sign in.' });
+  assert.equal(fs.existsSync(ran), false, 'the Python CLI ran tailscale');
 });

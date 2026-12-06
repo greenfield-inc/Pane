@@ -2,7 +2,8 @@ import { preferredMachineColorSlot } from '../../../shared/utils/machineColor';
 import { machineLetter } from '../../../shared/utils/machineMarks';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { MachineCommand, MachineReadChannel, MachineResult, MachineState } from '../../../shared/types/machineConnections';
-import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
+import { SESSION_LIST_SUMMARY, type OrchestrationSessionCreateInput, type SessionRuntimes } from '../../../shared/types/orchestrationSession';
+import { agentFarmProfileListSchema, type AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
 import type { CreateSessionRequest } from '../types/session';
 import type { MachineEntry, MachineOs } from './machineList';
 import { startOwnPaneCreation } from './ownPaneCreations';
@@ -53,7 +54,8 @@ interface MachineReply {
  */
 export function newMachines(states: readonly MachineState[], entries: readonly MachineEntry[], currentId: string): NewMachine[] {
   const known = states.length > 0 ? states : [{ id: currentId, label: 'This computer', kind: 'local', status: 'online', offlineSince: null } satisfies MachineState];
-  return known.map((state) => {
+  // Nothing can be created on a machine this computer only watches.
+  return known.filter((state) => state.access !== 'read').map((state) => {
     const entry = entries.find((candidate) => candidate.id === state.id);
     const name = entry?.name ?? state.label;
     const current = state.id === currentId;
@@ -100,7 +102,11 @@ const branchesSchema = boundary.array(boundary.object({
   hasWorktree: boundary.boolean,
   isRemote: boundary.boolean,
 }));
-const runtimesSchema = boundary.object({ distributions: boundary.array(boundary.string) });
+const runtimesSchema = boundary.object({
+  distributions: boundary.array(boundary.string),
+  promptAtLaunch: boundary.optional(boundary.boolean),
+  chatTabs: boundary.optional(boundary.boolean),
+});
 const sessionNamesSchema = boundary.object({ sessions: boundary.array(boundary.object({ name: boundary.string })) });
 const createdPaneSchema = boundary.object({ id: boundary.nonEmptyString, clientRequestId: boundary.optional(boundary.string) });
 /** `orchestration-sessions:create` answers with the Session's view; its record is `session`. */
@@ -118,7 +124,20 @@ function toReply(result: MachineResult): MachineReply & { data?: JsonValue } {
   return { success: reply.success, error: reply.error ?? undefined, details: reply.details ?? undefined, command: reply.command ?? undefined, data: reply.data };
 }
 
-async function read<Value>(machineId: string, machineName: string, channel: MachineReadChannel, args: string[], schema: BoundarySchema<Value>): Promise<Value> {
+/**
+ * A read whose host command answers with the value itself, not `{ success, data }` (such as
+ * chat-tab:profiles); a failure there already rejects with the host's error.
+ */
+async function readValue<Value>(machineId: string, machineName: string, channel: MachineReadChannel, what: string, schema: BoundarySchema<Value>): Promise<Value> {
+  const result = await machinesApi().read(machineId, channel, []);
+  try {
+    return decodeBoundary(result.data, schema);
+  } catch (cause) {
+    throw new Error(`${machineName}'s ${what} weren't readable: ${cause instanceof Error ? cause.message : String(cause)}. Pick the machine again to retry.`);
+  }
+}
+
+async function read<Value>(machineId: string, machineName: string, channel: MachineReadChannel, args: JsonValue[], schema: BoundarySchema<Value>): Promise<Value> {
   const reply = toReply(await machinesApi().read(machineId, channel, args));
   if (!reply.success) throw new Error(`${machineName} did not answer: ${reply.error ?? 'it gave no reason'}. Pick the machine again to retry.`);
   return decodeBoundary(reply.data, schema);
@@ -139,13 +158,18 @@ export async function readBranches(machine: Pick<NewMachine, 'id' | 'name'>, rep
 }
 
 /** The WSL distributions a Session can run in there; none outside Windows. */
-export async function readRuntimes(machine: Pick<NewMachine, 'id' | 'name'>): Promise<{ success: boolean; data?: { distributions: string[] } }> {
+export async function readRuntimes(machine: Pick<NewMachine, 'id' | 'name'>): Promise<{ success: boolean; data?: SessionRuntimes }> {
   return { success: true, data: await read(machine.id, machine.name, 'orchestration-sessions:runtimes', [], runtimesSchema) };
+}
+
+/** The Agent Farm profiles a Session can start with on that machine (T-63); Pane's plain ones are marked hidden. */
+export function readProfiles(machine: Pick<NewMachine, 'id' | 'name'>): Promise<AgentFarmProfileList> {
+  return readValue(machine.id, machine.name, 'chat-tab:profiles', 'profiles', agentFarmProfileListSchema);
 }
 
 /** The names of the machine's Sessions, so an unnamed Session gets the next free name there. */
 export async function readSessionNames(machine: Pick<NewMachine, 'id' | 'name'>): Promise<Array<{ name: string }>> {
-  return (await read(machine.id, machine.name, 'orchestration-sessions:list', [], sessionNamesSchema)).sessions;
+  return (await read(machine.id, machine.name, 'orchestration-sessions:list', [SESSION_LIST_SUMMARY], sessionNamesSchema)).sessions;
 }
 
 export interface PaneCreation {

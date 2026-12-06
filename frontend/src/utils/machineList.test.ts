@@ -191,6 +191,18 @@ describe('buildMachineList', () => {
       .toMatchObject({ subtitle: 'Linux · Connection failed · Retry', action: 'retry', presence: 'dimmed' });
   });
 
+  it('notes which side to update when the connected computer runs another Pane version, and only then', () => {
+    const noted = (state: Parameters<typeof input>[0]) => byName(buildMachineList(input(state)), 'build-box').versionNote;
+    const older = { older: 'host' as const, hostVersion: '2.4.256', appVersion: '2.4.262' };
+    expect(noted({ connectionState: { ...on('build-box', 'connected'), versionNotice: older } }))
+      .toEqual({ text: "Older than this computer's Pane 2.4.262. Update Pane on build-box.", hostVersion: '2.4.256' });
+    expect(noted({ connectionState: { ...on('build-box', 'connected'), versionNotice: { older: 'app', hostVersion: '2.5.0', appVersion: '2.4.262' } } }))
+      .toEqual({ text: "Newer than this computer's Pane 2.4.262. Update Pane here.", hostVersion: '2.5.0' });
+    expect(noted({ connectionState: on('build-box', 'connected') })).toBeUndefined();
+    // Still restoring: the note waits for the workspace, so the row does not change twice.
+    expect(noted({ connectionState: { ...on('build-box', 'restoring'), versionNotice: older } })).toBeUndefined();
+  });
+
   it('dims the active computer once the grace window passes, not only when the client gives up', () => {
     const presence = (connection: ConnectionPresence) =>
       byName(buildMachineList(input({ connectionState: on('build-box', 'reconnecting'), connectionPresence: connection })), 'build-box').presence;
@@ -238,13 +250,38 @@ describe('buildMachineList', () => {
   });
 
   it('applies marks saved on this computer: this computer by `local`, others by name', () => {
-    const plain = buildMachineList(input());
     const list = buildMachineList(input({
       marks: { local: { letters: 'me', color: 'Lime' }, 'travel-laptop': { color: 'Violet' } },
     }));
     expect(byName(list, 'studio-mac')).toMatchObject({ letters: 'ME', slot: 3, customMark: true, markKey: 'local' });
     expect(byName(list, 'travel-laptop')).toMatchObject({ letters: 'T', slot: 0, customMark: true, markKey: 'travel-laptop' });
-    expect(byName(list, 'build-box')).toMatchObject({ letters: 'B', slot: byName(plain, 'build-box').slot, customMark: false });
+    expect(byName(list, 'build-box')).toMatchObject({ letters: 'B', customMark: false });
+    // No two machines share a colour: one whose automatic colour was picked for another moves (D-42).
+    const slots = list.map((machine) => machine.slot);
+    expect(new Set(slots).size).toBe(slots.length);
+    expect(list.some((machine) => machine.repairedColor)).toBe(false);
+  });
+
+  it('never recolours this computer or a saved one when the listing names another machine (D-42)', () => {
+    const own = (list: ReturnType<typeof buildMachineList>) => list.filter((machine) => machine.kind !== 'tailnet').map((machine) => [machine.name, machine.slot]);
+    const before = own(buildMachineList(input()));
+    for (const extra of ['aa-kiosk', 'ci-runner', 'teammate-mbp', 'zz-vm']) {
+      const after = buildMachineList(input({ tailnet: listing([
+        tailnetMachine('build-box', 'Linux', 'available'),
+        tailnetMachine('office-pc', 'Windows', 'available'),
+        tailnetMachine('travel-laptop', 'macOS', 'offline'),
+        tailnetMachine(extra, 'Linux', 'offline'),
+      ]) }));
+      expect(own(after), extra).toEqual(before);
+    }
+  });
+
+  it('moves the later of two machines given one colour by hand to a free one, to be saved there', () => {
+    const list = buildMachineList(input({ marks: { 'build-box': { color: 'Pink' }, 'travel-laptop': { color: 'Pink' } } }));
+    expect(byName(list, 'build-box')).toMatchObject({ slot: 2 });
+    expect(byName(list, 'build-box').repairedColor).toBeUndefined();
+    expect(byName(list, 'travel-laptop').slot).not.toBe(2);
+    expect(byName(list, 'travel-laptop').repairedColor).toBe(['Violet', 'Cyan', 'Pink', 'Lime', 'Orange', 'Rose'][byName(list, 'travel-laptop').slot]);
   });
 });
 

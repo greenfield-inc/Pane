@@ -1,10 +1,12 @@
+import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ChevronDown, ChevronRight, Gauge, Plus, SlidersHorizontal } from 'lucide-react';
 import { todoRef, type TodoAction } from '../../../../shared/types/todos';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { useNavigationStore } from '../../stores/navigationStore';
+import { useNavigationStore, type SelectedTodo } from '../../stores/navigationStore';
+import { todoKey } from '../../../../shared/todoKey';
 import { openOnMachine } from '../../utils/machineRowActions';
-import { useRemoteTodosPoll, useTodosStore, type CreatedTodo } from '../../stores/todosStore';
+import { shownSnapshot, useRemoteTodosPoll, useShownHostId, useTodosStore, type CreatedTodo } from '../../stores/todosStore';
 import { cn } from '../../utils/cn';
 import { Dropdown } from '../ui/Dropdown';
 import { useNow } from '../notify/useNow';
@@ -123,29 +125,37 @@ function KeyHint({ keys, label }: { keys: string[]; label: string }) {
  * to-do, and Esc goes back to where you were. A selected to-do's page shows in place of the list.
  */
 export function TodosView() {
-  const selected = useNavigationStore(state => state.selectedTodoNumber);
+  const chosen = useNavigationStore(state => state.selectedTodo);
   const selectTodo = useNavigationStore(state => state.selectTodo);
+  const shownHost = useShownHostId();
   useRemoteTodosPoll();
-  // Back on the list, the row you opened stays selected (round 7 QA, R1).
-  const [lastOpened, setLastOpened] = useState<number | null>(null);
-  useEffect(() => { if (selected !== null) setLastOpened(selected); }, [selected]);
+  // A page is the to-do of the computer it was opened on (T-51): once the window shows another, it is not shown.
+  const selected = chosen?.machineId === shownHost ? chosen.number : null;
+  // Back on the list, the row you opened stays selected (round 7 QA, R1), on the computer it was opened on.
+  const [lastOpened, setLastOpened] = useState<SelectedTodo | null>(null);
+  useEffect(() => { if (chosen !== null) setLastOpened(chosen); }, [chosen]);
   if (selected !== null) {
     // The whole main area: the to-do page and one file may be its two splits (D-448).
     return (
       <SplitAreaContext.Provider value={MAIN_AREA}>
-        <TodoPage key={selected} number={selected} onBack={() => selectTodo(null)} onOpenTodo={number => selectTodo(number)} />
+        <TodoPage key={todoKey(shownHost, selected)} number={selected} machineId={shownHost} onBack={() => selectTodo(null)} onOpenTodo={number => selectTodo(number)} />
       </SplitAreaContext.Provider>
     );
   }
-  return <TodosList onOpen={number => selectTodo(number)} lastOpened={lastOpened} />;
+  return <TodosList onOpen={number => selectTodo(number)} lastOpened={lastOpened?.machineId === shownHost ? lastOpened.number : null} />;
 }
 
 function TodosList({ onOpen, lastOpened }: { onOpen: (number: number) => void; lastOpened: number | null }) {
   const entries = useTodoEntries();
-  const loaded = useTodosStore(state => state.snapshot !== null);
-  const gate = useTodosStore(state => state.snapshot?.gate);
+  const shownHost = useShownHostId();
+  const loaded = useTodosStore(state => shownSnapshot(state, shownHost) !== null);
+  const gate = useTodosStore(state => shownSnapshot(state, shownHost)?.gate);
   const act = useTodosStore(state => state.act);
   const actOn = useTodosStore(state => state.actOn);
+  const readOnlyHost = useReadOnlyHost();
+  const savedMachines = useTodosStore(state => state.machines);
+  /** Its computer gives read-only access: the one this window shows, or a saved one its row names. */
+  const watched = useCallback((entry: TodoEntry) => (entry.remote ? savedMachines.find(machine => machine.id === entry.machineId)?.access === 'read' : readOnlyHost), [readOnlyHost, savedMachines]);
   const now = useNow();
   const [tab, setTab] = useState<TodosTab>('open');
   const [grouping, setGroupingState] = useState<TodosGrouping>(readGrouping);
@@ -208,10 +218,10 @@ function TodosList({ onOpen, lastOpened }: { onOpen: (number: number) => void; l
 
   const askSnooze = useCallback((entry: TodoEntry, anchor?: DOMRect) => {
     const rect = anchor ?? document.getElementById(`todo-row-${entry.key}`)?.getBoundingClientRect();
-    if (!rect || !canSnooze(entry)) return;
+    if (!rect || !canSnooze(entry) || watched(entry)) return;
     setSelectedKey(entry.key);
     setSnoozing({ entry, anchor: rect });
-  }, []);
+  }, [watched]);
 
   const runSnooze = useCallback((choice: SnoozeChoice) => {
     if (!snoozing) return;
@@ -248,10 +258,10 @@ function TodosList({ onOpen, lastOpened }: { onOpen: (number: number) => void; l
 
   const askAction = useCallback((entry: TodoEntry, kind: TodoRowActionKind, anchor?: DOMRect) => {
     const rect = anchor ?? document.getElementById(`todo-row-${entry.key}`)?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect || watched(entry)) return;
     setSelectedKey(entry.key);
     setConfirm({ kind, row: entry.row, machineId: entry.machineId, anchor: rect });
-  }, []);
+  }, [watched]);
 
   const runConfirmed = useCallback(() => {
     if (!confirm) return;
@@ -371,7 +381,7 @@ function TodosList({ onOpen, lastOpened }: { onOpen: (number: number) => void; l
           position="bottom-right"
           width="md"
         />
-        <button type="button" className={cn(TODOS_HEADER_BUTTON, 'shrink-0')} onClick={() => setCreating(true)} data-testid="todos-new" aria-label="New to-do" title="New to-do">
+        <button type="button" className={cn('needs-full-access', TODOS_HEADER_BUTTON, 'shrink-0')} onClick={() => setCreating(true)} data-testid="todos-new" aria-label="New to-do" title="New to-do">
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />{narrow ? null : 'New to-do'}
         </button>
       </div>
@@ -439,7 +449,8 @@ function TodosList({ onOpen, lastOpened }: { onOpen: (number: number) => void; l
                 onSelect={() => setSelectedKey(entry.key)}
                 onOpen={() => openEntry(entry)}
                 onAction={(kind, anchor) => askAction(entry, kind, anchor)}
-                onSnooze={canSnooze(entry) ? anchor => askSnooze(entry, anchor) : undefined}
+                readOnly={watched(entry)}
+                onSnooze={canSnooze(entry) && !watched(entry) ? anchor => askSnooze(entry, anchor) : undefined}
               />
             ))}
           </div>

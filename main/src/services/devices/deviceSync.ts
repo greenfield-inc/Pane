@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
 
@@ -11,7 +12,7 @@ const SYNC_IDENTITY = { GIT_AUTHOR_NAME: 'Pane', GIT_AUTHOR_EMAIL: 'devices@runp
 
 async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
   // No background gc or maintenance: Pane's checkouts and snapshot calls stay quiet when they return.
-  const { stdout } = await execFileAsync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { cwd, env: { ...process.env, ...SYNC_IDENTITY, ...env }, maxBuffer: 64 * 1024 * 1024 });
+  const { stdout } = await execFileAsync(windowsProgramToStart('git', { cwd }), ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { cwd, env: { ...process.env, ...SYNC_IDENTITY, ...env }, maxBuffer: 64 * 1024 * 1024 });
   return stdout.trim();
 }
 

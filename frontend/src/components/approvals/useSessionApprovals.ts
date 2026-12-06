@@ -5,7 +5,7 @@ import { openSessionApproval, useApprovalColumnStore } from '../../stores/approv
 import { bridgedFrom, firstToOpen, sessionApprovals } from './approvalCard';
 import { sessionTodoScope, useSessionTodoScope } from '../../stores/todosStore';
 
-/** A Session's waiting approvals, oldest first, as its pager walks them (J14). */
+/** A Session's waiting approvals, newest first, as its pager walks them (J14, T-88). */
 export function useSessionApprovals(sessionId: string, machineId?: string): NotifyItem[] {
   const items = useNotifyStore(selectNotifyItems);
   // With its to-dos' approvals, their own hidden Sessions' included (T-22).
@@ -37,8 +37,9 @@ export function openNewSessionApprovals(sessionId: string, chatPanelId?: string)
       && (item.createdAt >= since || quiet.has(item.id)));
     notice(items);
     for (const item of fresh) seen.add(item.id);
-    const newest = fresh.at(-1);
-    if (newest && !useApprovalColumnStore.getState().open[`session:${sessionId}`]) openSessionApproval(sessionId, newest.id);
+    const newest = fresh[0];
+    const column = useApprovalColumnStore.getState().open[`session:${sessionId}`];
+    if (newest && !column) openSessionApproval(sessionId, newest.id);
   });
 }
 

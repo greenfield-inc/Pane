@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { readTunnelListeners } from '../daemon/client/portTunnel';
 import { readProcessTable, type ProcessTableRow } from '../utils/processTree';
+import { resolveAgentTypeFromExecutablePath, resolveAgentTypeFromProcessName } from './agents/agentIdentity';
 import {
   LISTENING_PORT_GROUP_ORDER,
   type ListeningPort,
@@ -92,6 +93,12 @@ interface Owner {
   paneName?: string;
 }
 
+interface ClassifiedOwner {
+  owner: Owner;
+  /** Relays that exit on connect, or CLI agents' own internal listeners (probing writes TLS errors to their PTY or labels internal RPC ports web). */
+  skipProbe: boolean;
+}
+
 /**
  * Lists every listening TCP port on this machine, except Pane's port tunnels, with the
  * process that owns it, which group that process belongs to, and whether the port speaks HTTP.
@@ -100,7 +107,7 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
   const panePid = options.panePid ?? process.pid;
   // Ownership never changes for a running process, and a port keeps its kind
   // once it answers, so both are remembered while the listener lives.
-  const owners = new Map<string, Owner>();
+  const owners = new Map<string, ClassifiedOwner>();
   const kinds = new Map<string, { kind: ListeningPortKind; retriesLeft: number }>();
   let current: ListeningPortsSnapshot = { host: os.hostname(), ports: [] };
   let inFlight: Promise<ListeningPortsSnapshot> | null = null;
@@ -124,7 +131,7 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
     const sockets = allSockets.filter(socket => socket.pid === null || !tunnels.get(socket.pid)?.has(socket.port));
     const key = (socket: ListeningSocket) => `${socket.port}:${socket.pid ?? ''}:${socket.process}`;
     const unknownOwners = sockets.filter(socket => !owners.has(key(socket)));
-    const provisional = new Map<string, Owner>();
+    const provisional = new Map<string, ClassifiedOwner>();
     const terminalPanes = options.terminalPanes();
     if (unknownOwners.length > 0) {
       const table = await readProcessTable();
@@ -134,10 +141,17 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
       for (const socket of unknownOwners) target.set(key(socket), classify(socket, table, terminals, panePid));
     }
     // SAFETY: every live socket was classified above.
-    const ownerOf = (socket: ListeningSocket) => (owners.get(key(socket)) ?? provisional.get(key(socket)))!;
+    const classifiedOf = (socket: ListeningSocket) => (owners.get(key(socket)) ?? provisional.get(key(socket)))!;
     await Promise.all(sockets.filter(socket => (kinds.get(key(socket))?.retriesLeft ?? 1) > 0).map(async socket => {
-      if (ONE_SHOT_LISTENERS.has(ownerOf(socket).process ?? socket.process)) {
+      const { owner, skipProbe } = classifiedOf(socket);
+      if (skipProbe) {
         kinds.set(key(socket), { kind: 'tcp', retriesLeft: 0 });
+        return;
+      }
+      // Windows netstat names no program; if the process-table read failed, wait for the next poll
+      // rather than probing a one-shot relay or agent listener blind.
+      if (provisional.has(key(socket)) && !(owner.process || socket.process)) {
+        kinds.set(key(socket), { kind: 'tcp', retriesLeft: 1 });
         return;
       }
       const answer = await probe(socket.port);
@@ -154,7 +168,7 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
     // a Pane whose terminals are gone keeps the name it had.
     const paneNames = new Map(terminalPanes.map(terminal => [terminal.sessionId, terminal.paneName]));
     const ports = sockets.map((socket): ListeningPort => {
-      const owner = ownerOf(socket);
+      const { owner } = classifiedOf(socket);
       // SAFETY: every live socket was probed above.
       const port: ListeningPort = { ...socket, ...owner, kind: kinds.get(key(socket))!.kind };
       const currentName = owner.sessionId === undefined ? undefined : paneNames.get(owner.sessionId);
@@ -233,21 +247,33 @@ function classify(
   table: ProcessTableRow[],
   terminals: Map<number, TerminalPane>,
   panePid: number,
-): Owner {
-  if (socket.pid === null) return { group: 'system' };
+): ClassifiedOwner {
+  if (socket.pid === null) return { owner: { group: 'system' }, skipProbe: isUnprobedProcess(socket.process) };
   const rows = new Map(table.map(row => [row.pid, row]));
   const row = rows.get(socket.pid);
   const named = socket.process || !row ? {} : { process: path.win32.basename(row.executable).replace(/\.exe$/iu, '') };
+  const skipProbe = isUnprobedProcess(named.process ?? socket.process, row?.executable);
   // Walk up from the owner: the nearest terminal or Pane ancestor decides.
   // Terminals descend from Pane, so a terminal is always reached first.
   const seen = new Set<number>();
   for (let pid: number | undefined = socket.pid; pid !== undefined && pid > 0 && !seen.has(pid); pid = rows.get(pid)?.parentPid) {
     seen.add(pid);
     const terminal = terminals.get(pid);
-    if (terminal) return { ...named, group: 'pane-terminal', sessionId: terminal.sessionId, paneName: terminal.paneName };
-    if (pid === panePid) return { ...named, group: 'pane' };
+    if (terminal) {
+      return {
+        owner: { ...named, group: 'pane-terminal', sessionId: terminal.sessionId, paneName: terminal.paneName },
+        skipProbe,
+      };
+    }
+    if (pid === panePid) return { owner: { ...named, group: 'pane' }, skipProbe };
   }
-  return { ...named, group: row && isSystemProcess(row) ? 'system' : 'other' };
+  return { owner: { ...named, group: row && isSystemProcess(row) ? 'system' : 'other' }, skipProbe };
+}
+
+function isUnprobedProcess(processName: string, executable?: string): boolean {
+  return ONE_SHOT_LISTENERS.has(processName)
+    || resolveAgentTypeFromProcessName(processName) !== undefined
+    || resolveAgentTypeFromExecutablePath(executable) !== undefined;
 }
 
 /** An OS service: another user's process, or a program shipped with the OS. */

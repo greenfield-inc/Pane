@@ -58,8 +58,10 @@ export function MachineSwitcher({ machineId, hostname, onSelect, all, describe }
 
   useEffect(() => {
     let live = true;
-    void window.electronAPI.machines.list().then(list => { if (live) setMachines(list); }).catch(() => undefined);
-    const off = window.electronAPI.machines.onEvent(event => { if (event.type === 'machines') setMachines(event.machines); });
+    // A machine this computer only watches shares neither its health nor its usage.
+    const show = (list: MachineState[]) => setMachines(list.filter(machine => machine.access !== 'read'));
+    void window.electronAPI.machines.list().then(list => { if (live) show(list); }).catch(() => undefined);
+    const off = window.electronAPI.machines.onEvent(event => { if (event.type === 'machines') show(event.machines); });
     return () => { live = false; off(); };
   }, []);
 
@@ -97,7 +99,7 @@ export function MachineSwitcher({ machineId, hostname, onSelect, all, describe }
         <ChevronDown className={cn('h-4 w-4 text-text-secondary transition-transform', open && 'rotate-180')} aria-hidden="true" />
       </button>
       {open && (
-        <ul role="listbox" aria-label="Machine" className="absolute left-0 top-full z-30 mt-2 w-[420px] max-w-[calc(100vw-2rem)] rounded-xl border border-border-primary bg-surface-primary p-1.5 shadow-xl">
+        <ul role="listbox" aria-label="Machine" className="absolute left-0 top-full z-30 mt-2 w-[420px] max-w-[calc(100vw-2rem)] pane-glass p-1.5">
           {all !== undefined && (
             <li role="option" aria-selected={allSelected}>
               <button type="button" onClick={() => pick(ALL_MACHINES)}
