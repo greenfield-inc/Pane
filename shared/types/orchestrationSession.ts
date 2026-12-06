@@ -265,7 +265,7 @@ export interface OrchestrationSessionOpenResult<TSession = unknown> {
   /** The agent's chat with its newest messages, when the agent tab is a chat. */
   chat?: ChatTabView;
   /** With `select`: the Session list after saving the selection. */
-  list?: OrchestrationSessionListResult;
+  list?: OrchestrationSessionListResult<OrchestrationSessionSummary>;
 }
 
 export interface OrchestrationSessionOpenOptions {

@@ -84,7 +84,7 @@ const isElectron = () => {
 /** `orchestration-sessions:open` made of the calls it replaced, for a preload that lacks it (a test double, an older build). */
 async function openOneByOne(selector: OrchestrationSessionSelector, select: boolean): Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>> {
   const api = window.electronAPI.orchestrationSessions;
-  let list: OrchestrationSessionListResult | undefined;
+  let list: OrchestrationSessionListResult<OrchestrationSessionSummary> | undefined;
   if (select) {
     const selected = await api.select(selector);
     if (!selected.success) return { success: false, error: selected.error };
