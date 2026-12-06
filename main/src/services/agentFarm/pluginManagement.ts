@@ -87,14 +87,27 @@ interface Classified {
   pristine?: Pristine;
 }
 
-/** The working copy's toplevel, origin and HEAD, when `folder` is inside a Git checkout that has an origin. */
-async function checkoutOf(git: GitRunner, folder: string): Promise<{ top: string; origin: string; commit: string } | undefined> {
+/**
+ * The Git checkout a plugin was installed from: its toplevel, origin, HEAD, and the plugin's folder
+ * inside it ('' at the top). Only when the plugin is that repository's own: its plugin.yaml is
+ * committed at HEAD. A folder under Pane's Agent Farm root (New profile's drafts) never is, even
+ * when PANE_DIR itself sits inside a checkout, such as a home folder kept in Git.
+ */
+async function checkoutOf(git: GitRunner, configRoot: string, folder: string): Promise<{ top: string; origin: string; commit: string; inside: string } | undefined> {
   if (!(await fs.stat(folder).catch(() => undefined))?.isDirectory()) return undefined;
+  const real = await fs.realpath(folder).catch(() => folder);
+  const root = await fs.realpath(configRoot).catch(() => configRoot);
+  const underRoot = path.relative(root, real);
+  if (underRoot === '' || (!underRoot.startsWith('..') && !path.isAbsolute(underRoot))) return undefined;
   try {
     const top = (await git(['rev-parse', '--show-toplevel'], { cwd: folder, isolated: false })).trim();
     const origin = (await git(['remote', 'get-url', 'origin'], { cwd: folder, isolated: false })).trim();
     const commit = (await git(['rev-parse', 'HEAD'], { cwd: folder, isolated: false })).trim();
-    return top && origin && commit ? { top, origin, commit } : undefined;
+    if (!top || !origin || !commit) return undefined;
+    const relative = path.relative(await fs.realpath(top).catch(() => top), real).split(path.sep).join('/');
+    const inside = relative === '.' ? '' : relative;
+    await git(['cat-file', '-e', `${commit}:${inside ? `${inside}/` : ''}plugin.yaml`], { cwd: folder, isolated: false });
+    return { top, origin, commit, inside };
   } catch {
     return undefined;
   }
@@ -109,9 +122,10 @@ async function manifestVersion(file: string): Promise<string | undefined> {
 /**
  * Who manages one installed plugin (P-15): Pane's own plugin is managed by it unless you edited it;
  * a plugin packed from a repository is managed by its source while its files match the receipt; a
- * plugin installed from a Git checkout uses that checkout's origin the same way; anything else (made
- * in Pane, a plain folder) is yours, with no source. An edited plugin becomes yours, with its base
- * the version it was installed at. Profiles listed are every profile it has now.
+ * plugin installed from a folder committed in a Git checkout uses that checkout's origin the same way;
+ * anything else (made in Pane, a plain folder, uncommitted files in someone's
+ * checkout) is yours, with no source. An edited plugin becomes yours, with its base the version it
+ * was installed at. Profiles listed are every profile it has now.
  */
 export async function classifyPlugin(context: PluginManagementContext, plugin: string, record: ProfileSyncRecord | undefined): Promise<Classified> {
   const { configRoot } = context;
@@ -128,12 +142,12 @@ export async function classifyPlugin(context: PluginManagementContext, plugin: s
     source = recorded.path ? { repository: recorded.repository, commit: recorded.commit, path: recorded.path } : { repository: recorded.repository, commit: recorded.commit };
     pristine = { from: 'git', fetch: recorded.repository, commit: recorded.commit, path: recorded.path };
   } else if (recorded?.path) {
-    const checkout = bundled ? undefined : await checkoutOf(git, recorded.path);
+    const checkout = bundled ? undefined : await checkoutOf(git, configRoot, recorded.path);
     if (checkout) {
-      const inside = path.relative(checkout.top, await fs.realpath(recorded.path).catch(() => recorded.path ?? '')).split(path.sep).join('/');
-      source = inside && inside !== '.' ? { repository: checkout.origin, commit: checkout.commit, path: inside } : { repository: checkout.origin, commit: checkout.commit };
+      const { inside } = checkout;
+      source = inside ? { repository: checkout.origin, commit: checkout.commit, path: inside } : { repository: checkout.origin, commit: checkout.commit };
       // Read from the checkout itself, so no network is needed.
-      pristine = { from: 'git', fetch: checkout.top, commit: checkout.commit, path: inside && inside !== '.' ? inside : undefined };
+      pristine = { from: 'git', fetch: checkout.top, commit: checkout.commit, path: inside || undefined };
     } else if (bundled) {
       source = { path: recorded.path };
     }

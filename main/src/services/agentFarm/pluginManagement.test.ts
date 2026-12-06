@@ -163,7 +163,7 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
     const overview = await editor.list();
     const managed = Object.fromEntries(overview.plugins.map(plugin => [plugin.name, pluginManagementOf(plugin).managedBy]));
     expect(managed).toEqual({ greenfield: 'plugin', orchestra: 'plugin', standup: 'me', support: 'me' });
-    expect(overview.migration).toEqual({ moved: [{ plugin: 'standup', reason: 'no-source' }, { plugin: 'support', reason: 'edited', from: expect.stringContaining('support.git') }] });
+    expect(overview.migration).toEqual({ moved: [{ plugin: 'standup', reason: 'no-source' }, { plugin: 'support', reason: 'edited', from: 'support' }] });
   }, 60_000);
 
   it('changes nothing on a second pass, and shows no second notice once the first is dismissed', async () => {
@@ -221,6 +221,31 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
     expect(await commitCount(forkGitDir(configRoot, 'standup'))).toBe(1);
   }, 60_000);
 
+  it('a folder in a Git checkout is its repository\'s plugin only when committed there; New profile\'s drafts are always yours', async () => {
+    // PANE_DIR inside a checkout with an origin, as with a home folder kept in Git.
+    const repo = tempDir();
+    await git(repo, ['init', '-q', '--initial-branch=main']);
+    await git(repo, ['remote', 'add', 'origin', 'https://github.com/someone/dotfiles.git']);
+    const paneDir = path.join(repo, 'pane');
+    const configRoot = agentFarmConfigRoot(paneDir);
+    const manifest = (name: string) => ({ 'plugin.yaml': `name: ${name}\nversion: 0.1.0\ncli_major: 0\n`, [`profiles/${name}.yaml`]: `agent: ${name}\n`, [`agents/${name}.md`]: '---\nharness: claude\nmodel: claude-opus-5-5\ndescription: Drafted\n---\n\n# Drafted\n' });
+    const drafted = path.join(configRoot, 'drafts', '.new-drafted-1', 'drafted');
+    writeFiles(drafted, manifest('drafted'));
+    writeFiles(path.join(repo, 'plugins', 'tracked'), manifest('tracked'));
+    // Committed too, to show Pane's own folder wins over the checkout.
+    await git(repo, ['add', '-A']);
+    await git(repo, ['commit', '-q', '--no-verify', '-m', 'dotfiles']);
+    writeFiles(path.join(repo, 'loose'), manifest('loose'));
+    for (const folder of [drafted, path.join(repo, 'plugins', 'tracked'), path.join(repo, 'loose')]) await agentFarm(paneDir, ['plugin', 'install', folder]);
+    await host(paneDir).migrate();
+    const records = (await readProfileSync(configRoot)).plugins;
+    expect(records.tracked).toMatchObject({ managedBy: 'plugin', source: { repository: 'https://github.com/someone/dotfiles.git', path: 'plugins/tracked' } });
+    expect(records.drafted).toMatchObject({ managedBy: 'me' });
+    expect(records.drafted?.source).toBeUndefined();
+    expect(records.loose).toMatchObject({ managedBy: 'me' });
+    expect(records.loose?.source).toBeUndefined();
+  });
+
   it('an edited greenfield becomes yours, its base the version Pane ships', async () => {
     const paneDir = tempDir();
     const configRoot = agentFarmConfigRoot(paneDir);
@@ -274,5 +299,9 @@ describe('plugin management records and older Panes (P-3)', () => {
     expect(pluginOwner({ source: { repository: 'https://github.com/dcouple/orchestra', commit: 'c' } }, false)).toBe('dcouple');
     expect(pluginOwner({}, false)).toBeUndefined();
     expect(sourceLabel({ repository: 'https://github.com/dcouple/orchestra.git', commit: 'c' })).toBe('dcouple/orchestra');
+    // A local repository or folder reads as its folder's name, not the whole path.
+    expect(sourceLabel({ repository: '/Users/me/plugins/support.git', commit: 'c' })).toBe('support');
+    expect(pluginOwner({ source: { repository: '/Users/me/plugins/support.git/', commit: 'c' } }, false)).toBe('support');
+    expect(sourceLabel({ path: 'C:\\plugins\\standup' })).toBe('standup');
   });
 });

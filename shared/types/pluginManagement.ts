@@ -61,23 +61,29 @@ export const GREENFIELD_OWNER = 'Greenfield';
  * design): Greenfield for Pane's bundle and greenfield-inc repositories, else the repository's owner,
  * else the repository or folder itself. Undefined when it has no source.
  */
+/** A local repository or folder as people read it: its last folder, without .git. */
+function folderLabel(location: string): string {
+  const last = location.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? location;
+  return last.replace(/\.git$/, '') || location;
+}
+
 export function pluginOwner(management: Pick<PluginManagement, 'source'>, bundled: boolean): string | undefined {
   if (bundled) return GREENFIELD_OWNER;
   const repository = sourceRepository(management.source);
   if (repository) {
     const name = repositoryName(repository);
-    if (!name) return repository;
+    if (!name) return folderLabel(repository);
     return name.owner.toLowerCase() === 'greenfield-inc' ? GREENFIELD_OWNER : name.owner;
   }
-  return management.source && 'path' in management.source ? management.source.path : undefined;
+  return management.source && 'path' in management.source && management.source.path ? folderLabel(management.source.path) : undefined;
 }
 
 /** `owner/repo` for a source's repository, or the repository itself when it isn't GitHub-style. */
 export function sourceLabel(source: PluginSource | undefined): string | undefined {
   const repository = sourceRepository(source);
-  if (!repository) return source && 'path' in source ? source.path : undefined;
+  if (!repository) return source && 'path' in source && source.path ? folderLabel(source.path) : undefined;
   const name = repositoryName(repository);
-  return name ? `${name.owner}/${name.repo}` : repository;
+  return name ? `${name.owner}/${name.repo}` : folderLabel(repository);
 }
 
 // The repository shape first: a source with a repository may name a path too.
