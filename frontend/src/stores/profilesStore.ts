@@ -14,6 +14,19 @@ import {
 import { reconcileFromDisk, type FileCopy } from '../components/profiles/profileDiskSync';
 import { findNode } from '../components/profiles/profilePreview';
 import { profileSyncStatusSchema, type ProfileSyncStatus } from '../../../shared/types/profileSync';
+import {
+  pluginProposalSchema,
+  pluginProposeResultSchema,
+  pluginPullPreviewSchema,
+  pluginPullResultSchema,
+  pluginUpstreamSchema,
+  type PluginProposal,
+  type PluginProposeRequest,
+  type PluginProposeResult,
+  type PluginPullPreview,
+  type PluginPullResolution,
+  type PluginUpstream,
+} from '../../../shared/types/pluginPull';
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 /** Where the Profiles tab is: the list, or a profile's files with one file open. */
@@ -55,6 +68,20 @@ interface ProfilesState {
   fork: (plugin: string) => Promise<ProfileSaveResult>;
   /** Go back to the original: a fork's files become its source's again, and its edits stay in history. */
   returnToSource: (plugin: string) => Promise<ProfileSaveResult>;
+  /** What each opened fork's source has (T-164 P-14): read when the fork opens, never merged by itself. */
+  upstream: Record<string, UpstreamState>;
+  /** Reads a fork's source again (the network, for a repository): its new changes and whether your copy matches it. */
+  loadUpstream: (plugin: string) => Promise<void>;
+  /** Review changes (R9): how each of the source's changed files would merge. Changes nothing. */
+  previewPull: (plugin: string) => Promise<PluginPullPreview>;
+  /** Pull: merges the source with your choices for its conflicts, as one commit Undo pull takes back. */
+  pull: (plugin: string, target: string, resolutions: PluginPullResolution[]) => Promise<PluginUpstream>;
+  /** Undo pull: your copy exactly as it was before the last pull. */
+  undoPull: (plugin: string) => Promise<void>;
+  /** Propose changes (R10): the sheet's prefill. */
+  proposal: (plugin: string) => Promise<PluginProposal>;
+  /** Opens the pull request, or (signed out) saves a patch and opens the compare page. Your copy doesn't change. */
+  propose: (plugin: string, request: PluginProposeRequest) => Promise<PluginProposeResult>;
   /** Edit details: a profile's title and description, kept by Agent Farm on this computer (`profiles set`); empty goes back to the plugin's own. */
   setDetails: (plugin: string, profile: string, details: ProfileDetails) => Promise<ProfileSaveResult>;
   /** YAML as data for a preview (main parses it), or why it doesn't parse. */
@@ -77,6 +104,12 @@ interface ProfilesState {
   /** Follows sync and changes that arrive from other computers while the tab is open; returns the stop. */
   follow: () => () => void;
 }
+
+/** A fork's source as the opened profile's card shows it: being read, read, or not reachable. */
+export type UpstreamState =
+  | { state: 'loading'; value?: PluginUpstream }
+  | { state: 'ready'; value: PluginUpstream }
+  | { state: 'error'; error: string; value?: PluginUpstream };
 
 const EMPTY_PHOTOS: ProfilePhotos = { profiles: {}, sources: {}, titles: {} };
 
@@ -337,6 +370,32 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
       return result;
     },
     returnToSource: async (plugin) => replaced(plugin, applied(await answer(api().returnToSource(plugin), profileSaveResultSchema))),
+    upstream: {},
+    loadUpstream: async (plugin) => {
+      const before = get().upstream[plugin];
+      if (before?.state === 'loading') return;
+      set(state => ({ upstream: { ...state.upstream, [plugin]: { state: 'loading', value: before?.value } } }));
+      try {
+        const value = await answer(api().upstream(plugin), pluginUpstreamSchema);
+        set(state => ({ upstream: { ...state.upstream, [plugin]: { state: 'ready', value } } }));
+      } catch (cause) {
+        const error = cause instanceof Error ? cause.message : String(cause);
+        set(state => ({ upstream: { ...state.upstream, [plugin]: { state: 'error', error, value: before?.value } } }));
+      }
+    },
+    previewPull: (plugin) => answer(api().previewPull(plugin), pluginPullPreviewSchema),
+    pull: async (plugin, target, resolutions) => {
+      const result = await answer(api().pull(plugin, target, resolutions), pluginPullResultSchema);
+      replaced(plugin, applied({ plugin: result.plugin, path: '' }));
+      set(state => ({ upstream: { ...state.upstream, [plugin]: { state: 'ready', value: result.upstream } } }));
+      return result.upstream;
+    },
+    undoPull: async (plugin) => {
+      replaced(plugin, applied(await answer(api().undoPull(plugin), profileSaveResultSchema)));
+      await get().loadUpstream(plugin);
+    },
+    proposal: (plugin) => answer(api().proposal(plugin), pluginProposalSchema),
+    propose: (plugin, request) => answer(api().propose(plugin, request), pluginProposeResultSchema),
     setDetails: async (plugin, profile, details) => {
       const saved = applied(await answer(api().setDetails(plugin, profile, details), profileSaveResultSchema));
       // Avatars name a profile by the title the photos answer carries (T-83).
