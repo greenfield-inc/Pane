@@ -1672,6 +1672,17 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           const entry = catalog.profiles.find(item => item.ref === ref);
           if (!entry) return Promise.resolve({ success: false, error: `None of your sources lists ${ref}.` });
           entry.installed = true;
+          // The plugin is now in Profiles too, managed by its source, showing the profiles installed.
+          const listedPlugin = catalog.plugins.find(item => item.name === entry.plugin);
+          if (listedPlugin) Object.assign(listedPlugin, { installedVersion: '0.2.0' });
+          const installed = catalog.profiles.filter(item => item.plugin === entry.plugin && item.installed);
+          state.overview.plugins = state.overview.plugins.filter(item => item.name !== entry.plugin);
+          state.overview.plugins.push({
+            name: entry.plugin, version: '0.2.0', bundled: false, edited: false,
+            management: { managedBy: 'plugin', source: { repository: 'https://github.com/acme/agent-plugins', commit: 'a1b2c3d' }, profiles: installed.map(item => item.name) },
+            profiles: installed.map(item => ({ name: item.name, ref: item.ref, entry: `agents/${item.name}.md`, harness: 'claude', title: item.title, tree: [] })),
+            files: ['plugin.yaml'],
+          });
           return ok({ plugin: entry.plugin, profile: ref, version: '0.2.0', profiles: [ref], downloaded: true, restored: false });
         },
         uninstall: (ref: string) => {

@@ -341,6 +341,11 @@ test('Browse profiles: cards from your sources, search, a preview with Install, 
   await page.getByTestId('profiles-browse-install').click();
   await expect(billing).toContainText('Installed');
   await expect(page.getByTestId('profiles-browse-uninstall')).toBeVisible();
+  // The whole plugin from the preview's overflow menu (P-12): its dialog names what leaves.
+  await page.getByTestId('profiles-browse-more').click();
+  await page.getByRole('menuitem', { name: /Uninstall acme-support/ }).click();
+  await expect(page.getByTestId('profiles-uninstall-dialog')).toContainText('Uninstall acme-support and its 1 profile?');
+  await page.getByTestId('profiles-uninstall-dialog').getByRole('button', { name: 'Cancel' }).click();
   // Add source: a repository with no plugins keeps Add off; a private one names the account.
   await page.getByTestId('profiles-browse-sources').click();
   // Add source is an action below the source choices, not one of them (QA F-2).

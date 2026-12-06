@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, ChevronDown, ExternalLink, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, ExternalLink, MoreHorizontal, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { ProfileCatalog, ProfileCatalogProfile, ProfileCatalogSource, ProfileSourceLookup } from '../../../../../shared/types/profileCatalog';
 import { useProfileCatalogStore } from '../../../stores/profileCatalogStore';
 import { useProfilesStore } from '../../../stores/profilesStore';
@@ -200,6 +200,8 @@ function CatalogPreview({ profile, catalog, onClose, notify }: { profile: Profil
   const kept = catalog.removedForks.find(fork => fork.plugin === profile.plugin);
   const working = busy === profile.ref;
   const runs = runsAs(profile);
+  // The whole plugin (P-12): in the preview's overflow menu, for an installed plugin that isn't Pane's own.
+  const pluginTarget = plugin?.installedVersion !== undefined ? uninstallTargetFor(overview, profile.plugin) : undefined;
 
   const run = async (restore?: boolean) => {
     setError(null);
@@ -225,6 +227,26 @@ function CatalogPreview({ profile, catalog, onClose, notify }: { profile: Profil
           <h2 className="truncate text-[15px] font-semibold text-text-primary">{catalogTitle(profile)}</h2>
           <p className="truncate text-[12px] text-text-tertiary">by {source?.owner ?? profile.plugin}{plugin?.version ? ` · ${profile.plugin} ${plugin.version}` : ''}</p>
         </div>
+        {pluginTarget && !pluginTarget.bundled && (
+          <Dropdown
+            trigger={(
+              <button type="button" className="rounded p-1 text-text-tertiary hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive" aria-label={`More for ${profile.plugin}`} data-testid="profiles-browse-more">
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+            items={[{
+              id: 'uninstall-plugin',
+              label: `Uninstall ${profile.plugin}…`,
+              description: `${pluginTarget.shown.length} installed ${pluginTarget.shown.length === 1 ? 'profile' : 'profiles'}`,
+              icon: Trash2,
+              variant: 'danger',
+              onClick: () => setUninstalling(pluginTarget),
+            }]}
+            position="bottom-right"
+            width="md"
+            menuLabel={`More for ${profile.plugin}`}
+          />
+        )}
         <button type="button" className="rounded p-1 text-text-tertiary hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive" aria-label="Close preview" onClick={onClose}>
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
