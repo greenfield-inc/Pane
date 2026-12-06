@@ -224,6 +224,8 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
     writeFileSync(smudge, 'cat\nn=$(cat "$1")\necho $((n+1)) > "$1"\nif [ "$n" -lt 2 ]; then echo "# smudged"; else echo "# smudged again"; fi\n');
     await git(checkout, ['init', '-q', '--initial-branch=main']);
     await git(checkout, ['config', 'filter.state.smudge', `sh ${smudge} ${counter}`]);
+    // Line endings as this test writes them, whatever the machine's own Git config (Windows CI sets autocrlf).
+    await git(checkout, ['config', 'core.autocrlf', 'false']);
     await git(checkout, ['remote', 'add', 'origin', 'https://github.com/someone/stateful.git']);
     await git(checkout, ['add', '-A']);
     await git(checkout, ['commit', '-q', '--no-verify', '-m', 'A']);
