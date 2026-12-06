@@ -12,19 +12,20 @@ const report = boundary.object({
   ...agentReportOptionFields,
   reportedAt: boundary.string,
 });
+const launchSchema = boundary.union(
+  boundary.object({ kind: boundary.literal('agent'), mode: boundary.optional(boundary.string), fullAccess: boundary.optional(boundary.literal(true)) }),
+  boundary.object({ kind: boundary.literal('profile'), profile: boundary.nonEmptyString, args: boundary.optional(boundary.record(boundary.string)), parent: boundary.optional(boundary.nonEmptyString), snapshot: boundary.optional(boundary.nonEmptyString), fullAccess: boundary.optional(boundary.literal(true)), fromSession: boundary.optional(boundary.literal(true)), keepsAgentFarm: boundary.optional(boundary.literal(true)) }),
+);
 const schema: BoundarySchema<ChatPanelState> = boundary.object({
   agent: boundary.nonEmptyString,
-  launch: boundary.union(
-    boundary.object({ kind: boundary.literal('agent'), mode: boundary.optional(boundary.string), fullAccess: boundary.optional(boundary.literal(true)) }),
-    boundary.object({ kind: boundary.literal('profile'), profile: boundary.nonEmptyString, args: boundary.optional(boundary.record(boundary.string)) }),
-  ),
+  launch: launchSchema,
   cwd: boundary.string,
   acpSessionId: boundary.optional(boundary.string),
   status: boundary.enumeration('starting', 'idle', 'working', 'blocked', 'stopped'),
   problem: boundary.optional(boundary.object({
     code: boundary.enumeration('signed-out', 'not-installed', 'adapter-setup', 'exited', 'failed', 'unsupported-host'),
     message: boundary.string, next: boundary.string,
-    action: boundary.optional(boundary.enumeration('sign-in', 'install', 'restart')), url: boundary.optional(boundary.string),
+    action: boundary.optional(boundary.enumeration('sign-in', 'install', 'restart', 'reload-profile')), url: boundary.optional(boundary.string),
   })),
   turn: boundary.optional(boundary.object({ operationId: boundary.string, startedAt: boundary.string })),
   settings: boundary.optional(boundary.record(boundary.string)),
@@ -37,6 +38,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
   initialInputSentAt: boundary.optional(boundary.string),
   orchestrationSessionId: boundary.optional(boundary.string),
   sessionFolder: boundary.optional(boundary.string),
+  agentFarmSnapshot: boundary.optional(boundary.nonEmptyString),
   autopilotRunId: boundary.optional(boundary.string),
   agentReport: boundary.optional(report),
   clearedAt: boundary.optional(boundary.string),
@@ -51,6 +53,16 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
     sessionId: boundary.string,
     turns: boundary.array(boundary.object({ after: boundary.string, stopReason: boundary.string, startedAt: boundary.string, endedAt: boundary.string })),
   })),
+  relaunch: boundary.optional(boundary.object({
+    launch: launchSchema,
+    divider: boundary.string,
+    newConversation: boundary.optional(boundary.object({ transcript: boundary.optional(boundary.string), reason: boundary.string })),
+  })),
+  dividers: boundary.optional(boundary.array(boundary.object({
+    sessionId: boundary.optional(boundary.string), after: boundary.optional(boundary.string), leading: boundary.optional(boundary.literal(true)),
+    text: boundary.string, at: boundary.string, profile: boundary.optional(boundary.string), previous: boundary.optional(boundary.string),
+  }))),
+  loadFallback: boundary.optional(boundary.object({ file: boundary.string })),
 });
 
 /** A chat panel's saved state, or undefined when the row does not hold one. */

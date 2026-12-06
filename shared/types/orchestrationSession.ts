@@ -5,6 +5,7 @@ import type { PaneChatAgent } from './paneChat';
 import type { TerminalAgentReport, TerminalPausedMark, ToolPanel, ToolPanelType } from './panels';
 import type { RunpanePaneArchiveBlockCode } from './runpaneOrchestration';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../validation/boundaryDecoder';
+import type { SessionAgentProfile } from './agentFarmProfiles';
 
 /** Stable identifier of the built-in orchestration session imported from Pane Chat. */
 export const LEGACY_ORCHESTRATION_SESSION_ID = 'legacy-pane-chat';
@@ -133,6 +134,18 @@ export interface OrchestrationSessionRecord {
   /** When someone last opened the Session, on the desktop or a phone (its chat Pane's last view). Computed when read, never stored. */
   openedAt?: string;
   /**
+   * The profile's plugin changed since the Session's agent last took it (T-63), or, for a Session with
+   * a snapshot, any plugin in it differs from the installed one (T-110): Reload profile takes the new
+   * one. Computed when read, never stored.
+   */
+  agentProfileChanged?: true;
+  /**
+   * The Session's profile is no longer in this computer's Agent Farm (T-83 P3: greenfield 0.1.0 removed
+   * most profiles): Reload can't take it, and the person picks a profile again with Switch profile.
+   * Computed when read, never stored.
+   */
+  agentProfileGone?: true;
+  /**
    * When the Session's own agent last finished a turn that ended with a message the person can
    * read (full precision). Stored; for display only: `readState` decides unread.
    */
@@ -167,6 +180,26 @@ export interface OrchestrationSessionRecord {
   openingPrompt?: string;
   /** Snapshot of the behavior profile, independent of app defaults. */
   profile?: string;
+  /**
+   * The Agent Farm profile the Session's agent runs (T-63): `pane/claude` or `pane/codex` for the agent
+   * on its own, or a profile such as `greenfield/orchestrator`, with its plugin's content hash. Sessions
+   * from before T-63, and those whose agent keeps a terminal, have none and start the agent directly.
+   */
+  agentProfile?: SessionAgentProfile;
+  /**
+   * How the Session started (D-510): through Pane's Agent Farm (a profile, or plain Claude or Codex with
+   * Profiles on), or directly. One started through Agent Farm keeps launching and resuming through it
+   * after Profiles turns off, so its conversation is still found. Sessions saved before this have none
+   * and follow the switch.
+   */
+  startedThrough?: 'agent-farm' | 'direct';
+  /**
+   * The Session's Agent Farm snapshot (T-110, Profiles on): a frozen copy of every installed plugin,
+   * which its lead and every Agent Farm tab in its Panes read until Reload profile takes a new one.
+   * Relative to the Session folder (`.agent-farm/snapshots/<digest>`), so it holds after a move.
+   * Sessions created with Profiles off or before T-110 have none.
+   */
+  agentFarmSnapshot?: string;
   /** Hidden detached Pane session that owns the durable terminal conversation. */
   internalSessionId: string;
   /** Deterministic terminal panel for each supported agent. */
@@ -202,10 +235,30 @@ export interface OrchestrationSessionStoreData {
   sessions: OrchestrationSessionRecord[];
 }
 
-export interface OrchestrationSessionListResult {
-  sessions: OrchestrationSessionRecord[];
+export interface OrchestrationSessionListResult<TSession extends OrchestrationSessionSummary = OrchestrationSessionRecord> {
+  sessions: TSession[];
   selectedSessionId?: string;
 }
+
+/**
+ * The fields a summary list leaves out (T-127): the activity log and the profile are most of a
+ * record's size, and a list row, the All machines feed and a host switch read neither.
+ */
+export const ORCHESTRATION_SESSION_DETAIL_FIELDS = ['activity', 'profile'] as const;
+
+/** A Session as a summary list sends it; read the full record with `orchestration-sessions:get`. */
+export type OrchestrationSessionSummary = Omit<OrchestrationSessionRecord, typeof ORCHESTRATION_SESSION_DETAIL_FIELDS[number]>;
+
+/**
+ * What `orchestration-sessions:list`, `:select` and `:reorder` take last. `summary` asks for
+ * summary records; a host older than T-127 ignores it and sends full ones, which still read as summaries.
+ */
+export interface OrchestrationSessionListOptions {
+  summary?: boolean;
+}
+
+/** The options a list reader sends when summaries are all it needs. */
+export const SESSION_LIST_SUMMARY = { summary: true } as const satisfies OrchestrationSessionListOptions;
 
 export interface OrchestrationSessionView<TSession = unknown> {
   session: OrchestrationSessionRecord;
@@ -282,6 +335,16 @@ export interface OrchestrationSessionOverview {
   terminalReason?: string;
 }
 
+/** `orchestration-sessions:runtimes`: where a new Session can run on a machine, and how its first message gets there. */
+export interface SessionRuntimes {
+  /** The WSL distributions a Session can run in; none outside Windows. */
+  distributions: string[];
+  /** A terminal agent takes an opening prompt on its launch line (a POSIX shell, or WSL); PowerShell and cmd don't. Absent from Pane before T-63. */
+  promptAtLaunch?: boolean;
+  /** Chat tabs are on there, so a Session that can run in one opens in a chat. Absent from Pane before T-63. */
+  chatTabs?: boolean;
+}
+
 export interface OrchestrationSessionCreateInput {
   /** Omit for the native host. 'windows' is accepted as a legacy alias for native. */
   runtime?: 'windows' | 'wsl';
@@ -295,6 +358,11 @@ export interface OrchestrationSessionCreateInput {
   agent?: PaneChatAgent;
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
+  /**
+   * An Agent Farm profile (`plugin/profile[:variant]`) for the Session's agent, which then runs the
+   * profile's harness. Omitted: the agent on its own (`pane/<agent>`), or the launch command's profile.
+   */
+  agentProfile?: string;
   /**
    * A native session id of `agent` to resume: the Session's agent tab resumes that conversation
    * when it first opens, instead of starting a new one. `runpane handoff` uses it to move a Session.
@@ -390,4 +458,25 @@ export interface SessionActivity {
   state: 'working' | 'idle';
   /** Panes of the Session with a tab working, for the "N working" label. */
   workingPanes: number;
+}
+
+/** What Switch profile did (T-63), for the Undo toast and the divider. */
+export interface OrchestrationSessionProfileSwitch {
+  session: OrchestrationSessionRecord;
+  /** The agent and profile the Session ran before; Undo switches back to them. No ref: the agent on its own, from before T-63. */
+  previous: { agent: PaneChatAgent; ref?: string };
+  /** `kept`: the same conversation goes on; `new-conversation`: a new one, given the transcript; `current`: nothing changed. */
+  effect: 'current' | 'kept' | 'new-conversation';
+}
+
+/**
+ * A Switch profile request (T-63). `expect` is what the person saw and agreed to: the Session's agent
+ * and profile when they chose, and what the switch does to its conversation (a new conversation is
+ * confirmed first). The host refuses the switch when either no longer holds, so a stale menu asks again.
+ */
+export interface OrchestrationSessionProfileSwitchRequest {
+  ref: string;
+  /** The agent `ref` runs, for a profile variant the host can't tell on its own (Undo passes the previous agent). */
+  agent?: PaneChatAgent;
+  expect: { agent: PaneChatAgent; ref?: string; effect: 'kept' | 'new-conversation' };
 }

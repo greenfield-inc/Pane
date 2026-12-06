@@ -1,7 +1,7 @@
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { JsonObject, JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { TerminalAgentReport, TerminalAgentReportState, ToolPanel } from '../../../shared/types/panels';
-import type { NotifyChoice, NotifySubQuestion } from '../../../shared/types/notify';
+import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from '../../../shared/types/notify';
 import { agentReportOptionFields } from './workspaceJournalSchema';
 
 /**
@@ -31,6 +31,8 @@ export interface AgentReportInput {
   question?: string;
   choices?: NotifyChoice[];
   questions?: NotifySubQuestion[];
+  /** The question card's small text: --headline, --subhead. */
+  compact?: NotifyCompact;
   /** To-dos (D-408): the to-do this report is about, "T-14". */
   todo?: string;
 }
@@ -68,6 +70,9 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
   if (input.state !== 'blocked' && (input.choices !== undefined || input.questions !== undefined)) {
     throw new Error('choices and questions go only with state blocked: they are the buttons on its question card');
   }
+  if (input.state !== 'blocked' && input.compact !== undefined) {
+    throw new Error('headline and subhead go only with state blocked: they are the small text of its question card');
+  }
   const summaryPath = input.summaryPath?.trim();
   if (summaryPath !== undefined && summaryPath.length > MAX_SUMMARY_PATH_LENGTH) {
     throw new Error('summaryPath is too long');
@@ -86,6 +91,7 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
   if (question) report.question = question.length > MAX_QUESTION_LENGTH ? `${question.slice(0, MAX_QUESTION_LENGTH - 1)}…` : question;
   if (input.questions?.length) report.questions = input.questions;
   else if (input.choices?.length) report.choices = input.choices;
+  if (input.compact && (input.compact.headline !== undefined || input.compact.subhead !== undefined)) report.compact = input.compact;
   const todo = input.todo?.trim();
   if (todo) report.todo = todo;
   return report;

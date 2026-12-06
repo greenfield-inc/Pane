@@ -1,4 +1,8 @@
+import { createHash } from 'crypto';
+import { mkdirSync, rmSync, writeFileSync } from 'fs';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
+import { getAppDirectory } from '../../utils/appDirectory';
 import { resolveResumeId } from './agentResume';
 
 const PANEL_ID = '11111111-1111-4111-8111-111111111111';
@@ -34,6 +38,30 @@ describe('resolveResumeId', () => {
     expect(resolveResumeId('pi', PANEL_ID, { agentSessionId: CAPTURED_ID })).toBe(CAPTURED_ID);
     expect(resolveResumeId('pi', PANEL_ID, {})).toBeUndefined();
     expect(resolveResumeId('pi', PANEL_ID, { agentSessionId: '-not-a-pi-id' })).toBeUndefined();
+  });
+
+  it('resumes Antigravity only with a captured conversation UUID', () => {
+    expect(resolveResumeId('agy', PANEL_ID, { agentSessionId: CAPTURED_ID })).toBe(CAPTURED_ID);
+    expect(resolveResumeId('agy', PANEL_ID, {})).toBeUndefined();
+    expect(resolveResumeId('agy', PANEL_ID, { agentSessionId: 'latest' })).toBeUndefined();
+    expect(resolveResumeId('agy', PANEL_ID, { agentSessionId: 'not-a-uuid' })).toBeUndefined();
+  });
+
+  it('recovers an Antigravity conversation UUID from the panel log file when state was not yet saved', () => {
+    const logDir = path.join(getAppDirectory(), 'agent-id-logs');
+    const logFile = path.join(logDir, `${createHash('sha256').update(PANEL_ID).digest('hex').slice(0, 32)}.log`);
+    mkdirSync(logDir, { recursive: true });
+    writeFileSync(logFile, `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${CAPTURED_ID} (backend=BACKEND_TYPE_UNSPECIFIED)\n`);
+    try {
+      expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy --dangerously-skip-permissions' })).toBe(CAPTURED_ID);
+      expect(resolveResumeId('agy', PANEL_ID, {})).toBeUndefined();
+      expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy --continue' })).toBeUndefined();
+      expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy', launchMode: 'wrapped' })).toBeUndefined();
+      expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy', preserveLaunchCommand: true })).toBeUndefined();
+      expect(resolveResumeId('agy', PANEL_ID, { initialCommand: 'agy', sshHost: 'box' })).toBeUndefined();
+    } finally {
+      rmSync(logDir, { recursive: true, force: true });
+    }
   });
 
   it('resumes custom CLIs only with a recorded ID', () => {

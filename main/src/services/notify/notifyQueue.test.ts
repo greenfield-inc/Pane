@@ -543,6 +543,59 @@ describe('NotifyQueue across machines', () => {
     expect(laptopCall.result).toEqual({ approved: true });
   });
 
+  describe('an answer names the version it was given to', () => {
+    /** A plan approval its asker has updated once: it is at version 2. */
+    const updatedOnce = () => {
+      const { queue: host } = makeQueue({}, 'mac-studio');
+      const call = ask(host, { ui: 'approve', title: 'Approve plan v1?' }, claude);
+      const id = onlyId(host);
+      void host.update({ panelId: claude.panelId }, id, { asked: '', whatChanged: 'Dropped the cache step', title: 'Approve plan v2?' });
+      expect(host.snapshot().items[0]).toMatchObject({ title: 'Approve plan v2?', version: 2, state: 'waiting' });
+      return { host, id, call };
+    };
+
+    it('refuses one given to an earlier version, from another screen or this one, and the question keeps waiting', () => {
+      const { host, id, call } = updatedOnce();
+      const stale = { type: 'answer' as const, id, answer: { approved: true }, version: 1 };
+      expect(() => host.runRemote(stale, 'Apple Watch', null)).toThrow(expect.objectContaining({
+        code: 'ERR_NOTIFY_CHANGED',
+        message: 'This question changed: auth-refactor updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent.',
+        next: 'Review the new version, then answer again.',
+      }));
+      expect(() => host.run(stale)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      expect(host.snapshot().items[0]).toMatchObject({ state: 'waiting', version: 2 });
+      expect(call.result).toBeUndefined();
+    });
+
+    it('takes one given to the current version', async () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, "Parsa's iPhone", null);
+      expect(host.snapshot().items[0]).toMatchObject({ state: 'sent', answeredOn: "Parsa's iPhone" });
+    });
+
+    it('takes one that names no version, as a phone from before versions were sent gives it', () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true } }, "Parsa's iPhone", null);
+      expect(host.snapshot().items[0].state).toBe('sent');
+    });
+
+    it('counts an item never updated as version 1', () => {
+      const { queue: host } = makeQueue({}, 'mac-studio');
+      ask(host, migration, claude);
+      const id = onlyId(host);
+      expect(host.snapshot().items[0].version).toBeUndefined();
+      expect(() => host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, 'parsa-devbox', null)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      host.run({ type: 'answer', id, answer: { approved: true }, version: 1 });
+      expect(host.snapshot().items[0].state).toBe('sent');
+    });
+
+    it('says an answered question was answered, whichever version the late answer names', () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, "Parsa's iPhone", null);
+      expect(() => host.runRemote({ type: 'answer', id, answer: { approved: false }, version: 1 }, 'Apple Watch', null)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+    });
+  });
+
   it('holds an answer from another device on every screen, and Undo from a third one brings it back everywhere', async () => {
     const { queue: host } = makeQueue({}, 'mac-studio');
     const { queue: answering } = makeQueue({}, 'parsa-devbox');

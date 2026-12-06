@@ -190,12 +190,12 @@ export function SnoozeMenu({ target, anchor, onSubmit, onWake, onClose, verb = '
       aria-label={`Snooze ${target.ref ?? 'the new to-do'} until…`}
       onKeyDown={onKey}
       onMouseDown={event => event.stopPropagation()}
-      className="pointer-events-auto fixed z-modal flex flex-col rounded-[12px] border border-border-primary bg-surface-primary text-[13px] text-text-primary shadow-modal"
+      className="pane-glass pointer-events-auto fixed z-modal flex flex-col text-[13px] text-text-primary"
       style={{ top, left, width }}
       data-testid="snooze-menu"
       data-todos-confirm=""
     >
-      <div className="flex min-w-0 items-center gap-1.5 border-b border-border-secondary px-3.5 py-2.5 text-[12.5px] text-text-secondary">
+      <div className="pane-glass-divider flex min-w-0 items-center gap-1.5 border-b border-border-secondary px-3.5 py-2.5 text-[12.5px] text-text-secondary">
         <Moon className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
         <span className="min-w-0 truncate">Snooze {label} until…</span>
       </div>
@@ -244,7 +244,7 @@ export function SnoozeMenu({ target, anchor, onSubmit, onWake, onClose, verb = '
           <span className="shrink-0 text-[12px] text-text-tertiary">{zoneAbbrev(form.until ?? form.now, form.zone)}</span>
         </div>
       </div>
-      <div className="border-t border-border-secondary px-3.5 pb-3 pt-2.5">
+      <div className="pane-glass-divider border-t border-border-secondary px-3.5 pb-3 pt-2.5">
         <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.06em] text-text-tertiary" htmlFor="snooze-note">{noteHeading(form.action)}</label>
         <textarea
           id="snooze-note"

@@ -2,7 +2,7 @@ import type { WebSocket } from 'ws';
 import { MACHINE_HEALTH_ARCHIVE_FINISHED_CHANNEL, MACHINE_HEALTH_CLEANUP_CHANNEL, MACHINE_HEALTH_IGNORE_LEAK_CHANNEL, MACHINE_HEALTH_PAUSE_IDLE_CHANNEL, MACHINE_HEALTH_RESTART_PROCESS_CHANNEL, MACHINE_HEALTH_STOP_APP_CHANNEL, MACHINE_HEALTH_STOP_PROCESSES_CHANNEL } from '../../../shared/types/machineHealth';
 import os from 'os';
 import { RemotePaneClient, type RemoteRouteCandidate } from '../daemon/client/remotePaneClient';
-import { isWatchedComputer, primaryProfile, routeProfile, routesReachableHere, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { decodeComputerRoutesReport, isOwnComputer, isWatchedComputer, primaryProfile, routeProfile, routesReachableHere, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { ConfigManager } from './configManager';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
@@ -16,6 +16,7 @@ import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
 import { readingMachines } from '../daemon/readingMachines';
+import { STALE_STREAM_TIMEOUT_MS } from '../../../shared/remoteClient/recoveryCycle';
 import {
   LOCAL_MACHINE_ID,
   MACHINE_EVENT_CHANNELS,
@@ -31,9 +32,26 @@ import {
 
 /** A client gives up after its reconnect budget; a saved machine may sleep for hours, so try again this often. */
 const RETRY_AFTER_GIVE_UP_MS = 60_000;
+/**
+ * A saved relay computer that has not answered once since Pane opened is probably gone, not asleep:
+ * after this long it is retried about once a minute instead of every 5 s. It still reconnects at
+ * once when it reaches this computer first, or on Retry.
+ */
+const UNANSWERED_SLOW_AFTER_MS = 2 * 60_000;
+/** A computer the side check proved is checked again after this long. */
+const SIDE_CHECK_AGAIN_MS = 24 * 60 * 60 * 1000;
+/** After a side check that proved nothing, the next waits this long, doubling up to an hour. */
+const SIDE_CHECK_BACKOFF_MS = 60_000;
+const SIDE_CHECK_BACKOFF_MAX_MS = 60 * 60 * 1000;
+/**
+ * A stream is called dead 12 s after its last heartbeat. A machine last heard longer ago than this
+ * when it is called offline was not being listened to: this computer was asleep or its stream was
+ * closed, so that silence says nothing about the machine.
+ */
+const LAST_HEARD_COUNTS_WITHIN_MS = STALE_STREAM_TIMEOUT_MS + 18_000;
 
 type RemoteClientOptions = NonNullable<ConstructorParameters<typeof RemotePaneClient>[1]>;
-export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'measureLatency'>;
+export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'measureLatency' | 'lastHeardAt' | 'profile'>;
 export type CreateMachineClient = (profile: RemotePaneConnectionProfile, options: RemoteClientOptions) => MachineClient;
 
 export interface MachineConnectionsDeps {
@@ -46,7 +64,26 @@ export interface MachineConnectionsDeps {
     prepare(route: RemoteRouteCandidate): Promise<RemotePaneConnectionProfile>;
     saveReport(computerId: string, routeId: string | undefined, report: ComputerRoutesReport): Promise<void>;
   };
+  /**
+   * Marks a saved computer as the person's own when its Tailscale owner is this computer's login (D-500).
+   * Checked on each connect over a Tailscale route, where Tailscale itself names the peer.
+   */
+  ownership?: {
+    /** Whether the named Tailscale machine's owner is this computer's login; undefined when Tailscale here can't say. */
+    check(tailnet: { name: string; domain: string }): Promise<boolean | undefined>;
+    /** Saves the result as the computer's `mine` mark, bound to the relay key of the machine it was proved for. */
+    save(computerId: string, mine: boolean, relay?: RelayKey | null): Promise<void>;
+    /**
+     * The side check: one short owner-authenticated read over the named Tailscale machine, through
+     * this computer's Tailscale, for the relay key it holds. Null when it has none; undefined when it
+     * can't be reached.
+     */
+    relayKey?(tailnet: { name: string; domain: string }, secret: string): Promise<RelayKey | null | undefined>;
+  };
 }
+
+/** A relay key: the id and fingerprint a Same network or relay route is pinned to. */
+type RelayKey = { computerId: string; fingerprint: string };
 
 interface RemoteMachine {
   key: string;
@@ -106,6 +143,8 @@ const commandSchemas = {
 export class MachineConnections {
   private readonly machines = new Map<string, RemoteMachine>();
   private readonly latencies = new Map<string, Promise<MachineLatency>>();
+  /** Per computer: when the side check last proved its owner, and when it may run again after one that didn't. */
+  private readonly sideChecks = new Map<string, { provedAt?: number; failures: number; retryAt: number }>();
   private readonly listeners = new Set<(event: MachineConnectionsEvent) => void>();
   private readonly createClient: CreateMachineClient;
   private readonly onConfigUpdated = () => this.refresh();
@@ -211,6 +250,19 @@ export class MachineConnections {
     return measured;
   }
 
+  /**
+   * The route a saved machine's connection is on, and the address it dialed there, when the machine
+   * is online and sent an event or heartbeat in the last `ms`; null otherwise. A switch to it can skip
+   * the connection checklist and the route's address lookup (T-128).
+   */
+  answeredWithin(machineId: string, ms: number): { routeId: string | null; baseUrl: string } | null {
+    const machine = this.machines.get(machineId);
+    if (machine?.state.status !== 'online') return null;
+    const heard = machine.client.lastHeardAt();
+    if (heard === null || Date.now() - heard > ms) return null;
+    return { routeId: machine.state.routeId ?? null, baseUrl: machine.client.profile.baseUrl };
+  }
+
   /** A saved machine's current state, or undefined for an unknown id. */
   machineState(machineId: string): MachineState | undefined {
     const machine = this.machines.get(machineId);
@@ -241,6 +293,14 @@ export class MachineConnections {
     for (const [id, machine] of this.machines) {
       if (machine.state.status === 'offline') void this.retry(id).catch(() => undefined);
     }
+  }
+
+  /**
+   * The window just connected to this machine, so it answers: an offline background connection to it
+   * retries now instead of waiting out its backoff, which is up to a minute for one that had not answered.
+   */
+  retryIfOffline(machineId: string): void {
+    if (this.machines.get(machineId)?.state.status === 'offline') void this.retry(machineId).catch(() => undefined);
   }
 
   /** Reconnects a saved machine now instead of waiting for its next retry. */
@@ -277,6 +337,7 @@ export class MachineConnections {
       const computer = wanted.get(id);
       if (computer && connectionKey(computer) === machine.key) {
         if (machine.state.label !== computer.label) { machine.state.label = computer.label; changed = true; }
+        if (this.updateMine(machine, computer)) changed = true;
         continue;
       }
       this.machines.delete(id);
@@ -301,17 +362,25 @@ export class MachineConnections {
       key: connectionKey(computer),
       profile,
       retryTimer: null,
-      state: { id, label: profile.label, kind: 'remote', status: 'connecting', offlineSince: null, ...(isWatchedComputer(computer) && { access: 'read' as const }) },
+      state: { id, label: profile.label, kind: 'remote', status: 'connecting', offlineSince: null, ...(isWatchedComputer(computer) && { access: 'read' as const }), ...(ownedNow(computer, undefined) && { mine: true as const }) },
       client: this.createClient(profile, {
         machineId: this.deps.configManager.getConfig().machineId,
         routes,
+        unansweredSlowAfterMs: UNANSWERED_SLOW_AFTER_MS,
         prepareRoute: (route) => this.deps.routes?.prepare(route) ?? Promise.resolve(route.profile),
         eventSink: { send: (channel, ...args) => { if (isCurrent() && isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: id, channel, args }); } },
         onConnectionStateChange: (status, _error, metadata) => {
           if (!isCurrent()) return;
           if (metadata?.hostRoutes) void this.deps.routes?.saveReport(id, metadata.routeId, metadata.hostRoutes);
-          if (metadata?.routeId && machine.state.routeId !== metadata.routeId) { machine.state.routeId = metadata.routeId; this.emitMachines(); }
+          const moved = metadata?.routeId !== undefined && machine.state.routeId !== metadata.routeId;
+          if (metadata?.routeId && moved) { machine.state.routeId = metadata.routeId; this.emitMachines(); }
+          const arrived = status === 'connected' && (machine.state.status !== 'online' || moved);
           this.updateStatus(machine, status, metadata?.hostMachineId, metadata?.hostWorkspaceEntries);
+          // Whether the mark counts depends on the route the connection is on now.
+          const saved = this.savedComputer(id);
+          if (saved && this.updateMine(machine, saved)) this.emitMachines();
+          // A new connection, or one moved to another route: the route it is on decides what it proves.
+          if (arrived) void this.checkOwnership(id, machine.state.routeId);
           if (status === 'connected') clearRetry(machine);
           if (status === 'error' && !machine.retryTimer) {
             machine.retryTimer = setTimeout(() => {
@@ -324,7 +393,110 @@ export class MachineConnections {
       }),
     };
     this.machines.set(id, machine);
+    void this.checkOwnership(id, undefined);
     void machine.client.connect().catch(() => undefined);
+  }
+
+  /**
+   * Checks again whether a saved computer is the person's own, and saves the mark when it changed
+   * (D-500). Only a connection over one of its Tailscale routes proves which machine answers: that
+   * route's name is looked up in this computer's Tailscale, which connected to that very peer. A
+   * Tailscale name the host reported about itself is never trusted on its own (review S-6), so over
+   * any other route, or before connecting, the mark stays as it is. A computer with no Tailscale
+   * route has no mark. Connected on a key-pinned route, a side check over Tailscale may prove it
+   * (`sideCheck`). When Tailscale here can't say, the mark is left as it is.
+   */
+  private async checkOwnership(computerId: string, connectedRouteId: string | undefined): Promise<void> {
+    const ownership = this.deps.ownership;
+    if (!ownership) return;
+    const saved = () => this.deps.configManager.getConfig().remoteDaemon?.client.computers.find(computer => computer.id === computerId);
+    const computer = saved();
+    if (!computer) return;
+    const via = computer.routes.find(route => route.id === connectedRouteId);
+    const hasTailscale = computer.routes.some(route => route.kind === 'tailscale');
+    try {
+      let matches: boolean | undefined;
+      let relay: RelayKey | null | undefined;
+      if (!hasTailscale) matches = false;
+      else if (via?.kind === 'tailscale' && via.tailnetMachine && via.tailnetDomain) {
+        matches = await ownership.check({ name: via.tailnetMachine, domain: via.tailnetDomain });
+        // The relay key of the machine this Tailscale connection reached, read over it (review MF-1).
+        if (matches) relay = await this.connectedRelayKey(computerId);
+      } else if (via?.relay) {
+        matches = await this.sideCheck(computer, via.relay);
+        relay = via.relay;
+      }
+      const now = saved();
+      if (matches === undefined || !now) return;
+      if (matches === (now.mine === 'tailscale') && (!matches || sameKey(now.mineRelay, relay ?? undefined))) return;
+      await ownership.save(computerId, matches, matches ? relay ?? null : undefined);
+    } catch (error) {
+      console.warn(`[MachineConnections] Could not check whether ${computer.label} is yours:`, reasonOf(error));
+    }
+  }
+
+  /**
+   * Connected on a key-pinned route (Same network or the relay): reads each of the computer's
+   * Tailscale machines once, over Tailscale, for the relay key it holds. Only one holding the key
+   * this connection is pinned to is the machine connected, so only its Tailscale owner decides; a
+   * name the host claimed reaches another machine, with another key, and proves nothing. Runs once
+   * per connect while unmarked (backing off after one that proved nothing) and once a day after.
+   */
+  private async sideCheck(computer: RemoteComputer, pinned: { computerId: string; fingerprint: string }): Promise<boolean | undefined> {
+    const relayKey = this.deps.ownership?.relayKey;
+    const ownership = this.deps.ownership;
+    if (!relayKey || !ownership) return undefined;
+    const record = this.sideChecks.get(computer.id) ?? { failures: 0, retryAt: 0 };
+    this.sideChecks.set(computer.id, record);
+    const now = Date.now();
+    // A proof, either way, is checked again a day later (review S-7); a mark bound to another key isn't a proof for this one.
+    const proved = record.provedAt !== undefined && (computer.mine !== 'tailscale' || sameKey(computer.mineRelay, pinned));
+    const due = proved ? now - (record.provedAt ?? 0) >= SIDE_CHECK_AGAIN_MS : now >= record.retryAt;
+    if (!due) return undefined;
+    let proven: boolean | undefined;
+    for (const route of computer.routes) {
+      if (route.kind !== 'tailscale' || !route.tailnetMachine || !route.tailnetDomain) continue;
+      const tailnet = { name: route.tailnetMachine, domain: route.tailnetDomain };
+      const key = await relayKey(tailnet, route.token);
+      if (!key || key.computerId !== pinned.computerId || key.fingerprint !== pinned.fingerprint) continue;
+      proven = await ownership.check(tailnet);
+      if (proven !== undefined) break;
+    }
+    if (proven === undefined) {
+      record.retryAt = Date.now() + Math.min(SIDE_CHECK_BACKOFF_MS * 2 ** record.failures, SIDE_CHECK_BACKOFF_MAX_MS);
+      record.failures += 1;
+    } else {
+      record.provedAt = Date.now();
+      record.failures = 0;
+      record.retryAt = 0;
+    }
+    return proven;
+  }
+
+  /** The relay key the machine at the other end of this connection reports (`computers:routes-report`); undefined when it reports none. */
+  private async connectedRelayKey(computerId: string): Promise<RelayKey | undefined> {
+    const machine = this.machines.get(computerId);
+    if (!machine) return undefined;
+    try {
+      const relay = decodeComputerRoutesReport(decodeOptionalBoundary(await machine.client.invoke('computers:routes-report', []), boundary.json))?.relay;
+      return relay ? { computerId: relay.id, fingerprint: relay.fingerprint } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private savedComputer(computerId: string): RemoteComputer | undefined {
+    return this.deps.configManager.getConfig().remoteDaemon?.client.computers.find(computer => computer.id === computerId);
+  }
+
+  /** Sets `state.mine` from the saved computer and the route the connection is on; true when it changed. */
+  private updateMine(machine: RemoteMachine, computer: RemoteComputer): boolean {
+    const route = machine.state.status === 'online' ? computer.routes.find(candidate => candidate.id === machine.state.routeId) ?? null : undefined;
+    const mine = ownedNow(computer, route);
+    if (mine === (machine.state.mine === true)) return false;
+    if (mine) machine.state.mine = true;
+    else delete machine.state.mine;
+    return true;
   }
 
   private async close(machine: RemoteMachine): Promise<void> {
@@ -334,20 +506,29 @@ export class MachineConnections {
 
   private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, hostMachineId?: string, workspaceEntries?: boolean): void {
     const { state } = machine;
-    const before = `${state.status}|${state.offlineSince}|${state.installId}|${state.workspaceEntries}`;
+    const before = `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}`;
     if (hostMachineId) state.installId = hostMachineId;
     if (workspaceEntries !== undefined) state.workspaceEntries = workspaceEntries;
     if (status === 'connected') {
       if (state.status !== 'online') state.onlineSince = new Date().toISOString();
       state.status = 'online';
       state.offlineSince = null;
+      delete state.lastHeardAt;
     } else if (status === 'reconnecting' || status === 'error') {
       // The time it first stopped answering, kept through every retry.
-      if (state.status !== 'offline') state.offlineSince = new Date().toISOString();
+      if (state.status !== 'offline') {
+        const now = Date.now();
+        state.offlineSince = new Date(now).toISOString();
+        // The stream is called dead up to 12 s after its last heartbeat: the outage began then. After
+        // this computer slept, the last heartbeat is from before the sleep, which is no outage of the
+        // machine's: the count then starts now.
+        const heard = machine.client.lastHeardAt();
+        if (heard !== null && now - heard <= LAST_HEARD_COUNTS_WITHIN_MS) state.lastHeardAt = new Date(heard).toISOString();
+      }
       state.status = 'offline';
       delete state.onlineSince;
     }
-    if (`${state.status}|${state.offlineSince}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
+    if (`${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
   }
 
   private emitMachines(): void {
@@ -525,4 +706,22 @@ export function remoteMachineAccess(machines: MachineConnections): RemoteMachine
       }
     },
   };
+}
+
+function sameKey(left: RelayKey | undefined, right: RelayKey | undefined): boolean {
+  return left !== undefined && right !== undefined && left.computerId === right.computerId && left.fingerprint === right.fingerprint;
+}
+
+/**
+ * Whether a saved computer counts as the person's own now (D-500, review MF-1). The switch wins. A
+ * Tailscale mark counts while offline (its copy stays), on a Tailscale route (checked by name on every
+ * connect), and on a Same network or relay route only when that route is pinned to the relay key
+ * the mark was proved for. On any other route (`null`: one this computer can't place, an SSH or
+ * public address), it doesn't. `route` undefined: not connected.
+ */
+function ownedNow(computer: RemoteComputer, route: RemoteComputer['routes'][number] | null | undefined): boolean {
+  if (!isOwnComputer(computer)) return false;
+  if (computer.mineOverride !== undefined || route === undefined) return true;
+  if (route?.kind === 'tailscale') return true;
+  return route?.relay !== undefined && sameKey(computer.mineRelay, route.relay);
 }

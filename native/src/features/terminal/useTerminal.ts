@@ -1,3 +1,4 @@
+import { useIsFocused } from 'expo-router';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { WebView, WebViewMessageEvent } from 'react-native-webview';
@@ -7,11 +8,13 @@ import type { MissionControlSnapshotResult } from '@shared/types/missionControl'
 
 import { isReadOnlyProfile } from '@/auth/access';
 import { invokeChannel, useDaemon, useDaemonEvent, useReadOnlyHost } from '@/daemon';
+import { useWideLayout } from '@/features/layout/wideLayout';
 import { useDisplayPreferences, useTheme } from '@/theme';
 
 import { connectionMark, perfMark } from '../perf/perfMarks';
 
 import { parsePageEvent, type TerminalCommand } from './bridge';
+import { HeldOutput, HOLD_MAX_MS } from './heldOutput';
 import { TerminalSession, type TerminalSize } from './terminalSession';
 import { keepScreen, keptScreen as keptScreenOf } from './keptScreens';
 import { lastTerminalSize, rememberTerminalSize } from './terminalSize';
@@ -67,10 +70,17 @@ export function useTerminal(panelId: string, sessionId: string) {
   const ownerSize = useRef<TerminalSize | null>(null);
   const pendingScreen = useRef<string | null>(null);
 
-  // Output arrives in bursts of small events; hand it to xterm once per frame.
-  const pending = useRef('');
+  // Output arrives in bursts of small events; hand it to xterm once per frame (heldOutput.ts).
+  const pending = useRef<HeldOutput | null>(null);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectionWait = useRef<Promise<void> | null>(null);
   const frame = useRef<number | null>(null);
+  // Covered by a sheet, a screen over it, or Home over the Pane: output is acked as it arrives but
+  // drawn at most once a second, and at once when back in view, so a covered terminal barely repaints.
+  const focused = useIsFocused();
+  const homeOver = useWideLayout(state => state.homeOver);
+  const covered = !focused || homeOver;
+  const coveredNow = useRef(covered);
 
   const send = (command: TerminalCommand) => {
     if (!pageReady.current) return;
@@ -78,9 +88,10 @@ export function useTerminal(panelId: string, sessionId: string) {
   };
   const flush = () => {
     frame.current = null;
-    if (!pending.current || !pageReady.current) return;
-    send({ type: 'write', data: pending.current });
-    pending.current = '';
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+    if (!pending.current?.waiting || !pageReady.current) return;
+    send({ type: 'write', data: pending.current.take() });
     if (awaitingRedraw.current) {
       awaitingRedraw.current = false;
       setRefitting(false);
@@ -114,15 +125,15 @@ export function useTerminal(panelId: string, sessionId: string) {
     sink: {
       reset: data => {
         // Output buffered for the old screen is replaced, but the host still needs its ack.
-        if (pending.current) session.ack(pending.current.length);
-        pending.current = '';
+        pending.current?.discard();
         notRunning.current = false;
         if (pageReady.current) showScreen(data);
         else pendingScreen.current = data;
       },
       write: data => {
-        pending.current += data;
-        frame.current ??= requestAnimationFrame(flush);
+        pending.current ??= new HeldOutput(units => session.ack(units));
+        if (pending.current.add(data, coveredNow.current, Date.now())) frame.current ??= requestAnimationFrame(flush);
+        else holdTimer.current ??= setTimeout(flush, HOLD_MAX_MS);
       },
     },
     // The output only lines up at the owner's size, which a phone that only watches never changes.
@@ -161,6 +172,12 @@ export function useTerminal(panelId: string, sessionId: string) {
     const timer = setTimeout(() => setAgentReady(true), AGENT_READY_LIMIT_MS);
     return () => clearTimeout(timer);
   }, [startedAt]);
+
+  // Uncovered: what arrived meanwhile is drawn on the next frame.
+  useEffect(() => {
+    coveredNow.current = covered;
+    if (!covered && pending.current?.waiting) frame.current ??= requestAnimationFrame(flush);
+  }, [covered]);
 
   const restore = useEffectEvent(() => {
     if (size) void session.restore(size);
@@ -204,6 +221,7 @@ export function useTerminal(panelId: string, sessionId: string) {
       clearInterval(keepAlive);
       appState.remove();
       if (frame.current !== null) cancelAnimationFrame(frame.current);
+      if (holdTimer.current !== null) clearTimeout(holdTimer.current);
       session.detach();
     };
   }, [session]);
@@ -259,6 +277,7 @@ export function useTerminal(panelId: string, sessionId: string) {
         const next = { cols: message.cols, rows: message.rows };
         rememberTerminalSize(next);
         if (++pageLoads.current > 1) {
+          pending.current?.pageReloaded();
           // A page that loads again (after iOS reclaimed it) starts blank.
           pendingScreen.current = null;
           setHasContent(false);
@@ -288,7 +307,8 @@ export function useTerminal(panelId: string, sessionId: string) {
         if (!readOnly) void session.sendInput(message.data).catch(() => undefined);
         break;
       case 'written':
-        session.ack(message.units);
+        if (pending.current) pending.current.drawn(message.units);
+        else session.ack(message.units);
         break;
       case 'scrolled':
         setAtBottom(message.atBottom);

@@ -6,6 +6,7 @@ import { useApprovalColumnStore, type ApprovalSurface } from '../../stores/appro
 import { focusFirstQuestion, whenShown } from './approvalKeys';
 import { isBeingRead } from './approvalCard';
 import { APPROVAL_COLUMN } from './approvalDom';
+import { noteSwitchIntent } from './approvalMotion';
 
 interface Advance {
   surface: ApprovalSurface;
@@ -52,6 +53,10 @@ export function advanceApproval({ surface, order, before = order, fromId, items,
     useApprovalColumnStore.getState().noteAdvanced(surface, null);
     return undefined;
   }
+  // The card leaving is done: it says so as it goes, and the next comes from its side of the list.
+  const from = before.indexOf(fromId);
+  const to = before.indexOf(next);
+  noteSwitchIntent(surface, { to: next, dir: from !== -1 && to !== -1 && to < from ? -1 : 1, done: sent ? 'sent' : 'dismissed' });
   open(next);
   // After opening it: opening an approval on its own ends the line, as paging does.
   useApprovalColumnStore.getState().noteAdvanced(surface, sent ? fromId : null);

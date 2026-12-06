@@ -4,6 +4,10 @@ import './index.css';
 import './components/agentChat/agentChat.css';
 import './components/chatTab/chatTab.css';
 import { loadReactScan } from './devtools/loadReactScan';
+import { playLaunchIntro } from './launchIntro/launchIntro';
+
+// The first launch's animation starts before the app's code loads, over it (index.html put its ground up).
+playLaunchIntro('launch');
 
 async function bootstrapDesktop(): Promise<void> {
   await loadReactScan();
