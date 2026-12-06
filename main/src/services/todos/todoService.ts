@@ -224,7 +224,7 @@ interface ReplyTarget {
  * together (review F-1), never the note alone. Several questions keep their order, joined with " · "
  * as an answer's own picks are, with "(no pick)" where a question has none.
  */
-export function questionAnswerText(result: NotifyResult): string | null {
+function questionAnswerText(result: NotifyResult): string | null {
   const withNote = (decision: string, note: string | undefined) => (note?.trim() ? `${decision} (note: ${note.trim()})` : decision);
   if ('answer' in result) return withNote(result.answer, result.note);
   if ('reply' in result) {
