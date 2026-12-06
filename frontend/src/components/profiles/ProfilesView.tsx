@@ -25,6 +25,7 @@ import { ProfileTree } from './ProfileTree';
 import { isPinned, togglePinnedProfile, usePinnedProfiles } from './profilePins';
 import { groupProfiles, isFork, profileTitle, type ProfileItem } from './profileGroups';
 import { profileOwnership } from './profileOwnership';
+import { ProfileUpdateSection, UpdateDot, UpdatesBanner, UpdatesChecked } from './ProfileUpdates';
 import { PHOTO_ACCEPT, PHOTO_SAMPLES, readSvgPhoto } from './profilePhotos';
 import { leaveProfiles } from './profilesNavigation';
 import { openSubagentTab } from './subagentTab';
@@ -327,6 +328,8 @@ function ProfileRow({ plugin, profile, pinned, first }: { plugin: ProfilePlugin;
           </span>
           <span className="truncate text-[12px] text-text-secondary">{profile.description || runsOn(profile)}</span>
         </span>
+        {/* At the row's right edge, before the pin and chevron (design states 2 and 3, QA F-3). */}
+        <UpdateDot plugin={plugin.name} />
       </button>
       <PinButton profile={profile} pinned={pinned} className={cn('absolute right-8', !pinned && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')} />
       <ChevronRight className="pointer-events-none absolute right-2.5 h-4 w-4 text-text-tertiary" aria-hidden="true" />
@@ -357,24 +360,28 @@ function ProfileList({ plugins, query }: { plugins: ProfilePlugin[]; query: stri
   const row = ({ plugin, profile }: ProfileItem) => (
     <ProfileRow key={profile.ref} plugin={plugin} profile={profile} pinned={isPinned(pins, profile.ref)} first={profile.ref === first} />
   );
+  // One list per section, so the Installed heading can carry Checked and the updates banner sits
+  // under it without putting buttons inside a list (axe aria-required-children).
   return (
-    <div ref={listRef} role="list" aria-label="Profiles" className="mx-auto max-w-[820px] px-6 pb-8 pt-1" onKeyDown={arrowKeys} data-testid="profiles-list">
+    <div ref={listRef} className="mx-auto max-w-[820px] px-6 pb-8 pt-1" onKeyDown={arrowKeys} data-testid="profiles-list">
       {mine.length > 0 && (
         <>
-          <div role="presentation" className={SECTION_HEADING} data-testid="profiles-mine-heading">Mine</div>
-          {mine.map(row)}
+          <div className={SECTION_HEADING} data-testid="profiles-mine-heading">Mine</div>
+          <div role="list" aria-label="Mine">{mine.map(row)}</div>
         </>
       )}
       {installed.length > 0 && (
         <>
-          {/* "Checked N min ago" (T-164 Phase 3, update checks) sits at this heading's right once checks exist. */}
-          <div role="presentation" className={SECTION_HEADING} data-testid="profiles-installed-heading">Installed</div>
-          {installed.map(group => (
-            <div key={group.owner} role="presentation" data-testid={`profiles-group-${group.owner}`}>
-              <div role="presentation" className="mb-0.5 mt-2.5 px-2 text-[11.5px] text-text-tertiary" data-testid="profiles-group-label">{group.owner}</div>
-              {group.items.map(row)}
-            </div>
-          ))}
+          <div className={SECTION_HEADING} data-testid="profiles-installed-heading">Installed<UpdatesChecked /></div>
+          <UpdatesBanner />
+          <div role="list" aria-label="Installed">
+            {installed.map(group => (
+              <div key={group.owner} role="presentation" data-testid={`profiles-group-${group.owner}`}>
+                <div role="presentation" className="mb-0.5 mt-2.5 px-2 text-[11.5px] text-text-tertiary" data-testid="profiles-group-label">{group.owner}</div>
+                {group.items.map(row)}
+              </div>
+            ))}
+          </div>
         </>
       )}
     </div>
@@ -511,6 +518,7 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
           </button>
         )}
       </div>
+      <ProfileUpdateSection plugin={plugin.name} profile={profile.name} />
       <div ref={findRoot} className="flex min-h-0 flex-1">
         {/* Round 5, layout (a): the file in the middle, the profile's files and subagents in a right sidebar. */}
         <ProfileFilePane

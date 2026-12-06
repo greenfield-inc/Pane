@@ -175,6 +175,15 @@ interface ElectronAPI {
     /** Sync now: sends every profile to every computer again. */
     syncNow: () => Promise<IPCResponse<import('../../../shared/types/profileSync').ProfileSyncStatus>>;
     onSyncStatus: (callback: (status: import('../../../shared/types/profileSync').ProfileSyncStatus) => void) => () => void;
+    /** Profile plugin updates (T-164 P-4..P-6). */
+    updates: () => Promise<IPCResponse<import('../../../shared/types/pluginUpdates').PluginUpdatesState>>;
+    checkUpdates: () => Promise<IPCResponse<import('../../../shared/types/pluginUpdates').PluginUpdatesState>>;
+    update: (plugin: string, commit?: string) => Promise<IPCResponse<import('../../../shared/types/pluginUpdates').PluginUpdateRun>>;
+    updateAll: (targets?: import('../../../shared/types/pluginUpdates').PluginUpdateTarget[]) => Promise<IPCResponse<import('../../../shared/types/pluginUpdates').PluginUpdateRun>>;
+    rollback: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/pluginUpdates').PluginUpdateRun>>;
+    dismissUpdateNotice: () => Promise<IPCResponse<void>>;
+    dismissUpdateResult: () => Promise<IPCResponse<void>>;
+    onUpdatesChanged: (callback: (state: import('../../../shared/types/pluginUpdates').PluginUpdatesState) => void) => () => void;
     onChanged: (callback: () => void) => () => void;
   };
   paneSecrets: {

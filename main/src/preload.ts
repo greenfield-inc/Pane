@@ -13,6 +13,7 @@ import { isDaemonOwnedChannel } from '../../shared/types/daemon';
 import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
 import type { ProfileSyncStatus } from '../../shared/types/profileSync';
+import type { PluginUpdatesState } from '../../shared/types/pluginUpdates';
 import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import {
   WINDOW_CONTROLS_OVERLAY_ARG,
@@ -459,6 +460,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const wrappedCallback = (_event: Electron.IpcRendererEvent, status: ProfileSyncStatus) => callback(status);
       ipcRenderer.on('profiles:sync-status', wrappedCallback);
       return () => ipcRenderer.removeListener('profiles:sync-status', wrappedCallback);
+    },
+    /** Update checks, Update, Update all and Roll back (T-164 P-4..P-6). */
+    updates: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:updates'),
+    checkUpdates: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:check-updates'),
+    update: (plugin: string, commit?: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:update', plugin, commit),
+    updateAll: (targets?: Array<{ plugin: string; commit: string }>): Promise<IPCResponse> => ipcRenderer.invoke('profiles:update-all', targets),
+    rollback: (plugin: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:rollback', plugin),
+    dismissUpdateNotice: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-update-notice'),
+    dismissUpdateResult: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-update-result'),
+    /** The updates state, whenever a check, an update step or a result changes it. */
+    onUpdatesChanged: (callback: (state: PluginUpdatesState) => void) => {
+      const wrappedCallback = (_event: Electron.IpcRendererEvent, state: PluginUpdatesState) => callback(state);
+      ipcRenderer.on('profiles:updates-changed', wrappedCallback);
+      return () => ipcRenderer.removeListener('profiles:updates-changed', wrappedCallback);
     },
     /** A profile changed here: a save, or one that arrived from another computer. */
     onChanged: (callback: () => void) => {

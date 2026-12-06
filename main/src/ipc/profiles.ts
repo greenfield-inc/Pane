@@ -6,9 +6,13 @@ import { PROFILE_SYNC_CHANGED_EVENT, PROFILE_SYNC_CHANNELS } from '../../../shar
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getPaneEventSink } from '../core/runtime';
 import { ProfileEditor, parseYaml } from '../services/agentFarm/profileEditor';
-import { ProfileSyncHost, profilesOffError, runProfileSyncCommand } from '../services/agentFarm/profileSync';
+import { profilesOffError, runProfileSyncCommand } from '../services/agentFarm/profileSync';
 import { ProfileSyncCoordinator, type ProfileSyncPeer } from '../services/agentFarm/profileSyncCoordinator';
 import { profilesOn } from '../services/agentFarm/profilesFeature';
+import { PluginUpdates, scheduleUpdateChecks } from '../services/agentFarm/pluginUpdates';
+import { PluginVersionSyncHost } from '../services/agentFarm/pluginVersionSync';
+import { agentFarmConfigRoot } from '../services/agentFarm/bundledAgentFarm';
+import { PLUGIN_UPDATES_CHANGED_EVENT, pluginUpdateTargetSchema } from '../../../shared/types/pluginUpdates';
 import type { MachineConnections } from '../services/machineConnections';
 import { resolvePeer, testPeers } from '../services/sessionMove/peer';
 import { getAppDirectory } from '../utils/appDirectory';
@@ -29,6 +33,10 @@ async function respond<Data>(work: () => Promise<Data> | Data): Promise<Profiles
 }
 
 const text = boundary.string;
+
+function requireProfilesOn(): void {
+  if (!profilesOn()) throw new PaneError('PROFILES_OFF', 'Profiles is off on this computer, so it has no profile updates to list or install. Nothing was changed.', 'Turn it on in Settings > Advanced > Experimental > Profiles.');
+}
 const kindSchema = boundary.enumeration('subagent', 'skill', 'reference');
 
 /** How long a Session's start or reload waits for its profile to come up to date from your other computers. */
@@ -36,8 +44,10 @@ const SESSION_SYNC_WAIT_MS = 10_000;
 
 /** This computer's profile sync: its own records and packs, and (on a desktop) the sync across computers. */
 interface ProfileSyncService {
-  host: ProfileSyncHost;
+  host: PluginVersionSyncHost;
   coordinator: ProfileSyncCoordinator;
+  /** Update checks, Update and Roll back (T-164 P-4..P-6). */
+  updates: PluginUpdates;
   /** Starts syncing with the desktop's saved machines; a Pane without them syncs only with loopback test peers. */
   start(machines: MachineConnections | null): void;
   stop(): void;
@@ -79,7 +89,8 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   const name = () => computerName() || 'this computer';
   const machineId = () => services.configManager?.getConfig().machineId ?? 'unknown';
   let machines: MachineConnections | null = null;
-  const host = new ProfileSyncHost({
+  // A plugin managed by its source keeps its version on each computer through sync (T-164 P-3, D-517).
+  const host = new PluginVersionSyncHost({
     paneDir,
     machine: machineId,
     name,
@@ -133,18 +144,42 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     migrated ??= host.migrate().catch(error => console.warn(`[Profiles] The plugin management pass failed (${reasonOf(error)}); it runs again at the next start.`));
     return migrated;
   };
+  // Profile plugin updates (T-164 P-4): checked after the management pass at start, every 6 hours
+  // and when asked; only while the switch is on. Nothing installs unless the person presses Update.
+  const updates = new PluginUpdates({
+    configRoot: agentFarmConfigRoot(paneDir),
+    host,
+    onChanged: state => getPaneEventSink().send(PLUGIN_UPDATES_CHANGED_EVENT, state),
+    onInstalled: () => {
+      // Running Sessions keep their snapshot and get the amber Changed dot (P-7, R18).
+      recheckSessions();
+      getPaneEventSink().send(PROFILE_SYNC_CHANGED_EVENT);
+      coordinator.request();
+    },
+  });
+  let stopChecks: (() => void) | null = null;
+  const scheduleChecks = (on: boolean) => {
+    if (on && !stopChecks) {
+      stopChecks = scheduleUpdateChecks(async () => {
+        await migrate();
+        if (profilesOn()) await updates.check();
+      });
+    }
+    if (!on) { stopChecks?.(); stopChecks = null; }
+  };
   let wasOn = profilesOn();
   // Turning the switch on starts syncing at once, without a restart.
   const onConfigUpdated = () => {
     const on = profilesOn();
     if (on && !wasOn) { migrated = null; void migrate(); }
     if (on && !wasOn) coordinator.request();
-    if (on !== wasOn) watchOutside(on);
+    if (on !== wasOn) { watchOutside(on); scheduleChecks(on); }
     wasOn = on;
   };
   profileSyncService = {
     host,
     coordinator,
+    updates,
     start(next) {
       machines = next;
       services.configManager?.on('config-updated', onConfigUpdated);
@@ -167,12 +202,14 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
       watchOutside(wasOn);
       void migrate();
       coordinator.request();
+      scheduleChecks(wasOn);
     },
     stop() {
       services.configManager?.off('config-updated', onConfigUpdated);
       unsubscribe?.();
       unsubscribe = null;
       watchOutside(false);
+      scheduleChecks(false);
       coordinator.stop();
     },
     async bringCurrent(plugin, machineId) {
@@ -221,6 +258,33 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     await openLocalFolder(folder);
   }));
   ipcMain.handle('profiles:sync-status', () => respond(() => coordinator.status()));
+  // Updates (T-164 P-4..P-6, simplified concept C states 2-4).
+  ipcMain.handle('profiles:updates', () => respond(() => updates.state()));
+  ipcMain.handle('profiles:check-updates', () => respond(() => updates.check()));
+  // The Update sheet sends the commit (or each plugin and commit) it showed, so only that installs (review).
+  // Strict: a malformed list is refused, never read as "everything".
+  ipcMain.handle('profiles:update', (_event, plugin: PaneCommandValue, commit: PaneCommandValue) => respond(() => updates.update(decodeBoundary(plugin, text), commit === undefined || commit === null ? undefined : decodeBoundary(commit, text))));
+  ipcMain.handle('profiles:update-all', (_event, targets: PaneCommandValue) => respond(() => updates.updateAll(targets === undefined || targets === null ? undefined : decodeBoundary(targets, boundary.array(pluginUpdateTargetSchema)))));
+  ipcMain.handle('profiles:rollback', (_event, plugin: PaneCommandValue) => respond(() => updates.rollback(decodeBoundary(plugin, text))));
+  ipcMain.handle('profiles:dismiss-update-notice', () => respond(() => updates.dismissNotice()));
+  ipcMain.handle('profiles:dismiss-update-result', () => respond(() => updates.dismissResult()));
+
+  // `runpane profiles updates|update` (P-5, P-16): the agent the person asked. Refused while the
+  // Profiles switch is off; an install needs the caller's yes (MCP's yes: true, the CLI's --yes).
+  commandRegistry?.register('runpane:profiles:updates', async (request: PaneCommandValue) => {
+    requireProfilesOn();
+    const { check } = decodeBoundary(request ?? {}, boundary.object({ check: boundary.optional(boundary.boolean) }));
+    return { ok: true, ...(check ? await updates.check() : await updates.state()) };
+  });
+  commandRegistry?.register('runpane:profiles:update', async (request: PaneCommandValue) => {
+    requireProfilesOn();
+    const { plugin, all, yes } = decodeBoundary(request ?? {}, boundary.object({ plugin: boundary.optional(boundary.nonEmptyString), all: boundary.optional(boundary.boolean), yes: boundary.optional(boundary.boolean) }));
+    if (yes !== true) throw new PaneError('ERR_RUNPANE_CONFIRMATION_REQUIRED', 'runpane profiles update installs a new version of a plugin and needs the person\'s confirmation. Nothing was changed.', 'Rerun with --yes (yes: true over MCP) once the person asked for the update.');
+    if (all === true && plugin) throw new PaneError('PROFILES_UPDATE_INVALID', 'Pass a plugin or --all, not both. Nothing was changed.', 'Run runpane profiles update <plugin> --yes, or runpane profiles update --all --yes.');
+    if (all !== true && !plugin) throw new PaneError('PROFILES_UPDATE_INVALID', 'runpane profiles update needs a plugin name or --all. Nothing was changed.', 'Run runpane profiles updates to see which plugins have updates.');
+    const run = all === true ? await updates.updateAll() : await updates.update(plugin ?? '');
+    return { ok: true, ...run };
+  });
   ipcMain.handle('profiles:sync-now', () => respond(() => coordinator.syncNow()));
 
   // What your other computers' desktops call on this one. Your own machines only, as a Session move,

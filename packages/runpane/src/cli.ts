@@ -20,6 +20,7 @@ import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, 
 import { BROWSER_VERBS, runBrowser } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
+import { runProfilesUpdate, runProfilesUpdates } from './profiles';
 import { runMachineCleanup, runMachineHealth } from './machine';
 import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
 import { helpText, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
@@ -308,6 +309,8 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'browser upload': async (parsed) => runBrowser(parsed),
   'theme read': async (parsed) => runThemeRead(parsed),
   'theme set': async (parsed) => runThemeSet(parsed),
+  'profiles updates': async (parsed) => runProfilesUpdates(parsed),
+  'profiles update': async (parsed) => runProfilesUpdate(parsed),
   'theme reset': async (parsed) => runThemeReset(parsed),
   'panes list': async (parsed, _telemetryContext) => {
     return runPanesList(parsed);

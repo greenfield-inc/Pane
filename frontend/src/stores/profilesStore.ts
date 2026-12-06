@@ -14,6 +14,7 @@ import {
 import { reconcileFromDisk, type FileCopy } from '../components/profiles/profileDiskSync';
 import { findNode } from '../components/profiles/profilePreview';
 import { profileSyncStatusSchema, type ProfileSyncStatus } from '../../../shared/types/profileSync';
+import { pluginUpdateRunSchema, pluginUpdatesStateSchema, type PluginUpdateRun, type PluginUpdatesState, type PluginUpdateTarget } from '../../../shared/types/pluginUpdates';
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 /** Where the Profiles tab is: the list, or a profile's files with one file open. */
@@ -72,6 +73,20 @@ interface ProfilesState {
   syncNow: () => Promise<ProfileSyncStatus>;
   /** Follows sync and changes that arrive from other computers while the tab is open; returns the stop. */
   follow: () => () => void;
+  /** Profile plugin updates (T-164 P-4..P-6); null until read. */
+  updates: PluginUpdatesState | null;
+  loadUpdates: () => Promise<void>;
+  /** The quiet "Checked N min ago" line's click: checks every source now. Never installs. */
+  checkUpdates: () => Promise<void>;
+  /** Updates one plugin to `commit`, the version the Update sheet showed (refused if it changed since). */
+  update: (plugin: string, commit?: string) => Promise<PluginUpdateRun>;
+  /** Updates exactly `targets`, the updates the sheet showed; without, every counted update. */
+  updateAll: (targets?: PluginUpdateTarget[]) => Promise<PluginUpdateRun>;
+  rollback: (plugin: string) => Promise<PluginUpdateRun>;
+  dismissUpdateNotice: () => Promise<void>;
+  dismissUpdateResult: () => Promise<void>;
+  /** Follows the updates state (the sidebar dot and the Profiles screen); returns the stop. */
+  followUpdates: () => () => void;
 }
 
 const EMPTY_PHOTOS: ProfilePhotos = { profiles: {}, sources: {}, titles: {} };
@@ -379,8 +394,58 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
       });
       return () => { stopStatus(); stopChanged(); };
     },
+    updates: null,
+    loadUpdates: async () => {
+      try { set({ updates: await answer(api().updates(), pluginUpdatesStateSchema) }); }
+      catch { /* No dots or banner until the state can be read. */ }
+    },
+    checkUpdates: async () => {
+      set(state => (state.updates ? { updates: { ...state.updates, checking: true } } : {}));
+      try { set({ updates: await answer(api().checkUpdates(), pluginUpdatesStateSchema) }); }
+      finally { await get().loadUpdates(); }
+    },
+    update: async (plugin, commit) => {
+      try { return await answer(api().update(plugin, commit), pluginUpdateRunSchema); }
+      finally { await get().loadUpdates(); }
+    },
+    updateAll: async (targets) => {
+      try { return await answer(api().updateAll(targets), pluginUpdateRunSchema); }
+      finally { await get().loadUpdates(); }
+    },
+    rollback: async (plugin) => {
+      try { return await answer(api().rollback(plugin), pluginUpdateRunSchema); }
+      finally { await get().loadUpdates(); }
+    },
+    dismissUpdateNotice: async () => {
+      await answer(api().dismissUpdateNotice(), nothing);
+      set(state => (state.updates?.notice ? { updates: { ...state.updates, notice: undefined } } : {}));
+    },
+    dismissUpdateResult: async () => {
+      await answer(api().dismissUpdateResult(), nothing);
+      set(state => (state.updates?.lastRun ? { updates: { ...state.updates, lastRun: undefined } } : {}));
+    },
+    followUpdates: () => {
+      const profiles = window.electronAPI?.profiles;
+      if (!profiles?.onUpdatesChanged) return () => undefined;
+      followers++;
+      if (followers === 1) {
+        stopUpdates = profiles.onUpdatesChanged(value => {
+          const updates = decodeOptionalBoundary(value, pluginUpdatesStateSchema);
+          if (updates) set({ updates });
+        });
+        void get().loadUpdates();
+      }
+      return () => {
+        followers--;
+        if (followers === 0) { stopUpdates?.(); stopUpdates = null; }
+      };
+    },
   };
 });
+
+/** How many views follow the updates state, so one event listener serves them all. */
+let followers = 0;
+let stopUpdates: (() => void) | null = null;
 
 /** `plugin/profile` of a profile ref, without its variant. */
 function qualified(ref: string): string {

@@ -26,7 +26,7 @@ import {
   type ProfileSyncState,
 } from '../../../../shared/types/profileSync';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
-import type { PluginMigrationMove } from '../../../../shared/types/pluginManagement';
+import type { PluginManagement, PluginMigrationMove } from '../../../../shared/types/pluginManagement';
 import { fileDigest } from '../../../../packages/runpane/src/checkedCopy';
 import { MoveReceiver, writeRequestSchema, type WriteRequest, type WriteResult } from '../sessionMove/transfer';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
@@ -520,6 +520,24 @@ export class ProfileSyncHost {
    */
   async migrate(): Promise<void> {
     await this.lock.run(async () => { if (this.on()) await this.refreshUnlocked(false); });
+  }
+
+  /**
+   * Sets a plugin's management fields on its record (T-164 P-5, P-6: the source's commit after an
+   * Update or Roll back, and the versions you skipped), under the lock and without a new save, so
+   * nothing is sent because of it. Returns false when the plugin has no record here (an unedited Pane
+   * plugin has none) or the switch is off; nothing is written then.
+   */
+  async setManagement(plugin: string, patch: Partial<PluginManagement>): Promise<boolean> {
+    return this.lock.run(async () => {
+      if (!this.on()) return false;
+      const data = await readProfileSync(this.configRoot);
+      const record = data.plugins[plugin];
+      if (!record || record.state === 'deleted') return false;
+      data.plugins[plugin] = { ...record, ...patch };
+      await writeProfileSync(this.configRoot, data);
+      return true;
+    });
   }
 
   private on(): boolean {

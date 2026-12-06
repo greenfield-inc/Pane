@@ -376,6 +376,9 @@ const RUNPANE_CHANNELS = [
   'runpane:theme:read',
   'runpane:theme:set',
   'runpane:theme:reset',
+  // Registered by ipc/profiles.ts (T-164 P-5); refused while Profiles is off.
+  'runpane:profiles:updates',
+  'runpane:profiles:update',
 ] as const;
 
 const AGENT_IDS = new Set<string>(RUNPANE_CONTRACT.enums.agents);

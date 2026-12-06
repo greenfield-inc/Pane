@@ -63,6 +63,14 @@ const CALLS: Array<[string, unknown[]]> = [
   // Sync (PR 6).
   ['profiles:sync-status', []],
   ['profiles:sync-now', []],
+  // Updates (T-164 P-4..P-6).
+  ['profiles:updates', []],
+  ['profiles:check-updates', []],
+  ['profiles:update', ['orchestra']],
+  ['profiles:update-all', []],
+  ['profiles:rollback', ['orchestra']],
+  ['profiles:dismiss-update-notice', []],
+  ['profiles:dismiss-update-result', []],
 ];
 
 describe('the Profiles channels', () => {
@@ -120,6 +128,23 @@ describe('the Profiles channels', () => {
     expect(existsSync(path.join(paneDir, 'agent-farm', 'sync.json'))).toBe(false);
     on = true;
     expect(await registry.invoke(PROFILE_SYNC_CHANNELS.state, [{}])).toMatchObject({ plugins: {} });
+  });
+
+  it('runpane profiles updates|update refuse while Profiles is off, and an update needs yes (T-164 P-5)', async () => {
+    const paneDir = mkdtempSync(path.join(tmpdir(), 'pane-profiles-ipc-'));
+    temporary.push(paneDir);
+    let on = false;
+    readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: on }));
+    const registry = new PaneCommandRegistry();
+    // SAFETY: the handlers read only orchestrationSessionManager and configManager, which may be absent.
+    registerProfileHandlers({ handle: () => undefined }, {} as AppServices, paneDir, registry);
+    await expect(registry.invoke('runpane:profiles:updates', [{}])).rejects.toMatchObject({ code: 'PROFILES_OFF' });
+    await expect(registry.invoke('runpane:profiles:update', [{ all: true, yes: true }])).rejects.toMatchObject({ code: 'PROFILES_OFF' });
+    on = true;
+    await expect(registry.invoke('runpane:profiles:update', [{ all: true }])).rejects.toMatchObject({ code: 'ERR_RUNPANE_CONFIRMATION_REQUIRED' });
+    await expect(registry.invoke('runpane:profiles:update', [{ yes: true }])).rejects.toMatchObject({ code: 'PROFILES_UPDATE_INVALID' });
+    expect(await registry.invoke('runpane:profiles:updates', [{}])).toMatchObject({ ok: true, updates: [], pending: [], profiles: 0 });
+    expect(existsSync(path.join(paneDir, 'agent-farm', 'versions'))).toBe(false);
   });
 
   it('starts syncing as soon as the switch goes back on (PR 6 QA)', async () => {

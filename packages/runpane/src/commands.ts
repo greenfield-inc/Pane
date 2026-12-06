@@ -222,6 +222,10 @@ export interface ParsedArgs {
   notifyLinks?: string;
   /** `notify --check`: check the card and print it as Pane would post it, posting nothing. */
   notifyCheck?: boolean;
+  /** `profiles updates --check`: check the sources first. */
+  profilesCheck?: boolean;
+  /** `profiles update <plugin>`: the plugin to update. */
+  profilePlugin?: string;
   notifyRelays?: string;
   notifyAboutSession?: string;
   notifyQuestions?: string;
@@ -358,7 +362,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--kind', ['machine cleanup', 'todos attach']],
   ['--done-when', ['todos create', 'todos update']],
   ['--parent', ['todos create', 'panels create']],
-  ['--check', ['todos update', 'notify']],
+  ['--check', ['todos update', 'notify', 'profiles updates']],
   ['--uncheck', ['todos update']],
   ['--label', ['todos attach']],
   ['--no-start', ['todos create']],
@@ -607,8 +611,9 @@ function takeWorkspaceMachine(args: string[]): string | undefined {
   return args.splice(1, 1)[0];
 }
 
-/** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; Autopilot's answer, close and rewrite take one; link takes the link; profiles show and launch take the profile's name. */
-function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'todoArgs' | 'secretNames'> {
+/** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; Autopilot's answer, close and rewrite take one; link takes the link; profiles update takes the plugin's name. */
+function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'todoArgs' | 'secretNames' | 'profilePlugin'> {
+  if (command === 'profiles update') return args[0] !== undefined && !args[0].startsWith('-') ? { profilePlugin: args.shift() ?? '' } : {};
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
   if (command === 'link') return args[0] !== undefined && !args[0].startsWith('-') ? { pairingLink: args.shift() ?? '' } : {};
   if (AUTOPILOT_ITEM_COMMANDS.has(command)) {
@@ -858,6 +863,10 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
     // `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
     if (parsed.command === 'notify' && arg === '--check') {
       parsed.notifyCheck = true;
+      continue;
+    }
+    if (parsed.command === 'profiles updates' && arg === '--check') {
+      parsed.profilesCheck = true;
       continue;
     }
     // `notify --took <id|Q-n> answer|question`: the word after the id says how the reply was taken.
