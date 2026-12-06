@@ -844,12 +844,16 @@ kept receipt (a fork made before Pane kept receipts reinstalls those files when
 the receipt doesn't match), or for a fork with no such commit, a fresh pack of
 the source commit. Pane checks the result against the receipt, commits it as
 "Back to managed by <owner>", and records the plugin as managed by its source
-again; the fork's history keeps your edits. Until that last commit and its refs
-are written, any failure puts back your files, the fork's commit and refs, and
-the receipt. A reinstall (greenfield's included) sets the plugin and its receipt
-aside first and puts them back on failure; if even that fails, the copy stays
-in `drafts/` or `pane-restore/` and the error (`PROFILE_RETURN_ROLLBACK`,
-`AGENT_FARM_RESTORE_ROLLBACK`) names it. A Go back
+again; the fork's history keeps your edits. Go back is one transaction: the
+source is fetched and packed first, then, with list reads held off, Pane reads
+the fork's HEAD and refs and whether the plugin and receipt exist (a read that
+fails for any reason but "not found" stops it with nothing changed), moves the
+plugin and its receipt aside into `drafts/`, and keeps them there until the
+receipt check and the history are written. A failure puts back the history,
+then the receipt, then the folder last; if any of that fails, the folder is
+still in `drafts/` and the error (`PROFILE_RETURN_ROLLBACK`) names it.
+Restore's reinstall of greenfield does the same with `pane-restore/`
+(`AGENT_FARM_RESTORE_ROLLBACK`), and the next start never removes that copy. A Go back
 that reaches another computer's fork puts back that computer's own installed
 commit and receipt the same way when they are the save's files, rather than
 installing the exported pack. A plugin made in Pane has no source, so it can't

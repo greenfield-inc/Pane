@@ -732,12 +732,15 @@ export async function reinstallBundledPlugin(paneDir: string, name: string, bund
   } catch (error) {
     try {
       // Put your copy back over whatever the failed install left. Before both moves finished,
-      // nothing live is removed: only what moved goes back.
+      // nothing live is removed: only what moved goes back. The receipt goes first and the folder
+      // last, so until the folder is live again it is in the backup the error names: the marker
+      // that stays makes the next start treat the live plugin as Pane's half-install and remove it
+      // (T-185 round 3 MF-2), which is then never your edited folder.
       if (setAside) await clearUnfinishedInstall(configRoot, [name]);
-      if (had.plugin) await fs.rename(moved.plugin, live.plugin);
       if (had.receipt) await fs.rename(moved.receipt, live.receipt);
+      if (had.plugin) await fs.rename(moved.plugin, live.plugin);
     } catch (rollback) {
-      // The marker stays, so the next start reinstalls the plugin; your copy stays where it is.
+      // The marker stays, so the next start reinstalls the plugin; your folder stays in the backup.
       throw new PaneError('AGENT_FARM_RESTORE_ROLLBACK', `Pane couldn't reinstall its version of ${name} (${reasonOf(error)}), and putting your copy back failed too (${reasonOf(rollback)}). Your copy is kept in ${aside}.`, `Move ${moved.plugin} back to ${live.plugin}, then restart Pane.`);
     }
     await fs.rm(installingPath, { force: true });
