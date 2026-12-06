@@ -359,10 +359,11 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
   const building = path.join(build, 'repo.git');
   const index = path.join(build, 'index');
   const run = (args: string[], cwd?: string) => git(['--git-dir', building, ...args], { cwd, isolated: true, index });
-  // Run inside the folder committed, so paths are read against it.
+  // Run beside it, never inside: on Windows a folder that is a running process's working directory can't be
+  // moved or removed, and --work-tree reads paths against the folder anyway.
   const commit = async (folder: string, message: string) => {
-    await run(['--work-tree', folder, 'add', '-A'], folder);
-    await run(['--work-tree', folder, '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '--allow-empty', '-m', message], folder);
+    await run(['--work-tree', folder, 'add', '-A'], build);
+    await run(['--work-tree', folder, '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '--allow-empty', '-m', message], build);
   };
   try {
     await fs.mkdir(build, { recursive: true });

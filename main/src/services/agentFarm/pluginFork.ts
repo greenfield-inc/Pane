@@ -41,11 +41,15 @@ async function present(file: string): Promise<boolean> {
   return fs.lstat(file).then(() => true, () => false);
 }
 
-/** Git on a fork's repository, with the plugin folder as its work tree and none of the person's own Git config. */
+/**
+ * Git on a fork's repository, with the plugin folder as its work tree and none of the person's own Git config.
+ * It runs from the config root, never inside the plugin folder: on Windows a running process's working
+ * directory can't be moved or removed, which would block sync replacing the plugin (EBUSY).
+ */
 function forkGit(context: PluginForkContext, gitDir: string, plugin: string) {
   const git = context.git ?? runGit;
   const root = pluginRoot(context.configRoot, plugin);
-  return (args: string[]) => git(['--git-dir', gitDir, '--work-tree', root, '-c', 'commit.gpgsign=false', ...args], { cwd: root, isolated: true });
+  return (args: string[]) => git(['--git-dir', gitDir, '--work-tree', root, '-c', 'commit.gpgsign=false', ...args], { cwd: context.configRoot, isolated: true });
 }
 
 /** The paths to stage: the plugin's files now, and the ones the fork tracks (so a removed file is staged as removed). */
