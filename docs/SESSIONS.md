@@ -246,21 +246,29 @@ and those of plugins you installed.
 - Listing downloads nothing. A GitHub source is read through GitHub's API (as
   gh's account when gh is signed in), cached per tree SHA with ETags in
   `<PANE_DIR>/agent-farm/catalog/`, so a refresh of an unchanged source sends
-  only conditional requests. When GitHub's rate limit is used up, Browse shows
-  the cached listing and when it refreshes. Other Git hosts are read with a
-  partial clone (no file contents until a file is read).
+  only conditional requests. When GitHub's rate limit is used up (counted per
+  gh account, so signing in counts at once), or a read fails part way, Browse
+  shows the last complete listing and when it refreshes. Files over their size
+  limit (64 KB for a photo, 256 KB for YAML) are skipped unread, and YAML with
+  many aliases isn't parsed. Other Git hosts are read with a partial clone (no
+  file contents until a file is read).
 - A photo goes through the same SVG allowlist as a profile photo; one it
   refuses (a script, say) shows the initials.
-- **Install** installs one profile: its plugin is fetched at one commit, checked
-  and installed by Agent Farm, and only that profile shows in Profiles and New.
-  Installing another profile of an installed plugin downloads nothing.
+- **Install** installs one profile: its plugin is fetched, checked and
+  installed by Agent Farm, and only that profile shows in Profiles and New.
+  Install takes exactly the files Browse listed: if the plugin changed on its
+  branch since, Install refuses (`PROFILE_SOURCE_CHANGED`) until you refresh
+  and look again. Installing another profile of an installed plugin downloads
+  nothing.
 - **Uninstall** hides one profile, here and on your other computers. Uninstalling
-  the plugin's last profile, or the plugin, removes its files; Pane's own plugin
+  the plugin's last profile, or the plugin (**Uninstall <plugin>** in the
+  preview's ⋯ menu), removes its files; Pane's own plugin
   can't be removed, only its profiles hidden. A running Session that uses the
   profile keeps running from its snapshot, with Reload reading *profile gone*.
   For a plugin you manage, its history is kept in
   `<PANE_DIR>/agent-farm/forks/.removed/` for 30 days, and Install offers your
-  edits back.
+  edits back. The kept history stays until a restore finishes, so one that
+  stops part way can run again.
 - **Add source** takes a GitHub URL, owner/repo or a folder link, and looks it
   up before saving: it lists the plugins it found, says a repository is private
   or doesn't exist naming the account Pane asked as, and keeps Add off for a
