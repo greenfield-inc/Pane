@@ -26,6 +26,30 @@ export async function copyTerminalText(text: string): Promise<boolean> {
   return true;
 }
 
+/** What the copy key uses in a web page; `clipboard` is missing over plain http. */
+export interface PageCopy {
+  clipboard: { writeText?(text: string): Promise<void> } | undefined;
+  /** `document.execCommand('copy')`: raises a copy event, which xterm answers with its selection. */
+  execCopy(): boolean;
+}
+
+/**
+ * The copy key in the remote web terminal. A page served over plain http has
+ * no clipboard API, so there the browser's own copy command is run instead:
+ * it raises the copy event xterm fills with the selection, which is what the
+ * key did before the terminal had a key handler.
+ */
+export function copyTerminalSelectionInPage(text: string, page: PageCopy): void {
+  if (!text) return;
+  if (!page.clipboard?.writeText) {
+    page.execCopy();
+    return;
+  }
+  page.clipboard.writeText(text).catch(() => {
+    page.execCopy();
+  });
+}
+
 /**
  * Decodes the text of an OSC 52 clipboard write (`ESC ] 52 ; <targets> ; <base64> BEL`).
  * Returns null for clipboard reads (`?`), which Pane refuses so host programs cannot

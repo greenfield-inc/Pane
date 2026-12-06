@@ -30,11 +30,17 @@ const LAYOUTS = {
   german: { KeyY: 'z', KeyZ: 'y' },
   // Dvorak: the letter printed on the key is typed from another position.
   dvorak: { KeyI: 'c', Period: 'v', KeyV: 'k', KeyY: 'f', KeyU: 'g', KeyN: 'b', Comma: 'w', KeyR: 'p', KeyM: 'm' },
+  // AZERTY: A/Q and Z/W swap, M is on the US ";" key, and the digit row types
+  // punctuation and accented letters (digits need Shift).
+  azerty: {
+    KeyQ: 'a', KeyA: 'q', KeyW: 'z', KeyZ: 'w', Semicolon: 'm', KeyM: ',',
+    Digit1: '&', Digit2: 'é', Digit3: '"', Digit4: '\'', Digit5: '(', Digit6: '-', Digit7: 'è', Digit8: '_', Digit9: 'ç', Digit0: 'à',
+  },
 } satisfies Record<string, Record<string, string>>;
 type Layout = keyof typeof LAYOUTS;
-const LAYOUT_NAMES: readonly Layout[] = ['us', 'russian', 'german', 'dvorak'];
+const LAYOUT_NAMES: readonly Layout[] = ['us', 'russian', 'german', 'dvorak', 'azerty'];
 
-const US_KEYS = new Map([['Period', '.'], ['Comma', ','], ['Backslash', '\\']]);
+const US_KEYS = new Map([['Period', '.'], ['Comma', ','], ['Backslash', '\\'], ['Semicolon', ';']]);
 
 /** The position that types `letter` on `layout` (the key a person would press for "Ctrl+letter"). */
 function positionOf(letter: string, layout: Layout): string {
@@ -48,7 +54,7 @@ interface Mods { ctrl?: boolean; meta?: boolean; shift?: boolean; alt?: boolean;
 
 /** A key press at `code` on `layout`, with `key` as that layout types it. */
 function press(code: string, mods: Mods = {}, layout: Layout = 'us', keyOverride?: string): KeyboardEventLike {
-  const named = !/^(Key[A-Z]|Digit[0-9]|Period|Comma|Backslash)$/.test(code);
+  const named = !/^(Key[A-Z]|Digit[0-9]|Period|Comma|Backslash|Semicolon)$/.test(code);
   const table: Record<string, string> = LAYOUTS[layout];
   const base = table[code] ?? US_KEYS.get(code) ?? (code.startsWith('Key') ? code.slice(3).toLowerCase() : code.slice(-1));
   const typed = named ? code : mods.shift ? base.toUpperCase() : base;
@@ -176,6 +182,36 @@ describe('terminal actions on every platform and layout', () => {
     expect(decide(press('KeyV', { meta: true, shift: true }), 'mac')).toEqual(PROGRAM);
   });
 
+  it('Dvorak: Ctrl+Shift+V pastes though V sits on the US "." key', () => {
+    for (const platform of ['windows', 'linux'] as const) {
+      expect(decide(press('Period', { ctrl: true, shift: true }, 'dvorak'), platform)).toEqual(terminal('paste'));
+      expect(decide(press('Period', { ctrl: true }, 'dvorak'), platform)).toEqual(terminal('paste'));
+    }
+    // The US "." key with Shift on a US layout types ">", not a letter: no paste.
+    expect(decide(press('Period', { ctrl: true, shift: true }, 'us', '>'), 'windows')).not.toEqual(terminal('paste'));
+  });
+
+  it('AZERTY: the digit row without Shift types characters, not Pane\'s digit keys', () => {
+    // Ctrl+1..9 switch tabs and Ctrl+0 focuses the sidebar. AZERTY types
+    // & é " ' ( - è _ ç à there, and all ten reach the program alike, as before.
+    for (const digit of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']) {
+      const event = press(`Digit${digit}`, { ctrl: true }, 'azerty');
+      expect(chordFromKeyboardEvent(event, 'other')).not.toBe(`mod+${digit}`);
+      expect(decide(event, 'windows')).toEqual(PROGRAM);
+      expect(decide(event, 'windows', agentTui)).toEqual(PROGRAM);
+    }
+    // With Shift the row types the digit, and the tab keys leave a full-screen program.
+    expect(decide(press('Digit1', { ctrl: true, shift: true }, 'azerty', '1'), 'windows', agentTui)).toEqual(PANE);
+  });
+
+  it('AZERTY: letters match what is printed on the key', () => {
+    // Close Tab is mod+w: the W key is at the US Z position.
+    expect(chordFromKeyboardEvent(press('KeyZ', { ctrl: true }, 'azerty'), 'other')).toBe('mod+w');
+    expect(chordFromKeyboardEvent(press('KeyQ', { ctrl: true }, 'azerty'), 'other')).toBe('mod+a');
+    // M is on the US ";" key: Ctrl+M is the program's (Enter), not Pane's "mod+;".
+    expect(chordFromKeyboardEvent(press('Semicolon', { ctrl: true }, 'azerty'), 'other')).toBe('mod+m');
+  });
+
   it('macOS Control+V and Control+K stay with the program (quoted insert, kill-line)', () => {
     for (const state of [plainShell, agentTui, otherTui]) {
       expect(decide(press('KeyV', { ctrl: true }), 'mac', state)).toEqual(PROGRAM);
@@ -204,6 +240,12 @@ describe('rebound and unassigned terminal actions', () => {
     expect(decide(press('KeyK', { ctrl: true }), 'windows', { bindings, pane: { commandEnabled: false } })).toEqual(PROGRAM);
     expect(decide(press('Enter', { shift: true }), 'windows', { bindings })).toEqual(PROGRAM);
     expect(decide(press('KeyC', { ctrl: true, shift: true }), 'windows', { bindings })).toEqual(PROGRAM);
+  });
+
+  it('a stored two-step key for a terminal action is ignored: the action keeps its default key', () => {
+    const bindings = resolveTerminalActionBindings({ 'terminal-paste': 'mod+k mod+p' }, 'other');
+    expect(bindings['terminal-paste']).toBe('mod+v');
+    expect(decide(press('KeyV', { ctrl: true }), 'windows', { bindings })).toEqual(terminal('paste'));
   });
 
   it('a rebound action answers to its new key only', () => {

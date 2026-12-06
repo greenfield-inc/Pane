@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TerminalSettings } from './TerminalSettings';
-import { SETTINGS_CATEGORIES, settingDomId } from '../catalog';
+import { SETTINGS_CATEGORIES, settingDomId, terminalSettingsFor } from '../catalog';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
 import type { AppConfig } from '../../../types/config';
@@ -74,9 +74,21 @@ describe('TerminalSettings Option as Meta', () => {
     return (group.match(/<button[^>]*aria-checked="true"[^>]*>([^<]*)</) ?? [])[1];
   };
 
-  it('registers terminal-option-as-meta under Terminal', () => {
-    const terminal = SETTINGS_CATEGORIES.find((category) => category.id === 'terminal');
-    expect(terminal?.settingIds).toContain('terminal-option-as-meta');
+  it('is in the Terminal category and its search words on macOS only', () => {
+    const mac = terminalSettingsFor('mac');
+    expect(mac.settingIds).toContain('terminal-option-as-meta');
+    expect(mac.aliases).toEqual(expect.arrayContaining(['option', 'meta', 'alt']));
+    for (const platform of ['windows', 'linux'] as const) {
+      const other = terminalSettingsFor(platform);
+      expect(other.settingIds).not.toContain('terminal-option-as-meta');
+      for (const word of ['option', 'meta', 'alt']) expect(other.aliases).not.toContain(word);
+    }
+  });
+
+  it('treats a saved value outside the four as Off', () => {
+    // SAFETY: a hand-edited settings file can hold any string here.
+    const edited = { terminalOptionAsMeta: 'on' as AppConfig['terminalOptionAsMeta'] };
+    expect(checked(renderOn('mac', edited))).toBe('Off');
   });
 
   it('is shown on macOS, off when absent', () => {
@@ -102,9 +114,15 @@ describe('TerminalSettings Ctrl+C copies selected text', () => {
   const renderOn = (platform: 'mac' | 'windows' | 'linux', config: AppConfig = {}) =>
     renderToStaticMarkup(<TerminalSettings persistence={createPersistence(config)} systemMonoFonts={[]} platform={platform} />);
 
-  it('registers terminal-ctrl-c-copies-selection under Terminal', () => {
-    const terminal = SETTINGS_CATEGORIES.find((category) => category.id === 'terminal');
-    expect(terminal?.settingIds).toContain('terminal-ctrl-c-copies-selection');
+  it('is in the Terminal category and its search words on Windows only', () => {
+    const windows = terminalSettingsFor('windows');
+    expect(windows.settingIds).toContain('terminal-ctrl-c-copies-selection');
+    expect(windows.aliases).toEqual(expect.arrayContaining(['ctrl+c', 'interrupt']));
+    for (const platform of ['mac', 'linux'] as const) {
+      const other = terminalSettingsFor(platform);
+      expect(other.settingIds).not.toContain('terminal-ctrl-c-copies-selection');
+      for (const word of ['ctrl+c', 'interrupt']) expect(other.aliases).not.toContain(word);
+    }
   });
 
   it('is shown on Windows, on when absent', () => {
@@ -130,9 +148,12 @@ describe('TerminalSettings keys Pane takes from the terminal', () => {
   const takenRow = (markup: string, id: string) => markup.match(new RegExp(`<li[^>]*data-taken-key="${id}"[^>]*>.*?</li>`))?.[0];
   const givenBackRow = (markup: string, id: string) => markup.match(new RegExp(`<li[^>]*data-given-back-key="${id}"[^>]*>.*?</li>`))?.[0];
 
-  it('registers terminal-taken-keys under Terminal', () => {
-    const terminal = SETTINGS_CATEGORIES.find((category) => category.id === 'terminal');
-    expect(terminal?.settingIds).toContain('terminal-taken-keys');
+  it('registers terminal-taken-keys under Terminal on every platform', () => {
+    for (const platform of ['mac', 'windows', 'linux'] as const) {
+      const terminal = terminalSettingsFor(platform);
+      expect(terminal.settingIds).toContain('terminal-taken-keys');
+      expect(terminal.aliases).toEqual(expect.arrayContaining(['keyboard', 'keys']));
+    }
   });
 
   it.each(['mac', 'windows', 'linux'] as const)('%s: lists each key with its command and a Give back button', (platform) => {

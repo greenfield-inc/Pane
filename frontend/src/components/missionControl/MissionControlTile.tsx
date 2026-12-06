@@ -466,7 +466,9 @@ export const MissionControlTile = memo(function MissionControlTile({
         <LiveTerminalSurface
           panelId={tile.panelId}
           sessionId={tile.sessionId}
-          isCliPanel={tile.agentType !== null}
+          // Mission Control lists agent panels only (main/src/ipc/missionControl.ts), whichever
+          // agent they run, so a tile follows the same agent rules as its tab.
+          isCliPanel
           cols={ptyDims.cols}
           rows={ptyDims.rows}
           height={bodyHeight}
