@@ -3175,6 +3175,55 @@ describe('runpane IPC handlers', () => {
     }
   });
 
+  it('creates a chat tab with the composer settings it was asked for, and says whether they were applied (#1828)', async () => {
+    const chatPanel: ToolPanel = { ...terminalPanel, id: 'chat-panel', type: 'chat', title: 'OpenCode' };
+    vi.mocked(panelManager.createPanel).mockResolvedValue(chatPanel);
+    vi.mocked(panelManager.getPanel).mockReturnValue(chatPanel);
+    const manager = getChatTabManager();
+    const ensure = vi.spyOn(manager, 'ensure').mockResolvedValue(undefined);
+    const shown = { panelId: chatPanel.id, agent: 'opencode', permissions: [], questions: [], queue: [], messageCount: 0 };
+    const view = vi.spyOn(manager, 'view').mockReturnValue({ ...shown, status: 'idle' });
+    const settings = vi.spyOn(manager, 'composerSettings').mockReturnValue({ fullAccess: true, mode: 'default', model: 'fast' });
+    const config: AppConfig = { chatTabsEnabled: true };
+    setPaneRuntime({
+      eventSink: { send: () => undefined },
+      getConfigManager: () => configStub({ getConfig: () => config }),
+      getPtyHostRuntime: () => null,
+      getWebviewContextMap: () => new Map(),
+    });
+    try {
+      const registry = createRegistry(createServices());
+      const created = (chat: Record<string, string | boolean>) => registry.invoke('runpane:panels:create', [{ paneId: session.id, type: 'chat', chat, expectReport: false }]);
+      // Saved on the tab before it starts, so its start applies them ahead of the first prompt.
+      await expect(created({ agent: 'opencode', fullAccess: true, model: 'fast', initialInput: 'Fix it' })).resolves.toMatchObject({
+        ok: true, fullAccess: { requested: true, applied: true }, chat: { fullAccess: { requested: true, applied: true }, mode: 'default', model: 'fast' },
+      });
+      expect(vi.mocked(panelManager.createPanel).mock.calls[0][0].initialState?.customState).toMatchObject({
+        agent: 'opencode', launch: { kind: 'agent', fullAccess: true }, initialChoices: { model: 'fast' }, initialInput: 'Fix it',
+      });
+      // No flag, no change: the launch and the result are as before.
+      const plain = await created({ agent: 'opencode' });
+      expect(plain).not.toHaveProperty('fullAccess');
+      expect(plain).not.toHaveProperty('chat');
+      expect(vi.mocked(panelManager.createPanel).mock.calls[1][0].initialState?.customState).toEqual({ agent: 'opencode', launch: { kind: 'agent' }, cwd: expect.any(String), status: 'starting' });
+      // A start that failed left the prompt unsent: not ok, not applied, and why.
+      view.mockReturnValue({ ...shown, status: 'stopped', problem: { code: 'failed', message: 'OpenCode offers no model "opus-9", so the tab stopped before its first message was sent.', next: 'Close the tab.' } });
+      await expect(created({ agent: 'opencode', fullAccess: true, model: 'opus-9', initialInput: 'Fix it' })).resolves.toMatchObject({
+        ok: false, fullAccess: { requested: true, applied: false }, chat: { reason: expect.stringMatching(/offers no model "opus-9".*first prompt was not sent/) },
+      });
+      // Refused before a tab exists: a profile sets its own, and Claude's full access is its mode.
+      const before = vi.mocked(panelManager.createPanel).mock.calls.length;
+      await expect(created({ profile: 'greenfield/implementer', fullAccess: true, initialInput: 'Fix it' })).rejects.toMatchObject({ code: 'ERR_RUNPANE_CHAT_SETTINGS_PROFILE' });
+      await expect(created({ agent: 'claude', fullAccess: true, mode: 'plan' })).rejects.toMatchObject({ code: 'CHAT_FULL_ACCESS_MODE_CONFLICT' });
+      expect(vi.mocked(panelManager.createPanel).mock.calls.length).toBe(before);
+    } finally {
+      resetPaneRuntimeForTests();
+      ensure.mockRestore();
+      view.mockRestore();
+      settings.mockRestore();
+    }
+  });
+
   it('records who opened each tab it creates, so panels close can tell an agent\'s tab from the person\'s', async () => {
     vi.mocked(panelManager.createPanel).mockResolvedValue(terminalPanel);
     vi.mocked(panelManager.getPanel).mockReturnValue(terminalPanel);

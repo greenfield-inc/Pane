@@ -1578,7 +1578,7 @@ const PARSER_DEFAULT_DIFFERENCES = {
   includeShells: false, noHeldInput: false, selfTest: false, report: false,
   watchKinds: [], watchPaneIds: [], watchExcludePaneIds: [], attachments: [],
   asFilePointer: false, interrupt: false, noAssociate: false, removeWorktree: false, merged: false, closed: false,
-  quiet: false, readOnly: false, launch: false, chat: false, launchArgs: {},
+  quiet: false, readOnly: false, launch: false, chat: false, fullAccess: false, launchArgs: {},
   all: false, inboxIds: [], waitForResult: false, paused: false, stackTabs: [], stackNext: false,
   todoArgs: [], messageArgs: [], awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
   answerApprove: false, answerDeny: false, hook: false, web: false, yaml: false, newConversation: false,
@@ -3333,6 +3333,9 @@ async function checkChatTabCreateParity() {
     ['panels', 'create', '--pane', 'pane-1', '--agent', 'opencode', '--chat', '--yes'],
     // T-83 P3: a linked agent, with its parent's token.
     ['panels', 'create', '--pane', 'pane-1', '--agent-farm', 'greenfield/planner', '--parent', 'greenfield/orchestrator:claude@af-1', '--yes'],
+    // #1828: the composer's settings, set before the first prompt.
+    ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'goose', '--full-access', '--initial-input', 'Fix it', '--yes'],
+    ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'claude', '--mode', 'plan', '--model', 'Opus 5.5', '--effort', 'high', '--yes'],
   ];
   const npm = [];
   for (const args of cases) npm.push(JSON.parse(JSON.stringify(await buildPanelCreateRequest(parseRunpaneArgs(args)))));
@@ -3341,6 +3344,11 @@ async function checkChatTabCreateParity() {
   // With --chat any agent id goes to the host, which refuses one it cannot run; without --chat --agent names a terminal agent.
   assert.deepStrictEqual(npm[2], { paneId: 'pane-1', type: 'chat', chat: { agent: 'opencode' } });
   assert.deepStrictEqual(npm[3], { paneId: 'pane-1', type: 'chat', chat: { profile: 'greenfield/planner', parent: 'greenfield/orchestrator:claude@af-1' } });
+  assert.deepStrictEqual(npm[4], { paneId: 'pane-1', type: 'chat', chat: { agent: 'goose', initialInput: 'Fix it', fullAccess: true } });
+  assert.deepStrictEqual(npm[5], { paneId: 'pane-1', type: 'chat', chat: { agent: 'claude', mode: 'plan', model: 'Opus 5.5', effort: 'high' } });
+  // A terminal tab would drop them, so they are refused without --chat.
+  await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--full-access', '--yes'])), /--full-access set a chat tab's composer settings, so it needs --chat/);
+  await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--mode', 'plan', '--model', 'opus', '--yes'])), /--mode, --model set a chat tab's composer settings, so they need --chat/);
   await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--parent', 'x/y@1', '--yes'])), /--parent is the Agent Farm parent token/);
   assert.throws(() => parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'goose', '--yes']), /Invalid --agent "goose"/);
   assert.throws(() => parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--chat', '--agent', 'Not An Id', '--yes']), /Invalid --agent "Not An Id"/);
@@ -3352,13 +3360,51 @@ import runpane.local_control as local_control
 from runpane.cli import parse_args
 built = [local_control.build_panel_create_request(parse_args(args)) for args in ${JSON.stringify(cases)}]
 refused = []
-for args in (["panels", "create", "--pane", "p", "--chat", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--arg", "a=b", "--yes"], ["panels", "create", "--pane", "p", "--agent", "goose", "--yes"]):
+for args in (["panels", "create", "--pane", "p", "--chat", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--arg", "a=b", "--yes"], ["panels", "create", "--pane", "p", "--agent", "goose", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--full-access", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--mode", "plan", "--model", "opus", "--yes"]):
     try:
         local_control.build_panel_create_request(parse_args(args))
     except ValueError as error:
         refused.append(str(error))
-print(json.dumps({"built": built, "refused": refused}))
+# A Pane from before the flags answers without \`chat\`: the CLI says the tab started on other settings.
+local_control.invoke_daemon = lambda *args, **kwargs: old_host
+old_host = {"ok": True, "paneId": "pane-1", "panelId": "panel-9", "title": "Goose", "active": False, "focused": False, "tool": {"title": "Goose", "command": "goose (chat)"}}
+try:
+    local_control.run_panels_create(parse_args(${JSON.stringify(cases[4])}))
+    old = None
+except local_control.RunpaneError as error:
+    old = {"code": error.code, "message": str(error), "next": error.next}
+print(json.dumps({"built": built, "refused": refused, "old": old}))
 `));
+  assert.match(python.refused[3], /--full-access set a chat tab's composer settings, so it needs --chat/);
+  assert.match(python.refused[4], /--mode, --model set a chat tab's composer settings, so they need --chat/);
+
+  // The result says what was applied; a Pane from before the flags is an error, never a silent default.
+  const result = { ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'Goose', active: false, focused: false, tool: { title: 'Goose', command: 'goose (chat)' } };
+  const applied = { requested: true, applied: true };
+  assertMatchesJsonSchema({ ...result, fullAccess: applied, chat: { fullAccess: applied, mode: 'default', model: 'fast' } }, contract.jsonSchemas.panelCreateResult, 'chat create result with full access');
+  assertMatchesJsonSchema({ ...result, ok: false, fullAccess: { requested: true, applied: false }, chat: { fullAccess: { requested: true, applied: false }, reason: 'The chat tab stopped while starting.' } }, contract.jsonSchemas.panelCreateResult, 'chat create result with full access not applied');
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { runPanelsCreate } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'localControl.js'));
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  const printed = [];
+  console.log = (line) => printed.push(line);
+  try {
+    daemonClient.invokeDaemon = async () => result;
+    const oldHost = { code: 'ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED', message: /older than --full-access.*created chat tab panel-9.*without full access, and sent it the first prompt/, next: /panels close --panel panel-9/ };
+    await assert.rejects(runPanelsCreate(parseRunpaneArgs([...cases[4], '--json'])), (error) => error.code === oldHost.code && oldHost.message.test(error.message) && oldHost.next.test(error.next));
+    assert.strictEqual(python.old.code, oldHost.code);
+    assert.match(python.old.message, oldHost.message);
+    assert.match(python.old.next, oldHost.next);
+    daemonClient.invokeDaemon = async () => ({ ...result, fullAccess: applied, chat: { fullAccess: applied } });
+    assert.strictEqual(await runPanelsCreate(parseRunpaneArgs([...cases[4], '--json'])), 0);
+    assert.deepStrictEqual(JSON.parse(printed.join('\n')).fullAccess, applied);
+    daemonClient.invokeDaemon = async () => ({ ...result, ok: false, fullAccess: { requested: true, applied: false }, chat: { fullAccess: { requested: true, applied: false }, reason: 'stopped' } });
+    assert.strictEqual(await runPanelsCreate(parseRunpaneArgs([...cases[4], '--json'])), 1);
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+  }
   assert.deepStrictEqual(python.built, npm);
   assert.match(python.refused[0], /--chat needs --agent <id> or --agent-farm <profile>/);
   assert.match(python.refused[1], /--arg is a launch argument for --agent-farm/);

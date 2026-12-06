@@ -49,6 +49,15 @@ export interface ChatTabProblem {
   url?: string;
 }
 
+/**
+ * Composer settings named by their place in the composer (arrangeComposerControls), each a choice's
+ * value or its name as the composer shows it. The agent's own setting ids are known only once it runs.
+ */
+export interface ChatTabInitialChoices { mode?: string; model?: string; effort?: string }
+
+/** What the composer's settings row shows: the current choices' values, and whether the agent acts without asking. */
+export interface ChatComposerSettings extends ChatTabInitialChoices { fullAccess: boolean }
+
 /** Saved in the panel's custom state. Never holds env, tokens or keys. */
 export interface ChatPanelState {
   agent: ChatAgent;
@@ -68,6 +77,8 @@ export interface ChatPanelState {
   /** First prompt, sent once after the conversation is created. */
   initialInput?: string;
   initialInputSentAt?: string;
+  /** Settings chosen when the tab was created, applied once before the first message (`panels create --model`). */
+  initialChoices?: ChatTabInitialChoices;
   /** Shown once, when the tab next finishes starting (why a switched-from-terminal chat looks the way it does). */
   notice?: string;
   /** Orchestration identity, as on terminal agent tabs. */
@@ -352,6 +363,8 @@ export interface ChatTabCreate {
   launch?: ChatTabLaunch;
   title?: string;
   initialInput?: string;
+  /** Set before `initialInput` is sent; a choice the agent does not offer stops the tab with the message unsent. */
+  initialChoices?: ChatTabInitialChoices;
   activate?: boolean;
 }
 

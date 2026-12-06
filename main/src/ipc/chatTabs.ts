@@ -314,8 +314,14 @@ export async function createChatTab(services: AppServices, request: ChatTabCreat
   if (launch.kind === 'profile' && request.agent && !agentConfig(request.agent)?.chat?.adapter) {
     throw new PaneError('CHAT_PROFILE_UNSUPPORTED', `Agent Farm profiles run through Pane's bundled adapters, and ${agentLabel(request.agent)} has none. No tab was created.`, 'Leave out --agent so the profile picks its own agent, or open a plain chat tab.');
   }
+  // Full access that is the agent's permission mode and a chosen mode are the same setting.
+  const fullAccessMode = launch.kind === 'agent' && launch.fullAccess ? agentConfig(agent)?.chat?.fullAccess?.mode : undefined;
+  if (fullAccessMode && request.initialChoices?.mode) {
+    throw new PaneError('CHAT_FULL_ACCESS_MODE_CONFLICT', `${chatAgentName(agent)}'s full access is its permission mode "${fullAccessMode}", so it cannot also start in mode "${request.initialChoices.mode}". No tab was created.`, 'Pass --full-access or --mode, not both.');
+  }
   const state: ChatPanelState = { agent, launch, cwd: session.worktreePath, status: 'starting' };
   if (request.initialInput) state.initialInput = request.initialInput;
+  if (request.initialChoices && Object.keys(request.initialChoices).length) state.initialChoices = request.initialChoices;
   const title = request.title ?? (launch.kind === 'profile' ? launch.profile.split('/').pop() ?? chatAgentName(agent) : chatAgentName(agent));
   const create: CreatePanelRequest = { sessionId: request.sessionId, type: 'chat', title, initialState: { customState: state }, activate: request.activate, announceActivation: request.activate !== false };
   if (openedBy) create.metadata = { openedBy };

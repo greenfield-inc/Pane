@@ -1404,6 +1404,15 @@ def run_panels_create(parsed: Any) -> int:
         pane_dir=parsed.pane_dir,
         timeout_ms=(parsed.ready_timeout_ms or 30_000) + 10_000,
     )
+    # A Pane from before these flags ignores them and starts the tab on its own settings.
+    chat = request.get("chat") or {}
+    if any(chat.get(key) for key in ("fullAccess", "mode", "model", "effort")) and not result.get("chat"):
+        sent = ", and sent it the first prompt" if chat.get("initialInput") else ""
+        raise RunpaneError(
+            "ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED",
+            f"This Pane is older than --full-access, --mode, --model and --effort, so it created chat tab {result.get('panelId')} on the agent's own settings, without full access{sent}.",
+            f"Update Pane, then create the tab again. Close this one with: runpane panels close --panel {result.get('panelId')} --yes",
+        )
     if parsed.wait_for_result and result.get("ok"):
         return wait_for_dispatch_result(parsed, result.get("paneId"), result.get("panelId"), result.get("generation"), result.get("epoch"))
 
@@ -2256,6 +2265,10 @@ def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
             **optional_value("parent", parsed.agent_farm_parent),
             **optional_value("initialInput", initial_input or None),
             **optional_value("title", parsed.title),
+            **optional_value("fullAccess", True if parsed.full_access else None),
+            **optional_value("mode", parsed.chat_mode),
+            **optional_value("model", parsed.handoff_model),
+            **optional_value("effort", parsed.handoff_effort),
         }
         return {
             "paneId": parsed.pane_id,
@@ -2268,6 +2281,11 @@ def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
             **optional_value("waitReady", True if parsed.wait_ready else None),
             **optional_value("readyTimeoutMs", parsed.ready_timeout_ms),
         }
+
+    # A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
+    chat_only = [flag for flag, value in (("--full-access", parsed.full_access), ("--mode", parsed.chat_mode), ("--model", parsed.handoff_model), ("--effort", parsed.handoff_effort)) if value]
+    if chat_only:
+        raise ValueError(f"{', '.join(chat_only)} set a chat tab's composer settings, so {'it needs' if len(chat_only) == 1 else 'they need'} --chat. For a terminal tab, put the agent's own flags in --tool-command.")
 
     return {
         "paneId": parsed.pane_id,
@@ -3026,6 +3044,10 @@ def print_panel_create_result(result: Dict[str, Any]) -> None:
         print_readiness(readiness)
     print_initial_input_delivery(result.get("initialInput"))
     print_prompt_notes(result)
+    if result.get("fullAccess"):
+        print(f"Full access: {'on' if result['fullAccess'].get('applied') else 'not applied'}")
+    if (result.get("chat") or {}).get("reason"):
+        print(result["chat"]["reason"])
     if result.get("nextCommand"):
         print(f"Next: {result.get('nextCommand')}")
 

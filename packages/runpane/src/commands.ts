@@ -48,6 +48,10 @@ export interface ParsedArgs {
   chat?: boolean;
   /** `--agent` with `--chat` naming an agent outside the terminal agents; the host decides whether it can run it. */
   chatAgent?: string;
+  /** `panels create --chat --full-access`: the composer's Full access, on before the first prompt. */
+  fullAccess?: boolean;
+  /** `panels create --chat --mode <mode>`: the composer's permission mode. `--model` and `--effort` arrive as handoffModel and handoffEffort. */
+  chatMode?: string;
   /** `--agent-farm <profile>`: start an Agent Farm profile in a chat tab. */
   agentFarm?: string;
   /** `--arg key=value`, repeatable: launch arguments for --agent-farm. */
@@ -1033,6 +1037,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
     parsed.chat = true;
     return;
   }
+  if (flag === '--full-access') {
+    parsed.fullAccess = true;
+    return;
+  }
   if (flag === '--follow') {
     parsed.follow = true;
     return;
@@ -1272,6 +1280,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--machine') {
     parsed.handoffMachine = value;
+    return;
+  }
+  if (flag === '--mode') {
+    parsed.chatMode = value;
     return;
   }
   if (flag === '--model') {

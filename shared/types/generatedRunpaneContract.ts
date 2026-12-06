@@ -4057,12 +4057,12 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--model",
       "value": "<model>",
-      "description": "Model: for the receiving agent of a handoff (overrides the destination text), or the agent runpane ask runs."
+      "description": "Model: for the receiving agent of a handoff (overrides the destination text), the agent runpane ask runs, or with panels create --chat the composer's model, set before the first prompt."
     },
     {
       "name": "--effort",
       "value": "<level>",
-      "description": "Reasoning effort for the receiving agent (minimal, low, medium, high, xhigh, max); overrides the destination text."
+      "description": "Reasoning effort for the receiving agent (minimal, low, medium, high, xhigh, max); overrides the destination text. With panels create --chat: the composer's effort, set before the first prompt."
     },
     {
       "name": "--build-script",
@@ -4193,6 +4193,11 @@ const CONTRACT_SECTION_12 = {
       "name": "--agent-farm",
       "value": "<profile>",
       "description": "Start an Agent Farm profile (such as greenfield/orchestrator) in a chat tab."
+    },
+    {
+      "name": "--mode",
+      "value": "<mode>",
+      "description": "panels create --chat only: the composer's permission mode, set before the first prompt; a choice's value or its shown name."
     },
     {
       "name": "--arg",
@@ -4515,6 +4520,10 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--chat",
       "description": "Open --agent as a chat tab (over ACP, no terminal) instead of a terminal tab; the host lists the agents it can run."
+    },
+    {
+      "name": "--full-access",
+      "description": "panels create --chat only: turn on the composer's Full access for the new chat tab before its first prompt is sent."
     },
     {
       "name": "--next",
@@ -5528,13 +5537,17 @@ const CONTRACT_SECTION_13 = {
       "Usage:",
       "  runpane panels create --pane <pane-id> --agent <codex|claude|cursor|opencode|pi|agy> [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json]",
       "  runpane panels create --pane <pane-id> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [--title <title>] [--no-focus] [--wait-ready] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json]",
-      "  runpane panels create --pane <pane-id> --chat --agent <id> [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
+      "  runpane panels create --pane <pane-id> --chat --agent <id> [--full-access] [--mode <mode>] [--model <model>] [--effort <level>] [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
       "",
       "Options:",
       "  --pane <pane-id>              Existing Pane session to add the panel to.",
       "  --agent <codex|claude|cursor|opencode|pi|agy> Built-in agent command template, or with --tool-command the agent it runs.",
       "  --tool-command <command>      Custom terminal command to launch.",
       "  --chat                        Open --agent as a chat tab instead of a terminal; the host lists the agents it can run.",
+      "  --full-access                 With --chat: turn on the composer's Full access before the first prompt.",
+      "  --mode <mode>                 With --chat: the composer's permission mode, by value or shown name.",
+      "  --model <model>               With --chat: the composer's model, by value or shown name.",
+      "  --effort <level>              With --chat: the composer's reasoning effort, by value or shown name.",
       "  --title <title>               Panel title override.",
       "  --initial-input, --prompt     Initial input to send after the tool starts.",
       "  --initial-input-file <path|-> Read initial input from a file or stdin.",
@@ -8540,13 +8553,17 @@ const CONTRACT_SECTION_13 = {
       "Usage:",
       "  python -m runpane panels create --pane <pane-id> --agent <codex|claude|cursor|opencode|pi|agy> [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
       "  python -m runpane panels create --pane <pane-id> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [--title <title>] [--no-focus] [--wait-ready] --yes [--json]",
-      "  python -m runpane panels create --pane <pane-id> --chat --agent <id> [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
+      "  python -m runpane panels create --pane <pane-id> --chat --agent <id> [--full-access] [--mode <mode>] [--model <model>] [--effort <level>] [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
       "",
       "Options:",
       "  --pane <pane-id>              Existing Pane session to add the panel to.",
       "  --agent <codex|claude|cursor|opencode|pi|agy> Built-in agent command template, or with --tool-command the agent it runs.",
       "  --tool-command <command>      Custom terminal command to launch.",
       "  --chat                        Open --agent as a chat tab instead of a terminal; the host lists the agents it can run.",
+      "  --full-access                 With --chat: turn on the composer's Full access before the first prompt.",
+      "  --mode <mode>                 With --chat: the composer's permission mode, by value or shown name.",
+      "  --model <model>               With --chat: the composer's model, by value or shown name.",
+      "  --effort <level>              With --chat: the composer's reasoning effort, by value or shown name.",
       "  --title <title>               Panel title override.",
       "  --initial-input, --prompt     Initial input to send after the tool starts.",
       "  --initial-input-file <path|-> Read initial input from a file or stdin.",
@@ -10588,7 +10605,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane panes focus` raises the Pane window and selects a Pane (and optionally one of its panels) exactly like clicking it in the UI. Because it steals the user's window focus, run it only on an explicit user request to open, focus, show, or switch to a Pane; never focus a Pane proactively, the same doctrine that keeps `panes create` background/no-focus for `--source agent`.",
     "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.",
     "`runpane panels close --panel <panel-id>` closes a tab exactly like closing it in Pane (a terminal tab's process stops) and never archives the Pane or touches its worktree. Only a tab an agent opened with `--source agent` can close; Pane records that opener, and `panels list` shows it as `openedBy`. It refuses, without closing, the person's tabs and every tab from before Pane recorded openers (`opened-by-user`), permanent tabs (`permanent`), an agent mid-turn or waiting for an answer (`agent-busy`), unsent composer text or unsaved editor edits (`unsent-input`), and a live tab whose input Pane cannot read, such as agents other than Claude and Codex or chat tabs (`input-unknown`). A refusal prints `{ ok: false, closed: false, refused: { code, message, next } }` and exits 1. A tab id that no longer exists returns `alreadyClosed: true`. `--dry-run` reports `wouldClose` and any refusal without closing. `--force` closes the tab anyway, as its close button does, for a stuck tab or one the person asked to close (`forced: true`); only a permanent tab still stays.",
-    "`runpane panels list` lists tool panels inside one Pane session. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.",
+    "`runpane panels list` lists tool panels inside one Pane session. A chat tab carries `chat`, its composer settings as its settings row shows them: `fullAccess` (Pane's Full access switch is on, or the agent is in a permission mode that never asks) and, while its agent runs, the current `mode`, `model` and `effort`. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.",
     "`runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.",
     "`runpane panels input` sends exact input bytes to one terminal panel. Prefer `--input-file` for newlines, Ctrl-C, quotes, or shell-sensitive text.",
     "`runpane panes create --prompt` is an alias for `--initial-input`; request JSON and daemon payloads should use the canonical `initialInput` field.",
@@ -16444,6 +16461,28 @@ const CONTRACT_SECTION_16 = {
                 }
               },
               "additionalProperties": false
+            },
+            "chat": {
+              "type": "object",
+              "description": "A chat tab's composer settings as its settings row shows them. fullAccess is true when the agent acts without asking: Pane's Full access switch is on, or the agent is in a permission mode that never asks. mode, model and effort are the current choices' values, present while the agent runs.",
+              "required": [
+                "fullAccess"
+              ],
+              "properties": {
+                "fullAccess": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "effort": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -18091,6 +18130,46 @@ const CONTRACT_SECTION_16 = {
         },
         "additionalProperties": false,
         "description": "The report Pane now waits for: set for work an agent sent, or with --expect-report."
+      },
+      "fullAccess": {
+        "type": "object",
+        "required": [
+          "requested",
+          "applied"
+        ],
+        "properties": {
+          "requested": {
+            "const": true
+          },
+          "applied": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Set with --full-access: whether the new chat tab has the composer's Full access. When applied is false the first prompt has not been sent, and chat.reason says why."
+      },
+      "chat": {
+        "type": "object",
+        "properties": {
+          "fullAccess": {
+            "$ref": "#/jsonSchemas/panelCreateResult/properties/fullAccess"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why a requested setting is not applied: the tab stopped while starting, or is still starting."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Set with --full-access, --mode, --model or --effort: the composer settings of the new chat tab once its agent runs."
       },
       "epoch": {
         "type": "string",
@@ -27406,6 +27485,29 @@ const CONTRACT_SECTION_17 = {
           "description": "Open --agent as a chat tab (ACP, no terminal) instead of a terminal tab. --agent then takes any agent id; if the host cannot run it, the error lists the agents it can. Needs chat tabs on in Settings > AI & Agents."
         },
         {
+          "name": "--full-access",
+          "required": false,
+          "description": "With --chat --agent: the composer's Full access, on before the first prompt is sent. The agent then acts without asking: through its own permission mode or launch flag, or through Pane allowing each step once (ACP Registry agents, OpenCode). Refused with --agent-farm."
+        },
+        {
+          "name": "--mode",
+          "value": "<mode>",
+          "required": false,
+          "description": "With --chat --agent: the composer's permission mode, set before the first prompt. A choice's value or its shown name."
+        },
+        {
+          "name": "--model",
+          "value": "<model>",
+          "required": false,
+          "description": "With --chat --agent: the composer's model, set before the first prompt. A choice's value or its shown name."
+        },
+        {
+          "name": "--effort",
+          "value": "<level>",
+          "required": false,
+          "description": "With --chat --agent: the composer's reasoning effort, set before the first prompt. A choice's value or its shown name."
+        },
+        {
           "name": "--agent-farm",
           "value": "<profile>",
           "required": false,
@@ -27533,6 +27635,7 @@ const CONTRACT_SECTION_17 = {
         "For agent-created panels, prefer --source agent or --no-focus to avoid stealing focus from the user or implementation tab.",
         "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it.",
         "`--chat` or `--agent-farm` creates a chat tab: --initial-input is its first prompt, sent once when the conversation starts; --wait-ready waits for the agent to start. `panels submit`, `wait`, `screen`, `output`, `last-message`, `report` and `resume` work on chat tabs; `panels input` and `submit-composer` do not.",
+        "`--full-access`, `--mode`, `--model` and `--effort` set a new chat tab's composer settings before its first prompt, and the call waits for the agent to start (up to --ready-timeout-ms) so it can say what happened. `fullAccess` is `{requested: true, applied}`; `chat` repeats it with the `mode`, `model` and `effort` the composer now shows. Applied false comes with `chat.reason`: the tab stopped while starting (`ok` false, exit 1, the first prompt not sent; an unknown choice lists the ones the agent offers) or is still starting. Before a tab exists the call fails with `ERR_RUNPANE_CHAT_SETTINGS_PROFILE` for --agent-farm (a profile sets its own), `CHAT_FULL_ACCESS_MODE_CONFLICT` when --full-access and --mode name the same setting (Claude, Codex), and an error without --chat. A Pane older than these flags ignores them, so the CLI fails with `ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED` and says the tab started on the agent's own settings.",
         "With `--source agent`, Pane records this tab as opened by an agent (and by the calling tab from PANE_PANEL_ID), so `panels close` can close it later."
       ]
     },

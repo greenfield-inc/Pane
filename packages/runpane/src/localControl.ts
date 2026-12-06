@@ -864,6 +864,8 @@ interface PanelSummary {
   resumeSource?: 'agent-farm' | 'configured' | 'agent';
   /** Who opened the tab through runpane; omitted for the person's tabs and tabs from before Pane recorded it. */
   openedBy?: { source: 'agent' | 'user'; panelId?: string };
+  /** A chat tab's composer settings as its settings row shows them; absent from an older Pane. */
+  chat?: { fullAccess: boolean; mode?: string; model?: string; effort?: string };
 }
 
 interface PanelListResult {
@@ -914,7 +916,7 @@ interface PanelCreateRequest {
   type?: 'terminal' | 'chat';
   tool?: PaneToolSpec;
   /** A chat tab: a plain agent, or an Agent Farm profile with its launch arguments. */
-  chat?: { agent?: string; profile?: string; args?: Record<string, string>; parent?: string; initialInput?: string; title?: string };
+  chat?: { agent?: string; profile?: string; args?: Record<string, string>; parent?: string; initialInput?: string; title?: string; fullAccess?: boolean; mode?: string; model?: string; effort?: string };
   /** A native session id the new tab resumes, as panes adopt --resume. */
   resume?: string;
   noFocus?: boolean;
@@ -954,6 +956,10 @@ interface PanelCreateResult {
   attachments?: string[];
   warnings?: PromptWarning[];
   expectedReport?: ExpectedReport;
+  /** `--full-access`: whether the chat tab has it; a copy of `chat.fullAccess`. */
+  fullAccess?: { requested: true; applied: boolean };
+  /** A chat tab created with --full-access, --mode, --model or --effort: what was applied, and why not. */
+  chat?: { fullAccess?: { requested: true; applied: boolean }; mode?: string; model?: string; effort?: string; reason?: string };
   nextCommand?: string;
 }
 
@@ -1522,6 +1528,12 @@ const panelSummarySchema: BoundarySchema<PanelSummary> = boundary.object({
   openedBy: boundary.optional(boundary.object({
     source: boundary.enumeration('agent', 'user'),
     panelId: boundary.optional(boundary.string),
+  })),
+  chat: boundary.optional(boundary.object({
+    fullAccess: boundary.boolean,
+    mode: boundary.optional(boundary.string),
+    model: boundary.optional(boundary.string),
+    effort: boundary.optional(boundary.string),
   })),
 });
 
@@ -2111,6 +2123,7 @@ const panelResumeResultSchema: BoundarySchema<PanelResumeResult> = boundary.obje
   readiness: boundary.optional(panelReadinessSchema),
   nextCommand: boundary.string,
 });
+const fullAccessResultSchema = boundary.object({ requested: boundary.literal(true), applied: boundary.boolean });
 export const panelCreateResultSchema: BoundarySchema<PanelCreateResult> = boundary.object({
   ok: boundary.boolean,
   paneId: boundary.string,
@@ -2129,6 +2142,14 @@ export const panelCreateResultSchema: BoundarySchema<PanelCreateResult> = bounda
   attachments: boundary.optional(boundary.array(boundary.string)),
   warnings: promptWarningsSchema,
   expectedReport: boundary.optional(expectedReportSchema),
+  fullAccess: boundary.optional(fullAccessResultSchema),
+  chat: boundary.optional(boundary.object({
+    fullAccess: boundary.optional(fullAccessResultSchema),
+    mode: boundary.optional(boundary.string),
+    model: boundary.optional(boundary.string),
+    effort: boundary.optional(boundary.string),
+    reason: boundary.optional(boundary.string),
+  })),
   nextCommand: boundary.optional(boundary.string),
   epoch: boundary.optional(boundary.string),
   generation: boundary.optional(boundary.number),
@@ -3765,6 +3786,11 @@ export async function runPanelsCreate(parsed: ParsedArgs): Promise<number> {
     paneDir: parsed.paneDir,
     timeoutMs: (parsed.readyTimeoutMs ?? 30_000) + 10_000,
   });
+  // A Pane from before these flags ignores them and starts the tab on its own settings.
+  const asked = request.chat && (request.chat.fullAccess || request.chat.mode || request.chat.model || request.chat.effort);
+  if (asked && !result.chat) {
+    throw new RunpaneError('ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED', `This Pane is older than --full-access, --mode, --model and --effort, so it created chat tab ${result.panelId} on the agent's own settings, without full access${request.chat?.initialInput ? ', and sent it the first prompt' : ''}.`, `Update Pane, then create the tab again. Close this one with: runpane panels close --panel ${result.panelId} --yes`);
+  }
   if (parsed.waitForResult && result.ok) {
     return waitForDispatchResult(parsed, { paneId: result.paneId, panelId: result.panelId, since: result.generation, epoch: result.epoch });
   }
@@ -4747,6 +4773,11 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
     if (parsed.agentFarmParent) chat.parent = parsed.agentFarmParent;
     if (initialInput) chat.initialInput = initialInput;
     if (parsed.title) chat.title = parsed.title;
+    if (parsed.fullAccess) chat.fullAccess = true;
+    if (parsed.chatMode) chat.mode = parsed.chatMode;
+    // --model and --effort name a handoff's receiver elsewhere; here they are the chat tab's own.
+    if (parsed.command === 'panels create' && parsed.handoffModel) chat.model = parsed.handoffModel;
+    if (parsed.command === 'panels create' && parsed.handoffEffort) chat.effort = parsed.handoffEffort;
     return {
       paneId: parsed.paneId,
       type: 'chat',
@@ -4759,6 +4790,10 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
       readyTimeoutMs: parsed.readyTimeoutMs,
     };
   }
+
+  // A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
+  const chatOnly = parsed.command === 'panels create' ? [parsed.fullAccess && '--full-access', parsed.chatMode && '--mode', parsed.handoffModel && '--model', parsed.handoffEffort && '--effort'].filter(Boolean) : [];
+  if (chatOnly.length) throw new Error(`${chatOnly.join(', ')} set a chat tab's composer settings, so ${chatOnly.length === 1 ? 'it needs' : 'they need'} --chat. For a terminal tab, put the agent's own flags in --tool-command.`);
 
   return {
     paneId: parsed.paneId,
@@ -5533,6 +5568,8 @@ function printPanelCreateResult(result: PanelCreateResult): void {
   if (result.readiness) printReadiness(result.readiness);
   printInitialInputDelivery(result.initialInput);
   printPromptNotes(result);
+  if (result.fullAccess) console.log(`Full access: ${result.fullAccess.applied ? 'on' : 'not applied'}`);
+  if (result.chat?.reason) console.log(result.chat.reason);
   if (result.nextCommand) {
     console.log(`Next: ${result.nextCommand}`);
   }
