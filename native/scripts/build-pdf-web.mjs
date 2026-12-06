@@ -28,7 +28,7 @@ const html = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=8, user-scalable=yes">
 <style>
-html { background: var(--backdrop, #f2f2f2); -webkit-text-size-adjust: 100%; }
+html { background: var(--backdrop, transparent); -webkit-text-size-adjust: 100%; }
 body { margin: 0; padding: 8px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #pages { display: flex; flex-direction: column; gap: 8px; max-width: 920px; margin: 0 auto; }
 .page { position: relative; width: 100%; background: #fff; box-shadow: 0 0 0 1px var(--edge, rgba(0,0,0,.12)); overflow: hidden; }
