@@ -346,7 +346,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--expect-revision', ['sessions switch-profile']],
   ['--relays', ['notify']],
   ['--about-session', ['notify']],
-  ['--questions', ['notify', 'report']],
+  ['--questions', ['notify', 'report', 'todos ask', 'todos comment']],
   ['--took', ['notify']],
   ['--took-as', ['notify']],
   ['--close', ['notify']],

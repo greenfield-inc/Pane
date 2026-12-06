@@ -25,19 +25,24 @@ test.describe("Notify's round", () => {
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { approved: true }, version: 1 }]);
   });
 
-  test('opens with nothing picked; Enter sends nothing until a pick or a typed reply', async ({ page }) => {
+  test('opens with nothing picked; a typed reply goes on its own, and Enter with nothing typed sends the highlighted choice', async ({ page }) => {
     await open(page, 'surface=round');
     const round = page.getByTestId('notify-round');
     await expect(round.getByRole('option', { selected: true })).toHaveCount(0);
-    await expect(round.getByRole('button', { name: 'Pick a choice' })).toBeDisabled();
-    await page.keyboard.press('Enter');
-    expect(await commands(page)).toEqual([]);
+    // T-113: the highlight starts on the recommended choice; it is not a pick (D-385).
+    await expect(round.locator('[aria-current="true"]')).toHaveText(/Postgres table/);
 
     await page.keyboard.press('Tab');
     await round.getByRole('textbox', { name: 'Note' }).fill('Which one supports revoking a session?');
     await expect(round.getByRole('button', { name: /Send to Claude/ })).toBeEnabled();
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [], text: 'Which one supports revoking a session?' }, version: 1 }]);
+  });
+
+  test('Enter with nothing picked or typed sends the highlighted (recommended) choice (T-113)', async ({ page }) => {
+    await open(page, 'surface=round');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { choice: 'Postgres table' }, version: 1 }]);
   });
 
   test('an approval with no Y or N sends a typed reply on its own', async ({ page }) => {
