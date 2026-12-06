@@ -6,6 +6,7 @@ import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { ProfileChangedDot } from '../SessionProfileMenu';
+import { SessionName } from '../SessionName';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
 import { RenameDialog } from '../CompactSessionMenu';
@@ -440,7 +441,9 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
               : <SessionActivityIcon state={row.activity} {...workingIconProps} />}
           </>
         )}
-        <span className={cn('pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px]', dimmed ? 'text-text-muted' : 'font-semibold text-text-primary')}>{session.name}</span>
+        {dimmed
+          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px] text-text-muted">{session.name}</span>
+          : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
         {profiles && session.isPinned && <PinnedMark />}
         {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), then the machine mark,
             which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
