@@ -100,6 +100,7 @@ export function HorizontalDetailPanel({
     <div
       ref={detailPanelRef}
       data-focus-region="right-panel"
+      data-expand-keep
       data-region-open={contentActive && !isCollapsed}
       className={`pane-detail-panel pane-detail-panel-horizontal flex-shrink-0 bg-column flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${immersiveMode ? '' : 'border-t border-border-primary'}`}
       style={immersiveMode

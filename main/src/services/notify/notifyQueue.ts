@@ -860,8 +860,9 @@ export class NotifyQueue extends EventEmitter {
   storedCard(target: { update: string; reader: NotifyReaderCaller } | { relays: string }): CardFields | undefined {
     const item = this.storedItem(target);
     if (!item) return undefined;
-    const { title, context, choices, questions, links, compact } = item;
+    const { title, context, choices, questions, links, compact, summaryPage } = item;
     const card: CardFields = { title };
+    if (summaryPage) card.summaryPage = summaryPage;
     if (context !== undefined) card.context = context;
     if (choices) card.choices = choices;
     if (questions) card.questions = questions;

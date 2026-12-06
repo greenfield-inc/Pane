@@ -47,9 +47,14 @@ is none the tab says so rather than open another Session's Q-n of that name. A
 card asked from outside Pane has no such place, so only a link by id opens
 another approval from it.
 
-Pane builds each approval's **Summary** from these fields (D-225), unless the
-asker linked its own `.html` Summary page (a worker's `--summary-file`, or
-`summary` in its `needs_you`). When the machine that holds the approval sends a
+Agents make sure the person has at least one HTML page that explains the
+decision. A card approving a plan, design or other HTML page that already
+explains it links that page. Otherwise it carries its own `.html` **Summary**
+page written for the person: a worker's `--summary-file`, or `summary` in a
+`needs_you` (a status file's, or one passed as `context`). It says what is
+being decided, the current state, what each option does, the risk of waiting
+and the recommendation, with images inlined and no scripts. Without one, Pane
+builds the Summary from these fields (D-225). When the machine that holds the approval sends a
 linked `.html` page or the Summary page to a screen (another machine, the web
 app, the phone, or the Summary on the same Mac), it puts the page's relative
 images, `srcset`, stylesheets (`<link>`, `@import` with its conditions), CSS
@@ -79,15 +84,23 @@ then is a placeholder saying so, a page that never got its turn goes as
 written, and neither result is cached. At post time Pane warns about each reference that won't show, with
 its reason: outside those folders, missing, not a regular file, too large, a
 stylesheet, font or media file left out, remote in a Summary, a placeholder, or
-a page sent without its files because even placeholders don't fit. Agents write a card to read on its own: a
+a page sent without its files because even placeholders don't fit. Agents write a card to decide on
+its own, for a reader who never saw the Session: each item named by what it
+is, not only its id; the current state, what each option does and the risk of
+waiting; the system or document it changes, linked. It has a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
 on why it matters (up to 240 characters), 2 to 4 choices each with what it does
 (`detail`) and exactly one `recommended`, and links to every reference: files,
-PRs and other approvals. Every way of asking goes through one check
+PRs and other approvals. Its links are what the person reviews (PRs, HTML
+pages, mock-ups, screenshots), not files written for agents (Markdown briefs,
+status JSON, logs, handoff notes, review findings) unless the decision needs
+one. Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
 characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss, which `runpane notify` and
-`runpane report` print. A file the title, context, a question or an option
+and returns a warning for each softer miss (among them no Summary page and no
+linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
+`.txt` files), which `runpane
+notify` and `runpane report` print. A file the title, context, a question or an option
 names by absolute, `~/` or drive path (whole when it is in backticks or
 quotes, so spaces are fine) but no link opens is attached as a link, with a
 warning; when the card's 6 links are full it is refused instead
