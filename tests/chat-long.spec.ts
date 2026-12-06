@@ -41,6 +41,10 @@ test('a long chat opens at its newest turn and renders only the turns near the s
   await expect(reply(page, 0)).toBeInViewport();
   await expect(reply(page, 299)).toHaveCount(0);
   expect(await rows(page).count()).toBeLessThan(40);
+  // The jump from the live end stays put: rendering the turns it reached does not count as not having moved (#1735 review F-2).
+  await page.waitForTimeout(300);
+  expect(await viewport(page).evaluate(element => element.scrollTop)).toBeLessThan(50);
+  await expect(reply(page, 0)).toBeInViewport();
 });
 
 test('copy conversation copies every turn, not only the rendered ones', async ({ page }) => {

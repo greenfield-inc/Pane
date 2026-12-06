@@ -219,12 +219,13 @@ export function useTurnWindow({ chatId, turns, viewportRef, listRef, all, follow
     if (shift && restored.current && !(live.current.follows && memory.atEnd)) viewport.scrollTop += shift;
   };
   /** Where the reader is. Whether they are at the live end is read only from scrolling up: content growing is not the reader leaving. */
-  const remember = (viewport: HTMLElement, list: HTMLElement, scrolled: boolean) => {
+  /** `previousTop` is where the scroll started from: a scroll listener reads it before `update`, whose synchronous render remembers the new position (#1735 review F-2). */
+  const remember = (viewport: HTMLElement, list: HTMLElement, scrolled: boolean, previousTop = lastTop.current) => {
     const { sizes: current, keys: currentKeys, follows: following } = live.current;
     memory.height = viewport.clientHeight;
     if (scrolled) {
       const gap = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-      memory.atEnd = staysAtEnd({ follows: following, wasAtEnd: memory.atEnd, top: viewport.scrollTop, previousTop: lastTop.current, gap });
+      memory.atEnd = staysAtEnd({ follows: following, wasAtEnd: memory.atEnd, top: viewport.scrollTop, previousTop, gap });
       // Still at the end, but its bottom moved down under it: follow it there.
       if (memory.atEnd && gap >= AT_END_PX) viewport.scrollTop = viewport.scrollHeight;
     }
@@ -262,9 +263,10 @@ export function useTurnWindow({ chatId, turns, viewportRef, listRef, all, follow
     const step = (urgent: boolean, scrolled: boolean) => {
       const list = listRef.current;
       if (!list) return;
+      const previousTop = lastTop.current;
       if (!scrolled) handlers.current.measure(viewport, list);
       handlers.current.update(viewport, list, urgent);
-      handlers.current.remember(viewport, list, scrolled);
+      handlers.current.remember(viewport, list, scrolled, previousTop);
     };
     const onScroll = () => step(true, true);
     // A grown viewport (or a turn that shrank) can expose a spacer: render the turns now, before that frame paints.
