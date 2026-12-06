@@ -44,7 +44,7 @@ export function blobAnswerBytes(size: number): number {
 /** How long a failed look-up of gh's account is remembered before Pane asks again. */
 const ACCOUNT_RETRY_MS = 60_000;
 /** The cache's format: one written before Install was bound to each plugin's folder tree is read again. */
-const CACHE_FORMAT = 2;
+const CACHE_FORMAT = 3;
 
 /** The headers Pane sends GitHub's REST API. */
 // A type, not an interface, so it is a fetch HeadersInit as it stands.
@@ -72,8 +72,9 @@ export interface GitHubCatalogOptions {
 export interface SourceListing {
   plugins: ListedPlugin[];
   branch?: string;
-  /** For GitHub, the tree's SHA (the commit is resolved at install). */
+  /** For GitHub, the root tree's SHA. */
   treeSha?: string;
+  /** The commit listed, whose tree this is: Install from a preview fetches exactly it. */
   commit?: string;
   refreshedAt?: number;
   /** Set while the listing shown is the cached one because of GitHub's rate limit. */
@@ -90,6 +91,9 @@ interface CacheFile {
   branch?: string;
   treeEtag?: string;
   treeSha?: string;
+  /** The branch's commit, read with the tree it names (#1916 review), and the ETag of that read. */
+  commit?: string;
+  refEtag?: string;
   plugins?: ListedPlugin[];
   refreshedAt?: number;
   /** Small blobs by SHA, base64: a changed tree reads only the files that changed. */
@@ -125,6 +129,8 @@ const cacheSchema: BoundarySchema<CacheFile> = boundary.object({
   branch: boundary.optional(boundary.string),
   treeEtag: boundary.optional(boundary.string),
   treeSha: boundary.optional(boundary.string),
+  commit: boundary.optional(boundary.string),
+  refEtag: boundary.optional(boundary.string),
   plugins: boundary.optional(listedPluginsSchema),
   refreshedAt: boundary.optional(boundary.number),
   blobs: boundary.optional(boundary.record(boundary.string)),
@@ -147,6 +153,7 @@ const treeSchema = boundary.object({
 });
 const blobSchema = boundary.object({ content: boundary.string, encoding: boundary.string });
 const userSchema = boundary.object({ login: boundary.string });
+const refSchema = boundary.object({ object: boundary.object({ sha: boundary.string, type: boundary.string }) });
 
 interface Answer {
   status: number;
@@ -309,6 +316,7 @@ export class GitHubCatalog {
     const listing: SourceListing = { plugins: cache.plugins ?? [], ...extra };
     if (cache.branch) listing.branch = cache.branch;
     if (cache.treeSha) listing.treeSha = cache.treeSha;
+    if (cache.commit) listing.commit = cache.commit;
     if (cache.refreshedAt) listing.refreshedAt = cache.refreshedAt;
     return listing;
   }
@@ -343,11 +351,32 @@ export class GitHubCatalog {
       }
       const branch = spec.ref ?? cache.defaultBranch ?? 'main';
       const sameBranch = cache.branch === branch;
-      const treeAnswer = await this.get(`/repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`, sameBranch ? cache.treeEtag : undefined);
+      // The branch's commit first, so the tree read is that commit's and a preview can name the commit it
+      // shows (#1916 review). A ref that isn't a branch (a tag) is read by name, as before, with no commit.
+      const refAnswer = await this.get(`/repos/${owner}/${repo}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, sameBranch ? cache.refEtag : undefined);
+      const refStop = this.rateStop(refAnswer, cache);
+      if (refStop) return refStop;
+      let commit: string | undefined;
+      if (refAnswer.status === 200) {
+        const ref = decodeOptionalBoundary(refAnswer.body ?? null, refSchema);
+        if (ref?.object.type === 'commit') commit = ref.object.sha;
+      } else if (refAnswer.status === 304 && sameBranch) {
+        commit = cache.commit;
+      } else if (refAnswer.status !== 404) {
+        throw new Error(`GitHub answered ${refAnswer.status} for the branch ${branch}`);
+      }
+      if (commit && sameBranch && commit === cache.commit && cache.plugins) {
+        cache.refEtag = refAnswer.etag ?? cache.refEtag;
+        cache.refreshedAt = this.now();
+        await this.writeCache(file, cache);
+        return this.cached(cache, {});
+      }
+      // A commit's tree never changes, so it is read without an ETag; a tree read by name keeps one.
+      const treeAnswer = await this.get(`/repos/${owner}/${repo}/git/trees/${commit ?? encodeURIComponent(branch)}?recursive=1`, !commit && sameBranch ? cache.treeEtag : undefined);
       if (treeAnswer.status === 404) return { plugins: [], branch, error: `GitHub has no branch ${branch} in ${owner}/${repo}.` };
       const treeStop = this.rateStop(treeAnswer, cache);
       if (treeStop) return treeStop;
-      if (treeAnswer.status === 304 && sameBranch && cache.plugins) {
+      if (treeAnswer.status === 304 && !commit && sameBranch && cache.plugins) {
         cache.refreshedAt = this.now();
         await this.writeCache(file, cache);
         return this.cached(cache, {});
@@ -364,8 +393,11 @@ export class GitHubCatalog {
         if (before.plugins) return this.cached(before, { error: `${truncatedError} Pane shows what it listed before.` });
       } else {
         cache.treeEtag = treeAnswer.etag;
+        cache.refEtag = refAnswer.etag;
+        cache.commit = commit;
       }
       if (!truncated && sameBranch && cache.treeSha === tree.sha && cache.plugins) {
+        if (!commit) delete cache.commit;
         cache.refreshedAt = this.now();
         await this.writeCache(file, cache);
         return this.cached(cache, {});
@@ -404,6 +436,8 @@ export class GitHubCatalog {
         if (sha) plugin.tree = sha;
       }
       Object.assign(cache, { format: CACHE_FORMAT, branch, treeSha: tree.sha, plugins, refreshedAt: this.now(), blobs: kept });
+      if (commit) cache.commit = commit;
+      else delete cache.commit;
       // A partial list with nothing before it is shown, with its warning, but never saved.
       if (truncated) return this.cached(cache, { error: truncatedError });
       await this.writeCache(file, cache);

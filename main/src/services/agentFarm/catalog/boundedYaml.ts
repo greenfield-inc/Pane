@@ -30,15 +30,20 @@ export function parseSourceYaml(text: string): { data: JsonObject } | { problem:
   let parsed: ReturnType<typeof yaml.load>;
   try { parsed = yaml.load(text); }
   catch (error) { return { problem: `it isn't YAML (${reasonOf(error)})` }; }
-  // js-yaml shares one value for every use of an alias; copying it would visit each use. Count them all first.
+  // js-yaml shares one value for every use of an alias; copying it would visit each use. Count them all
+  // first, charging each value before it is queued (never a whole collection at once), so the walk itself
+  // stops at the budget however wide a list or mapping is (#1916 review).
+  const overBudget = { problem: `it expands to more than ${MAX_YAML_NODES} values` };
   const pending: ReturnType<typeof yaml.load>[] = [parsed];
-  let nodes = 0;
+  let nodes = 1;
   while (pending.length) {
     const value = pending.pop();
-    nodes += 1;
-    if (nodes > MAX_YAML_NODES) return { problem: `it expands to more than ${MAX_YAML_NODES} values` };
-    if (Array.isArray(value)) pending.push(...value);
-    else if (value instanceof Object) pending.push(...Object.values(value));
+    const children = Array.isArray(value) ? value : value instanceof Object ? Object.values(value) : [];
+    for (const child of children) {
+      nodes += 1;
+      if (nodes > MAX_YAML_NODES) return overBudget;
+      pending.push(child);
+    }
   }
   const data = decodeOptionalBoundary(parsed, boundary.jsonObject);
   return data ? { data } : { problem: 'it isn\'t a mapping of fields' };

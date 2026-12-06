@@ -101,6 +101,13 @@ export async function githubCatalogFixture(options: { owner: string; repo: strin
       if (!route.startsWith(base) || fixture.hidden) { fixture.remaining -= 1; return answer(404, { message: 'Not Found' }); }
       const rest = route.slice(base.length);
       if (rest === '') return respond({ full_name: `${options.owner}/${options.repo}`, default_branch: 'main', private: false });
+      const head = /^\/git\/ref\/heads\/(.+)$/.exec(rest);
+      if (head) {
+        const branch = head[1].split('/').map(decodeURIComponent).join('/');
+        const sha = (await git(['--git-dir', bare, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`]).catch(() => '')).trim();
+        if (!sha) { fixture.remaining -= 1; return answer(404, { message: 'Not Found' }); }
+        return respond({ ref: `refs/heads/${branch}`, object: { sha, type: 'commit' } });
+      }
       const tree = /^\/git\/trees\/([^?]+)\?recursive=1$/.exec(rest);
       if (tree) {
         const ref = decodeURIComponent(tree[1]);

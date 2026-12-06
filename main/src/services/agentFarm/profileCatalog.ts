@@ -359,7 +359,7 @@ export class ProfileCatalogService {
    * (installed or not, which profiles show) is made under sync's lock, so two Installs at once never
    * undo each other (#1916 review).
    */
-  async install(ref: string, options: ProfileInstallOptions = {}): Promise<ProfileInstallResult> {
+  async install(ref: string, options: ProfileInstallOptions = {}, from: 'browse' | 'cli' = 'cli'): Promise<ProfileInstallResult> {
     const { plugin, profile } = parseProfileRef(ref);
     if (!profile) throw new PaneError('PROFILE_REF_INVALID', `Install takes one profile, plugin/profile; "${ref}" is a plugin.`, 'Pass the profile, such as greenfield/orchestrator.');
     // A plugin with no management state yet is classified first; the pass takes sync's lock itself.
@@ -383,6 +383,10 @@ export class ProfileCatalogService {
           throw new PaneError('PROFILE_NOT_IN_VERSION', `${plugin} ${version}, the version you have, has no profile ${profile}; a newer version adds it.`, `Update ${plugin} first (Profiles › Update), then install ${plugin}/${profile}.`);
         }
         return { downloaded: false, version, all, removed };
+      }
+      // From Browse, a download installs only the preview it names (#1916 review); the CLI takes the listing as it is now.
+      if (from === 'browse' && !options.expect) {
+        throw new PaneError('PROFILE_PREVIEW_INCOMPLETE', `Browse's listing of ${plugin} doesn't say exactly which files it has, so Pane won't install it unseen. Nothing was installed.`, 'Refresh Browse profiles, look at the profile again, then Install.');
       }
       const listed = await this.listedSource(plugin, profile, options.expect);
       const result = await installPluginFromSource(context, listed.fetch, packed => {

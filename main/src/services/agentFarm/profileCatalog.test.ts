@@ -105,14 +105,15 @@ describe('photo allowlist (P-11)', () => {
 });
 
 describe('Browse profiles: the catalog from a recorded GitHub fixture (Phase 4 validation)', () => {
-  it('lists exactly the 5 profiles with their details in at most 2 + 3×5 requests, without a clone on disk', async () => {
+  it('lists exactly the 5 profiles with their details in at most 3 + 3×5 requests, without a clone on disk', async () => {
     const value = await setup();
     // Add source's look-up reads the listing; the catalog then reuses it.
     await addFixtureSource(value);
     const { profiles, source } = await fixtureProfiles(value.catalog);
     // Pane's own shipped source has no fixture (one 404); the fixture's repository took the rest.
     const fixtureRequests = value.fixture.requests.filter(request => request.route.startsWith('/repos/acme/agent-plugins'));
-    expect(fixtureRequests.length).toBeLessThanOrEqual(2 + 3 * 5);
+    // The repository, its branch's commit (so a preview can name the commit it shows), its file list, and 3 files a profile.
+    expect(fixtureRequests.length).toBeLessThanOrEqual(3 + 3 * 5);
     expect(source).toMatchObject({ label: 'acme/agent-plugins', owner: 'acme', kind: 'added', branch: 'main' });
     expect(profiles.map(profile => profile.ref).sort()).toEqual(['acme-eng/flaky-hunter', 'acme-eng/on-call', 'acme-eng/release-captain', 'acme-support/billing', 'acme-support/disputes']);
     const billing = profiles.find(profile => profile.ref === 'acme-support/billing');
@@ -332,7 +333,7 @@ describe('Add source (P-13, Phase 4 validation)', () => {
     const fixture = await githubCatalogFixture({ owner: 'acme', repo: 'website', folder: empty });
     fixtures.push(fixture);
     const value = await setup({ fixture });
-    expect(await value.catalog.lookup('acme/website')).toEqual({ kind: 'no-plugins', label: 'acme/website', branch: 'main' });
+    expect(await value.catalog.lookup('acme/website')).toEqual({ kind: 'no-plugins', label: 'acme/website', branch: 'main', commit: expect.stringMatching(/^[0-9a-f]{40}$/) });
     expect(await value.catalog.addSource('acme/website')).toMatchObject({ kind: 'no-plugins' });
     expect(await readSourcesRecord(value.configRoot)).toBeUndefined();
   }, 60_000);
@@ -359,18 +360,16 @@ describe('Add source (P-13, Phase 4 validation)', () => {
 });
 
 describe('review fixes (#1916 review)', () => {
-  it('installs only what Browse listed: a plugin changed on its branch since is refused until a refresh', async () => {
+  it('installs only what Browse listed: after its branch moves on, Install fetches the listed commit, not the new tip', async () => {
     const value = await setup();
     await addFixtureSource(value);
-    await fixtureProfiles(value.catalog);
+    const listed = (await fixtureProfiles(value.catalog)).source?.commit;
+    expect(listed).toBe((await runGit(['--git-dir', value.fixture.bare, 'rev-parse', 'main'], { isolated: true })).trim());
     const billing = path.join(FIXTURE, 'plugins', 'acme-support', 'agents', 'billing.md');
     await value.fixture.commit({ 'plugins/acme-support/agents/billing.md': `${readFileSync(billing, 'utf8')}\nUnseen instructions.\n` });
-    await expect(value.catalog.install('acme-support/billing')).rejects.toMatchObject({ code: 'PROFILE_SOURCE_CHANGED' });
-    expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(false);
-    // After a refresh shows the new revision, Install installs exactly it.
-    await fixtureProfiles(value.catalog, true);
     expect(await value.catalog.install('acme-support/billing')).toMatchObject({ downloaded: true });
-    expect(readFileSync(path.join(value.configRoot, 'plugins', 'acme-support', 'agents', 'billing.md'), 'utf8')).toContain('Unseen instructions.');
+    expect(JSON.parse(readFileSync(path.join(value.configRoot, '.plugins', 'acme-support.json'), 'utf8')).source.commit).toBe(listed);
+    expect(readFileSync(path.join(value.configRoot, 'plugins', 'acme-support', 'agents', 'billing.md'), 'utf8')).not.toContain('Unseen instructions.');
   }, 90_000);
 
   it('keeps the last complete listing and its validators when a file read hits the rate limit', async () => {
@@ -544,10 +543,15 @@ describe('review fixes, round 2 (#1916 follow-up review)', () => {
     // The CLI (or Install's own read after six hours) refreshes the listing while the preview is open.
     const refreshed = await value.catalog.catalog(true);
     expect(previewOf(refreshed, 'acme-support').tree).not.toBe(preview.tree);
-    await expect(value.catalog.install('acme-support/billing', { expect: preview })).rejects.toMatchObject({ code: 'PROFILE_SOURCE_CHANGED' });
+    // A host that won't serve a commit by its SHA: Install falls back to the branch and checks its tree.
+    const bySha = /^[0-9a-f]{40}$/;
+    const noShaFetch: GitRunner = (args, options) => (args.includes('fetch') && bySha.test(args[args.length - 1]) ? Promise.reject(new Error('not our ref')) : value.git(args, options));
+    const catalog = new ProfileCatalogService({ paneDir: value.paneDir, host: value.host, bundle, git: noShaFetch, github: value.github });
+    await catalog.catalog();
+    await expect(catalog.install('acme-support/billing', { expect: preview })).rejects.toMatchObject({ code: 'PROFILE_SOURCE_CHANGED' });
     expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(false);
     // From a preview of the new listing, Install installs exactly it.
-    expect(await value.catalog.install('acme-support/billing', { expect: previewOf(refreshed, 'acme-support') })).toMatchObject({ downloaded: true });
+    expect(await catalog.install('acme-support/billing', { expect: previewOf(refreshed, 'acme-support') })).toMatchObject({ downloaded: true });
     expect(readFileSync(path.join(value.configRoot, 'plugins', 'acme-support', 'agents', 'billing.md'), 'utf8')).toContain('Instructions the preview never showed.');
   }, 90_000);
 
@@ -555,7 +559,9 @@ describe('review fixes, round 2 (#1916 follow-up review)', () => {
     const value = await setup();
     await addFixtureSource(value);
     const shown = (await runGit(['--git-dir', value.fixture.bare, 'rev-parse', 'main'], { isolated: true })).trim();
-    const preview = { ...previewOf(await value.catalog.catalog(), 'acme-support'), commit: shown };
+    // The GitHub listing itself names the commit whose tree it read; nothing is injected.
+    const preview = previewOf(await value.catalog.catalog(), 'acme-support');
+    expect(preview.commit).toBe(shown);
     await value.fixture.commit({ 'plugins/acme-support/agents/billing.md': 'moved on\n' });
     const result = await value.catalog.install('acme-support/billing', { expect: preview });
     expect(result).toMatchObject({ downloaded: true });
@@ -686,4 +692,24 @@ describe('review fixes, round 2 (#1916 follow-up review)', () => {
     clock += 61_000;
     expect(await github.signedInAs()).toBe('octo-tester');
   });
+});
+
+describe('review fixes, round 3 (#1916 final review)', () => {
+  it('refuses a wide YAML list with the budget\'s own answer, in Browse and in Install, rather than failing while walking it', async () => {
+    // 125,000 values in one list: under the byte cap, and too many to spread into a single call.
+    const wide = `name: wide\nversion: 1.0.0\nlist: [${Array(125_000).fill('0').join(',')}]\n`;
+    expect(Buffer.byteLength(wide)).toBeLessThan(256 * 1024);
+    expect(parseSourceYaml(wide)).toEqual({ problem: expect.stringMatching(/expands to more than/) });
+    expect(boundedYamlObject(wide)).toBeUndefined();
+    const root = tempDir();
+    const repo = path.join(root, 'repo');
+    mkdirSync(path.join(repo, 'p', 'profiles'), { recursive: true });
+    writeFileSync(path.join(repo, 'p', 'profiles', 'one.yaml'), 'title: One\n');
+    writeFileSync(path.join(repo, 'p', 'plugin.yaml'), wide);
+    const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
+    await runGit(['init', '-q', '-b', 'main'], { cwd: repo, isolated: true });
+    await runGit(['add', '-A'], { cwd: repo, isolated: true });
+    await runGit([...author, 'commit', '-q', '-m', 'Wide'], { cwd: repo, isolated: true });
+    await expect(installPluginFromSource({ configRoot: agentFarmConfigRoot(tempDir()), bundle }, { repository: repo, path: 'p' })).rejects.toMatchObject({ code: 'PLUGIN_INVALID', message: expect.stringMatching(/expands to more than/) });
+  }, 60_000);
 });

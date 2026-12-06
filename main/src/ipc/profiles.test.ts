@@ -96,6 +96,16 @@ describe('the Profiles channels', () => {
     expect(await handlers.get('profiles:list')!(event)).toMatchObject({ success: true, data: { plugins: [] } });
   });
 
+  it('refuses a Browse download that doesn\'t name its preview, before anything is listed or fetched (#1916 review)', async () => {
+    const paneDir = mkdtempSync(path.join(tmpdir(), 'pane-profiles-ipc-'));
+    temporary.push(paneDir);
+    readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+    const handlers = register(paneDir);
+    const answer = await handlers.get('profiles:install')!(event, 'acme-support/billing', {});
+    expect(answer).toMatchObject({ success: false, error: expect.stringMatching(/won't install it unseen/) });
+    expect(existsSync(path.join(paneDir, 'agent-farm', 'catalog'))).toBe(false);
+  });
+
   it('list a saved-aside plugin until its notice is dismissed (#1740 review F-3)', async () => {
     const paneDir = mkdtempSync(path.join(tmpdir(), 'pane-profiles-ipc-'));
     temporary.push(paneDir);

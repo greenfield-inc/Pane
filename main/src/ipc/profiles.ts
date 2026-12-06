@@ -239,7 +239,8 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   ipcMain.handle('profiles:source-lookup', (_event, input: PaneCommandValue) => respond(() => catalog.lookup(decodeBoundary(input, text))));
   ipcMain.handle('profiles:source-add', (_event, input: PaneCommandValue) => respond(() => afterChange(() => catalog.addSource(decodeBoundary(input, text)))));
   ipcMain.handle('profiles:source-remove', (_event, input: PaneCommandValue) => respond(() => afterChange(() => catalog.removeSource(decodeBoundary(input, text)))));
-  ipcMain.handle('profiles:install', (_event, ref: PaneCommandValue, options: PaneCommandValue) => respond(() => afterChange(() => catalog.install(decodeBoundary(ref, text), decodeBoundary(options ?? {}, installOptions) ?? {}))));
+  // This channel is Browse's (the CLI and MCP use runpane:profiles:install): a download from it must name the preview it installs.
+  ipcMain.handle('profiles:install', (_event, ref: PaneCommandValue, options: PaneCommandValue) => respond(() => afterChange(() => catalog.install(decodeBoundary(ref, text), decodeBoundary(options ?? {}, installOptions) ?? {}, 'browse'))));
   ipcMain.handle('profiles:uninstall', (_event, ref: PaneCommandValue) => respond(() => afterChange(() => catalog.uninstall(decodeBoundary(ref, text)))));
   registerProfileCatalogCommands(commandRegistry, catalog, afterChange, migrate);
   ipcMain.handle('profiles:sync-status', () => respond(() => coordinator.status()));
