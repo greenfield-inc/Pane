@@ -211,7 +211,7 @@ function listen(): void {
   });
   onChatDraftDeclined((panelId, draft) => {
     const target = handedOver.get(panelId);
-    if (target) keepDeclined(target, panelId, draft.text);
+    if (target) keepDeclined(target, panelId, draft.text, draft.focused);
   });
   onChatTabShown(panelId => {
     const engaging = useRemoteEngage.getState().engaging;
@@ -616,12 +616,15 @@ function deliverHeld(engaging: EngageTarget & { panelId?: string }, { focused, s
  * The chat there kept the draft the person left in it (#1781 review F-1): what was typed comes back
  * into the hold, never sending, and the kept bar shows it with why, for the person to move across.
  */
-function keepDeclined(target: EngageTarget, panelId: string, text: string): void {
+function keepDeclined(target: EngageTarget, panelId: string, text: string, typing: boolean): void {
   const key = engageKey(target);
   clearTimeout(sendExpiries.get(key));
   sendExpiries.delete(key);
   const message = `Not put in: ${sessionName(target)}'s message box on ${machineName(target.machineId)} already holds a draft, which stays as it was. What you typed is kept here, unsent: "${text}".`;
-  useRemoteEngage.setState(state => ({ held: { ...state.held, [key]: { text, send: false } }, failure: { ...target, panelId, message } }));
+  // Still typing when it was declined (the hold had focus): the kept bar takes focus and the keys
+  // that follow, as after a failed switch (M-280), so none is lost (#1781 review F-8).
+  keysToKept = typing;
+  useRemoteEngage.setState(state => ({ held: { ...state.held, [key]: { text, send: false } }, failure: { ...target, panelId, message }, keptFocus: typing }));
 }
 
 /**

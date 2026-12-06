@@ -346,6 +346,29 @@ describe('typing, Enter or a click engages, and what was typed arrives once (T-1
     expect(state().held[engage.engageKey(target)]).toEqual({ text: 'ship it', send: false });
   });
 
+  it('declined mid-typing: the kept bar takes focus, and the next keys go into its text (#1781 review F-8)', async () => {
+    const switched = deferred<MachineSelectOutcome>();
+    const { engage, handover, stopTaking, state } = await setup(() => switched.promise);
+    const body = {};
+    vi.stubGlobal('document', { body, activeElement: body, querySelector: () => null, querySelectorAll: () => [] });
+    stopTaking();
+    handover.acceptChatDraft('panel-b', draft => handover.declineChatDraft('panel-b', draft));
+    engage.engageRemoteSession(target, 'click');
+    for (const key of 'shi') {
+      engage.holdRemoteText(target, (state().held[engage.engageKey(target)]?.text ?? '') + key);
+      engage.engageRemoteSession(target, 'type');
+    }
+    switched.resolve({ ok: true });
+    await vi.waitFor(() => expect(state().engaging?.switched).toBe(true));
+    handover.chatTabShown('panel-b');
+
+    expect(state().keptFocus).toBe(true);
+    expect(engage.keptEngage(state())?.text).toBe('shi');
+    // The keys typed before the kept bar draws its box are not lost.
+    for (const listener of keyListeners) listener({ key: 'p', metaKey: false, ctrlKey: false, altKey: false, isComposing: false, preventDefault: () => undefined });
+    expect(state().held[engage.engageKey(target)]?.text).toBe('ship');
+  });
+
   it('a failed switch keeps the text unsent beside the reason, and sends nothing', async () => {
     const { engage, handover, taken, state, shownError } = await setup(async () => ({ ok: false, error: 'Build box stopped answering.' }));
     engage.holdRemoteText(target, 'ship it');
