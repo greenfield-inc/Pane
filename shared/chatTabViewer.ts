@@ -10,6 +10,11 @@ export interface ChatTabViewerState {
   draft: string;
   /** A send whose receipt has not come back; kept so it can be checked or retried with the same ID. */
   pendingDelivery?: ChatTabSend;
+  /**
+   * The pending send's first request is out and its answer is not overdue. The composer
+   * calls delivery unconfirmed only for a pending send with this off.
+   */
+  confirmingDelivery: boolean;
   loadingEarlier: boolean;
   /**
    * The window stops short of the newest message (it was trimmed while paging back).
@@ -26,6 +31,8 @@ const PAGE = 100;
 const PENDING_LIMIT = 2000;
 /** The most messages the host returns from one history read. */
 const HISTORY_PAGE = 500;
+/** How long a send waits for its answer before the composer calls delivery unconfirmed. A normal answer takes well under a second. */
+export const DELIVERY_GRACE_MS = 10_000;
 /** Closed chats that keep their newest messages, so reopening one paints them at once. */
 const KEPT_CLOSED = 5;
 const KEPT_MESSAGES = 200;
@@ -44,7 +51,7 @@ const closedWithMessages: ChatTabViewer[] = [];
  * while it reads the window again.
  */
 export class ChatTabViewer {
-  private state: ChatTabViewerState = { draft: '', loadingEarlier: false, hasNewer: false, loadingNewer: false };
+  private state: ChatTabViewerState = { draft: '', confirmingDelivery: false, loadingEarlier: false, hasNewer: false, loadingNewer: false };
   private readonly listeners = new Set<() => void>();
   private detach?: () => void;
   private loading?: Promise<void>;
@@ -55,6 +62,9 @@ export class ChatTabViewer {
   private transport = 0;
   private frame?: ReturnType<typeof setTimeout>;
   private notifiedAt = 0;
+  /** Bumped by each send that hides the warning; an older one that ends late changes nothing. */
+  private deliveryAttempt = 0;
+  private deliveryGrace?: ReturnType<typeof setTimeout>;
   /** Off while the sidebar cursor only shows the chat's Session (T-87): reads then never start its agent. */
   private startOnRead = true;
   /** When the window prime() last painted was read (performance.now()); a fresh one moves the attach's read after the paint. */
@@ -111,6 +121,30 @@ export class ChatTabViewer {
   setDraft(draft: string): void { this.publish({ draft }); }
   setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); }
   setError(error?: string): void { this.publish({ error }); }
+
+  /**
+   * Runs one send or delivery check for `request` and keeps it as the pending send; `attempt`
+   * clears the pending send itself once a receipt settles it. A new send is not called
+   * unconfirmed while its answer is on the way: only once `attempt` ends with the send still
+   * pending, or DELIVERY_GRACE_MS passes without an answer. A send already called unconfirmed
+   * stays so while it is checked or retried.
+   */
+  async confirmDelivery<T>(request: ChatTabSend, attempt: () => Promise<T>): Promise<T> {
+    const pending = this.state.pendingDelivery;
+    if (pending?.operationId === request.operationId && !this.state.confirmingDelivery) return attempt();
+    const id = ++this.deliveryAttempt;
+    const overdue = () => {
+      if (id !== this.deliveryAttempt) return;
+      clearTimeout(this.deliveryGrace);
+      this.deliveryGrace = undefined;
+      if (this.state.confirmingDelivery) this.publish({ confirmingDelivery: false });
+    };
+    clearTimeout(this.deliveryGrace);
+    this.deliveryGrace = setTimeout(overdue, DELIVERY_GRACE_MS);
+    this.publish({ pendingDelivery: request, confirmingDelivery: true });
+    try { return await attempt(); }
+    finally { overdue(); }
+  }
 
   /**
    * Moves this viewer to a new connection to the same host (host switched back,

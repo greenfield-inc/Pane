@@ -164,6 +164,8 @@ REPORT_STATES = ["ready", "blocked", "failed", "done"]
 NOTIFY_VALUE_FLAGS = {
     "--ui": "notify_ui",
     "--context": "notify_context",
+    "--headline": "notify_headline",
+    "--subhead": "notify_subhead",
     "--choices": "notify_choices",
     "--detail": "notify_detail",
     "--detail-label": "notify_detail_label",
@@ -177,6 +179,7 @@ NOTIFY_VALUE_FLAGS = {
     "--update": "notify_update",
     "--asked": "notify_asked",
     "--what-changed": "notify_what_changed",
+    "--close": "notify_close",
 }
 # Autopilot's commands that take a waiting item's id as their first word.
 AUTOPILOT_ITEM_COMMANDS = {"autopilot answer", "autopilot close", "autopilot rewrite"}
@@ -188,6 +191,7 @@ FLAG_OWNERS = {
     "--questions": ("notify", "report"),
     "--took": ("notify",),
     "--took-as": ("notify",),
+    "--close": ("notify",),
     "--status": ("notify", "update", "todos list"),
     "--update": ("notify",),
     "--asked": ("notify",),
@@ -201,8 +205,8 @@ FLAG_OWNERS = {
     "--id": ("secrets lease end",),
     "--kind": ("machine cleanup", "todos attach"),
     "--done-when": ("todos create", "todos update"),
-    "--parent": ("todos create",),
-    "--check": ("todos update",),
+    "--parent": ("todos create", "panels create"),
+    "--check": ("todos update", "notify"),
     "--uncheck": ("todos update",),
     "--label": ("todos attach",),
     "--no-start": ("todos create",),
@@ -254,6 +258,8 @@ class ParsedArgs:
     chat: bool = False
     agent_farm: Optional[str] = None
     launch_args: Dict[str, str] = field(default_factory=dict)
+    # `panels create --parent <token>`: the Agent Farm parent token of a linked agent started with --agent-farm (T-83 P3).
+    agent_farm_parent: Optional[str] = None
     title: Optional[str] = None
     url: Optional[str] = None
     file: Optional[str] = None
@@ -380,12 +386,17 @@ class ParsedArgs:
     # `runpane notify`: the question fields as given; JSON ones are parsed and checked when it runs.
     notify_ui: Optional[str] = None
     notify_context: Optional[str] = None
+    # `--headline`, `--subhead`: the card's small text, on notify and report --state blocked.
+    notify_headline: Optional[str] = None
+    notify_subhead: Optional[str] = None
     notify_choices: Optional[str] = None
     notify_detail: Optional[str] = None
     notify_detail_label: Optional[str] = None
     notify_suggestions: Optional[str] = None
     notify_action: Optional[str] = None
     notify_links: Optional[str] = None
+    # `notify --check`: check the card and print it as Pane would post it, posting nothing.
+    notify_check: Optional[bool] = None
     notify_relays: Optional[str] = None
     notify_about_session: Optional[str] = None
     notify_questions: Optional[str] = None
@@ -397,6 +408,8 @@ class ParsedArgs:
     notify_update: Optional[str] = None
     notify_asked: Optional[str] = None
     notify_what_changed: Optional[str] = None
+    # `notify --close <id|Q-n>`: the asker withdraws its own waiting card.
+    notify_close: Optional[str] = None
     # `runpane todos <verb>`: the words after the verb (the to-do, then a title, target, id or text).
     todo_args: List[str] = field(default_factory=list)
     # todos create|update --done-when, repeatable; a JSON array of lines also works (the MCP tool's input).
@@ -900,6 +913,8 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError('runpane report --state blocked requires --question "<what you need answered>".')
     if parsed.report_state != "blocked" and (parsed.notify_choices is not None or parsed.notify_questions is not None):
         raise ValueError("runpane report takes --choices and --questions only with --state blocked: they are the buttons on its question card.")
+    if parsed.report_state != "blocked" and (parsed.notify_headline is not None or parsed.notify_subhead is not None):
+        raise ValueError("runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.")
 
 
 def validate_conversation_args(parsed: ParsedArgs) -> None:
@@ -1050,6 +1065,9 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
             parsed.wait_for_result = True
         elif is_local_command and arg in FLAG_OWNERS and parsed.command not in FLAG_OWNERS[arg]:
             raise ValueError(f"{arg} is only valid with runpane {' or runpane '.join(FLAG_OWNERS[arg])}.")
+        elif parsed.command == "notify" and arg == "--check":
+            # `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
+            parsed.notify_check = True
         elif parsed.command == "notify" and arg == "--took":
             # `notify --took <id|Q-n> answer|question`: the word after the id says how the reply was taken.
             index += 1
@@ -1266,7 +1284,10 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         parsed.done_when = [*(parsed.done_when or []), *json_lines(value)]
         return
     if flag == "--parent":
-        parsed.todo_parent = value
+        if parsed.command == "panels create":
+            parsed.agent_farm_parent = value
+        else:
+            parsed.todo_parent = value
         return
     if flag in {"--check", "--uncheck"}:
         lines = parse_done_when_lines(flag, value)
@@ -1998,6 +2019,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "browser screenshot": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser click": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser type": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "browser fill": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser press": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser select": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser scroll": lambda parsed, context: run_unsupported_contract(parsed, context),

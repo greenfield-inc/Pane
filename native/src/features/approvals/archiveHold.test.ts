@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { archivedLine, createArchiveHold } from './archiveHold';
+import { archivedLine, createArchiveHold, notArchivedLine } from './archiveHold';
 
 const deploy = { key: 'mac:question:q1', id: 'q1', title: 'Deploy to staging?' };
 const rename = { key: 'mac:question:q2', id: 'q2', title: 'Rename the table?' };
@@ -56,6 +56,13 @@ describe('createArchiveHold', () => {
     expect(hold.snapshot().failed.get(deploy.key)).toBe('studio-mac is offline.');
     hold.dismiss(deploy.key);
     expect([...hold.snapshot().failed.keys()]).toEqual([rename.key]);
+  });
+});
+
+describe('notArchivedLine', () => {
+  it('says why a close was refused, on Home and on History alike', () => {
+    expect(notArchivedLine('The computer is offline.')).toBe('Not archived: The computer is offline.');
+    expect(notArchivedLine('')).toBe('Not archived.');
   });
 });
 

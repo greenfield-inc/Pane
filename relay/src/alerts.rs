@@ -113,6 +113,13 @@ fn title_body(v: &Value) -> bool {
     only(v, |k, v| matches!(k, "title" | "body") && short_str(v))
 }
 
+/// An iPhone alert: its title, who asked on the subtitle line, and its text.
+fn ios_alert(v: &Value) -> bool {
+    only(v, |k, v| {
+        matches!(k, "title" | "subtitle" | "body") && short_str(v)
+    })
+}
+
 /// The fields Pane puts in an iOS payload (main/src/daemon/mobilePushSender.ts).
 fn ios_payload_ok(payload: &Value) -> bool {
     only(payload, |k, v| match k {
@@ -123,7 +130,7 @@ fn ios_payload_ok(payload: &Value) -> bool {
             .as_array()
             .is_some_and(|a| a.len() <= 3 && a.iter().all(short_str)),
         "aps" => only(v, |k, v| match k {
-            "alert" => title_body(v),
+            "alert" => ios_alert(v),
             "sound" | "thread-id" | "category" => short_str(v),
             "mutable-content" | "content-available" => *v == 1,
             _ => false,
@@ -154,6 +161,7 @@ fn android_message_ok(message: &Value) -> bool {
                     | "notifyTag"
                     | "notifyUi"
                     | "notifyTitle"
+                    | "notifySubtitle"
                     | "notifyBody"
                     | "notifyChoices"
                     | "notifyClear"

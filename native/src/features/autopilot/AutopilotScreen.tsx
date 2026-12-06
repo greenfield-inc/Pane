@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { router } from 'expo-router';
 import { useMemo, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { decisionModel } from '@shared/autopilotDecision';
@@ -17,7 +17,8 @@ import { MachineBadge } from '@/features/machines/MachineBadge';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
-import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 
 import { composerPlaceholder, startBlocked, walkBar, autopilotItems } from './autopilot';
 import { DecisionCard, DecisionCardSkeleton, useDecisionAnswer } from './DecisionCard';
@@ -35,6 +36,7 @@ function openAutopilotItem(notifyId: string) {
  * decision cards you answer in place; their footer opens the approval full screen. No tabs.
  */
 export function AutopilotScreen() {
+  const avoidsKeyboard = useAvoidsKeyboard();
   const theme = useTheme();
   const { colors } = theme;
   const autopilot = useAutopilot();
@@ -77,13 +79,13 @@ export function AutopilotScreen() {
   }
 
   return (
-    <KeyboardAvoidingView testID="autopilot-screen" behavior="padding" style={[styles.fill, { backgroundColor: colors.surface }]}>
+    <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
       <Header snapshot={snapshot} />
       {snapshot?.enabled && snapshot.state !== 'stopped' ? <WalkBar snapshot={snapshot} /> : null}
       <View style={styles.fill}>
         <SkeletonSwap loading={!autopilot.unsupported && !autopilot.isError && !snapshot} skeleton={<StartSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardAvoider>
   );
 }
 
@@ -94,15 +96,18 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
   const insets = useSafeAreaInsets();
   const { notice, retry } = useConnectionPresence();
   const current = useMachines().find(machine => machine.current);
+  const showsBack = useShowsBack();
   return (
     <>
       <View style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
-          <Pressable testID="autopilot-back" accessibilityRole="button" accessibilityLabel="Back" hitSlop={4}
+          {showsBack ? (
+          <Pressable testID="autopilot-back" accessibilityRole="button" accessibilityLabel="Back" hitSlop={6}
             onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
             style={({ pressed }) => [styles.square, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}>
             <Icon ios="chevron.left" android="arrow_back" size={20} color={colors.text} />
           </Pressable>
+          ) : null}
           <AutopilotMark size={30} />
           <Text variant="title" accessibilityRole="header" numberOfLines={1} style={styles.fill}>Autopilot</Text>
           {current ? <MachineBadge machine={current} /> : null}
@@ -164,7 +169,8 @@ function WalkBar({ snapshot }: { snapshot: AutopilotSnapshot }) {
       />
       <SentinelToggle snapshot={snapshot} />
       <Pressable testID={paused ? 'autopilot-go-on' : 'autopilot-pause'} accessibilityRole="button" accessibilityLabel={paused ? 'Go on' : 'Pause'}
-        disabled={control.isPending} onPress={() => control.mutate([])} hitSlop={6}
+        disabled={control.isPending} hitSlop={6}
+        onPress={() => control.mutate([], { onError: error => toastFailure(paused ? 'Autopilot didn’t go on' : 'Autopilot didn’t pause', error) })}
         style={({ pressed }) => [styles.control, { opacity: control.isPending ? 0.5 : pressed ? 0.7 : 1 }]}>
         <Icon ios={paused ? 'play' : 'stop'} android={paused ? 'play_arrow' : 'stop'} size={14} color={paused ? colors.accentText : colors.textSecondary} />
         <Text variant="subhead" tone={paused ? 'accent' : 'secondary'}>{paused ? 'Go on' : 'Pause'}</Text>
@@ -184,7 +190,8 @@ function SentinelToggle({ snapshot }: { snapshot: AutopilotSnapshot }) {
   const disabled = sentinel.isPending || (!on && !!startBlocked(snapshot));
   return (
     <Pressable testID="autopilot-sentinel" accessibilityRole="switch" accessibilityState={{ checked: on, disabled }} accessibilityLabel="Sentinel"
-      disabled={disabled} onPress={() => sentinel.mutate([!on])} hitSlop={6}
+      disabled={disabled} hitSlop={6}
+      onPress={() => sentinel.mutate([!on], { onError: error => toastFailure(on ? 'Sentinel didn’t turn off' : 'Sentinel didn’t turn on', error) })}
       style={({ pressed }) => [styles.control, { opacity: disabled ? 0.5 : pressed ? 0.7 : 1 }]}>
       <Icon ios={on ? 'shield.fill' : 'shield'} android="shield" size={14} color={on ? colors.autopilot : colors.textSecondary} />
       <Text variant="subhead" tone={on ? 'accent' : 'secondary'} style={on ? { color: colors.autopilotText } : undefined}>Sentinel</Text>
@@ -259,10 +266,11 @@ function ItemCards({ content }: { content: string }) {
 }
 
 function ChatCard({ notifyId, items }: { notifyId: string; items: readonly NotifyItem[] | undefined }) {
-  const answer = useDecisionAnswer(notifyId);
+  const item = items?.find(candidate => candidate.id === notifyId);
+  const answer = useDecisionAnswer(notifyId, item);
   return (
     <SkeletonSwap loading={!items} skeleton={<DecisionCardSkeleton testID="autopilot-card-skeleton" />}>
-      <DecisionCard notifyId={notifyId} item={items?.find(item => item.id === notifyId)} variant="chat" answer={answer} onOpen={() => openAutopilotItem(notifyId)} />
+      <DecisionCard notifyId={notifyId} item={item} variant="chat" answer={answer} onOpen={() => openAutopilotItem(notifyId)} />
     </SkeletonSwap>
   );
 }

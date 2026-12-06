@@ -1,3 +1,4 @@
+import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 import { createPortal } from 'react-dom';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -5,7 +6,7 @@ import { ChevronDown, ChevronUp, ListTodo, PanelRight, Terminal } from 'lucide-r
 import type { PanelLayoutNode, SessionPanelLayout, TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
 import { panelApi } from '../services/panelApi';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
-import { isTodosEnabled, useConfigStore } from '../stores/configStore';
+import { isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
 import { usePanelStore } from '../stores/panelStore';
@@ -29,6 +30,7 @@ import {
   useFocusRegionStore,
 } from '../services/regionFocus';
 import { SplitApprovalOverlay } from './approvals/SplitApprovalOverlay';
+import { INSPECTOR_TAB_ROW, inspectorTabClass } from './inspectorTabStyle';
 import { escapeApprovalColumn, useLeaveOnClose } from './approvals/useSplitOverlay';
 import { useProjectViewActionsStore, type ProjectViewActions } from '../stores/projectViewActionsStore';
 import { announceTerminalReflow } from '../utils/terminalReflow';
@@ -378,7 +380,11 @@ export function SessionWorkspacePanels({
       // its remembered layout keep their place.
       const splitIds = new Set<string>();
       for (const panel of stage) if (panel.metadata?.openPlacement === 'split') splitIds.add(panel.id);
-      applyLayout(reconcile(withOverview, [agentPanelId, overviewId, ...(todosId ? [todosId] : []), ...stage.map(panel => panel.id)], splitIds).layout);
+      const reconciled = reconcile(withOverview, [agentPanelId, overviewId, ...(todosId ? [todosId] : []), ...stage.map(panel => panel.id)], splitIds).layout;
+      // With Profiles on, a Session whose agent changed (Switch profile to the other agent, T-63) opens on its
+      // new agent's tab, not on whatever took the old agent's place. Off, the layout is main's.
+      const agentNew = isProfilesEnabled(useConfigStore.getState().config) && stored?.version === 1 && !layoutPanelIds(base).has(agentPanelId);
+      applyLayout(agentNew ? activatePanelInLayout(reconciled, agentPanelId) : reconciled);
       setLoaded(true);
       switchMark('panels:loaded', { sessionId });
     };
@@ -460,6 +466,8 @@ export function SessionWorkspacePanels({
 
   async function toggleTool(type: 'terminal' | 'explorer') {
     if (!loaded || creating.current) return;
+    // A read-only computer shows the tools it has and opens none.
+    if (isReadOnlyHost() && !(type === 'terminal' ? terminal : explorer)) return;
     creating.current = true;
     setError(null);
     try {
@@ -833,12 +841,12 @@ export function SessionWorkspacePanels({
         {showSidebar && <aside ref={asideRef} data-focus-region="right-panel" aria-label={`Session ${SESSION_INSPECTOR_LABELS[shownSidebarTab].toLowerCase()}`}
           // Maximized, it covers the stage and terminal, which keep their size underneath (P4).
           className={asideMaximized
-            ? 'absolute inset-0 z-20 flex min-w-0 flex-col bg-bg-primary'
-            : 'relative flex min-w-0 flex-shrink-0 flex-col border-l border-border-primary'}
+            ? 'absolute inset-0 z-20 flex min-w-0 flex-col bg-column'
+            : 'relative flex min-w-0 flex-shrink-0 flex-col border-l border-border-primary bg-column'}
           style={asideMaximized ? undefined : { width: filesResize.renderedPx }}>
           {!asideMaximized && <OuterResizeSeparator label="Resize Session sidebar" orientation="vertical" value={filesResize.effectivePx}
             minimum={filesResize.floor} maximum={filesResize.cap} {...filesResize.separatorHandlers} />}
-          <div role="tablist" aria-label="Session inspector" className="flex h-8 flex-shrink-0 items-stretch border-b border-border-primary bg-surface-secondary px-1">
+          <div role="tablist" aria-label="Session inspector" className={INSPECTOR_TAB_ROW}>
             {inspectorTabs.map(tab => (
               <button key={tab} ref={button => { inspectorTabButtons.current[tab] = button; }} type="button" role="tab" aria-selected={shownSidebarTab === tab}
                 aria-label={tab === 'todos' && todosWaiting > 0 ? `To-dos, ${todosWaiting} waiting on you` : SESSION_INSPECTOR_LABELS[tab]}
@@ -853,7 +861,7 @@ export function SessionWorkspacePanels({
                   // Focus follows the selection, so the next press moves on from there.
                   inspectorTabButtons.current[next]?.focus();
                 }}
-                className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-t-md border border-transparent px-2 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus ${shownSidebarTab === tab ? 'border-border-primary border-b-surface-primary bg-surface-primary text-text-primary -mb-px' : 'text-text-tertiary hover:text-text-primary hover:bg-surface-hover'}`}>
+                className={inspectorTabClass(shownSidebarTab === tab)}>
                 <span className="truncate">{SESSION_INSPECTOR_LABELS[tab]}</span>
                 {tab === 'todos' && todosWaiting > 0 && (
                   <span aria-hidden="true" className="inline-flex h-4 min-w-4 flex-shrink-0 items-center justify-center rounded-full bg-status-warning px-1 text-[10px] font-semibold tabular-nums text-text-on-status-warning">{todosWaiting}</span>
