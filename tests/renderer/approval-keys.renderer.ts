@@ -196,13 +196,13 @@ test.describe('the approval column (D-381)', () => {
     await page.keyboard.press('Tab');
     await page.keyboard.press('j');
     await page.keyboard.press('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['? outside text fields only', 'No marker'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['? outside text fields only', 'No marker'] }, version: 1 }]);
   });
 
   test('Enter with no J/K sends what ⇧↩ would (T-113)', async ({ page }) => {
     await option(page, 0, '⌘/ everywhere Recommended').focus();
     await page.keyboard.press('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] }, version: 1 }]);
   });
 
   test('J/K and Enter with ⌘ or Ctrl held do nothing of theirs (T-113)', async ({ page }) => {
