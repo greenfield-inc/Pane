@@ -20,7 +20,7 @@ import type {
   OrchestrationSessionStoreData,
   OrchestrationSessionUpdateInput,
 } from '../../../shared/types/orchestrationSession';
-import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../shared/types/orchestrationSession';
+import { LEGACY_ORCHESTRATION_SESSION_ID, SESSION_LIST_SUMMARY } from '../../../shared/types/orchestrationSession';
 import { getPaneChatPanelId, PANE_CHAT_SESSION_ID, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
@@ -3048,6 +3048,24 @@ describe('OrchestrationSessionManager', () => {
       await Promise.all([a, b]);
 
       expect(sessionIsUnread(await record())).toBe(false);
+    });
+
+    it('keeps the transcript cursors in the host store, out of every record a list or get returns (review #1764 F-3)', async () => {
+      const { fixture, created } = await fixtureWithSession('Host-only cursors');
+      const cursor: TranscriptCursor = { file: '/home/me/.claude/projects/work/s.jsonl', id: '1:1', offset: 42 };
+      const data = fixture.store.read();
+      fixture.store.write({ ...data, sessions: data.sessions.map(record => record.id === created.session.id
+        ? { ...record, replyCursors: { panelId: created.panel.id, cursors: [cursor] } } : record) });
+
+      const full = (await fixture.manager.list()).sessions.find(session => session.id === created.session.id);
+      const summary = (await fixture.manager.list(SESSION_LIST_SUMMARY)).sessions.find(session => session.id === created.session.id);
+      const got = await fixture.manager.get({ sessionId: created.session.id });
+      for (const record of [full, summary, got]) {
+        expect(record).toBeDefined();
+        expect(record).not.toHaveProperty('replyCursors');
+      }
+      // The host still has them.
+      expect(fixture.store.read().sessions.find(record => record.id === created.session.id)?.replyCursors?.cursors).toEqual([cursor]);
     });
 
     it('tells sidebars when a view cleared a Session, and stays quiet when there was nothing to clear', async () => {

@@ -1441,7 +1441,11 @@ export class OrchestrationSessionManager extends EventEmitter {
    * `openedAt`, its chat Pane's last view, and `agentProfileChanged` when the profile's plugin changed
    * since the Session's agent took it (T-63).
    */
-  private withComputed<Session extends OrchestrationSessionSummary>(record: Session): Session {
+  private withComputed<Session extends OrchestrationSessionSummary>(stored: Session): Session {
+    // The transcript cursors name host files and conversations: they stay in the host's store (review #1764 F-3).
+    const { replyCursors: _hostOnly, ...rest } = stored;
+    // SAFETY: Only the optional host-only field was removed.
+    const record = rest as Session;
     const profile = record.agentProfile;
     const newest = profile && this.profilesOn() ? this.pluginHashes.get(profilePlugin(profile.ref)) : undefined;
     const gone = !!profile && this.profilesOn() && this.goneProfiles.has(profile.ref);
