@@ -224,7 +224,8 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   }, [approval, ask, choiceRows, item.id, onCommand, rows.length]);
 
   const replyAlone = !ask && selected < 0 && note.trim().length > 0 && canReplyAlone(item);
-  const canSend = ask ? text.trim().length > 0 : selected >= 0 || replyAlone || (choiceRows && lit >= 0);
+  // The highlight sends only with nothing typed: words with no pick go as a reply or not at all (D-385).
+  const canSend = ask ? text.trim().length > 0 : selected >= 0 || replyAlone || (choiceRows && lit >= 0 && note.trim().length === 0);
   const unpicked = !ask && !canSend;
   const action = approval && unpicked ? 'Press Y or N' : unpicked ? 'Pick a choice' : secret ? 'Save securely' : `Send to ${item.source.agent}`;
 

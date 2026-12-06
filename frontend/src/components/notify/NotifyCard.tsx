@@ -633,9 +633,15 @@ function QuestionCard({
         return true;
       }
       if (key !== 'Enter' || lit < 0) return false;
-      // Enter sends the highlighted choice, with any note; a note with no pick and no J/K goes on its own as a reply.
-      if (expanded && cursor === null && replyAlone) answerText(note);
-      else answerChoice(lit, expanded ? note : undefined);
+      // Enter sends the highlighted choice, with any note. With words typed and no pick or J/K, it
+      // sends what ⇧↩ would: nothing but the words as a reply, and nothing at all on a card that
+      // takes only its options (D-385).
+      if (expanded && cursor === null && selected < 0 && note.trim()) {
+        if (!replyAlone) return false;
+        answerText(note);
+        return true;
+      }
+      answerChoice(lit, expanded ? note : undefined);
       return true;
     }
     if (item.ui === 'approve' && item.lease) {
