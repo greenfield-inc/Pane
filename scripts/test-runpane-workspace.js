@@ -374,6 +374,14 @@ test('a computer saved in Pane answers by name with its route\'s token when Tail
   });
 });
 
+test('a saved computer answers by its display label, as a Session mention names it (#1860 review F-3)', posixOnly, async () => {
+  await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    const read = await run('workspace', 'Travel Laptop', 'read', '~/notes.md');
+    assert.equal(read.output, 'from the laptop\n');
+    assert.equal(read.status, 0);
+  });
+});
+
 test('a computer whose key is not the one it linked with never receives the token', posixOnly, async () => {
   await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.other)])] }) }, async (run, requests) => {
     const read = await run('workspace', 'travel-laptop', 'read', '~/notes.md');

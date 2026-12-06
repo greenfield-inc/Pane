@@ -8136,6 +8136,18 @@ describe('runpane IPC handlers', () => {
       expect(result).toMatchObject({ ok: false, inputBytes: 0, verifiedSubmitted: false, blocked: { message: expect.stringContaining('not delivered') } });
     });
 
+    it('fails closed for an agentOnly submit where Pane cannot name the foreground program (Windows, WSL, ptyHost; review F-1 follow-up)', async () => {
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue(undefined);
+      stored = structuredClone(terminalPanel);
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'rm -rf build', agentOnly: true, expectReport: false }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, verifiedSubmitted: false, blocked: { message: expect.stringContaining('cannot tell which program') } });
+    });
+
     it('re-checks an agentOnly submit right before the write, so an agent that exits mid-send gets nothing typed into its shell (review F-1)', async () => {
       vi.mocked(terminalPanelManager.getForegroundProcess)
         .mockReturnValueOnce({ name: 'claude', isShell: false })

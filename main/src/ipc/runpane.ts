@@ -1790,11 +1790,19 @@ export function registerRunpaneHandlers(
     // A request marked agentOnly (`agents send --session`) gets the same check and comes back blocked (review F-1).
     const shellHasForeground = () => terminalPanelManager.getForegroundProcess(panel.id)?.isShell === true;
     const shellTookOver = () => agentOnlySubmits.has(panel.id) && shellHasForeground();
-    const notAgentMessage = 'No agent is running in this tab: its shell has the foreground, so Pane typed nothing. The message was not delivered.';
-    /** False when an agentOnly request found the shell in the foreground: write nothing and return `notAgent()`. */
+    // agentOnly fails closed: it needs a named foreground program that is not the shell. Windows, WSL and
+    // ptyHost terminals can't name it, so there nothing is typed (review F-1, follow-up 1).
+    const agentUnconfirmed = () => {
+      const foreground = terminalPanelManager.getForegroundProcess(panel.id);
+      return foreground === undefined || foreground.isShell;
+    };
+    const notAgentMessage = () => terminalPanelManager.getForegroundProcess(panel.id)
+      ? 'No agent is running in this tab: its shell has the foreground, so Pane typed nothing. The message was not delivered.'
+      : 'Pane cannot tell which program is in the foreground of this tab (Windows, WSL and ptyHost terminals do not say), so it cannot confirm an agent will read the message, and typed nothing. The message was not delivered; send it to the tab with --panel to type it anyway.';
+    /** False when an agentOnly request can't confirm an agent in the foreground: write nothing and return `notAgent()`. */
     const beforeDelivery = (): boolean => {
       if (shellTookOver()) throw new PaneError('ERR_NOTIFY_TAB_NOT_AGENT', 'The agent in this tab exited before Pane typed the answer, so Pane typed nothing.', 'Pane keeps the answer owed and tries again when an agent is at its prompt.');
-      if (normalized.agentOnly && shellHasForeground()) return false;
+      if (normalized.agentOnly && agentUnconfirmed()) return false;
       deliver();
       return true;
     };
@@ -1805,8 +1813,8 @@ export function registerRunpaneHandlers(
       blocked: { kind: 'agent-prompt', message, suggestedCommand: panelScreenCommand(panel.id) },
       nextCommand: panelScreenCommand(panel.id),
     });
-    const notAgent = () => blocked(notAgentMessage);
-    if (normalized.agentOnly && shellHasForeground()) return notAgent();
+    const notAgent = () => blocked(notAgentMessage());
+    if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
     if (normalized.interrupt && !normalized.input.trim()) return blocked('An interrupt submission needs replacement text; no input was sent.');
 
     let beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
@@ -1887,7 +1895,7 @@ export function registerRunpaneHandlers(
       // Claude takes a separately written Enter while it works (it queues
       // the message), so staging never waits for it to be idle.
       if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
-      if (normalized.agentOnly && shellHasForeground()) return notAgent();
+      if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
       const staged = await stageComposerText(panel, agentType, stagedInput);
       const submission = await submitComposerForPanel(panel, normalized.interrupt ? 'enter' : 'auto', {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
