@@ -23,6 +23,12 @@ export const PROFILE_MANAGED_BY_PLUGIN = 'PROFILE_MANAGED_BY_PLUGIN';
 /** The fork's commit of the files exactly as they were installed from the source, which Return puts back. */
 export const INSTALLED_REF = 'refs/pane/installed';
 
+/**
+ * The plugin's Agent Farm receipt as it was when `refs/pane/installed` was made, byte for byte, as a
+ * blob: Return puts it back with those files, here or on a computer the Return reaches (review SF-4).
+ */
+export const INSTALLED_RECEIPT_REF = 'refs/pane/installed-receipt';
+
 const FETCH_TIMEOUT_MS = 60_000;
 
 export interface PluginForkContext {
@@ -35,6 +41,21 @@ export interface PluginForkContext {
 
 function pluginRoot(configRoot: string, plugin: string): string {
   return path.join(configRoot, 'plugins', plugin);
+}
+
+function receiptPath(configRoot: string, plugin: string): string {
+  return path.join(configRoot, '.plugins', `${plugin}.json`);
+}
+
+/** Keeps the plugin's receipt now as `refs/pane/installed-receipt`, beside the installed commit. */
+async function keepReceipt(run: (args: string[]) => Promise<string>, configRoot: string, plugin: string): Promise<void> {
+  const receipt = receiptPath(configRoot, plugin);
+  if (!await present(receipt)) {
+    await run(['update-ref', '-d', INSTALLED_RECEIPT_REF]).catch(() => undefined);
+    return;
+  }
+  const blob = (await run(['hash-object', '-w', '--no-filters', receipt])).trim();
+  await run(['update-ref', INSTALLED_RECEIPT_REF, blob]);
 }
 
 async function present(file: string): Promise<boolean> {
@@ -103,6 +124,7 @@ export async function recordInstalled(context: PluginForkContext, plugin: string
     await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, root)]);
     await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
     await run(['update-ref', INSTALLED_REF, 'HEAD']);
+    await keepReceipt(run, context.configRoot, plugin);
     return;
   }
   const build = path.join(context.configRoot, 'forks', `.build-${plugin}-${randomBytes(4).toString('hex')}`);
@@ -117,6 +139,7 @@ export async function recordInstalled(context: PluginForkContext, plugin: string
     await run([...EXACT_BYTES, 'add', '-A', '--', ...await pluginFiles(root)]);
     await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
     await run(['update-ref', INSTALLED_REF, 'HEAD']);
+    await keepReceipt(run, context.configRoot, plugin);
     await fs.rename(building, gitDir);
   } finally {
     await fs.rm(build, { recursive: true, force: true }).catch(() => undefined);
@@ -175,8 +198,37 @@ export async function commitSynced(context: PluginForkContext, plugin: string, m
   }
 }
 
+/** Whether a fork has the installed commit Return puts back without the network. */
+export async function hasInstalledCommit(context: PluginForkContext, plugin: string): Promise<boolean> {
+  const gitDir = forkGitDir(context.configRoot, plugin);
+  return await present(gitDir) && await forkGit(context, gitDir, plugin)(['rev-parse', '--verify', '-q', INSTALLED_REF]).then(() => true, () => false);
+}
+
+/**
+ * Puts the installed commit's files in the plugin folder, byte for byte, and its receipt beside
+ * them when the fork kept it; files the fork tracks that the commit doesn't have go. Works on an
+ * empty folder too (a synced Go back sets the plugin aside first).
+ */
+export async function restoreInstalled(context: PluginForkContext, plugin: string): Promise<void> {
+  const run = forkGit(context, forkGitDir(context.configRoot, plugin), plugin);
+  await fs.mkdir(pluginRoot(context.configRoot, plugin), { recursive: true });
+  await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', INSTALLED_REF]);
+  // Every file, including one the index already listed but the folder doesn't have.
+  await run([...EXACT_BYTES, 'checkout-index', '-a', '-f']);
+  const receipt = await run(['cat-file', 'blob', INSTALLED_RECEIPT_REF]).catch(() => undefined);
+  if (receipt !== undefined) {
+    await fs.mkdir(path.dirname(receiptPath(context.configRoot, plugin)), { recursive: true });
+    await fs.writeFile(receiptPath(context.configRoot, plugin), receipt);
+  }
+}
+
+/** The fork's index back at its last commit, after a restore that isn't kept (the folder is the caller's). */
+export async function resetForkIndex(context: PluginForkContext, plugin: string): Promise<void> {
+  await forkGit(context, forkGitDir(context.configRoot, plugin), plugin)(['read-tree', '--reset', 'HEAD']);
+}
+
 /** Whether the plugin's files match its Agent Farm receipt: exactly what its source installed. */
-async function matchesReceipt(configRoot: string, plugin: string): Promise<boolean> {
+export async function matchesReceipt(configRoot: string, plugin: string): Promise<boolean> {
   const state = await installedState(configRoot, plugin);
   return !!state && state !== 'edited' && !('unreadable' in state);
 }
@@ -199,19 +251,25 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
     throw historyFailed(plugin, context, error, `${plugin} didn't go back: your latest changes would have been lost`, 'Check that the folder can be written, then try again. Your copy is as it was.');
   }
   const run = forkGit(context, gitDir, plugin);
-  const installed = await present(gitDir) && await run(['rev-parse', '--verify', '-q', INSTALLED_REF]).then(() => true, () => false);
+  // Your copy, for an undo: the fork's last commit, and the receipt as it is now.
+  const receipt = receiptPath(context.configRoot, plugin);
+  const receiptBefore = await fs.readFile(receipt).catch(() => undefined);
+  const undo = async () => {
+    if (await present(gitDir)) await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+    if (receiptBefore !== undefined) await fs.writeFile(receipt, receiptBefore).catch(() => undefined);
+  };
   if (bundled) {
     // Pane's own plugin follows Pane's bundle (Q-2), and its reinstall keeps Pane's own record of it right.
     await reinstallBundled();
-  } else if (installed) {
-    // The work tree becomes the installed commit's tree; files the fork tracks that it doesn't have go.
-    await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', INSTALLED_REF]);
-    // A save that arrived from another computer was installed with its own receipt: install the
-    // source's files again, so the receipt is the source's and the plugin reads as unedited.
+  } else if (await hasInstalledCommit(context, plugin)) {
+    // The installed commit's files, and the receipt kept with them (review SF-4).
+    await restoreInstalled(context, plugin);
+    // A fork made before Pane kept the receipt, after a save from another computer was installed
+    // with its own: install the source's files again, so the receipt is the source's.
     if (!await matchesReceipt(context.configRoot, plugin)) {
       try { await reinstallInPlace(context, plugin); }
       catch (error) {
-        await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+        await undo();
         throw error;
       }
     }
@@ -221,8 +279,7 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
     throw new PaneError('PROFILE_NO_SOURCE', `${plugin} has no source to go back to: it was made in Pane or installed from a folder, so it's yours.`, 'Keep editing it, or uninstall it from Profiles.');
   }
   if (!await matchesReceipt(context.configRoot, plugin)) {
-    // Undo: the fork's last commit is your copy.
-    if (await present(gitDir)) await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+    await undo();
     throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back ${plugin} as ${owner} installed it: its files don't match the install receipt. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
   }
   if (await present(gitDir)) {
@@ -230,9 +287,10 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
       await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, pluginRoot(context.configRoot, plugin))]);
       await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
       await run(['update-ref', INSTALLED_REF, 'HEAD']);
+      await keepReceipt(run, context.configRoot, plugin);
     } catch (error) {
-      // Undo, as above: the fork's last commit is your copy, so going back never outruns its history.
-      await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+      // Undo, as above: going back never outruns its history.
+      await undo();
       throw historyFailed(plugin, context, error, `${plugin} didn't go back`, 'Check that the folder can be written, then try again. Your copy is as it was.');
     }
   }
@@ -306,7 +364,7 @@ async function installSetAside(context: PluginForkContext, plugin: string, packe
   const bundle = context.bundle;
   if (!bundle) throw new PaneError('AGENT_FARM_MISSING', 'This Pane build does not include Agent Farm, so it can\'t put a plugin back from its source.', 'Reinstall Pane from runpane.com.');
   const root = pluginRoot(context.configRoot, plugin);
-  const receipt = path.join(context.configRoot, '.plugins', `${plugin}.json`);
+  const receipt = receiptPath(context.configRoot, plugin);
   const backup = path.join(context.configRoot, 'drafts', `.previous-${plugin}-${randomBytes(4).toString('hex')}`);
   const aside = { plugin: path.join(backup, 'plugin'), receipt: path.join(backup, 'receipt.json') };
   const moved = { plugin: false, receipt: false };

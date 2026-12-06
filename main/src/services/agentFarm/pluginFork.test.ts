@@ -442,8 +442,12 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     const b = computer('laptop', 'b-id');
     await installOrchestra(a.paneDir, checkout);
     await installOrchestra(b.paneDir, checkout);
-    // The source's pack, byte for byte, as A installed it: what Go back on A must put back (QA F-2).
+    // The source's pack, byte for byte, as each installed it, and each one's receipt: what Go back
+    // must put back on both computers (QA F-2, review SF-4).
     const pack = snapshot(path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra'));
+    const packOnB = snapshot(path.join(agentFarmConfigRoot(b.paneDir), 'plugins', 'orchestra'));
+    const receipt = (computer: Computer) => readFileSync(path.join(agentFarmConfigRoot(computer.paneDir), '.plugins', 'orchestra.json'), 'utf8');
+    const receipts = { a: receipt(a), b: receipt(b) };
     await a.host.migrate();
     await b.host.migrate();
     await syncRound(a, [b]);
@@ -471,9 +475,14 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     // and reaches B too.
     await a.editor.returnToSource('orchestra');
     expect(snapshot(path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra'))).toEqual(pack);
+    expect(receipt(a)).toBe(receipts.a);
     await syncRound(a, [b]);
     expect((await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.orchestra.managedBy).toBe('plugin');
-    expect(readFileSync(path.join(bRoot, OVERSEER), 'utf8')).toContain('Marker: APPLE');
+    // B, where B's own edit was the last change, is its own installed pack again, receipt and all.
+    expect(snapshot(bRoot)).toEqual(packOnB);
+    expect(receipt(b)).toBe(receipts.b);
+    expect((await b.editor.list()).plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('plugin');
     expect(await fork(b.paneDir, 'orchestra')(['log', '--format=%s'])).toContain(`Edit ${OVERSEER}`);
+    expect((await fork(b.paneDir, 'orchestra')(['log', '-1', '--format=%s'])).trim()).toBe('Synced from studio');
   });
 });

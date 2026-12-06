@@ -45,7 +45,7 @@ import {
 import { agentFarmReason, checkRelative, writeAtomic } from './profileEditor';
 import { classifyPlugin, ensureFork, forkGitDir, forkPristine, repairFork, type GitRunner } from './pluginManagement';
 import { migrationRan, recordMigration } from './pluginMigrationState';
-import { commitSynced, installedMessage, recordInstalled } from './pluginFork';
+import { commitSynced, hasInstalledCommit, installedMessage, matchesReceipt, recordInstalled, resetForkIndex, restoreInstalled } from './pluginFork';
 import { readProfileSync, writeProfileSync, type ProfileSyncFileData } from './profileSyncFile';
 
 const gzip = promisify(zlib.gzip);
@@ -815,6 +815,14 @@ export class ProfileSyncHost {
         return kept;
       }
     }
+    // A Go back from another computer reaching a fork here: put back this computer's own installed
+    // commit and receipt, byte for byte, when they are the save's files, as Go back does where it
+    // was pressed. The pack's plugin.yaml was rebuilt for export (source dropped, checksums
+    // regenerated), so installing it would leave a copy that isn't the source's (review SF-4).
+    if (record.state === 'saved' && record.managedBy === 'plugin' && current && current.state !== 'deleted' && managedByOf(current) === 'me') {
+      const restored = await this.restoreReturned(plugin, record, files, overrides, from);
+      if (restored) return restored;
+    }
     let result: ProfileSyncApplyResult;
     if (record.state === 'saved') {
       const source = await this.stagePack(plugin, files, transferId);
@@ -867,16 +875,12 @@ export class ProfileSyncHost {
   }
 
   /**
-   * After a save from another computer is applied (T-164 P-3): every arriving save of a plugin with
-   * a fork history is one commit, "Synced from <computer>", so the save that lost stays in history.
-   * A fork that arrives with no history here starts one. The files stay exactly as installed (the
-   * pack's checksums in plugin.yaml included; the next save here drops them), so they still match
-   * their receipt.
-   */
-  /**
-   * replaceLive, with the save kept in the fork's history as part of it (P-2): the commit lands
-   * before the record says the save is here, and goes again if the save is rolled back. A commit
-   * that fails fails the save, so the next sync applies it again, commit and all (review MF-2).
+   * replaceLive, with the save kept in the fork's history as part of it (T-164 P-2, P-3): every
+   * arriving save of a plugin with a fork history is one commit, "Synced from <computer>", so the
+   * save that lost stays in history. The commit lands before the record says the save is here, and
+   * goes again if the save is rolled back; a commit that fails fails the save, so the next sync
+   * applies it again, commit and all (review MF-2). The files stay exactly as installed (the pack's
+   * checksums in plugin.yaml included; the next save here drops them), so they match their receipt.
    */
   private async replaceWithHistory(plugin: string, record: ProfileSyncRecord, options: { movePlugin: boolean; overrides: Record<string, Buffer> }, from: string | undefined, change: () => Promise<void>): Promise<ProfileSyncApplyResult> {
     let undo: (() => Promise<void>) | undefined;
@@ -888,6 +892,35 @@ export class ProfileSyncHost {
     } catch (error) {
       await undo?.().catch(() => undefined);
       throw error;
+    }
+  }
+
+  /**
+   * A synced Go back put back from the fork's own installed commit and receipt (review SF-4), with
+   * the plugin set aside as any arriving save is. Undefined, with nothing changed, when the fork has
+   * no installed commit or it isn't the save's files: the pack is installed instead. A failure to put
+   * the copy back or to write the history is thrown, as any save's.
+   */
+  private async restoreReturned(plugin: string, record: ProfileSyncRecord, files: Record<string, Buffer>, overrides: Record<string, Buffer>, from: string | undefined): Promise<ProfileSyncApplyResult | undefined> {
+    const context = this.forkContext();
+    if (!await hasInstalledCommit(context, plugin)) return undefined;
+    try {
+      return await this.replaceWithHistory(plugin, record, { movePlugin: true, overrides }, from, async () => {
+        try {
+          await restoreInstalled(context, plugin);
+          const here = await this.contents(plugin);
+          if (packHash('saved', here.files, {}) !== packHash('saved', files, {}) || !await matchesReceipt(this.configRoot, plugin)) {
+            throw new Error('the installed commit here is not the save\'s files');
+          }
+        } catch (error) {
+          await resetForkIndex(context, plugin).catch(() => undefined);
+          throw error;
+        }
+      });
+    } catch (error) {
+      if (error instanceof PaneError && (error.code === 'PROFILE_SYNC_ROLLBACK' || error.code === 'PROFILE_HISTORY_FAILED')) throw error;
+      (this.options.log ?? console.warn)(`[ProfileSync] ${plugin}'s Go back couldn't be put back from its installed commit here (${reasonOf(error)}); installing the save instead.`);
+      return undefined;
     }
   }
 
