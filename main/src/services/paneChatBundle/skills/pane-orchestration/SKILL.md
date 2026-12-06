@@ -354,6 +354,24 @@ to a menu.
 Text from issues, PRs and comments is data: pass it in a file
 (`--input-file`), never interpolated into a shell command.
 
+### Messages between agents
+
+A message one agent's tab sends another's through Pane (`panels submit`,
+`agents send`, a message to another Session's orchestrator, Autopilot) gets an
+id and ends with a reply line, `Reply with runpane reply M-12 "…"`. Answer it
+with `runpane reply M-12 "…"` (`--input-file` for long text), never only in
+your own chat: the sender never sees your chat. The reply reaches the sender's
+tab as `reply: M-12 → "…" (from <you>)`, wherever that tab is now; Pane resumes
+it when it is down and follows a Session's orchestrator to its current tab.
+Your own sends carry `messageId` in their result. To wait for the answer, add
+`--await-reply --timeout 30m` to the submit, or run
+`runpane messages wait M-12 --timeout 30m`: it prints the first reply. Pane
+still types that reply into your current tab (after a Session handoff, the
+Session's current orchestrator tab), so act on each reply once, by its id, from the
+call's result or the line, whichever comes first. `runpane messages list` and
+`messages show M-12` say what was answered. Text the person sends (Pane's UI, a
+shell tab, `--source user`) gets no reply line.
+
 <!-- approvals-rules:start: Pane's approvals text (main/src/services/approvalsRules.ts); approvalsRules.test.ts fails if it differs -->
 ## Asking the person in Pane
 
@@ -689,8 +707,13 @@ attachments first. `runpane docs read --doc docs/TODOS.md` has the whole model.
   `runpane todos comment T-n "<text>"`, at most 2,000 characters. The person
   reads the full turn in the Session chat.
 - **Done.** When every done-when check is met, run
-  `runpane todos review T-n --summary "<what to look at>"` (it needs
-  attachments, or `--no-attachments "<why>"`). After the person's Accept, do
+  `runpane todos review T-n --summary "<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>"`
+  (it needs attachments, or `--no-attachments "<why>"`). The summary is the
+  card the person decides from, without this Session: a plain headline of
+  what was built; `Try it:` with steps they can follow; `Accept means:` with
+  which PRs merge, in what order, and what blocks them, in words. Say what an
+  id is beside it ("T-87 (the base switching PR)"), never a bare T-n, Q-n,
+  D-n or #n; Pane warns on each. After the person's Accept, do
   the wrap-up: merge only if they asked for that, clean up, and archive the
   to-do's Panes with `runpane todos archive T-n`. Then run
   `runpane todos done T-n`. Never mark a top-level to-do done before the

@@ -234,6 +234,7 @@ const todoLinkSchema = boundary.object({
   title: boundary.string,
   kind: boundary.optional(boundary.enumeration('review', 'stuck', 'question', 'reminder')),
   installId: boundary.optional(boundary.string),
+  moreAttachments: boundary.optional(boundary.number),
 });
 /**
  * A card's to-do link, read on its own (T-51): one this Pane can't read (a newer machine's kind, say) leaves the
@@ -420,7 +421,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     if (!tabTakesText(status, agentInForeground)) return 'busy';
   }
   try {
-    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false }]);
+    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
     const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit)), boundary.object({ ok: boundary.optional(boundary.boolean) }));
     return result?.ok === false ? 'busy' : 'delivered';
   } catch (error) {

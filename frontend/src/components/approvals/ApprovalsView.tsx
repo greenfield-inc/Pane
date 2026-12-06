@@ -20,8 +20,8 @@ import { Dropdown } from '../ui/Dropdown';
 import { relativeAge, withMachineLabels } from '../notify/notifyFormat';
 import { useNow } from '../notify/useNow';
 import { SessionBeside } from '../PaneChatView';
-import { ApprovalCaughtUp, ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
-import { advanceApproval, canAdvanceTo } from './approvalAdvance';
+import { ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
+import { advanceApproval } from './approvalAdvance';
 import { noteSwitchIntent } from './approvalMotion';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { cardChip } from './approvalCard';
@@ -29,7 +29,8 @@ import { approvalStatus } from '../../../../shared/approvalStatus';
 import { APPROVALS_SORTS, approvalIdsInListOrder, approvalRowLines, besideOf, connectedOf, groupApprovals, groupCountText, offlineRowText, readApprovalsSort, saveApprovalsSort, type ApprovalGroup, type ApprovalsSort, type ApprovalsTab, type Beside, type OfflineRow } from './approvalGroups';
 import { MachineContext } from './MachineContext';
 import { handleApprovalsEscape } from './approvalsNavigation';
-import { toggleApprovals } from './approvalsNavigation';
+import { openApprovals, toggleApprovals } from './approvalsNavigation';
+import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
 import { useSidebarSessionOrder } from './useSidebarSessionOrder';
 import { focusFirstQuestion, pressedCommand, whenShown } from './approvalKeys';
 import { isTypingTarget } from '../../utils/typingTarget';
@@ -452,12 +453,10 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   const archived = useNotifyStore((state) => state.archived);
   useEffect(() => sendArchived, []);
 
-  // Send or Dismiss moves on to the next approval down the list, focus in its first question; none
-  // left, the column says all caught up (T-88). Only Waiting moves on: Done today has nothing to send.
+  // Send or Dismiss moves on to the next approval down the list, focus in its first question (T-88).
+  // After the last Send, Approvals goes back to where you were, and a toast says what was sent
+  // (T-156); after the last Dismiss the column empties. Only Waiting moves on: Done today has nothing to send.
   const noteAdvanced = useApprovalColumnStore((state) => state.noteAdvanced);
-  // All caught up after this approval was answered (`sent`) or dismissed. `gone`: it has since been
-  // seen answered or dismissed, so it waiting again means it was undone or changed, not a late snapshot.
-  const [caughtUp, setCaughtUp] = useState<{ from: string; sent: boolean; gone: boolean } | null>(null);
   // The list as it is now, for a Send or Dismiss that returns after it changed (review S-2).
   const latestOrder = useRef(order);
   latestOrder.current = order;
@@ -472,32 +471,20 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
       fromId: id,
       items: useNotifyStore.getState().snapshot?.items ?? [],
       sent,
-      open: (next) => { setDismissed(false); setCaughtUp(null); selectApproval(next); },
-      caughtUp: () => { setDismissed(true); setCaughtUp({ from: id, sent, gone: false }); selectApproval(null); },
+      open: (next) => { setDismissed(false); selectApproval(next); },
+      nothingLeft: () => {
+        setDismissed(true);
+        selectApproval(null);
+        if (!sent) return;
+        toggleApprovals();
+        useApprovalSentToastStore.getState().show(id, () => openApprovals(id));
+      },
     });
     return true;
   };
 
-  // An approval that waits again while all caught up opens at once: a new one, an older one updated
-  // or reopened, or the last one undone from another screen (review S-1). Nothing is being typed.
-  const fromItem = caughtUp ? items.find((item) => item.id === caughtUp.from) : undefined;
-  const fromGone = caughtUp !== null && !caughtUp.gone && (!fromItem || !canAdvanceTo(fromItem));
-  useEffect(() => {
-    if (fromGone) setCaughtUp((current) => (current ? { ...current, gone: true } : current));
-  }, [fromGone]);
-  const arrived = caughtUp !== null && tab === 'waiting'
-    ? shown.find((item) => canAdvanceTo(item) && (item.id !== caughtUp.from || caughtUp.gone))?.id
-    : undefined;
-  useEffect(() => {
-    if (!arrived) return;
-    setCaughtUp(null);
-    setDismissed(false);
-    selectApproval(arrived);
-  }, [arrived, selectApproval]);
-
-  // Narrow, the column beside the list shows only with something in it: an approval, or All
-  // caught up with its Undo and way back (review M-2).
-  const besideShown = Boolean(selected) || (caughtUp !== null && tab === 'waiting');
+  // Narrow, the column beside the list shows only with an approval in it (review M-2).
+  const besideShown = Boolean(selected);
 
   // The list stays compact rows; the selected approval opens in the column beside it (P4).
   const stopId = selected?.id ?? shown[0]?.id;
@@ -703,7 +690,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
             surface="approvals"
             itemId={selected.id}
             order={order}
-            onSelect={(id) => { setCaughtUp(null); selectApproval(id); }}
+            onSelect={(id) => selectApproval(id)}
             onSent={() => { advanceFrom(selected.id, true, order); }}
             groupLabel={tab === 'waiting' ? 'Approvals' : 'Done today'}
             // Dismiss answers nothing: the item stays in the list (and leaves the floating strip).
@@ -729,12 +716,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
             renderOrigin={() => origin}
           />
         )}
-        {!selected && caughtUp !== null && tab === 'waiting' && (
-          <ApprovalCaughtUp surface="approvals" sent={caughtUp.sent ? items.find((item) => item.id === caughtUp.from) : undefined} groupLabel="Approvals"
-            closeLabel="Back to where you were" onClose={toggleApprovals}
-            onUndo={() => { runNotify({ type: 'undo', id: caughtUp.from }); setCaughtUp(null); setDismissed(false); selectApproval(caughtUp.from); }} />
-        )}
-        {!selected && (caughtUp === null || tab !== 'waiting') && (
+        {!selected && (
           <div className="m-auto flex flex-col items-center gap-2 text-[13px] text-text-tertiary">
             <Inbox className="h-5 w-5" aria-hidden="true" />
             {shown.length === 0 ? 'When an agent asks you something, it opens here.' : 'Select an approval to open it here.'}

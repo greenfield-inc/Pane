@@ -863,7 +863,12 @@ the tab's chat-tabs folder) a failed load falls back to. Each change adds a `div
 as it does turn times. The entry names the profile the tab runs from there on
 (`profile`, a ref; `pane/<agent>` for the agent on its own); one in a kept
 conversation also names the profile before it (`previous`). With Profiles off,
-nothing calls it, and a request still waiting is dropped.
+nothing calls it, and a request still waiting is dropped. A Session whose lead is
+a terminal running `agent-farm run` restarts it with `TerminalPanelManager.relaunch`
+instead, which saves `pendingRelaunch` on the tab, waits for the end of the turn,
+and resumes the same conversation with Agent Farm's `--switch-profile` or
+`--reload` (see [SESSIONS.md](SESSIONS.md#switch-and-reload-profile-profiles-on));
+terminals draw no divider, so the Session's activity says what changed.
 
 With Profiles on, a Session's chat, and any chat tab running a named profile, shows
 the agent's photo: on its tab in place of the agent mark, on each divider (the new
