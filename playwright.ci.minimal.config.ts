@@ -16,6 +16,7 @@ const BROWSER_SPECS = [
   'all-machines.spec.ts',
   'analytics-consent.spec.ts',
   'appearance-bootstrap.spec.ts',
+  'approval-copy-text.spec.ts',
   'approvals-system.spec.ts',
   'archive-cleanup.spec.ts',
   'autopilot-settings.spec.ts',

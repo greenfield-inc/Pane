@@ -13,6 +13,7 @@ import { SecretValueInput } from '../ui/SecretValueInput';
 import { ClampedText } from './ClampedText';
 import { HealthCardBody } from '../machineHealth/HealthCardBody';
 import { isHealthCard, remoteMachineName, reviewHealthCard, type HealthNotifyItem } from '../machineHealth/healthCardActions';
+import { endsTextSelection, notePress } from '../../utils/textSelection';
 
 /** The compact strip shows this many choices, then More. */
 const COMPACT_CHOICE_LIMIT = 4;
@@ -431,6 +432,8 @@ interface ChipProps {
   /** Marked "Recommended" on a tall chip; never selected for the person (D-385). */
   recommended?: boolean;
   onClick: () => void;
+  /** The second click of the double click that selects a word: puts back the pick its first click changed. */
+  onUndoClick?: () => void;
   tall?: boolean;
   inbox?: boolean;
   /**
@@ -440,11 +443,17 @@ interface ChipProps {
   highlighted?: boolean;
 }
 
-function Chip({ keyLabel, label, detail, shaded, recommended, onClick, tall, inbox, highlighted }: ChipProps) {
+function Chip({ keyLabel, label, detail, shaded, recommended, onClick, onUndoClick, tall, inbox, highlighted }: ChipProps) {
   return (
     <button
       type="button"
-      onClick={onClick}
+      // A tall chip's label and note can be selected to copy; that drag picks nothing (T-180).
+      data-copyable={tall ? '' : undefined}
+      onMouseDown={tall ? notePress : undefined}
+      onClick={(event) => {
+        if (!tall || !endsTextSelection(event)) onClick();
+        else if (event.detail === 2) onUndoClick?.();
+      }}
       aria-current={highlighted || undefined}
       data-highlighted={highlighted || undefined}
       aria-pressed={tall ? shaded : undefined}
@@ -567,6 +576,8 @@ function QuestionCard({
   };
   const shownChoices = expanded || onCancelOverride ? choices.length : Math.min(choices.length, COMPACT_CHOICE_LIMIT);
   const lit = cursor !== null && cursor < shownChoices ? cursor : highlightOf(selected, choices.slice(0, shownChoices));
+  // The pick before the last click on a tall chip, for the double click that only selects a word.
+  const selectedBefore = useRef(selected);
   const [note, setNote] = useState('');
   const [denying, setDenying] = useState(false);
   const [text, setText] = useState('');
@@ -696,7 +707,8 @@ function QuestionCard({
               shaded={index === selected}
               recommended={choice.recommended}
               highlighted={index === lit}
-              onClick={() => setSelected(index)}
+              onClick={() => { selectedBefore.current = selected; setSelected(index); }}
+              onUndoClick={() => setSelected(selectedBefore.current)}
             />
           ))}
         </div>

@@ -50,6 +50,7 @@ import {
 import { APPROVAL_COLUMN_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
 import { noteSwitchIntent } from './approvalMotion';
+import { endsTextSelection, notePress } from '../../utils/textSelection';
 import { ApprovalReplyComposer } from './ApprovalReplyComposer';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
@@ -608,7 +609,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
   return (
     <div ref={rootRef} className="group/decide relative flex h-full min-h-0 flex-col" data-approval-decide="" onKeyDown={(event) => { pickByNumber(event); moveHighlight(event, event.currentTarget); sendHighlighted(event); sendRecommended(event); }} {...(composing ? dropProps : {})}>
       {composing && dropOverlay}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5" data-testid="approval-qa">
+      <div className="pane-copyable min-h-0 flex-1 overflow-y-auto px-6 py-5" data-testid="approval-qa">
         <p className="text-[13px] text-text-tertiary">{[...askedBy(item), relativeAge(item.createdAt, now)].join(' · ')}</p>
         <h2 className="mt-1.5 text-[19px] font-semibold leading-snug text-text-primary" data-testid="approval-title">{item.title}</h2>
         {tidied && (
@@ -886,6 +887,8 @@ function QuestionBlock({ question, label, picked, highlighted, onHighlight, disa
 }) {
   // Roving focus: the picked option is the group's one Tab stop, else the highlighted one (T-113).
   const stop = question.choices.some((choice) => choice.label === picked) ? picked : (question.choices[highlighted] ?? question.choices[0])?.label;
+  // The pick before the last click: the double click that only selects a word puts it back.
+  const pickedBefore = useRef(picked);
   return (
     <section className="mt-4 rounded-xl border border-border-secondary p-4" data-testid="approval-question">
       <div className="text-[12px] font-medium uppercase tracking-wide text-text-tertiary">{label}</div>
@@ -910,7 +913,15 @@ function QuestionBlock({ question, label, picked, highlighted, onHighlight, disa
               onFocus={() => onHighlight(at)}
               // Space picks on key down (above); its key-up click would clear the pick again.
               onKeyUp={(event) => { if (event.key === ' ') event.preventDefault(); }}
-              onClick={() => onPick(choice.label)}
+              // A drag across its label or note selects the text to copy, and picks nothing (T-180).
+              data-copyable=""
+              onMouseDown={notePress}
+              onClick={(event) => {
+                if (!endsTextSelection(event)) {
+                  pickedBefore.current = picked;
+                  onPick(choice.label);
+                } else if (event.detail === 2) onChoose(pickedBefore.current ?? '');
+              }}
               className={cn(
                 'flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive disabled:cursor-default disabled:hover:bg-transparent',
                 selected ? 'border-interactive bg-interactive/5' : 'border-border-secondary',
