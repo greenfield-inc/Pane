@@ -475,6 +475,13 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
+    // Words typed go as the person left them: their own picks, if any, and the words. A highlight
+    // isn't a pick, so it never joins a reply (D-385, review F-2).
+    if (text.trim()) {
+      holdEnterUntilReleased();
+      void send(picks);
+      return;
+    }
     const chosen = highlightedAnswer(questions, picks, highlights);
     if (chosen.some((label) => !label)) return;
     holdEnterUntilReleased();

@@ -422,10 +422,12 @@ asker stopped waiting").
   selected.
 - **The round**: press ⌃⇧Space (Ctrl+Shift+Space on Windows and Linux) from
   any other app for a centered panel that works through the queue by
-  keyboard: nothing starts chosen; number keys, arrows or J and K (which
-  stop at the ends) choose, ↵ sends (with nothing chosen, the highlighted
-  recommended choice, else the first),
-  → skips, Tab adds a note (a note with no pick goes as a reply on its own),
+  keyboard: nothing starts chosen; number keys or arrows choose, J and K
+  move a highlight without choosing (stopping at the ends), and ↵ sends the
+  choice, else the highlighted one (it starts on the recommended choice, else
+  the first). A held ↵ answers once, and with a note typed and nothing chosen
+  ↵ never sends the highlight: → skips, Tab adds a note (a note with no pick
+  goes as a reply on its own),
   Esc closes.
 - **The menu bar or tray icon** shows an amber dot while questions wait. Its
   menu lists them and holds Show outside Pane, Pause for 1 hour, a way into

@@ -205,6 +205,17 @@ test.describe('the approval column (D-381)', () => {
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['⌘/ everywhere', 'Yes, a small dot'] }, version: 1 }]);
   });
 
+  // Review F-2: a highlight isn't a pick, so it never joins a typed reply.
+  test('Enter on an option with a reply typed sends the words and only the person\'s own picks (T-113)', async ({ page }) => {
+    await page.getByTestId('approval-reply-box').fill('only if undoable');
+    await option(page, 0, '⌘/ everywhere Recommended').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    const [sent] = await commands(page);
+    expect(sent.answer?.text).toBe('only if undoable');
+    expect((sent.answer?.picks ?? []).filter(Boolean)).toEqual([]);
+  });
+
   test('J/K and Enter with ⌘ or Ctrl held do nothing of theirs (T-113)', async ({ page }) => {
     await option(page, 0, '⌘/ everywhere Recommended').focus();
     await page.keyboard.press('Control+j');

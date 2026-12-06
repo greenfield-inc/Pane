@@ -89,4 +89,40 @@ test.describe('Answer all (T-113)', () => {
     await expect(note).toHaveValue('jk');
     await expect(page.getByTestId('notify-round').locator('[data-highlighted="true"]')).toContainText('Redis');
   });
+
+  // Review F-1: a held Enter answers once, and Enter in an empty note sends no default.
+  test('a held Enter sends once, and Enter in an empty note sends nothing', async ({ page }) => {
+    await page.goto('/renderer-tests/notify-keys.html?surface=round');
+    await expect(page.getByTestId('notify-round')).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(page.getByLabel('Note')).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Tab');
+    await expect(page.getByLabel('Note')).toHaveCount(0);
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    await page.waitForTimeout(200);
+    expect(await commands(page)).toHaveLength(1);
+  });
+
+  // Review F-2: J/K move a highlight, not a pick, so a note typed after them goes as a reply alone.
+  test('a note typed after J/K goes as a reply on its own, with no choice', async ({ page }) => {
+    await page.goto('/renderer-tests/notify-keys.html?surface=round');
+    const round = page.getByTestId('notify-round');
+    await expect(round.locator('[data-highlighted="true"]')).toContainText('Redis');
+    await page.keyboard.press('j');
+    await expect(round.locator('[data-highlighted="true"]')).toContainText('In memory');
+    await expect(round.getByRole('option', { selected: true })).toHaveCount(0);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('why not Postgres?');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    const sent = JSON.stringify((await commands(page))[0]);
+    expect(sent).toContain('why not Postgres?');
+    expect(sent).not.toContain('In memory');
+  });
 });

@@ -6,6 +6,7 @@ import { canReplyAlone } from '../approvals/approvalCard';
 import { cn } from '../../utils/cn';
 import { askedBy, cardAnswer, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs } from './notifyFormat';
 import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
+import { enterHeld, holdEnterUntilReleased } from '../approvals/heldEnter';
 import { LeaseRows, ShortcutCap, UnreachableNotice } from './NotifyCard';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
@@ -111,11 +112,16 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   const [draftPick, setDraftPick] = useDraftChoice(item, ask ? [] : rows.map((row) => row.label));
   const [askPick, setAskPick] = useState(-1);
   const selected = ask ? askPick : draftPick;
-  const setSelected = ask ? setAskPick : setDraftPick;
-  // An options card's highlight (T-113): the pick, else the recommended choice, else the first.
-  // J/K move it (and pick, as ↑↓ do here) and stop at the ends; Enter sends it.
+  // An options card's highlight (T-113): where J/K left it, else the pick, else the recommended
+  // choice, else the first. J/K move it and stop at the ends, but never pick (D-385): a pick is
+  // only the person's own click, number or arrow.
   const choiceRows = !ask && !approval;
-  const lit = choiceRows ? highlightOf(selected, rows) : selected;
+  const [cursor, setCursor] = useState<number | null>(null);
+  const setSelected = (index: number) => {
+    (ask ? setAskPick : setDraftPick)(index);
+    setCursor(null);
+  };
+  const lit = choiceRows ? cursor ?? highlightOf(selected, rows) : selected;
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
   const [text, setText] = useState('');
@@ -126,7 +132,11 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   useEffect(() => { if (ask) (textRef.current ?? secretRef.current)?.focus(); }, [ask]);
   useEffect(() => { if (noteOpen) noteRef.current?.focus(); }, [noteOpen]);
 
-  const send = (index = selected) => {
+  /**
+   * `highlight`: whether a press with nothing picked may send the highlighted choice. Send and a
+   * fresh, plain Enter outside a text field may; a repeat, a chord or Enter in the note never does.
+   */
+  const send = (index = selected, { highlight = true }: { highlight?: boolean } = {}) => {
     const trimmedNote = note.trim();
     if (secret) {
       // Sent as typed, and dropped from state at once.
@@ -141,12 +151,14 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
       return;
     }
     if (index < 0 && trimmedNote) {
-      // Words with no pick are a reply on their own: an answer or a question (D-245).
+      // Words with no pick are a reply on their own: an answer or a question (D-245). The highlight
+      // never joins them: it isn't a pick.
       if (canReplyAlone(item)) sendAnswer(cardAnswer(item, null, trimmedNote));
       return;
     }
-    // Nothing picked and nothing typed: an options card sends its highlighted choice (T-113).
-    if (index < 0 && choiceRows && lit >= 0) {
+    // Nothing typed: an options card sends its highlighted choice (T-113), where J/K moved it or,
+    // with nothing picked, where it starts.
+    if (choiceRows && !trimmedNote && highlight && (cursor !== null || index < 0) && lit >= 0) {
       const highlighted = rows[lit]?.label;
       if (highlighted) sendAnswer(cardAnswer(item, { choice: highlighted }, ''));
       return;
@@ -167,10 +179,10 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
 
   // Read the latest state from the key handler without re-binding it each render.
   const sendRef = useRef(send);
-  const stateRef = useRef({ selected, lit, noteOpen, setSelected });
+  const stateRef = useRef({ selected, lit, noteOpen, setSelected, setCursor });
   useLayoutEffect(() => {
     sendRef.current = send;
-    stateRef.current = { selected, lit, noteOpen, setSelected };
+    stateRef.current = { selected, lit, noteOpen, setSelected, setCursor };
   });
 
   useEffect(() => {
@@ -184,7 +196,11 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
       // The secret field sends on Enter itself.
       if (event.key === 'Enter' && !event.isComposing && !event.defaultPrevented) {
         event.preventDefault();
-        sendRef.current();
+        // A held Enter that answered the last card never answers this one (review F-1).
+        if (event.repeat || enterHeld()) return;
+        holdEnterUntilReleased();
+        const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+        sendRef.current(undefined, { highlight: plain });
         return;
       }
       if (event.key === 'Tab' && !ask) {
@@ -206,7 +222,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
       const step = choiceRows ? choiceStep(event) : null;
       if (step !== null && rows.length > 0) {
         event.preventDefault();
-        stateRef.current.setSelected(stepHighlight(stateRef.current.lit, rows.length, step));
+        stateRef.current.setCursor(stepHighlight(stateRef.current.lit, rows.length, step));
         return;
       }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

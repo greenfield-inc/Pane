@@ -633,10 +633,12 @@ function QuestionCard({
         return true;
       }
       if (key !== 'Enter' || lit < 0) return false;
-      // Enter sends the highlighted choice, with any note. With words typed and no pick or J/K, it
-      // sends what ⇧↩ would: nothing but the words as a reply, and nothing at all on a card that
-      // takes only its options (D-385).
-      if (expanded && cursor === null && selected < 0 && note.trim()) {
+      // A held Enter never answers again (review F-1).
+      if (event.repeat) return true;
+      // Enter sends the highlighted choice, with any note. With words typed and no pick it sends
+      // what ⇧↩ would, J/K or not: the words alone as a reply, and nothing at all on a card that
+      // takes only its options (D-385, review F-2). The highlight isn't a pick.
+      if (expanded && selected < 0 && note.trim()) {
         if (!replyAlone) return false;
         answerText(note);
         return true;
@@ -733,7 +735,7 @@ function QuestionCard({
           </button>
         )}
         <span className="ml-auto inline-flex items-center gap-1 pr-2 text-[13px] text-text-tertiary" data-testid="notify-choice-keys">
-          <KeyCap>J</KeyCap><KeyCap>K</KeyCap> move · <KeyCap>↩</KeyCap> sends{recommended >= 0 ? ` · ${recommended + 1} is recommended` : ''}
+          <KeyCap>J</KeyCap><KeyCap>K</KeyCap> move · <KeyCap>↩</KeyCap> sends{recommended < 0 ? '' : recommended < shownChoices ? ` · ${recommended + 1} is recommended` : ` · the recommended one is under ${more ?? 'More'}`}
         </span>
       </div>
     );
