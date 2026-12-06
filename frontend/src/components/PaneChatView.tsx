@@ -415,7 +415,7 @@ const ignoreTileEvent = () => undefined;
  * Recent lists Sessions by when they were opened), and a reply that lands while the window has focus
  * is read at once, so the sidebar never bolds the Session on screen. A hover preview never calls it.
  */
-function useReadWhileShown(session: OrchestrationSessionRecord | undefined): void {
+function useReadWhileShown(session: OrchestrationSessionSummary | undefined): void {
   const chatPaneId = session?.internalSessionId;
   // Each new unread reply, even one that lands before the last view has cleared the one before.
   const unreadReply = session && sessionIsUnread(session) ? session.readState?.replied : undefined;
