@@ -285,9 +285,9 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
       expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('me');
 
       failing.into = true;
-      const refused = await a.editor.returnToSource('orchestra').then(() => undefined, (error: unknown) => error);
+      const refused = await a.editor.returnToSource('orchestra').catch((error: PaneError) => error);
       expect(refused).toMatchObject({ code: 'PROFILE_RETURN_ROLLBACK' });
-      const kept = /kept in (\S+)\./.exec(refused instanceof Error ? refused.message : '')?.[1] ?? '';
+      const kept = /kept in (\S+)\./.exec(refused instanceof PaneError ? refused.message : '')?.[1] ?? '';
       expect(snapshot(path.join(kept, 'plugin'))).toEqual(yours);
     } finally {
       spy.mockRestore();
@@ -460,12 +460,11 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     const back = a.editor.returnToSource('orchestra');
     await fetching;
     // Without the fix the list waits for the fetch, which waits for the test: it never comes back.
-    const timedOut = Symbol('timed out');
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const listed = await Promise.race([a.editor.list(), new Promise<symbol>(resolve => { timer = setTimeout(() => resolve(timedOut), 20_000); })]);
+    const listed = await Promise.race([a.editor.list(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 20_000); })]);
     clearTimeout(timer);
-    expect(listed).not.toBe(timedOut);
-    expect(typeof listed === 'symbol' ? undefined : listed.plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('me');
+    expect(listed).toBeDefined();
+    expect(listed?.plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('me');
     release();
     await back;
     expect((await a.editor.list()).plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('plugin');

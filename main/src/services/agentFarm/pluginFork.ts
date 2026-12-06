@@ -27,7 +27,7 @@ export const INSTALLED_REF = 'refs/pane/installed';
  * The plugin's Agent Farm receipt as it was when `refs/pane/installed` was made, byte for byte, as a
  * blob: Return puts it back with those files, here or on a computer the Return reaches (review SF-4).
  */
-export const INSTALLED_RECEIPT_REF = 'refs/pane/installed-receipt';
+const INSTALLED_RECEIPT_REF = 'refs/pane/installed-receipt';
 
 const FETCH_TIMEOUT_MS = 60_000;
 
@@ -106,8 +106,8 @@ async function commitChanges(context: PluginForkContext, plugin: string, message
 }
 
 /** A history write that failed, as the error a save, a sync or Go back reports. */
-function historyFailed(plugin: string, context: PluginForkContext, error: unknown, what: string, next: string): PaneError {
-  return new PaneError('PROFILE_HISTORY_FAILED', `${what}: Pane couldn't add it to ${plugin}'s history in ${forkGitDir(context.configRoot, plugin)} (${reasonOf(error)}).`, next);
+function historyFailed(plugin: string, context: PluginForkContext, reason: string, what: string, next: string): PaneError {
+  return new PaneError('PROFILE_HISTORY_FAILED', `${what}: Pane couldn't add it to ${plugin}'s history in ${forkGitDir(context.configRoot, plugin)} (${reason}).`, next);
 }
 
 /**
@@ -177,7 +177,7 @@ export async function commitSave(context: PluginForkContext, plugin: string, fil
   try {
     await commitChanges(context, plugin, files.length === 1 ? `Edit ${files[0]}` : `Edit ${files.join(', ')}`, files);
   } catch (error) {
-    throw historyFailed(plugin, context, error, `${plugin} wasn't saved`, 'Check that the folder can be written, then save again. Nothing was changed.');
+    throw historyFailed(plugin, context, reasonOf(error), `${plugin} wasn't saved`, 'Check that the folder can be written, then save again. Nothing was changed.');
   }
 }
 
@@ -196,7 +196,7 @@ export async function commitSynced(context: PluginForkContext, plugin: string, m
     // Back to the commit before, index too; the work tree is the rollback's.
     return async () => { await run(['reset', '-q', before]); };
   } catch (error) {
-    throw historyFailed(plugin, context, error, `${plugin} from your other computer wasn't installed`, 'Check that the folder can be written; the next sync tries again. Your copy was kept.');
+    throw historyFailed(plugin, context, reasonOf(error), `${plugin} from your other computer wasn't installed`, 'Check that the folder can be written; the next sync tries again. Your copy was kept.');
   }
 }
 
@@ -250,7 +250,7 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
   // can't be, nothing goes back (review MF-2).
   try { await commitChanges(context, plugin, `Your changes to ${plugin} before going back to the original`); }
   catch (error) {
-    throw historyFailed(plugin, context, error, `${plugin} didn't go back: your latest changes would have been lost`, 'Check that the folder can be written, then try again. Your copy is as it was.');
+    throw historyFailed(plugin, context, reasonOf(error), `${plugin} didn't go back: your latest changes would have been lost`, 'Check that the folder can be written, then try again. Your copy is as it was.');
   }
   const run = forkGit(context, gitDir, plugin);
   // Your copy, for an undo: the fork's last commit, and the receipt as it is now.
@@ -293,7 +293,7 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
     } catch (error) {
       // Undo, as above: going back never outruns its history.
       await undo();
-      throw historyFailed(plugin, context, error, `${plugin} didn't go back`, 'Check that the folder can be written, then try again. Your copy is as it was.');
+      throw historyFailed(plugin, context, reasonOf(error), `${plugin} didn't go back`, 'Check that the folder can be written, then try again. Your copy is as it was.');
     }
   }
 }
