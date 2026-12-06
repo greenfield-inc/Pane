@@ -1,30 +1,20 @@
-interface TerminalCopyShortcutEvent {
-  key: string;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-}
-
-export function isTerminalCopyShortcut(event: TerminalCopyShortcutEvent, isMac: boolean): boolean {
-  if (event.key.toLowerCase() !== 'c' || event.altKey) return false;
-  if (isMac) return event.metaKey && !event.ctrlKey && !event.shiftKey;
-  return event.ctrlKey && event.shiftKey && !event.metaKey;
-}
-
-/** The key isTerminalCopyShortcut accepts, as an Electron accelerator for menu labels. */
-export function terminalCopyAccelerator(isMac: boolean): string {
-  return isMac ? 'Cmd+C' : 'Ctrl+Shift+C';
-}
+const ACCELERATOR_KEYS = new Map([
+  ['ArrowUp', 'Up'], ['ArrowDown', 'Down'], ['ArrowLeft', 'Left'], ['ArrowRight', 'Right'], ['Escape', 'Esc'],
+]);
 
 /**
- * The terminal's paste key as an Electron accelerator, or undefined when there
- * is none: off macOS, TerminalPanel turns Ctrl+V into a paste only while Pane
- * keyboard shortcuts are on; otherwise the shell receives a literal Ctrl+V.
+ * A terminal action's key as an Electron accelerator, for the right-click
+ * menu's labels. Undefined when the action has no key, or a two-step one.
  */
-export function terminalPasteAccelerator(isMac: boolean, keyboardShortcutsEnabled: boolean): string | undefined {
-  if (isMac) return 'Cmd+V';
-  return keyboardShortcutsEnabled ? 'Ctrl+V' : undefined;
+export function terminalActionAccelerator(chord: string | null, isMac: boolean): string | undefined {
+  if (!chord || chord.includes(' ')) return undefined;
+  return chord.split('+').map((part) => {
+    if (part === 'mod') return isMac ? 'Cmd' : 'Ctrl';
+    if (part === 'ctrl') return 'Ctrl';
+    if (part === 'alt') return 'Alt';
+    if (part === 'shift') return 'Shift';
+    return ACCELERATOR_KEYS.get(part) ?? (part.length === 1 ? part.toUpperCase() : part);
+  }).join('+');
 }
 
 export async function copyTerminalText(text: string): Promise<boolean> {

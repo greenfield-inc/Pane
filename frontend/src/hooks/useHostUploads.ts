@@ -17,7 +17,8 @@ interface PanelUploads {
   controllers: Map<string, AbortController>;
   /** What finished while the terminal was away (a path, or why a copy failed), pasted when it is back. */
   waiting: string[];
-  paste: ((text: string) => void) | null;
+  /** The mounted terminals showing this panel (its tab, a Mission Control tile); the newest one is pasted into. */
+  pastes: Array<(text: string) => void>;
 }
 
 const NO_ITEMS: HostUploadItem[] = [];
@@ -27,7 +28,7 @@ const listeners = new Set<() => void>();
 function panelUploads(panelId: string): PanelUploads {
   let entry = panels.get(panelId);
   if (!entry) {
-    entry = { items: [], controllers: new Map(), waiting: [], paste: null };
+    entry = { items: [], controllers: new Map(), waiting: [], pastes: [] };
     panels.set(panelId, entry);
   }
   return entry;
@@ -43,7 +44,8 @@ function setItems(panelId: string, update: (items: HostUploadItem[]) => HostUplo
 function deliver(panelId: string, text: string): void {
   const entry = panels.get(panelId);
   if (!entry) return;
-  if (entry.paste) entry.paste(text);
+  const paste = entry.pastes[entry.pastes.length - 1];
+  if (paste) paste(text);
   else entry.waiting.push(text);
 }
 
@@ -96,10 +98,11 @@ export async function uploadToTerminal(panelId: string, files: readonly File[], 
 /** Pastes into the mounted terminal: first what finished while it was away, then each copy as it lands. Returns the detach. */
 export function attachTerminalPaste(panelId: string, paste: (text: string) => void): () => void {
   const entry = panelUploads(panelId);
-  entry.paste = paste;
+  entry.pastes.push(paste);
   for (const text of entry.waiting.splice(0)) paste(text);
   return () => {
-    if (entry.paste === paste) entry.paste = null;
+    const index = entry.pastes.lastIndexOf(paste);
+    if (index !== -1) entry.pastes.splice(index, 1);
   };
 }
 

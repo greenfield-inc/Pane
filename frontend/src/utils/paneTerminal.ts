@@ -1,0 +1,178 @@
+/**
+ * The one way Pane builds an xterm terminal for a PTY.
+ *
+ * The terminal tab, a Mission Control tile and the remote web terminal all
+ * call `createPaneTerminal`, so each gets the same keyboard options and the
+ * same key handler: the terminal key policy
+ * (shared/terminal/terminalKeyPolicy.ts) decides who gets a key, and this
+ * module carries the decision out. A view supplies a `PaneTerminalHost`: what
+ * it knows (settings, whether a full-screen program is running) and how it
+ * copies, pastes, clears and sends input.
+ *
+ * This module imports no store, so the remote web app can use it. The desktop
+ * app's host pieces are in `paneTerminalDesktop.ts`.
+ */
+import { Terminal, type ITerminalInitOnlyOptions, type ITerminalOptions } from '@xterm/xterm';
+import type { TerminalActionBindings } from '../../../shared/utils/keyboardBindings';
+import type { KeyboardEventLike } from '../../../shared/utils/keyboardChords';
+import {
+  NO_PANE_CLAIMS,
+  TERMINAL_NEWLINE_SEQUENCE,
+  resolveTerminalKey,
+  type TerminalAction,
+  type TerminalKeyDecision,
+  type TerminalKeyboardSettings,
+  type TerminalPlatform,
+} from '../../../shared/terminal/terminalKeyPolicy';
+import { terminalCapabilityOptions } from './terminalCapabilities';
+
+/** The part of a DOM key event the terminal reads: xterm passes keydown, keypress and keyup. */
+export interface TerminalKeyEvent extends KeyboardEventLike {
+  type: string;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+/** Pane's hotkey registry, as the terminal needs it. */
+export interface PaneKeyRegistry {
+  /** An enabled Pane command answers to the key now, or the key starts or finishes a two-step key. */
+  isCommandEnabled(event: KeyboardEventLike): boolean;
+  /** The key is a Pane key that leaves a full-screen program. */
+  isReleasableFromTui(event: KeyboardEventLike): boolean;
+  isSequencePending(): boolean;
+  /** The key is the first step of an enabled two-step key. */
+  startsSequence(event: KeyboardEventLike): boolean;
+  /** Waits for the second step; `onUnmatched` runs when none comes. */
+  armSequence(event: KeyboardEventLike, onUnmatched: () => void): void;
+}
+
+interface PaneTerminalState {
+  shortcutsEnabled: boolean;
+  isTuiActive: boolean;
+  isCliPanel: boolean;
+  findOpen: boolean;
+}
+
+export interface PaneTerminalHost {
+  platform: TerminalPlatform;
+  /** Null where there is no hotkey registry (the remote web app): no key is Pane's. */
+  registry: PaneKeyRegistry | null;
+  /** The key each terminal action answers to now. */
+  bindings(): TerminalActionBindings;
+  state(): PaneTerminalState;
+  copySelection(text: string): void;
+  /**
+   * Reads the clipboard and pastes it. Returns false when it cannot read the
+   * clipboard here; the key is then left to the browser, whose paste event
+   * xterm (or the view's paste listener) handles.
+   */
+  paste(): boolean;
+  clear(): void;
+  sendInput(data: string): void;
+  /**
+   * The view's own rule, asked before the policy. True gives the key to
+   * xterm, false withholds it, undefined defers to the policy.
+   */
+  intercept?(event: TerminalKeyEvent): boolean | undefined;
+  /** Sees every decision the policy makes, before it is carried out. */
+  onDecision?(event: TerminalKeyEvent, decision: TerminalKeyDecision): void;
+}
+
+export type PaneTerminalKeyboard = TerminalKeyboardSettings;
+
+type KeyboardOptions = Pick<ITerminalOptions, 'allowProposedApi' | 'vtExtensions' | 'macOptionIsMeta'>;
+
+/** The xterm options the keyboard settings decide. Used at construction and to apply a changed setting live. */
+export function paneTerminalKeyboardOptions(keyboard: PaneTerminalKeyboard): KeyboardOptions {
+  return {
+    ...terminalCapabilityOptions(keyboard.kittyKeyboard),
+    macOptionIsMeta: false,
+  };
+}
+
+/** Applies changed keyboard settings to a terminal that is already open. */
+export function applyPaneTerminalKeyboard(terminal: Pick<Terminal, 'options'>, keyboard: PaneTerminalKeyboard): void {
+  const { vtExtensions, macOptionIsMeta } = paneTerminalKeyboardOptions(keyboard);
+  terminal.options.vtExtensions = { ...terminal.options.vtExtensions, ...vtExtensions };
+  terminal.options.macOptionIsMeta = macOptionIsMeta;
+}
+
+type SelectionSource = Pick<Terminal, 'hasSelection' | 'getSelection'>;
+
+function runAction(action: TerminalAction, terminal: SelectionSource, host: PaneTerminalHost): void {
+  switch (action) {
+    case 'copy':
+      if (terminal.hasSelection()) host.copySelection(terminal.getSelection());
+      return;
+    case 'paste':
+      host.paste();
+      return;
+    case 'clear':
+      host.clear();
+      return;
+    case 'newline':
+      host.sendInput(TERMINAL_NEWLINE_SEQUENCE);
+  }
+}
+
+/**
+ * xterm's custom key handler: true lets xterm encode the key for the program,
+ * false withholds it. Exported for tests; views get it from `createPaneTerminal`.
+ */
+export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSource, host: PaneTerminalHost): boolean {
+  const own = host.intercept?.(event);
+  if (own !== undefined) return own;
+
+  const { registry } = host;
+  const decision = resolveTerminalKey(event, {
+    platform: host.platform,
+    bindings: host.bindings(),
+    ...host.state(),
+    pane: registry
+      ? {
+        commandEnabled: registry.isCommandEnabled(event),
+        releasableFromTui: registry.isReleasableFromTui(event),
+        sequencePending: registry.isSequencePending(),
+      }
+      : NO_PANE_CLAIMS,
+  });
+  host.onDecision?.(event, decision);
+
+  if (decision.owner === 'program') {
+    if (decision.keepFromPane) event.stopPropagation();
+    return true;
+  }
+  if (decision.owner !== 'terminal' || event.type !== 'keydown') return false;
+
+  const { action } = decision;
+  // The action's key may also start a two-step key (⌘K ⌘M beside ⌘K to
+  // clear): wait for the second step, and act only when none comes (D-250).
+  if (registry?.startsSequence(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+    registry.armSequence(event, () => runAction(action, terminal, host));
+    return false;
+  }
+  if (action === 'paste') {
+    // Preventing the default stops the browser's own paste event, which would paste a second time.
+    if (host.paste()) event.preventDefault();
+    return false;
+  }
+  event.preventDefault();
+  runAction(action, terminal, host);
+  return false;
+}
+
+/**
+ * Builds a terminal with Pane's keyboard options and key handler. `options`
+ * are the view's own (font, theme, size); the keyboard options win over them.
+ */
+export function createPaneTerminal(
+  options: ITerminalOptions & ITerminalInitOnlyOptions,
+  keyboard: PaneTerminalKeyboard,
+  host: PaneTerminalHost,
+): Terminal {
+  const terminal = new Terminal({ ...options, ...paneTerminalKeyboardOptions(keyboard) });
+  terminal.attachCustomKeyEventHandler(event => handleTerminalKey(event, terminal, host));
+  return terminal;
+}

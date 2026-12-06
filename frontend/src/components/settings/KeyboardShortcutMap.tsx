@@ -136,6 +136,7 @@ export function KeyboardShortcutMap({
                           chord={row.effectiveChord}
                           defaultChord={row.defaultChord}
                           customized={row.state !== 'default'}
+                          terminalAction={row.scope === 'terminal'}
                           describedBy={conflictText ? statusId : undefined}
                           onRecord={(chord) => setOverride(row.id, chord)}
                           onUnassign={() => setOverride(row.id, null)}

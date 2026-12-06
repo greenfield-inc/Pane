@@ -3,6 +3,7 @@ import {
   chordForPlatform,
   chordFromElectronInput,
   chordFromKeyboardEvent,
+  layoutKey,
   parseChord,
 } from '../../../shared/utils/keyboardChords';
 
@@ -67,6 +68,34 @@ describe('keyboard chord grammar', () => {
     expect(chordFromKeyboardEvent(domEvent({ key: 'å', code: 'KeyA', altKey: true }), 'mac')).toBe('mod+alt+a');
     expect(chordFromKeyboardEvent(domEvent({ key: 'P', code: 'KeyR', shiftKey: true }), 'mac')).toBe('mod+shift+p');
     expect(chordFromKeyboardEvent(domEvent({ altKey: true, getModifierState: key => key === 'AltGraph' }), 'mac')).toBe('');
+  });
+
+  it('matches a letter by the character typed, or by US position when it is not ASCII (Kitty\'s rule)', () => {
+    const ctrl = (key: string, code: string, shiftKey = false) =>
+      chordFromKeyboardEvent(domEvent({ key, code, metaKey: false, ctrlKey: true, shiftKey }), 'other');
+    // Russian: the C key types "с" (U+0441), V types "м", B types "и".
+    expect(ctrl('с', 'KeyC')).toBe('mod+c');
+    expect(ctrl('м', 'KeyV')).toBe('mod+v');
+    expect(ctrl('С', 'KeyC', true)).toBe('mod+shift+c');
+    expect(chordFromKeyboardEvent(domEvent({ key: 'и', code: 'KeyB' }), 'mac')).toBe('mod+b');
+    // Greek and Hebrew likewise.
+    expect(ctrl('ψ', 'KeyC')).toBe('mod+c');
+    expect(ctrl('ה', 'KeyV')).toBe('mod+v');
+    // German "ö" is on the US ";" key, French "é" on the 2 key.
+    expect(ctrl('ö', 'Semicolon')).toBe('mod+;');
+    expect(ctrl('é', 'Digit2')).toBe('mod+2');
+    // Dvorak and AZERTY keep the letter printed on the key, wherever it sits.
+    expect(ctrl('c', 'KeyI')).toBe('mod+c');
+    expect(ctrl('v', 'Period')).toBe('mod+v');
+    expect(ctrl('V', 'Period', true)).toBe('mod+shift+v');
+    expect(ctrl('a', 'KeyQ')).toBe('mod+a');
+    // A non-ASCII character from a key with no US name keeps the character.
+    expect(ctrl('ß', 'IntlRo')).toBe('mod+ß');
+    expect(layoutKey('Enter', 'Enter')).toBe('Enter');
+    expect(layoutKey('л', 'KeyK')).toBe('k');
+    expect(layoutKey('K', 'KeyK')).toBe('k');
+    // Electron's input events (browser-tab forwarding) follow the same rule.
+    expect(chordFromElectronInput({ key: 'с', code: 'KeyC', control: true, meta: false, alt: false, shift: false }, 'other')).toBe('mod+c');
   });
 
   it('returns no chord for a modifier going down', () => {

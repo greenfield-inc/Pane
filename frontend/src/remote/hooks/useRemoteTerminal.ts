@@ -1,7 +1,7 @@
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged } from '../../utils/ownerTerminalGrid';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Terminal } from '@xterm/xterm';
+import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { RemotePaneConnectionStatus } from '../../../../shared/types/remoteDaemon';
@@ -12,6 +12,11 @@ import { terminalSnapshotText } from '../../../../shared/remoteClient/terminalSn
 import { terminalOutputByteLength } from '../../utils/terminalRestore';
 import { useCaretResting } from '../../services/caretRest';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
+import { createPaneTerminal } from '../../utils/paneTerminal';
+import { rendererKeyboardPlatform, rendererTerminalPlatform } from '../../utils/platformUtils';
+import { resolveTerminalActionBindings } from '../../../../shared/utils/keyboardBindings';
+import { copyTerminalText } from '../../utils/terminalClipboard';
+import { TERMINAL_KEYBOARD_DEFAULTS } from '../../../../shared/terminal/terminalKeyPolicy';
 
 interface UseRemoteTerminalOptions {
   adapter: RemoteRuntimeAdapter;
@@ -71,6 +76,11 @@ export function useRemoteTerminal({
     }
   }, [adapter, panel.id]);
 
+  const isCliPanelRef = useCommittedRef(decodeOptionalBoundary(
+    panel.state?.customState,
+    boundary.object({ isCliPanel: boundary.optional(boundary.boolean) }),
+  )?.isCliPanel === true);
+
   const resetTerminal = () => {
     terminalRef.current?.clear();
     terminalRef.current?.focus();
@@ -78,6 +88,8 @@ export function useRemoteTerminal({
       setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Failed to reset terminal' });
     });
   };
+
+  const resetTerminalRef = useCommittedRef(resetTerminal);
 
   const scrollLines = useCallback((amount: number) => {
     terminalRef.current?.scrollLines(amount);
@@ -127,8 +139,12 @@ export function useRemoteTerminal({
     const container = containerRef.current;
     if (!container) return;
 
-    const terminal = new Terminal({
-      allowProposedApi: true,
+    // The shared builder: the same keyboard options and key policy as the
+    // desktop terminal. This web app has no settings transport and no hotkey
+    // registry, so the keys and keyboard settings are the defaults, and no key
+    // is a Pane command.
+    const bindings = resolveTerminalActionBindings({}, rendererKeyboardPlatform());
+    const terminal: Terminal = createPaneTerminal({
       convertEol: true,
       disableStdin: isReadOnlyHost(),
       cursorBlink: !caretRestingRef.current,
@@ -140,6 +156,27 @@ export function useRemoteTerminal({
       minimumContrastRatio: 4.5,
       cursorInactiveStyle: isReadOnlyHost() ? 'none' : 'outline',
       theme: terminalTheme(isReadOnlyHost()),
+    }, TERMINAL_KEYBOARD_DEFAULTS, {
+      platform: rendererTerminalPlatform(),
+      registry: null,
+      bindings: () => bindings,
+      state: () => ({
+        shortcutsEnabled: true,
+        isTuiActive: terminal.buffer.active.type === 'alternate',
+        isCliPanel: isCliPanelRef.current,
+        findOpen: false,
+      }),
+      copySelection: text => {
+        void copyTerminalText(text).catch(() => {});
+      },
+      // The browser's own paste event reaches xterm, which pastes the text
+      // (bracketed when the program asked): reading the clipboard from a web
+      // page would ask for permission, and is not offered over plain http.
+      paste: () => false,
+      clear: () => resetTerminalRef.current(),
+      sendInput: data => {
+        if (connectedRef.current) void sendInput(data).catch(() => {});
+      },
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);

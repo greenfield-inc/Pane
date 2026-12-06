@@ -1,7 +1,8 @@
 import type { ContextMenuEntry } from '../../../../shared/types/contextMenu';
 import { boundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
 import { resolveTerminalPath, type TerminalFilePath } from './resolveTerminalPath';
-import { terminalCopyAccelerator, terminalPasteAccelerator } from '../../utils/terminalClipboard';
+import { terminalActionAccelerator } from '../../utils/terminalClipboard';
+import type { TerminalActionBindings } from '../../../../shared/utils/keyboardBindings';
 
 const URL_PATTERN = /https?:\/\/[^\s<>"{}|\\^`[\]]+/;
 
@@ -52,8 +53,8 @@ export interface TerminalContextMenuContext {
   notesEnabled: boolean;
   isRemoteMode: boolean;
   isMac: boolean;
-  /** Off macOS, Ctrl+V pastes only while Pane keyboard shortcuts are on. */
-  keyboardShortcutsEnabled: boolean;
+  /** The terminal's copy and paste keys now, shown beside the menu items. */
+  bindings: Pick<TerminalActionBindings, 'terminal-copy' | 'terminal-paste' | 'terminal-paste-alternate'>;
 }
 
 /**
@@ -62,7 +63,7 @@ export interface TerminalContextMenuContext {
  * selected text.
  */
 export function terminalContextMenuEntries(context: TerminalContextMenuContext): ContextMenuEntry[] {
-  const { selection, targets, hasSession, notesEnabled, isRemoteMode, isMac, keyboardShortcutsEnabled } = context;
+  const { selection, targets, hasSession, notesEnabled, isRemoteMode, isMac, bindings } = context;
   const hasSelection = selection.length > 0;
   const item = (id: TerminalContextMenuAction, label: string, enabled = true): ContextMenuEntry =>
     ({ type: 'item', id, label, enabled });
@@ -80,8 +81,8 @@ export function terminalContextMenuEntries(context: TerminalContextMenuContext):
   const lookUpText = isMac ? selection.trim() : '';
   const entries: ContextMenuEntry[] = [
     ...(lookUpText ? [{ type: 'look-up', id: 'look-up', text: lookUpText } as const, { type: 'separator' } as const] : []),
-    { type: 'item', id: 'copy', label: 'Copy', enabled: hasSelection, accelerator: terminalCopyAccelerator(isMac) },
-    { type: 'paste', id: 'paste', label: 'Paste', enabled: true, accelerator: terminalPasteAccelerator(isMac, keyboardShortcutsEnabled) },
+    { type: 'item', id: 'copy', label: 'Copy', enabled: hasSelection, accelerator: terminalActionAccelerator(bindings['terminal-copy'], isMac) },
+    { type: 'paste', id: 'paste', label: 'Paste', enabled: true, accelerator: terminalActionAccelerator(bindings['terminal-paste'] ?? bindings['terminal-paste-alternate'], isMac) },
     { type: 'separator' },
     item('select-all', 'Select All'),
   ];

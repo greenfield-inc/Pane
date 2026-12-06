@@ -4,6 +4,7 @@ import {
   KEYBOARD_SHORTCUT_CATALOG,
   scopesOverlap,
   type ShortcutScope,
+  type TerminalActionId,
 } from '../constants/keyboardShortcuts';
 import { bindingSteps, chordForPlatform, parseChord, type KeyPlatform } from './keyboardChords';
 import {
@@ -121,6 +122,29 @@ export function resolveEffectiveChord(
   return catalogEntry ? defaultChordFor(catalogEntry, platform) : null;
 }
 
+/** The key each terminal action answers to now on `platform` (null when unassigned). */
+export interface TerminalActionBindings {
+  'terminal-copy': string | null;
+  'terminal-paste': string | null;
+  'terminal-paste-alternate': string | null;
+  'terminal-clear': string | null;
+  'terminal-newline': string | null;
+}
+
+export function resolveTerminalActionBindings(
+  overrides: KeyboardShortcutOverrides,
+  platform: KeyPlatform,
+): TerminalActionBindings {
+  const chord = (id: TerminalActionId) => resolveEffectiveChord(id, overrides, platform);
+  return {
+    'terminal-copy': chord('terminal-copy'),
+    'terminal-paste': chord('terminal-paste'),
+    'terminal-paste-alternate': chord('terminal-paste-alternate'),
+    'terminal-clear': chord('terminal-clear'),
+    'terminal-newline': chord('terminal-newline'),
+  };
+}
+
 /** The default binding on `platform`, ignoring overrides. */
 export function resolveDefaultChord(id: string, platform: KeyPlatform): string | null {
   const catalogEntry = getCatalogEntry(id);
@@ -210,9 +234,14 @@ export function collectInterceptionBindings(input: BindingInput): InterceptionBi
   return bindings;
 }
 
-/** Two bindings collide when they are equal or one is the first step of the other. */
-function bindingsCollide(left: string, right: string): boolean {
+/**
+ * Two bindings collide when they are equal or one is the first step of the
+ * other. A terminal action may be the first step of a two-step key: the
+ * terminal waits for the second step and acts only when none comes (D-250).
+ */
+function bindingsCollide(left: string, right: string, terminalAction: boolean): boolean {
   if (left === right) return true;
+  if (terminalAction) return false;
   const leftSteps = bindingSteps(left);
   const rightSteps = bindingSteps(right);
   if (leftSteps.length === rightSteps.length) return false;
@@ -239,7 +268,8 @@ export function findChordConflicts(bindings: readonly ActiveBinding[]): ChordCon
       for (let right = left + 1; right < group.length; right += 1) {
         const a = group[left];
         const b = group[right];
-        if (!scopesOverlap(a.scope, b.scope) || !bindingsCollide(a.chord, b.chord)) continue;
+        const terminalAction = a.scope === 'terminal' || b.scope === 'terminal';
+        if (!scopesOverlap(a.scope, b.scope) || !bindingsCollide(a.chord, b.chord, terminalAction)) continue;
         // Name a prefix collision by the shorter binding, the key that now waits.
         const chord = bindingSteps(a.chord).length <= bindingSteps(b.chord).length ? a.chord : b.chord;
         const ids = conflicts.get(chord) ?? new Set<string>();

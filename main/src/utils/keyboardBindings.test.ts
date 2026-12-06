@@ -5,6 +5,7 @@ import {
   findChordConflicts,
   normalizeKeyboardShortcutOverrides,
   resolveEffectiveChord,
+  resolveTerminalActionBindings,
 } from '../../../shared/utils/keyboardBindings';
 
 describe('keyboard bindings', () => {
@@ -55,7 +56,7 @@ describe('keyboard bindings', () => {
   it('treats a key that starts a two-step key as a conflict', () => {
     expect(findChordConflicts(collectActiveBindings({
       keyPlatform: 'mac', overrides: { 'new-project': 'mod+k' },
-    }))).toEqual([{ chord: 'mod+k', ids: ['new-project', 'open-shortcut-settings', 'zoom-toggle'] }]);
+    }))).toEqual([{ chord: 'mod+k', ids: ['new-project', 'open-shortcut-settings', 'terminal-clear', 'zoom-toggle'] }]);
     expect(findChordConflicts(collectActiveBindings({
       keyPlatform: 'mac', overrides: { 'new-project': 'mod+k mod+x' },
     }))).toEqual([]);
@@ -76,6 +77,45 @@ describe('keyboard bindings', () => {
     expect(findChordConflicts(collectActiveBindings({ keyPlatform: 'mac', overrides: override, customCommands: [{}] }))[0]?.ids)
       .toContain('add-tool-custom-0');
     expect(() => collectActiveBindings({ keyPlatform: 'mac', terminalShortcuts: 'bad', customCommands: {} })).not.toThrow();
+  });
+
+  it('lets a terminal action start a two-step key, but not share a whole key with a command', () => {
+    // Clear Terminal is ⌘K by default, beside ⌘K ⌘S and ⌘K ⌘M: the terminal waits for the second step.
+    for (const keyPlatform of ['mac', 'other'] as const) {
+      expect(findChordConflicts(collectActiveBindings({ keyPlatform }))).toEqual([]);
+    }
+    expect(findChordConflicts(collectActiveBindings({
+      keyPlatform: 'other', overrides: { 'toggle-sidebar': 'mod+v' },
+    }))).toEqual([{ chord: 'mod+v', ids: ['terminal-paste', 'toggle-sidebar'] }]);
+    expect(findChordConflicts(collectActiveBindings({
+      keyPlatform: 'other', overrides: { 'terminal-copy': 'mod+v' },
+    }))).toEqual([{ chord: 'mod+v', ids: ['terminal-copy', 'terminal-paste'] }]);
+  });
+
+  it('resolves the terminal actions\' keys per platform and override', () => {
+    expect(resolveTerminalActionBindings({}, 'mac')).toEqual({
+      'terminal-copy': 'mod+c', 'terminal-paste': 'mod+v', 'terminal-paste-alternate': null,
+      'terminal-clear': 'mod+k', 'terminal-newline': 'shift+Enter',
+    });
+    expect(resolveTerminalActionBindings({}, 'other')).toEqual({
+      'terminal-copy': 'mod+shift+c', 'terminal-paste': 'mod+v', 'terminal-paste-alternate': 'mod+shift+v',
+      'terminal-clear': 'mod+k', 'terminal-newline': 'shift+Enter',
+    });
+    expect(resolveTerminalActionBindings({ 'terminal-paste': null, 'terminal-clear': 'mod+shift+k' }, 'other')).toMatchObject({
+      'terminal-paste': null, 'terminal-clear': 'mod+shift+k',
+    });
+  });
+
+  it('keeps the terminal\'s own keys out of every interception set', () => {
+    // A browser page keeps Ctrl+C and Ctrl+V, and the hotkey registry never treats them as Pane commands.
+    for (const keyPlatform of ['mac', 'other'] as const) {
+      const sets = buildInterceptionSets({ keyPlatform });
+      for (const chord of ['mod+c', 'mod+v', 'mod+shift+c', 'mod+shift+v', 'mod+k', 'shift+Enter']) {
+        expect(sets.bound.has(chord), chord).toBe(false);
+        expect(sets.tuiReleasable.has(chord), chord).toBe(false);
+        expect(sets.webviewForward.has(chord), chord).toBe(false);
+      }
+    }
   });
 
   it('keeps interception mount-independent and lists two-step keys by first step', () => {

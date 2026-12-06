@@ -87,8 +87,8 @@ export interface ReferenceRow {
 }
 
 /**
- * Keys that are not catalog commands: the terminal's, the chat composer's,
- * the sidebar list's and an approval's fixed keys. They cannot be changed,
+ * Keys that are not catalog commands: the chat composer's, the sidebar
+ * list's and an approval's fixed keys. They cannot be changed,
  * except where `follows` or `answerAll` says where their key comes from.
  * The shortcut sheet and Settings › Shortcuts both list them from here.
  */
@@ -111,14 +111,16 @@ export const REFERENCE_ROWS: readonly ReferenceRow[] = [
   { id: 'reference-approvals-filter', label: 'Approvals list: Waiting / Done today (your tab keys)', chord: 'mod+shift+] mod+shift+[', group: 'approvals', follows: ['cycle-tab-next-d', 'cycle-tab-prev-a'] },
   { id: 'reference-approvals-back', label: 'Back to where you were', chord: 'Escape', group: 'approvals' },
   { id: 'reference-answer-all', label: 'Answer all, from any app', chord: 'ctrl+shift+Space', group: 'approvals', answerAll: true },
-  { id: 'reference-terminal-copy', label: 'Copy selection', chord: 'mod+c', group: 'terminal' },
-  { id: 'reference-terminal-paste', label: 'Paste', chord: 'mod+v', group: 'terminal' },
-  { id: 'reference-terminal-clear', label: 'Clear (\u2318K then a key runs a two-step key)', chord: 'mod+k', group: 'terminal' },
   { id: 'reference-sidebar-move', label: 'Move, open, open and stay', chord: 'ArrowDown ArrowUp j k Enter Space', group: 'sidebar' },
   { id: 'reference-sidebar-tree', label: 'Collapse, expand, back', chord: 'ArrowLeft ArrowRight Escape', group: 'sidebar' },
 ];
 
-/** Chords the terminal owns outright; recording one is refused. */
+/**
+ * Chords a Pane command may not take from the terminal: its copy, paste and
+ * clear defaults, and Ctrl+C, the interrupt key. Only a terminal action's own
+ * row may record one (the terminal's rows are in the catalog, so their keys
+ * are changed there).
+ */
 const TERMINAL_RESERVED_CHORDS = new Set(['mod+c', 'mod+v', 'mod+shift+c', 'mod+shift+v', 'mod+k']);
 
 export const SCOPE_LABELS = {
@@ -126,6 +128,7 @@ export const SCOPE_LABELS = {
   'session': 'Pane view',
   'session-panels': 'Pane tabs',
   'usage': 'Usage & Limits',
+  'terminal': 'Focused terminal',
 } satisfies Record<ShortcutScope, string>;
 
 /**
@@ -260,11 +263,14 @@ export type RecordableChordResult = { ok: true } | { ok: false; reason: 'reserve
  * terminal owns (copy, paste, clear) are refused as a whole binding, though
  * ⌘K may start a two-step key.
  */
-export function isRecordableChord(chord: string, options: { ownDefault: string | null }): RecordableChordResult {
+export function isRecordableChord(
+  chord: string,
+  options: { ownDefault: string | null; terminalAction?: boolean },
+): RecordableChordResult {
   const steps = bindingSteps(chord);
   const first = steps[0] ?? '';
   if (!first.includes('+') && !/^F\d{1,2}$/.test(first)) return { ok: false, reason: 'bare-navigation-key' };
-  if (chord !== options.ownDefault && steps.length === 1 && TERMINAL_RESERVED_CHORDS.has(chord)) {
+  if (!options.terminalAction && chord !== options.ownDefault && steps.length === 1 && TERMINAL_RESERVED_CHORDS.has(chord)) {
     return { ok: false, reason: 'reserved-by-terminal' };
   }
   return { ok: true };

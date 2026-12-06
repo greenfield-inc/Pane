@@ -31,6 +31,8 @@ interface KeyRecordingOptions {
   recording: boolean;
   /** The command's default: recording it resets instead of storing a copy. */
   defaultChord: string | null;
+  /** The row is a terminal action, which may take the keys reserved for the terminal. */
+  terminalAction?: boolean;
   /** Ends recording with a message for the status line. */
   finish: (message: string) => void;
   setStatus: (message: string) => void;
@@ -60,8 +62,8 @@ export function useKeyRecording(options: KeyRecordingOptions): void {
     let firstStep: string | null = null;
     let waitTimer: ReturnType<typeof setTimeout> | null = null;
     const commit = (binding: string) => {
-      const { defaultChord: ownDefault, onRecord: record, onReset: reset } = latest.current;
-      const recordable = isRecordableChord(binding, { ownDefault });
+      const { defaultChord: ownDefault, terminalAction, onRecord: record, onReset: reset } = latest.current;
+      const recordable = isRecordableChord(binding, { ownDefault, terminalAction });
       if (!recordable.ok) {
         firstStep = null;
         setStatus(RECORDER_COPY[recordable.reason]);

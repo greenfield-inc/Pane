@@ -12,7 +12,11 @@
 import { chordForPlatform, parseChord, type KeyPlatform } from '../utils/keyboardChords';
 import { CONFIGURED_AGENT_IDS, configuredAgent, type ConfiguredAgentId } from '../agents';
 
-export type ShortcutScope = 'app' | 'session' | 'session-panels' | 'usage';
+/**
+ * `terminal` is a focused terminal: its actions are run by the terminal key
+ * policy (shared/terminal/terminalKeyPolicy.ts), not the hotkey registry.
+ */
+export type ShortcutScope = 'app' | 'session' | 'session-panels' | 'usage' | 'terminal';
 export type ShortcutCategory =
   | 'navigation'
   | 'session'
@@ -23,7 +27,8 @@ export type ShortcutCategory =
   | 'debug'
   | 'shortcuts'
   | 'approvals'
-  | 'controller';
+  | 'controller'
+  | 'terminal';
 
 type Digit1to9 = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 type CustomSlot = '0' | '1' | '2' | '3';
@@ -42,6 +47,16 @@ export type ScrollSurfaceId =
 export function agentTerminalShortcutId(id: ConfiguredAgentId): AgentTerminalShortcutId {
   return `add-tool-terminal-${id}`;
 }
+
+/**
+ * What a focused terminal does itself with a key, instead of sending it to
+ * the program. Rows in the catalog like any command, so each can be rebound
+ * or unassigned (the key then goes to the program).
+ */
+export const TERMINAL_ACTION_IDS = [
+  'terminal-copy', 'terminal-paste', 'terminal-paste-alternate', 'terminal-clear', 'terminal-newline',
+] as const;
+export type TerminalActionId = typeof TERMINAL_ACTION_IDS[number];
 
 const STATIC_SHORTCUT_IDS = [
   'open-command-palette', 'toggle-sidebar', 'open-settings', 'focus-sidebar',
@@ -69,6 +84,7 @@ const STATIC_SHORTCUT_IDS = [
   'controller-focus-up', 'controller-focus-down', 'controller-focus-left', 'controller-focus-right',
   'controller-activate', 'controller-back', 'controller-switch-column', 'dictate-hold', 'send-draft',
   'open-key-pad', 'jump-to-bottom', 'next-needs-you', 'open-recent', 'show-controller-help',
+  ...TERMINAL_ACTION_IDS,
 ] as const;
 
 export type StaticKeyboardShortcutId = typeof STATIC_SHORTCUT_IDS[number];
@@ -143,7 +159,7 @@ const APP_ENTRIES: readonly ShortcutCatalogEntry[] = [
   nav({ id: 'previous-machine', label: 'Previous Machine', category: 'machines', scope: 'app', defaultChord: 'mod+ctrl+[', defaultChordOther: 'mod+alt+shift+[' }),
   nav({ id: 'toggle-all-machines', label: 'Toggle All Machines and Last Machine', category: 'machines', scope: 'app', defaultChord: 'mod+ctrl+0', defaultChordOther: 'mod+alt+shift+0' }),
   // Find keys reach Pane from browser tabs through their own rule
-  // (webviewKeyForwarding.ts), and from the terminal through terminalKeyHandling.
+  // (webviewKeyForwarding.ts), and from the terminal through the terminal key policy.
   entry({ id: 'find-in-tab', label: 'Find', category: 'tabs', scope: 'app', defaultChord: 'mod+f', forwardFromWebview: false }),
   entry({ id: 'find-next', label: 'Find Next', category: 'tabs', scope: 'app', defaultChord: 'mod+g', forwardFromWebview: false }),
   entry({ id: 'find-previous', label: 'Find Previous', category: 'tabs', scope: 'app', defaultChord: 'mod+shift+g', forwardFromWebview: false }),
@@ -227,6 +243,31 @@ const CONTROLLER_ENTRIES: readonly ShortcutCatalogEntry[] = [
   controllerCommand('show-controller-help', 'Show Controller Buttons'),
 ];
 
+/**
+ * A terminal action. The terminal key policy reads its key, so it is in none
+ * of the interception sets: a browser page keeps Ctrl+C and Ctrl+V, and the
+ * hotkey registry never sees these as Pane commands.
+ */
+function terminalAction(id: TerminalActionId, label: string, defaultChord: string | null, defaultChordOther?: string | null): ShortcutCatalogEntry {
+  return entry({
+    id, label, category: 'terminal', scope: 'terminal', defaultChord,
+    ...(defaultChordOther !== undefined && { defaultChordOther }),
+    releaseFromTerminal: false, releaseInTui: false, forwardFromWebview: false,
+  });
+}
+
+const TERMINAL_ENTRIES: readonly ShortcutCatalogEntry[] = [
+  // Ctrl+C stays the interrupt key off macOS, so copy takes Shift there.
+  terminalAction('terminal-copy', 'Copy Selection', 'mod+c', 'mod+shift+c'),
+  terminalAction('terminal-paste', 'Paste', 'mod+v'),
+  // Linux terminals paste with Ctrl+Shift+V; Windows Terminal answers to both.
+  terminalAction('terminal-paste-alternate', 'Paste (second key)', null, 'mod+shift+v'),
+  // ⌘K on macOS, where Ctrl+K stays readline's kill-line. A two-step key may start with it (D-250).
+  terminalAction('terminal-clear', 'Clear Terminal', 'mod+k'),
+  // Sends Escape then Return, which agent prompts read as a new line.
+  terminalAction('terminal-newline', 'New Line in an Agent Prompt', 'shift+Enter'),
+];
+
 const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 const panelEntries = digits.map(digit => entry({
   id: `panel-tab-${digit}`,
@@ -261,6 +302,7 @@ export const KEYBOARD_SHORTCUT_CATALOG = [
   ...SESSION_ENTRIES,
   ...SCROLL_ENTRIES,
   ...CONTROLLER_ENTRIES,
+  ...TERMINAL_ENTRIES,
   ...panelEntries,
   ...switchEntries,
   ...customEntries,
@@ -317,6 +359,10 @@ export function normalizeEnvironmentPlatform(platform: string): string {
 
 export function isDynamicShortcutId(id: string): id is `terminal-shortcut-${string}` {
   return id.startsWith('terminal-shortcut-');
+}
+
+export function isTerminalActionId(id: string): id is TerminalActionId {
+  return TERMINAL_ACTION_IDS.some(actionId => actionId === id);
 }
 
 export function scopesOverlap(left: ShortcutScope, right: ShortcutScope): boolean {

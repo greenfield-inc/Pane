@@ -177,6 +177,20 @@ export function keyFromCode(code: string): string | null {
   return PUNCTUATION_BY_CODE.get(code) ?? null;
 }
 
+/**
+ * The key a press is matched by on any keyboard layout (Kitty's rule): the
+ * character the layout types, or, when that is not an ASCII character, the
+ * key at that position on a US keyboard. So Dvorak and AZERTY match the
+ * letter printed on the key, and Russian, Greek or Hebrew layouts, which
+ * print no Latin letter, match by position (Ctrl+С on the C key is Ctrl+C).
+ * Named keys (Enter, ArrowUp) are returned unchanged.
+ */
+export function layoutKey(key: string, code: string): string {
+  if (key.length !== 1) return key;
+  if (key.charCodeAt(0) <= 0x7f) return key.toLowerCase();
+  return keyFromCode(code) ?? key.toLowerCase();
+}
+
 interface PressedModifiers {
   mod: boolean;
   ctrl: boolean;
@@ -198,10 +212,13 @@ function chordFromParts(key: string, code: string, modifiers: PressedModifiers):
   // other layouts (Dvorak, AZERTY) match the letter printed on the key.
   const physical = keyFromCode(code);
   const physicalIsLetter = /^Key[A-Z]$/.test(code);
-  const codeKey = modifiers.alt || ((modifiers.shift || modifiers.ctrl) && !physicalIsLetter)
+  // A letter typed from a punctuation position (Dvorak's V is on the US "."
+  // key) is still that letter under Shift.
+  const typedLetter = /^[a-z]$/i.test(key);
+  const codeKey = modifiers.alt || ((modifiers.shift || modifiers.ctrl) && !physicalIsLetter && !typedLetter)
     ? physical
     : null;
-  let normalizedKey = codeKey ?? (key.length === 1 ? key.toLowerCase() : key);
+  let normalizedKey = codeKey ?? layoutKey(key, code);
   if (code === 'Backslash' || code === 'IntlBackslash') normalizedKey = '\\';
   if (code === 'Space') normalizedKey = 'Space';
   const namedKey = canonicalKey(normalizedKey);
