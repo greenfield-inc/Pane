@@ -1,9 +1,10 @@
 import { execFile } from 'child_process';
+import fsPromises from 'fs/promises';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { promisify } from 'util';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PaneError } from '../../../../shared/paneError';
 import { sourceLabel } from '../../../../shared/types/pluginManagement';
 import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm, runAgentFarm, type AgentFarmRunner } from './bundledAgentFarm';
@@ -253,6 +254,43 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     await a.editor.returnToSource('orchestra');
     expect(snapshot(root)).toEqual(installed);
     expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.managedBy).toBe('plugin');
+  });
+
+  it('Go back keeps your copy when its receipt can\'t be moved aside, and keeps the copy set aside when even putting it back fails (review MF-3)', async () => {
+    const { checkout } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    await installOrchestra(a.paneDir, checkout);
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    const root = path.join(configRoot, 'plugins', 'orchestra');
+    const receipt = path.join(configRoot, '.plugins', 'orchestra.json');
+    // A fork made from your edits on the first run goes back through installFromSource and installSetAside.
+    writeFileSync(path.join(root, OVERSEER), readFileSync(path.join(root, OVERSEER), 'utf8').replace('APPLE', 'EDITED'));
+    await a.host.migrate();
+    const yours = snapshot(root);
+    const receiptBytes = readFileSync(receipt, 'utf8');
+
+    const rename = fsPromises.rename.bind(fsPromises);
+    const failing = { into: false };
+    // The receipt held open (Windows EBUSY): its move aside, the second rename, fails; with `into`,
+    // so does moving the plugin back.
+    const spy = vi.spyOn(fsPromises, 'rename').mockImplementation(async (from, to) => {
+      if (String(from) === receipt || (failing.into && String(to) === root)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return rename(from, to);
+    });
+    try {
+      await expect(a.editor.returnToSource('orchestra')).rejects.toMatchObject({ code: 'PROFILE_RETURN_FAILED' });
+      expect(snapshot(root)).toEqual(yours);
+      expect(readFileSync(receipt, 'utf8')).toBe(receiptBytes);
+      expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('me');
+
+      failing.into = true;
+      const refused = await a.editor.returnToSource('orchestra').then(() => undefined, (error: unknown) => error);
+      expect(refused).toMatchObject({ code: 'PROFILE_RETURN_ROLLBACK' });
+      const kept = /kept in (\S+)\./.exec(refused instanceof Error ? refused.message : '')?.[1] ?? '';
+      expect(snapshot(path.join(kept, 'plugin'))).toEqual(yours);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('a plugin with no source has nowhere to go back to', async () => {

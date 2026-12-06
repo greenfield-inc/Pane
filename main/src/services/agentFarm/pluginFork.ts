@@ -271,7 +271,7 @@ async function installFromSource(context: PluginForkContext, plugin: string, sou
       const reason = decodeOptionalBoundary(error, stderrSchema)?.stderr.trim().split('\n').at(-1) || reasonOf(error);
       throw new PaneError('PROFILE_RETURN_FAILED', `Agent Farm couldn't pack ${plugin} from its source: ${reason}. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
     }
-    await installSetAside(context, plugin, packed, work);
+    await installSetAside(context, plugin, packed);
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => undefined);
     await fs.rmdir(path.join(context.configRoot, 'drafts')).catch(() => undefined);
@@ -288,7 +288,7 @@ async function reinstallInPlace(context: PluginForkContext, plugin: string): Pro
       await fs.mkdir(path.dirname(path.join(staged, file)), { recursive: true });
       await fs.copyFile(path.join(root, file), path.join(staged, file));
     }
-    await installSetAside(context, plugin, staged, work);
+    await installSetAside(context, plugin, staged);
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => undefined);
     await fs.rmdir(path.join(context.configRoot, 'drafts')).catch(() => undefined);
@@ -296,27 +296,44 @@ async function reinstallInPlace(context: PluginForkContext, plugin: string): Pro
 }
 
 /**
- * `agent-farm plugin install <packed>` with the plugin and its receipt set aside in `work` first, so
- * the install starts clean (an edited file would make Agent Farm refuse it), and put back on failure.
+ * `agent-farm plugin install <packed>` with the plugin and its receipt set aside first, so the
+ * install starts clean (an edited file would make Agent Farm refuse it), and put back on failure.
+ * Both moves are inside that rollback (review MF-3): a receipt that can't be moved puts the plugin
+ * back. The copy set aside lives in its own folder in drafts/, never the caller's `work` (which is
+ * removed); if even putting it back fails, it stays there and the error names it, as sync does.
  */
-async function installSetAside(context: PluginForkContext, plugin: string, packed: string, work: string): Promise<void> {
+async function installSetAside(context: PluginForkContext, plugin: string, packed: string): Promise<void> {
   const bundle = context.bundle;
   if (!bundle) throw new PaneError('AGENT_FARM_MISSING', 'This Pane build does not include Agent Farm, so it can\'t put a plugin back from its source.', 'Reinstall Pane from runpane.com.');
   const root = pluginRoot(context.configRoot, plugin);
   const receipt = path.join(context.configRoot, '.plugins', `${plugin}.json`);
-  const aside = { plugin: path.join(work, 'plugin'), receipt: path.join(work, 'receipt.json') };
+  const backup = path.join(context.configRoot, 'drafts', `.previous-${plugin}-${randomBytes(4).toString('hex')}`);
+  const aside = { plugin: path.join(backup, 'plugin'), receipt: path.join(backup, 'receipt.json') };
   const moved = { plugin: false, receipt: false };
-  if (await present(root)) { await fs.rename(root, aside.plugin); moved.plugin = true; }
-  if (await present(receipt)) { await fs.rename(receipt, aside.receipt); moved.receipt = true; }
+  let setAside = false;
   try {
+    await fs.mkdir(backup, { recursive: true });
+    if (await present(root)) { await fs.rename(root, aside.plugin); moved.plugin = true; }
+    if (await present(receipt)) { await fs.rename(receipt, aside.receipt); moved.receipt = true; }
+    setAside = true;
     await (context.run ?? runAgentFarm)(bundledAgentFarmProcess(bundle, ['plugin', 'install', packed], context.configRoot));
   } catch (error) {
-    await fs.rm(root, { recursive: true, force: true });
-    await fs.rm(receipt, { force: true });
-    if (moved.plugin) await fs.rename(aside.plugin, root);
-    if (moved.receipt) await fs.rename(aside.receipt, receipt);
+    try {
+      // Everything live was set aside before the install, so what is there now is the install's.
+      if (setAside) {
+        await fs.rm(root, { recursive: true, force: true });
+        await fs.rm(receipt, { force: true });
+      }
+      if (moved.plugin) await fs.rename(aside.plugin, root);
+      if (moved.receipt) await fs.rename(aside.receipt, receipt);
+    } catch (rollback) {
+      throw new PaneError('PROFILE_RETURN_ROLLBACK', `${plugin} didn't go back (${reasonOf(error)}), and putting your copy back failed too (${reasonOf(rollback)}). Your copy is kept in ${backup}.`, `Move ${aside.plugin} back to ${root}, then restart Pane.`);
+    }
+    await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined);
     if (error instanceof PaneError) throw error;
+    if (!setAside) throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't set ${plugin} aside to put back its source: ${reasonOf(error)}. Your copy is as it was.`, 'Close any program using the plugin\'s files, then try again.');
     const reason = decodeOptionalBoundary(error, stderrSchema)?.stderr.trim().split('\n').at(-1) || reasonOf(error);
     throw new PaneError('PROFILE_RETURN_FAILED', `Agent Farm refused ${plugin} from its source: ${reason}. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
   }
+  await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined);
 }
