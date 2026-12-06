@@ -103,6 +103,31 @@ export function paneTerminalKeyboardOptions(keyboard: PaneTerminalKeyboard): Key
 interface KeyboardState {
   keyboard: PaneTerminalKeyboard;
   optionKeys: OptionKeysHeld;
+  /** `focusMoves` when `optionKeys` was last noted. */
+  focusMovesSeen: number;
+}
+
+/**
+ * How many times focus has left an element or the window. An Option key
+ * released while focus is elsewhere (in a launcher opened with Option+Space,
+ * or in another terminal) is never seen by this terminal, so what it knew
+ * about the Option keys is dropped whenever focus has moved since.
+ */
+let focusMoves = 0;
+let watchingFocus = false;
+
+/** Notes that focus moved. Exported for tests; the page's listeners call it. */
+export function noteFocusMoved(): void {
+  focusMoves += 1;
+}
+
+function watchFocus(): void {
+  // No page in unit tests, which call `noteFocusMoved` themselves.
+  if (watchingFocus || !('document' in globalThis)) return;
+  watchingFocus = true;
+  document.addEventListener('focusout', noteFocusMoved, true);
+  document.addEventListener('visibilitychange', noteFocusMoved);
+  window.addEventListener('blur', noteFocusMoved);
 }
 
 type KeyboardTarget = Pick<Terminal, 'options'>;
@@ -130,7 +155,9 @@ function setOptionIsMeta(terminal: KeyboardTarget, value: boolean): void {
 export function syncOptionAsMeta(terminal: KeyboardTarget, event: Pick<TerminalKeyEvent, 'altKey' | 'code' | 'type'>): void {
   const state = keyboardStates.get(terminal);
   if (!state) return;
-  state.optionKeys = trackOptionKeys(state.optionKeys, event);
+  const held = state.focusMovesSeen === focusMoves ? state.optionKeys : NO_OPTION_KEYS;
+  state.focusMovesSeen = focusMoves;
+  state.optionKeys = trackOptionKeys(held, event);
   setOptionIsMeta(terminal, optionActsAsMeta(state.keyboard.optionAsMeta, state.optionKeys));
 }
 
@@ -202,7 +229,8 @@ export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSo
 
 /** Starts following a terminal's keyboard settings and Option keys. `createPaneTerminal` calls it; exported for tests. */
 export function trackPaneTerminalKeyboard(terminal: KeyboardTarget, keyboard: PaneTerminalKeyboard): void {
-  keyboardStates.set(terminal, { keyboard, optionKeys: NO_OPTION_KEYS });
+  keyboardStates.set(terminal, { keyboard, optionKeys: NO_OPTION_KEYS, focusMovesSeen: focusMoves });
+  watchFocus();
 }
 
 /**

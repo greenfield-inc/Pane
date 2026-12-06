@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TerminalSettings } from './TerminalSettings';
-import { SETTINGS_CATEGORIES, settingDomId } from '../catalog';
+import { SETTINGS_CATEGORIES, settingDomId, terminalSettingsFor } from '../catalog';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
 import type { AppConfig } from '../../../types/config';
@@ -74,9 +74,23 @@ describe('TerminalSettings Option as Meta', () => {
     return (group.match(/<button[^>]*aria-checked="true"[^>]*>([^<]*)</) ?? [])[1];
   };
 
-  it('registers terminal-option-as-meta under Terminal', () => {
-    const terminal = SETTINGS_CATEGORIES.find((category) => category.id === 'terminal');
-    expect(terminal?.settingIds).toContain('terminal-option-as-meta');
+  it('is in the Terminal category and its search words on macOS only', () => {
+    const mac = terminalSettingsFor('mac');
+    expect(mac.settingIds).toContain('terminal-option-as-meta');
+    expect(mac.aliases).toEqual(expect.arrayContaining(['option', 'meta', 'alt']));
+    for (const platform of ['windows', 'linux'] as const) {
+      const other = terminalSettingsFor(platform);
+      expect(other.settingIds).not.toContain('terminal-option-as-meta');
+      for (const word of ['keyboard', 'option', 'meta', 'alt']) expect(other.aliases).not.toContain(word);
+      // Everything else is the same on every platform.
+      expect(other.settingIds).toEqual(mac.settingIds.filter(id => id !== 'terminal-option-as-meta'));
+    }
+  });
+
+  it('treats a saved value outside the four as Off', () => {
+    // SAFETY: a hand-edited settings file can hold any string here.
+    const edited = { terminalOptionAsMeta: 'on' as AppConfig['terminalOptionAsMeta'] };
+    expect(checked(renderOn('mac', edited))).toBe('Off');
   });
 
   it('is shown on macOS, off when absent', () => {

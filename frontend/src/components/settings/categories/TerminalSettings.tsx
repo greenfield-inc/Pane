@@ -19,7 +19,7 @@ import type { PreferredShell, PreferredTerminalPowerMode } from '../../../types/
 import { isCopyOnSelectEnabled } from '../../../stores/configStore';
 import { useHostShellSettings } from '../../../hooks/useHostShellSettings';
 import { rendererTerminalPlatform } from '../../../utils/platformUtils';
-import type { TerminalOptionAsMeta, TerminalPlatform } from '../../../../../shared/terminal/terminalKeyPolicy';
+import { terminalKeyboardSettings, type TerminalOptionAsMeta, type TerminalPlatform } from '../../../../../shared/terminal/terminalKeyPolicy';
 
 const OPTION_AS_META_OPTIONS: ReadonlyArray<{ id: TerminalOptionAsMeta; label: string }> = [
   { id: 'off', label: 'Off' },
@@ -147,7 +147,7 @@ export function TerminalSettings({ persistence, systemMonoFonts, platform = rend
             <SegmentedControl<TerminalOptionAsMeta>
               label="Option as Meta"
               columns={4}
-              value={config.terminalOptionAsMeta ?? 'off'}
+              value={terminalKeyboardSettings(config, 'mac').optionAsMeta}
               options={OPTION_AS_META_OPTIONS}
               onChange={(value) => void persistence.saveConfig('terminal-option-as-meta', { terminalOptionAsMeta: value })}
             />

@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 import type { SettingsCategoryId, SettingsSettingId } from '../../types/settings';
 import { CONFIGURED_AGENT_IDS, agentLabel } from '../../../../shared/agents';
+import type { TerminalPlatform } from '../../../../shared/terminal/terminalKeyPolicy';
+import { rendererTerminalPlatform } from '../../utils/platformUtils';
 
 export interface SettingsCategoryDefinition {
   id: SettingsCategoryId;
@@ -33,6 +35,25 @@ export interface SettingsCategoryDefinition {
   settingIds: readonly SettingsSettingId[];
   aliases: readonly string[];
   availability?: { disabled: boolean; reason: string };
+}
+
+/**
+ * The Terminal category's settings and search words on `platform`. A setting
+ * one platform does not have is absent from its catalog and its search too.
+ */
+export function terminalSettingsFor(platform: TerminalPlatform): Pick<SettingsCategoryDefinition, 'settingIds' | 'aliases'> {
+  const isMac = platform === 'mac';
+  return {
+    settingIds: [
+      'terminal-font-family', 'terminal-font-size', 'terminal-power-mode',
+      ...(isMac ? ['terminal-option-as-meta'] as const : []),
+      'terminal-copy-on-select', 'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell',
+    ],
+    aliases: [
+      'font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker',
+      ...(isMac ? ['keyboard', 'option', 'meta', 'alt'] : []),
+    ],
+  };
 }
 
 export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
@@ -57,8 +78,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Terminal',
     description: 'Terminal display, selection, references, shell, and power behavior.',
     icon: Terminal,
-    settingIds: ['terminal-font-family', 'terminal-font-size', 'terminal-power-mode', 'terminal-option-as-meta', 'terminal-copy-on-select', 'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell'],
-    aliases: ['font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker', 'keyboard', 'option', 'meta', 'alt'],
+    ...terminalSettingsFor(rendererTerminalPlatform()),
   },
   {
     id: 'links',
