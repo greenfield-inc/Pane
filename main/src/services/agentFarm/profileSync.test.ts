@@ -484,6 +484,9 @@ describe('profile sync: review fixes (fix round 2)', () => {
     await vi.waitFor(() => expect(readFileSync(WRITER(a.paneDir), 'utf8')).toContain('Marker: FROMB'), { timeout: 15_000, interval: 250 });
     again.stop();
     sync.stop();
+    // The files show before the apply has committed them to the fork's history; wait for each
+    // computer's lock, so no git is still running in a folder the cleanup removes (EBUSY on Windows).
+    await Promise.all([a, b, c].map(entry => entry.host.state()));
   }, 120_000);
 
   it('carries only override files with an override name of 64 KiB or less, and refuses a pack with any other', async () => {
