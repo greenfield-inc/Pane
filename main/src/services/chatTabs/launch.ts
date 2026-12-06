@@ -21,7 +21,13 @@ import type { ChatTabLauncher, ResolvedLaunch } from './manager';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
 import type { ResolvedProjectEnv } from '../projectEnvVars';
-import { sessionGitCeiling } from '../sessionWorkspace';
+import { clearSessionProfile, sessionGitCeiling } from '../sessionWorkspace';
+import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
+import { plainProfileAgent } from '../../../../shared/agentProfiles';
+import { profilesOn } from '../agentFarm/profilesFeature';
+import { agentFarmConfigRoot } from '../agentFarm/bundledAgentFarm';
+import { isAgentFarmShimPath } from '../runpaneShim';
+import { withSnapshotEnv } from '../agentFarm/sessionSnapshot';
 
 /** API keys a person may set for chat tabs on this machine, kept in the OS secure store. */
 export interface ChatTabSecrets { apiKey(agent: ChatAgent): string | undefined }
@@ -80,7 +86,9 @@ export function chatTabEnv(panel: ToolPanel, state: ChatPanelState, projectEnv: 
   if (state.sessionFolder) session.PANE_SESSION_DIR = state.sessionFolder;
   // Autopilot's tab: its run folder, for its documents (D-67). Never a Session (D-69).
   if (state.autopilotRunId) { session.PANE_AUTOPILOT_RUN_ID = state.autopilotRunId; session.PANE_AUTOPILOT_DIR = state.cwd; }
-  return withRunpaneBinOnPath({ ...env, ...session });
+  // T-110 (D-4): the snapshot the tab resolves from, so an agent-farm command its agent runs reads the same files.
+  const snapshot = state.launch.kind === 'profile' && state.launch.snapshot ? state.launch.snapshot : state.agentFarmSnapshot;
+  return withRunpaneBinOnPath(withSnapshotEnv({ ...env, ...session }, snapshot, profilesOn()));
 }
 
 /** An agent installed from the ACP Registry: how it starts (P5). Undefined for any other id. */
@@ -96,9 +104,20 @@ export class AgentChatLauncher implements ChatTabLauncher {
     secrets: ChatTabSecrets; context: ChatLaunchContext; profiles?: ChatProfileResolver; registry?: RegistryAgentLauncher;
     /** An agent's CLI on the PATH terminal agent tabs use. */
     findExecutable?: (name: string) => string | null;
+    /** Settings › Advanced › Profiles (T-63); tests pass their own. */
+    profilesOn?: () => boolean;
+    /** Takes a Session's profile out of its folder (sessionWorkspace.ts); tests pass their own. */
+    clearSessionProfile?: (sessionFolder: string) => void;
   }) {}
 
-  async resolve(panel: ToolPanel, state: ChatPanelState): Promise<ResolvedLaunch> {
+  async resolve(panel: ToolPanel, saved: ChatPanelState): Promise<ResolvedLaunch> {
+    const on = this.options.profilesOn ?? profilesOn;
+    const state = withoutPaneProfile(saved, on);
+    // A Session's agent that starts without Agent Farm writing its profile (Profiles off, a direct
+    // agent such as OpenCode) starts without the profile an earlier start left in its folder (review F-2).
+    if (state.orchestrationSessionId && state.sessionFolder && !(state.launch.kind === 'profile' && (on() || state.launch.keepsAgentFarm))) {
+      (this.options.clearSessionProfile ?? clearSessionProfile)(state.sessionFolder);
+    }
     const unsupported = this.options.context.unsupportedHost(panel);
     if (unsupported) throw new PaneError('CHAT_UNSUPPORTED_HOST', unsupported, `Open "${agentLabel(state.agent)} in Terminal" from the + menu instead.`);
     // A Session orchestrator's Pane belongs to no project, as in terminals.
@@ -146,7 +165,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     const installed = await this.options.registry?.resolve(state.agent, env);
     if (!installed) throw new PaneError('CHAT_AGENT_NOT_INSTALLED', `${agentLabel(state.agent)} is not installed on this machine.`, 'Install it in Settings > Agents, then press Retry.');
     const command = hostCommand(installed.executable, installed.args);
-    const launch: ResolvedLaunch = { command: { executable: command.executable, args: command.args, cwd: state.cwd, env: { ...env, ...installed.env }, windowsVerbatimArguments: command.windowsVerbatimArguments }, ownCli: true, agentVersion: installed.version };
+    const launch: ResolvedLaunch = { command: { executable: command.executable, args: command.args, cwd: state.cwd, env: { ...env, ...installed.env, ...windowsLookupGuardEnv(installed.executable, state.cwd) }, windowsVerbatimArguments: command.windowsVerbatimArguments }, ownCli: true, agentVersion: installed.version };
     Object.assign(launch, fullAccessLaunch(undefined, state.launch));
     return launch;
   }
@@ -161,7 +180,8 @@ function chatCommand(agent: AgentConfig, chat: AgentChatConfig, executable: stri
   }
   const fullAccessArgs = state.launch.kind === 'agent' && state.launch.fullAccess && chat.fullAccess?.args ? agent.terminal.fullAccessArgs : [];
   const command = hostCommand(executable, [...fullAccessArgs, ...(chat.args ?? [])]);
-  return { executable: command.executable, args: command.args, cwd: state.cwd, env, windowsVerbatimArguments: command.windowsVerbatimArguments };
+  // A .cmd shim runs `node` by name, and `cmd` must not find one in the project.
+  return { executable: command.executable, args: command.args, cwd: state.cwd, env: { ...env, ...windowsLookupGuardEnv(executable, state.cwd) }, windowsVerbatimArguments: command.windowsVerbatimArguments };
 }
 
 /**
@@ -178,8 +198,49 @@ function fullAccessLaunch(chat: AgentChatConfig | undefined, launch: ChatTabLaun
 }
 
 /**
+ * An `agent-farm run <profile> …` command as a chat tab's profile launch, or the first token a chat
+ * tab can't run the same way. `--arg k=v` always carries over. With Profiles on (T-83 P3) so does
+ * what Agent Farm prints for a launch link: the CLI as the path to Pane's own `agent-farm` shim (any
+ * other path is the person's own executable and keeps its terminal),
+ * `--parent <token>`, `--snapshot <folder>` (T-110), and `--config-root` naming Pane's own config
+ * root, which chat tabs always use.
+ */
+function agentFarmRunLaunch(tokens: readonly string[], on: boolean = profilesOn()): { launch: Extract<ChatTabLaunch, { kind: 'profile' }> } | { unsupported: string } | undefined {
+  const cli = tokens[0] ?? '';
+  const named = cli === 'agent-farm' || (on && path.isAbsolute(cli) && isAgentFarmShimPath(cli, path.join(getAppDirectory(), 'bin')));
+  if (!named || tokens[1] !== 'run' || !tokens[2] || tokens[2].startsWith('-')) return undefined;
+  const args: Record<string, string> = {};
+  let parent: string | undefined;
+  let snapshot: string | undefined;
+  for (let index = 3; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    const [flag, inline] = on && token.startsWith('--') && token.includes('=') ? [token.slice(0, token.indexOf('=')), token.slice(token.indexOf('=') + 1)] : [token, undefined];
+    const value = inline ?? tokens[index + 1];
+    if (inline === undefined) index += 1;
+    if (flag === '--arg') {
+      const separator = value?.indexOf('=') ?? -1;
+      if (!value || separator <= 0) return { unsupported: token };
+      args[value.slice(0, separator)] = value.slice(separator + 1);
+    } else if (on && flag === '--parent' && value && !value.startsWith('-')) {
+      parent = value;
+    } else if (on && flag === '--snapshot' && value && !value.startsWith('-')) {
+      snapshot = value;
+    } else if (on && flag === '--config-root' && value && path.resolve(value) === path.resolve(agentFarmConfigRoot(getAppDirectory()))) {
+      continue;
+    } else {
+      return { unsupported: token };
+    }
+  }
+  const launch: Extract<ChatTabLaunch, { kind: 'profile' }> = { kind: 'profile', profile: tokens[2] };
+  if (Object.keys(args).length) launch.args = args;
+  if (parent) launch.parent = parent;
+  if (snapshot) launch.snapshot = snapshot;
+  return { launch };
+}
+
+/**
  * A terminal launch command a chat tab can run instead: the plain agent (its full-access
- * flags become the chat's full access) or `agent-farm run <profile> [--arg k=v]`.
+ * flags become the chat's full access) or `agent-farm run <profile> [--arg k=v]` (agentFarmRunLaunch).
  * Anything else (wrappers, other flags) keeps its terminal, where it runs unchanged.
  */
 export function chatLaunchFromCommand(command: string | undefined, agent: ChatAgent): ChatTabLaunch | undefined {
@@ -194,17 +255,8 @@ export function chatLaunchFromCommand(command: string | undefined, agent: ChatAg
     const mode = config.chat.fullAccess?.mode;
     return mode ? { kind: 'agent', mode } : { kind: 'agent', fullAccess: true };
   }
-  if (tokens[0] === 'agent-farm' && tokens[1] === 'run' && tokens[2] && !tokens[2].startsWith('-')) {
-    const args: Record<string, string> = {};
-    for (let index = 3; index < tokens.length; index += 2) {
-      const value = tokens[index + 1];
-      const separator = value?.indexOf('=') ?? -1;
-      if (tokens[index] !== '--arg' || !value || separator <= 0) return undefined;
-      args[value.slice(0, separator)] = value.slice(separator + 1);
-    }
-    return Object.keys(args).length ? { kind: 'profile', profile: tokens[2], args } : { kind: 'profile', profile: tokens[2] };
-  }
-  return undefined;
+  const run = agentFarmRunLaunch(tokens);
+  return run && 'launch' in run ? run.launch : undefined;
 }
 
 /** A flag of the agent's own terminal launch that a chat runs the same way: its full-access flags and its other default args. */
@@ -268,9 +320,8 @@ export function chatLaunchForTerminal(command: string | undefined, agent: ChatAg
 function firstUnsupported(tokens: string[], agent: ChatAgent): string {
   const config = agentConfig(agent);
   if (config && config.executables.includes(tokens[0] ?? '')) return tokens.slice(1).find(token => !terminalFlagCarriedOver(config, token)) ?? tokens[0];
-  if (tokens[0] === 'agent-farm' && tokens[1] === 'run') {
-    for (let index = 3; index < tokens.length; index += 2) if (tokens[index] !== '--arg' || !tokens[index + 1]?.includes('=')) return tokens[index];
-  }
+  const run = agentFarmRunLaunch(tokens);
+  if (run && 'unsupported' in run) return run.unsupported;
   return tokens[0] ?? agent;
 }
 
@@ -300,3 +351,15 @@ export function sessionFolderMeta(state: Pick<ChatPanelState, 'agent' | 'cwd' | 
   return { [namespace]: { options: { settings: claudeSessionFolderSettings(state.sessionFolder) } } };
 }
 
+
+/**
+ * A tab saved with a profile Pane chose (T-63) while Profiles was on (Pane's plain pane/<agent>, or
+ * the Session's own Agent Farm profile) starts its agent on its own once Profiles is off, with the
+ * access the profile kept, as main starts it (review F-2). Every other launch, a launch command's
+ * `agent-farm run` and a Session that started through Agent Farm (D-510) included, is returned as it is.
+ */
+export function withoutPaneProfile(state: ChatPanelState, on: () => boolean = profilesOn): ChatPanelState {
+  if (state.launch.kind !== 'profile' || state.launch.keepsAgentFarm || on()) return state;
+  if (plainProfileAgent(state.launch.profile) !== state.agent && state.launch.fromSession !== true) return state;
+  return { ...state, launch: state.launch.fullAccess ? { kind: 'agent', fullAccess: true } : { kind: 'agent' } };
+}

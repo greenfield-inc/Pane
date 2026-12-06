@@ -11,8 +11,8 @@
  * `--color-bg-primary` and `--color-text-secondary` resolve to.
  */
 
-/** Plate colour: the title bar strip's own background (`bg-surface-primary`, shared with the sidebar). */
-const OVERLAY_COLOR_TOKEN = '--color-surface-primary';
+/** Plate colour: the title bar's own background there, set per window base in index.css. */
+const OVERLAY_COLOR_TOKEN = '--window-controls-plate';
 /** Glyph colour: the same token the strip's pane name uses. */
 const OVERLAY_SYMBOL_COLOR_TOKEN = '--color-text-secondary';
 
@@ -33,6 +33,8 @@ export function isWindowControlsOverlayEnabled(): boolean {
 const HEX_SHORT = /^#([0-9a-f])([0-9a-f])([0-9a-f])([0-9a-f])?$/i;
 const HEX_LONG = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i;
 const FUNCTIONAL = /^rgba?\(([^)]+)\)$/i;
+// How the CSSOM serializes a computed color-mix(in srgb, ...): channels on 0-1.
+const SRGB_FUNCTION = /^color\(\s*srgb\s+([^)]+)\)$/i;
 
 const toHexByte = (channel: number): string =>
   Math.max(0, Math.min(255, Math.round(channel))).toString(16).padStart(2, '0');
@@ -41,7 +43,8 @@ const toHexByte = (channel: number): string =>
  * Narrows a CSS colour to the `#rrggbb` form Electron's overlay accepts.
  *
  * Chromium's colour parser behind `titleBarOverlay` is not the full CSS grammar:
- * it takes hex and comma-separated `rgb()`/`rgba()` and nothing else. Normalising
+ * it takes hex and comma-separated `rgb()`/`rgba()` and nothing else, while a
+ * token written as `color-mix()` computes to `color(srgb r g b)`. Normalising
  * here keeps the main process from having to guess, and keeps a theme that
  * happens to author a token in some other notation from silently killing the
  * bridge. Alpha is dropped — the overlay plate is always opaque.
@@ -58,6 +61,13 @@ export function toOverlayHex(cssColor: string): string | null {
   const long = HEX_LONG.exec(value);
   if (long) {
     return `#${long[1]}`.toLowerCase();
+  }
+
+  const srgb = SRGB_FUNCTION.exec(value);
+  if (srgb) {
+    const unit = srgb[1].split('/')[0].trim().split(/\s+/).map(Number);
+    if (unit.length !== 3 || unit.some((channel) => !Number.isFinite(channel))) return null;
+    return `#${unit.map((channel) => toHexByte(channel * 255)).join('')}`;
   }
 
   const functional = FUNCTIONAL.exec(value);

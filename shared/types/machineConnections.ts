@@ -23,6 +23,13 @@ export interface MachineState {
   status: 'online' | 'connecting' | 'offline';
   /** When it went offline (ISO 8601); null unless `status` is `offline`. */
   offlineSince: string | null;
+  /**
+   * When a saved machine last sent an event or heartbeat, by this computer's clock (ISO 8601): how
+   * long it has been offline is measured from here. Set when it goes offline; absent while it is
+   * online, for one that has not answered since Pane opened (nothing is kept across a restart), and
+   * when this computer was not listening before the outage (it was asleep): then `offlineSince` starts the count.
+   */
+  lastHeardAt?: string;
   /** When a saved machine last came online (ISO 8601); absent unless `status` is `online`. */
   onlineSince?: string;
   /** The machine's install id ("Show cards on" names it by this): this computer's own, or a saved machine's from its last connection. Absent until it answers, and from releases before it. */
@@ -33,6 +40,12 @@ export interface MachineState {
   workspaceEntries?: boolean;
   /** "read" when this computer only watches the machine (its saved token says so); absent for full access. */
   access?: ReadOnlyMark;
+  /**
+   * True when the saved machine is the person's own (D-500): its "This is my computer" switch is on,
+   * or, with the switch never set, its Tailscale owner is this computer's Tailscale login. Only these
+   * machines are mirrored. Absent for this computer and for every other machine.
+   */
+  mine?: true;
 }
 
 /** A saved machine's round trip: `ms` null when it did not answer; `routeId` the route it was measured over (`ComputerRoute.id`). */
@@ -46,6 +59,8 @@ export const MACHINE_READ_CHANNELS = [
   'sessions:get-all-with-projects',
   'orchestration-sessions:list',
   'orchestration-sessions:runtimes',
+  // The Agent Farm profiles a Session can start with there (T-63).
+  'chat-tab:profiles',
   'permission:getPending',
   'notify:remote-snapshot',
   // To-dos (D-409): another machine's to-dos, for the To-dos list.
@@ -55,6 +70,8 @@ export const MACHINE_READ_CHANNELS = [
   'notify:summary-page',
   'panels:agent-statuses',
   'orchestration-sessions:activity-list',
+  // Host snapshots (T-116): the owner's other machines keep each chat Session ready ahead of opening.
+  'orchestration-sessions:snapshots',
   'projects:get-all',
   'projects:list-branches',
   'projects:detect-branch',
@@ -84,12 +101,16 @@ export const MACHINE_EVENT_CHANNELS = [
   'panel:activityStatus',
   'orchestration-sessions:changed',
   'orchestration-sessions:activity',
+  // A chat Session's host snapshot changed: `{ sessionId, revision }`, at most once a second per Session.
+  'session-snapshot:changed',
   'project:updated',
   'project:list-changed',
   'permission:request',
   'permission:resolved',
   'notify:shared-changed',
   'remote:settings-changed',
+  // A profile changed there (a save, or one that arrived), so this desktop syncs again (T-63 PR 6).
+  'profiles:changed',
   'workspace:entry',
   'resource-monitor:machine-health-changed',
   'resource-monitor:machine-inventory-changed',

@@ -23,6 +23,7 @@ which opens on the **Phone** tab. It has four tabs:
 
 Get the iPhone app on the App Store: [Pane - Remote Coding Agents](https://apps.apple.com/app/id6808839038).
 In the EU? [Get it on TestFlight](https://testflight.apple.com/join/eKJmnzXF) for now.
+On Android, [install the APK](ANDROID_APK.md).
 
 After installing it, go back to the pairing page and tap **Open in Pane app**,
 or scan the code again. If the code expired, scan the new one in the dialog.
@@ -131,7 +132,12 @@ group when it pairs, after asking (below).
 **Settings › Remote Access › Computers** shows each computer once, with a
 pill for every route Pane can reach it on and a dot on the route in use.
 Expand a row to see its routes in order, drag them to reorder, add one with
-**Add route** (it opens **Add a device › Computer**), and see who linked it ("Linked by Ana's iPhone"). **Also linked** lists
+**Add route** (it opens **Add a device › Computer**), and see who linked it ("Linked by Ana's iPhone"). **This is my computer** says
+whether the computer's chats are kept on this one to switch to at once: on by
+itself when its Tailscale owner is your login here, and yours to turn on (a
+relay-only computer) or off; **Use Tailscale** goes back to the check. With
+Tailscale signed out here, the row says Pane can't tell whose computer it is
+([SESSIONS.md](SESSIONS.md)). **Also linked** lists
 computers that reach this one but that this one doesn't list; link them back
 to reach them from here. **Watching this computer** lists computers you gave
 read-only access. **Settings › Remote Access › Phones and glasses**

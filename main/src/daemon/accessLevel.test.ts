@@ -18,7 +18,7 @@ import { isPaneDaemonEventChannel } from './server';
 // list is compared with this one, so widening it is a reviewed change to this file too.
 const READABLE = [
   'chat-tab:agents', 'chat-tab:get', 'chat-tab:history', 'folders:get-by-project', 'loops:list',
-  'mission-control:list-agents', 'mission-control:snapshots',
+  'mission-control:list-agents', 'mission-control:snapshots', 'mobile:status-history',
   'orchestration-sessions:activity-list', 'orchestration-sessions:get', 'orchestration-sessions:list', 'orchestration-sessions:overview',
   'panels:agent-statuses', 'panels:checkInitialized', 'panels:get-conversation-messages', 'panels:get-layout', 'panels:get-prompts', 'panels:getActive', 'panels:list',
   'projects:get-active', 'projects:get-all', 'relay:client:computer', 'relay:client:computers', 'remote:pwa-affordances',

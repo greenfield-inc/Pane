@@ -1,6 +1,6 @@
 import { requestRecordingPermissionsAsync, setAudioModeAsync, type AudioStreamBuffer } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 
 import type {
   VoiceStreamingFinalizeRequest,
@@ -10,15 +10,17 @@ import type {
 } from '@shared/types/voiceTranscription';
 import type { RemoteDaemonClient } from '@shared/remoteClient';
 import { NATIVE_APP_WEBSOCKET_ORIGIN } from '@shared/types/remoteDaemon';
+import { pickDictationMode, type DictationPhase } from '@shared/voice/dictationMic';
 
 import { invokeChannel, useDaemon } from '@/daemon';
 
 import { useAffordances } from '../hosts/hostSettings';
 
+import { useDictationOwner, useDictationPreferences } from './dictationPreferences';
+import { MIC_PERMISSION_MESSAGE, canStartDictation, recordingElsewhere, releasedOwner, shouldSendOnStop } from './dictationRules';
 import { LiveTranscript, voiceStreamUrl, wavStreamHeader } from './liveTranscript';
 import { MAX_RECORDING_MS, SilenceWatch, pcmLevelDbfs, recordingClock } from './recordingLimits';
 import type { VoiceAudioObjects } from './VoiceAudio';
-import { micMode } from './voiceKeys';
 
 const OPEN_TIMEOUT_MS = 8_000;
 const KEEPALIVE_MS = 5_000;
@@ -33,8 +35,9 @@ const DROPPED_NOTICE = 'The voice connection dropped. Kept what was heard.';
 const RAW_TEXT_NOTICE = 'Inserted the words as heard: the connection dropped before cleanup.';
 /** How long a stopped dictation waits for the host's cleanup; the longest outage seen on cellular was 82 s. */
 const HOST_WAIT_MS = 90_000;
+const RECORDING_ELSEWHERE = 'Dictation is already recording in another box.';
 
-export type DictationPhase = 'idle' | 'starting' | 'listening' | 'transcribing';
+export type { DictationPhase };
 
 /** A finished recording's text, and what to tell the person about it. */
 interface Finished { text: string; notice?: string }
@@ -43,12 +46,21 @@ interface Finished { text: string; notice?: string }
  * Dictation through the host, like the web app: live audio streamed over the
  * host's Deepgram WebSocket when it has a Deepgram key, otherwise a recorded
  * clip sent to `voice:transcribe`. Either way the host cleans up the text.
+ * It records in the mode picked in the mic's options when the host can run
+ * it, and only one box on screen records at a time.
+ *
+ * `onText` gets the finished text and whether to send it right away ("Send
+ * when I stop" is on and the recording ended cleanly).
  */
-export function useVoiceDictation(onText: (text: string) => void) {
+export function useVoiceDictation(onText: (text: string, send: boolean) => void) {
   const { client, profile } = useDaemon();
   const affordances = useAffordances();
   const voice = affordances.data?.voiceTranscription;
-  const mode = voice ? micMode(voice) : null;
+  const chosenMode = useDictationPreferences(state => state.mode);
+  const mode = voice ? pickDictationMode(chosenMode, voice) : null;
+  const id = useId();
+  const owner = useDictationOwner(state => state.owner);
+  const releaseMic = () => useDictationOwner.setState(state => ({ owner: releasedOwner(state.owner, id) }));
 
   const [phase, setPhase] = useState<DictationPhase>('idle');
   const [preview, setPreview] = useState('');
@@ -101,6 +113,7 @@ export function useVoiceDictation(onText: (text: string) => void) {
     clearTimers();
     socket.current?.close();
     socket.current = null;
+    releaseMic();
     setPhase('idle');
     setPreview('');
     setError(cause instanceof Error ? cause.message : String(cause));
@@ -199,10 +212,13 @@ export function useVoiceDictation(onText: (text: string) => void) {
     setPhase('transcribing');
     try {
       const result = activeMode.current === 'streaming' ? await finishStreaming() : await finishRecording();
-      if (result.text.trim()) onText(result.text.trim());
+      const text = result.text.trim();
+      const shown = result.notice ?? notice;
+      const send = shouldSendOnStop({ sendOnStop: useDictationPreferences.getState().sendOnStop, text, notice: shown });
+      if (text) onText(text, send);
+      releaseMic();
       setPhase('idle');
       setPreview('');
-      const shown = result.notice ?? notice;
       if (shown) setError(shown);
     } catch (cause) {
       fail(cause);
@@ -252,6 +268,8 @@ export function useVoiceDictation(onText: (text: string) => void) {
   const start = async (forced?: VoiceTranscriptionMode, confirmMs = 0): Promise<string | null> => {
     const startMode = forced ?? mode;
     if (!startMode || phase !== 'idle') return 'Voice is not set up on this host.';
+    if (!canStartDictation(useDictationOwner.getState().owner, id)) return RECORDING_ELSEWHERE;
+    useDictationOwner.setState({ owner: id });
     activeMode.current = startMode;
     setError(null);
     setPreview('');
@@ -259,7 +277,7 @@ export function useVoiceDictation(onText: (text: string) => void) {
     try {
       const objects = await audioObjects();
       const permission = await requestRecordingPermissionsAsync();
-      if (!permission.granted) throw new Error('Allow microphone access in Settings to dictate.');
+      if (!permission.granted) throw new Error(MIC_PERMISSION_MESSAGE);
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       const now = Date.now();
       setStartedAt(now);
@@ -298,18 +316,21 @@ export function useVoiceDictation(onText: (text: string) => void) {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      useDictationOwner.setState(state => ({ owner: releasedOwner(state.owner, id) }));
       clearTimers();
       const ws = socket.current;
       socket.current = null;
       ws?.close();
     };
-  }, []);
+  }, [id]);
 
   return {
     /** The host has the keys for at least one mode. */
     available: mode !== null,
     /** False until the host's voice setup has loaded. */
     loaded: voice !== undefined,
+    /** Another box on screen is recording; this one's mic waits. */
+    recordingElsewhere: recordingElsewhere(owner, id),
     /** The host's voice setup: which keys it has (never their values) and the modes it can run. */
     host: voice,
     start,
@@ -322,6 +343,8 @@ export function useVoiceDictation(onText: (text: string) => void) {
     toggle: () => void (phase === 'listening' ? stop() : start()),
     /** Push to talk (a controller's R2): starts listening, unless it already is. */
     hold: () => {
+      // Another box is recording: this push to talk never starts, so its release has nothing to stop.
+      if (!canStartDictation(useDictationOwner.getState().owner, id)) return;
       pushToTalk.current = 'held';
       startedOnce.current = false;
       if (phase === 'idle') void start();
