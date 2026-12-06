@@ -41,7 +41,7 @@ export interface PluginForkContext {
   replacing?: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
-function pluginRoot(configRoot: string, plugin: string): string {
+export function pluginRoot(configRoot: string, plugin: string): string {
   return path.join(configRoot, 'plugins', plugin);
 }
 
@@ -60,7 +60,7 @@ async function keepReceipt(run: (args: string[]) => Promise<string>, configRoot:
   await run(['update-ref', INSTALLED_RECEIPT_REF, blob]);
 }
 
-async function present(file: string): Promise<boolean> {
+export async function present(file: string): Promise<boolean> {
   return fs.lstat(file).then(() => true, () => false);
 }
 
@@ -88,7 +88,7 @@ async function stagedPaths(run: (args: string[]) => Promise<string>, root: strin
  * when Git couldn't clear it (review MF-2, round 2 MF-1). The fork's own index then follows the
  * commit, for `git status`; no commit reads it.
  */
-async function commitChanges(context: PluginForkContext, plugin: string, message: string, paths?: string[]): Promise<boolean> {
+export async function commitChanges(context: PluginForkContext, plugin: string, message: string, paths?: string[]): Promise<boolean> {
   const gitDir = forkGitDir(context.configRoot, plugin);
   if (!await present(gitDir)) return false;
   const index = path.join(gitDir, `pane-index-${randomBytes(4).toString('hex')}`);
@@ -410,7 +410,7 @@ async function returnLive(context: PluginForkContext, plugin: string, management
   await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined);
 }
 
-const stderrSchema = boundary.object({ stderr: boundary.string });
+export const stderrSchema = boundary.object({ stderr: boundary.string });
 
 /**
  * A fork's source, fetched at its commit (your Git credentials apply, a prompt never waits) and

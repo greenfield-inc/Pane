@@ -42,6 +42,9 @@ import { pluginOwner, type PluginManagement } from '../../../../shared/types/plu
 import { classifyPlugin, forkGitDir, stripManifestChecksums, type GitRunner } from './pluginManagement';
 import { PROFILE_MANAGED_BY_PLUGIN, commitSave, forkPlugin, returnToSource as returnPluginToSource, type PluginForkContext } from './pluginFork';
 import { dismissMigrationNotice, pendingMigrationNotice } from './pluginMigrationState';
+import { previewPull, pull as pullPlugin, readUpstream, undoPull as undoPluginPull } from './pluginPull';
+import { proposal as pluginProposal, propose as proposePlugin, type GhRunner } from './pluginPropose';
+import type { PluginProposal, PluginProposeRequest, PluginProposeResult, PluginPullPreview, PluginPullResolution, PluginPullResult, PluginUpstream } from '../../../../shared/types/pluginPull';
 import { dismissRecovery, pendingRecoveries, recoveryFolder } from './agentFarmRecovery';
 
 /** The folders of a plugin Agent Farm reads, besides plugin.yaml (Agent Farm's plugins.js). */
@@ -88,6 +91,17 @@ export interface ProfileEditorOptions {
   git?: GitRunner;
   log?: (message: string) => void;
   now?: () => number;
+  /** Propose changes (T-164 P-14, R10): where a patch goes when you're signed out, how a page opens, and gh. */
+  propose?: ProfileProposeOptions;
+}
+
+export interface ProfileProposeOptions {
+  patchDir: () => string;
+  openUrl: (url: string) => Promise<void>;
+  gh?: GhRunner;
+  /** The Git URL of a GitHub repository; a sandbox points it at local repositories. */
+  githubRemote?: (fullName: string) => string;
+  delay?: (ms: number) => Promise<void>;
 }
 
 const receiptSchema = boundary.object({ name: boundary.string, layout: boundary.optional(boundary.number) });
@@ -770,8 +784,73 @@ export class ProfileEditor {
     return this.options.replacing ? this.options.replacing(work) : work();
   }
 
-  private forkContext(): PluginForkContext {
-    return { configRoot: this.configRoot, git: this.options.git, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, run: this.options.run, log: this.options.log, replacing: this.options.replacing };
+  private forkContext(): PluginForkContext & { now?: () => number } {
+    return { configRoot: this.configRoot, git: this.options.git, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, run: this.options.run, log: this.options.log, replacing: this.options.replacing, now: this.options.now };
+  }
+
+  /**
+   * What the opened fork's card says (T-164 P-14, simplified design state 7): the source's new
+   * changes, whether your copy matches it, and the last pull while Undo pull can run. Reads the source.
+   */
+  async upstream(plugin: string): Promise<PluginUpstream> {
+    await this.requirePlugin(plugin);
+    const { management, bundled } = await this.managementHere(plugin);
+    return readUpstream(this.forkContext(), plugin, management, bundled);
+  }
+
+  /** Review changes (R9): how each of the source's changed files merges into your copy. Changes nothing. */
+  async previewPull(plugin: string): Promise<PluginPullPreview> {
+    await this.requirePlugin(plugin);
+    const { management, bundled } = await this.managementHere(plugin);
+    return previewPull(this.forkContext(), plugin, management, bundled);
+  }
+
+  /**
+   * Pull (R9): the source's changes merged into your copy as one commit, with your choice for each
+   * conflict, checked by Agent Farm first; recorded and synced like a save.
+   */
+  pull(plugin: string, target: string, resolutions: PluginPullResolution[]): Promise<PluginPullResult> {
+    return this.guard(plugin, async () => {
+      await this.requirePlugin(plugin);
+      const { management, bundled } = await this.managementHere(plugin);
+      const outcome = await pullPlugin(this.forkContext(), plugin, management, bundled, target, resolutions);
+      await this.recordManagement(plugin, outcome.management, bundled);
+      this.options.onChanged?.(plugin);
+      return { plugin: await this.readPlugin(plugin), upstream: await readUpstream(this.forkContext(), plugin, outcome.management, bundled) };
+    });
+  }
+
+  /** Undo pull: your copy exactly as it was before the last pull, while nothing was saved since. */
+  undoPull(plugin: string): Promise<ProfileSaveResult> {
+    return this.guard(plugin, async () => {
+      await this.requirePlugin(plugin);
+      const { bundled } = await this.managementHere(plugin);
+      const management = await undoPluginPull(this.forkContext(), plugin);
+      await this.recordManagement(plugin, management, bundled);
+      this.options.onChanged?.(plugin);
+      const result = await this.readPlugin(plugin);
+      return { plugin: result, path: result.profiles[0]?.entry ?? 'plugin.yaml' };
+    });
+  }
+
+  private proposeContext() {
+    const propose = this.options.propose;
+    if (!propose) throw new PaneError('PROFILE_PROPOSE_UNAVAILABLE', 'Propose changes runs only in the Pane app.', 'Open Profiles in Pane and press Propose changes there.');
+    return { ...this.forkContext(), gh: propose.gh, githubRemote: propose.githubRemote, patchDir: propose.patchDir(), openUrl: propose.openUrl, delay: propose.delay };
+  }
+
+  /** The Propose changes sheet's prefill (R10): your changed files, where they'd go, and the GitHub sign-in. */
+  async proposal(plugin: string): Promise<PluginProposal> {
+    await this.requirePlugin(plugin);
+    const { management, bundled } = await this.managementHere(plugin);
+    return pluginProposal(this.proposeContext(), plugin, management, bundled);
+  }
+
+  /** Propose changes: a pull request to the source (or, signed out, a patch and the compare page). Your copy doesn't change. */
+  async propose(plugin: string, request: PluginProposeRequest): Promise<PluginProposeResult> {
+    await this.requirePlugin(plugin);
+    const { management, bundled } = await this.managementHere(plugin);
+    return proposePlugin(this.proposeContext(), plugin, management, bundled, request);
   }
 
   /**
