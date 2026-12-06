@@ -5,7 +5,7 @@ import { useApprovalColumnStore } from '../stores/approvalColumnStore';
 import { SessionApprovalColumn, SessionApprovalsButton } from './approvals/SessionApprovals';
 import { openNewSessionApprovals } from './approvals/useSessionApprovals';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Info, RefreshCw, Settings, Terminal, X } from 'lucide-react';
 import { API } from '../utils/api';
 import type { Session } from '../types/session';
@@ -54,6 +54,8 @@ import { readDraggedSessionId, startSessionDrag, useDraggedSessionId } from '../
 import type { DropZone, LayoutDirection } from '../utils/layoutTree';
 import { switchMark } from '../../../shared/switchMarks';
 import { useCursorFollowEnabled } from '../services/sessionCursor';
+import { useRemoteSessionView } from '../stores/remoteSessionView';
+import { RemoteSessionTileBody } from './RemoteSessionView';
 import { SessionShowContext } from '../contexts/SessionShowContext';
 import { QuietSkeletons } from './ui/Skeleton';
 import {
@@ -514,6 +516,10 @@ function SessionTile({
   const hostId = useConfigStore(state => state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : undefined);
   // Arrow keys open chat Sessions (T-87): the tile paints from the Session view cache.
   const cached = useCursorFollowEnabled() && !inline;
+  // Another machine's Session under the cursor shows, read-only, in the focused tile (T-116 PR 6).
+  // Deferred: drawing it never holds the next key press (D-6); a newer press interrupts the draw.
+  const remoteTarget = useDeferredValue(useRemoteSessionView(state => state.target));
+  const remote = cached && isFocused ? remoteTarget : undefined;
   const visit = useOrchestrationSessionStore(state => state.selectionVisits[sessionId] ?? 0);
   const [view, setView] = useState<OrchestrationSessionView<Session> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -632,7 +638,9 @@ function SessionTile({
       onMouseDownCapture={focusThisTile}
       onFocusCapture={focusThisTile}
     >
-      {cached ? (
+      {remote ? (
+        <RemoteSessionTileBody target={remote} />
+      ) : cached ? (
         <CachedSessionTileBody sessionId={sessionId} record={record} hostId={hostId} chrome={chrome} />
       ) : view && view.session.id === sessionId && loadingSessionId === sessionId && loadingHostId === hostId && loadingVisit === visit && !isLoading && !selectionError && !error ? (
         <NamedSessionWorkspace

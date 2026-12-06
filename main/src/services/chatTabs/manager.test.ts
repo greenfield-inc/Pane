@@ -8,11 +8,15 @@ import { applyChatTabEvent, CHAT_FULL_ACCESS_CONTROL, type ChatPanelState, type 
 import { sessionMentionPrompt } from '../../../../shared/sessionMentions';
 import { PaneError } from '../../../../shared/paneError';
 import { newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
+import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
 import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type ChatTabStore } from './manager';
 import { ChatTabNotifyBridge } from './notifyBridge';
 import { ChatTabRuntime } from './runtime';
 import { runpaneWaits } from '../agentStatus/midTurn';
+import { SessionSnapshotService } from '../sessionSnapshots';
+import { hostSnapshotSources } from '../sessionSnapshotSources';
+import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 
 const AGENT = path.join(__dirname, 'testing', 'scriptedAgent.mjs');
 const cleanup: Array<() => Promise<void> | void> = [];
@@ -965,6 +969,89 @@ describe('chat tab manager', () => {
     // Closing the tab removes it.
     await second.manager.close('p1');
     expect(existsSync(recent)).toBe(false);
+  });
+
+  it('gives a host snapshot the saved messages after a relaunch, without starting the agent (T-116 D-15)', { timeout: 30_000 }, async () => {
+    const first = harness();
+    const { store, directory } = first;
+    store.add('p1', newTab(directory));
+    await first.manager.ensure('p1');
+    first.manager.send('p1', { operationId: 'a', text: 'hello' });
+    await expect.poll(() => first.manager.receipt('p1', 'a')?.state).toBe('completed');
+    const spool = path.join(directory, 'spool');
+    await expect.poll(() => readdirSync(spool).some(folder => existsSync(path.join(spool, folder, 'recent.json'))), { timeout: 10_000 }).toBe(true);
+    await first.manager.stopAll();
+
+    // Pane relaunched: the owner's other machine reads this chat Session's snapshot.
+    const second = harness(store, {}, directory);
+    const chatTab: ToolPanel = { id: 'p1', sessionId: 'pane-1', type: 'chat', title: 'Claude', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+    // SAFETY: the snapshot reads only the fields set here.
+    const record = { id: 's1', name: 'One', internalSessionId: 'pane-1', agent: 'claude', panelIds: { claude: 'p1' }, updatedAt: '2026-11-26T00:00:00.000Z' } as OrchestrationSessionSummary;
+    const service = new SessionSnapshotService(hostSnapshotSources({
+      sessions: { list: async () => ({ sessions: [record] }) },
+      panels: { getPanelsForSession: () => [chatTab], getPanel: () => chatTab },
+      chats: () => second.manager,
+      storedLayout: () => null,
+      events: () => ({ send: () => undefined }),
+    }));
+    const { snapshots: [snapshot] } = await service.snapshots({});
+    service.dispose();
+
+    expect(snapshot.transcriptUnknown).toBeUndefined();
+    expect(replyText(snapshot.chat)).toBe('You said: hello');
+    expect(snapshot.chat.messageCount).toBeGreaterThan(0);
+    expect(second.manager.isRunning('p1')).toBe(false);
+  });
+
+  it("says earlier messages aren't available until the chat runs, rather than that there are none (T-116 D-19, QA F-2)", { timeout: 30_000 }, async () => {
+    const first = harness();
+    const { store, directory } = first;
+    store.add('p1', newTab(directory));
+    await first.manager.ensure('p1');
+    first.manager.send('p1', { operationId: 'a', text: 'hello' });
+    await expect.poll(() => first.manager.receipt('p1', 'a')?.state).toBe('completed');
+    const spool = path.join(directory, 'spool');
+    await expect.poll(() => readdirSync(spool).some(folder => existsSync(path.join(spool, folder, 'recent.json'))), { timeout: 10_000 }).toBe(true);
+    await first.manager.stopAll();
+
+    // Relaunched: only the saved window is held, so what came before it can't be read without starting the agent.
+    const second = harness(store, {}, directory);
+    expect(second.manager.view('p1', 200, false).transcript?.messages.length).toBeGreaterThan(1);
+    expect(second.manager.historyRead('p1', 1, 50)).toEqual({ messages: [], unavailable: true });
+    expect(second.manager.isRunning('p1')).toBe(false);
+
+    // Once the chat runs, its history reads as before; the start of the conversation is just "no more".
+    await second.manager.ensure('p1');
+    await expect.poll(() => second.manager.historyRead('p1', 1, 50).messages.length, { timeout: 10_000 }).toBe(1);
+    expect(second.manager.historyRead('p1', 1, 50).unavailable).toBeUndefined();
+    expect(second.manager.historyRead('p1', 0, 50)).toEqual({ messages: [] });
+  });
+
+  it('never says earlier messages are unavailable while the chat is starting and replaying them (review of da3ce7c, D-19)', { timeout: 30_000 }, async () => {
+    const first = harness();
+    const { store, directory } = first;
+    store.add('p1', newTab(directory));
+    await first.manager.ensure('p1');
+    first.manager.send('p1', { operationId: 'a', text: 'hello' });
+    await expect.poll(() => first.manager.receipt('p1', 'a')?.state).toBe('completed');
+    const spool = path.join(directory, 'spool');
+    await expect.poll(() => readdirSync(spool).some(folder => existsSync(path.join(spool, folder, 'recent.json'))), { timeout: 10_000 }).toBe(true);
+    await first.manager.stopAll();
+    // The saved window is the newest of a longer chat: it starts at message 5.
+    const folder = readdirSync(spool).find(name => existsSync(path.join(spool, name, 'recent.json')));
+    if (!folder) throw new Error('No saved window');
+    const file = path.join(spool, folder, 'recent.json');
+    const saved = decodeBoundary(JSON.parse(readFileSync(file, 'utf8')), boundary.jsonObject);
+    const held = decodeBoundary(saved.held, boundary.jsonObject);
+    writeFileSync(file, JSON.stringify({ ...saved, held: { ...held, start: 5 } }));
+
+    const second = harness(store, {}, directory);
+    expect(second.manager.view('p1', 200, false).transcript?.start).toBe(5);
+    const starting = second.manager.ensure('p1');
+    // Asked while the chat starts there: nothing yet, but not "unavailable", which a desktop would keep for the run.
+    expect(second.manager.historyRead('p1', 1, 50).unavailable).toBeUndefined();
+    await starting;
+    await expect.poll(() => second.manager.historyRead('p1', 1, 50).messages.length, { timeout: 10_000 }).toBe(1);
   });
 
   it('says a paused tab is paused, and a read that may not start leaves it paused (T-87)', async () => {

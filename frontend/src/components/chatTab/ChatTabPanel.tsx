@@ -9,7 +9,7 @@ import type { AgentChatPermission, AgentChatReceipt } from '../../../../shared/t
 import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTab';
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
 import { rejectOption } from '../../../../shared/chatTabPermissions';
-import { chatTabViewer, type ChatTabViewer } from '../../../../shared/chatTabViewer';
+import { chatTabViewer, firstPaintWindow, type ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { switchMark } from '../../../../shared/switchMarks';
 import { useSessionShow } from '../../contexts/SessionShowContext';
 import { toAssistantMessage } from '../agentChat/convertMessage';
@@ -269,6 +269,13 @@ export interface ChatTabPanelProps {
   working?: readonly WorkingAgent[];
   /** The agent's photo beside its replies, or with its name at the top of a narrow chat (T-63 round 5). */
   photo?: ChatPhoto;
+  /**
+   * Shown read-only from another machine (T-116 PR 6): nothing here acts on the chat. The message
+   * box reads `placeholder` and takes no text; with `note` instead, the note replaces it.
+   */
+  watchOnly?: { placeholder: string } | { note: ReactNode };
+  /** Shown instead of "Earlier messages" when they exist but can't be read from here yet (another machine's chat, D-19). */
+  earlierNote?: ReactNode;
 }
 
 /** The most text one paste puts in the composer, in UTF-16 units (about 1 MiB). */
@@ -296,7 +303,7 @@ function TurnsSkeleton() {
   </>;
 }
 
-export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo }: ChatTabPanelProps) {
+export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo, watchOnly, earlierNote }: ChatTabPanelProps) {
   const viewer: ChatTabViewer = useMemo(() => chatTabViewer(client, panelId), [client, panelId]);
   // A Session the sidebar cursor only shows (T-87): its chat reads never start the agent,
   // and it paints the window the Session's one open or peek call returned.
@@ -304,8 +311,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const primed = show.entry?.chat?.panelId === panelId ? show.entry.chat : undefined;
   useMemo(() => {
     viewer.setStartOnRead(show.startsAgents);
-    if (primed && show.entry) viewer.prime(primed, show.entry.readAt);
-  }, [viewer, show.startsAgents, show.entry, primed]);
+    // Only passed over by the cursor: the newest 30 first, so a key repeat never waits on 200 (D-6); its own read brings the rest.
+    if (primed && show.entry) viewer.prime(show.peeking ? firstPaintWindow(primed) : primed, show.entry.readAt);
+  }, [viewer, show.startsAgents, show.peeking, show.entry, primed]);
   const catalog = useChatAgents(client);
   const snapshot = useSyncExternalStore(viewer.subscribe, viewer.snapshot, viewer.snapshot);
   const view = snapshot.view;
@@ -385,7 +393,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const stopped = view?.status === 'stopped';
-  const readOnly = useReadOnlyHost();
+  const readOnly = useReadOnlyHost() || watchOnly !== undefined;
   const disabled = !connected || stopped || !view || readOnly;
   // Reading a chat starts no agent for a read-only viewer, so one nobody opened has no transcript to wait for.
   const notRunning = readOnly && !snapshot.transcript && !view?.problem && (view?.status === 'idle' || view?.status === 'stopped');
@@ -725,7 +733,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       </div>}
       <ThreadPrimitive.Viewport ref={viewportRef} onScroll={onViewportScroll} aria-label="Conversation messages" role="region" className="chat-viewport" scrollToBottomOnRunStart={false} scrollToBottomOnInitialize={!turnWindow.restoredAway} autoScroll={!snapshot.hasNewer && !paged}>
         <div className="chat-column">
-          {(snapshot.transcript?.start ?? 0) > 0 && <button type="button" className="chat-button chat-button-outline self-center" disabled={snapshot.loadingEarlier} onClick={() => { recordAnchor(); setPaged(true); void viewer.loadEarlier(); }}>
+          {(snapshot.transcript?.start ?? 0) > 0 && earlierNote && <p role="status" className="chat-notice self-center" data-testid="chat-earlier-note">{earlierNote}</p>}
+          {(snapshot.transcript?.start ?? 0) > 0 && !earlierNote && <button type="button" className="chat-button chat-button-outline self-center" disabled={snapshot.loadingEarlier} onClick={() => { recordAnchor(); setPaged(true); void viewer.loadEarlier(); }}>
             {snapshot.loadingEarlier ? 'Loading…' : `Earlier messages (${snapshot.transcript?.start})`}
           </button>}
           {view?.clearedAt && (snapshot.transcript?.start ?? 0) === 0 && <ClearedDivider at={view.clearedAt} />}
@@ -776,16 +785,16 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         {view && <ChatStatusBar context={view.context} tasks={view.tasks}
           queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} onClear={clearable && !disabled ? requestClear : undefined}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
-        {readOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
+        {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
-        <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
+        {watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords} aria-label={`Message ${agentName}`}
-            placeholder={dictation.phase === 'listening' ? 'Listening…' : placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
+          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+            placeholder={dictation.phase === 'listening' ? 'Listening…' : (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             // Pasted images and files attach through attachFiles, which shows any refusal.
             addAttachmentOnPaste={false}
             onPaste={event => {
@@ -867,7 +876,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
                 : <ComposerPrimitive.Send aria-label="Send message" title="Send message" className="chat-send"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>}
             </div>
           </div>
-        </ComposerPrimitive.Root>
+        </ComposerPrimitive.Root>}
       </div>
     </ThreadPrimitive.Root>
   </CopyProgressContext.Provider></AssistantRuntimeProvider>;
