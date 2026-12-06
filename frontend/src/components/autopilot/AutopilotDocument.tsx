@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, ExternalLink, Film } from 'lucide-react';
 import type { AutopilotDocument as AutopilotDocumentContent } from '../../../../shared/types/autopilot';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
@@ -10,6 +10,8 @@ import { documentFileSize, documentFileType } from '../../../../shared/utils/doc
 import { FileCard, OpenWithSystemButton } from './FileCard';
 import { PdfDocument } from './PdfDocument';
 import { isPdfSentAsText, outdatedPdfLine } from './documentFiles';
+import { useExpandId } from '../expand/expandContext';
+import { useGuestEscape } from '../expand/guestEscape';
 
 /**
  * A page shown in a stack tab keeps Pane's scrollbars (D-70): the theme's own scrollbar tokens,
@@ -38,6 +40,13 @@ function scrollbarCss(): string {
 /** A live page (an HTML document or the app's URL) in the stack. */
 export function AutopilotWebPage({ src, title }: { src: string; title: string }) {
   const ref = useRef<Electron.WebviewTag>(null);
+  // Shown in an expandable region (an approval's page, T-161): Esc the page leaves alone collapses it.
+  const [webview, setWebview] = useState<Electron.WebviewTag | null>(null);
+  useGuestEscape(webview, useExpandId() ?? '');
+  const attach = useCallback((element: Electron.WebviewTag | null) => {
+    ref.current = element;
+    setWebview(element);
+  }, []);
   useEffect(() => {
     const webview = ref.current;
     if (!webview) return;
@@ -67,7 +76,7 @@ export function AutopilotWebPage({ src, title }: { src: string; title: string })
   }, [src]);
   return (
     <webview
-      ref={ref}
+      ref={attach}
       src={src}
       title={title}
       partition={SHARED_BROWSER_PARTITION}
