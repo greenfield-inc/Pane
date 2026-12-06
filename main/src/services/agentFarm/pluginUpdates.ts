@@ -152,6 +152,8 @@ function withoutFolders(reason: string, folders: readonly string[]): string {
   for (const folder of [...new Set(folders)].sort((a, b) => b.length - a.length)) {
     text = text.split(`${folder}${path.sep}`).join('').split(`${folder}/`).join('').split(folder).join('');
   }
+  // A file in the plugin reads the same on Windows ("agents\ghost.md" → "agents/ghost.md"), so failedFile finds it too.
+  text = text.replace(/\b(?:profiles|agents|skills|instructions|references)(?:\\[^\s\\:'"`,;)]+)+/g, file => file.replace(/\\/g, '/'));
   return text.replace(/\s{2,}/g, ' ').trim();
 }
 
