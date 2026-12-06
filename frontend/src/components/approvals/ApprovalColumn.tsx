@@ -95,8 +95,8 @@ function tabActions(askingPaneId: string | undefined): ApprovalTabActions {
   const api = globalThis.window?.electronAPI;
   if (!api || !notifyReadsFilesHere()) return { copy };
   // Main answers a failure as `{ success: false, error }` as often as it throws (F-3): both say why.
-  const reportFailure = (title: string) => (result: unknown) => {
-    if (isFailedResult(result)) showActionError(title, new Error(result.error || 'Pane did not say why.'));
+  const reportFailure = (title: string) => (result: ActionResult | null | undefined) => {
+    if (result?.success === false) showActionError(title, new Error(result.error || 'Pane did not say why.'));
   };
   return {
     copy,
@@ -115,8 +115,10 @@ function tabActions(askingPaneId: string | undefined): ApprovalTabActions {
 }
 
 
-function isFailedResult(result: unknown): result is { success: false; error?: string } {
-  return typeof result === 'object' && result !== null && 'success' in result && result.success === false;
+/** What main's openExternal and app:showItemInFolder answer. */
+interface ActionResult {
+  success: boolean;
+  error?: string;
 }
 
 /** Below this width the header keeps the pager and ✕, and drops the group's name, the dots and the chip. */
