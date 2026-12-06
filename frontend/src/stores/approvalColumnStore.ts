@@ -15,8 +15,6 @@ interface OpenApproval {
   tab: string;
   /** Another approval opened in place from a link: Back returns to `itemId`. */
   nested?: string;
-  /** `itemId` was answered (or dismissed) and nothing else waits here: the column says so (T-88). */
-  caughtUp?: true;
 }
 
 /** One approval's unsent reply: one pick per question ('' for none) and the words typed. */
@@ -45,8 +43,6 @@ interface ApprovalColumnState {
    */
   advanced: Partial<Record<ApprovalSurface, string>>;
   noteAdvanced(surface: ApprovalSurface, itemId: string | null): void;
-  /** Nothing else waits on this surface: the column shows "All caught up" in place of `itemId`. */
-  showCaughtUp(surface: ApprovalSurface, itemId: string): void;
   /** Cards dismissed from a chat's dock (Q-389): chat → item id → the `dockKey` it was dismissed at. */
   docked: Record<string, Record<string, string>>;
   dismissDocked(chat: string, itemId: string, key: string): void;
@@ -92,7 +88,6 @@ export const useApprovalColumnStore = create<ApprovalColumnState>((set, get) => 
     else delete advanced[surface];
     return { advanced };
   }),
-  showCaughtUp: (surface, itemId) => set((state) => ({ open: { ...state.open, [surface]: { itemId, tab: 'qa', caughtUp: true } } })),
   docked: {},
   dismissDocked: (chat, itemId, key) => set((state) => ({ docked: { ...state.docked, [chat]: { ...state.docked[chat], [itemId]: key } } })),
 }));

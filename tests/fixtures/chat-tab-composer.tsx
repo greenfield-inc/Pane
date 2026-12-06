@@ -5,6 +5,9 @@ import { LinkPopoverHost } from '../../frontend/src/components/links/LinkPopover
 import { RealDictation } from './real-dictation';
 import { useDictationStore } from '../../frontend/src/stores/dictationStore';
 import type { AgentChatConfigOption } from '../../shared/types/agentChat';
+import { SessionApprovalCards } from '../../frontend/src/components/approvals/SessionApprovalCards';
+import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
+import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
 import '../../frontend/src/index.css';
 
@@ -45,6 +48,17 @@ if (params.has('pending') && params.has('conversation')) view.transcript!.messag
 if (params.has('long')) {
   const messages = view.transcript!.messages;
   view.transcript!.messages = [...Array.from({ length: 4 }, (_, round) => messages.map(message => ({ ...message, id: `${message.id}:${round}` }))).flat(), ...messages];
+}
+// ?times=1: each agent turn ends with Pane's turn marker, a few minutes apart, so turns show their finish time (T-138).
+if (params.has('times')) {
+  const assistants = view.transcript!.messages.filter(message => message.role === 'assistant');
+  const at = (index: number) => new Date(Date.now() - (assistants.length - index) * 7 * 60_000);
+  view.transcript!.messages = view.transcript!.messages.map(message => {
+    const index = assistants.indexOf(message);
+    if (index < 0) return message;
+    const end = at(index);
+    return { ...message, parts: [...message.parts, { type: 'content', content: { type: 'pane_turn', stopReason: 'end_turn', startedAt: new Date(end.getTime() - 60_000).toISOString(), endedAt: end.toISOString() } }] };
+  });
 }
 // ?permission=1: an approval docked above the composer.
 if (params.has('permission')) {
@@ -185,6 +199,32 @@ if (params.has('links')) {
     openExternal: async (url: string) => { window.qaOpened.push(`external ${url}`); return { success: true }; },
   } });
 }
+// ?approval=ready|reading|asking|taken: a Session chat's dock with an approval and the status line
+// above it: "Updated · ready again" (info), your reply being read (muted), the asker getting more
+// context (warning), or taken as your answer (success; the card itself is gone).
+const approvalKind = params.get('approval');
+const REPLY_STATES = { reading: 'reading', asking: 'question', taken: 'answer' } as const;
+const replyState = Object.entries(REPLY_STATES).find(([kind]) => kind === approvalKind)?.[1];
+let approval: NotifyItem | undefined;
+if (approvalKind) {
+  approval = {
+    id: 'ready', ui: 'options', title: 'Sprint 3 tracker: move 3 overdue security fixes to Mon 11/30?',
+    context: 'Due Tue 11/24 and untouched since 11/22. Yes changes only the due dates, no code.',
+    questions: [{ title: 'Move them?', choices: [{ label: 'Yes' }, { label: 'No' }] }],
+    source: { name: 'orchestrator', agent: 'Claude', paneId: 'sp', panelId: 'o1', session: { id: 's1', name: 'Sprint Planner', paneId: 'sp', orchestrator: true } },
+    state: approvalKind === 'taken' ? 'answered' : 'waiting', createdAt: Date.now() - 2 * 86_400_000, originKind: 'orchestrator', version: 2,
+    links: [{ label: 'Tracker', url: 'https://example.com/tracker' }, { label: 'Plan', url: 'https://example.com/plan' }],
+  };
+  if (approvalKind === 'ready') approval.readyAgain = Date.now() - 60_000;
+  if (replyState) approval.reply = { id: 'r1', text: 'Yes, move them', at: Date.now() - 60_000, state: replyState, reader: { kind: 'orchestrator', name: 'the Sprint Planner orchestrator' } };
+}
+if (approval) {
+  useNotifyStore.setState({ snapshot: {
+    settings: DEFAULT_NOTIFY_SETTINGS, items: [approval], queue: [approval.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
+    shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
+  } });
+}
+const dock = approval ? <SessionApprovalCards sessionId="s1" chatPanelId="composer" /> : undefined;
 // ?dictation=<state>: the composer's mic as the desktop draws it, in one state of a recording; window.qaDictation(state)
 // moves it to another. A press on the mic, or Esc while listening, is kept in qaCalls as "dictate:<panel>".
 type DictationState = Partial<ReturnType<typeof useDictationStore.getState>>;
@@ -227,7 +267,7 @@ const root = createRoot(document.getElementById('root')!);
 const render = (mounted: boolean) => root.render(<StrictMode>
   <div className="bg-bg-secondary" style={{ height: '100vh', display: 'flex' }}>
     <div data-testid="column" className="bg-bg-primary" style={{ width, height: '100%', borderRight: '1px solid var(--color-border-primary)' }}>
-      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} />}
+      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} />}
     </div>
   </div>
   <LinkPopoverHost />

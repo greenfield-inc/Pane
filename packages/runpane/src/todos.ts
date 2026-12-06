@@ -68,7 +68,7 @@ interface TodoAttachResult { ok: true; todo: string; attachment: TodoAttachment 
 interface TodoDetachResult { ok: true; todo: string; detached: number }
 interface TodoAskResult { ok: true; todo: string; routedTo: string; approvalId: string | null }
 interface TodoCommentResult { ok: true; todo: string; activityId: number }
-interface TodoReviewResult { ok: true; todo: Todo; approvalId: string }
+interface TodoReviewResult { ok: true; todo: Todo; approvalId: string; warnings?: string[] }
 interface TodoArchiveKept { name: string; reason: string }
 interface TodoArchiveResult { ok: true; todo: string; archived: string[]; kept: TodoArchiveKept[]; sessionArchived: boolean }
 interface TodoStartResult { ok: true; todo: Todo; queued: boolean }
@@ -215,7 +215,7 @@ const todoAttachResultSchema: BoundarySchema<TodoAttachResult> = boundary.object
 const todoDetachResultSchema: BoundarySchema<TodoDetachResult> = boundary.object({ ok, todo: boundary.string, detached: boundary.number });
 const todoAskResultSchema: BoundarySchema<TodoAskResult> = boundary.object({ ok, todo: boundary.string, routedTo: boundary.string, approvalId: nullableString });
 const todoCommentResultSchema: BoundarySchema<TodoCommentResult> = boundary.object({ ok, todo: boundary.string, activityId: boundary.number });
-const todoReviewResultSchema: BoundarySchema<TodoReviewResult> = boundary.object({ ok, todo: todoSchema, approvalId: boundary.string });
+const todoReviewResultSchema: BoundarySchema<TodoReviewResult> = boundary.object({ ok, todo: todoSchema, approvalId: boundary.string, warnings: boundary.optional(boundary.array(boundary.string)) });
 const keptSchema: BoundarySchema<TodoArchiveKept> = boundary.object({ name: boundary.string, reason: boundary.string });
 const todoArchiveResultSchema: BoundarySchema<TodoArchiveResult> = boundary.object({
   ok,
@@ -462,7 +462,8 @@ export async function runTodos(parsed: ParsedArgs): Promise<number> {
       if (parsed.summary !== undefined) request.summary = parsed.summary;
       if (parsed.noAttachments !== undefined) request.noAttachments = parsed.noAttachments;
       const result = await call(parsed, 'review', request, todoReviewResultSchema);
-      return print(parsed, result, [`Sent for review: ${formatTodoLine(result.todo)} (approval ${result.approvalId})`]);
+      // The card was posted; its warnings follow, one line each, as notify's do (T-157).
+      return print(parsed, result, [`Sent for review: ${formatTodoLine(result.todo)} (approval ${result.approvalId})`, ...(result.warnings ?? []).map(warning => `Warning: ${warning}`)]);
     }
     case 'todos done': {
       const request: TodoDoneRequest = refRequest(parsed);
