@@ -560,7 +560,7 @@ function SideSwitch({ side, onSelect }: { side: ResourcesSide; onSelect: (side: 
     <div role="group" aria-label="Page view" className="inline-flex divide-x divide-border-primary overflow-hidden rounded-md border border-border-primary">
       {SIDES.map(option => (
         <button key={option.side} type="button" aria-pressed={side === option.side} onClick={() => onSelect(option.side)}
-          className={cn('grid h-9 place-items-center whitespace-nowrap px-3 text-xl outline-none focus-visible:ring-2 focus-visible:ring-inset',
+          className={cn('grid min-h-9 place-items-center px-3 text-center text-xl outline-none focus-visible:ring-2 focus-visible:ring-inset',
             side === option.side
               ? 'bg-interactive font-semibold text-text-on-interactive focus-visible:ring-text-on-interactive'
               : 'font-normal text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:ring-interactive')}>

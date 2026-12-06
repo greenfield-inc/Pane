@@ -313,6 +313,21 @@ test('the Resources page switches to Usage & Limits and starts on Resources each
   await expect(view.getByRole('button', { name: 'Ask an agent to clean up' })).toBeVisible();
 });
 
+test('the Resources toggle shows both labels in full in a narrow window with a wide system font', async ({ page }) => {
+  await installElectronApiMock(page, { initialProjects: [project], initialUsageReport: report, activeProjectId: project.id });
+  await page.setViewportSize({ width: 720, height: 760 });
+  await gotoApp(page);
+  await page.getByTestId('resources-button').click();
+  const view = page.getByTestId('resources-view');
+  // Fonts differ by machine, so widen the letters to stand in for the widest one.
+  await view.getByRole('group', { name: 'Page view' }).evaluate(toggle => { toggle.style.letterSpacing = '0.1em'; });
+
+  await view.getByRole('button', { name: 'Usage & Limits', exact: true }).click();
+
+  await expect(view.getByRole('button', { name: 'Resources', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(view.getByRole('button', { name: 'Usage & Limits', exact: true })).toBeInViewport({ ratio: 1 });
+});
+
 for (const theme of ['light-rounded', 'dark']) {
   test(`the Resources toggle marks the selected side without resizing, in ${theme}`, async ({ page }, testInfo) => {
     await installElectronApiMock(page, {
