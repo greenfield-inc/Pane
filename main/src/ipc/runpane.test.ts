@@ -201,7 +201,7 @@ function piComposer(text: string, topRule = '─'.repeat(40)): string {
 function terminalSnapshot(
   text: string,
   activityStatus: 'active' | 'idle',
-  agentType: 'claude' | 'codex' | 'cursor' | 'opencode' | 'pi' = 'codex',
+  agentType: 'claude' | 'codex' | 'cursor' | 'opencode' | 'pi' | 'agy' = 'codex',
   lastActivityTime = '2026-01-01T00:02:00.000Z',
 ) {
   return {
@@ -896,6 +896,54 @@ describe('runpane IPC handlers', () => {
         expect(panelManager.createPanel).not.toHaveBeenCalled();
       },
     );
+
+    it('adopts an Antigravity conversation by UUID and rejects non-UUIDs or commands with their own selector', async () => {
+      const { repoPath, worktreePath } = createAdoptWorktree('agy-adopt');
+      const services = adoptionServices(repoPath, worktreePath);
+      let createdPanel: ToolPanel | undefined;
+      vi.mocked(panelManager.createPanel).mockImplementation(async (request) => {
+        createdPanel = {
+          ...terminalPanel,
+          title: request.title ?? '',
+          // SAFETY: The create request is for a terminal panel, so its initial state is TerminalPanelState.
+          state: { isActive: false, customState: { ...(request.initialState as TerminalPanelState) } },
+        };
+        return createdPanel;
+      });
+      vi.mocked(panelManager.getPanel).mockImplementation(() => createdPanel);
+      terminalPanelStore.getPanel.mockImplementation(() => createdPanel);
+      vi.mocked(terminalPanelManager.initializeTerminal).mockResolvedValue(undefined);
+      const conversationId = '9185c7d9-2fb6-4d7c-b961-60653809aee6';
+
+      const adopted = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        panes: [{ path: worktreePath, name: 'Agy existing', tool: { agent: 'agy' }, resume: conversationId }],
+      }]);
+      expect(adopted, JSON.stringify(adopted)).toMatchObject({ ok: true, items: [{ ok: true }] });
+      expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
+        initialState: expect.objectContaining({ agentType: 'agy', agentSessionId: conversationId, hasClaudeSessionId: false }),
+      }));
+
+      const badId = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        dryRun: true,
+        panes: [{ path: worktreePath, name: 'Invalid Agy', tool: { agent: 'agy' }, resume: 'latest' }],
+      }]);
+      expect(badId).toMatchObject({
+        ok: false,
+        items: [{ ok: false, error: { message: expect.stringMatching(/Antigravity --resume must be a session id matching/) } }],
+      });
+
+      const ownSelector = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        dryRun: true,
+        panes: [{ path: worktreePath, name: 'Own selector', tool: { command: 'agy -c' }, resume: conversationId }],
+      }]);
+      expect(ownSelector).toMatchObject({
+        ok: false,
+        items: [{ ok: false, error: { message: expect.stringMatching(/--resume needs a plain Antigravity command/) } }],
+      });
+    });
 
     it.each(['', 'thread-1', 'ses_bad-value', ' ses_existing '])(
       'rejects invalid OpenCode resume %j before dry-run output or mutation',
@@ -3940,6 +3988,18 @@ describe('runpane IPC handlers', () => {
     expect(result).toMatchObject({ ok: true, strategy: 'tab', sequenceName: 'tab', verifiedSubmitted: true });
   });
 
+  it('verifies submit-composer cleared an Antigravity composer even when the prompt echoes into scrollback above', async () => {
+    const rule = '─'.repeat(40);
+    vi.mocked(terminalPanelManager.getOutputGeneration).mockReturnValueOnce(0).mockReturnValue(1);
+    vi.mocked(terminalPanelManager.getTerminalSnapshot)
+      .mockReturnValueOnce(terminalSnapshot(`${rule}\n> Fix the login test\n${rule}\n? for shortcuts\n`, 'idle', 'agy'))
+      .mockReturnValue(terminalSnapshot(`> Fix the login test\n  ● Generating · 1s\n${rule}\n>\n${rule}\n? for shortcuts\n`, 'active', 'agy'));
+    const result = await createRegistry().invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id, strategy: 'auto' }]);
+
+    expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, '\r');
+    expect(result).toMatchObject({ ok: true, verifiedSubmitted: true, delivery: { state: 'taken', evidence: 'screen' } });
+  });
+
   it('blocks submit-composer when the Codex pasted-content composer remains visible', async () => {
     vi.useFakeTimers();
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue({
@@ -5299,7 +5359,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('diagnoses built-in agents through the Pane project context', async () => {
-    const lookupCommand = process.platform === 'win32' ? 'where codex' : 'command -v codex';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:codex' : 'command -v codex';
     const executablePath = process.platform === 'win32'
       ? 'C:\\Users\\user\\AppData\\Roaming\\npm\\codex.cmd'
       : '/home/user/.local/bin/codex';
@@ -5349,7 +5409,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('reports OpenCode unavailable without attempting a session capability probe', async () => {
-    const lookupCommand = process.platform === 'win32' ? 'where opencode' : 'command -v opencode';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:opencode' : 'command -v opencode';
     const execAsync = vi.fn(async () => ({ stdout: '', stderr: '' }));
     const base = createServices();
     const services = createServices({
@@ -5413,7 +5473,7 @@ describe('runpane IPC handlers', () => {
     const executablePath = 'C:\\Program Files\\OpenCode\\opencode.cmd';
     const helpCommand = '"C:\\Program Files\\OpenCode\\opencode.cmd" --help';
     const execAsync = vi.fn(async (command: string) => {
-      if (command === 'where opencode') return { stdout: `${executablePath}\r\n`, stderr: '' };
+      if (command === 'where $PATH:opencode') return { stdout: `${executablePath}\r\n`, stderr: '' };
       if (command === 'opencode --version') return { stdout: '2.0.19\r\n', stderr: '' };
       if (command === helpCommand) return { stdout: '  --session, -s string\r\n', stderr: '' };
       return { stdout: '', stderr: '' };
@@ -5442,7 +5502,7 @@ describe('runpane IPC handlers', () => {
     ['session-id lookalike', 'Usage\n  --session-id string\n'],
     ['prose mention', 'Use --session to reconnect when supported.\n'],
   ])('rejects OpenCode help with %s', async (_caseName, help) => {
-    const lookupCommand = process.platform === 'win32' ? 'where opencode' : 'command -v opencode';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:opencode' : 'command -v opencode';
     const executablePath = process.platform === 'win32' ? 'C:\\Tools\\opencode.cmd' : '/usr/local/bin/opencode';
     const helpCommand = process.platform === 'win32'
       ? '"C:\\Tools\\opencode.cmd" --help'
@@ -5516,6 +5576,47 @@ describe('runpane IPC handlers', () => {
             ok: supported,
             message: supported ? expect.stringContaining('--session-id') : expect.stringMatching(/upgrade pi to 0\.76\.0/i),
           }),
+        ]),
+      });
+    } finally {
+      if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+    }
+  });
+
+  it('finds Antigravity at $HOME/.local/bin/agy and checks --conversation in --help', async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const fallbackExecutable = '/Users/dev/.local/bin/agy';
+    const execAsync = vi.fn(async (command: string) => {
+      if (command === 'command -v agy') throw new Error('not found');
+      if (command === 'command -v "$HOME/.local/bin/agy"') return { stdout: `${fallbackExecutable}\n`, stderr: '' };
+      if (command === '"$HOME/.local/bin/agy" --version') return { stdout: '1.5.18\n', stderr: '' };
+      if (command === `'${fallbackExecutable}' --help`) {
+        return { stdout: '', stderr: '  --conversation                  Resume a previous conversation by ID\n' };
+      }
+      return { stdout: '', stderr: '' };
+    });
+    const base = createServices();
+    const services = createServices({
+      // SAFETY: This test fixture replaces only the command-runner seam used by the doctor unit.
+      sessionManager: {
+        ...base.sessionManager,
+        getProjectContextByProjectId: vi.fn(() => ({ commandRunner: { wslContext: null, execAsync } })),
+      } as never,
+    });
+
+    try {
+      const result = await createRegistry(services).invoke('runpane:agents:doctor', [{ agent: 'agy', repo: 'active' }]);
+      expect(result).toMatchObject({
+        ok: true,
+        available: true,
+        agent: 'agy',
+        command: 'agy --dangerously-skip-permissions',
+        executablePath: fallbackExecutable,
+        version: '1.5.18',
+        checks: expect.arrayContaining([
+          expect.objectContaining({ name: 'executable-fallback', ok: true }),
+          expect.objectContaining({ name: 'session-capability', ok: true, message: expect.stringContaining('--conversation') }),
         ]),
       });
     } finally {
@@ -8998,7 +9099,40 @@ describe('runpane IPC handlers', () => {
         ok: false,
         archived: true,
         worktreeCleanup: 'failed',
+        // The reason travels with the result, so a caller never has to guess why the folder is still there.
+        cleanupError: 'worktree removal failed',
       });
+    }, 15000);
+
+    it('says which folder is still on disk when the saved cleanup job fails', async () => {
+      const repoPath = createTempGitRepo('cleanup-held-repo');
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
+      const cleanSession: Session = { ...session, worktreePath: repoPath };
+      const archiveProgressManager = new ArchiveProgressManager();
+      // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+      const services = createServices({
+        // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+        sessionManager: {
+          ...createServices().sessionManager,
+          getSession: vi.fn(() => cleanSession),
+        } as never,
+        archiveProgressManager,
+      } as never);
+      const registry = createRegistry(services);
+      const error = `Something still has a file open in ${repoPath}, so the folder is still on disk (EPERM).`;
+      // What ArchiveCleanupManager publishes for a job that failed with the folder still at its path.
+      registry.register('sessions:delete', async () => {
+        archiveProgressManager.setDurableTasks(() => [{
+          sessionId: session.id, sessionName: 'issue-252', worktreeName: 'issue-252-worktree', projectName: 'Pane',
+          status: 'failed', startTime: new Date().toISOString(), error, cleanupId: 'job-1', remainingPath: repoPath,
+        }]);
+        setImmediate(() => archiveProgressManager.publishDurableTasks());
+        return { success: true };
+      });
+
+      const result = await registry.invoke('runpane:panes:archive', [{ paneId: session.id }]);
+
+      expect(result).toMatchObject({ ok: false, archived: true, worktreeCleanup: 'failed', cleanupError: error, remainingPath: repoPath });
     }, 15000);
 
     it('polls for worktree removal when no archiveProgressManager is configured', async () => {

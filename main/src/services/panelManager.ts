@@ -14,7 +14,10 @@ import { assertHostBrowserFileNavigation } from './browserPanelFiles';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { sessionWorkspacePath } from './sessionWorkspace';
 import { getAppDirectory } from '../utils/appDirectory';
+import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { withSessionFolderAccess } from './agents/sessionFolderAccess';
+import { sessionSnapshotForTab } from './agentFarm/sessionSnapshot';
+import { profilesOn } from './agentFarm/profilesFeature';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import type { ChatPanelState } from '../../../shared/types/chatTab';
 import { teammatePaneCaller } from '../daemon/commandRegistry';
@@ -150,6 +153,18 @@ class PanelManager {
           } catch (error) {
             console.warn(`[PanelManager] Could not configure Session access for terminal ${panelId}: ${reasonOf(error)}. The terminal will open without Session access; Session storage was left unchanged. Next: Check ${path.join(getAppDirectory(), 'orchestration-sessions.json')} and the associated Session folder for invalid data or unreadable paths, repair the data or permissions, then open a new terminal tab.`);
           }
+        }
+      }
+      // T-110 (D-2, D-4): a tab in a Session's Panes takes the Session's Agent Farm snapshot as it opens, and keeps it.
+      // SAFETY: terminal and chat custom state both carry these optional fields (TerminalPanelState, ChatPanelState).
+      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot'>;
+      if ((request.type === 'terminal' || request.type === 'chat') && profilesOn() && tabState.agentFarmSnapshot === undefined) {
+        try {
+          const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+          const snapshot = sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath);
+          if (snapshot) tabState.agentFarmSnapshot = snapshot;
+        } catch (error) {
+          console.warn(`[PanelManager] Tab ${panelId} opens without its Session's Agent Farm snapshot, so agent-farm in it reads the installed plugins: ${reasonOf(error)}`);
         }
       }
       if (!options.hostFileGrant) assertHostBrowserFileNavigation(request.type, state);
@@ -309,6 +324,7 @@ class PanelManager {
 
       // Remove from database
       databaseService.deletePanel(panelId);
+      if (panel.type === 'terminal') clearPanelSessionIdLog(panelId);
 
       // Remove from cache
       this.panels.delete(panelId);
@@ -348,10 +364,13 @@ class PanelManager {
         return;
       }
       if (panel.type === 'terminal' && updates.state?.customState) {
-        // Only Pause and Resume write the pause mark; a stale renderer or remote snapshot keeps it.
+        // Only Pause and Resume write the pause mark, and only commitProgramResume writes the
+        // resume record; a stale renderer or remote snapshot keeps both.
         // SAFETY: This database row belongs to the terminal panel above.
         const current = databaseService.getPanel(panelId)?.state.customState as TerminalPanelState | undefined;
-        updates = { ...updates, state: { ...updates.state, customState: { ...updates.state.customState, paused: current?.paused } } };
+        // SAFETY: An update to a terminal panel carries terminal state.
+        const customState: TerminalPanelState = { ...(updates.state.customState as TerminalPanelState), paused: current?.paused, programResume: current?.programResume };
+        updates = { ...updates, state: { ...updates.state, customState } };
       } else if (panel.type === 'browser' && updates.state?.customState) {
         // Only main writes who drives a tab, its page size and what agents did on it (ipc/browser.ts); the tab's own URL saves keep them.
         // SAFETY: This database row belongs to the browser panel above.
@@ -420,6 +439,24 @@ class PanelManager {
       if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_PANEL_PAUSE_NOT_SAVED', `Tab ${panel.title} could not be ${mark ? 'paused' : 'resumed'}: its saved state was not written.`, 'Check the Pane log for a storage error, then try again.');
       panel.state = splitPanelBufferState(state).state;
       this.sendRendererEvent('panel:updated', panel);
+    });
+  }
+
+  /**
+   * Saves or removes the command a program in the tab reported for resuming it (OSC 7577).
+   * Normal panel updates keep the saved record, so a snapshot taken before a program cleared
+   * its record, or before Pane used it, can never bring it back.
+   */
+  async commitProgramResume(panelId: string, record: TerminalPanelState['programResume']): Promise<void> {
+    await withLock(`panel-update-${panelId}`, async () => {
+      const panel = this.getPanel(panelId);
+      if (!panel || panel.type !== 'terminal') return;
+      // SAFETY: The terminal panel type was checked above; customState is its persisted terminal state.
+      // The database removes a key only when it is present and undefined.
+      const customState: TerminalPanelState = { ...((panel.state.customState ?? {}) as TerminalPanelState), programResume: record };
+      const state = { ...panel.state, customState };
+      if (!databaseService.updatePanel(panelId, { state })) return;
+      panel.state = splitPanelBufferState(state).state;
     });
   }
 

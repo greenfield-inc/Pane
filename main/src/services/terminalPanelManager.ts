@@ -4,6 +4,8 @@ import { escapeForBash, windowsPathToWSLMount } from '../utils/wslUtils';
 import { validateCustomCommandResume, customResumeAgentType, effectiveCustomResume, reportedSessionIdLinePattern, AGENT_FARM_HOST_ENV } from '../../../shared/types/customCommandResume';
 import { prepareSessionWorkspace, sessionGitCeiling } from './sessionWorkspace';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { terminalSnapshot, withSnapshotEnv } from './agentFarm/sessionSnapshot';
+import { profilesOn } from './agentFarm/profilesFeature';
 import { getAppDirectory, PANE_INSTANCE_ENV, paneInstanceTag } from '../utils/appDirectory';
 import { updateHoldIsLive } from './updateRestoration';
 import { noteContextPath } from './noteFiles';
@@ -22,6 +24,7 @@ import { panelManager } from './panelManager';
 import { resolveTerminalPanelKind } from './terminalPanelKind';
 import * as path from 'path';
 import { promises as fs } from 'fs';
+import * as os from 'os';
 import { randomUUID } from 'crypto';
 import { getShellPath, warmShellPath } from '../utils/shellPath';
 import { terminalTiming } from '../utils/terminalTiming';
@@ -36,7 +39,7 @@ import { getGitAttributionEnv } from '../utils/attribution';
 import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { createShellStartupPromptWatcher } from './shellStartupPrompts';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
-import { isProcessAlive, waitForProcessesToExit } from '../utils/processTree';
+import { isProcessAlive, listProgramsUnderShell, waitForProcessesToExit } from '../utils/processTree';
 import { ArchiveProcessTracker, type ArchiveProcessIdentity } from './archiveProcessTracker';
 import {
   type FlowControlRecord,
@@ -51,7 +54,9 @@ import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
 import { runpaneWaits, terminalMidTurn } from './agentStatus/midTurn';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
 import { getManifestForAgent } from './agentStatus/manifests';
-import { detectionFromProgramStatus, PROGRAM_STATUS_QUERY_REPLY } from './agentStatus/programStatus';
+import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
+import { isProgramResumeCommand, newProgramResumeToken, PROGRAM_RESUME_TOKEN_ENV, ProgramResumeRecords } from './programResume/programResume';
+import { displayProgramResumeCommand, prepareProgramResumeLaunch } from './programResume/resumeLaunch';
 import type { AgentDetectionResult, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { PaneEventArgument } from '../core/eventSink';
 import { STREAM_FRAME_MS } from '../../../shared/constants/streamCadence';
@@ -74,9 +79,32 @@ const OUTPUT_BATCH_INTERVAL_HIDDEN = 250; // ms — background / hidden cadence 
 const OUTPUT_BATCH_SIZE = 131072; // 128KB — timer-based flush preferred; size trigger is safety net
 const OUTPUT_BATCH_SIZE_HIDDEN = 80_000; // 80KB — cap hidden flush size to avoid foreground backpressure churn
 const MAX_CONCURRENT_SPAWNS = 3;
+/** How often a running agent's own log is read for its conversation id until one is found (`session.idLog`). */
+const LOGGED_SESSION_ID_POLL_MS = 5000;
+/** How long a save waits for that log's last word before saving what it has. */
+const FINAL_LOGGED_SESSION_ID_READ_MS = 1000;
 const AGENT_STATUS_POLL_MS = 500; // cadence for re-deriving blocked/working/done from the live screen
 /** After a script run by Pane's own shell program is seen holding the foreground, check again this often. */
 const PROGRAM_EXIT_RECHECK_MS = 5_000;
+/** On Windows each look for a reported program's exit reads the process table, so quiet tabs are asked less and less often. */
+const PROGRAM_EXIT_RECHECK_MAX_MS = 60_000;
+/** How often Pane checks that the owners of OSC 7577 resume records are still running. */
+const RESUME_OWNER_CHECK_MS = 5_000;
+
+/** The account Pane runs as; a resume record is run only by the account that accepted it. */
+function currentUserName(): string {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return '';
+  }
+}
+
+/** Pane offers OSC 7577 unless it runs as root or SYSTEM, where a reported command would run with those rights. */
+function programResumeAllowed(): boolean {
+  if (process.getuid?.() === 0) return false;
+  return process.platform !== 'win32' || currentUserName().toUpperCase() !== 'SYSTEM';
+}
 /** Pause between moving to "Yes, I accept" and confirming, so Claude's menu takes the keys one at a time. */
 const BYPASS_WARNING_CONFIRM_DELAY_MS = 300;
 /** Consecutive status polls whose screen must show an agent's signature before Pane adopts it. */
@@ -140,7 +168,17 @@ import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
-import { resolveChosenSessionLaunch } from './agents/chosenSessionLaunch';
+import {
+  clearPanelSessionIdLog,
+  extractExitSessionId,
+  matchExitSessionId,
+  readLoggedSessionId,
+  readLoggedSessionIdFromFile,
+  readPanelLoggedSessionIdSync,
+  resolveSessionFlagLaunch,
+  usesPanelSessionIdLog,
+  withSessionIdLog,
+} from './agents/chosenSessionLaunch';
 import { agentConfig, agentLabel } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
@@ -155,7 +193,7 @@ import {
   promptFileShellWord,
   stripTrailingNewlines,
 } from './agents/promptDelivery';
-import { getPaneChatPanelId, ONBOARDING_HANDOFF_PREFERENCE, PANE_ONE_TIME_PROMPT_OPENING } from '../../../shared/types/paneChat';
+import { getPaneChatPanelId, ONBOARDING_HANDOFF_PREFERENCE, PANE_ONE_TIME_PROMPT_OPENING, promptForAgent } from '../../../shared/types/paneChat';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -355,6 +393,15 @@ interface TerminalProcess {
   lastStatusPromptKey?: string;
   /** When the next foreground read may check whether the program behind an OSC 7501 record exited. */
   programExitCheckAfter?: number;
+  /** The wait before the next Windows exit check; it doubles while the program is still there. */
+  programExitCheckWait?: number;
+  /** OSC 7577 resume records, present when this terminal was given a token. */
+  programResume?: ProgramResumeRecords;
+  /** Record owners whose pid this machine can see; their record ends when they exit. */
+  resumeOwners?: Set<number>;
+  resumeOwnersCheckedAt?: number;
+  /** Owners found gone on the last check, while the shell was running. */
+  resumeOwnersGone?: Set<number>;
   /** The foreground process name at the last status poll. */
   lastForegroundName?: string;
   /** The OSC 7501 done or error record last announced, so each finish is announced once. */
@@ -397,11 +444,21 @@ interface TerminalProcess {
    *  differ transiently from isAlternateScreen which is chunk-granular). */
   filterInAltScreen: boolean;
   capturedAgentSessionId?: string;
+  /** Per-panel log file passed via `session.idLog.flag` on direct launches. */
+  sessionIdLogFile?: string;
+  /** Last conversation id observed from `session.idLog` during this launch. */
+  lastLoggedSessionId?: string;
+  /** When the agent's own log was last read for its conversation id, and whether that read is still running. */
+  loggedSessionIdReadAt?: number;
+  loggedSessionIdReadInFlight?: boolean;
+  /** A read asked for while one ran or too soon after the last, run once the wait is over. */
+  loggedSessionIdReadTimer?: ReturnType<typeof setTimeout>;
   /** Fresh per-PTY challenge; only a post-acceptance harness signal can satisfy it. */
   updateResumeNonce?: string;
   updateResumeReadyId?: string;
   updateResumeReadyBuffer?: string;
   agentSessionScrapeBuffer: string;
+  agentSessionAnsiTail?: string;
   /** Agent Farm reported its ID for this launch; later ID lines are agent output. */
   reportedSessionIdLocked?: boolean;
   /** This process's launch: new at every spawn and every launch in its shell. A conversation report counts only for it. */
@@ -439,6 +496,7 @@ interface CliLaunchResolution {
   commandToRun: string;
   customState: TerminalPanelState;
   isCliCommand: boolean;
+  sessionIdLogFile?: string;
 }
 
 export class TerminalPanelManager extends EventEmitter {
@@ -498,7 +556,7 @@ export class TerminalPanelManager extends EventEmitter {
   private initialPromptWord(customState: TerminalPanelState, shellType: string | undefined): string | undefined {
     const fileWord = customState.initialInputFile ? promptFileShellWord(customState.initialInputFile) : undefined;
     if (fileWord) return fileWord;
-    return isPosixShell(shellType) ? quoteShellWord(customState.initialInput ?? '', shellType) : undefined;
+    return isPosixShell(shellType) ? quoteShellWord(promptForAgent(customState.initialInput ?? ''), shellType) : undefined;
   }
 
   private hasUnsentArgumentPrompt(customState: TerminalPanelState): boolean {
@@ -559,6 +617,11 @@ export class TerminalPanelManager extends EventEmitter {
     const direct = resolution.isCliCommand && !isWSL && !state.sshHost && state.launchMode !== 'wrapped' && !state.preserveLaunchCommand;
     if (direct && state.agentType === 'claude') {
       resolution.commandToRun = withClaudePromptHooks(panelId, resolution.commandToRun, state.cwd ?? process.cwd(), shellType, paneMcpTabSettings(panelId, state.agentType)) ?? resolution.commandToRun;
+    }
+    if (direct && !effectiveCustomResume(state) && usesPanelSessionIdLog(initialCommand, state.agentType, isWSL ? 'linux' : process.platform)) {
+      const withLog = withSessionIdLog(panelId, state.agentType, resolution.commandToRun, shellType);
+      resolution.commandToRun = withLog.commandToRun;
+      resolution.sessionIdLogFile = withLog.logFile;
     }
     // Only a tab that holds a live token gets the flag: a relaunch in a shell spawned without one stays on stdio.
     if (direct) resolution.commandToRun = withPaneMcpConfig(panelId, state.agentType, resolution.commandToRun, shellType);
@@ -658,7 +721,7 @@ export class TerminalPanelManager extends EventEmitter {
           ? this.resolveCursorLaunch(panelId, initialCommand, customState, nextState, shellType)
           : agentType === 'opencode'
             ? this.resolveOpenCodeLaunch(initialCommand, customState, nextState, isWSL ? 'bash' : shellType)
-          : this.resolveChosenSession(agentType, initialCommand, customState, nextState, isWSL);
+          : this.resolveSessionFlag(panelId, agentType, initialCommand, customState, nextState, isWSL);
 
     return resolution ?? { commandToRun: initialCommand, customState: nextState, isCliCommand: true };
   }
@@ -695,22 +758,29 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   /**
-   * An agent whose session flag also creates the conversation (`terminal.session.paneChoosesId`)
-   * opens a Pane-chosen id, so the first launch and every restart run the same command.
+   * An agent whose session flag and selectors live in the config (`terminal.session`): a
+   * Pane-chosen id when the flag also creates the conversation (`paneChoosesId`), otherwise the
+   * id captured from an earlier launch.
    */
-  private resolveChosenSession(
+  private resolveSessionFlag(
+    panelId: string,
     agentType: CliAgentType,
     initialCommand: string,
     customState: TerminalPanelState,
     nextState: TerminalPanelState,
     isWSL: boolean,
   ): CliLaunchResolution | undefined {
-    const launch = resolveChosenSessionLaunch({
+    const platform = isWSL ? 'linux' : process.platform;
+    const direct = !isWSL && !customState.sshHost && customState.launchMode !== 'wrapped' && !customState.preserveLaunchCommand;
+    const loggedSessionId = direct && !customState.updateResumeId && usesPanelSessionIdLog(initialCommand, agentType, platform)
+      ? readPanelLoggedSessionIdSync(agentType, panelId)
+      : undefined;
+    const launch = resolveSessionFlagLaunch({
       agent: agentType,
       baseCommand: initialCommand,
-      persistedSessionId: customState.agentSessionId,
+      persistedSessionId: loggedSessionId ?? customState.agentSessionId,
       allocate: randomUUID,
-      platform: isWSL ? 'linux' : process.platform,
+      platform,
     });
     if (!launch) return undefined;
     nextState.wasInterrupted = undefined;
@@ -862,7 +932,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (!/--resume\b|--continue\b/.test(initialCommand)) {
       const promptArgument =
         customState.initialInputMode === 'argument' && customState.initialInput?.trim() && !customState.initialInputSentAt
-          ? customState.initialInput
+          ? promptForAgent(customState.initialInput)
           : undefined;
       if (promptArgument) {
         nextState.initialInputSentAt = new Date().toISOString();
@@ -894,7 +964,7 @@ export class TerminalPanelManager extends EventEmitter {
       return null;
     }
 
-    const input = customState.initialInput;
+    const input = promptForAgent(customState.initialInput);
     const submitStrategy = customState.initialInputSubmitStrategy ?? 'enter';
     customState.initialInputSentAt = new Date().toISOString();
     customState.initialInputError = undefined;
@@ -1139,7 +1209,7 @@ export class TerminalPanelManager extends EventEmitter {
   private stripAnsiSequences(output: string): string {
     // OSC goes first: the two-byte range [@-Z\\-_] also matches its `]`.
     // oxlint-disable-next-line eslint/no-control-regex
-    return output.replace(/\x1b(?:\][^\x07]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g, '');
+    return output.replace(/\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g, '');
   }
 
   private extractCodexResumeId(output: string): string | undefined {
@@ -1210,7 +1280,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (agentType === 'codex') return this.extractCodexResumeId(output);
     if (agentType === 'cursor') return extractCursorChatId(output);
     if (agentType === 'opencode') return extractOpenCodeSessionId(this.stripAnsiSequences(output));
-    return undefined;
+    return extractExitSessionId(agentType, this.stripAnsiSequences(output));
   }
 
   private captureAgentSessionId(terminal: TerminalProcess, output: string): void {
@@ -1226,27 +1296,39 @@ export class TerminalPanelManager extends EventEmitter {
     if (!panel) return;
     const customState = terminalCustomState(panel.state);
     const resume = effectiveCustomResume(customState);
-    if (!resume && terminal.agentType !== 'codex' && terminal.agentType !== 'cursor' && terminal.agentType !== 'opencode') return;
+    const capturesExitId = Boolean(terminal.agentType && agentConfig(terminal.agentType)?.terminal.session?.exitIdPattern);
+    if (!resume && terminal.agentType !== 'codex' && terminal.agentType !== 'cursor' && terminal.agentType !== 'opencode' && !capturesExitId) return;
     // Agent Farm prints one ID line before the agent starts; anything later is agent output.
     const firstLineOnly = resume?.source === 'agent-farm';
     if (firstLineOnly && terminal.reportedSessionIdLocked) return;
 
     let scraped = output;
-    if (!resume && terminal.agentType === 'opencode') {
-      // OpenCode prints its exit line after leaving its full-screen TUI; text shown inside the TUI
-      // (model replies, another tab's output) never names this tab's conversation.
+    if (!resume && (terminal.agentType === 'opencode' || capturesExitId)) {
+      // Full-screen TUIs print their exit line after leaving the alternate screen; text shown
+      // inside the TUI (model replies, another tab's output) never names this tab's conversation.
       if (terminal.isAlternateScreen) {
         terminal.agentSessionScrapeBuffer = '';
+        terminal.agentSessionAnsiTail = undefined;
+        this.readLoggedSessionIdSoon(terminal);
         return;
       }
       const leftTui = output.lastIndexOf('\x1b[?1049l');
       if (leftTui !== -1) {
         terminal.agentSessionScrapeBuffer = '';
+        terminal.agentSessionAnsiTail = undefined;
         scraped = output.slice(leftTui);
       }
     }
+    const combined = (terminal.agentSessionAnsiTail ?? '') + scraped;
+    // Hold back an unclosed ESC sequence at chunk end so OSC/CSI split across chunks strips cleanly.
+    // Both are length-capped: output that opens a sequence and never closes it is released as text
+    // instead of growing the held tail, and its rescan, with every chunk.
+    // oxlint-disable-next-line eslint/no-control-regex
+    const incomplete = combined.match(/\x1b(?:\][^\x07\x1b]{0,4096}\x1b?|\[[0-?]{0,256}[ -/]{0,16}|)$/u);
+    const complete = incomplete ? combined.slice(0, incomplete.index) : combined;
+    terminal.agentSessionAnsiTail = incomplete?.[0];
     terminal.agentSessionScrapeBuffer = trimAnsiSafe(
-      terminal.agentSessionScrapeBuffer + scraped,
+      terminal.agentSessionScrapeBuffer + this.stripAnsiSequences(complete),
       2000
     );
 
@@ -1254,12 +1336,72 @@ export class TerminalPanelManager extends EventEmitter {
     const reported = resume?.config.mode === 'reported'
       ? Array.from(terminal.agentSessionScrapeBuffer.matchAll(REPORTED_SESSION_ID_LINE))
       : undefined;
+    const exitMatch = !reported && capturesExitId
+      ? matchExitSessionId(terminal.agentType, terminal.agentSessionScrapeBuffer)
+      : undefined;
     const agentSessionId = reported
       ? (firstLineOnly ? reported[0] : reported.at(-1))?.[1]
-      : this.extractAgentSessionId(terminal.agentType, terminal.agentSessionScrapeBuffer);
-    if (!agentSessionId) return;
+      : exitMatch
+        ? exitMatch.sessionId
+        : this.extractAgentSessionId(terminal.agentType, terminal.agentSessionScrapeBuffer);
+    if (!agentSessionId) {
+      if (!resume) this.readLoggedSessionIdSoon(terminal);
+      return;
+    }
+    if (exitMatch) {
+      if (exitMatch.completedEnd !== undefined) {
+        terminal.agentSessionScrapeBuffer = terminal.agentSessionScrapeBuffer.slice(exitMatch.completedEnd);
+      }
+      if (terminal.sessionIdLogFile) {
+        terminal.sessionIdLogFile = undefined;
+        terminal.lastLoggedSessionId = undefined;
+        clearPanelSessionIdLog(terminal.panelId);
+      }
+    }
     if (firstLineOnly) terminal.reportedSessionIdLocked = true;
+    this.recordCapturedSessionId(terminal, panel, agentSessionId, firstLineOnly);
+  }
 
+  /**
+   * An agent that logs its open conversation (`session.idLog`) and has printed no exit id yet:
+   * read the latest id from the panel's own log file when `idLog.flag` is set, else from the log
+   * of the tab's foreground process, at most every few seconds across `/new` and `/resume` switches.
+   */
+  private readLoggedSessionIdSoon(terminal: TerminalProcess): void {
+    const agentType = terminal.agentType;
+    if (!agentType || terminal.loggedSessionIdReadTimer) return;
+    if (!agentConfig(agentType)?.terminal.session?.idLog) return;
+    const now = Date.now();
+    const wait = terminal.loggedSessionIdReadInFlight
+      ? LOGGED_SESSION_ID_POLL_MS
+      : (terminal.loggedSessionIdReadAt ?? -Infinity) + LOGGED_SESSION_ID_POLL_MS - now;
+    if (wait > 0) {
+      terminal.loggedSessionIdReadTimer = setTimeout(() => {
+        terminal.loggedSessionIdReadTimer = undefined;
+        if (this.terminals.get(terminal.panelId) === terminal && !terminal.destroying) this.readLoggedSessionIdSoon(terminal);
+      }, wait);
+      return;
+    }
+    terminal.loggedSessionIdReadAt = now;
+    terminal.loggedSessionIdReadInFlight = true;
+    const read = terminal.sessionIdLogFile
+      ? readLoggedSessionIdFromFile(agentType, terminal.sessionIdLogFile)
+      : this.readForegroundGroup(terminal.pty.pid)
+        .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid)));
+    void read
+      .then(id => {
+        const panel = panelManager.getPanel(terminal.panelId);
+        if (!id || id === terminal.lastLoggedSessionId || !panel || this.terminals.get(terminal.panelId) !== terminal) return;
+        terminal.lastLoggedSessionId = id;
+        if (id === terminal.capturedAgentSessionId) return;
+        this.recordCapturedSessionId(terminal, panel, id, false);
+      })
+      .catch(error => console.warn(`[TerminalPanelManager] Could not read the ${agentType} log for panel ${terminal.panelId}:`, error))
+      .finally(() => { terminal.loggedSessionIdReadInFlight = false; });
+  }
+
+  private recordCapturedSessionId(terminal: TerminalProcess, panel: ToolPanel, agentSessionId: string, firstLineOnly: boolean): void {
+    const customState = terminalCustomState(panel.state);
     // The agent behind Agent Farm may be declared or detected differently from
     // the terminal; its reported ID belongs to the launch either way.
     const agentType = this.resolveTerminalAgentType(customState);
@@ -1773,7 +1915,8 @@ export class TerminalPanelManager extends EventEmitter {
     const panel = panelManager.getPanel(panelId);
     if (!panel) throw new Error(`Panel ${panelId} not found`);
     const state = terminalCustomState(panel.state);
-    const launch = this.resolveCliLaunchCommand(panelId, initialCommand, state, state.shellType, this.terminals.get(panelId)?.isWSL);
+    const currentTerminal = this.terminals.get(panelId);
+    const launch = this.resolveCliLaunchCommand(panelId, initialCommand, state, state.shellType ?? currentTerminal?.shellProcessName, currentTerminal?.isWSL);
     const isDirectOpenCode = launch.customState.agentType === 'opencode'
       && launch.customState.launchMode !== 'wrapped'
       && !effectiveCustomResume(launch.customState)
@@ -1791,7 +1934,11 @@ export class TerminalPanelManager extends EventEmitter {
     if (terminal) {
       // A new launch in this shell reports its own ID, and its own conversation.
       terminal.reportedSessionIdLocked = undefined;
+      terminal.capturedAgentSessionId = undefined;
+      terminal.sessionIdLogFile = launch.sessionIdLogFile;
+      terminal.lastLoggedSessionId = undefined;
       terminal.agentSessionScrapeBuffer = '';
+      terminal.agentSessionAnsiTail = undefined;
       terminal.launchId = randomUUID();
     }
     console.log(`[TerminalPanelManager] Relaunching panel ${panelId} in its shell, ${relaunchLogDetail(launch.customState)}.`);
@@ -2036,6 +2183,7 @@ export class TerminalPanelManager extends EventEmitter {
             'GIT_CEILING_DIRECTORIES',
             'WORKTREE_PATH',
             'PANE_WORKSPACE_PATH',
+            PROGRAM_RESUME_TOKEN_ENV,
             ...Object.keys(projectEnv.env),
           ]),
         }
@@ -2055,6 +2203,11 @@ export class TerminalPanelManager extends EventEmitter {
     delete inheritedEnv[PANE_MCP_URL_ENV];
     delete inheritedEnv[PANE_MCP_TOKEN_ENV];
     delete inheritedEnv.PANE_SCRATCH_DIR;
+    // Each terminal gets its own OSC 7577 token; one Pane itself inherited is never passed on.
+    delete inheritedEnv[PROGRAM_RESUME_TOKEN_ENV];
+    const programResumeToken = programResumeAllowed() ? newProgramResumeToken() : undefined;
+    const programResumeEnv: Record<string, string> = {};
+    if (programResumeToken) programResumeEnv[PROGRAM_RESUME_TOKEN_ENV] = programResumeToken;
     const sessionDirectoryEnv: Record<string, string> = {};
     // A Session terminal belongs to the Session's own Pane, so it gets that Pane's scratch folder.
     const scratchDirectory = panelCustomState.sshHost ? undefined : await paneScratchDirectory(panel.sessionId);
@@ -2084,12 +2237,15 @@ export class TerminalPanelManager extends EventEmitter {
       PANE_UPDATE_RESUME_NONCE: updateResumeNonce ?? '',
       PANE_PORT: String(panePort),
       PANE_WORKSPACE_PATH: cwd,
+      ...programResumeEnv,
       ...sessionDirectoryEnv,
       ...wslEnvVars,
     } satisfies Record<string, string>;
+    // T-110 (D-4): the Session's Agent Farm snapshot from when the tab opened; WSL and SSH shells can't read this machine's path.
+    const snapshotEnv = withSnapshotEnv(baseSpawnEnv, terminalSnapshot(panelCustomState, isWSL), profilesOn());
     const roleEnv: Record<string, string> = panelCustomState.orchestrationSessionId
-      ? { ...baseSpawnEnv, PANE_ORCHESTRATION_SESSION_ID: panelCustomState.orchestrationSessionId, GIT_CEILING_DIRECTORIES: sessionRuntimePath(sessionGitCeiling(), isWSL ? { runtime: 'wsl', wslDistribution: wslContext?.distribution } : undefined) }
-      : baseSpawnEnv;
+      ? { ...snapshotEnv, PANE_ORCHESTRATION_SESSION_ID: panelCustomState.orchestrationSessionId, GIT_CEILING_DIRECTORIES: sessionRuntimePath(sessionGitCeiling(), isWSL ? { runtime: 'wsl', wslDistribution: wslContext?.distribution } : undefined) }
+      : snapshotEnv;
     // Pane's own runpane goes first on PATH (see runpaneShim.ts). WSL shells
     // get it from the rcfile getWSLShellSpawn passes, as a Linux path.
     const launch = isWSL ? { args: shellArgs, env: roleEnv } : withRunpaneOnPath({ name: shellType, args: shellArgs }, roleEnv);
@@ -2194,6 +2350,9 @@ export class TerminalPanelManager extends EventEmitter {
       launchId: randomUUID(),
       heldInput: process.platform === 'win32' && !wslContext ? [] : undefined,
       claudeTrustFolder,
+      programResume: programResumeToken
+        ? new ProgramResumeRecords(programResumeToken, process.platform === 'win32' && !wslContext ? 'windows' : 'posix')
+        : undefined,
     };
 
     // Store in map (ptyHost path: pid is already populated on the shim).
@@ -2247,7 +2406,15 @@ export class TerminalPanelManager extends EventEmitter {
       }
     }
     if (initialCommand && launchResolution) {
+      // Pane's own launch command restarts this tab, so a resume record left by its program is not used.
+      if (launchResolution.customState.programResume) {
+        launchResolution.customState = { ...launchResolution.customState };
+        delete launchResolution.customState.programResume;
+      }
+      await this.takeProgramResume(panel, terminalProcess, shellType, false);
+      if (this.terminals.get(panel.id) !== terminalProcess || terminalProcess.destroying) return;
       commandToRun = launchResolution.commandToRun;
+      terminalProcess.sessionIdLogFile = launchResolution.sessionIdLogFile;
       const isCliCommand = launchResolution.isCliCommand;
       if (relaunch) console.log(`[TerminalPanelManager] Relaunching panel ${panel.id} in a new shell, ${relaunchLogDetail(launchResolution.customState)}.`);
 
@@ -2291,7 +2458,14 @@ export class TerminalPanelManager extends EventEmitter {
 
       this.scheduleAfterShellPrompt(ptyProcess, injectCommand);
     } else {
-      if (terminalProcess.heldInput) this.scheduleAfterShellPrompt(ptyProcess, () => this.releaseHeldInput(terminalProcess));
+      // A plain terminal whose program reported how to resume it (OSC 7577) gets that command at its first prompt.
+      const resumeLine = await this.takeProgramResume(panel, terminalProcess, shellType, !initialCommand);
+      if (this.terminals.get(panel.id) !== terminalProcess || terminalProcess.destroying) return;
+      if (resumeLine) {
+        this.scheduleAfterShellPrompt(ptyProcess, () => {
+          if (this.terminals.get(panel.id) === terminalProcess && !terminalProcess.destroying) this.releaseHeldInput(terminalProcess, `${resumeLine}\r`);
+        });
+      } else if (terminalProcess.heldInput) this.scheduleAfterShellPrompt(ptyProcess, () => this.releaseHeldInput(terminalProcess));
       if (initialInput) {
         setTimeout(() => {
           if (this.terminals.get(panel.id) === terminalProcess && !terminalProcess.destroying) this.sendInitialInputOnce(panel.id);
@@ -2363,10 +2537,14 @@ export class TerminalPanelManager extends EventEmitter {
     if (terminal.screenEmulator) terminal.screenEmulator.onProgramStatusQuery = () => {
       if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying) return;
       try {
-        terminal.pty.write(PROGRAM_STATUS_QUERY_REPLY);
+        terminal.pty.write(programStatusQueryReply(process.platform));
       } catch (error) {
         console.warn(`[TerminalPanelManager] Could not answer an OSC 7501 query in ${terminal.panelId}:`, error);
       }
+    };
+    if (terminal.screenEmulator) terminal.screenEmulator.onProgramResumeReport = (body) => {
+      if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying) return;
+      this.handleProgramResumeReport(terminal, body);
     };
     // Handle terminal output
     terminal.pty.onData((data: string) => {
@@ -2665,8 +2843,32 @@ export class TerminalPanelManager extends EventEmitter {
       console.warn(`[TerminalPanelManager] Could not get CWD for terminal ${panelId}:`, error);
     }
     
+    await this.readLoggedSessionIdBeforeSave(terminal, panel);
     if (this.terminals.get(panelId) !== terminal || panelManager.getPanel(panelId) !== panel) return;
     await this.persistTerminalState(terminal, panel, cwd);
+  }
+
+  /**
+   * Before a save (quit, update), read the open conversation from an agent's log (`session.idLog`)
+   * once more: `/resume` in agy can switch it after the first capture. Bounded, so a slow `ps`
+   * never holds up quit; on a miss the save keeps the id it has.
+   */
+  private async readLoggedSessionIdBeforeSave(terminal: TerminalProcess, panel: ToolPanel): Promise<void> {
+    const agentType = terminal.agentType;
+    if (!agentType || !agentConfig(agentType)?.terminal.session?.idLog) return;
+    if (effectiveCustomResume(terminalCustomState(panel.state))) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = (terminal.sessionIdLogFile
+      ? readLoggedSessionIdFromFile(agentType, terminal.sessionIdLogFile)
+      : this.readForegroundGroup(terminal.pty.pid)
+        .then(pid => (pid === undefined ? undefined : readLoggedSessionId(agentType, pid))))
+      .catch(() => undefined);
+    const timedOut = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), FINAL_LOGGED_SESSION_ID_READ_MS); });
+    const id = await Promise.race([read, timedOut]).finally(() => clearTimeout(timer));
+    if (!id || id === terminal.lastLoggedSessionId || this.terminals.get(terminal.panelId) !== terminal) return;
+    terminal.lastLoggedSessionId = id;
+    if (id === terminal.capturedAgentSessionId) return;
+    this.recordCapturedSessionId(terminal, panel, id, false);
   }
 
   private async persistTerminalState(terminal: TerminalProcess, panel: ToolPanel, cwd: string): Promise<void> {
@@ -2967,7 +3169,9 @@ export class TerminalPanelManager extends EventEmitter {
   private pollAgentStatus(): void {
     try {
       for (const terminal of this.terminals.values()) {
-        if (terminal.destroying || !this.agentStatusMonitor.isTracked(terminal.panelId)) continue;
+        if (terminal.destroying) continue;
+        this.endExitedResumeOwners(terminal);
+        if (!this.agentStatusMonitor.isTracked(terminal.panelId)) continue;
         const emulator = terminal.screenEmulator;
         if (!emulator) continue;
 
@@ -2993,11 +3197,14 @@ export class TerminalPanelManager extends EventEmitter {
         terminal.announcedFinish = finish;
         if (detection.visibleWorking || newFinish) terminal.workedVisibly = true;
         const next = this.agentStatusMonitor.update(terminal.panelId, detection, Date.now());
-        const promptLines = () => reported ? (reported.msg ? [reported.msg] : []) : blockedScreenLines(manifest, detection.matchedRuleId, {
-          screen: screen.screenText,
-          oscTitle: screen.oscTitle,
-          oscProgress: screen.oscProgress,
-        });
+        const promptLines = () => {
+          if (reported?.msg) return [reported.msg];
+          const screenInput = { screen: screen.screenText, oscTitle: screen.oscTitle, oscProgress: screen.oscProgress };
+          if (!reported) return blockedScreenLines(manifest, detection.matchedRuleId, screenInput);
+          // A report that says blocked without saying why (Codex 0.172 sends no msg): read the prompt off the screen.
+          const fromScreen = detectAgentState(manifest, screenInput);
+          return fromScreen.state === 'blocked' ? blockedScreenLines(manifest, fromScreen.matchedRuleId, screenInput) : [];
+        };
         if (next) this.emitAgentStatus(terminal, next, detection.matchedRuleId, next === 'blocked' ? promptLines() : undefined);
         else if (newFinish && this.agentStatusMonitor.getState(terminal.panelId) === 'idle') this.emitAgentStatus(terminal, 'idle', detection.matchedRuleId);
         // A new blocking screen (folder trust giving way to another prompt) keeps
@@ -3045,10 +3252,16 @@ export class TerminalPanelManager extends EventEmitter {
    * reported, then started Claude) or when Pane's own shell holds the
    * foreground again (the program exited); the tab then reads its screen.
    * Done and error records stay until the person types (writeToTerminal).
-   * Windows, WSL and ptyHost terminals cannot name their foreground, so their
-   * records last until replaced or cleared.
+   * Windows cannot name a terminal's foreground, so there the program has
+   * exited when Pane's shell has no process under it. A WSL shell marks each
+   * prompt with OSC 133 A (runpaneShim.ts), which ends the records too. A
+   * ptyHost terminal's records last until replaced or cleared.
    */
   private endStaleProgramRecords(terminal: TerminalProcess): void {
+    if (process.platform === 'win32' && !terminal.isWSL) {
+      this.endStaleProgramRecordsOnWindows(terminal);
+      return;
+    }
     const name = this.readForegroundProcessName(terminal);
     const previousName = terminal.lastForegroundName;
     terminal.lastForegroundName = name;
@@ -3067,6 +3280,155 @@ export class TerminalPanelManager extends EventEmitter {
       terminal.programExitCheckAfter = exited ? 0 : Date.now() + PROGRAM_EXIT_RECHECK_MS;
       if (exited && this.terminals.get(terminal.panelId) === terminal && !terminal.destroying) emulator.dropProgramStatus('running');
     });
+  }
+
+  /**
+   * Windows: a working, blocked or idle record ends once the shell Pane
+   * started is running nothing. Looked for only while such a record exists
+   * and the tab is quiet, since each look reads the process table.
+   */
+  private listShellPrograms: (shellPid: number) => Promise<number[]> = listProgramsUnderShell;
+
+  private endStaleProgramRecordsOnWindows(terminal: TerminalProcess): void {
+    const emulator = terminal.screenEmulator;
+    const state = emulator?.state.programStatus?.state;
+    if (!emulator || !state || state === 'done' || state === 'error') {
+      terminal.programExitCheckWait = undefined;
+      terminal.programExitCheckAfter = undefined;
+      return;
+    }
+    const now = Date.now();
+    terminal.programExitCheckAfter ??= now + PROGRAM_EXIT_RECHECK_MS;
+    const quietFor = now - (terminal.lastOutputAt?.getTime() ?? 0);
+    if (now < terminal.programExitCheckAfter || quietFor < PROGRAM_EXIT_RECHECK_MS) return;
+    terminal.programExitCheckAfter = Number.POSITIVE_INFINITY;
+    void this.listShellPrograms(terminal.pty.pid).then((programs) => {
+      const exited = programs.length === 0 && isProcessAlive(terminal.pty.pid);
+      const wait = exited ? PROGRAM_EXIT_RECHECK_MS : Math.min(PROGRAM_EXIT_RECHECK_MAX_MS, (terminal.programExitCheckWait ?? PROGRAM_EXIT_RECHECK_MS) * 2);
+      terminal.programExitCheckWait = exited ? undefined : wait;
+      terminal.programExitCheckAfter = Date.now() + wait;
+      if (exited && this.terminals.get(terminal.panelId) === terminal && !terminal.destroying) emulator.dropProgramStatus('running');
+    }).catch(() => {
+      terminal.programExitCheckAfter = Date.now() + PROGRAM_EXIT_RECHECK_MAX_MS;
+    });
+  }
+
+  /**
+   * One OSC 7577 report from this terminal. Only a report signed with the
+   * terminal's own token changes anything; the record to resume is saved with
+   * the tab as soon as it changes, since a crash leaves no later chance.
+   */
+  private handleProgramResumeReport(terminal: TerminalProcess, body: string): void {
+    const records = terminal.programResume;
+    if (!records) return;
+    const { outcome, changed } = records.report(body, Math.floor(Date.now() / 1000));
+    if (outcome.kind === 'ignored') return;
+    // The command itself can hold secrets, so the log names only what happened.
+    console.log(`[TerminalPanelManager] program_resume_${outcome.kind} panelId=${terminal.panelId}${outcome.kind === 'rejected' ? ` reason="${outcome.reason}"` : ''}`);
+    if (outcome.kind === 'report') {
+      // A pid from WSL or an MSYS shell is not one this machine can look up, so only a pid seen running is watched.
+      const owner = outcome.record.pid;
+      if (!terminal.isWSL && isProcessAlive(owner)) (terminal.resumeOwners ??= new Set()).add(owner);
+      else terminal.resumeOwners?.delete(owner);
+    } else if (outcome.pid !== undefined) terminal.resumeOwners?.delete(outcome.pid);
+    if (changed) this.saveProgramResume(terminal);
+  }
+
+  /**
+   * A resume record ends when its owner exits. Quitting Pane, or losing the
+   * terminal host, ends the shell and its programs together, and that must keep
+   * the record: it is what the next start resumes. So an owner has exited only
+   * when it is gone on two checks and the tab's shell is still running.
+   */
+  private endExitedResumeOwners(terminal: TerminalProcess): void {
+    const owners = terminal.resumeOwners;
+    if (!owners || owners.size === 0 || !terminal.programResume) return;
+    const now = Date.now();
+    if (now - (terminal.resumeOwnersCheckedAt ?? 0) < RESUME_OWNER_CHECK_MS) return;
+    terminal.resumeOwnersCheckedAt = now;
+    const goneBefore = terminal.resumeOwnersGone;
+    terminal.resumeOwnersGone = undefined;
+    if (terminal.destroying || !isProcessAlive(terminal.pty.pid)) return;
+    let changed = false;
+    for (const owner of owners) {
+      if (isProcessAlive(owner)) continue;
+      if (!goneBefore?.has(owner)) {
+        (terminal.resumeOwnersGone ??= new Set()).add(owner);
+        continue;
+      }
+      owners.delete(owner);
+      changed = terminal.programResume.drop(owner) || changed;
+    }
+    if (changed) {
+      console.log(`[TerminalPanelManager] program_resume_owner_exited panelId=${terminal.panelId}`);
+      this.saveProgramResume(terminal);
+    }
+  }
+
+  private saveProgramResume(terminal: TerminalProcess): void {
+    const panel = panelManager.getPanel(terminal.panelId);
+    if (!panel) return;
+    const record = terminal.programResume?.current();
+    const saved = record && { argv: record.argv, cwd: record.cwd, pid: record.pid, time: record.time, user: currentUserName() };
+    panelManager.commitProgramResume(panel.id, saved).catch((error) => {
+      console.warn(`[TerminalPanelManager] Failed to save the resume record of panel ${panel.id}:`, error);
+    });
+  }
+
+  /**
+   * Take the resume record saved with this tab, so it is tried at most once,
+   * and when `use` is set return the line to type at the shell's first prompt.
+   * For an agent Pane knows the line runs the command. For any other program
+   * it only prints the command and the line that runs it, and leaves the
+   * choice to the person.
+   */
+  private async takeProgramResume(panel: ToolPanel, terminal: TerminalProcess, shellType: string, use: boolean): Promise<string | undefined> {
+    const saved = terminalCustomState(panel.state).programResume;
+    if (!saved) return undefined;
+    const customState: TerminalPanelState = { ...terminalCustomState(panel.state) };
+    delete customState.programResume;
+    panel.state.customState = customState;
+    await panelManager.commitProgramResume(panel.id, undefined).catch((error) => {
+      console.warn(`[TerminalPanelManager] Failed to clear the resume record of panel ${panel.id}:`, error);
+    });
+    const skip = (reason: string, notice?: string): undefined => {
+      console.log(`[TerminalPanelManager] program_resume_skipped panelId=${panel.id} reason=${reason}`);
+      if (notice) this.scheduleAfterShellPrompt(terminal.pty, () => this.showNotice(panel.id, notice));
+      return undefined;
+    };
+    if (!use) return skip('pane_launch_command');
+    if (!terminal.programResume) return skip('program_resume_off');
+    if (saved.user !== currentUserName()) return skip('other_user');
+    const command = { argv: saved.argv, cwd: saved.cwd };
+    if (!isProgramResumeCommand(command, terminal.isWSL || process.platform !== 'win32' ? 'posix' : 'windows')) return skip('invalid');
+    const shown = displayProgramResumeCommand(command);
+    const program = command.argv[0].split(/[\\/]/).pop()?.replace(/\.(?:exe|cmd|bat|com)$/i, '');
+    const folderGone = Boolean(command.cwd) && !terminal.isWSL && !await fs.stat(command.cwd ?? '').then(stat => stat.isDirectory(), () => false);
+    const trusted = Boolean(resolveAgentTypeFromProcessName(program));
+    // The helper prints what Pane has to say, from inside the shell: a line only Pane draws is lost
+    // on Windows when the tab is resized.
+    const note = (runLine: string): string => {
+      if (folderGone) return `Not resumed: ${shown}. Its folder ${displayProgramResumeCommand({ argv: [command.cwd ?? ''] })} is gone.`;
+      if (!trusted) return `Before Pane restarted, a program in this tab asked to be resumed with:\n    ${shown}\nPane resumes only agents it knows on its own. To resume it, run:\n    ${runLine}`;
+      return `Resuming what this tab ran before Pane restarted: ${shown}`;
+    };
+    const line = await prepareProgramResumeLaunch({
+      // Beside Pane's other managed shell files; not state, so it is outside update snapshots' own list.
+      directory: path.join(getAppDirectory(), 'shell', 'resume'),
+      panelId: panel.id,
+      command,
+      shellType,
+      isWSL: terminal.isWSL === true,
+      note,
+      run: trusted && !folderGone,
+    }).catch((error) => {
+      console.warn(`[TerminalPanelManager] Could not prepare the resume command of panel ${panel.id}:`, error);
+      return undefined;
+    });
+    if (!line) return skip('shell_unsupported', `Not resumed: ${shown}. Pane cannot hand this shell the command unchanged.`);
+    if (folderGone || !trusted) skip(folderGone ? 'dir_gone' : 'not_trusted');
+    else console.log(`[TerminalPanelManager] program_resume_started panelId=${panel.id} program=${program}`);
+    return line;
   }
 
   /** Pane's own shell owns the foreground process group: whatever it ran has exited. */
@@ -3487,6 +3849,10 @@ export class TerminalPanelManager extends EventEmitter {
       clearTimeout(terminal.outputFlushTimer);
       terminal.outputFlushTimer = null;
     }
+    if (terminal.loggedSessionIdReadTimer) {
+      clearTimeout(terminal.loggedSessionIdReadTimer);
+      terminal.loggedSessionIdReadTimer = undefined;
+    }
     try {
       this.flushOutputBuffer(terminal);
     } finally {
@@ -3723,6 +4089,10 @@ export class TerminalPanelManager extends EventEmitter {
         clearTimeout(terminal.outputFlushTimer);
         terminal.outputFlushTimer = null;
       }
+      if (terminal.loggedSessionIdReadTimer) {
+        clearTimeout(terminal.loggedSessionIdReadTimer);
+        terminal.loggedSessionIdReadTimer = undefined;
+      }
       disposeFlowControlRecord(terminal.flowControl);
       terminal.screenEmulator?.dispose();
       this.terminals.delete(panelId);
@@ -3871,6 +4241,10 @@ export class TerminalPanelManager extends EventEmitter {
           clearTimeout(terminal.outputFlushTimer);
           terminal.outputFlushTimer = null;
         }
+        if (terminal.loggedSessionIdReadTimer) {
+          clearTimeout(terminal.loggedSessionIdReadTimer);
+          terminal.loggedSessionIdReadTimer = undefined;
+        }
         disposeFlowControlRecord(terminal.flowControl);
 
         // Inner guards: each step is caught on its own so a failure in one
@@ -3929,6 +4303,9 @@ export function relaunchLogDetail(state: Pick<TerminalPanelState, 'agentSessionI
  */
 function reopensConversation(command: string, agentType: CliAgentType | undefined): boolean {
   const session = agentType ? agentConfig(agentType)?.terminal.session : undefined;
-  if (session?.paneChoosesId) return command.split(/\s+/).some(word => word === session.flag || word.startsWith(`${session.flag}=`));
+  if (session) {
+    const flags = [session.flag, ...(session.idFlags ?? [])];
+    return command.split(/\s+/).some(word => flags.some(flag => word === flag || word.startsWith(`${flag}=`)));
+  }
   return /(?:--resume(?:=|\s)|\bresume\s|--session(?:=|\s))/.test(command);
 }

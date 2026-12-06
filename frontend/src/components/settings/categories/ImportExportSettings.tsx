@@ -7,7 +7,7 @@ import type { SettingsPersistence } from '../useSettingsPersistence';
 import { SETUP_SECTION_LABELS, applySetupImport, setupErrorText } from '../setupTransfer';
 import { API, type IPCResponse } from '../../../utils/api';
 import { cn } from '../../../utils/cn';
-import { getThemeLabel } from '../../../utils/themeOptions';
+import { getThemeLabel } from '../../../../../shared/theme/themeCatalog';
 import { capture } from '../../../services/posthog';
 import { useConfigStore } from '../../../stores/configStore';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';

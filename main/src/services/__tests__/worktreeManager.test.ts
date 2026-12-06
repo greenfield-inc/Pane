@@ -518,4 +518,62 @@ describe('WorktreeManager.initializeProject', () => {
       await removeRepo(repo);
     }
   });
+
+describe('removeWorktreeAtPath reports a worktree removed only when its folder is gone', () => {
+  /** A project inside WSL: Pane leaves removal to git there, so git's answer is all it has. */
+  function wslRunner(removeWorktree: () => Promise<void>): CommandRunner {
+    return partialMock<CommandRunner>({
+      wslContext: partialMock<NonNullable<CommandRunner['wslContext']>>({ distribution: 'Ubuntu' }),
+      execFile: vi.fn(async (_file, args) => {
+        if (args.includes('remove')) await removeWorktree();
+        return { stdout: '', stderr: '', exitCode: 0 };
+      }),
+    });
+  }
+  const gitForgotIt = async () => {
+    throw Object.assign(new Error('git failed'), { stderr: "fatal: 'feature' is not a working tree" });
+  };
+  async function leftover(): Promise<{ project: string; folder: string }> {
+    const project = await mkdtemp(join(tmpdir(), 'pane-not-removed-'));
+    const folder = join(project, 'worktrees', 'feature');
+    await mkdir(join(folder, 'node_modules'), { recursive: true });
+    await writeFile(join(folder, 'node_modules', 'held.asar'), 'still here');
+    return { project, folder };
+  }
+
+  it('fails when git reports the worktree removed and the folder is still on disk', async () => {
+    const { project, folder } = await leftover();
+    try {
+      await expect(new WorktreeManager().removeWorktreeAtPath(project, folder, undefined, new PathResolver({ path: project }), wslRunner(async () => undefined)))
+        .rejects.toMatchObject({
+          code: 'ERR_WORKTREE_NOT_REMOVED',
+          message: `Git no longer has a worktree at ${folder}, but the folder is still on disk.`,
+          next: 'Close any program using the folder, then delete the folder yourself. Pane will not remove it later.',
+        });
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it('fails the same way for a folder git has already forgotten, instead of calling it removed', async () => {
+    const { project, folder } = await leftover();
+    try {
+      await expect(new WorktreeManager().removeWorktreeAtPath(project, folder, undefined, new PathResolver({ path: project }), wslRunner(gitForgotIt)))
+        .rejects.toMatchObject({ code: 'ERR_WORKTREE_NOT_REMOVED' });
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it('still counts a worktree git has forgotten as removed once its folder is gone', async () => {
+    const { project, folder } = await leftover();
+    try {
+      await rm(folder, { recursive: true });
+      await expect(new WorktreeManager().removeWorktreeAtPath(project, folder, undefined, new PathResolver({ path: project }), wslRunner(gitForgotIt)))
+        .resolves.toBe('done');
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+});
 });

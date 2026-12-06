@@ -116,15 +116,16 @@ describe("a worker's card as runpane report posts it", () => {
 
   it('warns on a 120-character question with no subtitle, and posts it', () => {
     const card = workerCard(undefined, `${'word '.repeat(23)}ok?`);
-    expect(card.warnings).toEqual([expect.stringMatching(/^The title is/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No HTML page explains/u)]);
+    expect(card.warnings).toEqual([expect.stringMatching(/^The title is/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No HTML page explains/u), expect.stringMatching(/^No headline/u)]);
   });
 
   it("takes the worker's Summary page, an .html --summary-file or summary in needs_you, as the card's explainer", () => {
     const choices = [{ label: 'Ship', detail: 'Goes out tonight.', recommended: true }, { label: 'Wait', detail: 'Ships Monday.' }];
-    expect(workerCard(undefined, 'Ship the invoice PDF rename tonight?', { summaryPath: '/work/api-fix/explainer.html', choices }).warnings).toEqual([expect.stringMatching(/^No subtitle/u)]);
-    const named = JSON.stringify({ needs_you: { question: 'Ship the invoice PDF rename tonight?', why: 'CI is green and the mock-ups are approved.', summary: 'explainer.html', options: ['Ship (recommended)', 'Wait'] } });
+    const compact = { headline: 'Ship the PDF rename tonight', subhead: 'CI is green and the mock-ups are approved' };
+    expect(workerCard(undefined, 'Ship the invoice PDF rename tonight?', { summaryPath: '/work/api-fix/explainer.html', choices, compact }).warnings).toEqual([expect.stringMatching(/^No subtitle/u)]);
+    const named = JSON.stringify({ needs_you: { question: 'Ship the invoice PDF rename tonight?', why: 'CI is green and the mock-ups are approved.', summary: 'explainer.html', options: ['Ship (recommended)', 'Wait'], compact } });
     expect(workerCard(named, 'Ship the invoice PDF rename tonight?').warnings).toEqual([]);
-    const bare = JSON.stringify({ needs_you: { question: 'Ship the invoice PDF rename tonight?', why: 'CI is green and the mock-ups are approved.', options: ['Ship (recommended)', 'Wait'], files: ['/work/api-fix/brief.md'] } });
+    const bare = JSON.stringify({ needs_you: { question: 'Ship the invoice PDF rename tonight?', why: 'CI is green and the mock-ups are approved.', options: ['Ship (recommended)', 'Wait'], files: ['/work/api-fix/brief.md'], compact } });
     expect(workerCard(bare, 'Ship the invoice PDF rename tonight?').warnings).toEqual([expect.stringMatching(/^No HTML page explains/u), expect.stringMatching(/^The card's links are all files written for agents/u)]);
   });
 
@@ -272,7 +273,7 @@ describe("a worker's status file longer than the journal keeps", () => {
     fs.writeFileSync(big, JSON.stringify({ step: 'Late step', log: 'x'.repeat(300 * 1024), needs_you: { questions: [{ q: 'Ship?', options: ['Ship (recommended)', 'Wait'] }] } }));
     const card = workerCard(cutReport(big).summary, 'Q-8: Pick one', { quietly: true, summaryPath: big, readStatusFile: true });
     expect(card.choices).toBeUndefined();
-    expect(card.warnings).toEqual([expect.stringContaining('over 256 KB'), expect.stringMatching(/^No HTML page explains/u)]);
+    expect(card.warnings).toEqual([expect.stringContaining('over 256 KB'), expect.stringMatching(/^No HTML page explains/u), expect.stringMatching(/^No headline/u)]);
   });
 
   it('shows the status link and the first files, and names the files it has no room for', () => {

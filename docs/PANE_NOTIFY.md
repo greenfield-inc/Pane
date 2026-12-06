@@ -88,6 +88,29 @@ with no buttons) is first split by fixed rules into a title, options and
 links (`cardTidy.ts`); the card reads "Tidied by Pane" and **Show as sent**
 shows what the agent sent.
 
+**Phone text.** On a card that waits (not `ui info`), small surfaces (the
+phone alert, widgets, the Watch and the Live Activity) show three short pieces in place of the title, `context` and
+choice labels: a headline (`--headline`, up to 40 characters: what is needed,
+starting with the verb), a subhead (`--subhead`, up to 80: why) and a button
+word on each choice (`short`, up to 12). A worker's status file gives them as
+`needs_you.compact` (`{"headline": "…", "subhead": "…"}`) and an option written
+as `{"label": "…", "short": "…"}`; `runpane report --state blocked` takes the
+same flags, and an orchestrator adds them to a relayed question with
+`--relays <item> --headline … --subhead …` when the worker's card has none.
+They show on a locked phone, so agents are told never to put a Q-number,
+`#123`, a commit hash, a file path or a secret in them. Pane refuses one past
+its limit, empty or with a line break, and a word that is another choice's
+word or label (`ERR_NOTIFY_COMPACT`, in `compactCheck.ts`); it warns on a
+missing headline, ids in the headline or subhead, a headline that is only the
+title's first words, and, on a card with 1 to 3 choices, a long label with no
+word. A card without them gets
+text cut down from its title, `context` and labels by one shared function
+(`shared/approvalCompact.ts`), and `runpane notify --check` prints the small
+text marked as the agent's or as cut down. A button word answers for its
+choice, so a phone that sends "Fix first" records "Fix focus, then merge". The
+approvals rules ("Phone text") and the `notify` tool's notes carry this, with
+a good and a bad headline.
+
 **Which card.** Pane's approvals text (`main/src/services/approvalsRules.ts`,
 "Asking the person in Pane") is the one rule every Pane text carries: Claude's
 own card (AskUserQuestion) only for a quick question that answers the person's
@@ -552,6 +575,19 @@ question asked, What changed, who changed it and when. An item keeps at most 10
 versions; older ones fold into the oldest. They live in the item's saved JSON,
 so older items simply have none.
 
+**An answer names the version it was given to.** Every screen that answers (the
+desktop's cards, the web app, the phone, its alert buttons, the Apple Watch, the
+glasses) sends the item's `version` as it showed it (`notifyAnswerCommand` in
+`shared/types/notify.ts`; 1 until the first `--update`). The machine that holds
+the item refuses an answer for any other version with `ERR_NOTIFY_CHANGED`:
+"This question changed: <who> updated it after the version you answered (you
+saw version 1, it is now version 2). Nothing was sent. Review the new version,
+then answer again." So a card that was still showing the old words can't
+approve the new ones. The item keeps waiting, and the screen reads it again. An
+answer with no version is taken as before: that is a phone or computer from
+before versions were sent, and `runpane autopilot answer`, which is recorded as
+Autopilot's and can be overridden.
+
 **What the approval shows:**
 
 | State | Shows |
@@ -697,8 +733,14 @@ the agent:
   first tab, before its references and its Session's tabs and chat. A question still waiting after
   about 90 seconds sends one alert to every phone signed
   in to the host in the Pane app with notifications allowed and **Needs
-  Input** on. The alert is titled with the Pane's name and says only "<Pane>
-  has a question" (the folder name for a call from outside Pane); updates
+  Input** on. The alert reads the card's headline, who asked (the Pane's
+  name, or the folder name for a call from outside Pane; on iPhone the line
+  under the title), then its subhead, with up to three buttons carrying the
+  choices' button words; a card with more choices or several questions has no
+  buttons and its text ends with "Open · 4 choices" or "Open · 4 questions".
+  The headline, subhead and words are the agent's (`--headline`, `--subhead`,
+  `short`) or cut down from the card, and a button word answers for its
+  choice. Every card's headline is sent, a secret's included; updates
   (`info`) send none. When the question is answered elsewhere or its agent
   stops waiting, the host sends a silent update so the phone can remove the
   alert, and an Undo makes it alert again. The host needs its usual phone

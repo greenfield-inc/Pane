@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import { ShellDetector } from './shellDetector';
 import { promisify } from 'util';
 import { createRequire } from 'node:module';
+import { windowsCommandShell } from './windowsProgram';
 
 const loadShellDependency = createRequire(__filename);
 const execAsync = promisify(exec);
@@ -74,9 +75,9 @@ function getProbePlan(): ShellPathProbePlan {
   if (process.platform === 'win32') {
     console.log('Getting Windows PATH using cmd.exe');
     return {
-      probes: [{ command: 'echo %PATH%', options: { timeout: 5000, shell: 'cmd.exe' } }],
+      probes: [{ command: 'echo %PATH%', options: { timeout: 5000, shell: windowsCommandShell() } }],
       // Also try to get PATH from PowerShell for more complete results
-      merge: { command: 'powershell -Command "$env:PATH"', options: { timeout: 5000 } },
+      merge: { command: 'powershell -Command "$env:PATH"', options: { timeout: 5000, shell: windowsCommandShell() } },
     };
   }
 

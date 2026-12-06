@@ -1153,7 +1153,7 @@ export function HeadlessFileTree({
                 Open as file
               </span>
             </PopoverButton>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
           </>
         )}
         <PopoverButton onClick={() => openCreateDialog('file', contextMenu?.file ?? null)}>
@@ -1170,7 +1170,7 @@ export function HeadlessFileTree({
         </PopoverButton>
         {contextMenu?.file && (
           <>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton onClick={() => { if (contextMenu.file) startRename(contextMenu.file); }}>
               <span className="flex items-center gap-2">
                 <Pencil className="w-4 h-4" />
@@ -1205,7 +1205,7 @@ export function HeadlessFileTree({
         </PopoverButton>
         {contextMenu?.file && (
           <>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton onClick={handleCopyRelativePath}>
               <span className="flex items-center gap-2">
                 <Copy className="w-4 h-4" />
@@ -1229,7 +1229,7 @@ export function HeadlessFileTree({
                 {isRemoteMode ? ' (local only)' : ''}
               </span>
             </PopoverButton>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton variant="danger" onClick={() => { if (contextMenu.file) { handleDelete(contextMenu.file); setContextMenu(null); } }}>
               <span className="flex items-center gap-2">
                 <Trash2 className="w-4 h-4" />
