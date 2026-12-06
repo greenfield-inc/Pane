@@ -676,8 +676,13 @@ no receipt) is cleared before the next one, and a failed install is logged and
 never blocks startup. With Profiles on (Settings › Advanced › Experimental), the
 sidebar's **Profiles** tab lists every profile Agent Farm's
 `profiles list --json` lists (greenfield's Orchestrator, Business and SEO, and
-any of your own), pinned ones first, each with Agent Farm's title, description
-and SVG photo. Every other role is an agent a profile links to, and shows in its
+any of your own) in two parts: **Mine** (plugins you manage: made in Pane, and
+forks, which carry a fork mark) and **Installed** (managed by their source),
+grouped under small source labels, Greenfield first and then the others by
+name; see [Who manages a plugin](#who-manages-a-plugin). Pinned profiles come
+first inside their group. Each row is Agent Farm's SVG photo, title and
+description. Search matches a profile's title, description, plugin, skills and
+agents. Every other role is an agent a profile links to, and shows in its
 tree. **Profiles** is a single item in the left sidebar (in both the one-machine
 and All machines views); a profile is opened from the list, and the back arrow in
 its top bar (or Esc) returns to All profiles. With Profiles off there is no tab
@@ -710,14 +715,22 @@ source. **Edit details** saves a profile's title and description, and its photo
 menu an SVG photo (at most 64 KB), with `agent-farm profiles set`. Agent Farm
 checks the SVG (no scripts, external links or embedded pages) and keeps all three
 as its own display override in `<PANE_DIR>/agent-farm/profile-overrides/`, so
-they survive Pane reinstalling greenfield on an update, don't make it **Edited**,
+they survive Pane reinstalling greenfield on an update, don't make it your copy,
 and an empty value goes back to the plugin's own. Photos are shown only as images.
 The tab edits the plugins in
 place: a save is first checked with `agent-farm plugin validate` on a staged copy
 (without a pack's stale `checksums`, which launches don't read), so nothing changes
 unless Agent Farm accepts it, and Sessions using the plugin then show the changed
-dot. Saving greenfield makes it **Edited** this way, and **Restore
-Pane's version** reinstalls the bundled copy and takes it off `edited`. A new
+dot. Saving greenfield makes it your copy this way, and **Restore
+Pane's version** reinstalls the bundled copy and makes it managed by Pane again.
+An opened profile says whose it is under its name: "Made by you", "Your copy,
+from <source>" (with a fork mark beside the name), or "From <owner> · read-only".
+A source on this computer reads "a folder on this computer (<last two folders>)",
+and a GitHub one `owner/repo`. Beside its cover page, an **About** column lists
+where it came from, its version and the Sessions using it. **Start a Session**
+opens Create New with the profile in To, without changing the To it remembers. A
+read-only profile shows no Edit or New; **Edit details** stays, since it changes
+only Pane's own title, description and photo. A new
 profile is a plugin installed with `agent-farm plugin install`, since Agent Farm
 finds plugins by their receipts. `run` writes its launch bundle to
 `<worktree>/.agent-farm/generated`, which Pane hides from git through
@@ -757,6 +770,60 @@ small state of its own (workspace trust, launch records, MCP logins) under
 as Node, has its plugins packed byte for byte as installed (packing once stripped
 `scripts` from a plugin's `package.json`, which Agent Farm's checksum check
 refuses), and installs its bundled greenfield plugin into a scratch config root.
+
+### Who manages a plugin
+
+With Profiles on, each plugin's record in `<PANE_DIR>/agent-farm/sync.json`
+carries who manages it (T-164; types in `shared/types/pluginManagement.ts`):
+`managedBy` `plugin` (its source updates it; read-only here) or `me` (yours),
+plus `source` (`{repository, commit, path?}` or `{path}`), `base` (the version,
+and commit, a fork started from), `profiles` (a plugin-managed plugin's
+profiles) and `skipped`. The fields are optional and `state` stays consistent
+with them (`pane` for Pane's own plugin when it manages it, `saved` otherwise),
+so an older Pane still reads the record. A record without `managedBy` reads as
+`pane` → plugin, `saved` → you.
+
+The first full refresh with the switch on classifies every plugin once
+(`services/agentFarm/pluginManagement.ts`), recorded in
+`plugin-management.json` so it never runs again:
+
+- greenfield is managed by Pane unless you edited it;
+- a plugin packed from a repository, or installed from a folder committed in a
+  Git checkout with an origin, is managed by that source while its files match
+  its receipt;
+- anything else (made in Pane, which stages under `agent-farm/drafts/`; a plain
+  folder; uncommitted files in someone's checkout) is yours;
+- an edited plugin becomes yours, with its `base` the version it was installed at.
+  For a plugin installed from a checkout, the base commit is the one whose files
+  match the receipt's checksums (HEAD, or one of the last 50 commits that changed
+  the folder), since the checkout may have moved on since, and the base commit in
+  the fork keeps each file's bytes in the form that matched (as committed, or as
+  the checkout converts it, such as CRLF); with no match the origin still names
+  the source and the base has no commit.
+
+A plugin that becomes yours gets a fork at `<PANE_DIR>/agent-farm/forks/<plugin>.git`
+whose work tree is the installed plugin folder: one commit of the pristine
+version (from Pane's bundle, or fetched from the source with your Git config,
+read-only, 30 s) and one of your files, so `git diff HEAD~1` shows only your
+edit. Commits store `plugin.yaml` without the pack's `checksums`, while the
+installed file keeps them. The fork's own config gives `/plugin.yaml` a clean
+filter (`filter.pane-checksums.clean`, a `sed` that drops the `checksums:` block,
+in `info/attributes`; marked `required`, with `cat` as its smudge, so a Git that
+can't run it fails instead of showing the checksums as an edit; the commits store
+what this filter makes of the installed file), so plain `git status` and `git diff` there show only what
+changed after the fork was made: an edit to `plugin.yaml` counts, a rewritten
+checksum never does. Code that reads a fork uses Git as it is, with no helper of
+its own. If the pristine version can't be fetched
+the fork starts from your files alone. A fork is built aside, with its index and
+a check that the filter reads the installed `plugin.yaml` as committed, and moved
+into place only then, and only while the switch is on: turning Profiles off
+mid-pass stops it before the next fork, the notice and `sync.json`. A fork a
+pass failed to make is made at a later refresh from the base its record names,
+so it gets the same two commits, and a fork found without its index (an older
+pass stopped after publishing it) gets it back at the next refresh. Nothing installed changes, no update is
+installed, and the change is written without a new save time, so it doesn't
+sync by itself. The Profiles tab shows one notice listing the plugins that
+moved to Mine until you dismiss it.
 
 ### Profile sync across your computers
 
@@ -802,7 +869,7 @@ anything before the record is written fails; a
 deletion is recorded only when a plugin's receipt is certainly gone, never on a
 read that failed. greenfield syncs only once you change it: a title, description
 or photo alone keeps each computer's own Pane version (`pane` records), an edit travels as
-your copy and stays **Edited** there (Pane updates keep it while Profiles is on;
+your copy and stays yours there (Pane updates keep it while Profiles is on;
 off, Agent Farm's receipt alone decides, as before), and Restore restores
 Pane's version everywhere. The calls answer only your own machines, never a
 teammate on a shared tailnet. Two dev instances on one computer sync through

@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { FileText, LayoutTemplate, Pencil, Save, SquareTerminal } from 'lucide-react';
 import { agentLabel } from '../../../../shared/agents';
 import type { ProfilePlugin, ProfileSubagentNode, ProfileSummary } from '../../../../shared/types/profileEditor';
@@ -35,7 +35,7 @@ function useSessionsOnPlugin(plugin: ProfilePlugin): number {
  * in Edit. The changed-on-disk notice (profileDiskSync.ts) shows here either way. ⌘F searches the
  * preview with Pane's find, and the source in Edit with the editor's own, as in a file tab.
  */
-export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenTab, searchRef }: {
+export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenTab, searchRef, readOnly = false, aside }: {
   plugin: ProfilePlugin;
   profile: ProfileSummary;
   file: string;
@@ -46,6 +46,10 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
   onOpenTab: (node: ProfileSubagentNode) => void;
   /** What Pane's find searches: the file shown, below its header. */
   searchRef: RefObject<HTMLDivElement | null>;
+  /** Managed by its source (T-164): files preview without Edit. */
+  readOnly?: boolean;
+  /** A right column beside the profile's own cover page: its About (T-164 states 4, 6, 7). */
+  aside?: ReactNode;
 }) {
   const overview = useProfilesStore(state => state.overview);
   const open = useProfilesStore(state => state.open);
@@ -162,7 +166,7 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
         {subagentProfile && !editing && (
           <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-open-subagent-profile" onClick={() => open(plugin.name, subagentProfile.name)}>Open its profile</button>
         )}
-        {path && !editing && (
+        {path && !editing && !readOnly && (
           <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-edit" onClick={() => setEditing(true)} disabled={saved === undefined}>
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit
           </button>
@@ -191,7 +195,12 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
         </div>
       )}
       <div ref={searchRef} tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col focus:outline-none" data-testid="profiles-file-body">
-        {body}
+        {cover && !subagent && !editing && aside ? (
+          <div className="flex min-h-0 flex-1">
+            <div className="flex min-w-0 flex-1 flex-col" data-testid="profiles-cover-area">{body}</div>
+            {aside}
+          </div>
+        ) : body}
         <FindBar panelId={PROFILES_FIND_ID} />
       </div>
       {saveError && <p role="alert" className="border-t border-border-primary px-4 py-2 text-[12.5px] text-status-error" data-testid="profiles-save-error">{saveError}</p>}

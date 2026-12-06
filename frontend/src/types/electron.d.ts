@@ -167,6 +167,7 @@ interface ElectronAPI {
     parseYaml: (source: string) => Promise<IPCResponse<{ data?: import('../../../shared/validation/boundaryDecoder').JsonValue; error?: string }>>;
     /** Hides a saved-aside plugin's notice for good (#1740 review F-3). */
     dismissRecovery: (id: string) => Promise<IPCResponse<void>>;
+    dismissMigration: () => Promise<IPCResponse<void>>;
     /** Opens the folder a saved-aside plugin is in. */
     openRecovery: (id: string) => Promise<IPCResponse<void>>;
     /** How each of your other computers stands with this one's profiles (T-63 PR 6). */

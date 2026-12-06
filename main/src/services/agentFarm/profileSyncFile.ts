@@ -70,6 +70,10 @@ export async function forgetSyncedEdit(configRoot: string, plugin: string): Prom
   const data = await readProfileSync(configRoot);
   const record = data.plugins[plugin];
   if (record?.state !== 'saved') return;
-  data.plugins[plugin] = { ...record, state: 'pane', hash: '' };
+  // Managed by its plugin again (T-164); its fork's history stays in forks/, and it has no base any more.
+  const { base: _base, ...rest } = record;
+  const restored: ProfileSyncRecord = { ...rest, state: 'pane', hash: '' };
+  if (record.managedBy) restored.managedBy = 'plugin';
+  data.plugins[plugin] = restored;
   await writeProfileSync(configRoot, data);
 }

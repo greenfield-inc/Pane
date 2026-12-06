@@ -1627,6 +1627,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           return ok(null);
         },
         openRecovery: () => ok(null),
+        // The "moved to Mine" notice (T-164 P-15): Got it drops it for good.
+        dismissMigration: () => {
+          delete state.overview.migration;
+          return ok(null);
+        },
         // Profile sync (T-63 PR 6): each other computer's state; Sync now reports the online ones up to date.
         syncStatus: () => ok(sync),
         syncNow: () => {

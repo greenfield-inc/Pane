@@ -125,10 +125,19 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     if (on && !stopWatching) stopWatching = host.watchOutside(() => coordinator.request());
     if (!on) { stopWatching?.(); stopWatching = null; }
   };
+  // The management pass (T-164 P-15): once at start with the switch on, and again each time it is
+  // turned on. The tab's list waits for it, so plugins show under Mine or Installed from the first read.
+  let migrated: Promise<void> | null = null;
+  const migrate = (): Promise<void> => {
+    if (!profilesOn()) return Promise.resolve();
+    migrated ??= host.migrate().catch(error => console.warn(`[Profiles] The plugin management pass failed (${reasonOf(error)}); it runs again at the next start.`));
+    return migrated;
+  };
   let wasOn = profilesOn();
   // Turning the switch on starts syncing at once, without a restart.
   const onConfigUpdated = () => {
     const on = profilesOn();
+    if (on && !wasOn) { migrated = null; void migrate(); }
     if (on && !wasOn) coordinator.request();
     if (on !== wasOn) watchOutside(on);
     wasOn = on;
@@ -156,6 +165,7 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
       }) ?? null;
       wasOn = profilesOn();
       watchOutside(wasOn);
+      void migrate();
       coordinator.request();
     },
     stop() {
@@ -187,7 +197,7 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
       coordinator.request();
     },
   });
-  ipcMain.handle('profiles:list', () => respond(() => editor.list()));
+  ipcMain.handle('profiles:list', () => respond(async () => { await migrate(); return editor.list(); }));
   ipcMain.handle('profiles:read', (_event, plugin: PaneCommandValue, file: PaneCommandValue) => respond(() => editor.read(decodeBoundary(plugin, text), decodeBoundary(file, text))));
   ipcMain.handle('profiles:save', (_event, plugin: PaneCommandValue, changes: PaneCommandValue) => respond(() => editor.save(decodeBoundary(plugin, text), decodeBoundary(changes, profileFileChangesSchema))));
   ipcMain.handle('profiles:new-profile', (_event, name: PaneCommandValue, agent: PaneCommandValue) => respond(() => editor.newProfile(decodeBoundary(name, text), decodeBoundary(agent, text))));
@@ -203,6 +213,7 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   ipcMain.handle('profiles:parse-yaml', (_event, source: PaneCommandValue) => respond(() => parseYaml(decodeBoundary(source, text))));
   ipcMain.handle('profiles:remove-photo', (_event, ref: PaneCommandValue) => respond(() => editor.removePhoto(decodeBoundary(ref, text))));
   // The one-time notice for an edited plugin Pane saved aside and replaced (#1740 review F-3).
+  ipcMain.handle('profiles:dismiss-migration', () => respond(() => editor.dismissMigration()));
   ipcMain.handle('profiles:dismiss-recovery', (_event, id: PaneCommandValue) => respond(() => editor.dismissRecovery(decodeBoundary(id, text))));
   ipcMain.handle('profiles:open-recovery', (_event, id: PaneCommandValue) => respond(async () => {
     const folder = await editor.recoveryFolder(decodeBoundary(id, text));
