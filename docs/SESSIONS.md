@@ -232,6 +232,59 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   *pick again*: the person picks a profile again. A list Pane can't read, or one with
   nothing from the profile's plugin yet (Pane's first start), marks nothing.
 
+### Browse profiles (Profiles on)
+
+**Browse profiles** on the Profiles tab opens its own view, with **Profiles** at
+the top to go back. It shows a card for every profile in your sources (photo,
+name, owner, one line, and Recommended or Installed tags), one **All sources ▾**
+menu that picks a source and holds **Add source**, and a search across sources.
+A card opens its preview: what it runs, its agents and skills, View files, and
+Install (Uninstall once installed). Your sources are Pane's own list
+(`main/src/services/agentFarm/catalog/knownProfileSources.json`), those you add,
+and those of plugins you installed.
+
+- Listing downloads nothing. A GitHub source is read through GitHub's API (as
+  gh's account when gh is signed in), cached per tree SHA with ETags in
+  `<PANE_DIR>/agent-farm/catalog/`, so a refresh of an unchanged source sends
+  only conditional requests. When GitHub's rate limit is used up (counted per
+  gh account, so signing in counts at once), or a read fails part way, Browse
+  shows the last complete listing and when it refreshes; so does a file list
+  GitHub cuts short, with a warning, until a complete one arrives. Files over
+  their size limit (64 KB for a photo, 256 KB for YAML) are skipped unread, and
+  YAML with many aliases, or that expands past 20,000 values, isn't read. Other Git hosts are read with a partial clone (no
+  file contents until a file is read).
+- A photo goes through the same SVG allowlist as a profile photo; one it
+  refuses (a script, say) shows the initials.
+- **Install** installs one profile: its plugin is fetched, checked and
+  installed by Agent Farm, and only that profile shows in Profiles and New.
+  Install takes exactly the files the preview showed: the preview sends its
+  source, the plugin's folder, that folder's Git tree and the commit it was
+  listed at (Pane reads a GitHub branch's commit with its tree), Install fetches
+  that commit, and a fetch whose folder differs is refused
+  (`PROFILE_SOURCE_CHANGED`) until you refresh and look again. Browse refuses a
+  download without that identity; from the CLI, Install takes the plugin as
+  Pane lists it now. Installing another profile of an installed plugin downloads
+  nothing.
+- **Uninstall** hides one profile, here and on your other computers. Uninstalling
+  the plugin's last profile, or the plugin (**Uninstall <plugin>** in the
+  preview's ⋯ menu), removes its files; Pane's own plugin
+  can't be removed, only its profiles hidden. A running Session that uses the
+  profile keeps running from its snapshot, with Reload reading *profile gone*.
+  For a plugin you manage, its history is kept in
+  `<PANE_DIR>/agent-farm/forks/.removed/` for 30 days, and Install offers your
+  edits back. A restore is recorded before it starts and the kept history stays
+  until the restored plugin is saved, so one that stops part way is finished by
+  Install with my edits, which the preview keeps offering until then.
+- **Add source** takes a GitHub URL, owner/repo or a folder link, and looks it
+  up before saving: it lists the plugins it found, says a repository is private
+  or doesn't exist naming the account Pane asked as, and keeps Add off for a
+  repository with no plugins. Added sources sync to your other computers.
+- The CLI has `runpane profiles install|uninstall <plugin/profile>` and
+  `runpane profiles sources list|add|remove`; their MCP tools need `yes: true`.
+
+With Profiles off, Browse is not shown, nothing is listed or fetched, no folder
+is made, and these commands refuse (`PROFILES_OFF`).
+
 With Profiles off, the menu has neither item, `orchestration-sessions:switch-profile`
 and `:reload-profile` refuse (`SESSION_PROFILE_UNSUPPORTED`), Pane reads no plugin for the changed mark, and rows show no amber dot.
 A Session tab whose profile Pane chose (its creation or a Switch, saved with

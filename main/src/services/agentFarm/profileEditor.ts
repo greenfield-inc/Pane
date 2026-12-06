@@ -40,6 +40,7 @@ import { forgetSyncedEdit, readProfileSync, type ProfileSyncFileData } from './p
 import { managementOf } from '../../../../shared/types/profileSync';
 import { dismissMigrationNotice, pendingMigrationNotice } from './pluginMigrationState';
 import { dismissRecovery, pendingRecoveries, recoveryFolder } from './agentFarmRecovery';
+import { profileShown } from './profileVisibility';
 
 /** The folders of a plugin Agent Farm reads, besides plugin.yaml (Agent Farm's plugins.js). */
 const SECTIONS = ['profiles', 'agents', 'skills', 'instructions', 'references'];
@@ -514,8 +515,12 @@ export class ProfileEditor {
     const failed: string[] = [];
     const records = (await readProfileSync(this.configRoot)).plugins;
     for (const name of names) {
-      try { plugins.push(await this.readPlugin(name, listed, failed, records)); }
-      catch (error) { failed.push(`${name} (${reasonOf(error)})`); }
+      try {
+        const plugin = await this.readPlugin(name, listed, failed, records);
+        // Profiles you uninstalled from a plugin that stays (T-164 Q-4) don't show; a plugin with none left is left out.
+        const shown = plugin.profiles.filter(profile => profileShown(records, profile.ref));
+        if (shown.length || !records[name]?.profiles) plugins.push(shown.length === plugin.profiles.length ? plugin : { ...plugin, profiles: shown });
+      } catch (error) { failed.push(`${name} (${reasonOf(error)})`); }
     }
     const overview: ProfilesOverview = { plugins, machine };
     if (failed.length) overview.error = `Pane couldn't read ${failed.join(', ')}. Fix or reinstall the plugin, then open Profiles again.`;

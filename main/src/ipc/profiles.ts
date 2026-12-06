@@ -1,7 +1,8 @@
 import type { IpcMain } from 'electron';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { profileDetailsSchema, profileFileChangesSchema } from '../../../shared/types/profileEditor';
+import { profileInstallOptionsSchema } from '../../../shared/types/profileCatalog';
 import { PROFILE_SYNC_CHANGED_EVENT, PROFILE_SYNC_CHANNELS } from '../../../shared/types/profileSync';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getPaneEventSink } from '../core/runtime';
@@ -9,6 +10,7 @@ import { ProfileEditor, parseYaml } from '../services/agentFarm/profileEditor';
 import { ProfileSyncHost, profilesOffError, runProfileSyncCommand } from '../services/agentFarm/profileSync';
 import { ProfileSyncCoordinator, type ProfileSyncPeer } from '../services/agentFarm/profileSyncCoordinator';
 import { profilesOn } from '../services/agentFarm/profilesFeature';
+import { ProfileCatalogService } from '../services/agentFarm/profileCatalog';
 import type { MachineConnections } from '../services/machineConnections';
 import { resolvePeer, testPeers } from '../services/sessionMove/peer';
 import { getAppDirectory } from '../utils/appDirectory';
@@ -220,6 +222,27 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     const { openLocalFolder } = await import('../utils/openExternalUrl');
     await openLocalFolder(folder);
   }));
+  // Browse profiles (T-164 P-11, P-12, P-13): the catalog, Add source, Install and Uninstall per profile.
+  const catalog = new ProfileCatalogService({ paneDir, host });
+  const changed = () => {
+    recheckSessions();
+    getPaneEventSink().send(PROFILE_SYNC_CHANGED_EVENT);
+    coordinator.request();
+  };
+  const afterChange = async <T>(work: () => Promise<T>): Promise<T> => {
+    const result = await work();
+    changed();
+    return result;
+  };
+  const installOptions = boundary.optional(profileInstallOptionsSchema);
+  ipcMain.handle('profiles:catalog', (_event, refresh: PaneCommandValue) => respond(async () => { await migrate(); return catalog.catalog(decodeBoundary(refresh ?? false, boundary.boolean)); }));
+  ipcMain.handle('profiles:source-lookup', (_event, input: PaneCommandValue) => respond(() => catalog.lookup(decodeBoundary(input, text))));
+  ipcMain.handle('profiles:source-add', (_event, input: PaneCommandValue) => respond(() => afterChange(() => catalog.addSource(decodeBoundary(input, text)))));
+  ipcMain.handle('profiles:source-remove', (_event, input: PaneCommandValue) => respond(() => afterChange(() => catalog.removeSource(decodeBoundary(input, text)))));
+  // This channel is Browse's (the CLI and MCP use runpane:profiles:install): a download from it must name the preview it installs.
+  ipcMain.handle('profiles:install', (_event, ref: PaneCommandValue, options: PaneCommandValue) => respond(() => afterChange(() => catalog.install(decodeBoundary(ref, text), decodeBoundary(options ?? {}, installOptions) ?? {}, 'browse'))));
+  ipcMain.handle('profiles:uninstall', (_event, ref: PaneCommandValue) => respond(() => afterChange(() => catalog.uninstall(decodeBoundary(ref, text)))));
+  registerProfileCatalogCommands(commandRegistry, catalog, afterChange, migrate);
   ipcMain.handle('profiles:sync-status', () => respond(() => coordinator.status()));
   ipcMain.handle('profiles:sync-now', () => respond(() => coordinator.syncNow()));
 
@@ -233,4 +256,60 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
       return runProfileSyncCommand(host, channel, request ?? null);
     });
   }
+}
+
+/** What `runpane profiles` refuses with while the Profiles switch is off. */
+function profilesOffForRunpane(): PaneError {
+  return new PaneError('PROFILES_OFF', 'Profiles is off on this computer, so runpane profiles changes nothing.', 'Ask the person to turn it on in Settings > Advanced > Experimental > Profiles.');
+}
+
+/**
+ * `runpane profiles install|uninstall <plugin/profile>` and `runpane profiles sources list|add|remove`
+ * (T-164 P-16): the same changes as Browse profiles, for an agent the person asks. Each one that changes
+ * something needs `yes` (MCP's `yes: true`); all refuse while the Profiles switch is off.
+ */
+function registerProfileCatalogCommands(
+  commandRegistry: PaneCommandRegistry | undefined,
+  catalog: ProfileCatalogService,
+  afterChange: <T>(work: () => Promise<T>) => Promise<T>,
+  migrate: () => Promise<void>,
+): void {
+  if (!commandRegistry) return;
+  const refSchema = boundary.object({ ref: boundary.nonEmptyString, yes: boundary.optional(boundary.boolean), restore: boundary.optional(boundary.boolean) });
+  const sourceSchema = boundary.object({ source: boundary.nonEmptyString, yes: boundary.optional(boundary.boolean), check: boundary.optional(boundary.boolean) });
+  const requireYes = (yes: boolean | undefined, what: string) => {
+    if (yes !== true) throw new PaneError('CONFIRMATION_REQUIRED', `${what} changes this computer's profiles (and your other computers'), so it needs --yes. Nothing was changed.`, 'Run it again with --yes once the person asked for it (over MCP, pass yes: true).');
+  };
+  const guard = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (!profilesOn()) throw profilesOffForRunpane();
+    if (teammatePaneCaller()) throw new PaneError('ERR_PROFILES_TEAMMATE', 'Only the person whose Pane this is can change its profiles. Nothing was changed.', 'Ask them to run it.');
+    await migrate();
+    return work();
+  };
+  commandRegistry.register('runpane:profiles:install', request => guard(async () => {
+    const { ref, yes, restore } = decodeBoundary(request ?? {}, refSchema);
+    requireYes(yes, `Installing ${ref}`);
+    return afterChange(() => catalog.install(ref, { restore: restore === true }));
+  }));
+  commandRegistry.register('runpane:profiles:uninstall', request => guard(async () => {
+    const { ref, yes } = decodeBoundary(request ?? {}, refSchema);
+    requireYes(yes, `Uninstalling ${ref}`);
+    return afterChange(() => catalog.uninstall(ref));
+  }));
+  commandRegistry.register('runpane:profiles:sources:list', request => guard(async () => {
+    const refresh = decodeOptionalBoundary(request ?? {}, boundary.object({ refresh: boundary.optional(boundary.boolean) }))?.refresh === true;
+    return catalog.catalog(refresh);
+  }));
+  commandRegistry.register('runpane:profiles:sources:add', request => guard(async () => {
+    const { source, yes, check } = decodeBoundary(request ?? {}, sourceSchema);
+    // --check looks it up and saves nothing, so it needs no --yes.
+    if (check) return catalog.lookup(source);
+    requireYes(yes, `Adding ${source}`);
+    return afterChange(() => catalog.addSource(source));
+  }));
+  commandRegistry.register('runpane:profiles:sources:remove', request => guard(async () => {
+    const { source, yes } = decodeBoundary(request ?? {}, sourceSchema);
+    requireYes(yes, `Removing ${source}`);
+    return afterChange(() => catalog.removeSource(source));
+  }));
 }

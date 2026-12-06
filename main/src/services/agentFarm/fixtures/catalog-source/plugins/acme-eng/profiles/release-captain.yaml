@@ -1,0 +1,9 @@
+title: Release captain
+description: Cuts a release and writes its notes
+photo: release-captain.svg
+variants:
+  claude:
+    agent: release-captain
+  codex:
+    agent: release-captain-codex
+default: claude

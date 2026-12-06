@@ -11,6 +11,8 @@ import { hashDirectory } from '../skillCacheManager';
 import { syncedPluginEdits } from './profileSyncFile';
 import { writeRecoveryNote } from './agentFarmRecovery';
 import { linkedAgentRefs, panePluginFiles, panePluginInstalled, parseProfileListJson, profileListEntries, writePanePluginSource } from './agentFarmProfiles';
+import { profilesOn } from './profilesFeature';
+import { profileShown, profileVisibility } from './profileVisibility';
 import { PANE_PROFILE_PLUGIN } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
 import { parseSnapshotCreated, type SessionSnapshot } from './sessionSnapshot';
@@ -143,7 +145,9 @@ export async function listPaneAgentFarmProfiles(paneDir: string, env: NodeJS.Pro
   if (!agentFarm) return { profiles: [], error: `This Pane build does not include ${AGENT_FARM_PACKAGE}, so it has no Agent Farm profiles. Reinstall Pane from runpane.com.` };
   try {
     const listed = parseProfileListJson(await run(agentFarm));
-    return { profiles: profileListEntries(listed), linked: linkedAgentRefs(listed) };
+    // Profiles you uninstalled from a plugin that stays (T-164 Q-4) don't show, only while Profiles is on.
+    const visibility = profilesOn() ? await profileVisibility(agentFarmConfigRoot(paneDir)) : {};
+    return { profiles: profileListEntries(listed).filter(entry => profileShown(visibility, entry.ref)), linked: linkedAgentRefs(listed) };
   } catch (error) {
     const reason = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim().split('\n').at(-1) || reasonOf(error);
     return { profiles: [], error: `Pane couldn't list its Agent Farm profiles: ${reason}. Restart Pane, then try again.` };

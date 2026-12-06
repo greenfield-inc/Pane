@@ -376,6 +376,11 @@ const RUNPANE_CHANNELS = [
   'runpane:theme:read',
   'runpane:theme:set',
   'runpane:theme:reset',
+  'runpane:profiles:install',
+  'runpane:profiles:uninstall',
+  'runpane:profiles:sources:list',
+  'runpane:profiles:sources:add',
+  'runpane:profiles:sources:remove',
 ] as const;
 
 const AGENT_IDS = new Set<string>(RUNPANE_CONTRACT.enums.agents);

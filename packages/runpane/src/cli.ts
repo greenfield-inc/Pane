@@ -20,6 +20,7 @@ import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, 
 import { BROWSER_VERBS, runBrowser } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
+import { runProfilesInstall, runProfilesSourcesAdd, runProfilesSourcesList, runProfilesSourcesRemove, runProfilesUninstall } from './profiles';
 import { runMachineCleanup, runMachineHealth } from './machine';
 import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
 import { helpText, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
@@ -309,6 +310,11 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'theme read': async (parsed) => runThemeRead(parsed),
   'theme set': async (parsed) => runThemeSet(parsed),
   'theme reset': async (parsed) => runThemeReset(parsed),
+  'profiles install': async (parsed) => runProfilesInstall(parsed),
+  'profiles uninstall': async (parsed) => runProfilesUninstall(parsed),
+  'profiles sources list': async (parsed) => runProfilesSourcesList(parsed),
+  'profiles sources add': async (parsed) => runProfilesSourcesAdd(parsed),
+  'profiles sources remove': async (parsed) => runProfilesSourcesRemove(parsed),
   'panes list': async (parsed, _telemetryContext) => {
     return runPanesList(parsed);
   },

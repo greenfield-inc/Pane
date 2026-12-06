@@ -63,6 +63,13 @@ const CALLS: Array<[string, unknown[]]> = [
   // Sync (PR 6).
   ['profiles:sync-status', []],
   ['profiles:sync-now', []],
+  // Browse profiles (T-164 P-11, P-12, P-13): nothing is listed, fetched or installed while off.
+  ['profiles:catalog', [true]],
+  ['profiles:source-lookup', ['acme/agent-plugins']],
+  ['profiles:source-add', ['acme/agent-plugins']],
+  ['profiles:source-remove', ['github.com/acme/agent-plugins']],
+  ['profiles:install', ['acme-support/billing', {}]],
+  ['profiles:uninstall', ['acme-support/billing']],
 ];
 
 describe('the Profiles channels', () => {
@@ -87,6 +94,16 @@ describe('the Profiles channels', () => {
     expect(await handlers.get('profiles:parse-yaml')!(event, 'a: 1')).toEqual({ success: true, data: { data: { a: 1 } } });
     expect(await handlers.get('profiles:photos')!(event)).toEqual({ success: true, data: { profiles: {}, sources: {}, titles: {} } });
     expect(await handlers.get('profiles:list')!(event)).toMatchObject({ success: true, data: { plugins: [] } });
+  });
+
+  it('refuses a Browse download that doesn\'t name its preview, before anything is listed or fetched (#1916 review)', async () => {
+    const paneDir = mkdtempSync(path.join(tmpdir(), 'pane-profiles-ipc-'));
+    temporary.push(paneDir);
+    readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+    const handlers = register(paneDir);
+    const answer = await handlers.get('profiles:install')!(event, 'acme-support/billing', {});
+    expect(answer).toMatchObject({ success: false, error: expect.stringMatching(/won't install it unseen/) });
+    expect(existsSync(path.join(paneDir, 'agent-farm', 'catalog'))).toBe(false);
   });
 
   it('list a saved-aside plugin until its notice is dismissed (#1740 review F-3)', async () => {

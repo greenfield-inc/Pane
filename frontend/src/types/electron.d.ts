@@ -176,6 +176,17 @@ interface ElectronAPI {
     syncNow: () => Promise<IPCResponse<import('../../../shared/types/profileSync').ProfileSyncStatus>>;
     onSyncStatus: (callback: (status: import('../../../shared/types/profileSync').ProfileSyncStatus) => void) => () => void;
     onChanged: (callback: () => void) => () => void;
+    /** Browse profiles (T-164 P-11): your sources' profiles; `refresh` lists every source again. */
+    catalog: (refresh?: boolean) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileCatalog>>;
+    /** Add source's look-up, saving nothing (P-13). */
+    lookupSource: (input: string) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileSourceLookup>>;
+    /** Looks a source up and adds it when it has plugins. */
+    addSource: (input: string) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileSourceLookup>>;
+    removeSource: (input: string) => Promise<IPCResponse<{ removed: string }>>;
+    /** Installs one profile (P-12, Q-4); `restore` brings a kept fork's edits back. */
+    install: (ref: string, options?: import('../../../shared/types/profileCatalog').ProfileInstallOptions) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileInstallResult>>;
+    /** Uninstalls one profile (`plugin/profile`) or a whole plugin (its name). */
+    uninstall: (ref: string) => Promise<IPCResponse<import('../../../shared/types/profileCatalog').ProfileUninstallResult>>;
   };
   paneSecrets: {
     list: () => Promise<IPCResponse<PaneSecretsOverview>>;
