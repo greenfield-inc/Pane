@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { AgentFarmProfileList } from '../shared/types/agentFarmProfiles';
 import type { ParsedYaml, ProfilePhotos, ProfilePlugin, ProfileTreeNode, ProfilesOverview } from '../shared/types/profileEditor';
+import type { PluginProposal, PluginProposeRequest, PluginPullPreview, PluginPullResolution, PluginUpstream } from '../shared/types/pluginPull';
 import type { ProfileSyncStatus } from '../shared/types/profileSync';
 import type { ArchiveProgressSnapshot } from '../shared/types/archiveProgress';
 import type { PaneChatAgent } from '../shared/types/paneChat';
@@ -205,7 +206,17 @@ export type ElectronApiMockOptions = {
    * `plugin/path`, and photos. `saveError` makes every save fail with that PaneError text, as a
    * plugin Agent Farm rejects does. Absent: no Profiles API, so no Profiles row.
    */
-  profileEditor?: { overview: ProfilesOverview; files: Record<string, string>; photos?: ProfilePhotos; saveError?: string; sync?: ProfileSyncStatus };
+  profileEditor?: {
+    overview: ProfilesOverview;
+    files: Record<string, string>;
+    photos?: ProfilePhotos;
+    saveError?: string;
+    sync?: ProfileSyncStatus;
+    /** Pull from source and Propose changes (T-164 P-14): each fork's source, Review changes, and the PR sheet's prefill. */
+    upstream?: Record<string, PluginUpstream>;
+    pullPreviews?: Record<string, PluginPullPreview>;
+    proposals?: Record<string, PluginProposal>;
+  };
   /** Each chat tab's conversation, by panel id (plain text turns). Absent: no messages. */
   chatMessages?: Record<string, Array<{ id: string; role: 'user' | 'assistant'; text: string }>>;
   /** Serves window.electronAPI.notify with this queue snapshot; absent, the API is too. */
@@ -1436,6 +1447,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       const pluginPhotos = Object.fromEntries(Object.entries(photos.profiles).filter(([ref]) => photos.sources[ref] === 'plugin'));
       const pristine = clone(state.files);
       const pristinePlugins = clone(state.overview.plugins);
+      /** Each plugin's files and source before its last pull, for Undo pull. */
+      const pulled = new Map<string, { files: Record<string, string>; upstream?: PluginUpstream }>();
       const sync: ProfileSyncStatus = state.sync ?? { running: false, lastSyncAt: 1, computers: [] };
       const ok = <T,>(data: T) => Promise.resolve({ success: true, data: clone(data) });
       const pluginOf = (name: string) => state.overview.plugins.find(plugin => plugin.name === name);
@@ -1598,6 +1611,52 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           }
           return result(plugin, entry.profiles[0]?.entry ?? 'plugin.yaml');
         },
+        // Pull from source (R9): the source as the fixture has it; nothing with no conflicts unresolved.
+        upstream: (plugin: string) => ok(state.upstream?.[plugin] ?? { plugin, kind: 'repository', source: '', from: '', to: '', changes: 0, matches: false, checkedAt: 1 }),
+        previewPull: (plugin: string) => {
+          const preview = state.pullPreviews?.[plugin];
+          return preview ? ok(preview) : Promise.resolve({ success: false, error: `${plugin} has no source changes in this fixture.` });
+        },
+        pull: (plugin: string, target: string, resolutions: PluginPullResolution[]) => {
+          const entry = pluginOf(plugin);
+          const preview = state.pullPreviews?.[plugin];
+          if (!entry || !preview || preview.target !== target) return Promise.resolve({ success: false, error: 'The source changed since you reviewed it. Nothing was pulled.' });
+          const chosen = new Map(resolutions.map(item => [item.path, item]));
+          const open = preview.files.filter(file => file.status === 'conflict' && !chosen.has(file.path));
+          if (open.length) return Promise.resolve({ success: false, error: `${open.map(file => file.path).join(', ')} needs your choice before Pane can pull.` });
+          pulled.set(plugin, { files: clone(state.files), upstream: clone(state.upstream?.[plugin]) });
+          for (const file of preview.files) {
+            const key = `${plugin}/${file.path}`;
+            const choice = chosen.get(file.path);
+            const conflict = file.conflict;
+            const text = conflict && choice ? (choice.choice === 'mine' ? conflict.mine : choice.choice === 'source' ? conflict.source : choice.choice === 'both' ? conflict.both : choice.content ?? conflict.merged) : `# ${file.path} from the source\n`;
+            if (file.status === 'removed' || text === null) delete state.files[key];
+            else state.files[key] = text;
+          }
+          const upstream: PluginUpstream = { ...(state.upstream?.[plugin] ?? { plugin, kind: 'repository', source: preview.source, from: preview.from, to: preview.to, matches: false, checkedAt: 1 }), changes: 0, lastPull: { changes: preview.changes, at: 1 } };
+          state.upstream = { ...state.upstream, [plugin]: upstream };
+          return ok({ plugin: entry, upstream });
+        },
+        undoPull: (plugin: string) => {
+          const before = pulled.get(plugin);
+          if (!before) return Promise.resolve({ success: false, error: `There's no pull of ${plugin} to undo.` });
+          state.files = before.files;
+          if (before.upstream) state.upstream = { ...state.upstream, [plugin]: before.upstream };
+          pulled.delete(plugin);
+          return result(plugin, pluginOf(plugin)?.profiles[0]?.entry ?? 'plugin.yaml');
+        },
+        // Propose changes (R10): a pull request when the fixture is signed in, else a saved patch.
+        proposal: (plugin: string) => {
+          const proposal = state.proposals?.[plugin];
+          return proposal ? ok(proposal) : Promise.resolve({ success: false, error: `${plugin} has nothing to propose in this fixture.` });
+        },
+        propose: (plugin: string, request: PluginProposeRequest) => {
+          const proposal = state.proposals?.[plugin];
+          if (!proposal) return Promise.resolve({ success: false, error: `${plugin} has nothing to propose in this fixture.` });
+          return ok(proposal.signedIn
+            ? { kind: 'pull-request', url: `https://github.com/${proposal.repository}/pull/7`, branch: `pane/${plugin}-${request.files.length}` }
+            : { kind: 'patch', file: `/Users/you/Downloads/${plugin}.patch`, compareUrl: `https://github.com/${proposal.repository}/compare` });
+        },
         // Go back to the original: the files as shipped, managed by the source again.
         returnToSource: (plugin: string) => {
           const entry = pluginOf(plugin);
@@ -1698,6 +1757,12 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       restore: record('restore', profilesApi.restore),
       fork: record('fork', profilesApi.fork),
       returnToSource: record('returnToSource', profilesApi.returnToSource),
+      upstream: record('upstream', profilesApi.upstream),
+      previewPull: record('previewPull', profilesApi.previewPull),
+      pull: record('pull', profilesApi.pull),
+      undoPull: record('undoPull', profilesApi.undoPull),
+      proposal: record('proposal', profilesApi.proposal),
+      propose: record('propose', profilesApi.propose),
       photos: record('photos', profilesApi.photos),
       setPhoto: record('setPhoto', profilesApi.setPhoto),
       removePhoto: record('removePhoto', profilesApi.removePhoto),
