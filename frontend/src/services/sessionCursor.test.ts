@@ -82,7 +82,7 @@ describe('Arrow keys open chat Sessions (T-87)', () => {
     expect(settle).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(settle).toHaveBeenCalledTimes(1);
-    expect(settle).toHaveBeenCalledWith('c', null, { resume: true, record: records[2] });
+    expect(settle).toHaveBeenCalledWith('c', null, { resume: false, record: records[2] });
   });
 
   it('peeks each Session it does not hold once, and none it holds', async () => {
@@ -112,7 +112,7 @@ describe('Arrow keys open chat Sessions (T-87)', () => {
     expect(settle).not.toHaveBeenCalled();
     expect(store.getState().cursorSessionId).toBe('b');
     cursor.settleSessionCursor();
-    expect(settle).toHaveBeenCalledWith('b', null, { resume: true, record: records[1] });
+    expect(settle).toHaveBeenCalledWith('b', null, { resume: false, record: records[1] });
   });
 
   it('skips a Session whose agent runs in a terminal', async () => {
@@ -120,6 +120,18 @@ describe('Arrow keys open chat Sessions (T-87)', () => {
     cache.setState({ entries: { b: heldView('b', 'terminal') } });
     cursor.showSessionAtCursor('b');
     expect(store.getState().cursorSessionId).toBeUndefined();
+  });
+
+  it('skips a terminal-led Session not read yet, from its summary, and never settles it (#1777 review F-1)', async () => {
+    const { cursor, store, settle, panelStore } = await setup();
+    store.setState({ sessions: records.map(record => (record.id === 'b' ? { ...record, terminalLead: {} } : record)) });
+    // Cold: neither its tabs nor a read of it are held.
+    panelStore.setState({ panels: {} });
+    cursor.showSessionAtCursor('b');
+    expect(store.getState().cursorSessionId).toBeUndefined();
+    expect(peek).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(5_000);
+    expect(settle).not.toHaveBeenCalled();
   });
 
   it('dropping the cursor (leaving the Sessions view) selects nothing', async () => {
