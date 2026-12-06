@@ -199,8 +199,9 @@ const SCROLL_ENTRIES: readonly ShortcutCatalogEntry[] = [
 ];
 
 /**
- * The controller scheme's commands (shared/controller/bindings.ts). They have
- * no default key; a keyboard user can bind any of them in Settings › Shortcuts.
+ * The controller scheme's commands (shared/controller/bindings.ts). All but
+ * Dictate have no default key; a keyboard user can bind any of them in
+ * Settings › Shortcuts.
  */
 function controllerCommand(id: KeyboardShortcutId, label: string): ShortcutCatalogEntry {
   return entry({ id, label, category: 'controller', scope: 'app', defaultChord: null });
@@ -214,7 +215,10 @@ const CONTROLLER_ENTRIES: readonly ShortcutCatalogEntry[] = [
   controllerCommand('controller-activate', 'Open or Pick Focused Item'),
   controllerCommand('controller-back', 'Back'),
   controllerCommand('controller-switch-column', 'Switch Split Column'),
-  controllerCommand('dictate-hold', 'Dictate (start or stop)'),
+  // VS Code's dictation key on macOS. Ctrl+Alt+<letter> is AltGr on many layouts, so Windows and
+  // Linux get a two-step key. It reaches Pane from an agent's full-screen terminal, where the mic's
+  // words go; a browser page keeps the key, since it has nowhere to put them.
+  entry({ id: 'dictate-hold', label: 'Dictate (start or stop)', category: 'controller', scope: 'app', defaultChord: 'mod+alt+v', defaultChordOther: 'mod+k mod+v', releaseInTui: true, forwardFromWebview: false }),
   controllerCommand('send-draft', 'Send Draft'),
   controllerCommand('open-key-pad', 'Open Key Pad'),
   controllerCommand('jump-to-bottom', 'Jump to Bottom'),

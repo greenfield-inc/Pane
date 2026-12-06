@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
-import type { NotifyAnswer, NotifyItem, NotifyLink } from '../../../../shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
 import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore';
@@ -40,6 +40,8 @@ import {
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
 } from './approvalCard';
 import { APPROVAL_COLUMN, APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
+import { ApprovalCardMotion } from './ApprovalCardMotion';
+import { noteSwitchIntent } from './approvalMotion';
 
 /**
  * The approval column (P3, D-243): one tabbed column, shared by a Session, Autopilot and the
@@ -127,7 +129,9 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
   };
   const step = (direction: 1 | -1) => {
     if (pager.length < 2) return;
-    select(pager[(index + direction + pager.length) % pager.length]);
+    const to = pager[(index + direction + pager.length) % pager.length];
+    noteSwitchIntent(surface, { to, dir: direction });
+    select(to);
   };
   const advancedFrom = useApprovalColumnStore((state) => state.advanced[surface]);
   const sentBefore = advancedFrom && advancedFrom !== itemId ? byId.get(advancedFrom) : undefined;
@@ -177,7 +181,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
       />
       <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} trailing={expandId && <ExpandButton id={expandId} className="mr-2 self-center" />} />
       {sentBefore && <SentBefore item={sentBefore} left={left} onUndo={() => { runNotify({ type: 'undo', id: sentBefore.id }); select(sentBefore.id); }} />}
-      <div className="relative min-h-0 flex-1">
+      <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className="relative min-h-0 flex-1 overflow-hidden">
         {surface !== 'approvals' && <FindBar panelId={approvalFindId(surface)} />}
         {(tab?.kind ?? 'qa') === 'qa' && (
           nested
@@ -189,7 +193,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
         {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
         {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} /></ExpandableRegion>}
         {tab?.kind === 'origin' && (renderOrigin?.(item) ?? <p className="p-6 text-[13px] text-text-tertiary">Asked in {item.source.name}.</p>)}
-      </div>
+      </ApprovalCardMotion>
     </div>
   );
 }
@@ -398,7 +402,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
     setSending(true);
     let accepted = false;
     try {
-      accepted = await sendNotify({ type: 'answer', id: item.id, answer });
+      accepted = await sendNotify(notifyAnswerCommand(item, answer));
     } finally {
       setSending(false);
     }
@@ -612,7 +616,8 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
       </div>
       {ended && line && <div className="shrink-0 border-t border-border-primary px-5 pb-1 pt-3"><ReplyNotice item={item} /></div>}
       {!plain && !ended && (
-        <div className="shrink-0 border-t border-border-primary px-5 pb-4 pt-3" data-testid="approval-reply">
+        // Above the card as it moves (approvalMotion.ts): the reply box never moves or is crossed.
+        <div className="relative z-[4] shrink-0 border-t border-border-primary bg-bg-primary px-5 pb-4 pt-3" data-testid="approval-reply">
           {line && <ReplyNotice item={item} />}
           {item.state === 'sent' && (
             <div className="mb-2 flex items-center gap-2 rounded-lg bg-surface-tertiary px-3 py-2 text-[13px] text-text-secondary">
@@ -627,6 +632,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
               onChange={(event) => setText(event.target.value)}
               rows={2}
               aria-label="Reply"
+              data-pane-part="input"
               placeholder="Reply: pick above, add a note, answer in your own words, or ask about it…"
               className="w-full resize-none overflow-y-auto rounded-lg border border-border-primary bg-surface-primary px-3 py-2 text-[14px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
               data-testid={APPROVAL_REPLY_BOX_ID}

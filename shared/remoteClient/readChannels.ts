@@ -9,6 +9,10 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:keys',
   // The host's chat agent catalog; nothing on the host changes.
   'chat-tab:agents',
+  // The host's Agent Farm profiles (T-63); nothing on the host changes.
+  'chat-tab:profiles',
+  // The host's profile sync records (T-63 PR 6); reading them only records what changed there already.
+  'profile-sync:state',
   // Lists the folder's past conversations for the picker; nothing on the host changes.
   'chat-tab:conversations',
   'chat-tab:files',
@@ -82,6 +86,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'projects:detect-branch',
   'remote:pwa-affordances',
   'mobile:push-status',
+  // A computer's last two hours as letters, for the phone's Status board widget; nothing on the host changes.
+  'mobile:status-history',
   'runpane:workspace:state',
   'runpane:workspaces:machines',
   'runpane:loops:list',

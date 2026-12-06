@@ -86,4 +86,31 @@ describe('opening an attached page outside Pane', () => {
     await settle();
     expect(third.tab.close).toHaveBeenCalled();
   });
+
+  it('Open: a PDF opens as a PDF, and a file with nothing to show closes the tab', async () => {
+    const pdf = stubBrowser();
+    // "%PDF-1.4" in base64.
+    openAttachmentCopy(async () => ({ kind: 'pdf', path: '/a/report.pdf', size: 8, data: 'JVBERi0xLjQ=' }), 'report.pdf');
+    await settle();
+    expect(pdf.tab.location.href).toBe('blob:pane/1');
+    expect(pdf.blobs[0]?.type).toBe('application/pdf');
+    expect(await (pdf.blobs[0] ?? new Blob()).text()).toBe('%PDF-1.4');
+    // Over 8 MiB, its bytes didn't come.
+    const big = stubBrowser();
+    openAttachmentCopy(async () => ({ kind: 'pdf', path: '/a/big.pdf', size: 14 * 1024 * 1024 }), 'big.pdf');
+    await settle();
+    expect(big.tab.close).toHaveBeenCalled();
+    expect(big.blobs).toHaveLength(0);
+    const archive = stubBrowser();
+    openAttachmentCopy(async () => ({ kind: 'file', path: '/a/build.zip', size: 3 }), 'build.zip');
+    await settle();
+    expect(archive.tab.close).toHaveBeenCalled();
+    expect(archive.blobs).toHaveLength(0);
+    // A PDF an older Pane read as text is never opened as text.
+    const old = stubBrowser();
+    openAttachmentCopy(async () => ({ kind: 'text', path: '/a/report.pdf', text: '%PDF-1.4\nstream' }), 'report.pdf');
+    await settle();
+    expect(old.tab.close).toHaveBeenCalled();
+    expect(old.blobs).toHaveLength(0);
+  });
 });

@@ -33,13 +33,13 @@ export function SettingsLayout({ category, categories, onCategoryChange, onBack,
   });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[248px_minmax(0,1fr)]">
-      <aside className="hidden min-h-0 flex-col border-r border-border-primary bg-surface-secondary p-3 md:flex">
+    <div className="pane-settings-layout flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[248px_minmax(0,1fr)]">
+      <aside className="pane-settings-nav bg-column hidden min-h-0 flex-col border-r border-border-primary p-3 md:flex">
         <button type="button" onClick={onBack} className="mb-3 inline-flex h-7 items-center gap-1.5 rounded px-2 text-left text-[12px] text-text-secondary hover:bg-surface-hover hover:text-text-primary">
           <ArrowLeft className="h-3.5 w-3.5" /> Back
         </button>
         <h1 className="mb-3 px-2 text-[14px] font-semibold text-text-primary">Settings</h1>
-        <label className="mb-3 flex h-7 items-center gap-1.5 rounded-md border border-border-primary bg-surface-primary px-2 text-[12px] text-text-tertiary focus-within:border-border-focus">
+        <label className="mb-3 flex h-7 items-center gap-1.5 rounded-md border border-transparent bg-field px-2 text-[12px] text-text-tertiary focus-within:border-border-focus pane-field-edge">
           <Search className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
           <input
             type="search"
@@ -99,7 +99,7 @@ export function SettingsLayout({ category, categories, onCategoryChange, onBack,
         </Select>
       </div>
 
-      <main ref={scrollSurfaceRef} tabIndex={-1} className={cn('min-h-0', fullBleed ? 'overflow-hidden' : 'overflow-y-auto px-5 py-6 sm:px-7 md:px-9')} data-testid="settings-content">
+      <main ref={scrollSurfaceRef} tabIndex={-1} className={cn('pane-settings-content min-h-0', fullBleed ? 'overflow-hidden' : 'overflow-y-auto px-5 py-6 sm:px-7 md:px-9')} data-testid="settings-content">
         {children}
       </main>
     </div>

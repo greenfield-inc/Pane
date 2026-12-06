@@ -462,6 +462,40 @@ describe('RemotePaneClient', () => {
     await client.disconnect();
   });
 
+  it('retries at once after an attempt that Retry now found already in flight, instead of waiting out the backoff', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'profile-retry-mid-attempt',
+      label: 'Remote host',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, {
+      initialHandshakeTimeoutMs: 150,
+      onConnectionStateChange(status) {
+        connectionStates.push(status);
+      },
+    });
+    await client.connect({ retryOnInitialFailure: false });
+
+    // The host goes quiet: each attempt opens a stream that never says ready, then times out.
+    server.setEmitReadyEvent(false);
+    server.closeEventStream();
+    // The third stream is the second retry; the one after it would wait about 2 s.
+    await waitFor(() => server.getEventRequestCount() === 3, 3_000);
+
+    // The host is back while that attempt is still in flight, and something asks for a retry now.
+    server.setEmitReadyEvent(true);
+    const asked = Date.now();
+    await client.retryNow();
+    await waitFor(() => connectionStates.at(-1) === 'connected', 3_000);
+    expect(Date.now() - asked).toBeLessThan(1_000);
+
+    await client.disconnect();
+  });
+
   it('stays quiet while suspended for system sleep and reconnects on resume', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);

@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
-import type { NotifyAnswer, NotifyChoice, NotifyItem, NotifyLeaseTarget, NotifyRemoteCommand } from '@shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyItem, type NotifyLeaseTarget, type NotifyRemoteCommand } from '@shared/types/notify';
 
 import { useHostsStore } from '@/auth/hostsStore';
 import { useDaemon } from '@/daemon';
@@ -13,6 +13,7 @@ import { DialogSection, DialogSheet, Notice, SheetButton } from '@/features/pane
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
 
+import { forgetReplyDrafts, keepReplyDraft, replyDraft } from './replyDrafts';
 import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useNotifyShared } from './hooks';
 import { type AnsweredHere, initialPicks, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, optionsAnswer, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
 import { Focusable } from '@/features/controller/Focusable';
@@ -60,7 +61,7 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
       ? <SheetButton testID="notify-undo" title="Undo" loading={undoing} onPress={() => command.mutate([{ type: 'undo', id: notifyId }])} />
       : <SheetButton title="Close" onPress={close} />;
     return (
-      <DialogSheet testID="notify-sheet" title={state.title} onClose={close} footer={footer}>
+      <DialogSheet testID="notify-sheet" connectionBar={!other} title={state.title} onClose={close} footer={footer}>
         <DialogSection divided={false}>
           <SentLine summary={state.summary} />
           {error ? <Notice testID="notify-error" danger message={error} /> : null}
@@ -72,7 +73,7 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
   if (!state || state.kind === 'closed') {
     const message = shared.isError ? shared.error.message : state?.message ?? '';
     return (
-      <DialogSheet testID="notify-sheet" title="Question" onClose={close} footer={
+      <DialogSheet testID="notify-sheet" connectionBar={!other} title="Question" onClose={close} footer={
         <SkeletonSwap loading={shared.isPending} style={styles.footer} skeleton={<SheetButtonsSkeleton />}>
           <SheetButton title="Close" onPress={close} />
         </SkeletonSwap>}>
@@ -85,14 +86,16 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
     );
   }
 
-  const answer = (value: NotifyAnswer) => command.mutate([{ type: 'answer', id: notifyId, answer: value }]);
-  return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} answer={answer} busy={command.isPending} error={error} onClose={close} />;
+  const answer = (value: NotifyAnswer) => command.mutate([notifyAnswerCommand(state.item, value)]);
+  return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} otherMachine={Boolean(other)} answer={answer} busy={command.isPending} error={error} onClose={close} />;
 }
 
-function QuestionSheet({ item, machine, answer, busy, error, onClose }: {
+function QuestionSheet({ item, machine, otherMachine, answer, busy, error, onClose }: {
   item: NotifyItem;
   /** The saved name of the machine that asked. */
   machine: string;
+  /** It is not the machine the phone is on. */
+  otherMachine: boolean;
   answer: (value: NotifyAnswer) => void;
   busy: boolean;
   error: string | null;
@@ -103,6 +106,7 @@ function QuestionSheet({ item, machine, answer, busy, error, onClose }: {
       {({ fields, actions }) => (
         <DialogSheet
           testID="notify-sheet"
+          connectionBar={!otherMachine}
           title={NOTIFY_KIND_LABEL[item.ui]}
           onClose={onClose}
           closeDisabled={busy}
@@ -163,15 +167,22 @@ export interface QuestionAction {
  * the detail disclosure, suggestions, the answer or note field) and `actions` (Approve and Deny,
  * or Send; none for a choice, which answers when tapped).
  */
-export function QuestionForm({ item, answer, busy, children }: {
+export function QuestionForm({ item, answer: sendAnswer, busy, children }: {
   item: NotifyItem;
   answer: (value: NotifyAnswer) => void;
   busy: boolean;
   children: (parts: { fields: ReactNode; actions: QuestionAction[] }) => ReactNode;
 }) {
   const theme = useTheme();
-  const [note, setNote] = useState('');
-  const [text, setText] = useState('');
+  // What was typed goes with the answer, so the kept copy is forgotten: answering this card again
+  // (Override, Deny) never opens with the old note. This form keeps its text if the send fails.
+  const answer = (value: NotifyAnswer) => {
+    forgetReplyDrafts(item.id);
+    sendAnswer(value);
+  };
+  // Kept past this card, so a flip to another approval and back doesn't drop a reply. Never a secret.
+  const [note, setNote] = useKeptDraft(`${item.id}:${questionFormKey(item)}:note`);
+  const [text, setText] = useKeptDraft(item.ui === 'secret' ? null : `${item.id}:${questionFormKey(item)}:text`);
   const [showDetail, setShowDetail] = useState(false);
   // Several questions: one pick each, sent together with Send. Each starts on its recommended choice (J1).
   const [picks, setPicks] = useState<string[]>(() => initialPicks(item));
@@ -384,6 +395,15 @@ function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: No
     </Pressable>
     </Focusable>
   );
+}
+
+/** A text field's state that outlives its card (`replyDrafts`); a null key keeps nothing. */
+function useKeptDraft(key: string | null): [string, (next: string | ((current: string) => string)) => void] {
+  const [value, setValue] = useState(() => (key ? replyDraft(key) : ''));
+  useEffect(() => {
+    if (key) keepReplyDraft(key, value);
+  }, [key, value]);
+  return [value, setValue];
 }
 
 /**

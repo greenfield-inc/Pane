@@ -121,6 +121,7 @@ const CONTRACT_SECTION_8 = {
     "update-snapshot",
     "migration-backup",
     "archived-pane-folder",
+    "orphaned-worktree-folder",
     "agent-temp",
     "paused-scratch",
     "foreign-worktree",
@@ -198,7 +199,9 @@ const CONTRACT_SECTION_9 = {
         "paneMcpHttp": true,
         "registryIds": [
           "claude-acp"
-        ]
+        ],
+        "profileModel": "claude-opus-5-5",
+        "profileSwitchKeepsConversation": true
       },
       "models": {
         "flag": "--model",
@@ -280,7 +283,8 @@ const CONTRACT_SECTION_9 = {
         "skills": "dollar",
         "registryIds": [
           "codex-acp"
-        ]
+        ],
+        "profileModel": "gpt-6-astra"
       },
       "models": {
         "flag": "-m",
@@ -1453,9 +1457,9 @@ const CONTRACT_SECTION_11 = [
   },
   {
     "name": "theme set",
-    "summary": "Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens and CSS) and select it, or switch to another theme. Pane restyles within a second.",
+    "summary": "Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens, CSS and its shape) and select it, or switch to another theme. Pane restyles within a second.",
     "usage": [
-      "runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json] [--pane-dir <path>]",
+      "runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json] [--pane-dir <path>]",
       "runpane theme set --theme <id> [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
@@ -2606,7 +2610,7 @@ const CONTRACT_SECTION_11 = [
     "name": "report",
     "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
     "usage": [
-      "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
+      "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -2623,10 +2627,10 @@ const CONTRACT_SECTION_11 = [
     "name": "notify",
     "summary": "Ask the person a question, or tell them something, wherever they are, and get their answer back.",
     "usage": [
-      "runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
+      "runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
       "runpane notify --took <id|Q-n> <answer|question> [--status <text>] [--json] [--pane-dir <path>]",
       "runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]",
-      "runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
+      "runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
       "runpane notify --resume <id> [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
@@ -4047,9 +4051,19 @@ const CONTRACT_SECTION_12 = {
       "description": "notify: the card's subtitle: one or two sentences on why it matters (up to 240 characters)."
     },
     {
+      "name": "--headline",
+      "value": "<text>",
+      "description": "notify and report --state blocked: the card's headline on phones, widgets and the Watch, up to 40 characters on one line. Absent: Pane cuts one down from the title."
+    },
+    {
+      "name": "--subhead",
+      "value": "<text>",
+      "description": "notify and report --state blocked: the card's subhead there, up to 80 characters on one line. Absent: Pane cuts one down from the context."
+    },
+    {
       "name": "--choices",
       "value": "<json>",
-      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons."
+      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons."
     },
     {
       "name": "--detail",
@@ -4084,7 +4098,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--agent-farm",
       "value": "<profile>",
-      "description": "Start an Agent Farm profile (such as greenfield/implementer:opus) in a chat tab."
+      "description": "Start an Agent Farm profile (such as greenfield/orchestrator) in a chat tab."
     },
     {
       "name": "--arg",
@@ -4172,6 +4186,11 @@ const CONTRACT_SECTION_12 = {
       "description": "CSS for the Custom theme; replaces the current CSS, and empty text removes it."
     },
     {
+      "name": "--corners",
+      "value": "<sharp|rounded>",
+      "description": "The Custom theme's shape: sharp draws the Hybrid window base, rounded draws Layers."
+    },
+    {
       "name": "--theme",
       "value": "<id>",
       "description": "A theme id to select: custom or one of the shipped themes."
@@ -4208,8 +4227,8 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--parent",
-      "value": "<T-n>",
-      "description": "todos create: make a sub-to-do of this to-do, in its Session."
+      "value": "<T-n|token>",
+      "description": "todos create: make a sub-to-do of this to-do (T-n), in its Session. panels create with --agent-farm: the Agent Farm parent token (PLUGIN/NAME[:VARIANT]@LAUNCH-ID) of the agent starting this linked agent, as its launch links print it."
     },
     {
       "name": "--check",
@@ -4486,7 +4505,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane browser evaluate [--tab <tab-id>] --expression <js> [--ref <ref>] [--json] [--pane-dir <path>]",
       "  runpane browser upload [--tab <tab-id>] [--ref <ref>] --paths <paths> [--json] [--pane-dir <path>]",
       "  runpane theme read [--json]",
-      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  runpane theme set --theme <id> [--json]",
       "  runpane theme reset [--json]",
       "  runpane sessions list [--json] [--pane-dir <path>]",
@@ -4884,7 +4903,7 @@ const CONTRACT_SECTION_13 = {
       "Restyles Pane itself: one Custom theme, built on a shipped theme, with colour tokens and CSS. Pane restyles within a second.",
       "Use it only when the person asks to change how Pane looks.",
       "  runpane theme read [--json]",
-      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  runpane theme set --theme <id> [--json]",
       "  runpane theme reset [--json]"
     ],
@@ -4893,12 +4912,13 @@ const CONTRACT_SECTION_13 = {
       "Shows the selected theme, the Custom theme, each colour token and its current value, the stable selectors for CSS, and the guide."
     ],
     "theme set": [
-      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  runpane theme set --theme <id> [--json]",
-      "Writes the Custom theme and selects it. Colours merge (null removes one); --css replaces the CSS. Nothing is written when a value is refused.",
+      "Writes the Custom theme and selects it. Colours merge (null removes one); --css replaces the CSS; --corners swaps the window base. Nothing is written when a value is refused.",
       "  --base <theme>                 Shipped theme to build on",
       "  --colors <json>                {\"--color-border-primary\": \"#262b33\"}",
       "  --css <text>                   CSS for [data-pane-part] selectors; no remote files",
+      "  --corners <sharp|rounded>      Shape: sharp draws the Hybrid base, rounded draws Layers",
       "  --theme <id>                   Switch to this theme instead"
     ],
     "theme reset": [
@@ -5850,7 +5870,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "report": [
       "Usage:",
-      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
       "",
       "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
       "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -5875,6 +5895,8 @@ const CONTRACT_SECTION_13 = {
       "  --choices <json>               blocked: the question's buttons, as notify takes them: 1 to 9 of",
       "                                 [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
       "  --questions <json>             blocked, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
+      "  --headline <text>              blocked: the card on phones, widgets and the Watch, up to 40 characters",
+      "  --subhead <text>               blocked: why it matters there, up to 80 characters",
       "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
       "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -5887,10 +5909,10 @@ const CONTRACT_SECTION_13 = {
     ],
     "notify": [
       "Usage:",
-      "  runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
+      "  runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
       "  runpane notify --took <id|Q-n> <answer|question> [--status <text>] [--json] [--pane-dir <path>]",
       "  runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]",
-      "  runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
+      "  runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
       "  runpane notify --resume <id> [--json] [--pane-dir <path>]",
       "",
       "Asks the person a question, or tells them something, in Pane, and",
@@ -5906,7 +5928,9 @@ const CONTRACT_SECTION_13 = {
       "  --ui <ui>                      options, approve, ask, or info",
       "  --title <text>                 The question or update in one line, about 80 characters",
       "  --context <text>               Subtitle: why it matters, one or two sentences",
-      "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
+      "  --headline <text>              Phones, widgets and the Watch: what you need in up to 40 characters, one line",
+      "  --subhead <text>               With --headline: why it matters in up to 80 characters, one line",
+      "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true,\"short\":\"...\"}]",
       "  --questions <json>             options, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}], one pick each",
       "  --detail <text>                approve: the command or SQL to approve",
       "  --detail-label <text>          approve: label of the disclosure for --detail (default Show details)",
@@ -7024,7 +7048,7 @@ const CONTRACT_SECTION_13 = {
       "Options:",
       "  --kind <kind>                Kind of item to delete, from machine health:",
       "                               update-snapshot, migration-backup, archived-pane-folder,",
-      "                               agent-temp, paused-scratch.",
+      "                               orphaned-worktree-folder, agent-temp, paused-scratch.",
       "  --yes                        Delete them. Without --yes, list them and delete nothing.",
       "  --json                       Print JSON output.",
       "  --pane-dir <path>            Connect to a specific Pane data directory."
@@ -7783,7 +7807,7 @@ const CONTRACT_SECTION_13 = {
       "Restyles Pane itself: one Custom theme, built on a shipped theme, with colour tokens and CSS. Pane restyles within a second.",
       "Use it only when the person asks to change how Pane looks.",
       "  python -m runpane theme read [--json]",
-      "  python -m runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  python -m runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  python -m runpane theme set --theme <id> [--json]",
       "  python -m runpane theme reset [--json]"
     ],
@@ -7792,12 +7816,13 @@ const CONTRACT_SECTION_13 = {
       "Shows the selected theme, the Custom theme, each colour token and its current value, the stable selectors for CSS, and the guide."
     ],
     "theme set": [
-      "  python -m runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--name <text>] [--json]",
+      "  python -m runpane theme set [--base <theme>] [--colors <json>] [--css <text>] [--corners <sharp|rounded>] [--name <text>] [--json]",
       "  python -m runpane theme set --theme <id> [--json]",
-      "Writes the Custom theme and selects it. Colours merge (null removes one); --css replaces the CSS. Nothing is written when a value is refused.",
+      "Writes the Custom theme and selects it. Colours merge (null removes one); --css replaces the CSS; --corners swaps the window base. Nothing is written when a value is refused.",
       "  --base <theme>                 Shipped theme to build on",
       "  --colors <json>                {\"--color-border-primary\": \"#262b33\"}",
       "  --css <text>                   CSS for [data-pane-part] selectors; no remote files",
+      "  --corners <sharp|rounded>      Shape: sharp draws the Hybrid base, rounded draws Layers",
       "  --theme <id>                   Switch to this theme instead"
     ],
     "theme reset": [
@@ -8689,7 +8714,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "report": [
       "Usage:",
-      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
       "",
       "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
       "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -8714,6 +8739,8 @@ const CONTRACT_SECTION_13 = {
       "  --choices <json>               blocked: the question's buttons, as notify takes them: 1 to 9 of",
       "                                 [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
       "  --questions <json>             blocked, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
+      "  --headline <text>              blocked: the card on phones, widgets and the Watch, up to 40 characters",
+      "  --subhead <text>               blocked: why it matters there, up to 80 characters",
       "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
       "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -8726,10 +8753,10 @@ const CONTRACT_SECTION_13 = {
     ],
     "notify": [
       "Usage:",
-      "  runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
+      "  runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]",
       "  runpane notify --took <id|Q-n> <answer|question> [--status <text>] [--json] [--pane-dir <path>]",
       "  runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]",
-      "  runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
+      "  runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]",
       "  runpane notify --resume <id> [--json] [--pane-dir <path>]",
       "",
       "Asks the person a question, or tells them something, in Pane, and",
@@ -8745,7 +8772,9 @@ const CONTRACT_SECTION_13 = {
       "  --ui <ui>                      options, approve, ask, or info",
       "  --title <text>                 The question or update in one line, about 80 characters",
       "  --context <text>               Subtitle: why it matters, one or two sentences",
-      "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
+      "  --headline <text>              Phones, widgets and the Watch: what you need in up to 40 characters, one line",
+      "  --subhead <text>               With --headline: why it matters in up to 80 characters, one line",
+      "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true,\"short\":\"...\"}]",
       "  --questions <json>             options, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}], one pick each",
       "  --detail <text>                approve: the command or SQL to approve",
       "  --detail-label <text>          approve: label of the disclosure for --detail (default Show details)",
@@ -9645,7 +9674,7 @@ const CONTRACT_SECTION_13 = {
       "Options:",
       "  --kind <kind>                Kind of item to delete, from machine health:",
       "                               update-snapshot, migration-backup, archived-pane-folder,",
-      "                               agent-temp, paused-scratch.",
+      "                               orphaned-worktree-folder, agent-temp, paused-scratch.",
       "  --yes                        Delete them. Without --yes, list them and delete nothing.",
       "  --json                       Print JSON output.",
       "  --pane-dir <path>            Connect to a specific Pane data directory."
@@ -10159,7 +10188,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane panes cost` reports estimated token costs per Pane for the last 30 days, including per-model breakdowns and cache efficiency; unscoped output includes an Unattributed bucket that reconciles against workspace totals.",
     "`runpane panes create` connects to the running local Pane daemon, resolves the requested saved base repository, creates user-visible Pane sessions backed by Pane-managed worktrees/branches, opens terminal-backed tool tabs, and optionally sends initial input to the started tool. Built-in agent panes and `--source agent` default to background/no-focus unless `--focus` is passed. New Panes are pinned into the UI's favorite/pin set by default, except when the CLI runs inside a Session orchestrator (`PANE_ORCHESTRATION_SESSION_ID`), where child worktrees default to unpinned. Explicit `--pinned` / `--no-pinned` override creation defaults. First Session association clears an existing pin, including an explicit creation pin; use `panes pin` after association to pin a child. This avoids duplicating Session children in the global pinned list. Manual pins applied afterward are preserved. Panes created interactively in the Pane UI are unaffected. New Panes join the caller's Session automatically: the orchestrator's Session (`PANE_ORCHESTRATION_SESSION_ID`), or the open Session the calling tab's Pane belongs to; `--no-associate` opts out. A failed association is reported on the item and never undoes the Pane.",
     "For `panes create --wait-ready` (and `panels create`, `panes adopt --launch`), ready means an identified agent at its own input box: declared with `--agent`, or detected from the command, its foreground process or its screen. A `--tool-command` that never shows a supported agent is not ready: `readiness.ok` is false with `readiness.reason.code` `no-agent-detected` after the timeout, or `command-exited` as soon as the command exits back to the shell, and nothing is typed into it. `agent-not-ready` means the agent was detected but its input box was not ready in time. CLI readiness is confirmed on consecutive polls. Codex also requires a recognized configured model or context footer below its live composer; its provisional startup composer is not ready. Hidden or unrecognized Codex status lines conservatively time out rather than prove readiness. Startup prompts return blocked with the prompt's own text in blocked.message and a suggestedCommand, and Pane never answers them, apart from Claude's folder trust for a Session's own folder: first-run trust and daemon dialogs and Agent Farm's `Trust this repository workspace? [y/N]` as blocked.kind=first-run-dialog; Codex's security setup banner and any other prompt, including a wrapper's or shell's `[y/N]` before the agent appears, as agent-prompt. A starting message blocked this way is held and sent once the prompt is answered and the agent's input box is ready. Every create with a starting message returns `initialInput`. Pane stages the text in the composer, presses the agent's submit key separately (Ctrl+Enter for Codex, declared or detected), and checks where it went: `initialInput.delivery` is `taken` or `queued` (from the agent's transcript or its screen), `in-composer`, or `unknown` (`argv` means a prompt was routed at launch; Pane gives the transcript up to 10 seconds before settling on unknown). `initialInput.verifiedSubmitted` is true exactly when it is `taken` or `queued`, and the create's `ok` is false unless a Claude or Codex starting message is verified. Cursor, OpenCode and Pi have no acceptance probe: their delivery stays `unknown` with a delivery.message saying so, `verification: unverifiable`, and `ok` follows readiness. Without `--wait-ready` the create returns at once with `initialInput.verifiedSubmitted: false`, a delivery.message saying the call did not wait, and a `panels wait` nextCommand; Pane still sends the message once the agent is identified and at its input box, and gives up without typing it if no supported agent appears within 30 seconds.",
-    "`runpane panes archive` refreshes the configured upstream, reports exact unpushed commit evidence, and refuses unsafe archive operations unless `--force` is used. A branch whose upstream is gone counts as pushed when a merged GitHub pull request has HEAD as its head (`safetyCheck.mergedViaPr`). Add `--dry-run` to inspect the same evidence without archiving. `--remove-worktree` applies the same check and removal to an adopted worktree; local branches are always kept. Successful archives report `worktreeCleanup: completed` once the worktree is gone from its path and from git; `trashDeletion: pending` means its files are still being deleted in the background. `runpane panes archive --session <id|name> --merged` archives every Session Pane that is clean and pushed or merged, and reports a reason for each skipped Pane. Archive refuses a Pane with an agent mid-turn or waiting for an answer (`agent-busy`, listed in `safetyCheck.busyAgents`), or with a tab holding unsent composer text or unsaved editor edits (`unsent-input`, listed in `safetyCheck.unsentInput`), unless `--force` is used, and the Session sweep skips it. Add `--closed` to the sweep to also archive Panes whose PR closed without merging.",
+    "`runpane panes archive` refreshes the configured upstream, reports exact unpushed commit evidence, and refuses unsafe archive operations unless `--force` is used. A branch whose upstream is gone counts as pushed when a merged GitHub pull request has HEAD as its head (`safetyCheck.mergedViaPr`). Add `--dry-run` to inspect the same evidence without archiving. `--remove-worktree` applies the same check and removal to an adopted worktree; local branches are always kept. Successful archives report `worktreeCleanup: completed` once the worktree is gone from its path and from git; `trashDeletion: pending` means its files are still being deleted in the background. When the folder could not be removed, the result says so: `ok: false`, `worktreeCleanup: failed`, with `cleanupError` (why) and `remainingPath` (what is still on disk); Pane keeps the cleanup: Retry cleanup on the Pane's row under Archive Tasks runs it again, and when something held a file open Pane also retries once when it next starts. `runpane panes archive --session <id|name> --merged` archives every Session Pane that is clean and pushed or merged, and reports a reason for each skipped Pane. Archive refuses a Pane with an agent mid-turn or waiting for an answer (`agent-busy`, listed in `safetyCheck.busyAgents`), or with a tab holding unsent composer text or unsaved editor edits (`unsent-input`, listed in `safetyCheck.unsentInput`), unless `--force` is used, and the Session sweep skips it. Add `--closed` to the sweep to also archive Panes whose PR closed without merging.",
     "`runpane panes rename` trims and updates a Pane's display name without changing its worktree, branch, panels, or focus, and returns the updated pane summary.",
     "`runpane panes focus` raises the Pane window and selects a Pane (and optionally one of its panels) exactly like clicking it in the UI. Because it steals the user's window focus, run it only on an explicit user request to open, focus, show, or switch to a Pane; never focus a Pane proactively, the same doctrine that keeps `panes create` background/no-focus for `--source agent`.",
     "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.",
@@ -10833,7 +10862,7 @@ const CONTRACT_SECTION_15 = {
       "--name",
       "farm",
       "--tool-command",
-      "agent-farm run free-range",
+      "agent-farm run greenfield/orchestrator",
       "--agent",
       "claude",
       "--prompt",
@@ -15021,6 +15050,9 @@ const CONTRACT_SECTION_16 = {
             },
             "recommended": {
               "type": "boolean"
+            },
+            "short": {
+              "type": "string"
             }
           },
           "additionalProperties": false
@@ -15058,6 +15090,9 @@ const CONTRACT_SECTION_16 = {
                   },
                   "recommended": {
                     "type": "boolean"
+                  },
+                  "short": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": false
@@ -15067,6 +15102,9 @@ const CONTRACT_SECTION_16 = {
           "additionalProperties": false
         },
         "description": "A blocked report's several questions (--questions), each with its own buttons."
+      },
+      "compact": {
+        "$ref": "#/jsonSchemas/notifyCompact"
       },
       "todo": {
         "type": "string",
@@ -15530,7 +15568,7 @@ const CONTRACT_SECTION_16 = {
               "timeout",
               "not-applicable"
             ],
-            "description": "`completed`: the worktree is gone from its path and from git (see trashDeletion). `failed`: removal failed and the worktree may remain; ok is false. `timeout`: the archive script or git removal is still running in the background; ok stays true. `not-applicable`: nothing was removed (main-repo Pane, or an adopted worktree without --remove-worktree). Released CLIs decode exactly these values."
+            "description": "`completed`: the worktree is gone from its path and from git (see trashDeletion). `failed`: removal failed and the worktree folder is still on disk (see cleanupError and remainingPath); ok is false. `timeout`: the archive script or git removal is still running in the background; ok stays true. `not-applicable`: nothing was removed (main-repo Pane, or an adopted worktree without --remove-worktree). Released CLIs decode exactly these values."
           },
           "trashDeletion": {
             "enum": [
@@ -15538,6 +15576,14 @@ const CONTRACT_SECTION_16 = {
               "done"
             ],
             "description": "Present with worktreeCleanup `completed`. `pending`: the removed worktree was moved into the repository's .git/pane-trash and its files are still being deleted in the background. `done`: the files are gone."
+          },
+          "cleanupError": {
+            "type": "string",
+            "description": "Present with worktreeCleanup `failed`: why the worktree folder could not be removed."
+          },
+          "remainingPath": {
+            "type": "string",
+            "description": "With worktreeCleanup `failed`, when a worktree folder is still on disk: that folder. Absent when the failure came after the worktree was removed. Retry cleanup from the Pane's row under Archive Tasks; when something held a file open, Pane also retries once when it next starts."
           },
           "worktreePath": {
             "type": "string"
@@ -18895,6 +18941,12 @@ const CONTRACT_SECTION_16 = {
             "trashDeletion": {
               "$ref": "#/jsonSchemas/paneArchiveResult/oneOf/0/properties/trashDeletion"
             },
+            "cleanupError": {
+              "$ref": "#/jsonSchemas/paneArchiveResult/oneOf/0/properties/cleanupError"
+            },
+            "remainingPath": {
+              "$ref": "#/jsonSchemas/paneArchiveResult/oneOf/0/properties/remainingPath"
+            },
             "worktreePath": {
               "type": "string"
             },
@@ -19489,6 +19541,12 @@ const CONTRACT_SECTION_16 = {
         "type": "boolean",
         "description": "Shade this choice as the one you recommend."
       },
+      "short": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 12,
+        "description": "The choice's button word on phones and the Watch, one line. Absent: Pane cuts one down from the label."
+      },
       "was": {
         "type": "string",
         "minLength": 1,
@@ -19676,6 +19734,9 @@ const CONTRACT_SECTION_16 = {
         "items": {
           "$ref": "#/jsonSchemas/notifyLink"
         }
+      },
+      "compact": {
+        "$ref": "#/jsonSchemas/notifyCompact"
       },
       "resume": {
         "type": "string",
@@ -21409,6 +21470,13 @@ const CONTRACT_SECTION_16 = {
       },
       "css": {
         "type": "string"
+      },
+      "corners": {
+        "enum": [
+          "sharp",
+          "rounded"
+        ],
+        "description": "The shape the window base follows; the base theme's when unset."
       }
     },
     "additionalProperties": false
@@ -21467,6 +21535,13 @@ const CONTRACT_SECTION_16 = {
       "showingPalette": {
         "type": "string",
         "description": "The shipped theme on screen, or the Custom theme's base."
+      },
+      "corners": {
+        "enum": [
+          "sharp",
+          "rounded"
+        ],
+        "description": "The shape on screen: sharp draws the Hybrid window base, rounded draws Layers. A Custom theme's own corners win over its base's."
       },
       "custom": {
         "anyOf": [
@@ -22499,6 +22574,7 @@ const CONTRACT_SECTION_16 = {
           "update-snapshot",
           "migration-backup",
           "archived-pane-folder",
+          "orphaned-worktree-folder",
           "agent-temp",
           "paused-scratch",
           "foreign-worktree",
@@ -22841,6 +22917,7 @@ const CONTRACT_SECTION_16 = {
               "update-snapshot",
               "migration-backup",
               "archived-pane-folder",
+              "orphaned-worktree-folder",
               "agent-temp",
               "paused-scratch",
               "foreign-worktree",
@@ -22884,6 +22961,7 @@ const CONTRACT_SECTION_16 = {
               "update-snapshot",
               "migration-backup",
               "archived-pane-folder",
+              "orphaned-worktree-folder",
               "agent-temp",
               "paused-scratch",
               "foreign-worktree",
@@ -22926,6 +23004,7 @@ const CONTRACT_SECTION_16 = {
                         "update-snapshot",
                         "migration-backup",
                         "archived-pane-folder",
+                        "orphaned-worktree-folder",
                         "agent-temp",
                         "paused-scratch",
                         "foreign-worktree",
@@ -22964,6 +23043,7 @@ const CONTRACT_SECTION_16 = {
                         "update-snapshot",
                         "migration-backup",
                         "archived-pane-folder",
+                        "orphaned-worktree-folder",
                         "agent-temp",
                         "paused-scratch",
                         "foreign-worktree",
@@ -23499,6 +23579,25 @@ const CONTRACT_SECTION_16 = {
       "queued": {
         "type": "boolean",
         "description": "The machine is busy: it starts when load comes down."
+      }
+    },
+    "additionalProperties": false
+  },
+  "notifyCompact": {
+    "description": "A card's small text for phones, widgets and the Watch, written once by the agent. A part left out is cut down from the card.",
+    "type": "object",
+    "properties": {
+      "headline": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40,
+        "description": "What you need, one line."
+      },
+      "subhead": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "Why it matters, one line."
       }
     },
     "additionalProperties": false
@@ -25394,7 +25493,7 @@ const CONTRACT_SECTION_17 = {
       ],
       "examples": [
         "runpane panes adopt --repo active --path /path/to/worktree --name imported --agent codex --resume <id> --yes --json",
-        "runpane panes adopt --repo active --path /path/to/worktree --name imported --tool-command \"agent-farm run free-range\" --agent claude --launch --yes --json",
+        "runpane panes adopt --repo active --path /path/to/worktree --name imported --tool-command \"agent-farm run greenfield/orchestrator\" --agent claude --launch --yes --json",
         "runpane panes adopt --repo active --path /path/to/worktree --name imported --agent claude --launch --prompt-file prompt.md --wait-ready --yes --json"
       ],
       "jsonSchemas": [
@@ -26510,6 +26609,12 @@ const CONTRACT_SECTION_17 = {
           "description": "A launch argument for --agent-farm; repeatable."
         },
         {
+          "name": "--parent",
+          "value": "<token>",
+          "required": false,
+          "description": "With --agent-farm: the Agent Farm parent token (PLUGIN/NAME[:VARIANT]@LAUNCH-ID) from the starting agent's launch links, so Agent Farm checks the link and records the parent. Needs Profiles on."
+        },
+        {
           "name": "--title",
           "value": "<title>",
           "required": false,
@@ -26606,7 +26711,7 @@ const CONTRACT_SECTION_17 = {
       "examples": [
         "runpane panels create --pane <pane-id> --agent <agent> --source agent --no-focus --wait-ready --yes --json",
         "runpane panels create --pane <pane-id> --tool-command <command> --title <title> --source agent --no-focus --wait-ready --yes --json",
-        "runpane panels create --pane <pane-id> --tool-command \"agent-farm run free-range\" --agent claude --source agent --no-focus --wait-ready --yes --json"
+        "runpane panels create --pane <pane-id> --tool-command \"agent-farm run greenfield/orchestrator\" --agent claude --source agent --no-focus --wait-ready --yes --json"
       ],
       "jsonSchemas": [
         "panelCreateRequest",
@@ -28085,6 +28190,28 @@ const CONTRACT_SECTION_17 = {
           "description": "With --state blocked, instead of --choices: 2 to 4 questions as `runpane notify --questions` takes them ({title, choices, why?}), each with its own buttons."
         },
         {
+          "name": "--headline",
+          "value": "<text>",
+          "required": false,
+          "description": "With --state blocked: the question card's headline on phones, widgets and the Watch, up to 40 characters.",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        {
+          "name": "--subhead",
+          "value": "<text>",
+          "required": false,
+          "description": "With --state blocked: its subhead there, up to 80 characters.",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
           "name": "--pane",
           "value": "<pane-id>",
           "required": false,
@@ -28178,7 +28305,7 @@ const CONTRACT_SECTION_17 = {
         "JSON isPinned: true/false sets the UI pin star. Creation defaults to false; update preserves the pin when omitted.",
         "Create-time isPinned requires an updated Pane app. Older apps may ignore the field; use sessions pin after creation and read back the result.",
         "runtime appears only on WSL Sessions (\"wsl\", with wslDistribution, Windows only). A Session on the native host has no runtime field on any OS; \"windows\" is accepted on input as a legacy name for the native host and is not stored.",
-        "Payload fields (all optional on update; name required on create): name, goal, context, nextAction, launchCommand, profile (strings); isPinned and, on update, archived (booleans); agent (codex|claude|cursor); decisions and blockers (arrays of strings); evidence and outputs (arrays of links); create also takes runtime (windows|wsl) and wslDistribution; update also takes report, expectedRevision (the revision you read; the update is refused if the Session has moved on) and source (user|agent).",
+        "Payload fields (all optional on update; name required on create): name, goal, context, nextAction, launchCommand, profile (strings); isPinned and, on update, archived (booleans); agent (codex|claude|cursor); decisions and blockers (arrays of strings); evidence and outputs (arrays of links); create also takes runtime (windows|wsl), wslDistribution and agentProfile (an Agent Farm profile such as greenfield/orchestrator, which then picks the agent; only with Profiles on in Settings > Advanced, otherwise refused; with chat tabs and Profiles on, a new Session without one runs pane/<agent>, the agent on its own, through Agent Farm, and sessions get shows it as agentProfile); update also takes report, expectedRevision (the revision you read; the update is refused if the Session has moved on) and source (user|agent).",
         "A link is {\"label\": non-empty string, \"url\": an https://, http://, file:// or grain:// URL, \"addedAt\": ISO 8601 date such as 2026-10-14T09:30:00Z, \"kind\"?: evidence|output|ticket|pull-request|other, \"provenance\"?: string}.",
         "Arrays replace the stored value: send the whole list, not only new items.",
         "Every problem in the payload is reported at once in one ERR_SESSION_PAYLOAD_INVALID error (paths such as outputs[0].addedAt, \"missing\" for an absent required field), and nothing is changed.",
@@ -28230,7 +28357,7 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "Structured input accepts launchCommand (full command including arguments; empty uses the selected agent default) and profile (Session behavior instructions). Creating/opening a Session submits no automatic prompt. Create starts the Session's agent; to give it a first prompt, run `runpane panels wait --panel <panelId> --for ready`, then `runpane panels submit --panel <panelId>`. Changes apply on next terminal launch.",
         "JSON isPinned: true/false sets the UI pin star. Creation defaults to false; update preserves the pin when omitted.",
-        "Payload fields (all optional on update; name required on create): name, goal, context, nextAction, launchCommand, profile (strings); isPinned and, on update, archived (booleans); agent (codex|claude|cursor); decisions and blockers (arrays of strings); evidence and outputs (arrays of links); create also takes runtime (windows|wsl) and wslDistribution; update also takes report, expectedRevision (the revision you read; the update is refused if the Session has moved on) and source (user|agent).",
+        "Payload fields (all optional on update; name required on create): name, goal, context, nextAction, launchCommand, profile (strings); isPinned and, on update, archived (booleans); agent (codex|claude|cursor); decisions and blockers (arrays of strings); evidence and outputs (arrays of links); create also takes runtime (windows|wsl), wslDistribution and agentProfile (an Agent Farm profile such as greenfield/orchestrator, which then picks the agent; only with Profiles on in Settings > Advanced, otherwise refused; with chat tabs and Profiles on, a new Session without one runs pane/<agent>, the agent on its own, through Agent Farm, and sessions get shows it as agentProfile); update also takes report, expectedRevision (the revision you read; the update is refused if the Session has moved on) and source (user|agent).",
         "A link is {\"label\": non-empty string, \"url\": an https://, http://, file:// or grain:// URL, \"addedAt\": ISO 8601 date such as 2026-10-14T09:30:00Z, \"kind\"?: evidence|output|ticket|pull-request|other, \"provenance\"?: string}.",
         "archived: true also archives every Pane associated with the Session, as `panes archive --pane` would. A Pane that check refuses stays open (agent-busy, unsent-input, uncommitted-changes, unpushed-commits, uncommitted-and-unpushed, status-unknown), and so does one whose archive fails. The result's `panes` lists `archivedPaneIds`, `keptPanes` (with `code`) and `failedPanes` (with `error`); check a kept Pane with `panes archive --pane <id> --dry-run --json`. Undo is the person's: `panes restore`.",
         "Arrays replace the stored value: send the whole list, not only new items.",
@@ -29680,6 +29807,28 @@ const CONTRACT_SECTION_17 = {
           "description": "The card's subtitle: one or two sentences on why it matters, up to 240 characters."
         },
         {
+          "name": "--headline",
+          "value": "<text>",
+          "required": false,
+          "description": "Any ui but info: the card's headline on phones, widgets and the Watch, up to 40 characters on one line. Absent: Pane cuts one down from the title.",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        {
+          "name": "--subhead",
+          "value": "<text>",
+          "required": false,
+          "description": "Any ui but info: the card's subhead there, up to 80 characters on one line. Absent: Pane cuts one down from the context.",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
           "name": "--choices",
           "value": "<json>",
           "required": false,
@@ -29881,6 +30030,7 @@ const CONTRACT_SECTION_17 = {
         "An older Pane ignores links and shows the card without them.",
         "With relays the call waits on the worker's card as on any notify, and the answer also goes straight to the worker's tab as `answer: Q-n → <answer> (by you)`. Then record it: `runpane inbox ack <item> --decision <D-n>`. If the worker takes a typed reply as a question, you get `reopened: Q-n → … (by <worker>)` instead, and the answer to the new version comes as `correction: Q-n → <answer> (by you)`.",
         "Invalid input, such as choices with ui ask, 10 choices, or ui with took or update, fails with a message naming the field, and nothing is shown.",
+        "Give a card that waits (not ui info) phone text: --headline (up to 40 characters: what you need, starting with the verb), --subhead (up to 80: why) and a \"short\" word (up to 12) on each choice whose label is longer. Phones, widgets, the Watch and the Live Activity show these; without them Pane cuts the title down and warns. Never a Q-number, #123, a commit hash, a file path or a secret: they show on a locked phone. Good: --headline \"Merge the desktop launch animation?\" --subhead \"Checks pass. One small focus issue would ship as known.\" with \"short\": \"Merge\" and \"Fix first\"; not --headline \"Q-13 Merge #1848?\", which names ids a phone can't open.",
         "Examples of a good title and context. Needs a decision (ui approve): \"Speed up slow search: run the database change?\" with \"Search takes 4 s and an index brings it under 100 ms. It changes the live database and can't easily be undone.\", not \"Approve the migration?\" Blocked (ui options): \"The 2.5 release is stuck on a GitHub hiccup\" with \"The fixes pass everywhere except one Mac build machine, which errored. That's GitHub's machine, not our code.\", not \"Blocked\". Just so you know (ui info): \"Questions from agents now wait until you answer\", not \"Done\"."
       ],
       "helpIncludesNotes": true
@@ -30300,8 +30450,8 @@ const CONTRACT_SECTION_17 = {
     },
     "theme set": {
       "name": "theme set",
-      "summary": "Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens and CSS) and select it, or switch to another theme. Pane restyles within a second.",
-      "details": "Writes custom-theme.json in Pane's data folder and selects Custom where the person sees it now; every Pane window restyles within a second with no restart. Colours merge into the current Custom theme (null removes one), --css replaces its CSS, and the base defaults to the theme on screen. Nothing is written when a value is refused. --theme switches to another theme and leaves the Custom theme on disk. You cannot see the result: make small changes, then ask the person how it looks.",
+      "summary": "Restyle Pane itself, only when the person asks to change Pane's look: write the Custom theme (a base theme, colour tokens, CSS and its shape) and select it, or switch to another theme. Pane restyles within a second.",
+      "details": "Writes custom-theme.json in Pane's data folder and selects Custom where the person sees it now; every Pane window restyles within a second with no restart. Colours merge into the current Custom theme (null removes one), --css replaces its CSS, --corners sets its shape (sharp draws the Hybrid window base, rounded draws Layers; the base theme's shape until set), and the base defaults to the theme on screen. Nothing is written when a value is refused. --theme switches to another theme and leaves the Custom theme on disk. You cannot see the result: make small changes, then ask the person how it looks.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -30331,6 +30481,18 @@ const CONTRACT_SECTION_17 = {
           "value": "<text>",
           "required": false,
           "description": "CSS that targets the stable [data-pane-part] selectors, up to 20,000 characters. No @import, src(), image-set() or remote url(). Replaces the current CSS; empty text removes it."
+        },
+        {
+          "name": "--corners",
+          "value": "<sharp|rounded>",
+          "required": false,
+          "description": "The Custom theme's shape, which picks the window base: sharp draws flat blocks told apart by tone (the Hybrid), rounded draws rounded platforms over the theme's wash (Layers). Defaults to the base theme's shape; kept until set again.",
+          "schema": {
+            "enum": [
+              "sharp",
+              "rounded"
+            ]
+          }
         },
         {
           "name": "--name",
@@ -31536,12 +31698,13 @@ const CONTRACT_SECTION_17 = {
           "name": "--kind",
           "value": "<kind>",
           "required": true,
-          "description": "Kind of item to delete: update-snapshot, migration-backup, archived-pane-folder, agent-temp, paused-scratch. Tier 3 kinds (foreign-worktree, foreign-pane-data, other-tool-data) are refused.",
+          "description": "Kind of item to delete: update-snapshot, migration-backup, archived-pane-folder, orphaned-worktree-folder, agent-temp, paused-scratch. Tier 3 kinds (foreign-worktree, foreign-pane-data, other-tool-data) are refused.",
           "schema": {
             "enum": [
               "update-snapshot",
               "migration-backup",
               "archived-pane-folder",
+              "orphaned-worktree-folder",
               "agent-temp",
               "paused-scratch",
               "foreign-worktree",

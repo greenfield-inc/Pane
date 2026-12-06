@@ -2,6 +2,8 @@
 import './versionQuery';
 // Run a script given as the first argument as Node, before the app can open a window.
 import './scriptLaunch';
+// Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
+import './asarGuard';
 // Load ReadableStream polyfill before any other imports
 import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
@@ -108,6 +110,7 @@ import {
   ensureNativeThemeForwarding,
   resolveOsPrefersDark,
 } from './services/appearanceService';
+import { claimLaunchIntro } from './services/launchIntro';
 import type { AppConfig } from './types/config';
 import { normalizeAppearance } from '../../shared/types/appearance';
 import type { WorktreeManager } from './services/worktreeManager';
@@ -139,6 +142,7 @@ import { worktreePoolManager } from './services/worktreePoolManager';
 import { removePaneFsmonitorConfig } from './services/gitPerformanceConfig';
 import { usageManager } from './services/usage/usageManager';
 import { SharedCredentialSync } from './services/sharedCredentialSync';
+import { profileSync } from './ipc/profiles';
 import { startSecretLeases } from './services/secretLeaseRuntime';
 import { MachineConnections, remoteMachineAccess } from './services/machineConnections';
 import { MachineMirror } from './services/machineMirror';
@@ -554,6 +558,10 @@ async function createWindow() {
   // ever missing again, so this only guards a broken tree.
   const windowIconPath = path.join(__dirname, '../assets/icon.png');
 
+  // The first launch after install plays the launch animation over the app as it loads; its dark
+  // ground is the window's colour from the first frame (services/launchIntro.ts).
+  const launchIntro = claimLaunchIntro(databaseService, process.env);
+
   const savedWindowState = readSavedWindowState();
   const restoredBounds = savedWindowState
     && fitBoundsToWorkAreas(savedWindowState.bounds, screen.getAllDisplays().map((display) => display.workArea));
@@ -562,7 +570,7 @@ async function createWindow() {
     ...(restoredBounds ?? { width: 1400, height: 900 }),
     // Shown on its first painted frame: the launch outline (frontend/index.html).
     show: false,
-    backgroundColor: appearanceOptions.backgroundColor,
+    backgroundColor: launchIntro.backgroundColor ?? appearanceOptions.backgroundColor,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -574,6 +582,7 @@ async function createWindow() {
         ...appearanceOptions.additionalArguments,
         ...(windowControlsOverlay ? [WINDOW_CONTROLS_OVERLAY_ARG] : []),
         ...readLaunchChatArg(),
+        ...launchIntro.additionalArguments,
       ],
     },
   };
@@ -588,7 +597,7 @@ async function createWindow() {
     // rest of the strip becomes WindowTitleBar. Colours are seeded from the last
     // theme the renderer reported so the plate is not a grey block until the
     // first paint lands — see the theme bridge in ThemeProvider.
-    const storedColors = readStoredOverlayColors();
+    const storedColors = launchIntro.overlayColors ?? readStoredOverlayColors();
     mainWindowOptions.titleBarStyle = 'hidden';
     mainWindowOptions.titleBarOverlay = storedColors
       ? { ...storedColors, height: WINDOW_CONTROLS_OVERLAY_HEIGHT }
@@ -1311,7 +1320,10 @@ async function initializeServices() {
       relayKey: (tailnet, secret) => tailnetRelayKey(tailnet, secret, readTailscaleStatus),
     },
   });
-  registerMachineConnectionHandlers(ipcMain, machineConnections);
+  registerMachineConnectionHandlers(ipcMain, machineConnections, {
+    // A Session started with a profile on another computer runs that computer's copy, brought up to date first.
+    beforeCreateSession: (machineId, plugin) => profileSync()?.bringCurrent(plugin, machineId) ?? Promise.resolve(),
+  });
   // A switch to a machine this connection heard from in the last 30 s skips the connection checklist.
   remotePaneClientController.setRecentAnswers((computerId, ms) => machineConnections?.answeredWithin(computerId, ms) ?? null);
   // The window reached a machine its background connection still counts as offline: that connection retries now.
@@ -1715,6 +1727,8 @@ if (launchRemoteSetup) {
     void machineMirror.start().catch(error => console.warn('[Machine mirror] Could not start:', error));
     sharedCredentialSync = new SharedCredentialSync(configManager, machineConnections);
     sharedCredentialSync.start();
+    // Every profile save reaches your other computers, and a computer that was away catches up (T-63 PR 6).
+    profileSync()?.start(machineConnections);
     // Secret leases: renewal reminders, and pushing a lease again to a machine that lost it.
     startSecretLeases({ configManager, machines: machineConnections, notifyQueue: () => paneDaemonHost?.services.notifyService?.queue, packaged: app.isPackaged });
   }
@@ -1762,6 +1776,7 @@ if (launchRemoteSetup) {
   usageManager.stop();
   void sharedCredentialSync?.stop();
   void machineMirror?.stop();
+  profileSync()?.stop();
   void machineConnections?.stop();
 
   // Guard against multiple shutdown attempts

@@ -28,9 +28,12 @@ export function machineColorVar(slot: number): string {
   return `var(--color-machine-${slot + 1})`;
 }
 
-/** "travel-laptop · macOS": what a mark's tooltip says, ending "· offline" for a machine that stopped answering. */
-export function machineMarkTitle(machine: { name: string; os: MachineOs | null }, offline = false): string {
-  return [machine.name, machine.os, offline && 'offline'].filter(Boolean).join(' · ');
+/** What a row's mark says of a machine that stopped answering: `reconnecting` for its first minutes, then `offline`. */
+export type MarkOutage = 'reconnecting' | 'offline';
+
+/** "travel-laptop · macOS": what a mark's tooltip says, ending "· reconnecting" or "· offline" for a machine that stopped answering. */
+export function machineMarkTitle(machine: { name: string; os: MachineOs | null }, outage: MarkOutage | null = null): string {
+  return [machine.name, machine.os, outage].filter(Boolean).join(' · ');
 }
 
 /**
@@ -61,14 +64,15 @@ export function MachineMark({ letters, slot, presence = 'solid', size, className
 }
 
 /**
- * A row's machine: its 18px mark, read as "on travel-laptop". The row puts it in a fixed
- * 18px box, so names of any length line up down the list. A machine that stopped answering
- * dims its mark and reads "on travel-laptop, offline"; the rest of the row keeps its own look.
+ * A list row's machine as its 18px mark, read as "on travel-laptop" (the command palette's rows;
+ * the All machines sidebar tints its rows instead). A machine that just stopped answering pulses
+ * its mark and reads "on travel-laptop, reconnecting"; one gone longer dims it and reads
+ * "on travel-laptop, offline". The rest of the row keeps its own look.
  */
-export function MachineRowMark({ machine, offline = false, className }: { machine: { name: string; letters: string; slot: number }; offline?: boolean; className?: string }) {
+export function MachineRowMark({ machine, outage = null, className }: { machine: { name: string; letters: string; slot: number }; outage?: MarkOutage | null; className?: string }) {
   return (
-    <span role="img" aria-label={`on ${machine.name}${offline ? ', offline' : ''}`} data-testid="machine-row-mark" className={cn('inline-flex flex-none', className)}>
-      <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence={offline ? 'dimmed' : 'solid'} />
+    <span role="img" aria-label={`on ${machine.name}${outage ? `, ${outage}` : ''}`} data-testid="machine-row-mark" className={cn('inline-flex flex-none', className)}>
+      <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence={outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : 'solid'} />
     </span>
   );
 }

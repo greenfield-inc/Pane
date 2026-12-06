@@ -81,3 +81,8 @@ export function createArchiveHold(close: (id: string) => Promise<unknown>, delay
 export function archivedLine(held: readonly HeldArchive[]): string {
   return held.length === 1 ? `Archived ${held[0].title}` : `Archived ${held.length} approvals`;
 }
+
+/** The line under a row whose close was refused, on Home and on History: "Not archived: <reason>". */
+export function notArchivedLine(reason: string): string {
+  return reason ? `Not archived: ${reason}` : 'Not archived.';
+}

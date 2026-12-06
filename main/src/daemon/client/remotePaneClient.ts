@@ -354,6 +354,8 @@ export class RemotePaneClient {
   private lastSeenAt: string | null = null;
   /** This computer's clock (ms) when the host last sent an event or heartbeat; `lastSeenAt` is the host's. */
   private lastHeardMs: number | null = null;
+  /** Retry now was asked while an attempt was in flight: if that attempt fails, the next one skips its wait. Cleared whenever the attempt ends another way. */
+  private retryAskedMidAttempt = false;
   private closedByClient = false;
   /** Set while the system sleeps: no stream, heartbeat or reconnect until resume(). */
   private suspended = false;
@@ -583,8 +585,12 @@ export class RemotePaneClient {
 
   async retryNow(): Promise<void> {
     if (this.closedByClient || this.suspended) return;
-    // An in-flight handshake/restoration already owns this attempt.
-    if (this.eventRequest && !this.reconnectTimer && !this.recoveryStopped) return;
+    // An in-flight handshake/restoration already owns this attempt. It may have been dialed before the
+    // host came back and be about to time out, so the attempt after it does not wait out the backoff.
+    if (this.eventRequest && !this.reconnectTimer && !this.recoveryStopped) {
+      if (this.status !== 'connected') this.retryAskedMidAttempt = true;
+      return;
+    }
     this.clearReconnectTimer();
     if (this.recoveryStopped) { this.recovery.reset(); this.recoveryStopped = false; }
     this.armDeadline();
@@ -594,6 +600,7 @@ export class RemotePaneClient {
 
   async disconnect(): Promise<void> {
     this.closedByClient = true;
+    this.retryAskedMidAttempt = false;
     this.streamGeneration += 1;
     this.clearDeadline();
     this.inputQueue.cancel(new Error('Remote Pane disconnected; pending terminal input was discarded'));
@@ -644,7 +651,16 @@ export class RemotePaneClient {
 
   /** One raw byte stream to a forwarded port on the host, signed in like every other request. */
   openPortStream(port: number): WebSocket {
-    const endpoint = new URL(`ports/${port}`, this.normalizedBaseUrl);
+    return this.openStream(`ports/${port}`);
+  }
+
+  /** The host's live dictation stream: audio in, Deepgram's frames back, with the key the host holds. */
+  openVoiceStream(): WebSocket {
+    return this.openStream('voice/deepgram-stream');
+  }
+
+  private openStream(path: string): WebSocket {
+    const endpoint = new URL(path, this.normalizedBaseUrl);
     const lookup = createTailscaleFallbackLookup(this.profile, endpoint, this.dnsLookup);
     const options: ClientOptions & { lookup?: LookupFunction } = { headers: this.authorizationHeader() };
     if (lookup) options.lookup = lookup;
@@ -794,6 +810,7 @@ export class RemotePaneClient {
   suspend(): void {
     if (this.closedByClient || this.suspended) return;
     this.suspended = true;
+    this.retryAskedMidAttempt = false;
     this.streamGeneration += 1;
     this.clearReconnectTimer();
     this.clearHeartbeatStaleTimer();
@@ -1092,6 +1109,7 @@ export class RemotePaneClient {
                   clearHandshakeTimer();
                   this.clearDeadline();
                   this.recovery.reset(true);
+                  this.retryAskedMidAttempt = false;
                   this.reportStatus('connected', `workspace restored in ${Math.round(performance.now() - readyAt)} ms`);
                   this.armRouteRecheck();
                   if (this.onRelayRoute()) void this.refreshDirectPath();
@@ -1274,6 +1292,7 @@ export class RemotePaneClient {
 
   private stopRecovery(message: string): void {
     this.recoveryStopped = true;
+    this.retryAskedMidAttempt = false;
     this.streamGeneration += 1;
     this.clearDeadline();
     this.clearReconnectTimer();
@@ -1286,7 +1305,8 @@ export class RemotePaneClient {
   private scheduleReconnect(message: string, failedRouteId?: string): void {
     if (this.closedByClient || this.suspended || this.recoveryStopped || this.reconnectTimer) return;
     this.armDeadline();
-    const delay = this.recovery.nextDelay();
+    const delay = this.retryAskedMidAttempt ? 0 : this.recovery.nextDelay();
+    this.retryAskedMidAttempt = false;
     if (delay === null) { this.expireRecovery(); return; }
     this.reportStatus('reconnecting', `${message}; retrying in ${delay}ms`, message);
     this.reconnectTimer = setTimeout(() => {

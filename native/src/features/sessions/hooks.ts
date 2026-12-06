@@ -9,6 +9,7 @@ import type {
 import type { RunpanePauseResult } from '@shared/types/runpaneOrchestration';
 
 import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
+import { channelUnavailable } from '@/features/allMachines/machineSnapshotRead';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
 
 type SessionView = OrchestrationSessionView<{ id: string; name: string }>;
@@ -40,9 +41,7 @@ export function useSessions() {
 }
 
 /** Hosts without Sessions answer their channels with "No Pane daemon command registered". */
-export function sessionsUnavailable(error: Error | null): boolean {
-  return error?.message.includes('No Pane daemon command registered') ?? false;
-}
+export const sessionsUnavailable = channelUnavailable;
 
 /** The get channel's arguments; `chatTabs` tells the host this app can open a chat orchestrator (D-203). */
 export const sessionViewArgs = (sessionId: string) => [{ sessionId }, { chatTabs: true, chatAgents: true }];

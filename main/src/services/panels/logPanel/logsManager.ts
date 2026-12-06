@@ -11,6 +11,7 @@ import { WSLContext, buildWSLENV } from '../../../utils/wslUtils';
 import { databaseService } from '../../database';
 import { ProjectEnvService } from '../../projectEnvVars';
 import { teammatePaneCaller } from '../../../daemon/commandRegistry';
+import { windowsShellCommand } from '../../../utils/windowsProgram';
 
 const projectEnvService = new ProjectEnvService(databaseService);
 
@@ -187,17 +188,19 @@ export class LogsManager {
         }
       });
     } else {
-      childProcess = this.spawnProcess(command, [], {
-        cwd,
-        shell: true,
-        env: {
-          ...process.env,
-          ...projectEnv.env,
-          PATH: shellPath,
-          PANE_PORT: panePort,
-          PANE_WORKSPACE_PATH: cwd
-        }
-      });
+      const env = {
+        ...process.env,
+        ...projectEnv.env,
+        PATH: shellPath,
+        PANE_PORT: panePort,
+        PANE_WORKSPACE_PATH: cwd
+      };
+      // On Windows the script's programs come from the PATH, not the project (a script of the
+      // project's own, like build.cmd, still runs), and cmd.exe is named by full path.
+      const line = process.platform === 'win32'
+        ? windowsShellCommand(command, { cwd, path: shellPath, env, localPrograms: true })
+        : { command, shell: true, env };
+      childProcess = this.spawnProcess(line.command, [], { cwd, shell: line.shell, env: line.env });
     }
     
     if (childProcess.pid) {
