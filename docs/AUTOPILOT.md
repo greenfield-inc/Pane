@@ -148,8 +148,9 @@ owner too old for these commands is reported as needing an update.
   the others in a message are one line until you click them. If the current
   item isn't in any message in view, its card is docked above the composer.
 - **The right side shows only the current item's context**, as tabs: its
-  documents (HTML renders as a page, any other file as text), the app (a
-  URL), a Session's overview. It never holds the question or answer buttons.
+  documents (HTML renders as a page, an image fits the space, audio and video
+  play from a `pane-media://doc/` stream under a header naming the file, any
+  other file as text), the app (a URL), a Session's overview. It never holds the question or answer buttons.
   A page follows Pane's theme, not the Mac's (D-163): whenever the page's
   `prefers-color-scheme` differs from Pane's light or dark, Pane swaps dark and
   light in the page's `prefers-color-scheme` rules (`guestColorScheme.ts`), so
@@ -209,7 +210,9 @@ are no tabs on the phone.
   to answer" returns to the approval. HTML files are read through the phone's
   connection (`autopilot:read-doc` with `{ inline: true }`) and show as their
   page as the Summary does: JavaScript off, nothing loaded from the network,
-  anchors followed and web links opened in the phone's browser. A web address
+  anchors followed and web links opened in the phone's browser. Audio and
+  video aren't sent to the phone: it says the file plays in Pane on the
+  computer. A web address
   loads the way page tabs do. Only files on the stack, in the
   run's folder, or linked from a waiting item open.
 - Phone builds without chat tabs (runtimes before 1.4) never show Autopilot:

@@ -670,10 +670,28 @@
   /* Machine colours: one per machine, the same on the phone (shared/utils/machineColor.ts). */
   --color-machine-1: #c4b5fd; /* violet */
   --color-machine-2: #67e8f9; /* cyan */
-  --color-machine-3: #f9a8d4; /* pink */
+  --color-machine-3: #fe8cc5; /* pink */
   --color-machine-4: #bef264; /* lime */
-  --color-machine-5: #fdba74; /* orange */
-  --color-machine-6: #fb7185; /* rose */
+  --color-machine-5: #ffc762; /* orange */
+  --color-machine-6: #fd7466; /* rose */
+  /* A row's machine as a tint (the All machines sidebar): a deeper, muted wash of the same hue
+     on dark themes, a light soft one on light themes. Row text over it uses the -on-base
+     text colours (index.css, .pane-machine-tint; themeContrast.test.ts). */
+  --color-machine-1-tint: #4b3b7899;
+  --color-machine-2-tint: #02515f99;
+  --color-machine-3-tint: #6a2f5899;
+  --color-machine-4-tint: #35520b99;
+  --color-machine-5-tint: #653d0399;
+  --color-machine-6-tint: #742d2e99;
+  /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
+  --color-avatar-1: #f0a07a;
+  --color-avatar-2: #86a8f0;
+  --color-avatar-3: #6fd1a0;
+  --color-avatar-4: #b896f0;
+  --color-avatar-5: #e8bd66;
+  --color-avatar-6: #f08aaa;
+  --color-avatar-7: #6cc8da;
+  --color-avatar-8: #b3c46f;
 }
 
 /* Light Theme - GitHub-inspired clean white */
@@ -838,10 +856,25 @@
 
   --color-machine-1: #7c3aed;
   --color-machine-2: #0e7490;
-  --color-machine-3: #db2777;
+  --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
-  --color-machine-5: #c2410c;
-  --color-machine-6: #e11d48;
+  --color-machine-5: #975d01;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
+  /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
+  --color-avatar-1: #d9774b;
+  --color-avatar-2: #4b7bd8;
+  --color-avatar-3: #2f9e6b;
+  --color-avatar-4: #8a5cd6;
+  --color-avatar-5: #c9922e;
+  --color-avatar-6: #d4527a;
+  --color-avatar-7: #2c9bb0;
+  --color-avatar-8: #6f7d3a;
 }
 
 /* OLED Black Theme - True black for OLED displays */
@@ -2566,10 +2599,25 @@
   /* Machine colours, as the base theme defines them. */
   --color-machine-1: #7c3aed;
   --color-machine-2: #0e7490;
-  --color-machine-3: #db2777;
+  --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
-  --color-machine-5: #c2410c;
-  --color-machine-6: #e11d48;
+  --color-machine-5: #975d01;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
+  /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
+  --color-avatar-1: #d9774b;
+  --color-avatar-2: #4b7bd8;
+  --color-avatar-3: #2f9e6b;
+  --color-avatar-4: #8a5cd6;
+  --color-avatar-5: #c9922e;
+  --color-avatar-6: #d4527a;
+  --color-avatar-7: #2c9bb0;
+  --color-avatar-8: #6f7d3a;
   --status-on-tint-mix: 65%;
   /* Backgrounds — page / sheet / margin tonal steps */
   --color-bg-primary: var(--folio-paper);
@@ -2735,10 +2783,25 @@
   /* Machine colours, as the base theme defines them. */
   --color-machine-1: #7c3aed;
   --color-machine-2: #0e7490;
-  --color-machine-3: #db2777;
+  --color-machine-3: #bb3398;
   --color-machine-4: #4d7c0f;
-  --color-machine-5: #c2410c;
-  --color-machine-6: #e11d48;
+  --color-machine-5: #975d01;
+  --color-machine-6: #ae5a70;
+  --color-machine-1-tint: #cfc5fe5c;
+  --color-machine-2-tint: #85ddf35c;
+  --color-machine-3-tint: #f6b7e05c;
+  --color-machine-4-tint: #bada9c5c;
+  --color-machine-5-tint: #f5c38d5c;
+  --color-machine-6-tint: #f7c4d05c;
+  /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
+  --color-avatar-1: #d9774b;
+  --color-avatar-2: #4b7bd8;
+  --color-avatar-3: #2f9e6b;
+  --color-avatar-4: #8a5cd6;
+  --color-avatar-5: #c9922e;
+  --color-avatar-6: #d4527a;
+  --color-avatar-7: #2c9bb0;
+  --color-avatar-8: #6f7d3a;
   --status-on-tint-mix: 65%;
   /* Backgrounds — stock / sheet / halftone tonal steps */
   --color-bg-primary: var(--news-paper);
@@ -2904,10 +2967,25 @@
   /* Machine colours, as the base theme defines them. */
   --color-machine-1: #c4b5fd;
   --color-machine-2: #67e8f9;
-  --color-machine-3: #f9a8d4;
+  --color-machine-3: #fe8cc5;
   --color-machine-4: #bef264;
-  --color-machine-5: #fdba74;
-  --color-machine-6: #fb7185;
+  --color-machine-5: #ffc762;
+  --color-machine-6: #fd7466;
+  --color-machine-1-tint: #4b3b7899;
+  --color-machine-2-tint: #02515f99;
+  --color-machine-3-tint: #6a2f5899;
+  --color-machine-4-tint: #35520b99;
+  --color-machine-5-tint: #653d0399;
+  --color-machine-6-tint: #742d2e99;
+  /* Profile avatar tints (T-63): a profile without a photo shows its initials on one of these. */
+  --color-avatar-1: #f0a07a;
+  --color-avatar-2: #86a8f0;
+  --color-avatar-3: #6fd1a0;
+  --color-avatar-4: #b896f0;
+  --color-avatar-5: #e8bd66;
+  --color-avatar-6: #f08aaa;
+  --color-avatar-7: #6cc8da;
+  --color-avatar-8: #b3c46f;
   --status-on-tint-mix: 65%;
   /* Backgrounds — TWO-TONE foundation, sunken editor */
   --color-bg-primary: var(--walnut-900);

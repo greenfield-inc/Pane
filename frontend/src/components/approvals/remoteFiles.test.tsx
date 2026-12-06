@@ -60,6 +60,35 @@ describe('an approval from another machine opens its files here', () => {
     expect(markup).not.toContain('approvals-machine-text');
   });
 
+  it('a PDF from another machine opens in the PDF viewer, never as text', () => {
+    const markup = renderToStaticMarkup(<MachineDocView doc={{ kind: 'pdf', size: 2048, data: 'JVBERi0xLjQ=' }} label="report.pdf" machine="tylers-mac-mini" path="/work/report.pdf" />);
+    // The viewer loads pdf.js once mounted; until then, its skeleton.
+    expect(markup).toContain('Opening report.pdf');
+    expect(markup).not.toContain('approvals-machine-text');
+    expect(markup).not.toContain('JVBERi0xLjQ=');
+  });
+
+  it('a PDF too big to send is a card saying where to open it', () => {
+    const markup = renderToStaticMarkup(<MachineDocView doc={{ kind: 'pdf', size: 14 * 1024 * 1024 }} label="Q3 report" machine="tylers-mac-mini" path="/work/report.pdf" readBytes={async () => undefined} />);
+    expect(markup).toContain('data-testid="file-card"');
+    expect(text(markup)).toContain('Q3 report PDF document · 14 MB report.pdf is 14 MB, more than Pane sends to another screen (8 MB). Open it on tylers-mac-mini.');
+    expect(markup).not.toContain('file-card-download');
+  });
+
+  it('any other file is a card with Download, never its bytes as text', () => {
+    const markup = renderToStaticMarkup(<MachineDocView doc={{ kind: 'file', size: 3 * 1024 * 1024 }} label="The build" machine="tylers-mac-mini" path="/work/out/build.zip" readBytes={async () => 'UEsD'} />);
+    expect(markup).toContain('data-testid="file-card"');
+    expect(text(markup)).toContain('The build Zip archive · 3 MB Download');
+    expect(markup).toContain('data-testid="file-card-download"');
+    expect(markup).not.toContain('approvals-machine-text');
+  });
+
+  it('a PDF from a machine with an older Pane asks to update it, and shows no bytes', () => {
+    const markup = renderToStaticMarkup(<MachineDocView doc={{ kind: 'outdated-pdf' }} label="report.pdf" machine="tylers-mac-mini" onRetry={() => undefined} />);
+    expect(text(markup)).toBe('report.pdf is a PDF, and the Pane on tylers-mac-mini is too old to send one. Update Pane on tylers-mac-mini, then open it again.');
+    expect(markup).not.toContain('%PDF');
+  });
+
   it('offline: a clear line with Retry', () => {
     const markup = renderToStaticMarkup(<MachineDocView doc={{ kind: 'unreachable' }} label="Plan draft" machine="tylers-mac-mini" onRetry={() => undefined} />);
     expect(text(markup)).toContain("Couldn't reach tylers-mac-mini Retry");
