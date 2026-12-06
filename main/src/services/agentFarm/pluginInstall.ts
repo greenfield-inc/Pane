@@ -7,6 +7,7 @@ import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../../s
 import { bundledAgentFarmProcess, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
 import { runGit, type GitRunner } from './pluginManagement';
 import { agentFarmReason, pluginFiles } from './profileEditor';
+import { svgPhotoProblem } from './svgPhotoCheck';
 
 /**
  * Installing a plugin from a Git source (T-164 P-5, P-12): fetch → pack → validate → install, in
@@ -57,6 +58,8 @@ export interface PackedPlugin {
   version: string;
   /** Its profiles, by name. */
   profiles: string[];
+  /** Photos left out because the photo allowlist refuses them (`profiles/<file>`, and why); those profiles show initials. */
+  photosLeftOut: { file: string; reason: string }[];
 }
 
 /** Where drafts for one install go: inside `<PANE_DIR>/agent-farm/drafts`, which Pane already owns and cleans. */
@@ -113,11 +116,12 @@ async function packPlugin(context: Pick<PluginInstallContext, 'configRoot'>, fet
   const name = decodeOptionalBoundary(manifest.name, boundary.string) ?? '';
   const version = decodeOptionalBoundary(manifest.version, boundary.string) ?? '';
   if (!NAME.test(name)) throw new PaneError('PLUGIN_INVALID', `The plugin's name ${JSON.stringify(name)} isn't one Agent Farm accepts. Nothing was installed.`, 'Tell the source\'s owner: a plugin name is lowercase letters, digits, - and _.');
-  const files = (await pluginFiles(fetched.folder)).filter(file => SECTIONS.includes(file.split('/')[0]));
+  const listed = (await pluginFiles(fetched.folder)).filter(file => SECTIONS.includes(file.split('/')[0]));
+  const { files, rewritten, photosLeftOut } = await withoutRefusedPhotos(fetched.folder, listed);
   const out = path.join(draftFolder(context.configRoot, 'pack'), name);
   const checksums: Record<string, string> = {};
   for (const file of files) {
-    const content = await fs.readFile(path.join(fetched.folder, ...file.split('/')));
+    const content = rewritten.get(file) ?? await fs.readFile(path.join(fetched.folder, ...file.split('/')));
     checksums[file] = createHash('sha256').update(content).digest('hex');
     const target = path.join(out, ...file.split('/'));
     await fs.mkdir(path.dirname(target), { recursive: true });
@@ -130,7 +134,44 @@ async function packPlugin(context: Pick<PluginInstallContext, 'configRoot'>, fet
   await fs.mkdir(out, { recursive: true });
   await fs.writeFile(path.join(out, 'plugin.yaml'), yaml.dump({ ...rest, source, checksums }, { lineWidth: -1 }));
   const profiles = files.map(file => /^profiles\/([a-z][a-z0-9_-]*)\.yaml$/.exec(file)?.[1]).filter((profile): profile is string => !!profile);
-  return { folder: out, name, version, profiles };
+  return { folder: out, name, version, profiles, photosLeftOut };
+}
+
+/**
+ * Leaves out the photos Agent Farm would refuse (a script in an SVG, say), so one profile's photo never
+ * stops the plugin installing (QA F-1). The profile loses its `photo:` line and shows initials, as Browse
+ * does; every other file is installed as the source has it.
+ */
+async function withoutRefusedPhotos(folder: string, listed: string[]): Promise<{ files: string[]; rewritten: Map<string, Buffer>; photosLeftOut: { file: string; reason: string }[] }> {
+  const read = (file: string) => fs.readFile(path.join(folder, ...file.split('/')));
+  const refused = new Map<string, string>();
+  for (const file of listed.filter(entry => /^profiles\/[^/]+\.svg$/i.test(entry))) {
+    const problem = svgPhotoProblem(await read(file));
+    if (problem) refused.set(file, problem);
+  }
+  const rewritten = new Map<string, Buffer>();
+  const has = new Set(listed);
+  for (const file of listed.filter(entry => /^profiles\/[^/]+\.ya?ml$/.test(entry))) {
+    const content = (await read(file)).toString('utf8');
+    const data = decodeOptionalBoundary(yaml.load(content), boundary.jsonObject);
+    const photo = decodeOptionalBoundary(data?.photo, boundary.string);
+    if (!data || !photo) continue;
+    const target = path.posix.normalize(`profiles/${photo}`);
+    const missing = path.posix.dirname(target) !== 'profiles' || !has.has(target);
+    if (!missing && !refused.has(target)) continue;
+    if (missing) refused.set(target, 'it is not next to the profile');
+    const kept = content.replace(/^photo:[^\n]*(?:\n|$)/m, '');
+    if (kept !== content) rewritten.set(file, Buffer.from(kept));
+    else {
+      const { photo: _photo, ...rest } = data;
+      rewritten.set(file, Buffer.from(yaml.dump(rest, { lineWidth: -1 })));
+    }
+  }
+  return {
+    files: listed.filter(file => !refused.has(file)),
+    rewritten,
+    photosLeftOut: [...refused].map(([file, reason]) => ({ file, reason })),
+  };
 }
 
 /** Runs Agent Farm, turning its refusal into a PaneError that names the file and the reason. */

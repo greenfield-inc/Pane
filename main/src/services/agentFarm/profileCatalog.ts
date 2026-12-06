@@ -22,7 +22,7 @@ import {
 } from '../../../../shared/types/profileCatalog';
 import { managementOf, type ProfileSyncRecord } from '../../../../shared/types/profileSync';
 import { boundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
-import { BUNDLED_AGENT_FARM_PLUGINS, agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
+import { BUNDLED_AGENT_FARM_PLUGINS, agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installedState, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
 import { readSourcesRecord, shippedSources, uniqueSources, type KnownSource } from './catalog/catalogSources';
 import { GitCatalog } from './catalog/gitCatalog';
 import { GitHubCatalog, type SourceListing } from './catalog/githubCatalog';
@@ -415,7 +415,10 @@ export class ProfileCatalogService {
     }
     const keptFork = await this.options.host.manage(plugin, async () => {
       const record = (await readProfileSync(this.configRoot)).plugins[plugin];
-      const kept = record && record.managedBy === 'me' ? await this.keepFork(plugin, record, version, shownBefore) : undefined;
+      // A fork's history is kept; so are the changed files of a plugin edited without forking, which Agent
+      // Farm's uninstall would leave behind with no receipt and so block a reinstall (QA F-3).
+      const changed = record && record.managedBy !== 'me' && await installedState(this.configRoot, plugin) === 'edited';
+      const kept = record && (record.managedBy === 'me' || changed) ? await this.keepFork(plugin, record, version, shownBefore) : undefined;
       await this.agentFarmUninstall(plugin);
       // Your edits are in the kept history; what Agent Farm left behind (your changed files) goes.
       if (kept) await fs.rm(this.pluginRoot(plugin), { recursive: true, force: true });

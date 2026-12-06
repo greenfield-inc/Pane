@@ -246,6 +246,51 @@ describe('Install and Uninstall per profile (Q-4, Phase 4 validation)', () => {
     expect((await value.catalog.removedForks())).toEqual([]);
   }, 120_000);
 
+  it('installs any profile of a plugin whose other profile has a refused photo, leaving that photo out (QA F-1)', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    // flaky-hunter.svg has a <script>: Browse shows initials, and real Agent Farm would refuse the whole plugin with it.
+    const { profiles } = await fixtureProfiles(value.catalog);
+    expect(profiles.find(profile => profile.ref === 'acme-eng/flaky-hunter')?.photoRefused).toContain('<script>');
+    const result = await value.catalog.install('acme-eng/release-captain');
+    expect(result).toMatchObject({ plugin: 'acme-eng', downloaded: true, profiles: ['acme-eng/release-captain'] });
+    const root = path.join(value.configRoot, 'plugins', 'acme-eng');
+    // The refused photo isn't installed and its profile names none; the clean photo is installed as the source has it.
+    expect(existsSync(path.join(root, 'profiles', 'flaky-hunter.svg'))).toBe(false);
+    expect(readFileSync(path.join(root, 'profiles', 'flaky-hunter.yaml'), 'utf8')).toBe('title: Flaky-test hunter\ndescription: Finds and fixes flaky tests\nagent: flaky-hunter\n');
+    expect(readFileSync(path.join(root, 'profiles', 'release-captain.svg'))).toEqual(readFileSync(path.join(FIXTURE, 'plugins', 'acme-eng', 'profiles', 'release-captain.svg')));
+    // The profile whose photo was left out installs too, with no download.
+    expect(await value.catalog.install('acme-eng/flaky-hunter')).toMatchObject({ downloaded: false });
+  }, 90_000);
+
+  it('keeps the changed files of a plugin edited without forking on uninstall, so it installs again (QA F-3)', async () => {
+    const value = await setup();
+    await addFixtureSource(value);
+    await value.catalog.install('acme-support/billing');
+    const pluginRoot = path.join(value.configRoot, 'plugins', 'acme-support');
+    const edited = path.join(pluginRoot, 'agents', 'billing.md');
+    writeFileSync(edited, `${readFileSync(edited, 'utf8')}\nAn edit made without forking.\n`);
+    const expected = readFileSync(edited);
+    expect((await readProfileSync(value.configRoot)).plugins['acme-support']?.managedBy).toBe('plugin');
+
+    const result = await value.catalog.uninstall('acme-support/billing');
+    expect(result).toMatchObject({ pluginRemoved: true, keptFork: path.join(value.configRoot, 'forks', '.removed', 'acme-support.git') });
+    // Nothing is left behind without a receipt.
+    expect(existsSync(pluginRoot)).toBe(false);
+    expect(existsSync(path.join(value.configRoot, '.plugins', 'acme-support.json'))).toBe(false);
+
+    // A plain reinstall works and gets the source's files.
+    const fresh = await value.catalog.install('acme-support/billing');
+    expect(fresh).toMatchObject({ downloaded: true, restored: false });
+    expect(readFileSync(edited, 'utf8')).toBe(readFileSync(path.join(FIXTURE, 'plugins', 'acme-support', 'agents', 'billing.md'), 'utf8'));
+    // The kept edit is still offered back: uninstall again (unchanged now), then install with the edits.
+    await value.catalog.uninstall('acme-support/billing');
+    expect((await value.catalog.removedForks()).map(fork => fork.plugin)).toEqual(['acme-support']);
+    const back = await value.catalog.install('acme-support/billing', { restore: true });
+    expect(back).toMatchObject({ restored: true });
+    expect(readFileSync(edited)).toEqual(expected);
+  }, 150_000);
+
   it('hides Pane\'s own profiles but never removes the plugin', async () => {
     const value = await setup();
     // A stand-in for bundled greenfield: installed straight from a folder, as Pane's bundle is.
