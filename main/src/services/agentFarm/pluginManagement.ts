@@ -37,13 +37,20 @@ const COMMITTER = { name: 'Pane', email: 'profiles@pane.invalid' };
  */
 const NO_GLOBAL_CONFIG = process.platform === 'win32' ? path.join(os.tmpdir(), 'pane-no-git-config', 'none') : os.devNull;
 
+/**
+ * The ref storage every fork uses: loose files and packed-refs, never reftable (review round 5).
+ * Given as `init.defaultRefFormat`, which a Git older than 2.45 ignores (its only format is files).
+ */
+export const FORK_REF_FORMAT = 'files';
+
 /** Runs git and returns its stdout; `isolated` leaves out the person's own Git config (hooks, signing, identity). */
 export type GitRunner = (args: string[], options: { cwd?: string; isolated: boolean; index?: string; timeoutMs?: number }) => Promise<string>;
 
 export const runGit: GitRunner = async (args, { cwd, isolated, index, timeoutMs }) => {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-  // A Pane terminal's own repository must never leak in.
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR']) delete env[name];
+  // A Pane terminal's own repository must never leak in, nor a default ref format: forks keep
+  // their refs as files (review round 5), which Go back reads directly.
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_DEFAULT_REF_FORMAT']) delete env[name];
   if (isolated) {
     env.GIT_CONFIG_NOSYSTEM = '1';
     env.GIT_CONFIG_GLOBAL = NO_GLOBAL_CONFIG;
@@ -399,7 +406,7 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
   };
   try {
     await fs.mkdir(build, { recursive: true });
-    await git(['init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
+    await git(['-c', `init.defaultRefFormat=${FORK_REF_FORMAT}`, 'init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
     await run(['config', 'core.bare', 'false']);
     await run(['config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER]);
     // Required: a Git that can't run the filter fails, never reports the checksums as your edit. A

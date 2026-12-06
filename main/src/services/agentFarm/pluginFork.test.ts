@@ -742,6 +742,12 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     expect(refused).toMatchObject({ code: 'PROFILE_RETURN_ROLLBACK' });
     expect(existsSync(marker)).toBe(true);
     const kept = /kept in (\S+)\./.exec(refused instanceof PaneError ? refused.message : '')?.[1] ?? '';
+    // The next step keeps the backup and clears the marker before anything goes back (review round 5).
+    const next = refused instanceof PaneError ? refused.next ?? '' : '';
+    expect(next).toContain(`Keep ${kept} as it is`);
+    expect(next.indexOf(`delete ${marker}`)).toBeGreaterThan(-1);
+    expect(next.indexOf(`delete ${marker}`)).toBeLessThan(next.indexOf(`copy ${path.join(kept, 'plugin')}`));
+    expect(next).not.toMatch(/restart Pane/);
     expect(snapshot(path.join(kept, 'plugin'))).toEqual(yours);
 
     // The next start removes the live half-install the marker names; your folder stays aside.
@@ -842,6 +848,36 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     release();
     await back;
     expect((await list).plugins.find(plugin => plugin.name === 'orchestra')).toBeDefined();
+  });
+
+  it('forks keep their refs as files even where Git defaults to reftable, and Go back refuses a fork kept any other way (review round 5)', async () => {
+    vi.stubEnv('GIT_DEFAULT_REF_FORMAT', 'reftable');
+    try {
+      const { checkout } = await publishOrchestra();
+      const a = computer('studio', 'a-id');
+      await installOrchestra(a.paneDir, checkout);
+      await a.host.migrate();
+      await a.editor.fork('orchestra');
+      const configRoot = agentFarmConfigRoot(a.paneDir);
+      const gitDir = forkGitDir(configRoot, 'orchestra');
+      const root = path.join(configRoot, 'plugins', 'orchestra');
+      expect(existsSync(path.join(gitDir, 'reftable'))).toBe(false);
+      expect(existsSync(path.join(gitDir, 'refs', 'pane', 'installed'))).toBe(true);
+      await a.editor.save('orchestra', [{ path: OVERSEER, content: readFileSync(path.join(root, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: MINE') }]);
+      const yours = snapshot(root);
+
+      // A fork whose ref storage isn't files: refused, nothing changed.
+      await runGit(['config', '--file', path.join(gitDir, 'config'), 'extensions.refStorage', 'reftable'], { isolated: true });
+      await expect(a.editor.returnToSource('orchestra')).rejects.toMatchObject({ code: 'PROFILE_RETURN_FAILED', message: expect.stringContaining('keeps its refs as reftable') });
+      expect(snapshot(root)).toEqual(yours);
+      expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('me');
+      await runGit(['config', '--file', path.join(gitDir, 'config'), '--unset', 'extensions.refStorage'], { isolated: true });
+
+      await a.editor.returnToSource('orchestra');
+      expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('plugin');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('two linked computers: a fork on A is managed by you on B after one round, and B\'s edit lands in A\'s history as Synced from B', async () => {

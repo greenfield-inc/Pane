@@ -697,13 +697,18 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
   return status;
 }
 
+/** The unfinished-install marker: while it names a plugin, the next start removes that plugin's live folder. */
+export function installMarkerPath(configRoot: string): string {
+  return path.join(configRoot, INSTALLING_FILE);
+}
+
 /**
  * Removes the unfinished-install marker when it names `name`, so the next start doesn't take that
  * plugin's live folder for Pane's half-install and remove it. Throws when the marker can't be read
  * or removed: a caller about to put an edited folder back then keeps it aside (T-185 round 4 MF-1).
  */
 export async function clearInstallMarker(configRoot: string, name: string): Promise<void> {
-  const marker = path.join(configRoot, INSTALLING_FILE);
+  const marker = installMarkerPath(configRoot);
   let text: string;
   try { text = await fs.readFile(marker, 'utf8'); }
   catch (error) {

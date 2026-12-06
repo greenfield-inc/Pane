@@ -4,8 +4,8 @@ import path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { pluginOwner, sourceLabel, type PluginManagement, type PluginSource } from '../../../../shared/types/pluginManagement';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { bundledAgentFarmProcess, clearInstallMarker, installedState, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
-import { EXACT_BYTES, forkGitDir, runGit, stripManifestChecksums, setChecksumsFilter, type GitRunner } from './pluginManagement';
+import { bundledAgentFarmProcess, clearInstallMarker, installMarkerPath, installedState, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
+import { EXACT_BYTES, FORK_REF_FORMAT, forkGitDir, runGit, stripManifestChecksums, setChecksumsFilter, type GitRunner } from './pluginManagement';
 import { pluginFiles } from './profileEditor';
 
 /**
@@ -137,7 +137,7 @@ export async function recordInstalled(context: PluginForkContext, plugin: string
   const building = path.join(build, 'repo.git');
   try {
     await fs.mkdir(build, { recursive: true });
-    await git(['init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
+    await git(['-c', `init.defaultRefFormat=${FORK_REF_FORMAT}`, 'init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
     await git(['--git-dir', building, 'config', 'core.bare', 'false'], { isolated: true });
     await git(['--git-dir', building, 'config', 'core.worktree', root], { isolated: true });
     await setChecksumsFilter(building, git);
@@ -268,6 +268,12 @@ export async function matchesReceipt(configRoot: string, plugin: string): Promis
  * any of that fails the folder is still aside and the error names where.
  */
 export async function returnToSource(context: PluginForkContext, plugin: string, management: PluginManagement, bundled: boolean, reinstallBundled: () => Promise<void>): Promise<void> {
+  // Go back reads a fork's refs as files: a fork kept any other way is refused, nothing changed (review round 5).
+  // Read from its config file itself: Git won't open a repository whose ref storage it can't use.
+  const storage = await (context.git ?? runGit)(['config', '--file', path.join(forkGitDir(context.configRoot, plugin), 'config'), '--get', 'extensions.refStorage'], { cwd: context.configRoot, isolated: true }).then(out => out.trim(), () => '');
+  if (storage && storage !== FORK_REF_FORMAT) {
+    throw new PaneError('PROFILE_RETURN_FAILED', `${plugin}'s history in ${forkGitDir(context.configRoot, plugin)} keeps its refs as ${storage}, which Go back doesn't read. Nothing was changed.`, `Convert it with "git --git-dir ${forkGitDir(context.configRoot, plugin)} refs migrate --ref-format=files", then try again.`);
+  }
   // Saves since the last commit (an edit outside Pane) are kept in the history first; when they
   // can't be, nothing goes back (review MF-2).
   try { await commitChanges(context, plugin, `Your changes to ${plugin} before going back to the original`); }
@@ -392,7 +398,9 @@ async function returnLive(context: PluginForkContext, plugin: string, management
       // The folder last: until it is back, it is in the backup the error names.
       if (moved.plugin) await fs.rename(aside.plugin, root);
     } catch (rollback) {
-      throw new PaneError('PROFILE_RETURN_ROLLBACK', `${plugin} didn't go back (${reasonOf(error)}), and putting your copy back failed too (${reasonOf(rollback)}). Your copy is kept in ${backup}.`, `Move ${aside.plugin} back to ${root}${moved.receipt ? ` and ${aside.receipt} to ${receipt}` : ''}, then restart Pane.`);
+      // Recovery keeps the backup and clears the install marker before anything goes back to the
+      // live paths: with the marker there, the next start removes the live folder (review round 5).
+      throw new PaneError('PROFILE_RETURN_ROLLBACK', `${plugin} didn't go back (${reasonOf(error)}), and putting your copy back failed too (${reasonOf(rollback)}). Your copy is kept in ${backup}.`, `Keep ${backup} as it is. Quit Pane and delete ${installMarkerPath(context.configRoot)} if it is there; only then copy ${aside.plugin} to ${root}${moved.receipt ? ` and ${aside.receipt} to ${receipt}` : ''}, and start Pane.`);
     }
     await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined);
     if (error instanceof PaneError) throw error;
