@@ -6029,7 +6029,8 @@ import sys
 import runpane.profiles as profiles
 from runpane.cli import parse_args
 
-fixture = json.loads(sys.stdin.read())
+# UTF-8 both ways whatever the console code page (the source has " · "; Windows' Python 3.8 reads stdin as cp1252).
+fixture = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 results = []
 for index, args in enumerate(fixture["scenarios"]):
     result = {"calls": [], "stdout": [], "code": None, "error": None}
@@ -6049,7 +6050,7 @@ for index, args in enumerate(fixture["scenarios"]):
         result["error"] = {"code": error.code, "message": str(error), "next": error.next}
     result["stdout"] = stdout.getvalue().splitlines()
     results.append(result)
-print(json.dumps(results))
+print(json.dumps(results, ensure_ascii=True))
 `, JSON.stringify({ scenarios, replies, interactive: [...interactive] })));
 
   const comparable = (results) => results.map((result, index) => ({
