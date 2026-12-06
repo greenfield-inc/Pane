@@ -37,6 +37,8 @@ export interface PluginForkContext {
   bundle?: BundledAgentFarm | null;
   run?: AgentFarmRunner;
   log?: (message: string) => void;
+  /** Runs work that sets the plugin aside and installs a new copy, with Profiles' list reads held off meanwhile (ProfileSyncHost.replacing). */
+  replacing?: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
 function pluginRoot(configRoot: string, plugin: string): string {
@@ -361,6 +363,10 @@ async function reinstallInPlace(context: PluginForkContext, plugin: string): Pro
  * removed); if even putting it back fails, it stays there and the error names it, as sync does.
  */
 async function installSetAside(context: PluginForkContext, plugin: string, packed: string): Promise<void> {
+  return context.replacing ? context.replacing(() => installSetAsideNow(context, plugin, packed)) : installSetAsideNow(context, plugin, packed);
+}
+
+async function installSetAsideNow(context: PluginForkContext, plugin: string, packed: string): Promise<void> {
   const bundle = context.bundle;
   if (!bundle) throw new PaneError('AGENT_FARM_MISSING', 'This Pane build does not include Agent Farm, so it can\'t put a plugin back from its source.', 'Reinstall Pane from runpane.com.');
   const root = pluginRoot(context.configRoot, plugin);

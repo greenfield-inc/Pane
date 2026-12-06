@@ -181,6 +181,43 @@ class Lock {
   }
 }
 
+/**
+ * Reads of the installed plugins against the moments a plugin's files are set aside and replaced
+ * (review SF-5): a read waits only while a replacement is in progress, never behind the fetches and
+ * Agent Farm runs the lock queues, and a replacement waits for reads in progress. Work already
+ * inside a replacement reads at once.
+ */
+class LiveFiles {
+  private readers = 0;
+  private replacing = false;
+  private waiting: (() => void)[] = [];
+  private readonly inside = new AsyncLocalStorage<true>();
+
+  private async until(ready: () => boolean): Promise<void> {
+    while (!ready()) await new Promise<void>(resolve => this.waiting.push(resolve));
+  }
+
+  private wake(): void {
+    for (const resolve of this.waiting.splice(0)) resolve();
+  }
+
+  async read<T>(work: () => Promise<T>): Promise<T> {
+    if (this.inside.getStore()) return work();
+    await this.until(() => !this.replacing);
+    this.readers += 1;
+    try { return await work(); }
+    finally { this.readers -= 1; this.wake(); }
+  }
+
+  async replace<T>(work: () => Promise<T>): Promise<T> {
+    if (this.inside.getStore()) return work();
+    await this.until(() => !this.replacing && this.readers === 0);
+    this.replacing = true;
+    try { return await this.inside.run(true, work); }
+    finally { this.replacing = false; this.wake(); }
+  }
+}
+
 export interface ProfileSyncHostOptions {
   paneDir: string;
   /** This computer's Pane install id, which records name and ties settle on. */
@@ -240,6 +277,7 @@ async function present(file: string): Promise<boolean> {
 export class ProfileSyncHost {
   private readonly configRoot: string;
   private readonly lock = new Lock();
+  private readonly live = new LiveFiles();
   private readonly receiver: MoveReceiver;
 
   constructor(private readonly options: ProfileSyncHostOptions) {
@@ -580,12 +618,18 @@ export class ProfileSyncHost {
   }
 
   /**
-   * Runs `work` (a read of the installed plugins) under the lock, so it never sees a plugin an
-   * arriving save, Fork or Go back has set aside while it installs (QA F-1). It changes nothing,
-   * so it runs with the switch off too.
+   * Runs `work` (a read of the installed plugins) when no plugin is set aside, so it never sees one
+   * an arriving save or Go back is replacing (QA F-1), and never waits behind a source fetch or
+   * other work that leaves the files in place (review SF-5). It changes nothing, so it runs with the
+   * switch off too.
    */
   steady<T>(work: () => Promise<T>): Promise<T> {
-    return this.lock.run(work);
+    return this.live.read(work);
+  }
+
+  /** Runs `work`, which sets a plugin aside and puts a new copy in its place, with reads held off meanwhile. */
+  replacing<T>(work: () => Promise<T>): Promise<T> {
+    return this.live.replace(work);
   }
 
   /** After a save here: records it, so the next sync sends it. Off, nothing is recorded. */
@@ -937,7 +981,11 @@ export class ProfileSyncHost {
    * record is written. On any failure the new files go and the old ones come back; if even that
    * fails, the old copy stays in drafts/ and the error names where.
    */
-  private async replaceLive(plugin: string, record: ProfileSyncRecord, { movePlugin, overrides }: { movePlugin: boolean; overrides: Record<string, Buffer> }, change: () => Promise<void>): Promise<ProfileSyncApplyResult> {
+  private replaceLive(plugin: string, record: ProfileSyncRecord, options: { movePlugin: boolean; overrides: Record<string, Buffer> }, change: () => Promise<void>): Promise<ProfileSyncApplyResult> {
+    return this.live.replace(() => this.replaceLiveNow(plugin, record, options, change));
+  }
+
+  private async replaceLiveNow(plugin: string, record: ProfileSyncRecord, { movePlugin, overrides }: { movePlugin: boolean; overrides: Record<string, Buffer> }, change: () => Promise<void>): Promise<ProfileSyncApplyResult> {
     const backup = path.join(this.configRoot, 'drafts', `.previous-${plugin}-${randomUUID()}`);
     const root = this.pluginRoot(plugin);
     const receipt = path.join(this.configRoot, '.plugins', `${plugin}.json`);

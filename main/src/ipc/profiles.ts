@@ -196,6 +196,7 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     steady: work => host.steady(work),
     // A plugin installed since the last refresh is classified before it can be saved (review MF-1).
     classify: () => host.migrate(),
+    replacing: work => host.replacing(work),
     setManagement: (plugin, management) => host.setManagement(plugin, management),
     onChanged: () => {
       recheckSessions();

@@ -65,9 +65,9 @@ export interface ProfileEditorOptions {
    */
   exclusive?: <T>(plugin: string, work: () => Promise<T>) => Promise<T>;
   /**
-   * Runs a read of the plugins once no change holds profile sync's lock (QA F-1): a save arriving
-   * from another computer sets its plugin aside while it installs, and a list read then would miss
-   * it. ProfileSyncHost.steady.
+   * Runs a read of the plugins when no plugin is set aside (QA F-1, review SF-5): a save arriving
+   * from another computer, or Go back, sets its plugin aside while it installs, and a list read then
+   * would miss it. ProfileSyncHost.steady.
    */
   steady?: <T>(work: () => Promise<T>) => Promise<T>;
   /**
@@ -77,6 +77,8 @@ export interface ProfileEditorOptions {
    * classifier answers without recording.
    */
   classify?: () => Promise<void>;
+  /** Runs work that sets a plugin aside and installs a new copy (Go back), with list reads held off meanwhile (ProfileSyncHost.replacing). */
+  replacing?: <T>(work: () => Promise<T>) => Promise<T>;
   /**
    * Records who manages a plugin after Fork or Return, as a new save profile sync sends on (T-164
    * P-3); ProfileSyncHost.setManagement. Absent: written to sync.json without a hash.
@@ -764,7 +766,7 @@ export class ProfileEditor {
   }
 
   private forkContext(): PluginForkContext {
-    return { configRoot: this.configRoot, git: this.options.git, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, run: this.options.run, log: this.options.log };
+    return { configRoot: this.configRoot, git: this.options.git, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, run: this.options.run, log: this.options.log, replacing: this.options.replacing };
   }
 
   /**

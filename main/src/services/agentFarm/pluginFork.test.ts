@@ -109,6 +109,7 @@ function computer(name: string, id: string, paneDir = tempDir(), run?: AgentFarm
     exclusive: (plugin, work) => host.exclusive(plugin, work),
     steady: work => host.steady(work),
     classify: () => host.migrate(),
+    replacing: work => host.replacing(work),
     setManagement: (plugin, management) => host.setManagement(plugin, management),
   });
   return { name, id, paneDir, host, editor };
@@ -434,6 +435,40 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     expect(readFileSync(path.join(aRoot, OVERSEER), 'utf8')).toContain('Marker: FROM-B');
     expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.hash).toBe(saved.hash);
     expect((await history(['log', '-1', '--format=%s'])).trim()).toBe('Synced from laptop');
+  });
+
+  it('a list read isn\'t held up by Go back\'s slow source fetch, only by the moment the plugin is replaced (review SF-5)', async () => {
+    const { checkout } = await publishOrchestra();
+    let reached: () => void = () => undefined;
+    const fetching = new Promise<void>(resolve => { reached = resolve; });
+    let release: () => void = () => undefined;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    // A slow remote, once Go back starts: the source fetch waits until the test lets it go.
+    const slow = { on: false };
+    const slowFetch: GitRunner = async (args, options) => {
+      if (slow.on && args.includes('fetch')) { reached(); await released; }
+      return runGit(args, options);
+    };
+    const a = computer('studio', 'a-id', tempDir(), undefined, slowFetch);
+    await installOrchestra(a.paneDir, checkout);
+    const root = path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra');
+    // A fork made from your edits on the first run has no installed commit: Go back fetches the source.
+    writeFileSync(path.join(root, OVERSEER), readFileSync(path.join(root, OVERSEER), 'utf8').replace('APPLE', 'EDITED'));
+    await a.host.migrate();
+
+    slow.on = true;
+    const back = a.editor.returnToSource('orchestra');
+    await fetching;
+    // Without the fix the list waits for the fetch, which waits for the test: it never comes back.
+    const timedOut = Symbol('timed out');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const listed = await Promise.race([a.editor.list(), new Promise<symbol>(resolve => { timer = setTimeout(() => resolve(timedOut), 20_000); })]);
+    clearTimeout(timer);
+    expect(listed).not.toBe(timedOut);
+    expect(typeof listed === 'symbol' ? undefined : listed.plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('me');
+    release();
+    await back;
+    expect((await a.editor.list()).plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('plugin');
   });
 
   it('two linked computers: a fork on A is managed by you on B after one round, and B\'s edit lands in A\'s history as Synced from B', async () => {
