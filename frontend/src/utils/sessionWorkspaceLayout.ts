@@ -233,7 +233,8 @@ export function resizeSessionSplit(
   splitNodeId: string,
   sizes: number[],
 ): SessionWorkspaceLayout {
-  return { ...layout, root: updateSplitSizes<SessionTileNode>(layout.root, splitNodeId, sizes) };
+  const root = updateSplitSizes<SessionTileNode>(layout.root, splitNodeId, sizes);
+  return root === layout.root ? layout : { ...layout, root };
 }
 
 /** The tile across a given edge of the focused one, for directional focus keys. */
