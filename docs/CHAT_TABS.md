@@ -323,6 +323,66 @@ composer marks it in amber like a mode that never asks.
   Diff tab forward, which shows the branch's changes read-only), *Run* with the command's output
   streaming in its own row, *Ran 9 commands*.
 - To-do lists from the agent's plan updates.
+- **Messages from agents** (T-105, D-1) are cards on the left with their
+  sender, not the person's 'You' bubble: another agent's message
+  ([AGENT_MESSAGES.md](AGENT_MESSAGES.md)) with its avatar, name, kind
+  ("Session orchestrator"), `M-n` and time; Pane's `[From Pane, To-dos]` lines
+  and Autopilot's `[From Autopilot]` lines with their own icon. The `[From …]`
+  prefix and the reply line are left off; Copy message copies the text as it
+  was typed. A message waiting for an answer says *Waiting for reply*; once
+  answered, the reply fills the card's lower half with *Answered*. The sending
+  tab shows what its agent sent as the same card, at the end of the turn that
+  sent it ("Sent to Billing"), and the reply fills in there too; the `reply:
+  M-n →` line that brought it shows as one line that jumps up to the card.
+  The person's words passed on by Autopilot or To-dos (`[From the person, via
+  Autopilot]`) stay the 'You' bubble, captioned *You, via Autopilot*. A
+  message sent as a file pointer is a card whose text is its
+  `Read and follow <file>` line. A reply shows its own delivery (*Reply
+  queued*, *Not delivered: its tab closed*), and a reply to a reply sits under
+  the reply it answers. The state and replies come from
+  `agentMessages.forPanel`, read back page by page as far as the oldest turn
+  loaded, up to the tab's 2,000 newest messages. Where the app has the
+  records, a line counts as a message only when that message reached this tab
+  with this exact text, and the recorded sender wins over any `[From …]` in
+  it, so a pasted message stays the person's own. A line Pane wrote that the
+  records can't vouch for is shown as typed in a dashed row marked *not in
+  this tab's message records*, credited to nobody: a message older than the
+  2,000 read, a `reply: M-n →` line with no record here (pasted, or a Session
+  orchestrator's reply that reached its new tab while its record names the
+  old one). A reply line folds into a jump up to its card only when that
+  card's thread shows that reply. Messages older than the 2,000 read also have
+  no sent card in the sending tab. Where the app has no records (the PWA and phone today) the cards come from
+  the text alone, without state or replies. Terminal tabs show the lines as
+  typed.
+- **A Session orchestrator's own workers** (T-133): in the orchestrator's
+  chat, a message it sent to one of its own Session's workers, or one a worker
+  sent it, starts collapsed to one line (avatar, *Sent to* or *From*, the first
+  words, `M-n`, time and state). Clicking it (or Enter or Space) opens the
+  card, a chevron collapses it again, and the tab remembers each card's choice
+  across reloads. A jump up to a collapsed card opens it. The Session comes
+  from the message's record (each end's Session and whether it was the
+  orchestrator), never from the text. Messages from other Sessions, Autopilot,
+  To-dos and the person's relayed words start open, and so does everything in
+  a worker's own chat. A send that failed and was sent again with the same
+  text to the same tab shows no card of its own: the retry's card notes
+  *1 failed attempt (M-17), sent again*, with the reason on hover. A failed
+  send nobody retried keeps its card.
+- **Collapsing any card** (T-139): every agent-message card has a chevron
+  (a button with `aria-expanded`) at the end of its header. Collapsed, the
+  card keeps its header rows (sender or *Sent to*, `M-n`, time, and each
+  reply's sender, time and *Answered*) with a two-line preview of the message
+  and of each reply; clicking a preview or the chevron opens it. The whole
+  card collapses at once rather than the message and reply separately: the
+  long part is usually the reply, and one control shrinks the exchange
+  without a chevron per reply. The choice is kept with the own-worker cards'
+  choices, per tab and `M-n`, and a jump up to the card opens it. A card with
+  no `M-n` (a To-dos line) keeps its choice only while it is shown.
+- **Pane's approval lines** (`answer: Q-4 → … (by you)`, `reply:`, `closed:`,
+  `correction:`) that Pane typed into this tab show as one quiet *Pane* line
+  with the text as typed, not the person's bubble. They count only when an
+  approval this tab asked, reads or relayed has that Q-n and, for `answer:`
+  and `reply:`, exactly that text (the line formats live in
+  `shared/notifyTabLines.ts`); anything else stays the person's own.
 - **Approvals** dock above the composer with exactly the choices the agent
   sent; keys 1 to 9 answer while the composer is empty. Typing a message
   instead sends it and, once Pane has it, declines the request. ExitPlanMode shows the
@@ -863,7 +923,12 @@ the tab's chat-tabs folder) a failed load falls back to. Each change adds a `div
 as it does turn times. The entry names the profile the tab runs from there on
 (`profile`, a ref; `pane/<agent>` for the agent on its own); one in a kept
 conversation also names the profile before it (`previous`). With Profiles off,
-nothing calls it, and a request still waiting is dropped.
+nothing calls it, and a request still waiting is dropped. A Session whose lead is
+a terminal running `agent-farm run` restarts it with `TerminalPanelManager.relaunch`
+instead, which saves `pendingRelaunch` on the tab, waits for the end of the turn,
+and resumes the same conversation with Agent Farm's `--switch-profile` or
+`--reload` (see [SESSIONS.md](SESSIONS.md#switch-and-reload-profile-profiles-on));
+terminals draw no divider, so the Session's activity says what changed.
 
 With Profiles on, a Session's chat, and any chat tab running a named profile, shows
 the agent's photo: on its tab in place of the agent mark, on each divider (the new

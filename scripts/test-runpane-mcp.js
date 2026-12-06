@@ -239,6 +239,19 @@ test('todos tools need no yes, take the to-do and text as inputs, and pass lists
   const parsed = parseRunpaneArgs(argv);
   assert.deepEqual([parsed.todoArgs, parsed.doneWhen, parsed.noStart], [['- Fix the sheet'], ['Opens with ?', 'Approvals work'], true]);
   assert.deepEqual(buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: '- done', escalate: true }), ['todos', 'comment', 'T-12', '- done', '--escalate', '--json']);
+  // T-147: the card fields go as notify's JSON flags.
+  const cardChoices = [{ label: 'Accept', detail: 'Clear error', recommended: true }, { label: 'Wait' }];
+  assert.deepEqual(
+    buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: 'Not mine to say.', escalate: true, title: 'Retire old names?', context: 'It bends D-474.', choices: cardChoices }),
+    ['todos', 'comment', 'T-12', 'Not mine to say.', '--escalate', '--title=Retire old names?', '--context=It bends D-474.', `--choices=${JSON.stringify(cardChoices)}`, '--json'],
+  );
+  assert.deepEqual(
+    buildToolArgv(byName('todos_ask'), { todo: 'T-12', question: 'Which?', title: 'Which currency?', questions: [{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }] }),
+    ['todos', 'ask', 'T-12', 'Which?', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json'],
+  );
+  // Fix round 1: asking an agent requester is plain text; the schema says the card fields are only for the person.
+  assert.match(byName('todos_ask').inputSchema.properties.title.description, /an agent requester gets plain text/);
+  assert.match(byName('todos_ask').description, /never an approval/);
   // todos_snooze takes the same --until text as the CLI, which reads it in its own zone (round 9, T-17).
   assert.deepEqual(byName('todos_snooze').inputSchema.required.sort(), ['todo', 'until']);
   assert.equal(byName('todos_snooze').annotations.destructiveHint, true);
@@ -929,8 +942,8 @@ test('serves the core toolset by default, and named toolsets or read-only on req
     'docs_read', 'docs_search', 'doctor', 'links_create',
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
-    'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
-    'theme_read', 'theme_set',
+    'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
+    'sessions_reload_profile', 'sessions_switch_profile', 'theme_read', 'theme_set',
     'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
     'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
     'workspace_exec', 'workspace_list', 'workspace_read', 'workspace_state', 'workspace_write',
@@ -971,7 +984,7 @@ test('the plugin toolset is core without the tools that reach other machines', a
     'agents_send', 'agents_start', 'agents_status', 'docs_read', 'docs_search', 'doctor', 'links_create',
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
-    'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
+    'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
     'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
     'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
     'workspace_state',
@@ -1246,6 +1259,35 @@ test('panels_input presses named keys, so a model can answer a menu without raw 
         assert.match(unknown.content[0].text, /Unknown key "pagedown"\. Use enter, escape/);
       }, { args: [] });
       assert.deepEqual(requests.map((request) => request.args[0]), [{ panelId: 'panel-8', input: '\u001b[B\r' }]);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('reply answers an agent-to-agent message through the daemon, like runpane reply (T-104)', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
+  const party = (panelId, name) => ({ panelId, paneId: `pane-${panelId}`, sessionId: null, name, orchestrator: false });
+  const reply = {
+    ref: 'M-13', number: 13, kind: 'reply', replyTo: 'M-12', sender: party('panel-b', 'Billing'), receiver: party('panel-a', 'Omni Chat'),
+    text: 'Yes, until Friday.', state: 'delivered', deliveredVia: 'tab', undeliveredReason: null, replies: [],
+    createdAt: '2026-11-25T10:05:00.000Z', deliveredAt: '2026-11-25T10:05:01.000Z', answeredAt: null,
+  };
+  try {
+    await withStubDaemon(paneDir, {
+      'runpane:reply': () => ({ ok: true, reply, delivery: 'delivered' }),
+    }, async (requests) => {
+      await withMcpClient(async (client) => {
+        const tool = (await client.listTools()).tools.find((item) => item.name === 'reply');
+        assert.ok(tool, 'the core toolset serves reply');
+        assert.deepEqual(tool.inputSchema.required, ['message']);
+        const answered = await client.callTool({ name: 'reply', arguments: { message: 'M-12', text: 'Yes, until Friday.', paneDir } });
+        assert.equal(answered.isError, undefined, answered.content[0].text);
+        assertMatchesAdvertisedSchema(tool, answered.structuredContent);
+        assert.equal(answered.structuredContent.reply.ref, 'M-13');
+      }, { args: [] });
+      // The tab that runs it (PANE_PANEL_ID) rides along as callerPanelId when there is one.
+      assert.deepEqual(requests.map(({ args: [{ callerPanelId: _caller, ...request }] }) => request), [{ message: 'M-12', text: 'Yes, until Friday.' }]);
     });
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });

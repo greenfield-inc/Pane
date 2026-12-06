@@ -68,6 +68,8 @@ export function LinkPopoverHost({ actions = DESKTOP_ACTIONS }: { actions?: LinkA
       if (link && crossesLink(event, link)) leaveLink();
     };
     const onContextMenu = (event: MouseEvent) => {
+      // A link with a menu of its own (an approval's reference, T-153) already showed it.
+      if (event.defaultPrevented) return;
       const link = linkAt(event.target);
       // A right-click inside selected text keeps the page's menu, with its Copy.
       if (!link || window.getSelection()?.isCollapsed === false) return;

@@ -11,6 +11,7 @@ import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, 
 import { rejectOption } from '../../../../shared/chatTabPermissions';
 import { chatTabViewer, type ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { switchMark } from '../../../../shared/switchMarks';
+import { useSessionShow } from '../../contexts/SessionShowContext';
 import { toAssistantMessage } from '../agentChat/convertMessage';
 import type { ActiveMachine } from '../../stores/activeMachineStore';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
@@ -48,6 +49,10 @@ import { FindBar } from '../find/FindBar';
 import { useSurfaceFind } from '../find/surfaceFind';
 import { takeLaunchDraft } from '../../utils/launchOutline';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
+import { AgentMessagesContext, useAgentMessageRecords, useAgentMessagesView } from './agentMessagesContext';
+import { routedTexts, sentMessagesByTurn } from '../../../../shared/agentMessagePresentation';
+import { approvalsTypedInto } from '../../../../shared/notifyTabLines';
+import { selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
 import '../agentChat/agentChat.css';
 import './chatTab.css';
 import { noteSendConfirmed, useControllerTarget } from '../../controller/controllerTargets';
@@ -252,6 +257,14 @@ function TurnsSkeleton() {
 
 export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo }: ChatTabPanelProps) {
   const viewer: ChatTabViewer = useMemo(() => chatTabViewer(client, panelId), [client, panelId]);
+  // A Session the sidebar cursor only shows (T-87): its chat reads never start the agent,
+  // and it paints the window the Session's one open or peek call returned.
+  const show = useSessionShow();
+  const primed = show.entry?.chat?.panelId === panelId ? show.entry.chat : undefined;
+  useMemo(() => {
+    viewer.setStartOnRead(show.startsAgents);
+    if (primed && show.entry) viewer.prime(primed, show.entry.readAt);
+  }, [viewer, show.startsAgents, show.entry, primed]);
   const catalog = useChatAgents(client);
   const snapshot = useSyncExternalStore(viewer.subscribe, viewer.snapshot, viewer.snapshot);
   const view = snapshot.view;
@@ -296,6 +309,17 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const trusted = liveEnd ? runProfile.current : undefined;
   const authors = useMemo(() => photo ? replyAuthors(turns, trusted) : undefined, [photo, trusted, turns]);
   const waiting = useMemo(() => waitingToolIds(view?.permissions, view?.questions), [view?.permissions, view?.questions]);
+  // T-105: messages this tab sent and received (M-n), for their senders, state and replies.
+  // Read far enough back to cover the oldest turn loaded, which moves when the reader pages back.
+  const oldestTurnStart = turns.find(turn => turn.startedAt)?.startedAt;
+  const agentMessageRecords = useAgentMessageRecords(panelId, oldestTurnStart);
+  const sentByTurn = useMemo(() => sentMessagesByTurn(turns, agentMessageRecords.records, panelId), [turns, agentMessageRecords, panelId]);
+  const routed = useMemo(() => routedTexts(turns.flatMap(turn => [turn.user, ...turn.items.flatMap(item => item.type === 'user' ? [item.message] : [])]
+    .flatMap(message => message ? [message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')] : []))), [turns]);
+  // T-133: the approvals whose `answer:` / `reply:` lines Pane types into this tab, so those lines show as Pane's.
+  const notifyItems = useNotifyStore(selectNotifyItems);
+  const approvals = useMemo(() => approvalsTypedInto(notifyItems, panelId), [notifyItems, panelId]);
+  const agentMessages = useAgentMessagesView(panelId, agentMessageRecords, sentByTurn, routed, approvals);
   const notes = useMemo(() => workerNotes(turns, workers ?? []), [turns, workers]);
   const agentsWorking = useMemo(() => workingOverride ?? workingAgents(workers), [workingOverride, workers]);
   const [copies, setCopies] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
@@ -660,9 +684,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           {notRunning && <p role="status" className="chat-notice">This chat isn’t running. Its messages show here once its owner opens it.</p>}
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
-            <ChatBlocksContext.Provider value={rendering}><ChatReferencesContext.Provider value={references}>
+            <ChatBlocksContext.Provider value={rendering}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
               {turns.map(turn => <ChatTurnView key={turn.id} turn={turn} latest={turn === turns.at(-1)} waiting={waiting} actions={actions} photo={photo} author={authors?.get(turn.id)} />)}
-            </ChatReferencesContext.Provider></ChatBlocksContext.Provider>
+            </AgentMessagesContext.Provider></ChatReferencesContext.Provider></ChatBlocksContext.Provider>
           </SkeletonSwap>
           {notes.map(note => <WorkerNoteLine key={note.worker.paneId} note={note} onOpen={actions.onOpenWorker} />)}
           {snapshot.hasNewer && <button type="button" className="chat-button chat-button-outline self-center" disabled={snapshot.loadingNewer} onClick={() => { recordAnchor(); setPaged(true); void viewer.loadNewer(); }}>

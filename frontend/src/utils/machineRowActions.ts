@@ -4,6 +4,8 @@ import { beginMachineSwitch } from '../services/switchCursorHold';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { clearSessionViewCache } from '../stores/sessionViewCache';
+import { dropSessionCursor } from '../services/sessionCursor';
 import { isMachineDimmed, useAllMachinesStore } from '../stores/allMachinesStore';
 import { LOCAL_MACHINE_ID, type MachineCommand } from '../../../shared/types/machineConnections';
 import type { HostNavigationMemory } from '../../../shared/types/hostNavigation';
@@ -111,6 +113,9 @@ export async function openOnMachine(machineId: string, target: MachineTarget): P
   try {
     await rememberOnMachine(machineId, target);
     if (press !== openPresses) return;
+    // Every Session view this window holds is this machine's (T-87); the host switch clears them again.
+    dropSessionCursor();
+    clearSessionViewCache();
     const outcome = await state.switchMachine(machineId);
     if (!outcome.ok) failed(outcome.needsPassword ? `${name} needs its password. Enter it in Remote Access settings, then try again.` : outcome.error);
   } catch (error) {

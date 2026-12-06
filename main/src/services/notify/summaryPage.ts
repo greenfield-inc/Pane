@@ -88,6 +88,8 @@ function summaryTemplate(item: NotifyItem, theme: SummaryTheme = 'light'): strin
     const rows = question.choices.map(choice => `<tr${choice.recommended ? ' class="rec"' : ''}><td><strong>${escape(choice.label)}</strong>${choice.recommended ? ' <span title="Recommended">★</span>' : ''}</td><td>${choice.detail ? escape(choice.detail) : '<span class="muted">No consequence was sent.</span>'}</td></tr>`).join('');
     return `${heading}${why}<table><thead><tr><th>Option</th><th>What happens next</th></tr></thead><tbody>${rows}</tbody></table>`;
   }).join('');
+  // The text the title and subtitle sum up (T-147), in full, paragraph by paragraph.
+  const sections = (item.summarySections ?? []).filter(section => section.text.trim()).map(section => `<h2>${escape(section.heading)}</h2>${section.text.trim().split(/\n\s*\n/u).map(paragraph => `<p>${escape(paragraph.trim())}</p>`).join('')}`).join('');
   const stands = whereItStands(item.statusFile);
   const references = item.links?.length ? `<h2>References</h2><ul>${item.links.map(referenceLine).join('')}</ul>` : '';
   const source = item.statusFile ? 'the approval’s fields and the worker’s status file' : 'the approval’s fields';
@@ -108,6 +110,7 @@ ul{padding-left:20px}li{margin:4px 0}footer{margin-top:28px;padding-top:10px;bor
 <p class="meta">${meta}</p>
 ${item.context ? `<p class="lead">${escape(item.context)}</p>` : ''}
 ${choiceSections ? `<h2>${questions.length > 1 ? 'Your choices' : 'Your choice'}</h2>${choiceSections}` : ''}
+${sections}
 ${stands ? `<p class="stands"><strong>Where it stands.</strong> ${escape(stands)}</p>` : ''}
 ${references}
 <footer>Written by Pane from ${source} (no Summary was sent).</footer>

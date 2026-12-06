@@ -135,6 +135,9 @@ export function unlinkedPaths(text: string, links: NotifyLink[] | undefined): st
   return [...new Set(found)].filter(found => !linked.has(found) && !linked.has(found.replace(/#.*$/u, '')));
 }
 
+/** The warning for a card with no HTML page explaining it (no Summary page, no linked .html). */
+export const EXPLAINER_WARNING = 'No HTML page explains this decision: link the plan, design or page that does, or give the card a Summary page, a self-contained .html written for the person (a worker\'s --summary-file, or summary in needs_you) saying what is being decided, the current state, what each option does, the risk of waiting and what you recommend, with images inlined and no scripts.';
+
 /** The refusal, if the card breaks the contract outright, and a warning for each softer miss. */
 export function checkCard(card: CardFields): CardCheck {
   const title = card.title;
@@ -181,7 +184,7 @@ export function checkCard(card: CardFields): CardCheck {
     ...question.choices.flatMap(choice => [...bareIds(choice.label), ...bareIds(choice.detail ?? '')]),
   ]))];
   if (optionIds.length) warnings.push(`Some options name ${optionIds.join(', ')} only by id: say what each is beside it, or name it instead, for a reader who never saw the Session.`);
-  if (!card.summaryPage?.trim() && !(card.links ?? []).some(isHtmlPage)) warnings.push('No HTML page explains this decision: link the plan, design or page that does, or give the card a Summary page, a self-contained .html written for the person (a worker\'s --summary-file, or summary in needs_you) saying what is being decided, the current state, what each option does, the risk of waiting and what you recommend, with images inlined and no scripts.');
+  if (!card.summaryPage?.trim() && !(card.links ?? []).some(isHtmlPage)) warnings.push(EXPLAINER_WARNING);
   const agentFacing = agentFacingLinks(card.links);
   if (agentFacing.length) warnings.push(`The card's links are ${agentFacing.length === card.links?.length ? 'all' : 'mostly'} files written for agents (${agentFacing.join(', ')}): attach what the person reviews (PRs, HTML pages, mock-ups, screenshots), and leave briefs, status files, logs and findings notes off unless this decision needs one.`);
   return { warnings };
