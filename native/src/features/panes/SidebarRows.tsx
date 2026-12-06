@@ -42,13 +42,15 @@ export function SidebarSectionHeader({ item, first, onToggle }: {
  * grayed out behind a pause glyph. Swipe right pins; swipe left pauses or resumes, and archives;
  * a long press offers the same in a menu.
  */
-export function SessionRow({ item, waiting, fresh = 0, onOpen, onToggleNested, onTogglePinned, onArchive, onTogglePaused, background }: {
+export function SessionRow({ item, waiting, fresh = 0, onOpen, onOpenWaiting, onToggleNested, onTogglePinned, onArchive, onTogglePaused, background }: {
   item: Extract<SidebarItem, { type: 'session' }>;
   /** What waits on you in this Session (`sessionWaiting`); none at zero. */
   waiting: number;
   /** Of those, how many the phone hasn't shown you yet. */
   fresh?: number;
   onOpen: () => void;
+  /** A tap on the waiting count itself. */
+  onOpenWaiting?: () => void;
   onToggleNested: () => void;
   onTogglePinned: () => void;
   onArchive: () => void;
@@ -97,7 +99,7 @@ export function SessionRow({ item, waiting, fresh = 0, onOpen, onToggleNested, o
           {paused ? <PausedBadge /> : null}
           <Text variant="rowValue" numberOfLines={1} style={[styles.name, { color: pressed ? theme.colors.text : paused ? theme.colors.textMuted : theme.colors.textSecondary }]}>{label}</Text>
           {paneCount > 0 ? <Text variant="caption" tone="muted" style={styles.count}>{paneCount}</Text> : null}
-          <WaitingCount testID={`session-waiting-${nestedKey}`} count={waiting} fresh={fresh} />
+          <WaitingCount testID={`session-waiting-${nestedKey}`} count={waiting} fresh={fresh} onPress={onOpenWaiting} />
         </Pressable>
         </Focusable>
       </View>

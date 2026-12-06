@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
-import type { NotifyAnswer, NotifyChoice, NotifyItem, NotifyLeaseTarget, NotifyRemoteCommand } from '@shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyItem, type NotifyLeaseTarget, type NotifyRemoteCommand } from '@shared/types/notify';
 
 import { useHostsStore } from '@/auth/hostsStore';
 import { useDaemon } from '@/daemon';
@@ -86,7 +86,7 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
     );
   }
 
-  const answer = (value: NotifyAnswer) => command.mutate([{ type: 'answer', id: notifyId, answer: value }]);
+  const answer = (value: NotifyAnswer) => command.mutate([notifyAnswerCommand(state.item, value)]);
   return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} otherMachine={Boolean(other)} answer={answer} busy={command.isPending} error={error} onClose={close} />;
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
-import type { NotifyAnswer, NotifyItem, NotifyLink } from '../../../../shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
 import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore';
@@ -390,7 +390,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
     setSending(true);
     let accepted = false;
     try {
-      accepted = await sendNotify({ type: 'answer', id: item.id, answer });
+      accepted = await sendNotify(notifyAnswerCommand(item, answer));
     } finally {
       setSending(false);
     }
@@ -620,6 +620,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, fromCard }: {
               onChange={(event) => setText(event.target.value)}
               rows={2}
               aria-label="Reply"
+              data-pane-part="input"
               placeholder="Reply: pick above, add a note, answer in your own words, or ask about it…"
               className="w-full resize-none overflow-y-auto rounded-lg border border-border-primary bg-surface-primary px-3 py-2 text-[14px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
               data-testid={APPROVAL_REPLY_BOX_ID}

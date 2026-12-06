@@ -1,4 +1,4 @@
-import type { NotifyRemoteCommand } from '@shared/types/notify';
+import type { NotifyAnswer, NotifyAnswerCommand, NotifyRemoteCommand } from '@shared/types/notify';
 
 import type { NotifySendResult } from '@/features/notify/notifyActions';
 
@@ -9,13 +9,21 @@ export interface WatchAnswer {
   /** The question's id in the widget snapshot: `<computer>:question:<notify id>`. */
   question: string;
   /**
-   * What was tapped: a button's `value` from the snapshot (`approve`, `deny`, `choice:<label>`),
-   * `text:<words>` for a dictated reply, or `open` to open the question on this iPhone.
+   * What was tapped: a button's `value` from the snapshot (`approve`, `deny`, `choice:<label>`,
+   * each ending `::v<version>`), `text:<words>` for a dictated reply, or `open` to open the
+   * question on this iPhone.
    */
   value: string;
 }
 
 const MARK = ':question:';
+
+/** A tapped value and the version it names (`versionedValue` in widgetSnapshot.ts); none for a reply the watch dictated or a card drawn before values named one. */
+function readValue(value: string): { value: string; version?: number } {
+  // The watch writes a dictated reply itself, so words that end like a version are only words.
+  const versioned = value.startsWith('text:') ? null : /^([\s\S]*)::v(\d+)$/.exec(value);
+  return versioned ? { value: versioned[1] ?? '', version: Number(versioned[2]) } : { value };
+}
 
 /**
  * The computer to send to and the command to send, or null when the tap can't be an answer: the
@@ -27,15 +35,21 @@ export function commandForWatchAnswer(answer: Pick<WatchAnswer, 'question' | 'va
   const host = answer.question.slice(0, at);
   const id = answer.question.slice(at + MARK.length);
   if (!id) return null;
-  if (answer.value === 'approve') return { host, command: { type: 'answer', id, answer: { approved: true } } };
-  if (answer.value === 'deny') return { host, command: { type: 'answer', id, answer: { approved: false } } };
-  if (answer.value.startsWith('choice:')) {
-    const choice = answer.value.slice('choice:'.length);
-    return choice ? { host, command: { type: 'answer', id, answer: { choice } } } : null;
+  const { value, version } = readValue(answer.value);
+  const send = (given: NotifyAnswer) => {
+    const command: NotifyAnswerCommand = { type: 'answer', id, answer: given };
+    if (version !== undefined) command.version = version;
+    return { host, command };
+  };
+  if (value === 'approve') return send({ approved: true });
+  if (value === 'deny') return send({ approved: false });
+  if (value.startsWith('choice:')) {
+    const choice = value.slice('choice:'.length);
+    return choice ? send({ choice }) : null;
   }
-  if (answer.value.startsWith('text:')) {
-    const text = answer.value.slice('text:'.length).trim();
-    return text ? { host, command: { type: 'answer', id, answer: { text } } } : null;
+  if (value.startsWith('text:')) {
+    const text = value.slice('text:'.length).trim();
+    return text ? send({ text }) : null;
   }
   return null;
 }
@@ -64,7 +78,24 @@ export interface WatchAnswerResult {
   message: string;
 }
 
-export const WATCH_OPENED: WatchAnswerResult = { status: 'opened', message: 'Look at your iPhone.' };
+const WATCH_OPENED: WatchAnswerResult = { status: 'opened', message: 'Look at your iPhone.' };
+
+/** "Open on iPhone" could not post its alert: nothing was answered, and nothing shows on the phone. */
+const WATCH_NOT_OPENED: WatchAnswerResult = { status: 'retry', message: 'Not opened: your iPhone could not show the alert. Open Pane there.' };
+const WATCH_ALERTS_OFF: WatchAnswerResult = { status: 'refused', message: 'Not opened: alerts are off for Pane on your iPhone. Open Pane there.' };
+
+/** Posts the alert that "Open on iPhone" asks for, and says so when it could not. */
+export async function openForWatch(question: string, deps: { allowed(): Promise<boolean>; post(target: { hostProfileId: string; notifyId?: string; paneId?: string }): Promise<unknown> }): Promise<WatchAnswerResult> {
+  const target = openTargetForWatch(question);
+  if (!target) return WATCH_NOT_AN_ANSWER;
+  try {
+    if (!(await deps.allowed())) return WATCH_ALERTS_OFF;
+    await deps.post(target);
+    return WATCH_OPENED;
+  } catch {
+    return WATCH_NOT_OPENED;
+  }
+}
 
 export const WATCH_NOT_PAIRED: WatchAnswerResult = { status: 'refused', message: 'Not sent: this iPhone is no longer paired with that computer.' };
 export const WATCH_NOT_AN_ANSWER: WatchAnswerResult = { status: 'refused', message: 'Not sent: open Pane on your iPhone to answer this one.' };

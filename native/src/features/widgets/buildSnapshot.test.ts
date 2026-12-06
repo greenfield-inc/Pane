@@ -6,7 +6,10 @@ import { STATUS_HISTORY_SLOT_MS } from '@shared/types/statusHistory';
 import type { MachineFeed, MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 
+import { FIXTURES, withAgentText, type Fixture } from '../../../../main/src/test/compactFixtures';
+
 import { buildWidgetSnapshot, stripAt, type WidgetComputer } from './buildSnapshot';
+import type { WidgetSnapshot } from './widgetSnapshot';
 
 const NOW = Date.parse('2026-11-30T10:24:00Z');
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -75,7 +78,8 @@ describe('buildWidgetSnapshot', () => {
 
   it('counts what Home counts: every open Pane, what needs you, working and ready, leaving paused Panes out', () => {
     // Needs you: the approval and the Pane waiting in its terminal. release-notes works but is paused.
-    expect(build().counts).toEqual({ all: 7, needs: 2, working: 2, ready: 1 });
+    // Pinned: worktree-disk-savings and offline-collapse. Ready stays filled for widgets on builds from before Pinned.
+    expect(build().counts).toEqual({ all: 7, needs: 2, working: 2, ready: 1, pinned: 2 });
   });
 
   it('lists Pinned, then the Panes last opened that are not pinned, each with its status and link', () => {
@@ -100,8 +104,8 @@ describe('buildWidgetSnapshot', () => {
 
   it('lists what waits: approvals with up to three choices and their own link, then Panes waiting in a terminal', () => {
     expect(build().waiting).toEqual([
-      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}` })), reply: false, link: 'pane://approval/q-1?host=devbox' },
-      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, link: 'pane://pane/apk?host=devbox' },
+      { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge now that CI result is green?', title: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}::v1` })), reply: false, headline: 'Merge now that CI result is green?', subhead: null, words: ['Merge', 'Wait', 'Ask', 'Later'], open: 'Open · 4 choices', revision: 1, answerable: false, link: 'pane://approval/q-1?host=devbox' },
+      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', title: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, words: [], open: null, revision: 1, answerable: false, link: 'pane://pane/apk?host=devbox' },
     ]);
   });
 
@@ -185,7 +189,7 @@ describe('buildWidgetSnapshot', () => {
     const since = Date.parse('2026-11-30T09:40:00Z');
     const snapshot = build({ computers: [{ feed: { ...devbox, offlineSince: since }, color: violet, history: null }, onMac] });
     expect(snapshot.unreachable).toEqual({ name: 'Parsa-DevBox', since: '09:40', note: 'Can\'t reach Parsa-DevBox. Showing 09:40.' });
-    expect(snapshot.counts).toEqual({ all: null, needs: null, working: null, ready: null });
+    expect(snapshot.counts).toEqual({ all: null, needs: null, working: null, ready: null, pinned: null });
     expect(snapshot.machines[0]).toMatchObject({ label: 'Can\'t reach', reachable: false, labelNeeds: false });
     // One offline computer with fewer rows fades its rows only.
     expect(build().unreachable).toBeNull();
@@ -217,5 +221,162 @@ describe('stripAt', () => {
   it('reads anything it does not know as unknown', () => {
     expect(stripAt({ slotMs: slot, endsAt, slots: 'x'.repeat(24) }, NOW)).toBe('o'.repeat(24));
     expect(stripAt({ slotMs: 0, endsAt, slots: '' }, NOW)).toBe('o'.repeat(24));
+  });
+});
+
+describe('the hold menu and the fields added beside version 1', () => {
+  it('keeps version 1 and fills Ready, so widgets on builds from before keep drawing', () => {
+    const snapshot = build();
+    expect(snapshot.version).toBe(1);
+    expect(snapshot.counts.ready).toBe(1);
+  });
+
+  it('names the top pin and the Pane this phone opened last', () => {
+    expect(build().topPin).toMatchObject({ name: 'worktree-disk-savings', link: 'pane://pane/disk?host=devbox' });
+    // The host's own "last viewed" doesn't count: only what this phone opened.
+    expect(build().lastOpened).toBeNull();
+    expect(build({ onPhone: { devbox: { triage: NOW - 60_000, apk: NOW - 120_000 } } }).lastOpened).toMatchObject({ name: 'issue-triage' });
+  });
+
+  it('lists the counts, the oldest approval, then the pins', () => {
+    expect(build().menu.map(({ title, subtitle, label, link }) => ({ title, subtitle, label, link }))).toEqual([
+      { title: '2 need you', subtitle: '2 working · 2 pinned · 7 all', label: '2 need you · 2 working', link: 'pane://home?tile=needs' },
+      { title: 'Merge now that CI result is green?', subtitle: 'offline-collapse · 10:20', label: 'Merge now that CI…', link: 'pane://approval/q-1?host=devbox' },
+      { title: 'worktree-disk-savings', subtitle: 'Pinned · Parsa-DevBox', label: 'worktree-disk-savings', link: 'pane://pane/disk?host=devbox' },
+      { title: 'offline-collapse', subtitle: 'Pinned · Parsa-DevBox', label: 'offline-collapse', link: 'pane://pane/collapse?host=devbox' },
+    ]);
+  });
+
+  it('gives the pin slot to the next pin when the top pin is the Pane opened last', () => {
+    const menu = build({ onPhone: { devbox: { disk: NOW - 60_000 } } }).menu;
+    expect(menu.map(item => [item.icon, item.title, item.subtitle])).toEqual([
+      ['counts', '2 need you', '2 working · 2 pinned · 7 all'],
+      ['approval', 'Merge now that CI result is green?', 'offline-collapse · 10:20'],
+      ['pane', 'worktree-disk-savings', 'Last opened 10:23'],
+      ['pin', 'offline-collapse', 'Pinned · Parsa-DevBox'],
+    ]);
+  });
+
+  it('says the computer most Panes are on is offline in place of counts, and keeps its pins', () => {
+    const since = Date.parse('2026-11-30T09:40:00Z');
+    const menu = build({ computers: [{ feed: { ...devbox, offlineSince: since }, color: violet, history: null }, onMac] }).menu;
+    expect(menu[0]).toMatchObject({ icon: 'offline', title: 'Parsa-DevBox is offline', subtitle: 'Last heard 09:40' });
+    // Its approval can't be answered, so it is left out; its pins stay.
+    expect(menu.some(item => item.icon === 'approval')).toBe(false);
+    expect(menu.filter(item => item.icon === 'pin').map(item => item.title)).toEqual(['worktree-disk-savings', 'offline-collapse']);
+  });
+
+  it('says to pair a computer when none is saved, and offers New Pane alone before the first read', () => {
+    expect(build({ computers: [] }).menu).toEqual([{ id: 'pane://home', icon: 'pair', status: null, title: 'Pair a computer', subtitle: null, label: 'Pair a computer', link: 'pane://home' }]);
+    const loading = build({ computers: [{ feed: { key: 'devbox', name: 'Parsa-DevBox', snapshot: undefined }, color: violet, history: null }] });
+    expect(loading.menu).toEqual([expect.objectContaining({ icon: 'new', title: 'New Pane', subtitle: 'On Parsa-DevBox', link: 'pane://new?host=devbox' })]);
+  });
+
+  it('creates New Pane on the computer New was last used on, never one paired read only', () => {
+    const quiet = (key: string, name: string, readOnly = false): WidgetComputer => ({ feed: { key, name, snapshot: { projects: [] } }, color: violet, history: null, ...(readOnly ? { readOnly } : {}) });
+    const newOf = (over: Partial<Parameters<typeof buildWidgetSnapshot>[0]>) => build(over).menu.find(item => item.icon === 'new')?.link;
+    expect(newOf({ computers: [quiet('a', 'A'), quiet('b', 'B')], lastNew: 'b' })).toBe('pane://new?host=b');
+    expect(newOf({ computers: [quiet('a', 'A'), quiet('b', 'B')], lastNew: 'gone' })).toBe('pane://new?host=a');
+    expect(newOf({ computers: [quiet('a', 'A', true), quiet('b', 'B')], lastNew: 'a' })).toBe('pane://new?host=b');
+    expect(newOf({ computers: [quiet('a', 'A', true)] })).toBeUndefined();
+  });
+});
+
+describe('the Live Activity\'s part of the snapshot', () => {
+  const approve = (over: Partial<NotifyItem> & { compact?: unknown } = {}): NotifySharedState => ({
+    machine: 'host', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [],
+    items: [{ id: 'q-2', ui: 'approve', state: 'waiting', createdAt: NOW - 2 * 60_000, title: 'Run migration 0042 on the staging database before the deploy window closes?', context: 'It adds a column.\nSecond line.', source: { name: 'rate-limit-retries', agent: 'Claude' }, ...over }] as NotifyItem[],
+  });
+  const withNotify = (state: NotifySharedState, over: Partial<WidgetComputer> = {}): WidgetComputer => ({ feed: { ...devbox, snapshot: { ...devboxSnapshot, notify: state } }, color: violet, history: null, ...over });
+
+  it('counts only the computers that answered, and names the ones that did not', () => {
+    // The MacBook is offline: its relay-reconnect Pane is in Home's All panes, not in the board's.
+    expect(build().counts.all).toBe(7);
+    expect(build().live).toMatchObject({ counts: { all: 6, needs: 2, working: 2, pinned: 2 }, offline: [{ name: 'Parsas-MacBook-Pro', since: '09:40' }] });
+  });
+
+  it('gives the board the working Pane longest without news', () => {
+    // worktree-disk-savings (active now) and widget-mockups (a minute ago) work; release-notes is paused.
+    expect(build().live.longest).toMatchObject({ name: 'widget-mockups', at: NOW - 60_000, link: 'pane://pane/mockups?host=devbox' });
+  });
+
+  it('marks an Approve/Deny approval on a reachable computer as answerable, with its version and small text', () => {
+    const [question] = build({ computers: [withNotify(approve({ version: 3 }))] }).waiting;
+    expect(question).toMatchObject({ answerable: true, revision: 3, headline: 'Run migration 0042 on the staging…', subhead: 'It adds a column.' });
+    // The watch is sent the buttons but not `revision`, so each button's value names the version.
+    expect(question?.quick.map(answer => answer.value)).toEqual(['deny::v3', 'approve::v3']);
+    expect(question?.options.map(answer => answer.value)).toEqual(['approve::v3', 'deny::v3']);
+    expect([...(question?.headline ?? '')].length).toBeLessThanOrEqual(40);
+  });
+
+  it('uses the agent\'s own small text when its computer sends it (D-28)', () => {
+    const [question] = build({ computers: [withNotify(approve({ compact: { headline: 'Run migration 0042?', subhead: 'Adds one column' } }))] }).waiting;
+    expect(question).toMatchObject({ headline: 'Run migration 0042?', subhead: 'Adds one column' });
+  });
+
+  it('is not answerable from a read-only or offline computer, or with anything but two one-tap answers', () => {
+    const one = (computer: WidgetComputer) => build({ computers: [computer] }).waiting[0]?.answerable;
+    expect(one(withNotify(approve(), { readOnly: true }))).toBe(false);
+    // An offline computer's questions are not listed at all, so none of them can be answered.
+    expect(one(withNotify(approve(), { feed: { ...devbox, offlineSince: NOW - 60_000, snapshot: { ...devboxSnapshot, notify: approve() } } }))).toBeFalsy();
+    expect(one(withNotify(approve({ ui: 'options', choices: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] })))).toBe(false);
+    expect(one(withNotify(approve({ ui: 'options', choices: [{ label: 'Ship' }, { label: 'Hold' }] })))).toBe(true);
+  });
+});
+
+describe('button words for two-button surfaces', () => {
+  it('gives a two-choice question\'s buttons the agent\'s short words, or the cut-down ones (D-28)', () => {
+    const state: NotifySharedState = {
+      machine: 'host', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [],
+      items: [{ id: 'q-3', ui: 'options', state: 'waiting', createdAt: NOW - 60_000, title: 'Which?', source: { name: 's', agent: 'Claude' },
+        choices: [{ label: 'Ship it to production now', short: 'Ship', recommended: true }, { label: 'Hold the release, until Monday' }] }] as NotifyItem[],
+    };
+    const [question] = build({ computers: [{ feed: { ...devbox, snapshot: { ...devboxSnapshot, notify: state } }, color: violet, history: null }] }).waiting;
+    expect(question?.quick).toEqual([
+      { label: 'Hold the release, until Monday', value: 'choice:Hold the release, until Monday::v1', short: 'Hold the' },
+      { label: 'Ship it to production now', value: 'choice:Ship it to production now::v1', recommended: true, short: 'Ship' },
+    ]);
+  });
+});
+
+describe('the short text of the six real cards (C4, V-P3)', () => {
+  const asPosted = (fixture: Fixture, id: string): NotifyItem => ({
+    id, ui: 'options', state: 'waiting', createdAt: NOW - 60_000, source: { name: 'launch-d', agent: 'Claude' }, ...fixture.card,
+  }) as NotifyItem;
+  const snapshotOf = (items: NotifyItem[]) => build({ computers: [{ feed: { ...devbox, snapshot: { ...devboxSnapshot, notify: { machine: 'host', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [], items } } }, color: violet, history: null }] });
+  const approvalFor = (snapshot: WidgetSnapshot, id: string) => snapshot.waiting.find(row => row.id === `devbox:question:${id}`);
+
+  for (const [qn, fixture] of Object.entries(FIXTURES) as [string, Fixture][]) {
+    it(`${qn} as posted: the cut-down headline where the widgets draw the question, the whole title beside it`, () => {
+      const snapshot = snapshotOf([asPosted(fixture, qn)]);
+      expect(snapshot.version).toBe(1);
+      expect(approvalFor(snapshot, qn)).toMatchObject({
+        question: fixture.cut.headline, headline: fixture.cut.headline, title: fixture.card.title,
+        subhead: fixture.cut.subhead, words: fixture.cut.words, open: fixture.cut.open,
+      });
+    });
+
+    it(`${qn} with the agent's text: the agent's headline, subhead and words`, () => {
+      const row = approvalFor(snapshotOf([{ ...asPosted(fixture, qn), ...withAgentText(fixture) } as NotifyItem]), qn);
+      expect(row).toMatchObject({ question: fixture.agent.headline, title: fixture.card.title, subhead: fixture.agent.subhead, open: fixture.cut.open });
+      expect(row?.words).toEqual(fixture.agent.words ?? fixture.cut.words);
+    });
+  }
+
+  it('gives the Watch two words and two full labels for Q-3 and Q-2, and nothing to answer for Q-13', () => {
+    const snapshot = snapshotOf(['Q-3', 'Q-2', 'Q-13'].map(qn => ({ ...asPosted(FIXTURES[qn as keyof typeof FIXTURES], qn), ...withAgentText(FIXTURES[qn as keyof typeof FIXTURES]) } as NotifyItem)));
+    const buttons = (qn: string) => approvalFor(snapshot, qn)?.quick.map(answer => [answer.short ?? answer.label, answer.label]);
+    expect(buttons('Q-3')).toEqual([['Merge', 'Merge #1843'], ['Hold', 'Hold']]);
+    expect(buttons('Q-2')).toEqual([['Added', 'Added them'], ['Later', 'Later']]);
+    expect(buttons('Q-13')).toEqual([]);
+  });
+
+  it('gives the hold menu the headline, not the whole title', () => {
+    const snapshot = snapshotOf([{ ...asPosted(FIXTURES['Q-13'], 'Q-13'), ...withAgentText(FIXTURES['Q-13']) } as NotifyItem]);
+    expect(snapshot.menu.find(item => item.icon === 'approval')).toMatchObject({ title: 'Merge the desktop launch animation?', link: 'pane://approval/Q-13?host=devbox' });
+  });
+
+  it('keeps a Pane waiting in its terminal as it was, with no words or Open label', () => {
+    expect(build().waiting.find(row => row.kind === 'terminal')).toMatchObject({ question: 'Waiting in its terminal', title: 'Waiting in its terminal', words: [], open: null });
   });
 });

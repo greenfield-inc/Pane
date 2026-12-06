@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 /** How one widget is drawn. The person picks it per widget (see [WidgetAppearanceActivity]). */
-internal enum class Appearance(val key: String) {
+internal enum class Appearance(override val key: String) : WidgetChoice {
   /** Follows the phone: its light or dark theme and its wallpaper colours, on a see-through surface. */
   System("system"),
 
@@ -21,40 +21,47 @@ internal enum class Appearance(val key: String) {
 /** The appearance of the widget being drawn. [Ink] and [Palette] read it to pick their colours. */
 internal val LocalAppearance = compositionLocalOf { Appearance.System }
 
-/**
- * Each placed widget's pick, kept by the widget's own id in the app's preferences. A widget with
- * no pick, which includes every widget placed before the setting existed, is System.
- */
-internal object AppearanceStore {
-  private const val PREFERENCES = "pane-widget-appearance"
-  private const val PREFIX = "widget."
+/** One choice a widget's settings offer, saved under [key]. */
+internal interface WidgetChoice {
+  val key: String
+}
 
-  private val saved = MutableStateFlow<Map<Int, Appearance>>(emptyMap())
+/**
+ * Each placed widget's pick of one setting, kept by the widget's own id in the app's preferences
+ * file [preferencesName]. A widget with no pick, which includes every widget placed before the
+ * setting existed, gets [default].
+ */
+internal open class WidgetPicks<T : WidgetChoice>(
+  private val preferencesName: String,
+  private val choices: List<T>,
+  val default: T,
+) {
+  private val saved = MutableStateFlow<Map<Int, T>>(emptyMap())
 
   /** The picks by widget id. A widget on screen draws from this, so a new pick redraws it at once. */
-  val picks: StateFlow<Map<Int, Appearance>> = saved
+  val picks: StateFlow<Map<Int, T>> = saved
 
   private fun preferences(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    context.applicationContext.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
 
   /** Reads the picks from the phone's storage. */
   fun load(context: Context) {
-    val picks = mutableMapOf<Int, Appearance>()
+    val picks = mutableMapOf<Int, T>()
     for ((name, value) in preferences(context).all) {
       val widgetId = name.removePrefix(PREFIX).toIntOrNull() ?: continue
-      picks[widgetId] = Appearance.entries.firstOrNull { it.key == value } ?: continue
+      picks[widgetId] = choices.firstOrNull { it.key == value } ?: continue
     }
     saved.value = picks
   }
 
-  fun of(context: Context, widgetId: Int): Appearance {
+  fun of(context: Context, widgetId: Int): T {
     load(context)
-    return saved.value[widgetId] ?: Appearance.System
+    return saved.value[widgetId] ?: default
   }
 
-  fun save(context: Context, widgetId: Int, appearance: Appearance) {
-    preferences(context).edit().putString(PREFIX + widgetId, appearance.key).apply()
-    saved.update { it + (widgetId to appearance) }
+  fun save(context: Context, widgetId: Int, choice: T) {
+    preferences(context).edit().putString(PREFIX + widgetId, choice.key).apply()
+    saved.update { it + (widgetId to choice) }
   }
 
   /** Drops the picks of widgets the person removed from the home screen. */
@@ -64,4 +71,11 @@ internal object AppearanceStore {
     editor.apply()
     saved.update { it - widgetIds.toSet() }
   }
+
+  private companion object {
+    const val PREFIX = "widget."
+  }
 }
+
+/** Each placed widget's [Appearance]. */
+internal object AppearanceStore : WidgetPicks<Appearance>("pane-widget-appearance", Appearance.entries, Appearance.System)

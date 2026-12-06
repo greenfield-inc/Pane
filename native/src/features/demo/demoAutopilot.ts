@@ -4,7 +4,16 @@ import type { ChatTabSend, ChatTabView } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
+import { isPdfFile } from '@shared/utils/documentFile';
+
+import { DEMO_BINARY_DOCS } from './demoBinaryDocs';
+
 const MINUTE = 60_000;
+
+/** How many bytes a base64 string holds. */
+function base64Size(data: string): number {
+  return Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+}
 const DEMO_AUTOPILOT_PANEL = '__autopilot_panel_demo';
 const RUN_FOLDER = '/Users/you/.pane/autopilot/runs/demo';
 const PLAN_FOLDER = '/Users/you/code/storefront/tmp/plans/dark-mode';
@@ -27,6 +36,8 @@ export function demoAutopilotItems(now: number, session: DemoSessionRef): Notify
       ],
       links: [
         { label: 'cover-sheet.html', path: `${PLAN_FOLDER}/cover-sheet.html` },
+        { label: 'Color terms PDF', path: `${PLAN_FOLDER}/color-terms.pdf` },
+        { label: 'Brand assets', path: `${PLAN_FOLDER}/brand-assets.zip` },
         { label: 'Test build', url: 'http://localhost:5173/' },
       ],
       source: fromPlanner,
@@ -97,7 +108,7 @@ export class DemoAutopilot {
       case 'autopilot:go-on': return this.setState('running');
       // The demo has no Sentinel calls to sum up.
       case 'autopilot:opened': return toJson(this.snapshot());
-      case 'autopilot:read-doc': return toJson(this.readDoc(String(first)));
+      case 'autopilot:read-doc': return toJson(this.readDoc(String(first), typeof second === 'object' && second !== null && 'bytes' in second && second.bytes === true));
       case 'chat-tab:get': return toJson(this.view());
       case 'chat-tab:history': return [];
       case 'chat-tab:send': return toJson(this.send(second as ChatTabSend));
@@ -174,8 +185,15 @@ export class DemoAutopilot {
     return toJson(this.snapshot());
   }
 
-  private readDoc(path: string): AutopilotDocument {
+  private readDoc(path: string, bytes: boolean): AutopilotDocument {
     const name = path.split('/').pop() ?? path;
+    const data = DEMO_BINARY_DOCS[name];
+    if (data) {
+      const size = base64Size(data);
+      // As a computer answers: a PDF with its bytes, any other file with them only when asked.
+      if (isPdfFile(name)) return { kind: 'pdf', path, size, data };
+      return bytes ? { kind: 'file', path, size, data } : { kind: 'file', path, size };
+    }
     const html = DEMO_DOCS[name];
     return html ? { kind: 'html', url: `file://${path}`, path, html } : { kind: 'missing', path, message: `There is no file at ${path} in the demo.` };
   }

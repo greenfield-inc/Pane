@@ -46,7 +46,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   const notify = useNotifyShared();
   const autopilot = useAutopilot();
   const item = autopilotItems(autopilot.data, notify.data?.items).find(candidate => candidate.id === notifyId);
-  const answer = useDecisionAnswer(notifyId, backToChat);
+  const answer = useDecisionAnswer(notifyId, item, backToChat);
   const model = item ? decisionModel(item) : undefined;
   const sort = useApprovalSort(state => state.sort);
   const position = itemPosition(autopilot.data, notifyId, approvalOrder(notify.data, sort));

@@ -72,6 +72,8 @@ interface OrchestrationSessionRecord {
   /** Set while the Session's chat and every Pane in it are paused. */
   paused?: PausedMark;
   agent: RunpaneAgent;
+  /** The Agent Farm profile the Session's agent runs (`pane/claude` is Claude on its own) and its plugin's content hash; absent for a Session that starts its agent directly. */
+  agentProfile?: { ref: string; hash: string };
   internalSessionId: string;
   /** Each agent's Session panel id, keyed by agent id; older Pane versions send fewer agents. */
   panelIds: JsonObject;
@@ -876,7 +878,7 @@ interface PanelCreateRequest {
   type?: 'terminal' | 'chat';
   tool?: PaneToolSpec;
   /** A chat tab: a plain agent, or an Agent Farm profile with its launch arguments. */
-  chat?: { agent?: string; profile?: string; args?: Record<string, string>; initialInput?: string; title?: string };
+  chat?: { agent?: string; profile?: string; args?: Record<string, string>; parent?: string; initialInput?: string; title?: string };
   /** A native session id the new tab resumes, as panes adopt --resume. */
   resume?: string;
   noFocus?: boolean;
@@ -1585,6 +1587,7 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   isPinned: boundary.optional(boundary.boolean),
   paused: boundary.optional(pausedMarkSchema),
   agent: agentSchema,
+  agentProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, hash: boundary.string })),
   internalSessionId: boundary.nonEmptyString,
   panelIds: boundary.jsonObject,
   launchCommand: boundary.optional(boundary.string),
@@ -4028,7 +4031,7 @@ export async function runReport(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   const summaryPath = parsed.summaryFile !== undefined && parsed.summaryFile !== '-'
     ? path.resolve(parsed.summaryFile)
     : undefined;
-  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions);
+  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions, { headline: parsed.notifyHeadline, subhead: parsed.notifySubhead });
   const result = await invokeDaemon('runpane:report', [{
     ...identity,
     state: parsed.reportState,
@@ -4604,6 +4607,7 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
   }
   const source = parsed.source === 'user' || parsed.source === 'agent' ? parsed.source : undefined;
   if (parsed.launchArgs && !parsed.agentFarm) throw new Error('--arg is a launch argument for --agent-farm; pass --agent-farm <profile> too.');
+  if (parsed.agentFarmParent && !parsed.agentFarm) throw new Error('--parent is the Agent Farm parent token of a linked agent; pass --agent-farm <profile> too, or run the link\'s command with --tool-command.');
   if (parsed.chat || parsed.agentFarm) {
     if (parsed.toolCommand) throw new Error('A chat tab runs its agent over ACP, so it takes --agent or --agent-farm, not --tool-command.');
     const agent = parsed.chatAgent ?? parsed.agent;
@@ -4614,6 +4618,7 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
     if (agent) chat.agent = agent;
     if (parsed.agentFarm) chat.profile = parsed.agentFarm;
     if (parsed.launchArgs) chat.args = parsed.launchArgs;
+    if (parsed.agentFarmParent) chat.parent = parsed.agentFarmParent;
     if (initialInput) chat.initialInput = initialInput;
     if (parsed.title) chat.title = parsed.title;
     return {

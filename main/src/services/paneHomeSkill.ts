@@ -427,7 +427,10 @@ the person itself, and an orchestrator never uses \`AskUserQuestion\`.
   \`runpane report --state blocked --question '<question>'\`, with its options
   as \`--choices '<json>'\` or \`--questions '<json>'\` (the JSON \`notify\`
   takes), or with \`--summary-file <status file>\` when you keep one, after
-  writing the question in its \`needs_you\`. Never pack options into the
+  writing the question in its \`needs_you\`. Give it its phone text too
+  ("Phone text" above): \`--headline\` and \`--subhead\`, or in
+  \`needs_you\` a \`compact\` (\`{"headline": "…", "subhead": "…"}\`) and
+  each long option as \`{"label": "…", "short": "…"}\`. Never pack options into the
   question as "(A / B)": Pane refuses that and shows nothing (a unit
   reads as options too: write "in requests per second", not
   "(requests / second)"). Start the
