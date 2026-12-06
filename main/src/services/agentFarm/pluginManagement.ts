@@ -1,11 +1,11 @@
 import { execFile } from 'child_process';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import yaml from 'js-yaml';
-import { reasonOf } from '../../../../shared/paneError';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { sourceLabel, type PluginManagement, type PluginMigrationMove, type PluginSource } from '../../../../shared/types/pluginManagement';
 import type { ProfileSyncRecord } from '../../../../shared/types/profileSync';
 import { boundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
@@ -63,6 +63,8 @@ export interface PluginManagementContext {
   bundle?: BundledAgentFarm | null;
   git?: GitRunner;
   log?: (message: string) => void;
+  /** Whether the Profiles switch is still on: a fork is published only while it is (review). */
+  stillOn?: () => boolean;
 }
 
 /** A fork's Git directory. */
@@ -73,9 +75,11 @@ export function forkGitDir(configRoot: string, plugin: string): string {
 const receiptSchema = boundary.object({
   version: boundary.string,
   source: boundary.optional(boundary.object({ repository: boundary.optional(boundary.string), commit: boundary.optional(boundary.string), path: boundary.optional(boundary.string) })),
+  checksums: boundary.optional(boundary.record(boundary.string)),
 });
 
-type Receipt = { version: string; source?: { repository?: string; commit?: string; path?: string } };
+/** An Agent Farm receipt: the installed version, where it came from, and the SHA-256 of each file it installed. */
+type Receipt = { version: string; source?: { repository?: string; commit?: string; path?: string }; checksums?: Record<string, string> };
 
 async function readReceipt(configRoot: string, plugin: string): Promise<Receipt | undefined> {
   try { return decodeOptionalBoundary(JSON.parse(await fs.readFile(path.join(configRoot, '.plugins', `${plugin}.json`), 'utf8')), receiptSchema); }
@@ -118,6 +122,45 @@ async function checkoutOf(git: GitRunner, configRoot: string, folder: string): P
   }
 }
 
+/** How many of a checkout's commits that changed the plugin's folder are compared with its receipt. */
+const CHECKOUT_HISTORY = 50;
+
+/**
+ * The commit of a checkout that holds exactly what was installed from it (review: the checkout may
+ * have moved on since): its plugin folder has the receipt's files and no others Agent Farm reads,
+ * each with the receipt's SHA-256 in its checked-out form. HEAD is tried first, then the most
+ * recent commits that changed the folder. Undefined when none matches: the base is then unknown.
+ */
+async function installedCommit(git: GitRunner, checkout: { top: string; commit: string; inside: string }, checksums: Record<string, string> | undefined): Promise<string | undefined> {
+  if (!checksums || !Object.keys(checksums).length) return undefined;
+  const { top, inside } = checkout;
+  const prefix = inside ? `${inside}/` : '';
+  const run = (args: string[]) => git(args, { cwd: top, isolated: false });
+  const changed = (await run(['log', '--format=%H', '-n', String(CHECKOUT_HISTORY), checkout.commit, '--', inside || '.'])).split('\n').map(line => line.trim()).filter(Boolean);
+  const hashes = new Map<string, string>();
+  for (const commit of new Set([checkout.commit, ...changed])) {
+    const blobs = new Map<string, string>();
+    for (const entry of (await run(['ls-tree', '-r', '-z', commit, '--', inside || '.'])).split('\0')) {
+      const match = /^\d+ \w+ ([0-9a-f]+)\t(.+)$/.exec(entry);
+      if (!match?.[2].startsWith(prefix)) continue;
+      const file = match[2].slice(prefix.length);
+      if (file === 'plugin.yaml' || SECTIONS.includes(file.split('/')[0])) blobs.set(file, match[1]);
+    }
+    if (blobs.size !== Object.keys(checksums).length) continue;
+    let same = true;
+    for (const [file, blob] of blobs) {
+      if (checksums[file] === undefined) { same = false; break; }
+      const key = `${blob} ${file}`;
+      // Checked out as the checkout does (line endings, filters), as Agent Farm copied it.
+      const hash = hashes.get(key) ?? createHash('sha256').update(await run(['cat-file', '--filters', `${commit}:${prefix}${file}`])).digest('hex');
+      hashes.set(key, hash);
+      if (hash !== checksums[file]) { same = false; break; }
+    }
+    if (same) return commit;
+  }
+  return undefined;
+}
+
 /** The version in a plugin.yaml, if it has one. */
 async function manifestVersion(file: string): Promise<string | undefined> {
   try { return decodeOptionalBoundary(yaml.load(await fs.readFile(file, 'utf8')), boundary.object({ version: boundary.string }))?.version; }
@@ -132,27 +175,41 @@ async function manifestVersion(file: string): Promise<string | undefined> {
  * checkout) is yours, with no source. An edited plugin becomes yours, with its base the version it
  * was installed at. Profiles listed are every profile it has now.
  */
-export async function classifyPlugin(context: PluginManagementContext, plugin: string, record: ProfileSyncRecord | undefined): Promise<Classified> {
+interface Provenance {
+  version: string;
+  bundled: boolean;
+  source?: PluginSource;
+  /** The source commit the installed files are known to come from: a fork's base commit. */
+  baseCommit?: string;
+  pristine?: Pristine;
+}
+
+/** Where an installed plugin came from, as its receipt and source show it now. */
+async function provenance(context: PluginManagementContext, plugin: string): Promise<Provenance> {
   const { configRoot } = context;
   const git = context.git ?? runGit;
   const receipt = await readReceipt(configRoot, plugin);
   const version = receipt?.version ?? '';
   const bundled = BUNDLED.includes(plugin);
-  // Pane's own plugin: your copy once sync recorded it as a save of files (an edit here, or one that arrived).
-  const edited = bundled ? record?.state === 'saved' : await installedState(configRoot, plugin) === 'edited';
   let source: PluginSource | undefined;
+  let baseCommit: string | undefined;
   let pristine: Pristine | undefined;
   const recorded = receipt?.source;
   if (recorded?.repository && recorded.commit) {
     source = recorded.path ? { repository: recorded.repository, commit: recorded.commit, path: recorded.path } : { repository: recorded.repository, commit: recorded.commit };
+    baseCommit = recorded.commit;
     pristine = { from: 'git', fetch: recorded.repository, commit: recorded.commit, path: recorded.path };
   } else if (recorded?.path) {
     const checkout = bundled ? undefined : await checkoutOf(git, configRoot, recorded.path);
     if (checkout) {
       const { inside } = checkout;
-      source = inside ? { repository: checkout.origin, commit: checkout.commit, path: inside } : { repository: checkout.origin, commit: checkout.commit };
+      // A path-only receipt names the folder, not the commit: the checkout's commit is the base only
+      // when it holds what was installed. Otherwise the origin still says whose it is, and the base is unknown.
+      baseCommit = await installedCommit(git, checkout, receipt?.checksums).catch(() => undefined);
+      const commit = baseCommit ?? checkout.commit;
+      source = inside ? { repository: checkout.origin, commit, path: inside } : { repository: checkout.origin, commit };
       // Read from the checkout itself, so no network is needed.
-      pristine = { from: 'git', fetch: checkout.top, commit: checkout.commit, path: inside || undefined };
+      if (baseCommit) pristine = { from: 'git', fetch: checkout.top, commit: baseCommit, path: inside || undefined };
     } else if (bundled) {
       source = { path: recorded.path };
     }
@@ -163,6 +220,28 @@ export async function classifyPlugin(context: PluginManagementContext, plugin: s
     if (version && await manifestVersion(path.join(folder, 'plugin.yaml')) === version) pristine = { from: 'bundle', folder };
     else if (pristine?.from !== 'git') pristine = undefined;
   }
+  return { version, bundled, source, baseCommit, pristine };
+}
+
+/**
+ * The pristine copy for a fork made after its plugin was classified (a pass that failed to make it,
+ * or a plugin that became yours on another computer): the same base the record names, so a retry
+ * gets the same two commits as a first pass. Undefined when the base can't be read again.
+ */
+export async function forkPristine(context: PluginManagementContext, plugin: string, management: PluginManagement): Promise<Pristine | undefined> {
+  const { base } = management;
+  if (!base) return undefined;
+  const { version, pristine } = await provenance(context, plugin);
+  if (pristine?.from === 'git') return pristine.commit === base.commit ? pristine : undefined;
+  if (pristine?.from === 'bundle') return base.version === version ? pristine : undefined;
+  return undefined;
+}
+
+export async function classifyPlugin(context: PluginManagementContext, plugin: string, record: ProfileSyncRecord | undefined): Promise<Classified> {
+  const { configRoot } = context;
+  const { version, bundled, source, baseCommit, pristine } = await provenance(context, plugin);
+  // Pane's own plugin: your copy once sync recorded it as a save of files (an edit here, or one that arrived).
+  const edited = bundled ? record?.state === 'saved' : await installedState(configRoot, plugin) === 'edited';
   if (!edited && (bundled || (source && 'repository' in source))) {
     const profiles = (await pluginFiles(path.join(configRoot, 'plugins', plugin)).catch(() => []))
       .map(file => /^profiles\/([a-z][a-z0-9_-]*)\.yaml$/.exec(file)?.[1]).filter((name): name is string => !!name);
@@ -174,7 +253,7 @@ export async function classifyPlugin(context: PluginManagementContext, plugin: s
     return { management: { managedBy: 'me' }, move: { plugin, reason: 'no-source' } };
   }
   const management: PluginManagement = { managedBy: 'me', source };
-  management.base = 'commit' in source ? { version, commit: source.commit } : { version };
+  management.base = baseCommit ? { version, commit: baseCommit } : { version };
   const from = bundled ? 'Pane' : sourceLabel(source);
   return { management, move: from ? { plugin, reason: 'edited', from } : { plugin, reason: 'edited' }, pristine };
 }
@@ -260,8 +339,9 @@ async function sectionFiles(root: string): Promise<string[]> {
  * Makes a fork's Git repository for a plugin you manage, if it has none (P-2): `forks/<plugin>.git`,
  * with the installed plugin folder as its work tree. With a pristine copy it starts with two commits,
  * the base as it was installed and then your files; without one (no source, or the source can't be
- * reached), with your files alone. The plugin's files aren't touched. Built aside and moved into
- * place, so a pass that stops halfway leaves no fork and the next one starts again. Returns whether
+ * reached), with your files alone. The plugin's files aren't touched. Built aside, index and all,
+ * checked that its filter works, and moved into place only then (and only while the Profiles switch
+ * is on), so a pass that stops halfway leaves no fork and the next one starts again. Returns whether
  * it made one; a failure is logged and left for the next pass.
  */
 export async function ensureFork(context: PluginManagementContext, plugin: string, management: PluginManagement, pristine?: Pristine): Promise<boolean> {
@@ -319,17 +399,45 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
     await commit(yours, base ? `Your edits to ${plugin}, kept when Profiles moved it to Mine` : `${plugin} as it was when Profiles moved it to Mine`);
     await run(['config', 'core.worktree', pluginRoot]);
     await run(['config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER]);
+    // Required: a Git that can't run the filter fails, never reports the checksums as your edit.
+    await run(['config', 'filter.pane-checksums.required', 'true']);
     await fs.mkdir(path.join(building, 'info'), { recursive: true });
     await fs.writeFile(path.join(building, 'info', 'attributes'), '/plugin.yaml filter=pane-checksums\n');
+    if (yourManifest !== undefined) {
+      // The filter must read the installed plugin.yaml as the commit has it, or the fork isn't published.
+      const filtered = (await git(['--git-dir', building, 'hash-object', '--path', 'plugin.yaml', path.join(pluginRoot, 'plugin.yaml')], { cwd: pluginRoot, isolated: true })).trim();
+      const committed = (await git(['--git-dir', building, 'rev-parse', 'HEAD:plugin.yaml'], { isolated: true })).trim();
+      if (filtered !== committed) {
+        throw new PaneError('PROFILES_FORK_FILTER', `Git's checksums filter read ${plugin}'s plugin.yaml as ${filtered.slice(0, 7)}, not the ${committed.slice(0, 7)} the fork committed.`, 'Check that sed runs in the shell Git uses; Pane tries again at the next start.');
+      }
+    }
+    // The fork's own index, made before it is published: it matches HEAD and the filter leaves the
+    // checksums out, so `git status` there shows only what changes after this.
+    await git(['--git-dir', building, 'read-tree', 'HEAD'], { isolated: true });
+    if (context.stillOn && !context.stillOn()) {
+      log(`[Profiles] The Profiles switch went off, so Pane didn't keep ${plugin}'s fork history; its files are unchanged.`);
+      return false;
+    }
     await fs.rename(building, gitDir);
-    // The fork's own index matches its HEAD and the filter leaves checksums out, so `git status` there
-    // shows only what changes after this.
-    await git(['--git-dir', gitDir, 'read-tree', 'HEAD'], { isolated: true });
     return true;
   } catch (error) {
     log(`[Profiles] Pane couldn't make ${plugin}'s fork history in ${gitDir} (${reasonOf(error)}); its files are unchanged, and it tries again at the next start.`);
     return false;
   } finally {
     await fs.rm(build, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Gives a published fork its index back when it has none (made by a Pane that published first and
+ * stopped before writing it): without one, Git reads every committed file as deleted.
+ */
+export async function repairFork(context: PluginManagementContext, plugin: string): Promise<void> {
+  const gitDir = forkGitDir(context.configRoot, plugin);
+  if (await fs.stat(path.join(gitDir, 'index')).then(() => true, () => false)) return;
+  try {
+    await (context.git ?? runGit)(['--git-dir', gitDir, 'read-tree', 'HEAD'], { isolated: true });
+  } catch (error) {
+    (context.log ?? ((message: string) => console.warn(message)))(`[Profiles] Pane couldn't write ${plugin}'s fork index in ${gitDir} (${reasonOf(error)}); it tries again at the next start.`);
   }
 }

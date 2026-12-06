@@ -779,6 +779,10 @@ The first full refresh with the switch on classifies every plugin once
 - anything else (made in Pane, which stages under `agent-farm/drafts/`; a plain
   folder; uncommitted files in someone's checkout) is yours;
 - an edited plugin becomes yours, with its `base` the version it was installed at.
+  For a plugin installed from a checkout, the base commit is the one whose files
+  match the receipt's checksums (HEAD, or one of the last 50 commits that changed
+  the folder), since the checkout may have moved on since; with no match the
+  origin still names the source and the base has no commit.
 
 A plugin that becomes yours gets a fork at `<PANE_DIR>/agent-farm/forks/<plugin>.git`
 whose work tree is the installed plugin folder: one commit of the pristine
@@ -787,11 +791,17 @@ read-only, 30 s) and one of your files, so `git diff HEAD~1` shows only your
 edit. Commits store `plugin.yaml` without the pack's `checksums`, while the
 installed file keeps them. The fork's own config gives `/plugin.yaml` a clean
 filter (`filter.pane-checksums.clean`, a `sed` that drops the `checksums:` block,
-in `info/attributes`), so plain `git status` and `git diff` there show only what
+in `info/attributes`; marked `required`, so a Git that can't run it fails instead
+of showing the checksums as an edit), so plain `git status` and `git diff` there show only what
 changed after the fork was made: an edit to `plugin.yaml` counts, a rewritten
 checksum never does. Code that reads a fork uses Git as it is, with no helper of
 its own. If the pristine version can't be fetched
-the fork starts from your files alone. Nothing installed changes, no update is
+the fork starts from your files alone. A fork is built aside, with its index and
+a check that the filter reads the installed `plugin.yaml` as committed, and moved
+into place only then, and only while the switch is on: turning Profiles off
+mid-pass stops it before the next fork, the notice and `sync.json`. A fork a
+pass failed to make is made at a later refresh from the base its record names,
+so it gets the same two commits. Nothing installed changes, no update is
 installed, and the change is written without a new save time, so it doesn't
 sync by itself. The Profiles tab shows one notice listing the plugins that
 moved to Mine until you dismiss it.

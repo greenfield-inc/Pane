@@ -1,5 +1,5 @@
 import { execFile } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { promisify } from 'util';
@@ -307,6 +307,117 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
     expect(snapshot(plugin)).toEqual(before);
     expect((await new ProfileEditor({ paneDir, machine: () => 'studio', bundle }).list()).migration).toEqual({ moved: [{ plugin: 'greenfield', reason: 'edited', from: 'Pane' }] });
   }, 60_000);
+
+  it('a fork a failed pass didn\'t make is made later from the same base: two commits (review)', async () => {
+    const { paneDir, configRoot, editedCommit } = await fixture();
+    const failing: GitRunner = async (args, options) => {
+      if (args.includes('commit')) throw new Error('disk full');
+      return runGit(args, options);
+    };
+    await host(paneDir, { git: failing }).migrate();
+    expect((await readProfileSync(configRoot)).plugins.support).toMatchObject({ managedBy: 'me', base: { commit: editedCommit } });
+    expect(existsSync(forkGitDir(configRoot, 'support'))).toBe(false);
+    await host(paneDir).migrate();
+    const fork = forkGitDir(configRoot, 'support');
+    expect(await commitCount(fork)).toBe(2);
+    expect((await runGit(['--git-dir', fork, 'diff', '--name-only', 'HEAD~1', 'HEAD'], { isolated: true })).trim()).toBe('agents/overseer.md');
+    expect(await runGit(['--git-dir', fork, 'log', '-1', '--format=%s', 'HEAD~1'], { isolated: true })).toContain(editedCommit.slice(0, 7));
+  }, 90_000);
+
+  it('publishes a fork only with its index, and gives a published fork without one its index back (review)', async () => {
+    const { paneDir, configRoot } = await fixture();
+    const noIndex: GitRunner = async (args, options) => {
+      if (args.includes('read-tree')) throw new Error('index write failed');
+      return runGit(args, options);
+    };
+    await host(paneDir, { git: noIndex }).migrate();
+    expect(existsSync(forkGitDir(configRoot, 'support'))).toBe(false);
+    await host(paneDir).migrate();
+    const fork = forkGitDir(configRoot, 'support');
+    expect(existsSync(path.join(fork, 'index'))).toBe(true);
+    // A fork published by a Pane that stopped before writing its index.
+    rmSync(path.join(fork, 'index'));
+    await host(paneDir).migrate();
+    expect(await runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).toBe('');
+  }, 90_000);
+
+  it('a fork from a checkout that moved on takes the installed commit as its base, or none when no commit matches (review)', async () => {
+    const paneDir = tempDir();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    const makeCheckout = async (name: string) => {
+      const checkout = path.join(tempDir(), name);
+      writeFiles(checkout, pluginFiles(name, 'APPLE'));
+      await git(checkout, ['init', '-q', '--initial-branch=main']);
+      await git(checkout, ['remote', 'add', 'origin', `https://github.com/someone/${name}.git`]);
+      await git(checkout, ['add', '-A']);
+      await git(checkout, ['commit', '-q', '--no-verify', '-m', 'A']);
+      return checkout;
+    };
+    // Installed at A, edited, then the checkout moved on to B.
+    const moved = await makeCheckout('moved');
+    const installedAt = (await git(moved, ['rev-parse', 'HEAD'])).trim();
+    await agentFarm(paneDir, ['plugin', 'install', moved]);
+    writeFileSync(path.join(moved, 'skills', 'refunds', 'SKILL.md'), '---\nname: refunds\ndescription: Refund tickets\n---\n\nRefunds, upstream B.\n');
+    await git(moved, ['commit', '-q', '--no-verify', '-am', 'B']);
+    // Installed with an uncommitted change, so no commit holds what was installed.
+    const loose = await makeCheckout('loose');
+    writeFileSync(path.join(loose, 'skills', 'refunds', 'SKILL.md'), '---\nname: refunds\ndescription: Refund tickets\n---\n\nRefunds, uncommitted.\n');
+    await agentFarm(paneDir, ['plugin', 'install', loose]);
+    for (const name of ['moved', 'loose']) {
+      const writer = path.join(configRoot, 'plugins', name, 'agents', 'overseer.md');
+      writeFileSync(writer, readFileSync(writer, 'utf8').replace('Marker: APPLE', 'Marker: MINE'));
+    }
+    await host(paneDir).migrate();
+    const records = (await readProfileSync(configRoot)).plugins;
+    expect(records.moved).toMatchObject({ managedBy: 'me', source: { repository: 'https://github.com/someone/moved.git', commit: installedAt }, base: { version: '0.1.10', commit: installedAt } });
+    const fork = forkGitDir(configRoot, 'moved');
+    expect(await commitCount(fork)).toBe(2);
+    // Only your edit: upstream's B isn't read as you undoing it.
+    expect((await runGit(['--git-dir', fork, 'diff', '--name-only', 'HEAD~1', 'HEAD'], { isolated: true })).trim()).toBe('agents/overseer.md');
+    expect(records.loose).toMatchObject({ managedBy: 'me', source: { repository: 'https://github.com/someone/loose.git' }, base: { version: '0.1.10' } });
+    expect(records.loose?.base?.commit).toBeUndefined();
+    expect(await commitCount(forkGitDir(configRoot, 'loose'))).toBe(1);
+  }, 90_000);
+
+  it('stops when the Profiles switch goes off mid-pass: no more forks, no notice, sync.json untouched (review)', async () => {
+    const { paneDir, configRoot } = await fixture();
+    let on = true;
+    // The switch goes off while the edited plugin's base is being fetched.
+    const gated: GitRunner = async (args, options) => {
+      if (args.includes('fetch')) on = false;
+      return runGit(args, options);
+    };
+    await host(paneDir, { enabled: () => on, git: gated }).migrate();
+    expect(existsSync(forkGitDir(configRoot, 'support'))).toBe(false);
+    expect(existsSync(path.join(configRoot, 'sync.json'))).toBe(false);
+    expect(existsSync(path.join(configRoot, 'plugin-management.json'))).toBe(false);
+    on = true;
+    await host(paneDir, { enabled: () => on }).migrate();
+    expect(await commitCount(forkGitDir(configRoot, 'support'))).toBe(2);
+    expect((await new ProfileEditor({ paneDir, machine: () => 'studio', bundle }).list()).migration?.moved.map(move => move.plugin).sort()).toEqual(['standup', 'support']);
+  }, 90_000);
+
+  it('makes no fork when its checksums filter can\'t run, and a fork whose filter fails says so (review)', async () => {
+    const { paneDir, configRoot } = await fixture();
+    const logs: string[] = [];
+    const broken: GitRunner = async (args, options) => {
+      const at = args.indexOf('filter.pane-checksums.clean');
+      return runGit(at < 0 ? args : [...args.slice(0, at + 1), 'false'], options);
+    };
+    await new ProfileSyncHost({ paneDir, machine: () => 'a-id', name: () => 'studio', bundle, git: broken, log: message => logs.push(message) }).migrate();
+    expect(existsSync(forkGitDir(configRoot, 'support'))).toBe(false);
+    expect(logs.join('\n')).toContain('couldn\'t make support\'s fork history');
+    await host(paneDir).migrate();
+    const fork = forkGitDir(configRoot, 'support');
+    expect(await runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).toBe('');
+    // Later, a Git that can't run the filter fails loudly instead of showing the checksums as an edit.
+    await runGit(['--git-dir', fork, 'config', 'filter.pane-checksums.clean', 'false'], { isolated: true });
+    // Touched, not changed: Git must read it through the filter again.
+    const manifest = path.join(configRoot, 'plugins', 'support', 'plugin.yaml');
+    utimesSync(manifest, new Date(), new Date(Date.now() + 5_000));
+    await expect(runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).rejects.toThrow(/pane-checksums/);
+    await expect(runGit(['--git-dir', fork, 'diff'], { isolated: true })).rejects.toThrow(/pane-checksums/);
+  }, 90_000);
 
   it('Restore makes Pane\'s plugin managed by it again', async () => {
     const configRoot = tempDir();

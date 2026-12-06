@@ -42,7 +42,7 @@ import {
   type BundledAgentFarm,
 } from './bundledAgentFarm';
 import { agentFarmReason, checkRelative, writeAtomic } from './profileEditor';
-import { classifyPlugin, ensureFork, forkGitDir, type GitRunner } from './pluginManagement';
+import { classifyPlugin, ensureFork, forkGitDir, forkPristine, repairFork, type GitRunner } from './pluginManagement';
 import { migrationRan, recordMigration } from './pluginMigrationState';
 import { readProfileSync, writeProfileSync, type ProfileSyncFileData } from './profileSyncFile';
 
@@ -466,7 +466,8 @@ export class ProfileSyncHost {
     }
     // Who manages each plugin (T-164 P-15) is worked out on a full refresh, so the first pass sees every plugin.
     if (!only && await this.classifyUnlocked(data, names)) changed = true;
-    if (changed) await writeProfileSync(this.configRoot, data);
+    // The switch can go off while a pass waits on Git: then sync.json stays as it was (review).
+    if (changed && this.on()) await writeProfileSync(this.configRoot, data);
     return data;
   }
 
@@ -478,11 +479,13 @@ export class ProfileSyncHost {
    * in Pane, add nothing to it. Nothing installs, and no plugin file changes. Returns whether a record changed.
    */
   private async classifyUnlocked(data: ProfileSyncFileData, names: string[]): Promise<boolean> {
-    const context = { configRoot: this.configRoot, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, git: this.options.git, log: this.options.log };
+    const context = { configRoot: this.configRoot, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, git: this.options.git, log: this.options.log, stillOn: () => this.on() };
     const firstPass = !await migrationRan(this.configRoot);
     const moved: PluginMigrationMove[] = [];
     let changed = false;
     for (const name of names) {
+      // Turned off mid-pass: no more forks, no notice; the next pass on starts where this one stopped.
+      if (!this.on()) return false;
       const record = data.plugins[name];
       if (!record || record.state === 'deleted') continue;
       if (record.managedBy === undefined) {
@@ -492,10 +495,16 @@ export class ProfileSyncHost {
         if (move && firstPass) moved.push(move);
         if (management.managedBy === 'me') await ensureFork(context, name, management, pristine);
       } else if (record.managedBy === 'me' && !await present(forkGitDir(this.configRoot, name))) {
-        // A plugin that became yours elsewhere (it arrived from another computer) starts its history here.
-        await ensureFork(context, name, managementOf(record));
+        // A fork an earlier pass failed to make, or a plugin that became yours elsewhere (it arrived
+        // from another computer), starts its history here, from the base its record names when that
+        // can still be read: a retry keeps the two commits a first pass makes (review).
+        const management = managementOf(record);
+        await ensureFork(context, name, management, await forkPristine(context, name, management));
+      } else if (record.managedBy === 'me') {
+        await repairFork(context, name);
       }
     }
+    if (!this.on()) return false;
     if (firstPass) await recordMigration(this.configRoot, moved, this.now());
     return changed;
   }
