@@ -38,6 +38,24 @@ test('Enter continues a bullet list, Tab indents it, and Enter on an empty bulle
   await expect.poll(() => sent(page)).toEqual(['Plan:\n- first\n  - second\n- third\nThanks']);
 });
 
+test('Enter over a selected word in a bullet continues the list and sends nothing (review F-1)', async ({ page }) => {
+  await open(page, `status=1&width=${width()}`);
+  await input(page).fill('- draft for editing');
+  await input(page).evaluate((box: HTMLTextAreaElement) => { box.focus(); box.setSelectionRange(2, 7); });
+  await page.keyboard.press('Enter');
+  await expect(input(page)).toHaveValue('- \n- for editing');
+  expect(await sent(page)).toEqual([]);
+});
+
+test('Shift-Tab on an unindented bullet lets focus leave the input (review F-3)', async ({ page }) => {
+  await open(page, `status=1&width=${width()}`);
+  await input(page).click();
+  await page.keyboard.type('- only');
+  await page.keyboard.press('Shift+Tab');
+  await expect(input(page)).toHaveValue('- only');
+  await expect(input(page)).not.toBeFocused();
+});
+
 test('undo takes back a continued bullet', async ({ page }) => {
   await open(page, `status=1&width=${width()}`);
   await input(page).click();

@@ -101,6 +101,12 @@ for (const theme of ['light', 'dark']) {
     });
   }
 
+  test(`a dictation error is opaque over the conversation (review F-7) (${theme})`, async ({ page }) => {
+    await open(page, `dictation=error&status=1&conversation=1&long=1&theme=${theme}&width=${width()}`);
+    await expect(page.getByTestId('chat-dictation-note')).toBeVisible();
+    expect((await seeThrough(page)).problems, 'with the dictation error').toEqual([]);
+  });
+
   test(`the Clear confirmation is opaque (${theme})`, async ({ page }) => {
     await open(page, `status=1&working=1&conversation=1&long=1&theme=${theme}&width=${width()}`);
     // Clear conversation is in the context panel, which opens outside the dock.

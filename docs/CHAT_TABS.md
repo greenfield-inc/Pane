@@ -367,8 +367,10 @@ composer marks it in amber like a mode that never asks.
   What `@`, `$` and `/` open is under [Files and skills in a message](#files-and-skills-in-a-message).
 - The input grows with its text to about 40% of the chat's height (never less
   than 192px) before it scrolls. A line starting `- ` (or `* `) is a bullet:
-  Enter starts the next bullet, Enter on an empty bullet ends the list, and
-  Tab / Shift-Tab indent and outdent it by two spaces. Off a bullet, Enter sends
+  Enter starts the next bullet (over selected text, it replaces the selection
+  first, and never sends), Enter on an empty bullet ends the list, and
+  Tab / Shift-Tab indent and outdent it by two spaces. Shift-Tab on a bullet
+  with no indent left moves focus out of the input. Off a bullet, Enter sends
   as usual. The message is sent as the plain markdown you see.
 - The dock (approval and question cards, the status bar, the composer) floats
   over the conversation: only its cards and rows cover it, and the conversation

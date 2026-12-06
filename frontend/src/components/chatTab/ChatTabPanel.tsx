@@ -719,8 +719,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             onChange={event => { composerMenu.changed(event.target, PASTE_INPUTS.has('inputType' in event.nativeEvent ? String(event.nativeEvent.inputType) : '')); viewer.setDraft(event.target.value); }}
             onSelect={event => composerMenu.caretMoved(event.currentTarget)}
             onKeyDown={event => {
-              // Keys that pick an IME candidate are the input method's.
-              if (event.nativeEvent.isComposing) return;
+              // Keys that pick an IME candidate are the input method's. Safari reports the commit
+              // Enter with isComposing false and keyCode 229, as assistant-ui's own guard knows.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               // Esc ends a recording before it means anything else; the words heard go into the box.
               if (event.key === 'Escape' && dictation.phase === 'listening') {
                 event.preventDefault();
