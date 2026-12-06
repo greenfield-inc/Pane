@@ -10,8 +10,8 @@ declare global {
  * When a switch's chat is on screen, timed in the page (T-87, T-116). Arm it, trigger the switch,
  * then read it. t0 is the trigger's first input event (click or keydown, capture phase).
  *
- * - visible: the first frame with the chat's composer laid out and the last message (the text
- *   `mark`) inside the conversation's scroll viewport; painted: the frame after.
+ * - visible: the first frame with the chat's composer laid out and the last message's marker (the
+ *   text `mark`) wholly inside the conversation's scroll viewport, above the composer; painted: the frame after.
  * - focused: when `focuses`, the first frame with focus in the composer.
  * - cancelled: set from outside (the remote rig, once a switch has landed elsewhere) to end the
  *   probe at its next frame, as a timeout does.
@@ -28,17 +28,24 @@ export async function armVisibleProbe(page: Page, { panelId, mark, focuses, time
     window.addEventListener('click', input, { capture: true, once: true });
     window.addEventListener('keydown', input, { capture: true, once: true });
     const laidOut = (element: Element | null | undefined) => !!element && element.getClientRects().length > 0;
-    /** The last message's marker is inside the conversation's scroll viewport, not just somewhere in its text. */
+    /**
+     * The last message's marker itself (not its whole paragraph) lies wholly inside the conversation's
+     * scroll viewport and above the composer, which floats over the viewport's bottom (#1731 review F-2).
+     */
     const markerOnScreen = (region: Element) => {
       if (!laidOut(region) || !region.textContent?.includes(mark)) return false;
       const viewport = region.getBoundingClientRect();
+      const footer = region.parentElement?.querySelector(':scope > .chat-composer-footer');
+      const clearBottom = footer && laidOut(footer) ? Math.min(viewport.bottom, footer.getBoundingClientRect().top) : viewport.bottom;
       const walker = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent?.includes(mark)) continue;
+        const at = node.textContent?.indexOf(mark) ?? -1;
+        if (at < 0) continue;
         const range = document.createRange();
-        range.selectNodeContents(node);
-        const text = range.getBoundingClientRect();
-        return text.height > 0 && text.bottom > viewport.top && text.top < viewport.bottom;
+        range.setStart(node, at);
+        range.setEnd(node, at + mark.length);
+        const rects = Array.from(range.getClientRects()).filter(rect => rect.height > 0);
+        return rects.length > 0 && rects.every(rect => rect.top >= viewport.top && rect.bottom <= clearBottom);
       }
       return false;
     };

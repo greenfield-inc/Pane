@@ -6,6 +6,7 @@ import { isolatedPane, type IsolatedPane } from './isolatedPane';
 import { endMark as sessionEndMark, launchWithScriptedAgent, seedChatSessions, withFakeClaude } from './scriptedChats';
 import { armVisibleProbe, readVisibleProbe } from './switchProbe';
 import type { SwitchMark } from '../shared/switchMarks';
+import { windowsProgramToStart } from '../main/src/utils/windowsProgram';
 
 /**
  * Session switch latency and retained memory (T-87 Phase 0). Runs under
@@ -220,7 +221,8 @@ function writeReport(): string {
 }
 
 function meta(): Meta {
-  const git = (args: string[]) => { try { return execFileSync('git', args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
+  // Named through windowsProgram (AGENTS.md): on Windows a bare `git` could run a git.exe from the repository.
+  const git = (args: string[]) => { try { return execFileSync(windowsProgramToStart('git'), args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
   return { commit: git(['rev-parse', 'HEAD']), branch: git(['rev-parse', '--abbrev-ref', 'HEAD']), platform: `${process.platform}-${process.arch}`, renderer: 'production (frontend/dist via vite preview)', at: new Date().toISOString() };
 }
 

@@ -13,6 +13,9 @@ import { useBrowserStream } from './useBrowserStream';
 import { useStreamWatch } from './useStreamWatch';
 import { useStreamChoice } from './useStreamChoice';
 import { LiveChip } from './LiveChip';
+import { ExpandButton } from '../../../expand/ExpandButton';
+import { registerExpandTarget } from '../../../expand/expandTargets';
+import { browserExpandId } from '../../../../stores/expandedTabStore';
 
 const invokeHost = (channel: string, ...args: Parameters<Parameters<typeof useStreamWatch>[0]>[1][]): Promise<JsonValue> => window.electronAPI.invoke(channel, ...args);
 
@@ -44,6 +47,12 @@ function HostStreamPanel({ panel, isActive, ownCopy, onBack, onInput }: { panel:
   const stream = useBrowserStream(client, panel.id, isActive);
   // This desktop reports the stream's own box (below the address bar), so a Take over sizes the page to it.
   const rootRef = useRef<HTMLDivElement>(null);
+  // Expand fills the main content with the stream (T-161): BrowserLayer draws this tab's page over it.
+  const expandId = browserExpandId(panel.id);
+  useEffect(() => registerExpandTarget(expandId, {
+    root: () => document.querySelector(`[data-browser-page="${CSS.escape(panel.id)}"]`),
+    slot: () => document.querySelector(`[data-browser-slot="${CSS.escape(panel.id)}"]`),
+  }), [expandId, panel.id]);
   useStreamWatch(invokeHost, panel.id, 'desktop', rootRef, isActive && stream.stop !== 'older');
   const view = stream.view;
   const [typed, setTyped] = useState<string | null>(null);
@@ -124,6 +133,7 @@ function HostStreamPanel({ panel, isActive, ownCopy, onBack, onInput }: { panel:
         <button type="button" className={button} disabled={!view?.url} onClick={() => { if (view?.url) void navigator.clipboard.writeText(view.url).then(() => setCopied(true), () => undefined); }} title="Copy URL">
           {copied ? <Check className="h-3.5 w-3.5 text-status-success" /> : <Copy className="h-3.5 w-3.5" />}
         </button>
+        <ExpandButton id={expandId} />
       </div>
       {onBack && <LiveChip host={host} onBack={onBack} />}
       {error && <div className="border-b border-border-primary bg-bg-primary px-2 py-1 text-xs text-status-error">{error}</div>}
