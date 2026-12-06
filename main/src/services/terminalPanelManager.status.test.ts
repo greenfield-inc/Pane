@@ -17,7 +17,8 @@ import { readFileSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { getAppDirectory } from '../utils/appDirectory';
-import { programStatusQueryReply } from './agentStatus/programStatus';
+import { PROGRAM_STATUS_QUERY_REPLY, programStatusQueryReply } from './agentStatus/programStatus';
+import { DEVICE_ATTRIBUTES_REPLY } from '../ptyHost/bundledConpty';
 import { programResumeMac, ProgramResumeRecords } from './programResume/programResume';
 
 function createTerminal(agentType: 'claude' | 'codex' | undefined = 'codex', panelId = 'p') {
@@ -40,6 +41,7 @@ function createTerminal(agentType: 'claude' | 'codex' | undefined = 'codex', pan
     outputFlushTimer: null as ReturnType<typeof setTimeout> | null,
     isVisible: true, isAlternateScreen: false, inSyncBlock: false,
     filterInAltScreen: false, agentSessionScrapeBuffer: '',
+    answersConsoleQueries: false,
   };
   return { terminal, data: (data: string) => onData(data), exit: (exit: { exitCode: number; signal?: number } = { exitCode: 0 }) => onExit(exit) };
 }
@@ -890,10 +892,66 @@ describe('program status reports (OSC 7501)', () => {
   it('answers the feature-detection query with the bare reply, however the query ends', async () => {
     const fixture = attach();
     fixture.data('\x1b]7501;?\x1b\\');
-    await vi.waitFor(() => expect(fixture.terminal.pty.write).toHaveBeenCalledWith(programStatusQueryReply(process.platform)));
+    await vi.waitFor(() => expect(fixture.terminal.pty.write).toHaveBeenCalledWith(programStatusQueryReply(process.platform === 'win32')));
     // Claude Code 2.1.335 ends its query with BEL.
     fixture.data('\x1b]7501;?\x07');
     await vi.waitFor(() => expect(fixture.terminal.pty.write).toHaveBeenCalledTimes(2));
+  });
+
+  describe('on the bundled Windows ConPTY, which passes CSI c and CSI 6 n to the terminal', () => {
+    function attachOnBundledConpty() {
+      const fixture = createTerminal();
+      fixture.terminal.answersConsoleQueries = true;
+      fixtures.push(fixture);
+      access.terminals.set('p', fixture.terminal);
+      access.agentStatusMonitor.register('p', 0);
+      access.setupTerminalHandlers(fixture.terminal);
+      return fixture;
+    }
+
+    it('answers the OSC 7501 query plainly and then CSI c, in the order Claude Code asks them', async () => {
+      const fixture = attachOnBundledConpty();
+      fixture.data('\x1b]7501;?\x07\x1b[c');
+      await vi.waitFor(() => expect(fixture.terminal.pty.write).toHaveBeenCalledTimes(2));
+      expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual([
+        PROGRAM_STATUS_QUERY_REPLY,
+        DEVICE_ATTRIBUTES_REPLY,
+      ]);
+    });
+
+    it('answers the CSI c the console layer asks before the shell starts, once', async () => {
+      const fixture = attachOnBundledConpty();
+      fixture.data('\x1b[1t\x1b[c\x1b[?1004h\x1b[?9001h');
+      await vi.waitFor(() => expect(fixture.terminal.pty.write).toHaveBeenCalledWith(DEVICE_ATTRIBUTES_REPLY));
+      await fixture.terminal.screenEmulator.refresh();
+      expect(fixture.terminal.pty.write).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers the cursor position the console layer asks for after a resize', async () => {
+      const fixture = attachOnBundledConpty();
+      fixture.data('$ ls\x1b[6n');
+      await vi.waitFor(() => expect(fixture.terminal.pty.write).toHaveBeenCalledWith('\x1b[1;5R'));
+      expect(fixture.terminal.pty.write).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops the answers a renderer writes to the same requests, and keeps what was typed', () => {
+      const fixture = attachOnBundledConpty();
+      manager.writeToTerminal('p', '\x1b[?1;2c');
+      manager.writeToTerminal('p', '\x1b[1;5R');
+      expect(fixture.terminal.pty.write).not.toHaveBeenCalled();
+      manager.writeToTerminal('p', 'c');
+      expect(fixture.terminal.pty.write).toHaveBeenCalledWith('c');
+    });
+  });
+
+  it('leaves CSI c and CSI 6 n to the renderer on every other console layer', async () => {
+    const fixture = attach();
+    fixture.data('\x1b[c\x1b[6n');
+    await fixture.terminal.screenEmulator.refresh();
+    expect(fixture.terminal.pty.write).not.toHaveBeenCalled();
+    manager.writeToTerminal('p', '\x1b[?1;2c');
+    manager.writeToTerminal('p', '\x1b[1;1R');
+    expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['\x1b[?1;2c', '\x1b[1;1R']);
   });
 
   it('follows the reports real agents send, and reads the prompt off the screen when a blocked report has no message', async () => {

@@ -2,6 +2,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
 import { ProgramStatusRecords, type ProgramStatus } from './agentStatus/programStatus';
+import { DEVICE_ATTRIBUTES_REPLY } from '../ptyHost/bundledConpty';
 
 const HEADLESS_SCROLLBACK_LINES = 2500;
 
@@ -72,6 +73,12 @@ export class TerminalStateEmulator {
   private programStatusReported = false;
   /** Called when a program asks whether this terminal reads OSC 7501 (`OSC 7501 ; ? ST`). */
   onProgramStatusQuery: (() => void) | undefined;
+  /**
+   * Called with this terminal's answer when a program, or the bundled Windows
+   * ConPTY, asks for device attributes (`CSI c`) or the cursor position
+   * (`CSI 6 n`). See ptyHost/bundledConpty.ts for who sends the answer.
+   */
+  onConsoleQuery: ((answer: string) => void) | undefined;
   /** Called with the body of each OSC 7577 resume report; the owner of the terminal's token verifies it. */
   onProgramResumeReport: ((body: string) => void) | undefined;
 
@@ -113,6 +120,20 @@ export class TerminalStateEmulator {
     });
     this.terminal.parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
       this.win32InputMode = false;
+      return false;
+    });
+    // CSI c or CSI 0 c (primary device attributes) and CSI 6 n (cursor
+    // position). This model sees them in order with an OSC 7501 query and
+    // knows the cursor with no renderer attached, so its owner can answer.
+    this.terminal.parser.registerCsiHandler({ final: 'c' }, (params) => {
+      if (params.length <= 1 && (params[0] ?? 0) === 0) this.onConsoleQuery?.(DEVICE_ATTRIBUTES_REPLY);
+      return false;
+    });
+    this.terminal.parser.registerCsiHandler({ final: 'n' }, (params) => {
+      if (params.length === 1 && params[0] === 6) {
+        const { cursorX, cursorY } = this.terminal.buffer.active;
+        this.onConsoleQuery?.(`\x1b[${cursorY + 1};${cursorX + 1}R`);
+      }
       return false;
     });
     // Capture OSC window/icon title (OSC 0 / OSC 2) — agents encode live status
