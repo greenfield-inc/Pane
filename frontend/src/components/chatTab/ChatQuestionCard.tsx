@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ChatTabAnswer, ChatTabQuestion } from '../../../../shared/types/chatTab';
 import { questionAnswer, questionFields, questionSteps, steppedAnswer, stepSummary, unshownRequiredFields, type QuestionField } from '../../../../shared/chatTabQuestions';
+import { isQuestionSubmitKey } from './questionKeys';
 import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 
 /** Typing in a box keeps its keys: digits are text there, and Enter is the box's own. */
@@ -55,7 +56,7 @@ export function ChatQuestionCard({ question, disabled, onAnswer }: { question: C
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing || disabled) return;
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); return; }
+    if (isQuestionSubmitKey(event)) { event.preventDefault(); submit(); return; }
     if (!stepped) return;
     const choice = step.find(field => field.kind === 'single' || field.kind === 'multiple');
     if (/^[1-9]$/.test(event.key) && !typing(event.target) && choice && (choice.kind === 'single' || choice.kind === 'multiple')) {

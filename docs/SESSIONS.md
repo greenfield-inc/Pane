@@ -179,6 +179,28 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
   agent the Session ran before, so a profile variant comes back too. Both commands
   answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+- Agents and scripts on that computer run the same switch and reload with
+  `runpane sessions switch-profile --session <id|name> --profile <ref>` and
+  `runpane sessions reload-profile --session <id|name>` (MCP `sessions_switch_profile`,
+  `sessions_reload_profile`), logged with the agent as the source. The host reads
+  what the switch does itself, in place of the menu's choice, and refuses one that
+  starts a new conversation unless the caller passes `--new-conversation`
+  (`SESSION_PROFILE_NEEDS_CONFIRM`); `--expect-revision` refuses a Session that
+  changed since it was read. A lead that runs the command mid-reply restarts when
+  its reply ends, and the result says so (`applied`: `now` or `after-turn`).
+  `previous` is what to switch back to: for a Session without a profile, the
+  profile its lead tab really started.
+- `sessions update` doesn't change a Session's profile: a `launchCommand` that runs
+  another Agent Farm profile than the one the agent starts with is refused with
+  `SESSION_PROFILE_USE_SWITCH`, naming the `switch-profile` command, and nothing
+  changes. A chat lead never reads the record's launch command again, so before
+  this the change was accepted and silently ignored. The same profile with other
+  `--arg`s is still a launch command change, and a terminal lead that doesn't run
+  through Agent Farm yet still takes an `agent-farm run` command. `sessions get` returns the profile the
+  agent really starts as `effectiveProfile` (`{ref, source}`, where `source` is
+  `agentProfile`, `lead-tab` for what its lead tab starts, or `agent` for the agent
+  on its own), and `launchCommandIgnored` (`{ref, next}`) when an older record's
+  launch command names a profile nothing starts.
 - If the agent can't load the conversation after a Reload or Switch, Pane starts
   a new one given the transcript, and the divider says so. It never drops the
   history silently. The transcript for that case is kept in Pane's own chat-tabs
@@ -492,6 +514,45 @@ start at the top. A host that has never saved an order lists Sessions newest
 first. A host running an older Pane cannot save an order: the list snaps back
 and the error says to update Pane on that host. Dragging a Session onto the
 workspace still tiles it.
+
+A Session's name is bold while its agent has a message you haven't read: its
+own agent finished a turn with text you can read, after you last opened the
+Session. That counts whatever started the turn (you, a worker's report, a
+`[From Pane …]`, watcher or Autopilot line). A turn that ends with no message
+(tool calls only, progress text followed by a tool call, or an empty reply to a
+watcher wake) does not bold it. Pane lines (status, approvals, to-dos,
+`[From Pane …]` messages), worker tabs and your own messages never bold it by
+themselves.
+
+Opening the Session clears the bold, and so does reading it beside its approval
+in Approvals, or coming back to the window while it is on screen. A reply that
+arrives while you are looking at it is read at once. A hover preview doesn't
+count as reading.
+
+How Pane knows a turn ended with text:
+- A chat Session checks the turn's last reply as the turn ends.
+- A Claude or Codex terminal Session reads the agent's own transcript, split
+  into turns at its own prompts (typed, queued or a task notification). Pane
+  judges the turns finished since it last looked, by the order of the rows, not
+  the clock: a turn still working never counts, and an empty turn never takes
+  the next turn's reply. If the transcript lands a moment after the turn ends,
+  Pane reads it again for a few seconds, and a reply counts only once a second
+  read agrees. With no transcript, the turn doesn't bold the Session. Pane saves
+  where it stopped reading with the Session, for each of the last 8 transcript
+  files, so a restart, or going back to an earlier conversation after `/clear`,
+  picks up there. A transcript made since Pane started and not read before (a
+  new Session, or an agent relaunched without resuming) is read from its start,
+  so its first reply bolds. Otherwise, when Pane has no such place (an older
+  transcript, one rewritten or replaced, or one it read earlier but no longer
+  keeps a place for), it starts at the transcript's end and counts nothing until
+  the agent's next turn: resumed history never bolds a Session.
+- Any other terminal agent has no transcript Pane can read, so each of its
+  finished turns counts as a message. That is a known limit.
+
+The Session's host keeps the order of its last reply and your last view, so the
+clock never decides: a reply in the same second as a view, or after the clock
+was set back, still reads right. The mark survives a restart and reads the same
+in This Mac and All machines.
 
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement
@@ -1396,6 +1457,8 @@ runpane sessions update --session <session-id-or-name> --from-json <path|-> --js
 runpane sessions pin --session <session-id-or-name> --json
 runpane sessions unpin --session <session-id-or-name> --json
 runpane sessions set-agent --session <session-id-or-name> --agent <agent> --json
+runpane sessions switch-profile --session <session-id-or-name> --profile <ref> [--new-conversation] --json
+runpane sessions reload-profile --session <session-id-or-name> --json
 runpane sessions associate --session <session-id-or-name> --pane <pane-id> --json
 runpane sessions detach --session <session-id-or-name> --pane <pane-id> --json
 ```

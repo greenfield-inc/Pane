@@ -20,12 +20,13 @@ import type {
   OrchestrationSessionStoreData,
   OrchestrationSessionUpdateInput,
 } from '../../../shared/types/orchestrationSession';
-import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../shared/types/orchestrationSession';
+import { LEGACY_ORCHESTRATION_SESSION_ID, SESSION_LIST_SUMMARY } from '../../../shared/types/orchestrationSession';
 import { getPaneChatPanelId, PANE_CHAT_SESSION_ID, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
 import { sessionWorkspacePath, prepareSessionWorkspace, writeSessionProfile } from './sessionWorkspace';
 import { OrchestrationSessionManager } from './orchestrationSessionManager';
+import { decodeChatPanelState } from './chatTabs/state';
 import { normalizeAgentReport } from './agentReport';
 import { serializeJsonTransport } from '../daemon/jsonTransport';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -34,6 +35,9 @@ import { registerOrchestrationSessionHandlers } from '../ipc/orchestrationSessio
 import * as wslUtils from '../utils/wslUtils';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
 import { agentTerminalCommand } from '../../../shared/agents';
+import { sessionIsUnread } from '../../../shared/sessionUnread';
+import { createReplyProbe } from './sessionReply';
+import type { TranscriptCursor, TranscriptLocator } from './agentTranscript';
 
 const liveStates = new Map<string, AgentState>();
 
@@ -323,6 +327,7 @@ describe('OrchestrationSessionManager', () => {
       profiles: vi.fn(async () => ({ profiles: [
         { ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '0.0.46', harness: 'claude', hidden: false, defaultVariant: 'claude', variants: [{ name: 'claude', model: 'claude-opus-5-5' }, { name: 'codex', model: 'gpt-6-astra' }, { name: 'fast', model: 'claude-haiku-5-5' }] },
         { ref: 'greenfield/product-researcher', plugin: 'greenfield', version: '0.0.46', harness: 'codex', hidden: false },
+        { ref: 'tyler/sales', plugin: 'tyler', version: '0.1.0', harness: 'claude', hidden: false },
       ] })),
       harness: vi.fn(async (ref: string) => (ref === 'greenfield/orchestrator:codex' ? 'codex' : ref === 'greenfield/orchestrator:fast' ? 'claude' : undefined)),
     });
@@ -525,8 +530,10 @@ describe('OrchestrationSessionManager', () => {
       const other = await fixture.manager.create({ name: 'Becomes Codex', agentProfile: 'greenfield/orchestrator' });
       const codex = await fixture.manager.update({ sessionId: other.session.id }, { launchCommand: 'codex' });
       expect(codex).toMatchObject({ agent: 'codex', agentProfile: { ref: 'pane/codex' } });
-      const moved = await fixture.manager.update({ sessionId: created.session.id }, { launchCommand: 'agent-farm run greenfield/product-researcher' });
-      expect(moved.agentProfile?.ref).toBe('greenfield/product-researcher');
+      // T-171 (D5-A): a launch command that runs another Agent Farm profile is refused; Switch profile changes it.
+      await expect(fixture.manager.update({ sessionId: created.session.id }, { launchCommand: 'agent-farm run greenfield/product-researcher' }))
+        .rejects.toMatchObject({ code: 'SESSION_PROFILE_USE_SWITCH', next: `runpane sessions switch-profile --session ${created.session.id} --profile greenfield/product-researcher` });
+      expect((await fixture.manager.get({ sessionId: created.session.id })).agentProfile?.ref).toBe('greenfield/orchestrator');
     }));
 
     it('moves a plain Session to the new agent\'s plain profile when its agent changes', async () => withChatTabs(async fixture => {
@@ -946,6 +953,146 @@ describe('OrchestrationSessionManager', () => {
         await expect(switchTo(fixture, terminal.session.id, 'greenfield/orchestrator', 'kept')).rejects.toMatchObject({ code: 'SESSION_PROFILE_TERMINAL' });
         await expect(switchTo(fixture, terminal.session.id, 'team/missing', 'kept')).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNKNOWN', message: expect.stringContaining('The Session was not switched.') });
       }));
+
+      // T-171: the CLI and agents switch a Session's profile; `sessions update` no longer changes it silently.
+      describe('from the CLI (T-171)', () => {
+        const withSales = (run: (fixture: ReturnType<typeof createFixture>, port: ReturnType<typeof chatTabs>, sales: { id: string; panelId: string }) => Promise<void>) => withChatTabs(async fixture => {
+          const port = chatTabs();
+          fixture.manager.attachChatTabs(port);
+          // The Sales Follow Ups shape (plan §1): a chat lead created before profiles, whose tab saved
+          // greenfield/orchestrator as its launch, with no agentProfile and no launch command on the record.
+          const created = await fixture.manager.create({ name: 'Sales Follow Ups', agent: 'claude' });
+          const id = created.session.id;
+          fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id ? { ...session, agentProfile: undefined, agentFarmSnapshot: undefined, startedThrough: undefined, launchCommand: undefined } : session) });
+          const panel = panelManager.getPanel(created.panel.id);
+          if (!panel) throw new Error('No lead tab');
+          const chat = decodeChatPanelState(panel.state.customState);
+          if (!chat) throw new Error('The lead is not a chat');
+          panelManager.commitChatTab(panel.id, { ...chat, launch: { kind: 'profile', profile: 'greenfield/orchestrator' }, acpSessionId: 'c3f51d60-acp' });
+          await run(fixture, port, { id, panelId: panel.id });
+        }, ['pane', 'greenfield', 'tyler']);
+
+        it('reports the profile a chat lead really starts, not the record\'s launch command (Sales)', async () => withSales(async (fixture, _port, sales) => {
+          expect((await fixture.manager.get({ sessionId: sales.id })).effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'lead-tab' });
+          const created = await fixture.manager.create({ name: 'Named', agentProfile: 'greenfield/orchestrator' });
+          expect((await fixture.manager.get({ sessionId: created.session.id })).effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'agentProfile' });
+        }));
+
+        it('refuses a launch command that runs another profile, naming switch-profile, and changes nothing (Sales)', async () => withSales(async (fixture, port, sales) => {
+          const before = fixture.store.read().sessions.find(session => session.id === sales.id);
+          await expect(fixture.manager.update({ sessionId: sales.id }, { launchCommand: 'agent-farm run tyler/sales' })).rejects.toMatchObject({
+            code: 'SESSION_PROFILE_USE_SWITCH',
+            message: expect.stringContaining('launchCommand can\'t change a Session\'s profile'),
+            next: `runpane sessions switch-profile --session ${sales.id} --profile tyler/sales`,
+          });
+          expect(fixture.store.read().sessions.find(session => session.id === sales.id)).toEqual(before);
+          expect(port.relaunch).not.toHaveBeenCalled();
+          // The same profile with other args is still a launch command change.
+          const updated = await fixture.manager.update({ sessionId: sales.id }, { launchCommand: 'agent-farm run greenfield/orchestrator --arg task=x' });
+          expect(updated.launchCommand).toBe('agent-farm run greenfield/orchestrator --arg task=x');
+        }));
+
+        it('still lets a plain terminal lead take an Agent Farm launch command, as before', async () => withSales(async fixture => {
+          const terminal = await fixture.manager.create({ name: 'Terminal', agent: 'claude', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' });
+          expect(terminal.panel.type).toBe('terminal');
+          expect((await fixture.manager.get({ sessionId: terminal.session.id })).effectiveProfile).toEqual({ ref: 'pane/claude', source: 'agent' });
+          const updated = await fixture.manager.update({ sessionId: terminal.session.id }, { launchCommand: 'agent-farm run greenfield/orchestrator' });
+          expect(updated.effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'lead-tab' });
+          // Once it runs a profile, another one is a switch.
+          await expect(fixture.manager.update({ sessionId: terminal.session.id }, { launchCommand: 'agent-farm run tyler/sales' })).rejects.toMatchObject({ code: 'SESSION_PROFILE_USE_SWITCH' });
+        }));
+
+        it('switches the Sales lead from the CLI, keeping its conversation, and logs the agent as the source', async () => withSales(async (fixture, port, sales) => {
+          const switched = await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales' }, 'agent');
+          // Undo is a switch back to what the lead really ran, though the record had no profile.
+          expect(switched).toMatchObject({ effect: 'kept', applied: 'now', previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, session: { agentProfile: { ref: 'tyler/sales' } } });
+          expect(port.relaunch).toHaveBeenCalledWith(sales.panelId, { launch: expect.objectContaining({ kind: 'profile', profile: 'tyler/sales' }), divider: 'Switched to Tyler sales · conversation kept' });
+          const after = await fixture.manager.get({ sessionId: sales.id });
+          expect(after.effectiveProfile).toEqual({ ref: 'tyler/sales', source: 'agentProfile' });
+          expect(after.activity.at(-1)).toMatchObject({ message: 'Switched to Tyler sales · conversation kept.', source: 'agent' });
+        }));
+
+        it('applies after the reply when the lead is replying, as the lead running the command itself is', async () => withSales(async (fixture, port, sales) => {
+          port.replying.mockReturnValue(true);
+          expect((await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales' }, 'agent')).applied).toBe('after-turn');
+        }));
+
+        it('starts a new conversation only with newConversation, and refuses a stale revision', async () => withSales(async (fixture, port, sales) => {
+          const before = fixture.store.read().sessions.find(session => session.id === sales.id);
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'greenfield/product-researcher' }, 'agent')).rejects.toMatchObject({
+            code: 'SESSION_PROFILE_NEEDS_CONFIRM', next: expect.stringContaining('--new-conversation'),
+          });
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales', expectedRevision: (before?.revision ?? 0) - 1 }, 'agent')).rejects.toMatchObject({ code: 'SESSION_PROFILE_CHANGED' });
+          expect(fixture.store.read().sessions.find(session => session.id === sales.id)).toEqual(before);
+          expect(port.relaunch).not.toHaveBeenCalled();
+          const switched = await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'greenfield/product-researcher', newConversation: true, expectedRevision: before?.revision }, 'agent');
+          expect(switched).toMatchObject({ effect: 'new-conversation', session: { agent: 'codex' } });
+        }));
+
+        it('treats choosing the profile a legacy lead already runs as no switch at all (review #1863)', async () => withSales(async (fixture, port, sales) => {
+          const before = fixture.store.read().sessions.find(session => session.id === sales.id);
+          for (const newConversation of [false, true]) {
+            const result = await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'greenfield/orchestrator', newConversation }, 'agent');
+            expect(result).toMatchObject({ effect: 'current', applied: 'now', previous: { agent: 'claude', ref: 'greenfield/orchestrator' } });
+          }
+          expect(port.relaunch).not.toHaveBeenCalled();
+          expect(fixture.store.read().sessions.find(session => session.id === sales.id)).toEqual(before);
+          // Another profile is still a switch away from what the lead runs.
+          expect(await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales' }, 'agent')).toMatchObject({ effect: 'kept', previous: { ref: 'greenfield/orchestrator' } });
+        }));
+
+        it('keeps the profile when an update echoes an unchanged stale launch command (review #1863)', async () => withSales(async (fixture, port) => {
+          const created = await fixture.manager.create({ name: 'Named', agentProfile: 'greenfield/orchestrator' });
+          const id = created.session.id;
+          // An older record: its profile is greenfield/orchestrator, its stored command names another one.
+          fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id ? { ...session, launchCommand: 'agent-farm run tyler/sales' } : session) });
+          const read = await fixture.manager.get({ sessionId: id });
+          expect(read.launchCommandIgnored).toEqual({ ref: 'tyler/sales', next: `runpane sessions switch-profile --session ${id} --profile tyler/sales` });
+          // A get, edit context, update round trip sends the command back as it was.
+          const updated = await fixture.manager.update({ sessionId: id }, { launchCommand: read.launchCommand, context: 'New context' });
+          expect(updated.agentProfile?.ref).toBe('greenfield/orchestrator');
+          expect(updated.effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'agentProfile' });
+          expect(updated.launchCommandIgnored?.ref).toBe('tyler/sales');
+          expect(port.relaunch).not.toHaveBeenCalled();
+        }));
+
+        it('reads a terminal lead\'s profile from its Agent Farm launch record before its command (review #1863)', async () => withSales(async fixture => {
+          const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-launch-record-'));
+          // os.homedir(), which Agent Farm also uses, reads HOME on macOS and Linux and USERPROFILE on Windows.
+          vi.stubEnv('HOME', home);
+          vi.stubEnv('USERPROFILE', home);
+          try {
+            const terminal = await fixture.manager.create({ name: 'Terminal', agent: 'claude', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' });
+            const id = terminal.session.id;
+            const panel = panelManager.getPanel(terminal.panel.id);
+            if (!panel) throw new Error('No lead tab');
+            // Its command now names tyler/sales, but the launch it resumes started greenfield/orchestrator.
+            const launchId = '7a6f3c1e-launch';
+            // SAFETY: create() gave this Session a terminal lead (asserted above), whose state is TerminalPanelState.
+            await panelManager.updatePanel(panel.id, { state: { ...panel.state, customState: { ...(panel.state.customState as TerminalPanelState), initialCommand: 'agent-farm run tyler/sales', agentSessionId: launchId } } });
+            fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id ? { ...session, launchCommand: 'agent-farm run tyler/sales' } : session) });
+            // Without a record, the command is all there is.
+            expect((await fixture.manager.get({ sessionId: id })).effectiveProfile).toEqual({ ref: 'tyler/sales', source: 'lead-tab' });
+            const launches = path.join(home, '.local', 'state', 'agent-farm', 'launches');
+            fs.mkdirSync(launches, { recursive: true });
+            fs.writeFileSync(path.join(launches, `${launchId}.json`), JSON.stringify({ id: launchId, profile: 'greenfield/orchestrator', harness: 'claude', started_at: '2026-12-01T00:00:00.000Z' }));
+            const read = await fixture.manager.get({ sessionId: id });
+            expect(read.effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'lead-tab' });
+            expect(read.launchCommandIgnored?.ref).toBe('tyler/sales');
+          } finally {
+            vi.unstubAllEnvs();
+            fs.rmSync(home, { recursive: true, force: true });
+          }
+        }));
+
+        it('reloads a chat lead from the CLI and says when it applies', async () => withSales(async (fixture, port, sales) => {
+          await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales' }, 'agent');
+          port.replying.mockReturnValue(true);
+          const reloaded = await fixture.manager.reloadProfileByCommand({ sessionId: sales.id }, 'agent');
+          expect(reloaded).toMatchObject({ applied: 'after-turn', session: { agentProfile: { ref: 'tyler/sales' } } });
+          expect(reloaded.session.activity.at(-1)).toMatchObject({ source: 'agent' });
+        }));
+      });
     });
   });
 
@@ -2906,6 +3053,207 @@ describe('OrchestrationSessionManager', () => {
     // The host stores the view as SQLite's UTC CURRENT_TIMESTAMP.
     expect(find(await fixture.manager.select({ sessionId: created.session.id }))?.openedAt).toBe('2026-11-25T09:30:00.000Z');
     expect(find(await fixture.manager.list())?.openedAt).toBe('2026-11-25T09:30:00.000Z');
+  });
+
+  describe('unread Sessions (T-117)', () => {
+    const fixtureWithSession = async (name: string) => {
+      const fixture = createFixture();
+      const created = await fixture.manager.create({ name });
+      const record = async () => (await fixture.manager.list()).sessions.find(session => session.id === created.session.id)!;
+      return { fixture, created, record };
+    };
+
+    it('stamps when the Session\'s own agent finished a turn with a message; worker tabs, reports and Pane lines never do', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-26T10:00:00.000Z') });
+      const { fixture, created, record } = await fixtureWithSession('Unread work');
+      const pane = paneFixture(fixture, 'unread-worker-pane', { name: 'Worker Pane' });
+      const worker = createPanel('unread-worker-terminal', pane.id);
+      await seedPanel(worker);
+      await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id, panelIds: [worker.id] });
+      const probe = vi.fn(async () => true);
+      fixture.manager.setReplyProbe({ turnEnded: probe });
+
+      await fixture.manager.notifyLiveActivity(worker.id, 'working');
+      await fixture.manager.notifyLiveActivity(worker.id, 'idle');
+      await fixture.manager.recordAgentReport(worker.id, { state: 'ready', summary: 'Done', reportedAt: '2026-11-26T10:00:00.000Z' });
+      await fixture.manager.update({ sessionId: created.session.id }, { blockers: ['Waiting on review'], source: 'system' });
+      expect(sessionIsUnread(await record())).toBe(false);
+
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      expect(sessionIsUnread(await record())).toBe(false);
+      vi.setSystemTime(new Date('2026-11-26T10:05:00.000Z'));
+      const changed: Array<{ sessionId: string; kind: string }> = [];
+      fixture.manager.on('changed', event => changed.push(event));
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
+      expect(sessionIsUnread(await record())).toBe(true);
+      expect((await record()).agentRepliedAt).toBe('2026-11-26T10:05:00.000Z');
+      expect(changed).toContainEqual({ sessionId: created.session.id, kind: 'replied' });
+      // Asked about the Session's own tab only, for the turn's start and end.
+      // Asked about the Session's own tab only.
+      expect(probe.mock.calls).toEqual([[created.panel.id]]);
+
+      // An idle that follows idle or blocked is not another turn.
+      await fixture.manager.notifyViewed(created.internalSession.id);
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'blocked');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
+      expect(sessionIsUnread(await record())).toBe(false);
+    });
+
+    it('takes a chat turn\'s own evidence from its end, without reading anything back', async () => {
+      const { fixture, created, record } = await fixtureWithSession('Chat turns');
+      const probe = vi.fn(async () => true);
+      fixture.manager.setReplyProbe({ turnEnded: probe });
+
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: false });
+      expect(sessionIsUnread(await record())).toBe(false);
+
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true });
+      expect(sessionIsUnread(await record())).toBe(true);
+      expect(probe).not.toHaveBeenCalled();
+    });
+
+    it('does not stamp a terminal turn that ended without a message, and does stamp the next one that ends with text', async () => {
+      const { fixture, created, record } = await fixtureWithSession('Quiet turns');
+      let visibleText = false;
+      fixture.manager.setReplyProbe({ turnEnded: async () => visibleText });
+
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
+      expect(sessionIsUnread(await record())).toBe(false);
+
+      visibleText = true;
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
+      expect(sessionIsUnread(await record())).toBe(true);
+    });
+
+    it('orders views and replies by the host, not the clock: the same instant either way, and a clock set back', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-26T10:00:00.100Z') });
+      const { fixture, created, record } = await fixtureWithSession('Same second');
+      const reply = async () => {
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true });
+      };
+
+      // Viewed, then a reply at the same instant: unread.
+      await fixture.manager.notifyViewed(created.internalSession.id);
+      await reply();
+      expect(sessionIsUnread(await record())).toBe(true);
+      // A reply, then a view at the same instant: read.
+      await fixture.manager.notifyViewed(created.internalSession.id);
+      expect(sessionIsUnread(await record())).toBe(false);
+      // The clock goes back an hour; a reply after the view is still unread.
+      vi.setSystemTime(new Date('2026-11-26T09:00:00.000Z'));
+      await reply();
+      expect(sessionIsUnread(await record())).toBe(true);
+    });
+
+    it('lets a view win over a reply still being checked: the person saw the turn end', async () => {
+      const { fixture, created, record } = await fixtureWithSession('Seen while checking');
+      let answer: ((value: boolean) => void) | undefined;
+      fixture.manager.setReplyProbe({ turnEnded: () => new Promise<boolean>(resolve => { answer = resolve; }) });
+
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      const ended = fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      await fixture.manager.notifyViewed(created.internalSession.id);
+      answer?.(true);
+      await ended;
+      expect(sessionIsUnread(await record())).toBe(false);
+    });
+
+    it('never credits a reply already read to a later tool-only turn whose check overlapped it', async () => {
+      const { fixture, created, record } = await fixtureWithSession('Overlapping turns');
+      let release: () => void = () => undefined;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      const at = (offset: number): TranscriptCursor => ({ file: '/t/s.jsonl', id: '1:1', offset });
+      // Turn A's rows end at 100 with a reply; turn B's rows, after 100, end on a tool call.
+      const readTurns = vi.fn(async (_locator: TranscriptLocator, known: readonly TranscriptCursor[]) =>
+        known[0]?.offset === 100 ? { endedWithText: false, cursor: at(200) } : { endedWithText: true, cursor: at(100) });
+      fixture.manager.setReplyProbe(createReplyProbe({
+        agentTypeOf: () => 'claude', locatorOf: () => ({ agent: 'claude', cwd: '/work' }), isIdle: () => true,
+        readTurns, wait: () => held, loadCursors: async () => [at(0)], saveCursors: async () => undefined,
+      }));
+
+      // A ends with a reply; its check waits for its second read.
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      const a = fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
+      await vi.waitFor(() => expect(readTurns).toHaveBeenCalledTimes(1));
+      // The person opens the Session, reads A's reply, and switches away.
+      await fixture.manager.notifyViewed(created.internalSession.id);
+      // B runs and ends with tool calls only while A's check is still settling.
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      const b = fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
+      // Give B's check time to start while A's is still settling.
+      await new Promise(resolve => { setTimeout(resolve, 50); });
+      release();
+      await Promise.all([a, b]);
+
+      expect(sessionIsUnread(await record())).toBe(false);
+    });
+
+    it('keeps the transcript cursors in the host store, out of every record a list or get returns (review #1764 F-3)', async () => {
+      const { fixture, created } = await fixtureWithSession('Host-only cursors');
+      const cursor: TranscriptCursor = { file: '/home/me/.claude/projects/work/s.jsonl', id: '1:1', offset: 42 };
+      const data = fixture.store.read();
+      fixture.store.write({ ...data, sessions: data.sessions.map(record => record.id === created.session.id
+        ? { ...record, replyCursors: { panelId: created.panel.id, cursors: [cursor] } } : record) });
+
+      const full = (await fixture.manager.list()).sessions.find(session => session.id === created.session.id);
+      const summary = (await fixture.manager.list(SESSION_LIST_SUMMARY)).sessions.find(session => session.id === created.session.id);
+      const got = await fixture.manager.get({ sessionId: created.session.id });
+      for (const record of [full, summary, got]) {
+        expect(record).toBeDefined();
+        expect(record).not.toHaveProperty('replyCursors');
+      }
+      // The host still has them.
+      expect(fixture.store.read().sessions.find(record => record.id === created.session.id)?.replyCursors?.cursors).toEqual([cursor]);
+    });
+
+    it('tells sidebars when a view cleared a Session, and stays quiet when there was nothing to clear', async () => {
+      const { fixture, created } = await fixtureWithSession('Viewed work');
+      const changed: Array<{ sessionId: string; kind: string }> = [];
+      fixture.manager.on('changed', event => changed.push(event));
+
+      await fixture.manager.notifyViewed(created.internalSession.id);
+      await fixture.manager.notifyViewed('some-ordinary-pane');
+      expect(changed).toEqual([]);
+
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true });
+      changed.length = 0;
+      await fixture.manager.notifyViewed(created.internalSession.id);
+      await fixture.manager.notifyViewed(created.internalSession.id);
+      expect(changed).toEqual([{ sessionId: created.session.id, kind: 'viewed' }]);
+    });
+
+    it('records a view of a Session\'s chat Pane only when it clears something or the last one is a minute old', async () => {
+      const { fixture, created } = await fixtureWithSession('Quiet views');
+      const now = Date.parse('2026-11-26T10:00:30.000Z');
+      // Nothing to clear, viewed 30 s ago: no write, so no Pane update for every window focus.
+      expect(await fixture.manager.viewNeedsWrite(created.internalSession.id, '2026-11-26 10:00:00', now)).toBe(false);
+      // A minute or more since the last one, or never viewed: kept fresh for a phone's Recent.
+      expect(await fixture.manager.viewNeedsWrite(created.internalSession.id, '2026-11-26 09:59:00', now)).toBe(true);
+      expect(await fixture.manager.viewNeedsWrite(created.internalSession.id, undefined, now)).toBe(true);
+      // A turn ended since the last view: always recorded.
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true });
+      expect(await fixture.manager.viewNeedsWrite(created.internalSession.id, '2026-11-26 10:00:00', now)).toBe(true);
+      // Any other Pane is recorded as before.
+      expect(await fixture.manager.viewNeedsWrite('some-ordinary-pane', '2026-11-26 10:00:00', now)).toBe(true);
+    });
+
+    it('clears a Session when it is selected, the way a click opens it', async () => {
+      const { fixture, created, record } = await fixtureWithSession('Selected work');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true });
+      expect(sessionIsUnread(await record())).toBe(true);
+
+      await fixture.manager.select({ sessionId: created.session.id });
+      expect(sessionIsUnread(await record())).toBe(false);
+    });
   });
 
   it('supports exact-name selectors and rejects lost updates with an optimistic revision guard', async () => {

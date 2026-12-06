@@ -100,6 +100,13 @@ export interface OrchestrationActivity {
   panelId?: string;
 }
 
+/** See `OrchestrationSessionRecord.readState`. */
+export interface SessionReadState {
+  clock: number;
+  viewed: number;
+  replied: number;
+}
+
 export interface OrchestrationSessionRecord {
   /** Omitted means the native host. 'windows' is a legacy alias for native and is dropped on read. */
   runtime?: 'windows' | 'wsl';
@@ -139,6 +146,37 @@ export interface OrchestrationSessionRecord {
    * Computed when read, never stored.
    */
   agentProfileGone?: true;
+  /**
+   * When the Session's own agent last finished a turn that ended with a message the person can
+   * read (full precision). Stored; for display only: `readState` decides unread.
+   */
+  agentRepliedAt?: string;
+  /**
+   * The host's order of the Session's last reply and last view, so no clock decides unread
+   * (sessionIsUnread). `clock` counts every finished turn of the Session's agent and every view
+   * that cleared something; `replied` and `viewed` are the clock values of the last of each.
+   * Stored; older records omit it and read as read.
+   */
+  readState?: SessionReadState;
+  /**
+   * Where the host last finished reading the Session agent's terminal transcripts for replies
+   * (sessionReply.ts): the tab, and per transcript (path and identity, the last 8) the offset.
+   * Stored, so a restart or a return to an earlier conversation neither replays an old reply nor
+   * misses a new one.
+   */
+  replyCursors?: { panelId: string; cursors: Array<{ file: string; id: string; offset: number; fresh?: boolean }> };
+  /**
+   * The Agent Farm profile the Session's agent really starts with (T-171): its `agentProfile`; else
+   * what its lead tab starts (a chat tab's saved launch, a terminal's launch command); else the agent
+   * on its own (`pane/<agent>`). Undefined for an agent Agent Farm doesn't run. Computed when read, never stored.
+   */
+  effectiveProfile?: SessionEffectiveProfile;
+  /**
+   * The record's launch command names another profile than `effectiveProfile`, which nothing starts
+   * (T-171: a Session from before `sessions update` refused that). `next` is the command that switches.
+   * Computed when read, never stored.
+   */
+  launchCommandIgnored?: { ref: string; next: string };
   agent: PaneChatAgent;
   /** Empty uses the selected built-in agent command. */
   launchCommand?: string;
@@ -465,6 +503,12 @@ export interface SessionActivity {
   workingPanes: number;
 }
 
+/** Where a Session's `effectiveProfile` comes from (T-171). */
+export interface SessionEffectiveProfile {
+  ref: string;
+  source: 'agentProfile' | 'lead-tab' | 'agent';
+}
+
 /** What Switch profile did (T-63), for the Undo toast and the divider. */
 export interface OrchestrationSessionProfileSwitch {
   session: OrchestrationSessionRecord;
@@ -472,6 +516,26 @@ export interface OrchestrationSessionProfileSwitch {
   previous: { agent: PaneChatAgent; ref?: string };
   /** `kept`: the same conversation goes on; `new-conversation`: a new one, given the transcript; `current`: nothing changed. */
   effect: 'current' | 'kept' | 'new-conversation';
+  /** `now`: the agent restarts on the profile at once; `after-turn`: once it finishes the reply it is in (T-171). */
+  applied: 'now' | 'after-turn';
+}
+
+/**
+ * A Switch profile from the CLI or an agent (T-171, `runpane sessions switch-profile`). The host reads
+ * what the switch does itself, and starts a new conversation only with `newConversation`, the CLI's
+ * stand-in for the menu's confirm sheet. `expectedRevision` refuses a switch of a Session that changed.
+ */
+export interface OrchestrationSessionProfileSwitchCommand {
+  ref: string;
+  agent?: PaneChatAgent;
+  newConversation?: boolean;
+  expectedRevision?: number;
+}
+
+/** What Reload profile did (T-171): `snapshot-only` for a terminal lead, which keeps running and only tabs opened later take the new snapshot. */
+export interface OrchestrationSessionProfileReload {
+  session: OrchestrationSessionRecord;
+  applied: 'now' | 'after-turn' | 'snapshot-only';
 }
 
 /**

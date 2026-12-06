@@ -80,6 +80,8 @@ import {
   runLoopsSave,
   runLoopsSetEnabled,
   runSessionsSetAgent,
+  runSessionsSwitchProfile,
+  runSessionsReloadProfile,
   runSessionsUpdate,
   runSessionsPin,
   runReposAdd,
@@ -334,6 +336,8 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions set-agent': async (parsed, _telemetryContext) => {
     return runSessionsSetAgent(parsed);
   },
+  'sessions switch-profile': async (parsed) => runSessionsSwitchProfile(parsed),
+  'sessions reload-profile': async (parsed) => runSessionsReloadProfile(parsed),
   'sessions associate': async (parsed, _telemetryContext) => {
     return runSessionsAssociate(parsed);
   },
