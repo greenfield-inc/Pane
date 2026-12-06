@@ -40,7 +40,8 @@ export type TerminalKeyDecision =
   /** `keepFromPane`: the hotkey registry must not see the key either (it listens on window). */
   | { owner: 'program'; keepFromPane: boolean }
   | { owner: 'pane' }
-  | { owner: 'terminal'; action: TerminalAction }
+  /** `clearSelection`: the copy also clears the selection, so the same key interrupts next time. */
+  | { owner: 'terminal'; action: TerminalAction; clearSelection?: true }
   | { owner: 'nobody' };
 
 /** What Pane's hotkey registry says about the key. All false where there is no registry. */
@@ -65,6 +66,10 @@ export interface TerminalKeyContext {
   isCliPanel: boolean;
   /** This terminal's find bar is open. */
   findOpen: boolean;
+  /** Text is selected in this terminal. */
+  hasSelection: boolean;
+  /** Windows: Ctrl+C copies a selection instead of interrupting (`TerminalKeyboardSettings`). */
+  ctrlCCopiesSelection: boolean;
   pane: PaneKeyClaims;
 }
 
@@ -81,20 +86,25 @@ export interface TerminalKeyboardSettings {
   kittyKeyboard: boolean;
   /** Always 'off' except on macOS: see `terminalKeyboardSettings`. */
   optionAsMeta: TerminalOptionAsMeta;
+  /**
+   * Ctrl+C with text selected copies it and clears the selection; with none it
+   * interrupts. Always false except on Windows, where it is on unless turned off.
+   */
+  ctrlCCopiesSelection: boolean;
 }
-
-/** What a view with no settings (the remote web terminal) uses. */
-export const TERMINAL_KEYBOARD_DEFAULTS: TerminalKeyboardSettings = { kittyKeyboard: true, optionAsMeta: 'off' };
 
 /** The saved settings a terminal's keyboard reads; each is absent until the person changes it. */
 export interface TerminalKeyboardConfig {
   kittyKeyboardEnabled?: boolean;
   terminalOptionAsMeta?: TerminalOptionAsMeta;
+  terminalCtrlCCopiesSelection?: boolean;
 }
 
 /**
- * The keyboard settings in force on `platform`. Option as Meta is a macOS
- * setting: a value saved on a Mac and carried to another computer does nothing there.
+ * The keyboard settings in force on `platform`; with no `config` (the remote
+ * web terminal, which has no settings) they are the defaults. Option as Meta
+ * is a macOS setting and Ctrl+C copying a selection a Windows one: a value
+ * saved on one platform and carried to another computer does nothing there.
  */
 export function terminalKeyboardSettings(
   config: TerminalKeyboardConfig | null | undefined,
@@ -103,6 +113,7 @@ export function terminalKeyboardSettings(
   return {
     kittyKeyboard: config?.kittyKeyboardEnabled !== false,
     optionAsMeta: platform === 'mac' ? config?.terminalOptionAsMeta ?? 'off' : 'off',
+    ctrlCCopiesSelection: platform === 'windows' && config?.terminalCtrlCCopiesSelection !== false,
   };
 }
 
@@ -255,6 +266,13 @@ export function resolveTerminalKey(event: KeyboardEventLike, context: TerminalKe
 
   // Copy never reaches the program, selection or not, so it cannot interrupt (#381).
   if (action === 'copy') return { owner: 'terminal', action };
+
+  // Windows: Ctrl+C with text selected copies it, as Windows Terminal does.
+  // The selection is cleared, so pressing Ctrl+C again interrupts. Linux
+  // keeps Ctrl+Shift+C: there Ctrl+C always interrupts.
+  if (context.platform === 'windows' && context.ctrlCCopiesSelection && context.hasSelection && chord === 'mod+c') {
+    return { owner: 'terminal', action: 'copy', clearSelection: true };
+  }
 
   // With Pane's shortcuts off the terminal keeps its clipboard keys, and the
   // Search key if it was left on. Everything else is the program's.

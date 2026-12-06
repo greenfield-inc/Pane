@@ -64,6 +64,8 @@ export type SettingsSettingId =
   | 'terminal-font-size'
   | 'terminal-power-mode'
   | 'terminal-option-as-meta'
+  | 'terminal-ctrl-c-copies-selection'
+  | 'terminal-taken-keys'
   | 'terminal-copy-on-select'
   | 'terminal-references-enabled'
   | 'terminal-reference-paste-mode'

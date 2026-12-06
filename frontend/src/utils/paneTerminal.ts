@@ -105,8 +105,12 @@ interface KeyboardState {
 }
 
 type KeyboardTarget = Pick<Terminal, 'options'>;
+type SelectionSource = Pick<Terminal, 'hasSelection' | 'getSelection' | 'clearSelection'>;
+/** A terminal, as much of it as a caller holds. */
+type TrackedTerminal = KeyboardTarget | SelectionSource;
 
-const keyboardStates = new WeakMap<KeyboardTarget, KeyboardState>();
+/** By terminal. The key handler looks its terminal up here for the settings in force. */
+const keyboardStates = new WeakMap<TrackedTerminal, KeyboardState>();
 
 /** Applies changed keyboard settings to a terminal that is already open; the next key uses them. */
 export function applyPaneTerminalKeyboard(terminal: KeyboardTarget, keyboard: PaneTerminalKeyboard): void {
@@ -133,12 +137,12 @@ export function syncOptionAsMeta(terminal: KeyboardTarget, event: Pick<TerminalK
   setOptionIsMeta(terminal, optionActsAsMeta(state.keyboard.optionAsMeta, state.optionKeys));
 }
 
-type SelectionSource = Pick<Terminal, 'hasSelection' | 'getSelection'>;
-
-function runAction(action: TerminalAction, terminal: SelectionSource, host: PaneTerminalHost): void {
+function runAction(action: TerminalAction, terminal: SelectionSource, host: PaneTerminalHost, clearSelection = false): void {
   switch (action) {
     case 'copy':
-      if (terminal.hasSelection()) host.copySelection(terminal.getSelection());
+      if (!terminal.hasSelection()) return;
+      host.copySelection(terminal.getSelection());
+      if (clearSelection) terminal.clearSelection();
       return;
     case 'paste':
       host.paste();
@@ -164,6 +168,8 @@ export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSo
     platform: host.platform,
     bindings: host.bindings(),
     ...host.state(),
+    hasSelection: terminal.hasSelection(),
+    ctrlCCopiesSelection: keyboardStates.get(terminal)?.keyboard.ctrlCCopiesSelection ?? false,
     pane: registry
       ? {
         commandEnabled: registry.isCommandEnabled(event),
@@ -195,12 +201,12 @@ export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSo
     return false;
   }
   event.preventDefault();
-  runAction(action, terminal, host);
+  runAction(action, terminal, host, decision.clearSelection);
   return false;
 }
 
 /** Starts following a terminal's keyboard settings and Option keys. `createPaneTerminal` calls it; exported for tests. */
-export function trackPaneTerminalKeyboard(terminal: KeyboardTarget, keyboard: PaneTerminalKeyboard): void {
+export function trackPaneTerminalKeyboard(terminal: TrackedTerminal, keyboard: PaneTerminalKeyboard): void {
   keyboardStates.set(terminal, { keyboard, optionKeys: NO_OPTION_KEYS });
 }
 

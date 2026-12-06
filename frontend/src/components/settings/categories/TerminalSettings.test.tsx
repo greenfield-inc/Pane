@@ -98,6 +98,78 @@ describe('TerminalSettings Option as Meta', () => {
   });
 });
 
+describe('TerminalSettings Ctrl+C copies selected text', () => {
+  const renderOn = (platform: 'mac' | 'windows' | 'linux', config: AppConfig = {}) =>
+    renderToStaticMarkup(<TerminalSettings persistence={createPersistence(config)} systemMonoFonts={[]} platform={platform} />);
+
+  it('registers terminal-ctrl-c-copies-selection under Terminal', () => {
+    const terminal = SETTINGS_CATEGORIES.find((category) => category.id === 'terminal');
+    expect(terminal?.settingIds).toContain('terminal-ctrl-c-copies-selection');
+  });
+
+  it('is shown on Windows, on when absent', () => {
+    const markup = renderOn('windows');
+    expect(markup).toContain(`id="${settingDomId('terminal-ctrl-c-copies-selection')}"`);
+    expect(toggle(markup, 'Ctrl\\+C copies selected text')).toContain('aria-checked="true"');
+  });
+
+  it('shows the saved choice', () => {
+    expect(toggle(renderOn('windows', { terminalCtrlCCopiesSelection: false }), 'Ctrl\\+C copies selected text')).toContain('aria-checked="false"');
+  });
+
+  it.each(['mac', 'linux'] as const)('is not shown on %s', (platform) => {
+    const markup = renderOn(platform, { terminalCtrlCCopiesSelection: true });
+    expect(markup).not.toContain(settingDomId('terminal-ctrl-c-copies-selection'));
+    expect(markup).not.toContain('copies selected text');
+  });
+});
+
+describe('TerminalSettings keys Pane takes from the terminal', () => {
+  const renderOn = (platform: 'mac' | 'windows' | 'linux', config: AppConfig = {}) =>
+    renderToStaticMarkup(<TerminalSettings persistence={createPersistence(config)} systemMonoFonts={[]} platform={platform} />);
+  const takenRow = (markup: string, id: string) => markup.match(new RegExp(`<li[^>]*data-taken-key="${id}"[^>]*>.*?</li>`))?.[0];
+  const givenBackRow = (markup: string, id: string) => markup.match(new RegExp(`<li[^>]*data-given-back-key="${id}"[^>]*>.*?</li>`))?.[0];
+
+  it('registers terminal-taken-keys under Terminal', () => {
+    const terminal = SETTINGS_CATEGORIES.find((category) => category.id === 'terminal');
+    expect(terminal?.settingIds).toContain('terminal-taken-keys');
+  });
+
+  it.each(['mac', 'windows', 'linux'] as const)('%s: lists each key with its command and a Give back button', (platform) => {
+    const markup = renderOn(platform);
+    expect(markup).toContain(`id="${settingDomId('terminal-taken-keys')}"`);
+    const row = takenRow(markup, 'toggle-sidebar');
+    expect(row).toContain('Toggle Sidebar');
+    expect(row).toContain(platform === 'mac' ? '\u2318B' : 'Ctrl+B');
+    expect(row).toContain('Give back');
+  });
+
+  it('leaves out the terminal\'s own keys and commands that never leave a terminal', () => {
+    const markup = renderOn('windows');
+    expect(takenRow(markup, 'terminal-copy')).toBeUndefined();
+    expect(takenRow(markup, 'toggle-expand-tab')).toBeUndefined();
+  });
+
+  it('moves a key given back to its own list, with Restore', () => {
+    const markup = renderOn('windows', { keyboardShortcutOverrides: { 'toggle-sidebar': null } });
+    expect(takenRow(markup, 'toggle-sidebar')).toBeUndefined();
+    const row = givenBackRow(markup, 'toggle-sidebar');
+    expect(row).toContain('Toggle Sidebar');
+    expect(row).toContain('Ctrl+B');
+    expect(row).toContain('Restore');
+  });
+
+  it('with Pane shortcuts off, lists only the Search key if that was left on', () => {
+    const searchOnly = renderOn('windows', { keyboardShortcutsEnabled: false });
+    expect(takenRow(searchOnly, 'toggle-sidebar')).toBeUndefined();
+    expect(takenRow(searchOnly, 'open-command-palette')).toBeDefined();
+    expect(searchOnly).toContain('Pane keyboard shortcuts are off');
+
+    const none = renderOn('windows', { keyboardShortcutsEnabled: false, commandPaletteShortcutEnabled: false });
+    expect(none).toContain('Pane takes no keys from the terminal.');
+  });
+});
+
 const REFERENCE_GROUPS = ['Default terminal reference paste mode', 'Default terminal reference line count'];
 
 function radios(markup: string, groupLabel: string) {

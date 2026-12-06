@@ -94,6 +94,8 @@ function context(
     isTuiActive: false,
     isCliPanel: false,
     findOpen: false,
+    hasSelection: false,
+    ctrlCCopiesSelection: terminalKeyboardSettings(undefined, platform).ctrlCCopiesSelection,
     ...rest,
     pane: {
       commandEnabled: Boolean(chord) && (sets.bound.has(chord) || sets.sequences.has(chord) || sets.tuiReleasable.has(chord)),
@@ -442,8 +444,9 @@ describe('find keys (D-9)', () => {
 describe('keyboard settings by platform', () => {
   it('uses the defaults when nothing is saved', () => {
     for (const platform of PLATFORMS) {
-      expect(terminalKeyboardSettings(undefined, platform)).toEqual({ kittyKeyboard: true, optionAsMeta: 'off' });
-      expect(terminalKeyboardSettings({}, platform)).toEqual({ kittyKeyboard: true, optionAsMeta: 'off' });
+      const defaults = { kittyKeyboard: true, optionAsMeta: 'off', ctrlCCopiesSelection: platform === 'windows' };
+      expect(terminalKeyboardSettings(undefined, platform)).toEqual(defaults);
+      expect(terminalKeyboardSettings({}, platform)).toEqual(defaults);
     }
   });
 
@@ -469,5 +472,56 @@ describe('keyboard settings by platform', () => {
     expect(optionActsAsMeta(setting, { left: true, right: false })).toBe(left);
     expect(optionActsAsMeta(setting, { left: false, right: true })).toBe(right);
     expect(optionActsAsMeta(setting, { left: true, right: true })).toBe(both);
+  });
+});
+
+describe('Ctrl+C with text selected', () => {
+  const COPY_AND_CLEAR = { owner: 'terminal', action: 'copy', clearSelection: true };
+  const selected = { hasSelection: true };
+
+  it.each(['us', 'russian', 'german'] as const)('Windows, %s layout: copies and clears the selection', (layout) => {
+    expect(decide(press('KeyC', { ctrl: true }, layout), 'windows', selected)).toEqual(COPY_AND_CLEAR);
+  });
+
+  it('Windows, Dvorak: the key that types "c" copies, not the key at the C position', () => {
+    expect(decide(press('KeyI', { ctrl: true }, 'dvorak'), 'windows', selected)).toEqual(COPY_AND_CLEAR);
+    // On Dvorak the C position types "j".
+    expect(decide(press('KeyC', { ctrl: true }, 'dvorak', 'j'), 'windows', selected)).toEqual(PROGRAM);
+  });
+
+  it('Windows: with nothing selected Ctrl+C interrupts', () => {
+    expect(decide(press('KeyC', { ctrl: true }), 'windows')).toEqual(PROGRAM);
+  });
+
+  it('Windows: applies in a full-screen program, an agent tab, and with Pane shortcuts off', () => {
+    expect(decide(press('KeyC', { ctrl: true }), 'windows', { ...selected, isTuiActive: true })).toEqual(COPY_AND_CLEAR);
+    expect(decide(press('KeyC', { ctrl: true }), 'windows', { ...selected, isTuiActive: true, isCliPanel: true })).toEqual(COPY_AND_CLEAR);
+    expect(decide(press('KeyC', { ctrl: true }), 'windows', { ...selected, shortcutsEnabled: false })).toEqual(COPY_AND_CLEAR);
+  });
+
+  it('Windows: the setting turned off makes Ctrl+C always interrupt', () => {
+    expect(decide(press('KeyC', { ctrl: true }), 'windows', { ...selected, ctrlCCopiesSelection: false })).toEqual(PROGRAM);
+  });
+
+  it('Windows: only bare Ctrl+C; Ctrl+Alt+C and Ctrl+Shift+C keep their own meaning', () => {
+    expect(decide(press('KeyC', { ctrl: true, alt: true }), 'windows', { ...selected, pane: { commandEnabled: false } })).toEqual(PROGRAM);
+    expect(decide(press('KeyC', { ctrl: true, shift: true }), 'windows', selected)).toEqual({ owner: 'terminal', action: 'copy' });
+  });
+
+  it('Linux: Ctrl+C interrupts with a selection, and Ctrl+Shift+C copies', () => {
+    expect(decide(press('KeyC', { ctrl: true }), 'linux', selected)).toEqual(PROGRAM);
+    expect(decide(press('KeyC', { ctrl: true }), 'linux', { ...selected, ctrlCCopiesSelection: true })).toEqual(PROGRAM);
+    expect(decide(press('KeyC', { ctrl: true, shift: true }), 'linux', selected)).toEqual({ owner: 'terminal', action: 'copy' });
+  });
+
+  it('macOS: Control+C interrupts with a selection, and Command+C copies', () => {
+    expect(decide(press('KeyC', { ctrl: true }), 'mac', selected)).toEqual(PROGRAM);
+    expect(decide(press('KeyC', { meta: true }), 'mac', selected)).toEqual({ owner: 'terminal', action: 'copy' });
+  });
+
+  it.each(PLATFORMS)('%s: the setting is in force on Windows only', (platform) => {
+    expect(terminalKeyboardSettings({}, platform).ctrlCCopiesSelection).toBe(platform === 'windows');
+    expect(terminalKeyboardSettings({ terminalCtrlCCopiesSelection: true }, platform).ctrlCCopiesSelection).toBe(platform === 'windows');
+    expect(terminalKeyboardSettings({ terminalCtrlCCopiesSelection: false }, platform).ctrlCCopiesSelection).toBe(false);
   });
 });

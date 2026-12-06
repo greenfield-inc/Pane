@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolveTerminalActionBindings } from '../../../shared/utils/keyboardBindings';
-import { TERMINAL_KEYBOARD_DEFAULTS, TERMINAL_NEWLINE_SEQUENCE, type TerminalOptionAsMeta } from '../../../shared/terminal/terminalKeyPolicy';
+import { TERMINAL_NEWLINE_SEQUENCE, terminalKeyboardSettings, type TerminalKeyboardConfig, type TerminalOptionAsMeta } from '../../../shared/terminal/terminalKeyPolicy';
 import {
   applyPaneTerminalKeyboard,
   handleTerminalKey,
@@ -40,7 +40,7 @@ function registry(overrides: Partial<PaneKeyRegistry> = {}): PaneKeyRegistry {
   };
 }
 
-function setup(overrides: Partial<PaneTerminalHost> = {}, selection = '') {
+function setup(overrides: Partial<PaneTerminalHost> = {}, selection = '', config: TerminalKeyboardConfig = {}) {
   const host = {
     platform: 'windows',
     registry: registry(),
@@ -52,8 +52,15 @@ function setup(overrides: Partial<PaneTerminalHost> = {}, selection = '') {
     sendInput: vi.fn(),
     ...overrides,
   } satisfies PaneTerminalHost;
-  const terminal = { hasSelection: () => selection.length > 0, getSelection: () => selection };
-  return { host, handle: (event: TerminalKeyEvent) => handleTerminalKey(event, terminal, host) };
+  const terminal = {
+    selection,
+    hasSelection: () => terminal.selection.length > 0,
+    getSelection: () => terminal.selection,
+    clearSelection: () => { terminal.selection = ''; },
+  };
+  // As createPaneTerminal does: the handler reads the keyboard settings in force for its terminal.
+  trackPaneTerminalKeyboard(terminal, terminalKeyboardSettings(config, host.platform));
+  return { host, terminal, handle: (event: TerminalKeyEvent) => handleTerminalKey(event, terminal, host) };
 }
 
 describe('handleTerminalKey', () => {
@@ -171,9 +178,53 @@ describe('handleTerminalKey', () => {
   });
 });
 
+describe('Ctrl+C with text selected', () => {
+  const ctrlC = () => keyEvent('keydown', 'c', 'KeyC', { ctrlKey: true });
+
+  it('Windows: copies the selection and clears it, so the next Ctrl+C interrupts', () => {
+    const { host, terminal, handle } = setup({ platform: 'windows' }, 'picked text');
+    const first = ctrlC();
+    expect(handle(first)).toBe(false);
+    expect(first.defaultPrevented).toBe(true);
+    expect(host.copySelection).toHaveBeenCalledWith('picked text');
+    expect(terminal.selection).toBe('');
+
+    const second = ctrlC();
+    expect(handle(second)).toBe(true);
+    expect(second.defaultPrevented).toBe(false);
+    expect(host.copySelection).toHaveBeenCalledTimes(1);
+  });
+
+  it('Windows, Russian layout: the key at C copies too', () => {
+    const { host, handle } = setup({ platform: 'windows' }, 'picked text');
+    expect(handle(keyEvent('keydown', 'с', 'KeyC', { ctrlKey: true }))).toBe(false);
+    expect(host.copySelection).toHaveBeenCalledWith('picked text');
+  });
+
+  it('Windows with the setting off: Ctrl+C interrupts and the selection stays', () => {
+    const { host, terminal, handle } = setup({ platform: 'windows' }, 'picked text', { terminalCtrlCCopiesSelection: false });
+    expect(handle(ctrlC())).toBe(true);
+    expect(host.copySelection).not.toHaveBeenCalled();
+    expect(terminal.selection).toBe('picked text');
+  });
+
+  it('Linux: Ctrl+C interrupts whatever is selected', () => {
+    const { host, handle } = setup({ platform: 'linux' }, 'picked text');
+    expect(handle(ctrlC())).toBe(true);
+    expect(host.copySelection).not.toHaveBeenCalled();
+  });
+
+  it('the copy key (Ctrl+Shift+C) copies and leaves the selection', () => {
+    const { host, terminal, handle } = setup({ platform: 'windows' }, 'picked text');
+    expect(handle(keyEvent('keydown', 'C', 'KeyC', { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(host.copySelection).toHaveBeenCalledWith('picked text');
+    expect(terminal.selection).toBe('picked text');
+  });
+});
+
 describe('keyboard options', () => {
   it('gives every view the same xterm keyboard options', () => {
-    expect(paneTerminalKeyboardOptions(TERMINAL_KEYBOARD_DEFAULTS)).toEqual({
+    expect(paneTerminalKeyboardOptions(terminalKeyboardSettings(undefined, 'mac'))).toEqual({
       allowProposedApi: true,
       vtExtensions: { kittyKeyboard: true, win32InputMode: true },
       macOptionIsMeta: false,
@@ -182,14 +233,14 @@ describe('keyboard options', () => {
 
   it('applies a changed setting to an open terminal, keeping its other extensions', () => {
     const terminal = { options: { vtExtensions: { kittyKeyboard: true, win32InputMode: true }, macOptionIsMeta: false } };
-    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: false, optionAsMeta: 'off' });
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: false, optionAsMeta: 'off', ctrlCCopiesSelection: false });
     expect(terminal.options.vtExtensions).toEqual({ kittyKeyboard: false, win32InputMode: true });
   });
 });
 
 describe('Option as Meta', () => {
   function openTerminal(optionAsMeta: TerminalOptionAsMeta) {
-    const keyboard = { kittyKeyboard: true, optionAsMeta };
+    const keyboard = { kittyKeyboard: true, optionAsMeta, ctrlCCopiesSelection: false };
     const terminal = { options: { ...paneTerminalKeyboardOptions(keyboard) } };
     trackPaneTerminalKeyboard(terminal, keyboard);
     return terminal;
@@ -199,7 +250,7 @@ describe('Option as Meta', () => {
   const letter = (altKey: boolean) => ({ type: 'keydown', code: 'KeyB', altKey });
 
   it('is off by default: Option types the layout\'s characters', () => {
-    const terminal = openTerminal(TERMINAL_KEYBOARD_DEFAULTS.optionAsMeta);
+    const terminal = openTerminal(terminalKeyboardSettings(undefined, 'mac').optionAsMeta);
     expect(terminal.options.macOptionIsMeta).toBe(false);
     syncOptionAsMeta(terminal, optionDown('AltLeft'));
     syncOptionAsMeta(terminal, letter(true));
@@ -252,13 +303,13 @@ describe('Option as Meta', () => {
 
   it('a changed setting applies to the open terminal at once', () => {
     const terminal = openTerminal('off');
-    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'both' });
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'both', ctrlCCopiesSelection: false });
     expect(terminal.options.macOptionIsMeta).toBe(true);
-    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'right' });
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'right', ctrlCCopiesSelection: false });
     expect(terminal.options.macOptionIsMeta).toBe(false);
     syncOptionAsMeta(terminal, optionDown('AltRight'));
     expect(terminal.options.macOptionIsMeta).toBe(true);
-    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'off' });
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'off', ctrlCCopiesSelection: false });
     expect(terminal.options.macOptionIsMeta).toBe(false);
   });
 });

@@ -19,6 +19,7 @@ import type { PreferredShell, PreferredTerminalPowerMode } from '../../../types/
 import { isCopyOnSelectEnabled } from '../../../stores/configStore';
 import { useHostShellSettings } from '../../../hooks/useHostShellSettings';
 import { rendererTerminalPlatform } from '../../../utils/platformUtils';
+import { TerminalTakenKeys } from './TerminalTakenKeys';
 import type { TerminalOptionAsMeta, TerminalPlatform } from '../../../../../shared/terminal/terminalKeyPolicy';
 
 const OPTION_AS_META_OPTIONS: ReadonlyArray<{ id: TerminalOptionAsMeta; label: string }> = [
@@ -135,8 +136,8 @@ export function TerminalSettings({ persistence, systemMonoFonts, platform = rend
         </SettingRow>
       </SettingsSection>
 
-      {platform === 'mac' && (
-        <SettingsSection title="Keyboard">
+      <SettingsSection title="Keyboard">
+        {platform === 'mac' && (
           <SettingRow
             settingId="terminal-option-as-meta"
             label="Option as Meta"
@@ -152,10 +153,25 @@ export function TerminalSettings({ persistence, systemMonoFonts, platform = rend
               onChange={(value) => void persistence.saveConfig('terminal-option-as-meta', { terminalOptionAsMeta: value })}
             />
           </SettingRow>
-        </SettingsSection>
-      )}
+        )}
+        <TerminalTakenKeys persistence={persistence} platform={platform} />
+      </SettingsSection>
 
       <SettingsSection title="Selection">
+        {platform === 'windows' && (
+          <SettingRow
+            settingId="terminal-ctrl-c-copies-selection"
+            label="Ctrl+C copies selected text"
+            description="With text selected, Ctrl+C copies it and clears the selection; with nothing selected it interrupts the program as usual. Turn this off to make Ctrl+C always interrupt. Ctrl+Shift+C copies either way."
+            saveState={persistence.saveStates['terminal-ctrl-c-copies-selection']}
+          >
+            <ImmediateToggle
+              label="Ctrl+C copies selected text"
+              value={config.terminalCtrlCCopiesSelection !== false}
+              onSave={(value) => persistence.saveConfig('terminal-ctrl-c-copies-selection', { terminalCtrlCCopiesSelection: value })}
+            />
+          </SettingRow>
+        )}
         <SettingRow
           settingId="terminal-copy-on-select"
           label="Copy on select"

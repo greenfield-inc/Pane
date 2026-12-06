@@ -16,7 +16,7 @@ import { createPaneTerminal } from '../../utils/paneTerminal';
 import { rendererKeyboardPlatform, rendererTerminalPlatform } from '../../utils/platformUtils';
 import { resolveTerminalActionBindings } from '../../../../shared/utils/keyboardBindings';
 import { copyTerminalText } from '../../utils/terminalClipboard';
-import { TERMINAL_KEYBOARD_DEFAULTS } from '../../../../shared/terminal/terminalKeyPolicy';
+import { terminalKeyboardSettings } from '../../../../shared/terminal/terminalKeyPolicy';
 
 interface UseRemoteTerminalOptions {
   adapter: RemoteRuntimeAdapter;
@@ -156,7 +156,7 @@ export function useRemoteTerminal({
       minimumContrastRatio: 4.5,
       cursorInactiveStyle: isReadOnlyHost() ? 'none' : 'outline',
       theme: terminalTheme(isReadOnlyHost()),
-    }, TERMINAL_KEYBOARD_DEFAULTS, {
+    }, terminalKeyboardSettings(undefined, rendererTerminalPlatform()), {
       platform: rendererTerminalPlatform(),
       registry: null,
       bindings: () => bindings,

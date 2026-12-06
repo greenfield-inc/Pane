@@ -38,9 +38,13 @@ const desktopKeyRegistry: PaneKeyRegistry = {
 export function useDesktopTerminalKeyboard(): PaneTerminalKeyboard {
   const kittyKeyboardEnabled = useConfigStore(state => state.config?.kittyKeyboardEnabled);
   const terminalOptionAsMeta = useConfigStore(state => state.config?.terminalOptionAsMeta);
+  const terminalCtrlCCopiesSelection = useConfigStore(state => state.config?.terminalCtrlCCopiesSelection);
   return useMemo(
-    () => terminalKeyboardSettings({ kittyKeyboardEnabled, terminalOptionAsMeta }, rendererTerminalPlatform()),
-    [kittyKeyboardEnabled, terminalOptionAsMeta],
+    () => terminalKeyboardSettings(
+      { kittyKeyboardEnabled, terminalOptionAsMeta, terminalCtrlCCopiesSelection },
+      rendererTerminalPlatform(),
+    ),
+    [kittyKeyboardEnabled, terminalOptionAsMeta, terminalCtrlCCopiesSelection],
   );
 }
 

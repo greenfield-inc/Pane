@@ -237,6 +237,8 @@ export interface AppConfig {
   kittyKeyboardEnabled?: boolean;
   // Which Option keys act as Meta in a terminal on macOS ('off' when absent; ignored on other platforms)
   terminalOptionAsMeta?: TerminalOptionAsMeta;
+  // Whether Ctrl+C copies selected terminal text on Windows instead of interrupting (on when absent; ignored on other platforms)
+  terminalCtrlCCopiesSelection?: boolean;
   // Whether selecting terminal text copies it at once instead of offering the selection popover (off when absent)
   terminalCopyOnSelect?: boolean;
   // Whether typing @ in a terminal opens the picker for another terminal's scrollback (on when absent)
@@ -342,6 +344,7 @@ export interface UpdateConfigRequest {
   arrowKeysOpenSessions?: boolean;
   kittyKeyboardEnabled?: boolean;
   terminalOptionAsMeta?: TerminalOptionAsMeta;
+  terminalCtrlCCopiesSelection?: boolean;
   terminalCopyOnSelect?: boolean;
   terminalReferencesEnabled?: boolean;
   worktreeFileSync?: WorktreeFileSyncEntry[];

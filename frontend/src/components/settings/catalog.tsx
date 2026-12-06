@@ -55,10 +55,10 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'terminal',
     label: 'Terminal',
-    description: 'Terminal display, selection, references, shell, and power behavior.',
+    description: 'Terminal display, keyboard, selection, references, shell, and power behavior.',
     icon: Terminal,
-    settingIds: ['terminal-font-family', 'terminal-font-size', 'terminal-power-mode', 'terminal-option-as-meta', 'terminal-copy-on-select', 'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell'],
-    aliases: ['font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker', 'keyboard', 'option', 'meta', 'alt'],
+    settingIds: ['terminal-font-family', 'terminal-font-size', 'terminal-power-mode', 'terminal-option-as-meta', 'terminal-taken-keys', 'terminal-copy-on-select', 'terminal-ctrl-c-copies-selection', 'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell'],
+    aliases: ['font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker', 'keyboard', 'option', 'meta', 'alt', 'ctrl+c', 'interrupt', 'keys', 'shortcuts', 'give back'],
   },
   {
     id: 'links',
