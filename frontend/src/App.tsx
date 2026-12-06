@@ -8,6 +8,7 @@ import { ConnectionChecklist } from './components/ConnectionChecklist';
 import { useRemoteRuntimeState } from './hooks/useRemoteRuntimeState';
 import { useConnectionPresence } from './hooks/useConnectionPresence';
 import { RemoteWorkspace } from './components/RemoteWorkspace';
+import { MainAreaHost } from './components/createNew/MainAreaHost';
 import { TailnetHttpsBanner } from './components/TailnetHttpsBanner';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { followHostAccess } from './stores/readOnlyHostStore';
@@ -99,6 +100,8 @@ import { useLoopsRefresh } from './stores/loopsStore';
 import { LoopDrawer } from './components/loops/LoopDrawer';
 import { useFindHotkeys } from './components/find/findRouter';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
+import { useSidebarDock } from './hooks/useSidebarDock';
+import { SIDEBAR_RAIL_WIDTH } from './utils/sidebarDock';
 import type { Project } from './types/project';
 import type { SettingsCategoryId, SettingsOpenRequest, SettingsTarget } from './types/settings';
 import type {
@@ -195,6 +198,7 @@ function App() {
     maxWidth: 500,
     storageKey: 'pane-sidebar-width'
   });
+  const sidebarDock = useSidebarDock({ collapsed: sidebarCollapsed, width: sidebarWidth, animate: !sidebarMaximized });
 
 
   useIPCEvents();
@@ -976,19 +980,6 @@ function App() {
     setIsUpdateDialogOpen(true);
   }, []);
 
-  // Pane's own update dialog, for a host that runs a newer Pane; Settings → General when the check fails.
-  const updatePane = useCallback(async () => {
-    try {
-      const response = await API.checkForUpdates();
-      if (response.success && response.data) {
-        handleUpdateRequest(response.data);
-        return;
-      }
-    } catch (error) {
-      console.warn('Update check failed:', error);
-    }
-    openSettings({ category: 'general', setting: 'check-updates-now' });
-  }, [handleUpdateRequest, openSettings]);
 
   // The release the version check found; a renderer reload loses it, so ask again.
   const openAvailableUpdate = useCallback(async () => {
@@ -1036,7 +1027,7 @@ function App() {
     <ContextMenuProvider>
       <div data-pane-part="app" className="pane-app-shell relative h-screen flex flex-col overflow-hidden bg-bg-primary">
         <div className={isSettingsOpen ? 'hidden' : 'contents'}>
-          <WindowTitleBar projects={projects} sidebarWidth={sidebarWidth} sidebarCollapsed={sidebarCollapsed} controlsSlotRef={setTitleBarControlsSlot} />
+          <WindowTitleBar projects={projects} sidebarWidth={sidebarWidth} sidebarCollapsed={sidebarDock.shownCollapsed} controlsSlotRef={setTitleBarControlsSlot} />
           {/* Settings draws its own title-bar spacer, which the window controls overlap. */}
           <TailnetHttpsBanner />
         </div>
@@ -1065,11 +1056,13 @@ function App() {
         {/* Maximized (P4), the sidebar spreads over the main area while this
             placeholder keeps the main area's size, so no terminal refits. */}
         {sidebarMaximized && <div aria-hidden="true" className="flex-shrink-0" style={{ width: `${sidebarWidth}px` }} />}
+        {/* Opening and closing, the sidebar docks: it and the content slide together (useSidebarDock). */}
         <div
+          data-sidebar-dock=""
           className={sidebarMaximized
             ? 'pane-sidebar-slot absolute inset-y-0 left-0 right-0 z-30 overflow-hidden'
-            : 'pane-sidebar-slot pane-reveal flex-shrink-0 overflow-hidden transition-[width] duration-reveal ease-out-strong'}
-          style={sidebarMaximized ? undefined : { width: sidebarCollapsed ? '48px' : `${sidebarWidth}px` }}
+            : 'pane-sidebar-slot flex-shrink-0 overflow-hidden'}
+          style={sidebarMaximized ? undefined : { width: sidebarDock.shownCollapsed ? `${SIDEBAR_RAIL_WIDTH}px` : `${sidebarWidth}px` }}
         >
           <Sidebar
             onAboutClick={() => setIsAboutOpen(true)}
@@ -1079,7 +1072,7 @@ function App() {
             width={sidebarWidth}
             maximized={sidebarMaximized}
             onResize={startResize}
-            collapsed={sidebarCollapsed}
+            collapsed={sidebarDock.shownCollapsed}
             onToggleCollapse={handleToggleSidebar}
             titleBarControlsSlot={titleBarControlsSlot}
             onHelpClick={() => setIsHelpOpen(true)}
@@ -1094,13 +1087,15 @@ function App() {
           />
         </div>
         {/* The checklist carries its own fix buttons, so it never dims. */}
-        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck} covered={sidebarMaximized}>
+        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
           {shownConnectionCheck
-            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} onUpdatePane={() => void updatePane()} />
+            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} />
             : offlineMachineShown
               ? <MachineOfflineView onMachineDetails={() => openSettings({ category: 'remote-access', setting: 'remote-machines' })} />
               : <SessionView />}
           <PaneChatIntroOffer suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
+          {/* The New Session page draws here, over the view (Profiles on, T-63 round 6). */}
+          <MainAreaHost />
         </RemoteWorkspace>
         </div>
         <OnboardingDialog

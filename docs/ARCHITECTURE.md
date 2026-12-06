@@ -40,7 +40,11 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   desktop window shows on its first frame, the launch outline that an inline
   script in `index.html` draws before any app code loads: the title bar,
   sidebar and, when launch reopens a chat, that chat's message box, which the
-  chat takes over as it mounts (`frontend/src/utils/launchOutline.ts`).
+  chat takes over as it mounts (`frontend/src/utils/launchOutline.ts`). On
+  the first launch after install, main makes the window the launch
+  animation's dark instead, and the animation plays over the app while it
+  loads, drawn in a worker so loading can't stall it
+  (`frontend/src/launchIntro/`, `main/src/services/launchIntro.ts`).
 - **Daemon** (`main/src/daemon`) serves the command registry over a local
   socket (a `pane-daemon-*` directory under the system temp directory, or a
   named pipe on Windows). The `runpane` CLI talks to it. For Remote Pane it also
@@ -73,7 +77,10 @@ change how panels show, hide or refresh.
 
 Agent status (working, idle, blocked) is derived in
 `main/src/services/agentStatus/`, from each tab's screen or from the program's
-own OSC 7501 reports ([PROGRAM_STATUS.md](PROGRAM_STATUS.md)).
+own OSC 7501 reports ([PROGRAM_STATUS.md](PROGRAM_STATUS.md)). A program in a
+plain terminal can report the command that resumes it after a restart
+(OSC 7577, `main/src/services/programResume/`,
+[PROGRAM_RESUME.md](PROGRAM_RESUME.md)).
 
 ## File previews
 
@@ -269,7 +276,7 @@ Notes tab.
 | SSH hosts view | `sshConfigHosts.ts`, `ipc/sshHosts.ts`, `SshView.tsx` | [SSH_HOSTS.md](SSH_HOSTS.md) |
 | `runpane` CLI contract | `contracts/runpane/` | [RUNPANE_CLI_CONTRACT.md](RUNPANE_CLI_CONTRACT.md) |
 | Analytics | `analyticsManager.ts`, `frontend/src/services/posthog.ts` | [ANALYTICS_INVARIANTS.md](ANALYTICS_INVARIANTS.md) |
-| Themes | `frontend/src/styles/tokens/colors.css` | [APPEARANCE.md](APPEARANCE.md), [scripts/README.md](../scripts/README.md) |
+| Themes | `frontend/src/styles/tokens/colors.css` (authored); `shared/theme/themeCatalog.ts` (the list, labels, families, corners); `shared/theme/generatedThemePalettes.ts` (resolved colours, generated) | [APPEARANCE.md](APPEARANCE.md), [scripts/README.md](../scripts/README.md) |
 | Background checks (pause while nobody looks) | `main/src/services/backgroundActivity.ts` decides when Pane is away: nobody looking (no phone, remote desktop or glasses stream open, which a saved machine's Notify stream does not count as, and the screen locked or the window off screen) while the Settings › General › Power profile's condition holds (Balanced: locked, asleep or Low Power Mode; Battery saver: also on battery; Performance: never). While away, port reads (`listeningPorts.ts`) and usage indexing (`main/src/services/usage/`) pause and catch up on return; nothing an agent, Approvals or a phone push needs depends on it | |
 | Usage and cost | `main/src/services/usage/` | [usage/README.md](../main/src/services/usage/README.md) |
 | Mobile companion | `mobile/` | [NATIVE_MOBILE.md](NATIVE_MOBILE.md) |
@@ -280,6 +287,22 @@ Notes tab.
   `CommandExecutor` (`main/src/utils/`). Await results through IPC and the
   lifecycle callers, drop results from stopped or replaced watchers, and
   serialize Spotlight checkouts with restoration.
+- On Windows, a file in a repository must never run because of its name.
+  Windows looks for a program named without a folder (`git`, `pnpm`,
+  `cmd.exe`) in the working folder before the PATH, and Pane's working
+  folders are repositories. `CommandExecutor` therefore finds every program on
+  the PATH (never in the working folder or its repository) and starts it by
+  full path, and runs command lines under `%SystemRoot%\System32\cmd.exe`.
+  Code that starts a program itself, with `spawn`, `execFile` or a PTY, names
+  it with `main/src/utils/windowsProgram.ts`: `windowsProgramToStart` for a
+  program and its arguments (it returns the name unchanged on macOS and
+  Linux), and `windowsCommandShell` or `windowsShellCommand` for a `cmd`
+  line. Those two always answer for Windows, so call them only inside a
+  `process.platform === 'win32'` branch. A line the person wrote (a run
+  script) is passed with `localPrograms`, so a script of the project's own
+  still runs. `NoDefaultCurrentDirectoryInExePath` is only the fallback:
+  everything a command starts inherits it, and an install's own scripts must
+  see an ordinary environment.
 - For git status in WSL, watch from inside the distro: prefer `inotifywait`.
   Without it, Pane polls `git status` in the distro every five seconds while
   focused. Don't add Windows-side recursive watchers over `\\wsl.localhost` or

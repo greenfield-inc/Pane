@@ -18,6 +18,8 @@ import {
   readResultsMetadata,
 } from '../../../shared/voice/deepgramLive';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+import { microphoneFailure as microphoneFailureOf, type MicrophoneFailure } from '../../../shared/voice/microphoneAccess';
+import type { VoiceStreamSocket } from '../utils/dictationStreamSocket';
 
 const MAX_RECORDING_MS = 15 * 60_000;
 /** Keeps a 15-minute recorded clip near 7 MB, under MAX_AUDIO_BYTES; browsers default to about 128 kbps. */
@@ -29,6 +31,7 @@ const STREAM_OPEN_TIMEOUT_MS = 8_000;
 const STREAM_KEEPALIVE_MS = 5_000;
 const DEEPGRAM_AUTH_PROTOCOL = 'bearer';
 const DROPPED_NOTICE = 'The voice connection dropped. Kept what was heard.';
+const CLOSED_WHILE_STARTING = 'Dictation was closed while it was starting. Nothing was recorded.';
 const RAW_TEXT_NOTICE = 'Inserted the words as heard: the connection dropped before cleanup.';
 
 const PREFERRED_RECORDING_MIME_TYPES = [
@@ -41,7 +44,9 @@ interface UseVoiceDictationOptions {
   mode: VoiceTranscriptionMode;
   onTranscript: (text: string) => void;
   onTranscribeAudio?: (request: VoiceTranscriptionRequest) => Promise<VoiceTranscriptionResult>;
-  onCreateStreamingSocket?: () => WebSocket;
+  /** A live voice connection that needs no token: the host's voice stream, or the desktop's stream through its main process. */
+  onCreateStreamingSocket?: () => VoiceStreamSocket | Promise<VoiceStreamSocket>;
+  /** Used only without `onCreateStreamingSocket`: the browser then connects to Deepgram itself. */
   onGetDeepgramToken?: () => Promise<VoiceDeepgramTokenResult>;
   onFinalizeStreamingAudio?: (request: VoiceStreamingFinalizeRequest) => Promise<VoiceTranscriptionResult>;
 }
@@ -53,6 +58,8 @@ interface UseVoiceDictationResult {
   interimTranscript: string;
   streamingTranscript: string;
   error: string | null;
+  /** Set with `error` when it was the microphone that did not open, and how; null for every other error. */
+  microphoneFailure: MicrophoneFailure | null;
   clearError: () => void;
   start: () => Promise<void>;
   stop: () => Promise<void>;
@@ -73,6 +80,7 @@ export function useVoiceDictation({
   const [interimTranscript, setInterimTranscript] = useState('');
   const [streamingTranscript, setStreamingTranscript] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [microphoneFailure, setMicrophoneFailure] = useState<MicrophoneFailure | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -82,7 +90,9 @@ export function useVoiceDictation({
   const recordingTimerRef = useRef<number | null>(null);
   const streamingKeepaliveTimerRef = useRef<number | null>(null);
 
-  const socketRef = useRef<WebSocket | null>(null);
+  const socketRef = useRef<VoiceStreamSocket | null>(null);
+  /** The hook's owner went away; a start still opening releases what it opened. */
+  const disposedRef = useRef(false);
   const stopStreamingRef = useRef<(notice?: string) => Promise<void>>(async () => {});
   /** The live service's own reason, shown instead of the generic drop notice. */
   const serverErrorRef = useRef<string | null>(null);
@@ -91,7 +101,10 @@ export function useVoiceDictation({
   const firstTranscriptMsRef = useRef<number | undefined>(undefined);
   const deepgramMetadataRef = useRef<VoiceDeepgramStreamingMetadata | undefined>(undefined);
 
-  const clearError = useCallback(() => setError(null), []);
+  const clearError = useCallback(() => {
+    setError(null);
+    setMicrophoneFailure(null);
+  }, []);
 
   const clearRecordingTimer = useCallback(() => {
     if (recordingTimerRef.current !== null) {
@@ -179,11 +192,11 @@ export function useVoiceDictation({
       return;
     }
 
-    setError(null);
+    clearError();
     resetStreamingState();
     try {
       const selectedMimeType = selectRecordingMimeType();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await openMicrophone();
       const options: MediaRecorderOptions = { audioBitsPerSecond: RECORDED_BITS_PER_SECOND };
       if (selectedMimeType) options.mimeType = selectedMimeType;
       const recorder = new MediaRecorder(stream, options);
@@ -218,9 +231,10 @@ export function useVoiceDictation({
       stopMediaStream();
       setIsRecording(false);
       setActiveMode(null);
+      setMicrophoneFailure(err instanceof MicrophoneError ? err.failure : null);
       setError(getVoiceErrorMessage(err));
     }
-  }, [finishRecorded, onTranscribeAudio, resetStreamingState, stopMediaStream]);
+  }, [clearError, finishRecorded, onTranscribeAudio, resetStreamingState, stopMediaStream]);
 
   const handleDeepgramMessage = useCallback((data: string) => {
     const resultMetadata = readResultsMetadata(data);
@@ -267,30 +281,34 @@ export function useVoiceDictation({
       return;
     }
 
-    setError(null);
+    clearError();
     resetStreamingState();
     serverErrorRef.current = null;
     setIsTranscribing(true);
     try {
       const selectedMimeType = selectRecordingMimeType();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      let socket: WebSocket;
+      // The microphone and the socket are kept as soon as each opens, so a start that fails
+      // further on (a refused key, no answer, a recorder that will not start) releases both.
+      const stream = await openMicrophone();
+      mediaStreamRef.current = stream;
+      if (disposedRef.current) throw new Error(CLOSED_WHILE_STARTING);
+      let socket: VoiceStreamSocket;
       if (onCreateStreamingSocket) {
-        socket = await openStreamingSocket(onCreateStreamingSocket(), handleDeepgramMessage);
+        socket = await openStreamingSocket(await onCreateStreamingSocket(), handleDeepgramMessage);
       } else {
         if (!onGetDeepgramToken) {
           throw new Error('Live voice transcription is unavailable.');
         }
         const token = await onGetDeepgramToken();
-        socket = await openDeepgramSocket(token.accessToken, handleDeepgramMessage);
+        socket = await openDeepgramSocket(token, handleDeepgramMessage);
       }
+      socketRef.current = socket;
+      if (disposedRef.current) throw new Error(CLOSED_WHILE_STARTING);
       const recorder = selectedMimeType
         ? new MediaRecorder(stream, { mimeType: selectedMimeType })
         : new MediaRecorder(stream);
 
-      mediaStreamRef.current = stream;
       mediaRecorderRef.current = recorder;
-      socketRef.current = socket;
       // Stopping detaches the socket before closing it, so a close while it is still
       // attached means the host, Deepgram or the network gave up: stop and keep the words.
       socket.addEventListener('close', () => {
@@ -323,12 +341,14 @@ export function useVoiceDictation({
     } catch (err) {
       closeSocket(socketRef);
       stopMediaStream();
+      mediaRecorderRef.current = null;
       setIsRecording(false);
       setIsTranscribing(false);
       setActiveMode(null);
+      setMicrophoneFailure(err instanceof MicrophoneError ? err.failure : null);
       setError(getVoiceErrorMessage(err));
     }
-  }, [handleDeepgramMessage, onCreateStreamingSocket, onFinalizeStreamingAudio, onGetDeepgramToken, resetStreamingState, stopMediaStream]);
+  }, [clearError, handleDeepgramMessage, onCreateStreamingSocket, onFinalizeStreamingAudio, onGetDeepgramToken, resetStreamingState, stopMediaStream]);
 
   /** Stops and inserts the words so far; `notice` then shows in the error line. */
   const stopStreaming = useCallback(async (notice?: string) => {
@@ -440,18 +460,22 @@ export function useVoiceDictation({
     await start();
   }, [isRecording, start, stop]);
 
-  useEffect(() => () => {
-    clearRecordingTimer();
-    clearStreamingKeepaliveTimer();
-    const recorder = mediaRecorderRef.current;
-    if (recorder) {
-      recorder.onstop = null;
-      if (recorder.state === 'recording') {
-        recorder.stop();
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => {
+      disposedRef.current = true;
+      clearRecordingTimer();
+      clearStreamingKeepaliveTimer();
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        if (recorder.state === 'recording') {
+          recorder.stop();
+        }
       }
-    }
-    closeSocket(socketRef);
-    stopMediaStream();
+      closeSocket(socketRef);
+      stopMediaStream();
+    };
   }, [clearRecordingTimer, clearStreamingKeepaliveTimer, stopMediaStream]);
 
   return {
@@ -461,11 +485,28 @@ export function useVoiceDictation({
     interimTranscript,
     streamingTranscript,
     error,
+    microphoneFailure,
     clearError,
     start,
     stop,
     toggle,
   };
+}
+
+/** getUserMedia's refusal, kept apart from every other failure: only it says something about the microphone. */
+class MicrophoneError extends Error {
+  constructor(message: string, readonly failure: MicrophoneFailure | null) {
+    super(message);
+    this.name = 'MicrophoneError';
+  }
+}
+
+async function openMicrophone(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    throw new MicrophoneError(getVoiceErrorMessage(err), microphoneFailureOf(err instanceof Error ? err.name : ''));
+  }
 }
 
 function selectRecordingMimeType(): string | undefined {
@@ -505,16 +546,22 @@ function normalizeMimeType(mimeType: string): string {
 }
 
 function openDeepgramSocket(
-  accessToken: string,
+  { accessToken, language }: VoiceDeepgramTokenResult,
   onMessage: (data: string) => void,
-): Promise<WebSocket> {
-  return openStreamingSocket(new WebSocket(buildDeepgramListenUrl(), [DEEPGRAM_AUTH_PROTOCOL, accessToken]), onMessage);
+): Promise<VoiceStreamSocket> {
+  return openStreamingSocket(new WebSocket(buildDeepgramListenUrl({ language }), [DEEPGRAM_AUTH_PROTOCOL, accessToken]), onMessage);
 }
 
 function openStreamingSocket(
-  socket: WebSocket,
+  socket: VoiceStreamSocket,
   onMessage: (data: string) => void,
-): Promise<WebSocket> {
+): Promise<VoiceStreamSocket> {
+  socket.addEventListener('message', (event) => {
+    const message = decodeOptionalBoundary(event.data, boundary.string);
+    if (message !== undefined) onMessage(message);
+  });
+  // The desktop's stream is handed over already open.
+  if (socket.readyState === WebSocket.OPEN) return Promise.resolve(socket);
   return new Promise((resolve, reject) => {
     const timeout = window.setTimeout(() => {
       socket.close();
@@ -529,14 +576,10 @@ function openStreamingSocket(
       window.clearTimeout(timeout);
       reject(new Error('Failed to connect to Deepgram live transcription.'));
     }, { once: true });
-    socket.addEventListener('message', (event) => {
-      const message = decodeOptionalBoundary(event.data, boundary.string);
-      if (message !== undefined) onMessage(message);
-    });
   });
 }
 
-function closeSocket(socketRef: { current: WebSocket | null }): void {
+function closeSocket(socketRef: { current: VoiceStreamSocket | null }): void {
   const socket = socketRef.current;
   if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) {
     socket.close();

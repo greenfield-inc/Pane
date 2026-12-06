@@ -7,22 +7,24 @@ import { isAllMachinesOn, useAllMachinesStore } from '../stores/allMachinesStore
 import type { Project } from '../types/project';
 import { APP_WINDOW_TITLE, formatPaneTitle, formatSessionPaneTitle, resolvePaneStatusPills, resolvePaneTitle } from '../utils/paneTitle';
 import { isMac } from '../utils/platformUtils';
+import { SIDEBAR_RAIL_WIDTH } from '../utils/sidebarDock';
 import { isWindowControlsOverlayEnabled } from '../utils/titleBarOverlay';
 import { useApprovalsBackStore } from './approvals/approvalsNavigation';
 import { Kbd } from './ui/Kbd';
 import { useNotifyStore } from '../stores/notifyStore';
 import { shortcutLabel } from './notify/notifyFormat';
 import { Badge } from './ui/Badge';
+import { RenameDialog } from './CompactSessionMenu';
+import { isProfilesEnabled, useConfigStore } from '../stores/configStore';
+import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../shared/types/orchestrationSession';
 
 const GUTTER = 8;
-const SIDEBAR_EDGE = 'var(--border-hairline) solid var(--color-border-primary)';
 // SAFETY: Electron supports WebkitAppRegion although React's CSSProperties omits it.
-// The bottom hairline is an inset shadow rather than a border so it does not
-// take a pixel from the 38px row: controls stay centered on whole pixels.
+// No bottom line (the window base, index.css); where High contrast draws one it is an
+// inset shadow, so it takes no pixel from the 38px row and controls stay on whole pixels.
 const TITLE_BAR_STYLE = {
   height: 38,
   WebkitAppRegion: 'drag',
-  boxShadow: 'inset 0 calc(-1 * var(--border-hairline)) 0 var(--color-border-primary)',
 } as CSSProperties;
 // Traffic lights sit at x=10 with ~70px of width (see `trafficLightPosition` in
 // main/src/index.ts); equal padding on both sides clears them and keeps the
@@ -144,6 +146,12 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
   });
   const activeSessionId = useSessionStore(state => state.activeSessionId);
   const orchestrationName = useOrchestrationSessionStore(state => state.sessions.find(session => session.id === state.selectedSessionId)?.name);
+  // Profiles on (T-63 build 18): double-clicking the open Session's name renames it, as the sidebar's Rename does.
+  const profiles = useConfigStore(state => isProfilesEnabled(state.config));
+  const selectedSessionId = useOrchestrationSessionStore(state => state.selectedSessionId);
+  const renamableSessionId = profiles && activeView === 'pane-chat' && orchestrationName && selectedSessionId
+    && selectedSessionId !== LEGACY_ORCHESTRATION_SESSION_ID ? selectedSessionId : null;
+  const [renaming, setRenaming] = useState<{ sessionId: string; name: string } | null>(null);
   // The Session this Pane belongs to, named in place of the project as a way
   // back. The selected Session is the one the Pane was opened from, if it holds it.
   const parentSession = useOrchestrationSessionStore(state => {
@@ -207,13 +215,14 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
       style={{ ...TITLE_BAR_STYLE, ...(clearanceStyle ?? insetStyle) }}
       data-testid="window-title-bar"
     >
-      {/* Over the sidebar the bar takes the sidebar's own colour and edge and
-          drops its bottom hairline, so the sidebar runs to the top of the
-          window, as in VS Code. */}
+      {/* On the Hybrid base the bar takes the sidebar's colour over the sidebar,
+          so the sidebar runs to the top of the window, as in VS Code. On Layers
+          the bar is the window base and this segment hides (index.css). */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 bg-surface-secondary transition-[width] duration-reveal ease-out-strong"
-        style={{ width: sidebarCollapsed ? 48 : sidebarWidth, borderRight: SIDEBAR_EDGE }}
+        data-sidebar-dock=""
+        className="pane-window-title-bar-sidebar pointer-events-none absolute inset-y-0 left-0"
+        style={{ width: sidebarCollapsed ? SIDEBAR_RAIL_WIDTH : sidebarWidth }}
         data-testid="window-title-bar-sidebar-segment"
       />
       <div
@@ -263,7 +272,12 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
                 <span className="flex-shrink-0 text-text-tertiary" aria-hidden="true">{parentSessionName ? '›' : '·'}</span>
                 <span
                   className="min-w-0 shrink-[9999] truncate font-medium text-text-secondary"
-                  style={HEAD_ELLIPSIS_STYLE}
+                  style={renamableSessionId ? { ...HEAD_ELLIPSIS_STYLE, ...NO_DRAG } : HEAD_ELLIPSIS_STYLE}
+                  data-testid="window-title-bar-name"
+                  {...(renamableSessionId && orchestrationName ? {
+                    title: `${orchestrationName}: double-click to rename`,
+                    onDoubleClick: () => setRenaming({ sessionId: renamableSessionId, name: orchestrationName }),
+                  } : {})}
                 >
                   <span style={LTR_RUN_STYLE}>{title.pane}</span>
                 </span>
@@ -303,6 +317,10 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
             </div>
           )}
         </div>
+      )}
+      {renaming && (
+        <RenameDialog noun="Session" initialName={renaming.name} onClose={() => setRenaming(null)} selectOnOpen
+          save={async name => { await useOrchestrationSessionStore.getState().update({ sessionId: renaming.sessionId }, { name }); }} />
       )}
     </div>
   );

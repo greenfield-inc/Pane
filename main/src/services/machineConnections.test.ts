@@ -200,6 +200,45 @@ describe('MachineConnections', () => {
     ]);
   });
 
+  it('says when an offline machine was last heard from, and forgets it once the machine is back', () => {
+    const { machines, client, connect } = setup(['build-box']);
+    connect('build-box');
+    const build = () => machines.list().find(machine => machine.id === 'build-box');
+
+    // The last heartbeat came at 9:13:50; the stream was called dead 12 s later.
+    client('build-box').lastHeardAt.mockReturnValue(Date.parse('2026-10-30T09:13:50.000Z'));
+    vi.setSystemTime(new Date('2026-10-30T09:14:02.000Z'));
+    client('build-box').options.onConnectionStateChange?.('reconnecting');
+    expect(build()).toMatchObject({ status: 'offline', offlineSince: '2026-10-30T09:14:02.000Z', lastHeardAt: '2026-10-30T09:13:50.000Z' });
+
+    connect('build-box');
+    expect(build()).not.toHaveProperty('lastHeardAt');
+  });
+
+  it('counts no outage for the time this computer slept: a machine last heard before the sleep is offline from the wake', () => {
+    const { machines, client, connect } = setup(['build-box']);
+    connect('build-box');
+    const build = () => machines.list().find(machine => machine.id === 'build-box');
+
+    // This computer slept for an hour; on wake the stream reopens and has not answered yet.
+    client('build-box').lastHeardAt.mockReturnValue(Date.parse('2026-10-30T09:14:00.000Z'));
+    vi.setSystemTime(new Date('2026-10-30T10:14:00.000Z'));
+    client('build-box').options.onConnectionStateChange?.('reconnecting');
+
+    expect(build()).toMatchObject({ status: 'offline', offlineSince: '2026-10-30T10:14:00.000Z' });
+    expect(build()).not.toHaveProperty('lastHeardAt');
+
+    // The edge: 30 s of silence still counts as the machine's, 31 s does not.
+    connect('build-box');
+    client('build-box').lastHeardAt.mockReturnValue(Date.parse('2026-10-30T10:13:30.000Z'));
+    client('build-box').options.onConnectionStateChange?.('reconnecting');
+    expect(build()).toMatchObject({ lastHeardAt: '2026-10-30T10:13:30.000Z' });
+    connect('build-box');
+    client('build-box').lastHeardAt.mockReturnValue(Date.parse('2026-10-30T10:13:29.000Z'));
+    client('build-box').options.onConnectionStateChange?.('reconnecting');
+    expect(build()).not.toHaveProperty('lastHeardAt');
+  });
+
   it('learns each machine\'s install id from its ready event, and when it came online', () => {
     vi.setSystemTime(new Date('2026-11-12T20:00:00.000Z'));
     const { machines, client, connect } = setup(['build-box']);
@@ -235,6 +274,24 @@ describe('MachineConnections', () => {
 
     expect(client('devbox').retryNow).toHaveBeenCalledTimes(2);
     expect(client('mini').retryNow).not.toHaveBeenCalled();
+  });
+
+  it('retries an offline machine at once when the window connects to it, and leaves a connected or unknown one alone', () => {
+    const { machines, client, connect } = setup(['devbox', 'mini']);
+    connect('mini');
+    client('devbox').options.onConnectionStateChange?.('reconnecting');
+
+    machines.retryIfOffline('devbox');
+    machines.retryIfOffline('mini');
+    machines.retryIfOffline('nowhere');
+
+    expect(client('devbox').retryNow).toHaveBeenCalledTimes(1);
+    expect(client('mini').retryNow).not.toHaveBeenCalled();
+  });
+
+  it('asks each saved machine\'s connection to slow down after two minutes without a first answer', () => {
+    const { client } = setup(['devbox']);
+    expect(client('devbox').options.unansweredSlowAfterMs).toBe(2 * 60_000);
   });
 
   it('closes every saved machine\'s stream while this computer sleeps, and reopens them on wake', () => {
@@ -374,7 +431,7 @@ describe('MachineConnections: which saved computers are yours (D-500)', () => {
           if (channel !== 'computers:routes-report' || !key) return undefined;
           return { machineId: `${saved.id}-install`, name: saved.id, relay: { id: key.computerId, address: 'https://relay.example', fingerprint: key.fingerprint, local: [] } };
         });
-        return { invoke, connect: vi.fn(async () => undefined), disconnect: vi.fn(async () => undefined), retryNow: vi.fn(async () => undefined), suspend: vi.fn(), resume: vi.fn(), openPortStream: vi.fn(), measureLatency: vi.fn(async () => 4) };
+        return { invoke, connect: vi.fn(async () => undefined), disconnect: vi.fn(async () => undefined), retryNow: vi.fn(async () => undefined), suspend: vi.fn(), resume: vi.fn(), openPortStream: vi.fn(), measureLatency: vi.fn(async () => 4), lastHeardAt: vi.fn(() => null) };
       },
       ownership: {
         check: async ({ name }) => { checks.push(name); return logins[name]; },

@@ -162,7 +162,32 @@ function rebuildIndex(hotkeys: Map<string, EffectiveHotkeyDefinition>): RebuiltH
   return { next, index };
 }
 
+/** How many surfaces cover the workspace now (the New Session page). */
+let workspaceCovers = 0;
+
+/**
+ * A page covering the workspace (the New Session page, T-63) turns off the
+ * commands that act on what it covers: the tab, Pane and terminal commands. The
+ * sidebar's and the app's own commands keep working. Returns the release.
+ */
+export function coverWorkspace(): () => void {
+  workspaceCovers += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    workspaceCovers -= 1;
+  };
+}
+
+/** Acts on the shown Pane or its tabs, so not while the workspace is covered. */
+function actsOnWorkspace(id: HotkeyId): boolean {
+  const entry = getCatalogEntry(id);
+  return !entry || entry.scope !== 'app' || entry.category === 'tabs';
+}
+
 function isGloballyAllowed(id: HotkeyId): boolean {
+  if (workspaceCovers > 0 && actsOnWorkspace(id)) return false;
   const config = useConfigStore.getState().config;
   return areKeyboardShortcutsEnabled(config)
     || (id === 'open-command-palette' && isCommandPaletteShortcutEnabled(config));

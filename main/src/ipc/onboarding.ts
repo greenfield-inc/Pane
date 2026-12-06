@@ -2,7 +2,7 @@ import { clipboard, IpcMain, IpcMainInvokeEvent } from 'electron';
 import { dirname, join } from 'path';
 import { existsSync } from 'fs';
 import { mkdir } from 'fs/promises';
-import { exec, execFile, execSync, spawn, type ExecSyncOptionsWithStringEncoding } from 'child_process';
+import { exec, execFile, execFileSync, execSync, spawn, type ExecFileSyncOptionsWithStringEncoding, type ExecSyncOptionsWithStringEncoding } from 'child_process';
 import { randomUUID } from 'crypto';
 import { promisify } from 'util';
 import * as pty from '@lydell/node-pty';
@@ -20,6 +20,7 @@ import { getDefaultWSLDistribution } from '../utils/wslUtils';
 import { checkRepoFolder, findHostRepoContext, findWslRepos } from '../services/repoFinder';
 import { samePath } from '../services/paneChatMigrateOffer';
 import { configuredAgent } from '../../../shared/agents';
+import { windowsCommandShell, windowsProgramToStart } from '../utils/windowsProgram';
 
 /** Returns exec options that include the user's full shell PATH (Homebrew, nvm, etc.). */
 function shellExecOpts<Options extends object>(extra: Options): Options & { env: NodeJS.ProcessEnv } {
@@ -42,7 +43,7 @@ async function findFirstRunAgents(): Promise<FirstRunAgent[]> {
     .filter(preset => configuredAgent(preset.id).onboarding);
   return Promise.all(presets.map(async preset => {
     const binary = preset.command.split(' ')[0];
-    const found = await runProbe(process.platform === 'win32' ? `where ${binary}` : `command -v ${binary}`, 10_000)
+    const found = await runProbe(process.platform === 'win32' ? `where $PATH:${binary}` : `command -v ${binary}`, 10_000)
       .then(output => output.trim().length > 0, () => false);
     return { id: preset.id, found };
   }));
@@ -323,11 +324,11 @@ async function openGitHubAuthTerminal(command: string): Promise<boolean> {
   }
 
   if (process.platform === 'win32') {
-    await spawnDetached('cmd.exe', [
+    await spawnDetached(windowsCommandShell(), [
       '/c',
       'start',
       'GitHub CLI Setup',
-      'cmd.exe',
+      windowsCommandShell(),
       '/k',
       buildWindowsInteractiveCommand(command),
     ]);
@@ -377,19 +378,21 @@ function followSupportUser(): boolean {
 function isPaneRepo(repoPath: string): boolean {
   if (!existsSync(join(repoPath, '.git'))) return false;
   try {
-    execSync('git rev-parse --is-inside-work-tree', shellExecOpts({ cwd: repoPath, stdio: 'ignore' }));
-    const execOpts = shellExecOpts({ cwd: repoPath, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] } satisfies ExecSyncOptionsWithStringEncoding);
+    // The clone is a repository like any other: git comes from the PATH, never from inside it.
+    const git = windowsProgramToStart('git', { cwd: repoPath, path: getShellPath() });
+    execFileSync(git, ['rev-parse', '--is-inside-work-tree'], shellExecOpts({ cwd: repoPath, stdio: 'ignore' }));
+    const execOpts = shellExecOpts({ cwd: repoPath, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] } satisfies ExecFileSyncOptionsWithStringEncoding);
     const canonicalPattern = /[/:](?:greenfield-inc|dcouple|dcouple-inc)\/pane(\.git)?$/i;
     // Fork pattern: any GitHub-hosted repo named exactly "Pane" (gh repo clone sets origin to user's fork)
     const forkPattern = /github\.com[/:][\w.-]+\/pane(\.git)?$/i;
 
     // Check origin — accept canonical or any GitHub fork named "Pane"
-    const origin = execSync('git remote get-url origin', execOpts).trim();
+    const origin = execFileSync(git, ['remote', 'get-url', 'origin'], execOpts).trim();
     if (canonicalPattern.test(origin) || forkPattern.test(origin)) return true;
 
     // Also check upstream remote (gh sometimes sets this for forks)
     try {
-      const upstream = execSync('git remote get-url upstream', execOpts).trim();
+      const upstream = execFileSync(git, ['remote', 'get-url', 'upstream'], execOpts).trim();
       if (canonicalPattern.test(upstream)) return true;
     } catch {
       // No upstream remote

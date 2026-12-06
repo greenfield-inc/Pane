@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { machineViews, startAllMachinesFeed, useAllMachinesStore } from './allMachinesStore';
+import { machineOutage, machineViews, startAllMachinesFeed, useAllMachinesStore } from './allMachinesStore';
 import { useErrorStore } from './errorStore';
 import type { MachineConnectionsEvent, MachineResult, MachineState } from '../../../shared/types/machineConnections';
 
@@ -143,6 +143,45 @@ describe('All machines feed', () => {
     await vi.advanceTimersByTimeAsync(3_100);
     expect(build()?.offline).toBe(true);
     expect(build()?.snapshot?.projects.map(project => project.name)).toEqual(['build-repo']);
+  });
+
+  it('moves an offline machine from reconnecting to offline at 5 minutes and to away at 15, on its own clock', async () => {
+    emit({ type: 'machines', machines: machines.map(machine => machine.id === 'build'
+      ? { ...machine, status: 'offline', offlineSince: '2026-10-30T09:20:00Z' }
+      : machine) });
+    // What the sidebar draws from: the phase as of the store's last tick.
+    let drawn: string | undefined;
+    const draw = () => { drawn = machineViews(useAllMachinesStore.getState()).find(item => item.machine.id === 'build')?.outage?.phase; };
+    const stopDrawing = useAllMachinesStore.subscribe(draw);
+
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(drawn).toBe('reconnecting');
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 3_100 - 1_000);
+    expect(drawn).toBe('reconnecting');
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(drawn).toBe('offline');
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1_100);
+    expect(drawn).toBe('offline');
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(drawn).toBe('away');
+
+    // It answers again: no outage, so its rows go back where they were.
+    emit({ type: 'machines', machines });
+    expect(drawn).toBeUndefined();
+    stopDrawing();
+  });
+
+  it('counts an outage from when the machine was last heard from, not from when it was called offline', () => {
+    const build = (extra: Partial<MachineState>): MachineState => ({ id: 'build', label: 'build-box', kind: 'remote', status: 'offline', offlineSince: '2026-10-30T09:19:30Z', ...extra });
+    const now = Date.parse('2026-10-30T09:20:00Z');
+
+    // Last heard 14 min 50 s ago and called offline 30 s ago: 10 s short of away.
+    const heard = build({ lastHeardAt: '2026-10-30T09:05:10Z' });
+    expect(machineOutage(heard, now)).toEqual({ phase: 'offline', since: '2026-10-30T09:05:10Z' });
+    expect(machineOutage(heard, now + 10_000)).toEqual({ phase: 'away', since: '2026-10-30T09:05:10Z' });
+    // Never heard from since Pane opened: counted from when it was called offline.
+    expect(machineOutage(build({}), now)).toEqual({ phase: 'reconnecting', since: '2026-10-30T09:19:30Z' });
+    expect(machineOutage(build({ status: 'online', offlineSince: null }), now)).toBeNull();
   });
 });
 

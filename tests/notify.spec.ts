@@ -130,8 +130,8 @@ test.describe('Approvals in the main window', () => {
     await column.getByRole('radio', { name: /Approve/ }).click();
     await column.getByTestId('approval-send').click();
     await expect.poll(() => commands(page)).toEqual([
-      { type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] } },
-      { type: 'answer', id: 'q-approve', answer: { picks: ['Approve'] } },
+      { type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 },
+      { type: 'answer', id: 'q-approve', answer: { picks: ['Approve'] }, version: 1 },
     ]);
 
     await queue.getByRole('tab', { name: /Done today/ }).click();
@@ -328,7 +328,7 @@ test.describe('Approvals in the main window', () => {
     await field.press('End');
     await field.pressSequentially(' in 2.5');
     await column.getByTestId('approval-send').click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-ask', answer: { picks: [], text: 'Notify is here in 2.5' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-ask', answer: { picks: [], text: 'Notify is here in 2.5' }, version: 1 }]);
   });
 
   test('says nothing waits in one line, and main can open it', async ({ page }) => {
@@ -391,7 +391,7 @@ test.describe('Approvals in the main window', () => {
     const reply = column.getByTestId('approval-reply-box');
     await reply.fill('Keep Redis, but only for now.');
     await column.getByTestId('approval-send').click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: [''], text: 'Keep Redis, but only for now.' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: [''], text: 'Keep Redis, but only for now.' }, version: 1 }]);
     // Nothing else waits, so Approvals goes back to where you were (T-156); opened again, the box is empty.
     await expect(page.getByTestId('approval-sent-toast')).toBeVisible();
     await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
@@ -429,7 +429,7 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await expect(column.getByRole('radio', { name: /Keep Redis/ })).toHaveAttribute('aria-checked', 'true');
     await expect(column.getByRole('radio', { name: /Keep Redis/ })).toBeFocused();
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
     const [options, approve, ask] = snapshot.items;
     await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }, approve, ask], queue: [approve.id, ask.id] });
 
@@ -468,7 +468,7 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await page.screenshot({ path: testInfo.outputPath('t88-shift-01-page-chip.png') });
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
     await page.keyboard.press('Shift+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
     const [options, approve, ask] = snapshot.items;
     await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, approve, ask], queue: [approve.id, ask.id] });
     await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
@@ -496,7 +496,7 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
     await page.keyboard.down('Shift');
     await page.keyboard.down('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
     await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, second, ask], queue: [second.id, ask.id] });
     await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
     await expect.poll(() => focusInColumn(page)).toBe(true);
@@ -510,8 +510,8 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await page.keyboard.press('Enter');
     await page.keyboard.up('Shift');
     await expect.poll(() => commands(page)).toEqual([
-      { type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] } },
-      { type: 'answer', id: 'q-approve', answer: { picks: ['Apply it'] } },
+      { type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 },
+      { type: 'answer', id: 'q-approve', answer: { picks: ['Apply it'] }, version: 1 },
     ]);
   });
 
@@ -656,7 +656,7 @@ test.describe('Notify secret requests', () => {
     await expect(column.getByRole('button', { name: 'Save securely' })).toBeEnabled();
     expect(await commands(page)).toEqual([]);
     await column.getByRole('button', { name: 'Save securely' }).click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-secret', answer: { text: 'sk_test_123' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-secret', answer: { text: 'sk_test_123' }, version: 1 }]);
     await expect(field).toHaveValue('');
 
     // The host couldn't save it: the card keeps waiting and says why where the destination was.
@@ -670,7 +670,7 @@ test.describe('Notify secret requests', () => {
 
     await field.pressSequentially('typed then declined');
     await column.getByRole('button', { name: 'Decline' }).click();
-    await expect.poll(async () => (await commands(page)).at(-1)).toEqual({ type: 'answer', id: 'q-secret', answer: { approved: false } });
+    await expect.poll(async () => (await commands(page)).at(-1)).toEqual({ type: 'answer', id: 'q-secret', answer: { approved: false }, version: 1 });
     await expect(field).toHaveValue('');
   });
 

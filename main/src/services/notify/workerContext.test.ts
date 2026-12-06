@@ -116,7 +116,7 @@ describe("a worker's card as runpane report posts it", () => {
 
   it('warns on a 120-character question with no subtitle, and posts it', () => {
     const card = workerCard(undefined, `${'word '.repeat(23)}ok?`);
-    expect(card.warnings).toEqual([expect.stringMatching(/^The title is/u), expect.stringMatching(/^No subtitle/u)]);
+    expect(card.warnings).toEqual([expect.stringMatching(/^The title is/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No headline/u)]);
   });
 
   it('keeps a card recorded before the check as it was sent when asked quietly', () => {
@@ -263,7 +263,7 @@ describe("a worker's status file longer than the journal keeps", () => {
     fs.writeFileSync(big, JSON.stringify({ step: 'Late step', log: 'x'.repeat(300 * 1024), needs_you: { questions: [{ q: 'Ship?', options: ['Ship (recommended)', 'Wait'] }] } }));
     const card = workerCard(cutReport(big).summary, 'Q-8: Pick one', { quietly: true, summaryPath: big, readStatusFile: true });
     expect(card.choices).toBeUndefined();
-    expect(card.warnings).toEqual([expect.stringContaining('over 256 KB')]);
+    expect(card.warnings).toEqual([expect.stringContaining('over 256 KB'), expect.stringMatching(/^No headline/u)]);
   });
 
   it('shows the status link and the first files, and names the files it has no room for', () => {

@@ -5359,7 +5359,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('diagnoses built-in agents through the Pane project context', async () => {
-    const lookupCommand = process.platform === 'win32' ? 'where codex' : 'command -v codex';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:codex' : 'command -v codex';
     const executablePath = process.platform === 'win32'
       ? 'C:\\Users\\user\\AppData\\Roaming\\npm\\codex.cmd'
       : '/home/user/.local/bin/codex';
@@ -5409,7 +5409,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('reports OpenCode unavailable without attempting a session capability probe', async () => {
-    const lookupCommand = process.platform === 'win32' ? 'where opencode' : 'command -v opencode';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:opencode' : 'command -v opencode';
     const execAsync = vi.fn(async () => ({ stdout: '', stderr: '' }));
     const base = createServices();
     const services = createServices({
@@ -5473,7 +5473,7 @@ describe('runpane IPC handlers', () => {
     const executablePath = 'C:\\Program Files\\OpenCode\\opencode.cmd';
     const helpCommand = '"C:\\Program Files\\OpenCode\\opencode.cmd" --help';
     const execAsync = vi.fn(async (command: string) => {
-      if (command === 'where opencode') return { stdout: `${executablePath}\r\n`, stderr: '' };
+      if (command === 'where $PATH:opencode') return { stdout: `${executablePath}\r\n`, stderr: '' };
       if (command === 'opencode --version') return { stdout: '2.0.19\r\n', stderr: '' };
       if (command === helpCommand) return { stdout: '  --session, -s string\r\n', stderr: '' };
       return { stdout: '', stderr: '' };
@@ -5502,7 +5502,7 @@ describe('runpane IPC handlers', () => {
     ['session-id lookalike', 'Usage\n  --session-id string\n'],
     ['prose mention', 'Use --session to reconnect when supported.\n'],
   ])('rejects OpenCode help with %s', async (_caseName, help) => {
-    const lookupCommand = process.platform === 'win32' ? 'where opencode' : 'command -v opencode';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:opencode' : 'command -v opencode';
     const executablePath = process.platform === 'win32' ? 'C:\\Tools\\opencode.cmd' : '/usr/local/bin/opencode';
     const helpCommand = process.platform === 'win32'
       ? '"C:\\Tools\\opencode.cmd" --help'
@@ -9099,7 +9099,40 @@ describe('runpane IPC handlers', () => {
         ok: false,
         archived: true,
         worktreeCleanup: 'failed',
+        // The reason travels with the result, so a caller never has to guess why the folder is still there.
+        cleanupError: 'worktree removal failed',
       });
+    }, 15000);
+
+    it('says which folder is still on disk when the saved cleanup job fails', async () => {
+      const repoPath = createTempGitRepo('cleanup-held-repo');
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
+      const cleanSession: Session = { ...session, worktreePath: repoPath };
+      const archiveProgressManager = new ArchiveProgressManager();
+      // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+      const services = createServices({
+        // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+        sessionManager: {
+          ...createServices().sessionManager,
+          getSession: vi.fn(() => cleanSession),
+        } as never,
+        archiveProgressManager,
+      } as never);
+      const registry = createRegistry(services);
+      const error = `Something still has a file open in ${repoPath}, so the folder is still on disk (EPERM).`;
+      // What ArchiveCleanupManager publishes for a job that failed with the folder still at its path.
+      registry.register('sessions:delete', async () => {
+        archiveProgressManager.setDurableTasks(() => [{
+          sessionId: session.id, sessionName: 'issue-252', worktreeName: 'issue-252-worktree', projectName: 'Pane',
+          status: 'failed', startTime: new Date().toISOString(), error, cleanupId: 'job-1', remainingPath: repoPath,
+        }]);
+        setImmediate(() => archiveProgressManager.publishDurableTasks());
+        return { success: true };
+      });
+
+      const result = await registry.invoke('runpane:panes:archive', [{ paneId: session.id }]);
+
+      expect(result).toMatchObject({ ok: false, archived: true, worktreeCleanup: 'failed', cleanupError: error, remainingPath: repoPath });
     }, 15000);
 
     it('polls for worktree removal when no archiveProgressManager is configured', async () => {
