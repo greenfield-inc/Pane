@@ -82,7 +82,7 @@ describe('Pane home skill', () => {
 
   it('tells a Session worker to report blocked and an orchestrator to post in the background', () => {
     const skill = buildPaneHomeSkill().replace(/\s+/g, ' ');
-    expect(PANE_MANAGED_SKILL_MARKER).toBe('<!-- pane-managed-skill v4 -->');
+    expect(PANE_MANAGED_SKILL_MARKER).toBe('<!-- pane-managed-skill v5 -->');
     expect(skill).toContain("A worker in a Session** (`PANE_SESSION_DIR` is set and `PANE_ORCHESTRATION_SESSION_ID` isn't");
     expect(skill).toContain("doesn't call `notify`. Run `runpane report --state blocked --question '<question>'`");
     expect(skill).toContain('Start the question with its Q-n when your orchestrator gave you one');
@@ -90,6 +90,23 @@ describe('Pane home skill', () => {
     expect(skill).toContain('--tool-command "<launcher command>"');
     expect(skill).toContain('A Session orchestrator** (`PANE_ORCHESTRATION_SESSION_ID` is set) keeps each item that waits on the person posted once, as a background `runpane notify');
     expect(skill).toContain('Any other agent** calls `notify` as above.');
+  });
+
+  it('says Pane decides who asks, how answers arrive and how to wait, over any profile', () => {
+    const skill = buildPaneHomeSkill().replace(/\s+/g, ' ');
+    expect(skill).toContain('win over a profile or brief that says otherwise');
+    expect(skill).toContain('in a Session a worker never asks the person itself, and an orchestrator never uses `AskUserQuestion`');
+    expect(skill).toContain('the orchestrator sends no `answer:` or `recorded:` line of its own for it');
+    expect(skill).toContain('A question the plan or an earlier decision settles, it answers the worker itself.');
+    expect(skill).toContain('This watch is the only watcher');
+  });
+
+  it("scopes Claude's own card to agents outside a Session in the chooser itself", () => {
+    const skill = buildPaneHomeSkill().replace(/\s+/g, ' ');
+    const chooser = skill.split(' - ').find(bullet => bullet.startsWith("**Claude's own card (AskUserQuestion)**"));
+    expect(chooser).toMatch(/^\*\*Claude's own card \(AskUserQuestion\)\*\* only outside a Session \(you are neither a worker in one nor its orchestrator\), and only when all of these hold/);
+    expect(skill).toContain('**In a Session, never AskUserQuestion**, even for a quick question the person typed in your tab');
+    expect(skill).toContain('Only when `runpane notify` returns `unavailable` because Approvals is off does the orchestrator ask in its own tab, as a plain message.');
   });
 
   it('tells an agent a typed reply is recorded as the answer, and to reopen and update instead of re-asking', () => {
@@ -178,6 +195,23 @@ describe('Pane home skill', () => {
     expect((await syncPaneHomeSkill({}, dirs)).map(result => result.outcome)).toEqual(['removed', 'unchanged']);
     await plugin(false);
     expect((await syncPaneHomeSkill({}, dirs)).map(result => result.outcome)).toEqual(['written', 'unchanged']);
+  });
+
+  it('writes the pane-todos skill beside pane only while To-dos is on, and keeps To-dos out of pane (T-39)', async () => {
+    const todosDirs = dirs.map(dir => path.join(path.dirname(dir), 'pane-todos'));
+    await syncPaneHomeSkill({}, dirs);
+    for (const dir of todosDirs) await expect(fs.access(dir)).rejects.toThrow();
+    for (const dir of dirs) expect(await fs.readFile(path.join(dir, 'SKILL.md'), 'utf8')).not.toMatch(/to-do|todos|--todo/i);
+
+    await syncPaneHomeSkill({ todosEnabled: true }, dirs);
+    for (const dir of todosDirs) {
+      const skill = await fs.readFile(path.join(dir, 'SKILL.md'), 'utf8');
+      expect(skill).toContain('name: pane-todos');
+      expect(skill).toContain('runpane report --state blocked --question "<question>" --todo T-n');
+    }
+
+    await syncPaneHomeSkill({ todosEnabled: false }, dirs);
+    for (const dir of todosDirs) await expect(fs.access(dir)).rejects.toThrow();
   });
 
   it('follows the setting: on by default, off removes', async () => {

@@ -5,6 +5,8 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
+const { inShard } = require('./runpane-test-shard');
 
 const rootDir = path.resolve(__dirname, '..');
 const npmCli = path.join(rootDir, 'packages', 'runpane', 'dist', 'cli.js');
@@ -524,6 +526,106 @@ async function checkPanesAdoptCliParity() {
   }
   assert.strictEqual(frames.npm.channel, 'runpane:panes:adopt');
   assert.deepStrictEqual(frames.pip, frames.npm, 'Python and Node panes adopt sent different daemon requests');
+}
+
+async function checkStartLinkParity() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-start-link-'));
+  const prompt = 'Fix "can\'t log in" (run *42*) ~ 100% — naïve 日本\nSee the log.';
+  const cases = [
+    [['links', 'create', '--repo', 'owner/app', '--prompt', prompt, '--agent', 'codex', '--json'], 0],
+    [['links', 'create', '--repo', '3', '--prompt', 'hi'], 0],
+    [['links', 'create', '--pane', 'p', '--agent', 'codex'], 1],
+    [['links', 'create', '--repo', 'a/../b', '--prompt', 'hi'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', 'a\u001b[2Jb'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', 'x'.repeat(4001)], 1],
+    // 1,400 emoji fit the 4,000-character cap but encode to more than the 16,384 characters Pane opens.
+    [['links', 'create', '--repo', '3', '--prompt', '\u{1F600}'.repeat(1400)], 1],
+    // Invisible and format characters, edge characters npm trim() and Python strip() treat differently, a leading dash.
+    [['links', 'create', '--repo', '3', '--prompt', 'hi\u{E0041}'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', 'a\u200Bb'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', '\uFEFFhi'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', '\u001Chi'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', 'a\u2028b'], 1],
+    // Default-ignorable characters; one emoji variation selector after a visible character is kept.
+    [['links', 'create', '--repo', '3', '--prompt', 'a\uFE00b'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', 'a\uFE0F\uFE0Fb'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', 'a\u3164b'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', 'Fix the \u26A0\uFE0F warning'], 0],
+    [['links', 'create', '--repo', '3', '--prompt', '--settings=/tmp/x'], 1],
+    [['links', 'create', '--repo', '3', '--prompt', 'Fix it.   \n\n\n\n  \nThen stop.', '--json'], 0],
+    // No repo: a new Session. A Session by name. --repo with --session, --agent with --session.
+    [['links', 'create', '--prompt', prompt, '--agent', 'claude', '--json'], 0],
+    [['links', 'create', '--prompt', 'hi', '--session', ' Build fixes ', '--json'], 0],
+    [['links', 'create', '--prompt', 'hi', '--repo', '3', '--session', 's'], 1],
+    [['links', 'create', '--prompt', 'hi', '--session', 's', '--agent', 'codex'], 1],
+    [['links', 'create', '--prompt', 'hi', '--session', '\u200Bs'], 1],
+    [['links', 'create', '--prompt', 'hi', '--session', 'a\tb'], 1],
+    [['links', 'create', '--prompt', 'hi', '--session', 's'.repeat(101)], 1],
+    [['links', 'create', '--pane', 'p', '--web'], 1],
+    // --web prints the runpane.com/open form, refused past the 2,048 characters Chrome and Edge pass.
+    [['links', 'create', '--prompt', prompt, '--agent', 'codex', '--web'], 0],
+    [['links', 'create', '--prompt', 'x'.repeat(2020), '--web'], 1],
+    [['links', 'create', '--prompt', 'x'.repeat(2020)], 0],
+  ];
+  try {
+    for (const [args, code] of cases) {
+      const [npm, pip] = await Promise.all([runCliOnce('npm', args, paneDir), runCliOnce('pip', args, paneDir)]);
+      assert.strictEqual(npm.code, code, `npm ${args.slice(0, 4).join(' ')} exited ${npm.code}: ${npm.stderr}`);
+      assert.deepStrictEqual({ code: pip.code, stdout: lf(pip.stdout), stderr: lf(pip.stderr) }, { code: npm.code, stdout: lf(npm.stdout), stderr: lf(npm.stderr) }, `Python and Node differ on links create ${args.slice(2, 4).join(' ')}`);
+    }
+    const { url, webUrl, html, target } = JSON.parse((await runCliOnce('npm', cases[0][0], paneDir)).stdout);
+    assert.deepStrictEqual(target, { kind: 'new', id: 'owner/app', prompt, agent: 'codex', repo: 'owner/app' });
+    const parsed = new URL(url);
+    assert.strictEqual(parsed.host, 'new');
+    assert.deepStrictEqual([...parsed.searchParams], [['agent', 'codex'], ['repo', 'owner/app'], ['prompt', prompt]]);
+    assert.strictEqual(webUrl, `https://runpane.com/open${parsed.search}`);
+    assert.strictEqual(html, `<a href="${webUrl.replace(/&/g, '&amp;')}">Open in Pane with Codex</a>`);
+    const web = await runCliOnce('npm', ['links', 'create', '--prompt', prompt, '--agent', 'codex', '--repo', 'owner/app', '--web'], paneDir);
+    assert.strictEqual(web.stdout.trim(), webUrl);
+    const session = JSON.parse((await runCliOnce('npm', ['links', 'create', '--prompt', 'hi', '--session', ' Build fixes ', '--json'], paneDir)).stdout);
+    assert.deepStrictEqual(session, {
+      ok: true,
+      url: 'pane://new?session=Build+fixes&prompt=hi',
+      webUrl: 'https://runpane.com/open?session=Build+fixes&prompt=hi',
+      html: '<a href="https://runpane.com/open?session=Build+fixes&amp;prompt=hi">Open in Pane</a>',
+      target: { kind: 'new', prompt: 'hi', session: 'Build fixes' },
+    });
+    const tooLong = await runCliOnce('npm', ['links', 'create', '--prompt', 'x'.repeat(2020), '--web'], paneDir);
+    assertIncludes(tooLong.stderr, 'Chrome and Edge open links up to 2048');
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
+// Review #1863: the printed switch-back command must work, so a switch back that starts a new
+// conversation says so and carries --new-conversation, as switch-profile then requires.
+async function checkSwitchProfileGuidance() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-switch-back-'));
+  const at = '2026-12-03T00:00:00.000Z';
+  const session = (agent, ref) => ({
+    id: 'orch-1', name: 'Sales', agent, agentProfile: { ref, hash: 'h' }, internalSessionId: 'internal-1', panelIds: {},
+    goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], associations: [], activity: [],
+    revision: 3, createdAt: at, updatedAt: at,
+  });
+  const cases = [
+    { result: { ok: true, session: session('claude', 'tyler/sales'), previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect: 'kept', applied: 'now' },
+      back: '  to switch back: runpane sessions switch-profile --session orch-1 --profile greenfield/orchestrator\n' },
+    { result: { ok: true, session: session('codex', 'greenfield/product-researcher'), previous: { agent: 'codex', ref: 'greenfield/codex-reviewer' }, effect: 'new-conversation', applied: 'now' },
+      back: '  to switch back (another new conversation; pass --new-conversation only with the person\'s OK): runpane sessions switch-profile --session orch-1 --profile greenfield/codex-reviewer --new-conversation\n' },
+    { result: { ok: true, session: session('codex', 'greenfield/product-researcher'), previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect: 'new-conversation', applied: 'now' },
+      back: '  to switch back (another new conversation; pass --new-conversation only with the person\'s OK): runpane sessions switch-profile --session orch-1 --profile greenfield/orchestrator --agent claude --new-conversation\n' },
+  ];
+  try {
+    for (const runtime of ['npm', 'pip']) {
+      for (const { result, back } of cases) {
+        const run = await withFakeDaemon(paneDir, () => ({ result }), () => runCliOnce(runtime, ['sessions', 'switch-profile', '--session', 'orch-1', '--profile', result.session.agentProfile.ref], paneDir));
+        assert.strictEqual(run.code, 0, `${runtime} switch-profile exited ${run.code}. stdout=${run.stdout} stderr=${run.stderr}`);
+        assertIncludes(run.stdout.replace(/\r\n/g, '\n'), back);
+      }
+    }
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
 }
 
 async function checkPanesCreateBaseNotice() {
@@ -1476,9 +1578,10 @@ const PARSER_DEFAULT_DIFFERENCES = {
   includeShells: false, noHeldInput: false, selfTest: false, report: false,
   watchKinds: [], watchPaneIds: [], watchExcludePaneIds: [], attachments: [],
   asFilePointer: false, interrupt: false, noAssociate: false, removeWorktree: false, merged: false, closed: false,
-  quiet: false, readOnly: false, launch: false, chat: false, launchArgs: {},
+  quiet: false, readOnly: false, launch: false, chat: false, fullAccess: false, launchArgs: {},
   all: false, inboxIds: [], waitForResult: false, paused: false, stackTabs: [], stackNext: false,
-  answerApprove: false, answerDeny: false, hook: false,
+  todoArgs: [], messageArgs: [], awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
+  answerApprove: false, answerDeny: false, hook: false, web: false, yaml: false, newConversation: false,
 };
 
 function normalizeParsedArgs(value) {
@@ -3142,6 +3245,28 @@ print(json.dumps({"calls": calls, "stdout": stdout.getvalue().splitlines(), "ref
   assert.strictEqual(python.refused, true);
 }
 
+/** T-104: --for-person rides on the submit request in both CLIs; --await-reply stays in the CLI (it waits after the submit) and adds nothing to the request. */
+function checkAwaitReplyRequestParity() {
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const { buildPanelInputRequest } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'localControl.js'));
+  const samples = [
+    ['panels', 'submit', '--panel', 'panel-1', '--text', 'Ship Friday?', '--await-reply', '--timeout', '30m', '--yes'],
+    ['panels', 'submit', '--panel', 'panel-1', '--text', '[From the person, via Autopilot] Ship it', '--source', 'agent', '--for-person', '--yes'],
+    ['panels', 'submit', '--panel', 'panel-1', '--text', 'Plain', '--yes'],
+  ];
+  const node = samples.map((args) => JSON.parse(JSON.stringify(buildPanelInputRequest(parseRunpaneArgs(args), 'submit'))));
+  assert.ok(!('awaitReply' in node[0]));
+  assert.strictEqual(node[1].personWords, true);
+  assert.ok(!('awaitReply' in node[2]) && !('personWords' in node[2]));
+  const python = JSON.parse(runPythonSnippet(`
+import json
+import runpane.local_control as local_control
+from runpane.cli import parse_args
+print(json.dumps([local_control.build_panel_input_request(parse_args(args), "submit") for args in ${JSON.stringify(samples)}]))
+`));
+  assert.deepStrictEqual(python, node);
+}
+
 function checkAttachParity() {
   const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
   const { buildPanelInputRequest, buildPanelCreateRequest } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'localControl.js'));
@@ -3206,6 +3331,11 @@ async function checkChatTabCreateParity() {
     ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'codex', '--initial-input', 'Fix it', '--yes'],
     ['panels', 'create', '--pane', 'pane-1', '--agent-farm', 'greenfield/implementer:opus', '--arg', 'docs=grain', '--arg', 'task=a=b', '--title', 'Implementer', '--source', 'agent', '--yes'],
     ['panels', 'create', '--pane', 'pane-1', '--agent', 'opencode', '--chat', '--yes'],
+    // T-83 P3: a linked agent, with its parent's token.
+    ['panels', 'create', '--pane', 'pane-1', '--agent-farm', 'greenfield/planner', '--parent', 'greenfield/orchestrator:claude@af-1', '--yes'],
+    // #1828: the composer's settings, set before the first prompt.
+    ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'goose', '--full-access', '--initial-input', 'Fix it', '--yes'],
+    ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'claude', '--mode', 'plan', '--model', 'Opus 5.5', '--effort', 'high', '--yes'],
   ];
   const npm = [];
   for (const args of cases) npm.push(JSON.parse(JSON.stringify(await buildPanelCreateRequest(parseRunpaneArgs(args)))));
@@ -3213,6 +3343,13 @@ async function checkChatTabCreateParity() {
   assert.deepStrictEqual(npm[1], { paneId: 'pane-1', type: 'chat', chat: { profile: 'greenfield/implementer:opus', args: { docs: 'grain', task: 'a=b' }, title: 'Implementer' }, noFocus: true, source: 'agent' });
   // With --chat any agent id goes to the host, which refuses one it cannot run; without --chat --agent names a terminal agent.
   assert.deepStrictEqual(npm[2], { paneId: 'pane-1', type: 'chat', chat: { agent: 'opencode' } });
+  assert.deepStrictEqual(npm[3], { paneId: 'pane-1', type: 'chat', chat: { profile: 'greenfield/planner', parent: 'greenfield/orchestrator:claude@af-1' } });
+  assert.deepStrictEqual(npm[4], { paneId: 'pane-1', type: 'chat', chat: { agent: 'goose', initialInput: 'Fix it', fullAccess: true } });
+  assert.deepStrictEqual(npm[5], { paneId: 'pane-1', type: 'chat', chat: { agent: 'claude', mode: 'plan', model: 'Opus 5.5', effort: 'high' } });
+  // A terminal tab would drop them, so they are refused without --chat.
+  await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--full-access', '--yes'])), (error) => error.code === 'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT' && /--full-access sets a chat tab's composer setting, so it needs --chat/.test(error.message));
+  await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--mode', 'plan', '--model', 'opus', '--yes'])), /--mode, --model set a chat tab's composer settings, so they need --chat/);
+  await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--parent', 'x/y@1', '--yes'])), /--parent is the Agent Farm parent token/);
   assert.throws(() => parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'goose', '--yes']), /Invalid --agent "goose"/);
   assert.throws(() => parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--chat', '--agent', 'Not An Id', '--yes']), /Invalid --agent "Not An Id"/);
   await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--chat', '--yes'])), /--chat needs --agent <id> or --agent-farm <profile>/);
@@ -3223,13 +3360,117 @@ import runpane.local_control as local_control
 from runpane.cli import parse_args
 built = [local_control.build_panel_create_request(parse_args(args)) for args in ${JSON.stringify(cases)}]
 refused = []
-for args in (["panels", "create", "--pane", "p", "--chat", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--arg", "a=b", "--yes"], ["panels", "create", "--pane", "p", "--agent", "goose", "--yes"]):
+for args in (["panels", "create", "--pane", "p", "--chat", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--arg", "a=b", "--yes"], ["panels", "create", "--pane", "p", "--agent", "goose", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--full-access", "--yes"], ["panels", "create", "--pane", "p", "--agent", "claude", "--mode", "plan", "--model", "opus", "--yes"]):
     try:
         local_control.build_panel_create_request(parse_args(args))
-    except ValueError as error:
+    except (ValueError, local_control.RunpaneError) as error:
         refused.append(str(error))
-print(json.dumps({"built": built, "refused": refused}))
+# A Pane from before the flags lists no chat-settings feature: refused before the create is sent.
+called = []
+def old_host(channel, *args, **kwargs):
+    called.append(channel)
+    return {"ok": True, "app": {"version": "2.9.0"}, "daemon": {"channels": ["runpane:panels:create"], "features": ["resume-on-create"]}}
+local_control.invoke_daemon = old_host
+try:
+    local_control.run_panels_create(parse_args(${JSON.stringify(cases[4])}))
+    old = None
+except local_control.RunpaneError as error:
+    old = {"code": error.code, "message": str(error), "next": error.next, "called": called}
+# A new Pane opens a terminal agent, so panes create refuses the flags before anything is created.
+panes = []
+for args in (["panes", "create", "--repo", "active", "--name", "w", "--agent", "claude", "--full-access", "--yes"], ["panes", "create", "--repo", "active", "--name", "w", "--agent", "claude", "--mode", "plan", "--effort", "high", "--yes"]):
+    try:
+        local_control.build_pane_create_request(parse_args(args))
+    except local_control.RunpaneError as error:
+        panes.append({"code": error.code, "message": str(error), "next": error.next})
+print(json.dumps({"built": built, "refused": refused, "old": old, "panes": panes}))
 `));
+  assert.match(python.refused[3], /--full-access sets a chat tab's composer setting, so it needs --chat/);
+  assert.match(python.refused[4], /--mode, --model set a chat tab's composer settings, so they need --chat/);
+
+  // The result says what was applied; a Pane from before the flags is refused before the create, never a silent default.
+  const result = { ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'Goose', active: false, focused: false, tool: { title: 'Goose', command: 'goose (chat)' } };
+  const applied = { requested: true, applied: true };
+  assertMatchesJsonSchema({ ...result, fullAccess: applied, chat: { fullAccess: applied, mode: 'default', model: 'fast' } }, contract.jsonSchemas.panelCreateResult, 'chat create result with full access');
+  assertMatchesJsonSchema({ ...result, ok: false, fullAccess: { requested: true, applied: false }, chat: { fullAccess: { requested: true, applied: false }, reason: 'The chat tab stopped while starting.' } }, contract.jsonSchemas.panelCreateResult, 'chat create result with full access not applied');
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { runPanelsCreate } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'localControl.js'));
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  const printed = [];
+  console.log = (line) => printed.push(line);
+  try {
+    const { runAgentsStart } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'agentTasks.js'));
+    const { buildPaneCreateRequest } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'localControl.js'));
+    const doctor = (features) => ({ ok: true, app: { version: '2.9.0' }, daemon: { channels: ['runpane:panels:create'], features } });
+    let called = [];
+    let sent;
+    const host = (features, created) => async (channel, args) => {
+      called.push(channel);
+      if (channel === 'runpane:doctor') return doctor(features);
+      sent = args[0];
+      return created;
+    };
+    // S1: an older Pane (no chat-settings feature, or no feature list at all) never receives the create.
+    const oldHost = { code: 'ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED', message: /Pane 2\.9\.0 is older than --full-access.*and send it the first prompt\. No tab was created and nothing was sent\./, next: /runpane update/ };
+    const refusedByOldHost = (error) => error.code === oldHost.code && oldHost.message.test(error.message) && oldHost.next.test(error.next);
+    for (const features of [['resume-on-create'], undefined]) {
+      called = [];
+      daemonClient.invokeDaemon = host(features, result);
+      await assert.rejects(runPanelsCreate(parseRunpaneArgs([...cases[4], '--json'])), refusedByOldHost);
+      assert.deepStrictEqual(called, ['runpane:doctor']);
+    }
+    assert.strictEqual(python.old.code, oldHost.code);
+    assert.match(python.old.message, oldHost.message);
+    assert.match(python.old.next, oldHost.next);
+    assert.deepStrictEqual(python.old.called, ['runpane:doctor']);
+    // No settings asked: the host is not checked, so a create without the flags costs no extra call.
+    called = [];
+    daemonClient.invokeDaemon = host(undefined, result);
+    assert.strictEqual(await runPanelsCreate(parseRunpaneArgs([...cases[0], '--json'])), 0);
+    assert.deepStrictEqual(called, ['runpane:panels:create']);
+    printed.length = 0;
+
+    // S3: agents start --pane --chat sends all four settings, after the same check.
+    const agentsStartChat = ['agents', 'start', '--pane', 'pane-1', '--chat', '--agent', 'claude', '--prompt', 'Fix it', '--full-access', '--model', 'Opus 5.5', '--effort', 'high', '--yes', '--json'];
+    called = [];
+    daemonClient.invokeDaemon = host(['resume-on-create'], result);
+    await assert.rejects(runAgentsStart(parseRunpaneArgs(agentsStartChat)), refusedByOldHost);
+    assert.deepStrictEqual(called, ['runpane:doctor']);
+    called = [];
+    daemonClient.invokeDaemon = host(['chat-settings'], { ...result, readiness: { ok: true }, fullAccess: applied, chat: { fullAccess: applied, model: 'opus', effort: 'high' } });
+    await runAgentsStart(parseRunpaneArgs(agentsStartChat));
+    assert.deepStrictEqual(called, ['runpane:doctor', 'runpane:panels:create']);
+    assert.deepStrictEqual(sent.chat, { agent: 'claude', initialInput: 'Fix it', fullAccess: true, model: 'Opus 5.5', effort: 'high' });
+    daemonClient.invokeDaemon = host(['chat-settings'], result);
+    await runAgentsStart(parseRunpaneArgs(['agents', 'start', '--pane', 'pane-1', '--chat', '--agent', 'claude', '--prompt', 'Fix it', '--mode', 'plan', '--yes', '--json']));
+    assert.deepStrictEqual(sent.chat, { agent: 'claude', initialInput: 'Fix it', mode: 'plan' });
+    printed.length = 0;
+
+    // S2: a command that opens a terminal agent refuses the flags before anything is created.
+    called = [];
+    const needChat = (flags, nothing) => (error) => error.code === 'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT' && error.message.includes(flags) && error.message.includes(nothing) && Boolean(error.next);
+    await assert.rejects(buildPaneCreateRequest(parseRunpaneArgs(['panes', 'create', '--repo', 'active', '--name', 'w', '--agent', 'claude', '--full-access', '--yes'])), needChat('--full-access sets a chat tab\'s composer setting, and a new Pane opens a terminal agent', 'No Pane was created.'));
+    await assert.rejects(buildPaneCreateRequest(parseRunpaneArgs(['panes', 'create', '--repo', 'active', '--name', 'w', '--agent', 'claude', '--mode', 'plan', '--effort', 'high', '--yes'])), needChat('--mode, --effort set a chat tab\'s composer settings', 'No Pane was created.'));
+    await assert.rejects(runAgentsStart(parseRunpaneArgs(['agents', 'start', '--repo', 'active', '--name', 'w', '--agent', 'claude', '--prompt', 'Fix it', '--full-access', '--mode', 'plan', '--yes', '--json'])), needChat('--full-access, --mode set', 'No Pane was created.'));
+    await assert.rejects(runAgentsStart(parseRunpaneArgs(['agents', 'start', '--pane', 'pane-1', '--agent', 'claude', '--prompt', 'Fix it', '--model', 'opus', '--yes', '--json'])), needChat('--model sets a chat tab\'s composer setting, so it needs --chat', 'No tab was created.'));
+    assert.deepStrictEqual(called, []);
+    assert.strictEqual(python.panes[0].code, 'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT');
+    assert.match(python.panes[0].message, /--full-access sets a chat tab's composer setting, and a new Pane opens a terminal agent\. No Pane was created\./);
+    assert.match(python.panes[1].message, /--mode, --effort set a chat tab's composer settings/);
+    assert.ok(python.panes[1].next);
+    // A handoff's --model and --effort name its receiver, so its own Pane request still builds.
+    assert.ok(await buildPaneCreateRequest({ ...parseRunpaneArgs(['panes', 'create', '--repo', 'active', '--name', 'w', '--agent', 'claude', '--yes']), command: 'handoff', handoffModel: 'opus', handoffEffort: 'high' }));
+
+    daemonClient.invokeDaemon = host(['chat-settings'], { ...result, fullAccess: applied, chat: { fullAccess: applied } });
+    assert.strictEqual(await runPanelsCreate(parseRunpaneArgs([...cases[4], '--json'])), 0);
+    assert.deepStrictEqual(JSON.parse(printed.join('\n')).fullAccess, applied);
+    daemonClient.invokeDaemon = host(['chat-settings'], { ...result, fullAccess: { requested: true, applied: false }, ok: false, chat: { fullAccess: { requested: true, applied: false }, reason: 'stopped' } });
+    assert.strictEqual(await runPanelsCreate(parseRunpaneArgs([...cases[4], '--json'])), 1);
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+  }
   assert.deepStrictEqual(python.built, npm);
   assert.match(python.refused[0], /--chat needs --agent <id> or --agent-farm <profile>/);
   assert.match(python.refused[1], /--arg is a launch argument for --agent-farm/);
@@ -3445,6 +3686,8 @@ print(json.dumps([
     [['report', '--state', 'ready', '--head', 'abc'], /--head must be a commit SHA of 7 to 40 hex characters/],
     [['report', '--state', 'ready', '--head', 'zzzzzzz'], /--head must be a commit SHA/],
     [['report', '--state', 'ready', '--summary', 'a', '--summary-file', '/tmp/x'], /either --summary or --summary-file/],
+    [['report', '--state', 'ready', '--headline', 'Pick a key'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
+    [['report', '--state', 'done', '--subhead', 'Why'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
   ];
   for (const [args, pattern] of parseErrors) {
     assert.throws(() => parseRunpaneArgs(args), pattern, args.join(' '));
@@ -3584,6 +3827,78 @@ print(json.dumps({"codes": codes, "calls": calls, "stdout": stdout.getvalue().sp
   assert.ok(python.stdout.includes('Reported ready pr#747 fc5dce9 for panel panel-1. Recorded on Session session-a.'), python.stdout.join('\n'));
   assert.ok(python.stdout.includes('Opened PR #747.'), python.stdout.join('\n'));
   assert.ok(python.stderr.includes('transcript-unavailable: No claude transcript reply found.'), python.stderr.join('\n'));
+}
+
+/**
+ * T-51 (D-4): a report with --todo comes back with the reference and the sending machine's install id, and,
+ * when the Pane is in no Session on this machine, a warning. Both CLIs print them with --json, and the reply
+ * matches the published schema; an older daemon's reply (none of them) prints and validates as before.
+ */
+async function checkReportTodoParity() {
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const localControl = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'localControl.js'));
+  const { decodeBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
+  const Ajv = require(require.resolve('ajv', { paths: [rootDir] }));
+  const ajv = new Ajv({ allErrors: true });
+  ajv.addSchema({ jsonSchemas: contract.jsonSchemas }, 'contract');
+  const validResult = ajv.compile({ $ref: 'contract#/jsonSchemas/reportResult' });
+  const warning = 'T-28 was not checked on this machine: this tab\'s Pane is in no Session here, so the machine whose Session it is in reads T-28 as its own to-do. Nothing was recorded on this machine\'s to-dos.';
+  const withTodo = {
+    ok: true, generation: 3, paneId: 'session-1', panelId: 'panel-1', sessionIds: [], liveWatchers: 0,
+    report: { state: 'blocked', question: 'Q-84: Which sign-up flow?', todo: 'T-28', installId: 'install-b', reportedAt: '2026-11-24T17:00:00.000Z' },
+    warnings: [warning],
+  };
+  const older = { ok: true, paneId: 'session-1', panelId: 'panel-1', sessionIds: [], report: { state: 'ready', reportedAt: '2026-11-24T17:00:00.000Z' } };
+  for (const [label, reply] of [['with --todo', withTodo], ['older daemon', older]]) {
+    assert.ok(validResult(reply), `${label}: ${ajv.errorsText(validResult.errors)}`);
+  }
+
+  const cases = [
+    { reply: withTodo, args: ['report', '--state', 'blocked', '--question', 'Q-84: Which sign-up flow?', '--todo', 'T-28', '--panel', 'panel-1', '--json'] },
+    { reply: older, args: ['report', '--state', 'ready', '--panel', 'panel-1', '--json'] },
+    { reply: withTodo, args: ['report', '--state', 'blocked', '--question', 'Q-84: Which sign-up flow?', '--todo', 'T-28', '--panel', 'panel-1'] },
+  ];
+  const npmOut = [];
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  try {
+    for (const { reply, args } of cases) {
+      const lines = [];
+      // Decode with the caller's boundary schema, as the real client does, so dropped keys show.
+      daemonClient.invokeDaemon = async (_channel, _args, schema) => decodeBoundary(JSON.parse(JSON.stringify(reply)), schema);
+      console.log = (line) => lines.push(String(line));
+      assert.strictEqual(await localControl.runReport(parseRunpaneArgs(args), {}), 0);
+      npmOut.push(lines);
+    }
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+  }
+  assert.deepStrictEqual(JSON.parse(npmOut[0].join('\n')), withTodo, 'npm prints the report\'s todo, installId and the warning');
+  assert.deepStrictEqual(JSON.parse(npmOut[1].join('\n')), older, 'npm prints an older reply unchanged');
+  assert.ok(npmOut[2].includes(`Warning: ${warning}`), npmOut[2].join('\n'));
+
+  const python = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import runpane.local_control as local_control
+from runpane.cli import parse_args
+
+cases = json.loads(${JSON.stringify(JSON.stringify(cases))})
+outputs = []
+for case in cases:
+    local_control.invoke_daemon = lambda channel, args, reply=case["reply"], **kwargs: reply
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        local_control.run_report(parse_args(case["args"]), {})
+    outputs.append(stdout.getvalue().splitlines())
+print(json.dumps(outputs))
+`));
+  assert.deepStrictEqual(JSON.parse(python[0].join('\n')), withTodo, 'Python prints the report\'s todo, installId and the warning');
+  assert.deepStrictEqual(JSON.parse(python[1].join('\n')), older, 'Python prints an older reply unchanged');
+  assert.ok(python[2].includes(`Warning: ${warning}`), python[2].join('\n'));
 }
 
 async function checkOlderOutputNote() {
@@ -4329,6 +4644,67 @@ with contextlib.redirect_stdout(stdout):
 print(stdout.getvalue())
 `);
   assertIncludes(pythonExternal, skipLine);
+
+  // A cleanup that left the folder behind never reads as success: stdout stays empty, stderr says what is left and why.
+  const leftBehind = {
+    ok: false,
+    paneId: 'session-3',
+    archived: true,
+    forced: false,
+    worktreeCleanup: 'failed',
+    cleanupError: 'Something still has a file open in /repo/worktrees/held, so the folder is still on disk (EPERM).',
+    remainingPath: '/repo/worktrees/held',
+    worktreePath: '/repo/worktrees/held',
+    safetyCheck: { performed: true },
+  };
+  const failedLines = [
+    'Archived pane session-3, but its worktree folder was not removed: /repo/worktrees/held is still on disk.',
+    leftBehind.cleanupError,
+    "Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.",
+  ];
+  // The worktree is gone and a later step failed: no folder is named.
+  const afterRemoval = { ...leftBehind, paneId: 'session-4', cleanupError: 'EPERM: operation not permitted, unlink', remainingPath: undefined };
+  const afterRemovalLine = 'Archived pane session-4, but its cleanup did not finish.';
+  for (const [failed, expected] of [[leftBehind, failedLines], [afterRemoval, [afterRemovalLine, afterRemoval.cleanupError, failedLines[2]]]]) {
+    const wire = JSON.parse(JSON.stringify(failed));
+    const out = [];
+    const err = [];
+    const originalConsoleError = console.error;
+    const originalExitCode = process.exitCode;
+    daemonClient.invokeDaemon = async () => wire;
+    console.log = line => out.push(String(line));
+    console.error = line => err.push(String(line));
+    try {
+      await runPanesArchive(parseRunpaneArgs(['panes', 'archive', '--pane', failed.paneId, '--yes'])).catch(() => undefined);
+    } finally {
+      daemonClient.invokeDaemon = originalInvokeDaemon;
+      console.log = originalConsoleLog;
+      console.error = originalConsoleError;
+      process.exitCode = originalExitCode;
+    }
+    assert.deepStrictEqual(out, []);
+    assert.deepStrictEqual(err.slice(0, 3), expected);
+    const pythonFailed = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import runpane.local_control as local_control
+from runpane.cli import parse_args
+
+result = json.loads(${JSON.stringify(JSON.stringify(wire))})
+local_control.invoke_daemon = lambda channel, args, **kwargs: result
+stdout = io.StringIO()
+stderr = io.StringIO()
+with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+    try:
+        local_control.run_panes_archive(parse_args(["panes", "archive", "--pane", ${JSON.stringify(failed.paneId)}, "--yes"]))
+    except SystemExit:
+        pass
+print(json.dumps({"stdout": stdout.getvalue(), "stderr": stderr.getvalue().splitlines()}))
+`));
+    assert.strictEqual(pythonFailed.stdout, '');
+    assert.deepStrictEqual(pythonFailed.stderr.slice(0, 3), expected);
+  }
 }
 
 async function checkPaneRenameParity() {
@@ -4576,7 +4952,16 @@ print(json.dumps({"calls": calls, "stdout": stdout.getvalue(), "errors": errors}
 async function checkSecretsParity() {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-secrets-'));
   const secret = { project: 'stripe', name: 'STRIPE_SECRET_KEY', updatedAt: '2026-11-04T10:00:00.000Z', machine: 'studio' };
-  const listResult = { ok: true, secrets: [secret], storage: { kind: 'file', encrypted: false } };
+  const references = [
+    { project: 'stripe', name: 'STRIPE_LIVE_KEY', reference: 'op://Dev/Stripe/live key', updatedAt: '2026-11-04T11:00:00.000Z', machine: 'studio' },
+    { project: 'stripe', name: 'STRIPE_RESTRICTED_KEY', reference: 'op://Dev/Stripe/restricted', updatedAt: '2026-11-04T11:00:00.000Z', machine: 'studio' },
+  ];
+  const lease = (id, expiresAt) => ({
+    id, project: 'stripe', names: ['STRIPE_LIVE_KEY'], grantedAt: '2026-11-04T12:00:00.000Z', expiresAt, requestedBy: 'panel-1', grantedOn: 'studio', memoryOnly: false,
+  });
+  const listResult = {
+    ok: true, secrets: [secret], references, leases: [lease('lease-b', '2026-11-05T15:00:00.000Z'), lease('lease-a', '2026-11-05T12:00:00.000Z')], storage: { kind: 'file', encrypted: false },
+  };
   const values = { STRIPE_SECRET_KEY: 'sk_test_canary', WEBHOOK_SECRET: 'whsec_canary' };
   const respond = (frame) => {
     const [request] = frame.args;
@@ -4587,8 +4972,17 @@ async function checkSecretsParity() {
       const names = request.names ?? Object.keys(values);
       return { ok: true, values: Object.fromEntries(names.filter((name) => name in values).map((name) => [name, values[name]])) };
     }
+    if (frame.channel === 'runpane:secrets:lease:end') return { ok: true, ended: request.leaseId === 'lease-a' };
+    if (request.lease) {
+      if (request.lease.names.includes('DECLINED')) return { approved: false };
+      return { status: 'leased', project: request.lease.project, names: request.lease.names, leaseId: 'lease-a', expiresAt: '2026-11-05T12:00:00.000Z', machines: ['studio', 'devbox'] };
+    }
     return request.secret.name === 'DECLINED' ? { status: 'declined' } : { status: 'saved', project: request.secret.project, name: request.secret.name };
   };
+  // A Pane from before leases has no lease:end channel.
+  const reply = (frame) => (frame.channel === 'runpane:secrets:lease:end' && frame.args[0].leaseId === 'old-pane'
+    ? { error: { code: 'ERR_UNKNOWN_CHANNEL', message: 'Unknown channel runpane:secrets:lease:end' } }
+    : { result: respond(frame) });
   // The child reports what it got: the injected variables, each --file's contents and mode, and its own path.
   const probe = [
     'const fs = require("fs");',
@@ -4608,6 +5002,12 @@ async function checkSecretsParity() {
     { args: ['secrets', 'exec', '--project', 'stripe', '--', process.execPath, '-e', 'process.stdout.write(`${process.env.STRIPE_SECRET_KEY} ${process.env.WEBHOOK_SECRET}`)'] },
     { args: ['secrets', 'request', '--project', 'stripe', '--name', 'STRIPE_SECRET_KEY', '--title', 'Stripe test secret key', '--reason', 'Run the webhook tests.'] },
     { args: ['secrets', 'request', '--project', 'stripe', '--name', 'DECLINED', '--title', 'Stripe test secret key', '--reason', 'Run the webhook tests.', '--json'] },
+    // Names go before, between or after the options; a repeated name is asked for once.
+    { args: ['secrets', 'lease', 'STRIPE_LIVE_KEY', '--project', 'stripe', '--reason', '- the webhook tests', 'STRIPE_RESTRICTED_KEY', 'STRIPE_LIVE_KEY'] },
+    { args: ['secrets', 'lease', '--project', 'stripe', 'DECLINED'] },
+    { args: ['secrets', 'lease', 'end', '--id', 'lease-a', '--yes'] },
+    { args: ['secrets', 'lease', 'end', '--id', 'lease-gone', '--yes', '--json'] },
+    { args: ['secrets', 'lease', 'end', '--id', 'old-pane', '--yes', '--json'] },
   ];
   const outputs = { npm: [], pip: [] };
   const frames = { npm: [], pip: [] };
@@ -4616,7 +5016,7 @@ async function checkSecretsParity() {
       for (const { args, input } of runs) {
         const run = await withFakeDaemon(paneDir, (frame) => {
           frames[runtime].push({ channel: frame.channel, args: frame.args });
-          return { result: respond(frame) };
+          return reply(frame);
         }, () => runCliOnce(runtime, args, paneDir, 20_000, { PANE_SESSION_ID: 'session-1', PANE_PANEL_ID: 'panel-1' }, input));
         outputs[runtime].push({ code: run.code, stdout: lf(run.stdout) });
       }
@@ -4633,8 +5033,14 @@ async function checkSecretsParity() {
   }
   assert.deepStrictEqual(outputs.pip, outputs.npm, 'Python and Node secrets commands printed different output');
   assert.deepStrictEqual(frames.pip, frames.npm, 'Python and Node secrets commands sent different requests');
-  const [list, listJson, set, setJson, deleted, exec, execAll, saved, declined] = outputs.npm;
-  assert.strictEqual(list.stdout, 'stripe/STRIPE_SECRET_KEY  set 2026-11-04T10:00:00.000Z on studio\nThis machine has no OS keyring, so its secret values are stored unencrypted in a file only you can read.\n');
+  const [list, listJson, set, setJson, deleted, exec, execAll, saved, declined, leased, leaseDeclined, ended, notEnded, oldPane] = outputs.npm;
+  assert.strictEqual(list.stdout, [
+    'stripe/STRIPE_SECRET_KEY  set 2026-11-04T10:00:00.000Z on studio',
+    'stripe/STRIPE_LIVE_KEY  from 1Password (op://Dev/Stripe/live key)  leased until 2026-11-05T15:00:00.000Z',
+    'stripe/STRIPE_RESTRICTED_KEY  from 1Password (op://Dev/Stripe/restricted)  no lease',
+    'This machine has no OS keyring, so its secret values are stored unencrypted in a file only you can read.',
+    '',
+  ].join('\n'));
   assert.deepStrictEqual(JSON.parse(listJson.stdout), listResult);
   assert.strictEqual(set.stdout, 'Replaced stripe/STRIPE_SECRET_KEY\n');
   assert.deepStrictEqual(JSON.parse(setJson.stdout), { ok: true, replaced: true, secret });
@@ -4646,6 +5052,15 @@ async function checkSecretsParity() {
   assert.deepStrictEqual(execAll, { code: 0, stdout: 'sk_test_canary whsec_canary' });
   assert.deepStrictEqual(saved, { code: 0, stdout: 'Saved as stripe/STRIPE_SECRET_KEY\n' });
   assert.deepStrictEqual(JSON.parse(declined.stdout), { status: 'declined' });
+  assert.deepStrictEqual(leased, {
+    code: 0,
+    stdout: 'Leased stripe/STRIPE_LIVE_KEY, STRIPE_RESTRICTED_KEY until 2026-11-05T12:00:00.000Z on studio, devbox. Lease lease-a. Use them with `runpane secrets exec --project stripe -- <command>`, and logins with `runpane browser fill`.\n',
+  });
+  assert.deepStrictEqual(leaseDeclined, { code: 0, stdout: 'The person declined the lease.\n' });
+  assert.deepStrictEqual(ended, { code: 0, stdout: 'Ended lease lease-a.\n' });
+  assert.deepStrictEqual(JSON.parse(notEnded.stdout), { ok: true, ended: false });
+  assert.strictEqual(oldPane.code, 1);
+  assert.deepStrictEqual(JSON.parse(oldPane.stdout).error, { code: 'SECRET_LEASE_UNSUPPORTED', message: 'This Pane doesn\'t support leases yet. Nothing was ended.', next: 'Update Pane.' });
   assert.deepStrictEqual(frames.npm.map(({ channel, args }) => ({ channel, args })), [
     { channel: 'runpane:secrets:list', args: [{}] },
     { channel: 'runpane:secrets:list', args: [{ project: 'stripe' }] },
@@ -4668,6 +5083,20 @@ async function checkSecretsParity() {
         caller: { paneId: 'session-1', panelId: 'panel-1', cwd: rootDir },
       }],
     },
+    {
+      channel: 'runpane:notify',
+      args: [{
+        ui: 'approve', title: 'Lease 2 secrets', context: '- the webhook tests', lease: { project: 'stripe', names: ['STRIPE_LIVE_KEY', 'STRIPE_RESTRICTED_KEY'] },
+        caller: { paneId: 'session-1', panelId: 'panel-1', cwd: rootDir },
+      }],
+    },
+    {
+      channel: 'runpane:notify',
+      args: [{ ui: 'approve', title: 'Lease 1 secret', lease: { project: 'stripe', names: ['DECLINED'] }, caller: { paneId: 'session-1', panelId: 'panel-1', cwd: rootDir } }],
+    },
+    { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'lease-a' }] },
+    { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'lease-gone' }] },
+    { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'old-pane' }] },
   ]);
   for (const { stdout } of [...outputs.npm.slice(0, 5), ...outputs.npm.slice(7)]) {
     assert.ok(!stdout.includes('canary'), `runpane printed a secret value: ${stdout}`);
@@ -4706,6 +5135,8 @@ async function checkSecretsParity() {
     [['secrets', 'set', '--project', 'stripe', '--name', 'K'], 'ERR_RUNPANE_CONFIRMATION_REQUIRED', 'value', /needs confirmation/],
     [['secrets', 'request', '--project', 'stripe', '--name', 'K', '--title', 'Key'], 'SECRET_INVALID', undefined, /requires --reason\. Nothing was shown to the person\./],
     [['secrets', 'set', '--project', 'stripe', '--name', 'K', '--value', 'x', '--yes'], 'ERR_RUNPANE_FAILED', '', /Unknown option for secrets set: --value/],
+    [['secrets', 'lease', '--project', 'stripe'], 'SECRET_INVALID', undefined, /^runpane secrets lease needs the names of the secrets to lease\. Nothing was shown to the person\./],
+    [['secrets', 'lease', '--project', 'stripe', 'GOOD', '9BAD'], 'SECRET_INVALID', undefined, /^"9BAD" is not a valid secret name/],
   ];
   const refusalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-secrets-refusals-'));
   try {
@@ -4728,13 +5159,14 @@ async function checkSecretsParity() {
     [['secrets', 'delete', '--project', 'stripe', '--name', 'K', '--yes'], 'delete one'],
     [['secrets', 'exec', '--project', 'stripe', '--', 'true'], 'run secrets exec'],
     [['secrets', 'request', '--project', 'stripe', '--name', 'K', '--title', 'Key', '--reason', 'Tests.'], 'ask for one'],
+    [['secrets', 'lease', '--project', 'stripe', 'K'], 'ask for a lease'],
   ];
   const teammateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-secrets-teammate-'));
   try {
     for (const [args, action, input] of teammateRefusals) {
       for (const runtime of ['npm', 'pip']) {
         const asked = [];
-        const run = await withFakeDaemon(teammateDir, (frame) => { asked.push(frame.channel); return { result: respond(frame) }; },
+        const run = await withFakeDaemon(teammateDir, (frame) => { asked.push(frame.channel); return reply(frame); },
           () => runCliOnce(runtime, [...args.slice(0, 2), '--json', ...args.slice(2)], teammateDir, 20_000, { PANE_TEAMMATE_LOGIN: 'ana@github' }, input));
         assert.strictEqual(run.code, 1, `${runtime} ${args.join(' ')} should refuse a teammate`);
         assert.deepStrictEqual(JSON.parse(run.stdout).error, {
@@ -5052,6 +5484,575 @@ print(json.dumps({"calls": calls, "codes": codes, "errors": errors, "stdout": st
   assert.match(python.errors[1], /takes either --agent or --tool-command, not both/);
   assert.match(python.errors[2], /Loops run claude, codex, cursor/);
   assert.match(python.errors[3], /takes either --repo or --session, not both/);
+}
+
+/** `runpane reply` and `runpane messages` (T-104): both CLIs send the same daemon requests, print the same bytes, and refuse the same mistakes. */
+async function checkMessagesParity() {
+  const { decodeBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const { runMessages } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'messages.js'));
+  const party = (panelId, name, orchestrator) => ({ panelId, paneId: `pane-${panelId}`, sessionId: `session-${panelId}`, name, orchestrator });
+  const sender = party('panel-a', 'the "Omni Chat" Session orchestrator', true);
+  const receiver = party('panel-caller', 'the "Billing" Session orchestrator', true);
+  const original = {
+    ref: 'M-12', number: 12, kind: 'message', replyTo: null, sender, receiver, text: 'Is the API frozen?\nAsk Tyler if unsure.', state: 'answered',
+    deliveredVia: 'tab', undeliveredReason: null, replies: ['M-13'], createdAt: '2026-11-25T10:00:00.000Z', deliveredAt: '2026-11-25T10:00:01.000Z', answeredAt: '2026-11-25T10:05:00.000Z',
+  };
+  const reply = { ...original, ref: 'M-13', number: 13, kind: 'reply', replyTo: 'M-12', sender: receiver, receiver: sender, text: 'Yes, until Friday.', state: 'delivered', replies: [], answeredAt: null };
+  const queued = { ...reply, state: 'queued', deliveredVia: null, deliveredAt: null };
+  const scripted = [
+    { ok: true, reply, delivery: 'delivered' },
+    { ok: true, reply: queued, delivery: 'queued', next: 'Pane types it at its next prompt.' },
+    { ok: true, messages: [reply, original] },
+    { ok: true, messages: [] },
+    { ok: true, message: original, replies: [reply] },
+    { ok: true, message: 'M-12', outcome: 'reply', reply },
+    { ok: false, message: 'M-12', outcome: 'timeout', next: 'Wait again.' },
+    { ok: true, reply, delivery: 'delivered' },
+  ];
+  const argvs = [
+    ['reply', 'M-12', 'Yes,', 'until', 'Friday.'],
+    ['reply', 'm12', 'Yes, until Friday.'],
+    ['messages', 'list'],
+    ['messages', 'list', '--all', '--limit', '5'],
+    ['messages', 'show', '12'],
+    ['messages', 'wait', 'M-12', '--timeout', '30m'],
+    ['messages', 'wait', 'M-12', '--timeout', '0'],
+    ['reply', 'M-12', 'Yes, until Friday.', '--json'],
+  ];
+  const invalidArgvs = [
+    ['reply'],
+    ['reply', 'M-12'],
+    ['reply', 'twelve', 'hi'],
+    ['messages', 'show', 'M-12', 'extra'],
+  ];
+  const parseErrors = [
+    ['messages', 'show', 'M-12', '--await-reply'],
+    ['panels', 'submit', '--panel', 'p', '--text', 'x', '--wait', '--await-reply', '--yes'],
+    ['messages', 'list', '--timeout', '5m'],
+  ];
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  const originalPanel = process.env.PANE_PANEL_ID;
+  const calls = [];
+  const codes = [];
+  const errors = [];
+  const lines = [];
+  process.env.PANE_PANEL_ID = 'panel-caller';
+  daemonClient.invokeDaemon = async (channel, args, schema) => {
+    calls.push({ channel, args });
+    return decodeBoundary(scripted[calls.length - 1], schema);
+  };
+  console.log = (line) => { lines.push(line); };
+  try {
+    for (const argv of argvs) codes.push(await runMessages(parseRunpaneArgs(argv)));
+    for (const argv of invalidArgvs) {
+      try {
+        await runMessages(parseRunpaneArgs(argv));
+        errors.push(null);
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+  }
+  const nodeParseErrors = parseErrors.map((argv) => {
+    try {
+      parseRunpaneArgs(argv);
+      return null;
+    } catch (error) {
+      return error.message;
+    }
+  });
+  assert.deepStrictEqual(codes, [0, 0, 0, 0, 0, 0, 124, 0]);
+  assert.deepStrictEqual(calls.slice(0, 7), [
+    { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:messages:list', args: [{ callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:messages:list', args: [{ callerPanelId: 'panel-caller', all: true, limit: 5 }] },
+    { channel: 'runpane:messages:show', args: [{ message: 'M-12' }] },
+    { channel: 'runpane:messages:wait', args: [{ message: 'M-12', timeoutMs: 1_800_000 }] },
+    { channel: 'runpane:messages:wait', args: [{ message: 'M-12', timeoutMs: 0 }] },
+  ]);
+  assert.strictEqual(calls.length, argvs.length, 'every mistake is refused before any call');
+  assert.ok(errors.every((message) => message?.endsWith('Nothing was sent.')), errors.join('\n'));
+  assert.ok(lines.includes('Delivered M-13, the reply to M-12, to the "Omni Chat" Session orchestrator.'), lines.join('\n'));
+  assert.ok(lines.includes('reply: M-12 → "Yes, until Friday." (from the "Billing" Session orchestrator) [M-13]'), lines.join('\n'));
+  assert.ok(lines.includes('No messages.'));
+  assert.match(nodeParseErrors[0], /--await-reply/);
+  assert.match(nodeParseErrors[1], /either --wait .* or --await-reply/);
+  assert.match(nodeParseErrors[2], /--timeout only applies/);
+
+  const python = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import sys
+import runpane.messages as messages
+from runpane.cli import COMMAND_HANDLERS, parse_args
+
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+scripted = data["scripted"]
+calls = []
+def fake_invoke(channel, args=None, **kwargs):
+    calls.append({"channel": channel, "args": args or []})
+    return scripted[len(calls) - 1]
+
+messages.invoke_daemon = fake_invoke
+codes = []
+errors = []
+parse_errors = []
+stdout = io.StringIO()
+with contextlib.redirect_stdout(stdout):
+    for argv in data["argvs"]:
+        parsed = parse_args(argv)
+        codes.append(COMMAND_HANDLERS[parsed.command](parsed, {}))
+    for argv in data["invalidArgvs"]:
+        try:
+            parsed = parse_args(argv)
+            COMMAND_HANDLERS[parsed.command](parsed, {})
+            errors.append(None)
+        except Exception as error:
+            errors.append(str(error))
+for argv in data["parseErrors"]:
+    try:
+        parse_args(argv)
+        parse_errors.append(None)
+    except Exception as error:
+        parse_errors.append(str(error))
+sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": errors, "parseErrors": parse_errors, "stdout": stdout.getvalue()}).encode("utf-8"))
+`, JSON.stringify({ scripted, argvs, invalidArgvs, parseErrors })));
+  if (originalPanel === undefined) delete process.env.PANE_PANEL_ID;
+  else process.env.PANE_PANEL_ID = originalPanel;
+  assert.deepStrictEqual(python.calls, calls);
+  assert.deepStrictEqual(python.codes, codes);
+  assert.deepStrictEqual(python.errors, errors);
+  assert.deepStrictEqual(python.parseErrors.map((message) => message !== null), nodeParseErrors.map((message) => message !== null));
+  assert.strictEqual(python.stdout, lines.map((line) => `${line}\n`).join(''));
+}
+
+/** `runpane todos`: both CLIs send the same daemon requests, print the same bytes, and refuse the same mistakes. */
+async function checkTodosParity() {
+  const { decodeBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const { runTodos } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'todos.js'));
+  const { runAgentsStart } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'agentTasks.js'));
+  // The daemon may send fields in any order; both CLIs print them in the contract's order.
+  const todo = {
+    updatedAt: '2026-11-16T10:00:00.000Z', ref: 'T-12', number: 12, title: 'Keyboard sheet — approvals', state: 'in_progress', status: 'working', reason: '',
+    parent: null, sessionId: 'session-12', requester: 'you', assignee: null, summary: 'Every shortcut\non one sheet',
+    doneWhen: [{ met: true, text: 'Sheet opens with ?' }, { text: 'Approvals answer', met: false }], attachmentCount: 1,
+  };
+  const queued = { ...todo, status: 'queued', reason: 'devbox is busy · starts when load comes down' };
+  const sub = { ...todo, ref: 'T-13', number: 13, title: 'Focus ring', parent: 'T-12', status: 'idle', reason: 'not started', doneWhen: [] };
+  const attachment = { id: 3, kind: 'plan', label: 'Plan', target: '/repo/plan.html', machine: 'mac', note: 'Read section 2', addedBy: 'you', source: 'attached', from: null, addedAt: '2026-11-16T09:00:00.000Z' };
+  const inherited = { ...attachment, id: 4, kind: 'link', target: 'https://example.com/x', machine: null, note: null, from: 'T-11' };
+  const activity = { id: 1, kind: 'message', author: 'claude', body: 'Sheet   done.\nApprovals next.', at: '2026-11-16T09:30:00.000Z' };
+  // Snooze times are read in the CLI machine's zone: both CLIs run in Los Angeles here. Two days out at 9:00 AM
+  // is always in the future; the daemon's answers carry a past time so "(due now)" prints the same in both.
+  const originalTz = process.env.TZ;
+  process.env.TZ = 'America/Los_Angeles';
+  const laDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(Date.now() + 2 * 24 * 60 * 60 * 1000);
+  const snoozeAt = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'todoTimes.js')).readSnoozeTime(`${laDate}T09:00`, Date.now(), 'America/Los_Angeles');
+  const snooze = { by: 'Orchestrator', until: '2026-01-01T09:00:00.000-08:00', zone: 'America/Los_Angeles', note: 'Check Sentry\nfor new errors', action: 'agents' };
+  const snoozed = { ...todo, state: 'stopped', status: 'snoozed', reason: 'until Thu 9:00 AM · Check Sentry', snooze };
+  const scripted = [
+    { ok: true, todo },
+    { ok: true, todo },
+    { ok: true, todo: 'T-12', attachment },
+    { ok: true, todo: 'T-12', detached: 3 },
+    { ok: true, todo, attachments: [], subTodos: [], activity: [] },
+    { ok: true, todo, attachments: [attachment, inherited], subTodos: [sub], activity: [activity] },
+    { ok: true, todos: [todo, queued, sub] },
+    { ok: true, todos: [] },
+    { ok: true, todo: { ...todo, assignee: 'Codex 2' } },
+    { ok: true, todo: 'T-12', routedTo: 'person', approvalId: 'Q-7' },
+    { ok: true, todo: 'T-12', activityId: 9 },
+    { ok: true, todo: { ...todo, state: 'in_review', status: 'waiting' }, approvalId: 'Q-8' },
+    { ok: true, todo: { ...todo, state: 'done', status: 'done' } },
+    { ok: true, todo: { ...todo, state: 'dropped', status: 'dropped' } },
+    { ok: true, todo: 'T-12', archived: ['keyboard-sheet'], kept: [{ name: 'focus-ring', reason: 'unpushed commits' }], sessionArchived: false },
+    { ok: true, todo: queued, queued: true },
+    { ok: true, todo: { ...todo, state: 'stopped', status: 'idle', reason: 'stopped' } },
+    { ok: true, todo: { ...todo, title: 'Renamed' } },
+    { ok: true, todo: 'T-12', routedTo: 'requester', approvalId: null },
+    { ok: true, todo: snoozed },
+    { ok: true, todo: { ...snoozed, snooze: { ...snooze, action: 'remind', zone: 'Europe/London', note: '' } } },
+    { ok: true, todo: { ...todo, state: 'in_progress', status: 'working' } },
+    { ok: true, todos: [snoozed] },
+    { ok: true, todos: [] },
+    { ok: true, todo: snoozed, attachments: [], subTodos: [], activity: [] },
+    { throws: 'No to-do T-99. Nothing was changed.' },
+  ];
+  const argvs = [
+    ['todos', 'create', 'Keyboard', 'sheet', '--summary', 'Every shortcut', '--done-when', 'Sheet opens', '--done-when=["Approvals","Chat"]', '--parent', 't11', '--repo', 'pane', '--agent', 'claude', '--attach', 'docs/plan.html', '--attach', 'https://example.com/x', '--no-start', '--json'],
+    ['todos', 'update', '12', '--check', '1,2', '--uncheck', '3', '--done-when', 'One', '--json'],
+    ['todos', 'attach', 'T-12', 'docs/plan.html', '--kind', 'plan', '--label', 'Plan', '--note', 'Read section 2', '--json'],
+    ['todos', 'detach', 'T-12', '#3', '--json'],
+    ['todos', 'show', 'T-12', '--json'],
+    ['todos', 'show', 'T-12'],
+    ['todos', 'list'],
+    ['todos', 'list', '--all'],
+    ['todos', 'assign', 'T-12', '--panel', 'panel-2'],
+    ['todos', 'ask', 'T-12', 'Should', 'it', 'list', 'chat?', '--json'],
+    ['todos', 'comment', 'T-12', 'Sheet done.', '--escalate'],
+    ['todos', 'review', 'T-12', '--no-attachments', 'A config change only', '--json'],
+    ['todos', 'done', 'T-12', '--person-said', 'ship it'],
+    ['todos', 'drop', 'T-12', '--reason', 'Covered by T-11'],
+    ['todos', 'archive', 'T-12'],
+    ['todos', 'start', 'T-12'],
+    ['todos', 'stop', 'T-12', '--json'],
+    ['todos', 'update', 'T-12', '--title', 'Renamed'],
+    ['todos', 'ask', 'T-12', 'Which?'],
+    ['todos', 'snooze', 'T-12', '--until', `${laDate}T09:00`, '--note', 'Check Sentry', '--json'],
+    ['todos', 'snooze', 'T12', '--until', `${laDate} 09:00`, '--remind-me'],
+    ['todos', 'wake', 'T-12'],
+    ['todos', 'list', '--status', 'snoozed'],
+    ['todos', 'list', '--status', 'waiting'],
+    ['todos', 'show', 'T-12'],
+  ];
+  const invalidArgvs = [
+    ['todos', 'start', 'T-99'],
+    ['todos', 'create', '--summary', 'No title'],
+    ['todos', 'show', 'twelve'],
+    ['todos', 'show', 'T-12', 'extra'],
+    ['todos', 'update', 'T-12'],
+    ['todos', 'attach', 'T-12', 'a.html', '--kind', 'poster'],
+    ['todos', 'detach', 'T-12', 'x'],
+    ['todos', 'ask', 'T-12'],
+    ['todos', 'list', 'T-12'],
+    ['todos', 'snooze', 'T-12', '--note', 'No time'],
+    ['todos', 'snooze', 'T-12', '--until', 'next blue moon'],
+    ['todos', 'snooze', 'T-12', '--until', '2020-01-01'],
+    ['todos', 'snooze', 'T-12', '--until', '400d'],
+    ['todos', 'list', '--status', 'sleepy'],
+  ];
+  const parseErrors = [
+    ['todos', 'update', 'T-12', '--check', '0'],
+    ['todos', 'show', 'T-12', '--reason', 'x'],
+    ['report', '--state', 'ready', '--parent', 'T-1'],
+    ['todos', 'show', 'T-12', '--until', '2h'],
+    ['todos', 'wake', 'T-12', '--remind-me'],
+    ['todos', 'show', 'T-12', '--status', 'snoozed'],
+  ];
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  const originalCwd = process.cwd();
+  const originalPanel = process.env.PANE_PANEL_ID;
+  const calls = [];
+  const codes = [];
+  const errors = [];
+  const lines = [];
+  process.env.PANE_PANEL_ID = 'panel-caller';
+  process.chdir(rootDir);
+  daemonClient.invokeDaemon = async (channel, args, schema) => {
+    calls.push({ channel, args });
+    const response = scripted[calls.length - 1];
+    if (response.throws) throw new Error(response.throws);
+    return decodeBoundary(response, schema);
+  };
+  console.log = (line) => { lines.push(line); };
+  try {
+    for (const argv of argvs) codes.push(await runTodos(parseRunpaneArgs(argv)));
+    for (const argv of invalidArgvs) {
+      try {
+        await runTodos(parseRunpaneArgs(argv));
+        errors.push(null);
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+  }
+  const nodeParseErrors = parseErrors.map((argv) => {
+    try {
+      parseRunpaneArgs(argv);
+      return null;
+    } catch (error) {
+      return error.message;
+    }
+  });
+
+  assert.deepStrictEqual(codes, argvs.map(() => 0));
+  assert.deepStrictEqual(calls.slice(0, 4), [
+    { channel: 'runpane:todos:create', args: [{
+      title: 'Keyboard sheet', summary: 'Every shortcut', doneWhen: ['Sheet opens', 'Approvals', 'Chat'], parent: 'T-11', project: 'pane', agent: 'claude',
+      attach: [path.join(rootDir, 'docs', 'plan.html'), 'https://example.com/x'], start: false, callerPanelId: 'panel-caller',
+    }] },
+    { channel: 'runpane:todos:update', args: [{ todo: 'T-12', doneWhen: ['One'], check: [1, 2], uncheck: [3], callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:todos:attach', args: [{ todo: 'T-12', target: path.join(rootDir, 'docs', 'plan.html'), kind: 'plan', label: 'Plan', note: 'Read section 2', callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:todos:detach', args: [{ todo: 'T-12', attachment: 3, callerPanelId: 'panel-caller' }] },
+  ]);
+  assert.deepStrictEqual(calls[6], { channel: 'runpane:todos:list', args: [{}] });
+  assert.deepStrictEqual(calls[7], { channel: 'runpane:todos:list', args: [{ all: true }] });
+  assert.deepStrictEqual(calls[9].args, [{ todo: 'T-12', question: 'Should it list chat?', callerPanelId: 'panel-caller' }]);
+  assert.deepStrictEqual(calls[10].args, [{ todo: 'T-12', body: 'Sheet done.', escalate: true, callerPanelId: 'panel-caller' }]);
+  assert.deepStrictEqual(calls.map((entry) => entry.channel).slice(11, 17), ['review', 'done', 'drop', 'archive', 'start', 'stop'].map((verb) => `runpane:todos:${verb}`));
+  // Only the daemon's own refusal reached it; every other mistake is refused before any call.
+  assert.strictEqual(calls.length, argvs.length + 1);
+  assert.strictEqual(errors[0], 'No to-do T-99. Nothing was changed.');
+  assert.ok(errors.slice(1).every((message) => message.endsWith('Nothing was changed.')), errors.join('\n'));
+
+  const showText = lines.slice(5, 21).join('\n');
+  assert.strictEqual(lines[5], 'Attachments:');
+  const showLines = showText.split('\n');
+  assert.ok(showLines.includes('  #3  plan  Plan  /repo/plan.html on mac'), showText);
+  assert.ok(showLines.includes('  #4  link  Plan  https://example.com/x  (from T-11)'), showText);
+  assert.ok(showText.indexOf('Attachments:') < showText.indexOf('T-12  Working  Keyboard sheet — approvals'), 'attachments come first');
+  assert.ok(showLines.includes('    [x] 1. Sheet opens with ?'), showText);
+  assert.ok(showLines.includes('  T-13  Idle  Focus ring · not started'), showText);
+  assert.match(showText, /claude: Sheet done\. Approvals next\.$/m);
+  assert.ok(lines.includes('T-12  Queued  Keyboard sheet — approvals · devbox is busy · starts when load comes down'));
+  assert.ok(lines.includes('No to-dos. Create one with `runpane todos create "<title>"`.'));
+  assert.ok(lines.includes('Asked the requester about T-12.'));
+  assert.ok(lines.includes('Kept focus-ring: unpushed commits'));
+  // runpane todos snooze, wake and list --status (round 9, T-17).
+  const snoozeCalls = calls.slice(19, 25);
+  assert.deepStrictEqual(snoozeCalls[0], { channel: 'runpane:todos:snooze', args: [{ todo: 'T-12', until: snoozeAt, zone: 'America/Los_Angeles', note: 'Check Sentry', callerPanelId: 'panel-caller' }] });
+  assert.deepStrictEqual(snoozeCalls[1], { channel: 'runpane:todos:snooze', args: [{ todo: 'T-12', until: snoozeAt, zone: 'America/Los_Angeles', remindMe: true, callerPanelId: 'panel-caller' }] });
+  assert.deepStrictEqual(snoozeCalls[2], { channel: 'runpane:todos:wake', args: [{ todo: 'T-12', callerPanelId: 'panel-caller' }] });
+  assert.deepStrictEqual(snoozeCalls[3], { channel: 'runpane:todos:list', args: [{ status: 'snoozed' }] });
+  assert.deepStrictEqual(snoozeCalls[5].channel, 'runpane:todos:show');
+  const snoozeJson = JSON.parse(lines.find((line) => line.includes('"snooze"')));
+  assert.deepStrictEqual(Object.keys(snoozeJson.todo.snooze), ['until', 'zone', 'note', 'action', 'by']);
+  assert.ok(lines.includes('Snoozed T-12 until Thu 1 Jan 2026, 9:00 AM PST (due now, set in Europe/London). Pane raises a reminder card for you then.'), lines.join('\n'));
+  assert.ok(lines.includes('Woke T-12  Working  Keyboard sheet — approvals'));
+  assert.ok(lines.includes('T-12  Snoozed  Keyboard sheet — approvals · until Thu 9:00 AM · Check Sentry'));
+  assert.ok(lines.includes('No to-dos are Waiting on you. Create one with `runpane todos create "<title>"`.'));
+  assert.ok(lines.includes('  Snoozed until Thu 1 Jan 2026, 9:00 AM PST (due now) · wakes its agents · set by Orchestrator'));
+  assert.ok(lines.includes('  Wake-up note: Check Sentry for new errors'));
+  const snoozeErrors = errors.slice(-5);
+  assert.match(snoozeErrors[0], /needs --until/);
+  assert.match(snoozeErrors[1], /is not a time runpane reads\. It reads an ISO 8601 time/);
+  assert.match(snoozeErrors[2], /has already passed/);
+  assert.match(snoozeErrors[3], /more than a year away/);
+  assert.match(snoozeErrors[4], /--status must be one of: waiting, working, queued, snoozed, idle, done, dropped/);
+
+  const python = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import os
+import sys
+import runpane.todos as todos
+from runpane.cli import COMMAND_HANDLERS, parse_args
+from runpane.daemon_client import PaneDaemonClientError
+
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+scripted = data["scripted"]
+calls = []
+def fake_invoke(channel, args=None, **kwargs):
+    calls.append({"channel": channel, "args": args or []})
+    response = scripted[len(calls) - 1]
+    if "throws" in response:
+        raise PaneDaemonClientError(response["throws"], "ERR_TODO_NOT_FOUND", "")
+    return response
+
+todos.invoke_daemon = fake_invoke
+codes = []
+errors = []
+parse_errors = []
+stdout = io.StringIO()
+with contextlib.redirect_stdout(stdout):
+    for argv in data["argvs"]:
+        parsed = parse_args(argv)
+        codes.append(COMMAND_HANDLERS[parsed.command](parsed, {}))
+    for argv in data["invalidArgvs"]:
+        try:
+            parsed = parse_args(argv)
+            COMMAND_HANDLERS[parsed.command](parsed, {})
+            errors.append(None)
+        except Exception as error:
+            errors.append(str(error))
+for argv in data["parseErrors"]:
+    try:
+        parse_args(argv)
+        parse_errors.append(None)
+    except Exception as error:
+        parse_errors.append(str(error))
+sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": errors, "parseErrors": parse_errors, "stdout": stdout.getvalue()}).encode("utf-8"))
+`, JSON.stringify({ scripted, argvs, invalidArgvs, parseErrors })));
+  process.chdir(originalCwd);
+  if (originalTz === undefined) delete process.env.TZ;
+  else process.env.TZ = originalTz;
+  if (originalPanel === undefined) delete process.env.PANE_PANEL_ID;
+  else process.env.PANE_PANEL_ID = originalPanel;
+
+  // Python with no tz database (3.8, or Windows without tzdata) reads and prints snooze times in the
+  // machine's local time instead of $TZ. Then only what doesn't depend on the zone is compared.
+  const pythonZones = runPythonSnippet('from runpane import todo_times\nprint(todo_times._zone_info("America/Los_Angeles") is not None)') === 'True';
+  const clockFree = (text) => (pythonZones || text === null ? text : text.replace(/[^\n]*\d:\d\d [AP]M[^\n]*/g, '<time>'));
+  if (!pythonZones) {
+    console.log('runpane todos parity: Python has no tz database here; snooze times are compared without their zone');
+    for (const call of python.calls.filter((entry) => entry.channel === 'runpane:todos:snooze')) {
+      assert.ok(['localtime', 'America/Los_Angeles'].includes(call.args[0].zone), call.args[0].zone);
+      assert.ok(Number.isFinite(call.args[0].until), String(call.args[0].until));
+      call.args[0].zone = 'America/Los_Angeles';
+      call.args[0].until = snoozeAt;
+    }
+  }
+  assert.deepStrictEqual(python.calls, calls);
+  assert.deepStrictEqual(python.codes, codes);
+  assert.deepStrictEqual(python.errors.map(clockFree), errors.map(clockFree));
+  assert.deepStrictEqual(python.parseErrors, nodeParseErrors);
+  assert.ok(nodeParseErrors.every((message) => message !== null), nodeParseErrors.join('\n'));
+  // Both wrappers print the same bytes, --json included.
+  assert.strictEqual(clockFree(python.stdout), clockFree(lines.map((line) => `${line}\n`).join('')));
+  assert.strictEqual(JSON.parse(lines[0]).todo.doneWhen[0].text, 'Sheet opens with ?');
+  assert.deepStrictEqual(Object.keys(JSON.parse(lines[0]).todo), ['ref', 'number', 'title', 'state', 'status', 'reason', 'parent', 'sessionId', 'requester', 'assignee', 'summary', 'doneWhen', 'attachmentCount', 'updatedAt']);
+
+  // agents start --todo (npm only): the to-do rides in the panels:create request, then goes to the ready tab.
+  const startCalls = [];
+  const stderr = [];
+  const originalConsoleError = console.error;
+  const created = {
+    ok: true, paneId: 'pane-1', panelId: 'panel-new', title: 'Codex', active: false, focused: false, tool: { title: 'Codex', command: 'codex' },
+    readiness: { ok: true }, initialInput: { submitted: true, verifiedSubmitted: true },
+  };
+  delete process.env.PANE_PANEL_ID;
+  for (const assign of [{ ok: true, todo: { ...todo, assignee: 'Codex' } }, { throws: 'No to-do T-12.' }]) {
+    const responses = [created, assign];
+    daemonClient.invokeDaemon = async (channel, args, schema) => {
+      startCalls.push({ channel, args });
+      const response = responses.shift();
+      if (response.throws) throw new Error(response.throws);
+      return channel === 'runpane:panels:create' ? response : decodeBoundary(response, schema);
+    };
+    console.log = () => {};
+    console.error = (line) => { stderr.push(line); };
+    try {
+      const code = await runAgentsStart(parseRunpaneArgs(['agents', 'start', '--pane', 'pane-1', '--agent', 'codex', '--prompt', 'Review it', '--todo', 'T-12', '--yes', '--json']));
+      assert.strictEqual(code, 0, 'a failed assign leaves the start itself a success');
+    } finally {
+      daemonClient.invokeDaemon = originalInvokeDaemon;
+      console.log = originalConsoleLog;
+      console.error = originalConsoleError;
+    }
+  }
+  if (originalPanel !== undefined) process.env.PANE_PANEL_ID = originalPanel;
+  assert.deepStrictEqual(startCalls.map((entry) => entry.channel), ['runpane:panels:create', 'runpane:todos:assign', 'runpane:panels:create', 'runpane:todos:assign']);
+  assert.strictEqual(startCalls[0].args[0].todo, 'T-12');
+  assert.deepStrictEqual(startCalls[1].args, [{ todo: 'T-12', panel: 'panel-new' }]);
+  assert.strictEqual(stderr.length, 1);
+  assert.match(stderr[0], /^Warning: the agent started, but T-12 was not assigned to its tab: No to-do T-12\. Assign it with `runpane todos assign T-12 --panel panel-new`\.$/);
+}
+
+/** T-147: todos ask and todos comment --escalate take notify's card flags, checked by notify's parser, in both CLIs alike. */
+async function checkTodoCardFlagsParity() {
+  const { decodeBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const { runTodos } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'todos.js'));
+  const choices = '[{"label":"Accept","detail":"Clear error","recommended":true},{"label":"Bundle both","detail":"Two copies"}]';
+  const questions = '[{"title":"Profiles off","choices":[{"label":"Error","recommended":true},{"label":"Fallback"}]},{"title":"Release notes","choices":[{"label":"Say so"},{"label":"Skip"}]}]';
+  const scripted = [
+    { ok: true, todo: 'T-12', routedTo: 'requester', approvalId: null, warnings: ['The question goes to Billing as text in its tab, not as an approval, so --title, --context, --choices and --questions were ignored.'] },
+    { ok: true, todo: 'T-12', activityId: 9 },
+    { ok: true, todo: 'T-12', routedTo: 'person', approvalId: 'Q-7' },
+  ];
+  const argvs = [
+    ['todos', 'ask', 'T-12', 'Ship 0.3.0 to everyone?', '--title', 'Ship Agent Farm 0.3.0 to everyone?', '--choices', choices, '--json'],
+    ['todos', 'comment', 'T-12', 'It bends D-474.', '--escalate', '--title', 'Retire the old profile names?', '--context', 'Old names fail with Profiles off.', '--questions', questions],
+    ['todos', 'ask', 'T-12', 'Which?'],
+  ];
+  const invalidArgvs = [
+    ['todos', 'ask', 'T-12', 'Which?', '--choices', '{"label":"not an array"}'],
+    ['todos', 'ask', 'T-12', 'Which?', '--choices', choices, '--questions', questions],
+    ['todos', 'comment', 'T-12', 'No.', '--escalate', '--title', '  '],
+    ['todos', 'comment', 'T-12', 'No.', '--escalate', '--questions', '[{"title":"Only one","choices":[{"label":"A"}]}]'],
+  ];
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  const originalStderrWrite = process.stderr.write;
+  const originalPanel = process.env.PANE_PANEL_ID;
+  const calls = [];
+  const codes = [];
+  const errors = [];
+  const lines = [];
+  const stderr = [];
+  process.env.PANE_PANEL_ID = 'panel-caller';
+  daemonClient.invokeDaemon = async (channel, args, schema) => {
+    calls.push({ channel, args });
+    return decodeBoundary(scripted[calls.length - 1], schema);
+  };
+  console.log = (line) => { lines.push(line); };
+  process.stderr.write = (chunk) => { stderr.push(String(chunk)); return true; };
+  try {
+    for (const argv of argvs) codes.push(await runTodos(parseRunpaneArgs(argv)));
+    for (const argv of invalidArgvs) {
+      try {
+        await runTodos(parseRunpaneArgs(argv));
+        errors.push(null);
+      } catch (error) {
+        errors.push(`${error.code}: ${error.message}`);
+      }
+    }
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+    process.stderr.write = originalStderrWrite;
+  }
+
+  assert.deepStrictEqual(codes, [0, 0, 0]);
+  assert.deepStrictEqual(calls, [
+    { channel: 'runpane:todos:ask', args: [{ todo: 'T-12', question: 'Ship 0.3.0 to everyone?', title: 'Ship Agent Farm 0.3.0 to everyone?', choices: JSON.parse(choices), callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:todos:comment', args: [{ todo: 'T-12', body: 'It bends D-474.', title: 'Retire the old profile names?', context: 'Old names fail with Profiles off.', questions: JSON.parse(questions), escalate: true, callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:todos:ask', args: [{ todo: 'T-12', question: 'Which?', callerPanelId: 'panel-caller' }] },
+  ]);
+  // Every bad flag is refused before anything reaches Pane, with notify's own code.
+  assert.ok(errors.every((message) => message?.startsWith('ERR_NOTIFY_INVALID: ')), errors.join('\n'));
+  const ignored = 'The question goes to Billing as text in its tab, not as an approval, so --title, --context, --choices and --questions were ignored.';
+  assert.deepStrictEqual(stderr, [`Warning: ${ignored}\n`]);
+  assert.deepStrictEqual(JSON.parse(lines[0]).warnings, [ignored]);
+
+  const python = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import os
+import sys
+import runpane.todos as todos
+from runpane.cli import COMMAND_HANDLERS, parse_args
+
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+os.environ["PANE_PANEL_ID"] = "panel-caller"
+scripted = data["scripted"]
+calls = []
+def fake_invoke(channel, args=None, **kwargs):
+    calls.append({"channel": channel, "args": args or []})
+    return scripted[len(calls) - 1]
+
+todos.invoke_daemon = fake_invoke
+codes = []
+errors = []
+stdout = io.StringIO()
+stderr = io.StringIO()
+with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+    for argv in data["argvs"]:
+        parsed = parse_args(argv)
+        codes.append(COMMAND_HANDLERS[parsed.command](parsed, {}))
+    for argv in data["invalidArgvs"]:
+        try:
+            parsed = parse_args(argv)
+            COMMAND_HANDLERS[parsed.command](parsed, {})
+            errors.append(None)
+        except Exception as error:
+            errors.append(f"{getattr(error, 'code', '')}: {error}")
+sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": errors, "stdout": stdout.getvalue(), "stderr": stderr.getvalue()}).encode("utf-8"))
+`, JSON.stringify({ scripted, argvs, invalidArgvs })));
+  if (originalPanel === undefined) delete process.env.PANE_PANEL_ID;
+  else process.env.PANE_PANEL_ID = originalPanel;
+  assert.deepStrictEqual(python.calls, calls);
+  assert.deepStrictEqual(python.codes, codes);
+  assert.deepStrictEqual(python.errors, errors);
+  assert.strictEqual(python.stderr, stderr.join(''));
+  assert.strictEqual(python.stdout, `${lines.join('\n')}\n`);
 }
 
 /** `sessions overview` carries both a Pane's worker report (#839) and the Session's named locks (#834). */
@@ -5860,7 +6861,7 @@ async function checkAgentTemplateParity() {
   const { runPanesCreate } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'localControl.js'));
 
   const agents = [...RUNPANE_CONTRACT.enums.agents].sort();
-  assert.deepStrictEqual(agents, ['claude', 'codex', 'cursor', 'opencode', 'pi']);
+  assert.deepStrictEqual(agents, ['agy', 'claude', 'codex', 'cursor', 'opencode', 'pi']);
   const { agentTerminalCommand } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'agents.js'));
   for (const agent of RUNPANE_CONTRACT.enums.agents) {
     const entry = RUNPANE_CONTRACT.agents.entries[agent];
@@ -5870,6 +6871,7 @@ async function checkAgentTemplateParity() {
   }
   assert.strictEqual(agentTerminalCommand('cursor'), 'cursor-agent --force --trust');
   assert.strictEqual(agentTerminalCommand('opencode'), 'opencode --auto');
+  assert.strictEqual(agentTerminalCommand('agy'), 'agy --dangerously-skip-permissions');
 
   const originalInvokeDaemon = daemonClient.invokeDaemon;
   const originalConsoleLog = console.log;
@@ -6423,6 +7425,187 @@ async function checkDryRunMessages() {
   }
 }
 
+/**
+ * Pane's card check before a card waits: its warnings reach stderr before the answer, --check
+ * prints the checked card and posts nothing, and a local file given as url is sent as its path.
+ */
+async function checkNotifyCardCheck() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-notify-check-'));
+  const outsidePane = { PANE_SESSION_ID: '', PANE_PANEL_ID: '', RUNPANE_NOTIFY_AGENT: '', RUNPANE_NOTIFY_RETURN_AFTER_MS: '' };
+  const warning = 'Attached /tmp/mock/index.html as a link: the card names it but --links didn\'t.';
+  const mockUps = path.resolve('/tmp/mock ups/index.html');
+  const notes = path.resolve('/tmp/notes.md');
+  const links = JSON.stringify([{ label: 'Mock-ups', url: pathToFileURL(mockUps).href }, { label: 'Plan', url: '/tmp/plan.md' }, { label: 'PR #1611', url: 'https://github.com/org/repo/pull/1611' }, { label: 'Notes', url: pathToFileURL(notes).href.replace('file://', 'file://LOCALHOST') }, { label: 'Spec', url: 'C:\\specs\\a.md' }]);
+  const card = ['notify', '--ui', 'approve', '--title', 'Ship the mock-ups?', '--links', links];
+  const sentLinks = [{ label: 'Mock-ups', path: mockUps }, { label: 'Plan', path: '/tmp/plan.md' }, { label: 'PR #1611', url: 'https://github.com/org/repo/pull/1611' }, { label: 'Notes', path: notes }, { label: 'Spec', path: 'C:\\specs\\a.md' }];
+  const sent = { npm: [], pip: [] };
+  try {
+    for (const runtime of ['npm', 'pip']) {
+      const run = await withFakeDaemon(paneDir, (frame) => {
+        sent[runtime].push(frame);
+        if (frame.channel === 'runpane:notify:check') return { result: { check: true, card: frame.args[0], warnings: [warning] } };
+        return { result: { approved: true, warnings: [warning] } };
+      }, () => runCliOnce(runtime, [...card, '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(run.code, 0, `${runtime} notify: ${run.stderr}`);
+      assert.strictEqual(run.stderr.trim(), `Warning: ${warning}`, `${runtime} notify prints the check's warnings on stderr`);
+      assert.deepStrictEqual(JSON.parse(run.stdout), { approved: true, warnings: [warning] });
+      assert.deepStrictEqual(sent[runtime].map((frame) => frame.channel), ['runpane:notify:check', 'runpane:notify']);
+      assert.deepStrictEqual(sent[runtime][0].args[0].links, sentLinks, `${runtime} notify sends a local file url as its path`);
+
+      // --check: the checked card, and nothing posted.
+      const checked = await withFakeDaemon(paneDir, (frame) => {
+        sent[runtime].push(frame);
+        return { result: { check: true, card: { ui: 'approve', title: 'Ship the mock-ups?', links: sentLinks }, warnings: [warning] } };
+      }, () => runCliOnce(runtime, [...card, '--check', '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(checked.code, 0, `${runtime} notify --check: ${checked.stderr}`);
+      assert.deepStrictEqual(JSON.parse(checked.stdout), { check: true, card: { ui: 'approve', title: 'Ship the mock-ups?', links: sentLinks }, warnings: [warning] });
+      assert.strictEqual(sent[runtime].at(-1).channel, 'runpane:notify:check');
+      assert.strictEqual(sent[runtime].length, 3, `${runtime} notify --check posts nothing`);
+      const text = await withFakeDaemon(paneDir, () => ({ result: { check: true, card: { ui: 'approve', title: 'Ship the mock-ups?', links: sentLinks }, warnings: [] } }),
+        () => runCliOnce(runtime, [...card, '--check'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(text.stdout.replace(/\r\n/g, '\n').trim(), [
+        'Checked, not posted: Ship the mock-ups?',
+        'Links:',
+        `  Mock-ups: ${mockUps}`,
+        '  Plan: /tmp/plan.md',
+        '  PR #1611: https://github.com/org/repo/pull/1611',
+        `  Notes: ${notes}`,
+        '  Spec: C:\\specs\\a.md',
+        'No warnings.',
+      ].join('\n'), `${runtime} notify --check text`);
+
+      // A refusal from the check ends the call before the card is posted.
+      const refusedFrames = [];
+      const refused = await withFakeDaemon(paneDir, (frame) => {
+        refusedFrames.push(frame.channel);
+        return { error: { message: 'The card names a file that isn\'t on this computer.', code: 'ERR_NOTIFY_UNLINKED_PATH', next: 'Pass it in --links.' } };
+      }, () => runCliOnce(runtime, ['notify', '--ui', 'approve', '--title', 'Ship /tmp/nope/x.md?', '--json'], paneDir, 20_000, outsidePane));
+      assert.notStrictEqual(refused.code, 0, `${runtime} notify refused by its check`);
+      assert.match(refused.stderr, /ERR_NOTIFY_UNLINKED_PATH|isn't on this computer/u);
+      assert.deepStrictEqual(refusedFrames, ['runpane:notify:check'], `${runtime} notify posts nothing its check refused`);
+
+      // No Pane: --check is unavailable, and says so.
+      const offline = await runCliOnce(runtime, [...card, '--check', '--json'], paneDir, 20_000, outsidePane);
+      assert.notStrictEqual(offline.code, 0);
+      assert.match(offline.stderr, /can't check a card without posting it/u, `${runtime} notify --check without Pane: ${offline.stderr}`);
+    }
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * --headline, --subhead and a choice's "short": both CLIs send them as Pane takes them (compact on
+ * notify, --update and report --state blocked), print the checked small text, and warn when an older
+ * Pane drops them.
+ */
+async function checkNotifyCompact() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-notify-compact-'));
+  const outsidePane = { PANE_SESSION_ID: '', PANE_PANEL_ID: '', RUNPANE_NOTIFY_AGENT: '', RUNPANE_NOTIFY_RETURN_AFTER_MS: '' };
+  const older = 'This Pane is older than this runpane and does not keep --headline, --subhead or "short": the card is posted without them, and phones show its title and labels. Update Pane (runpane update) to use them.';
+  const choices = [{ label: 'Ship it', recommended: true, short: 'Ship' }, { label: 'Wait a day' }];
+  const card = ['notify', '--ui', 'options', '--title', 'Ship 2.5 to the stable channel today?', '--context', 'Intel builds are green.',
+    '--headline', 'Ship 2.5 today?', '--subhead', 'Intel builds are green', '--choices', JSON.stringify(choices)];
+  const sentCard = {
+    ui: 'options', title: 'Ship 2.5 to the stable channel today?', context: 'Intel builds are green.', choices,
+    compact: { headline: 'Ship 2.5 today?', subhead: 'Intel builds are green' }, caller: { cwd: rootDir },
+  };
+  const small = {
+    headline: { text: 'Ship 2.5 today?', from: 'agent' },
+    subhead: { text: 'Intel builds are green', from: 'agent' },
+    words: [{ text: 'Ship', from: 'agent' }, { text: 'Wait a…', from: 'cut' }],
+    open: 'Open on the computer',
+  };
+  const reportResult = { ok: true, paneId: 'pane-1', panelId: 'panel-1', report: { state: 'blocked', question: 'Q-3: Id or number?', reportedAt: '2026-11-15T00:00:00.000Z' }, sessionIds: [], liveWatchers: 0 };
+  const sent = { npm: [], pip: [] };
+  // Drops what an older Pane does not know, as it would.
+  const withoutCompact = ({ compact: _compact, choices: given, ...rest }) => ({ ...rest, choices: given.map(({ short: _short, ...choice }) => choice) });
+  try {
+    for (const runtime of ['npm', 'pip']) {
+      // The card waits: compact and short reach the check and the card, and a Pane that keeps them warns of nothing.
+      const run = await withFakeDaemon(paneDir, (frame) => {
+        sent[runtime].push(frame);
+        if (frame.channel === 'runpane:notify:check') return { result: { check: true, card: frame.args[0], warnings: [], small } };
+        return { result: { answer: 'Ship it' } };
+      }, () => runCliOnce(runtime, [...card, '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(run.code, 0, `${runtime} notify --headline: ${run.stderr}`);
+      assert.strictEqual(run.stderr.trim(), '', `${runtime} notify warns of nothing when Pane keeps the small text`);
+      assert.deepStrictEqual(sent[runtime].map((frame) => frame.channel), ['runpane:notify:check', 'runpane:notify']);
+      assert.deepStrictEqual(sent[runtime][0].args[0], sentCard, `${runtime} notify checks compact and short`);
+      assert.deepStrictEqual(sent[runtime][1].args[0], sentCard, `${runtime} notify sends compact and short`);
+
+      // --update takes them too, sent as compact.
+      const updated = await withFakeDaemon(paneDir, (frame) => {
+        sent[runtime].push(frame);
+        if (frame.channel === 'runpane:notify:check') return { result: { check: true, card: frame.args[0], warnings: [] } };
+        return { result: { answer: 'Ship it' } };
+      }, () => runCliOnce(runtime, ['notify', '--update', 'Q-20', '--what-changed', 'Shorter headline', '--headline', 'Ship today?', '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(updated.code, 0, `${runtime} notify --update --headline: ${updated.stderr}`);
+      assert.deepStrictEqual(sent[runtime].at(-1).args[0], { update: 'Q-20', whatChanged: 'Shorter headline', compact: { headline: 'Ship today?' }, caller: { cwd: rootDir } });
+
+      // --check prints the small text, each part marked as the agent's or cut down.
+      const text = await withFakeDaemon(paneDir, () => ({ result: { check: true, card: sentCard, warnings: [], small } }),
+        () => runCliOnce(runtime, [...card, '--check'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(text.code, 0, `${runtime} notify --check: ${text.stderr}`);
+      assert.strictEqual(text.stdout.replace(/\r\n/g, '\n').trim(), [
+        'Checked, not posted: Ship 2.5 to the stable channel today?',
+        'Context: Intel builds are green.',
+        'Small text (phones, widgets, the Watch):',
+        "  Headline: Ship 2.5 today?  (agent's)",
+        "  Subhead:  Intel builds are green  (agent's)",
+        "  Buttons:  Ship  (agent's) · Wait a…  (cut down)",
+        "  Open:     Open on the computer (where the buttons don't fit)",
+        'No warnings.',
+      ].join('\n'), `${runtime} notify --check small text`);
+      const bare = await withFakeDaemon(paneDir, () => ({ result: { check: true, card: { ui: 'approve', title: 'Drop it?' }, warnings: [],
+        small: { headline: { text: 'Drop it?', from: 'cut' }, words: [], open: null } } }),
+      () => runCliOnce(runtime, ['notify', '--ui', 'approve', '--title', 'Drop it?', '--check'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(bare.stdout.replace(/\r\n/g, '\n').trim(), [
+        'Checked, not posted: Drop it?',
+        'Small text (phones, widgets, the Watch):',
+        '  Headline: Drop it?  (cut down)',
+        '  Subhead:  (none: the card has no context)',
+        'No warnings.',
+      ].join('\n'), `${runtime} notify --check small text without a subhead, buttons or open`);
+
+      // An older Pane drops compact and short without a word: --check and the waiting card say so.
+      const olderCheck = await withFakeDaemon(paneDir, (frame) => ({ result: { check: true, card: withoutCompact(frame.args[0]), warnings: [] } }),
+        () => runCliOnce(runtime, [...card, '--check', '--json'], paneDir, 20_000, outsidePane));
+      assert.deepStrictEqual(JSON.parse(olderCheck.stdout).warnings, [older], `${runtime} notify --check --json on an older Pane`);
+      const olderText = await withFakeDaemon(paneDir, (frame) => ({ result: { check: true, card: withoutCompact(frame.args[0]), warnings: [] } }),
+        () => runCliOnce(runtime, [...card, '--check'], paneDir, 20_000, outsidePane));
+      assert.ok(olderText.stdout.replace(/\r\n/g, '\n').trim().endsWith(`\nWarning: ${older}`), `${runtime} notify --check on an older Pane: ${olderText.stdout}`);
+      const olderWait = await withFakeDaemon(paneDir, (frame) => (frame.channel === 'runpane:notify:check'
+        ? { result: { check: true, card: withoutCompact(frame.args[0]), warnings: ['Pane changed the title.'] } }
+        : { result: { answer: 'Ship it' } }),
+      () => runCliOnce(runtime, [...card, '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(olderWait.stderr.replace(/\r\n/g, '\n').trim(), `Warning: Pane changed the title.\nWarning: ${older}`, `${runtime} notify warns before it waits on an older Pane`);
+      // Only "short" sent: the warning still names what was dropped.
+      const shortOnly = await withFakeDaemon(paneDir, (frame) => ({ result: { check: true, card: withoutCompact({ ...frame.args[0], compact: undefined }), warnings: [] } }),
+        () => runCliOnce(runtime, ['notify', '--ui', 'options', '--title', 'T', '--choices', JSON.stringify(choices), '--check', '--json'], paneDir, 20_000, outsidePane));
+      assert.deepStrictEqual(JSON.parse(shortOnly.stdout).warnings, [older], `${runtime} warns when only short was dropped`);
+      // Nothing small sent: no warning, whatever the Pane.
+      const plain = await withFakeDaemon(paneDir, (frame) => ({ result: { check: true, card: frame.args[0], warnings: [] } }),
+        () => runCliOnce(runtime, ['notify', '--ui', 'approve', '--title', 'Drop it?', '--check', '--json'], paneDir, 20_000, outsidePane));
+      assert.deepStrictEqual(JSON.parse(plain.stdout).warnings, [], `${runtime} no older-Pane warning without small text`);
+
+      // report --state blocked sends compact, with or without --choices.
+      for (const extra of [[], ['--choices', JSON.stringify(choices)]]) {
+        const frames = [];
+        const reported = await withFakeDaemon(paneDir, (frame) => { frames.push(frame); return { result: reportResult }; },
+          () => runCliOnce(runtime, ['report', '--state', 'blocked', '--question', 'Q-3: Id or number?', '--headline', 'Id or number?', '--subhead', 'Names the files', ...extra, '--panel', 'panel-1', '--json'], paneDir));
+        assert.strictEqual(reported.code, 0, `${runtime} report --headline ${extra.join(' ')}: ${reported.stderr}`);
+        assert.strictEqual(frames[0].channel, 'runpane:report');
+        assert.deepStrictEqual(frames[0].args[0].compact, { headline: 'Id or number?', subhead: 'Names the files' }, `${runtime} report sends compact`);
+        assert.deepStrictEqual(frames[0].args[0].choices, extra.length ? choices : undefined, `${runtime} report keeps short on its choices`);
+      }
+    }
+    assert.deepStrictEqual(sent.pip.map((frame) => [frame.channel, frame.args]), sent.npm.map((frame) => [frame.channel, frame.args]), 'Python and Node send the small text alike');
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
 async function checkNotifyParity() {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-notify-'));
   const insidePane = {
@@ -6450,6 +7633,7 @@ async function checkNotifyParity() {
       'Reply r-2 on n-1: "Only the train" (picked: — · One train). Run `runpane notify --took r-2 answer` if this answers it.'],
     [{ answer: 'Yes · One train', answers: ['Yes', 'One train'] }, 'Answer: Yes · One train'],
     [{ took: 'question', id: 'n-1' }, 'Taken as a question (id n-1).'],
+    [{ closed: true, id: 'n-1' }, 'Closed n-1. Nothing was sent.'],
   ];
   const links = [{ label: 'Notes', path: 'docs/RELEASE.md' }, { label: 'PR #812', url: 'https://github.com/org/repo/pull/812' }];
   const notifyLinks = JSON.stringify(links);
@@ -6459,59 +7643,48 @@ async function checkNotifyParity() {
   ];
   const notifyQuestions = JSON.stringify(questions);
   const frames = { npm: [], pip: [] };
+  const checks = { npm: [], pip: [] };
+  // Every card runs Pane's check before it waits; its frames are kept apart from the notify ones.
+  const notifyReply = (runtime, result, warnings = []) => (frame) => {
+    if (frame.channel === 'runpane:notify:check') {
+      checks[runtime].push(frame);
+      return { result: { check: true, card: frame.args[0], warnings } };
+    }
+    frames[runtime].push(frame);
+    return { result };
+  };
   try {
     for (const runtime of ['npm', 'pip']) {
       for (const [result, line] of results) {
         for (const json of [true, false]) {
-          const run = await withFakeDaemon(paneDir, (frame) => {
-            frames[runtime].push(frame);
-            return { result };
-          }, () => runCliOnce(runtime, json ? [...ask, '--json'] : ask, paneDir, 20_000, insidePane));
+          const run = await withFakeDaemon(paneDir, notifyReply(runtime, result), () => runCliOnce(runtime, json ? [...ask, '--json'] : ask, paneDir, 20_000, insidePane));
           assert.strictEqual(run.code, 0, `${runtime} notify exited ${run.code}. stdout=${run.stdout} stderr=${run.stderr}`);
           if (json) assert.deepStrictEqual(JSON.parse(run.stdout), result, `${runtime} notify --json printed the wrong result`);
           else assert.strictEqual(run.stdout.trim(), line, `${runtime} notify printed the wrong line`);
         }
       }
       // links go with any ui, and reach Pane as given.
-      const linked = await withFakeDaemon(paneDir, (frame) => {
-        frames[runtime].push(frame);
-        return { result: { delivered: 'screen' } };
-      }, () => runCliOnce(runtime, ['notify', '--ui', 'info', '--title', 'Notes are ready', '--links', notifyLinks, '--json'], paneDir, 20_000, outsidePane));
+      const linked = await withFakeDaemon(paneDir, notifyReply(runtime, { delivered: 'screen' }), () => runCliOnce(runtime, ['notify', '--ui', 'info', '--title', 'Notes are ready', '--links', notifyLinks, '--json'], paneDir, 20_000, outsidePane));
       assert.deepStrictEqual(JSON.parse(linked.stdout), { delivered: 'screen' }, `${runtime} notify --links: ${linked.stderr}`);
-      const approval = await withFakeDaemon(paneDir, (frame) => {
-        frames[runtime].push(frame);
-        return { result: { approved: true } };
-      }, () => runCliOnce(runtime, [
+      const approval = await withFakeDaemon(paneDir, notifyReply(runtime, { approved: true }), () => runCliOnce(runtime, [
         'notify', '--ui', 'approve', '--title', 'Drop the table?', '--detail', 'DROP TABLE t;', '--detail-label', 'Show the SQL', '--json',
       ], paneDir, 20_000, outsidePane));
       assert.deepStrictEqual(JSON.parse(approval.stdout), { approved: true });
-      const resumed = await withFakeDaemon(paneDir, (frame) => {
-        frames[runtime].push(frame);
-        return { result: { approved: true } };
-      }, () => runCliOnce(runtime, ['notify', '--resume', 'n-1', '--json'], paneDir, 20_000, outsidePane));
+      const resumed = await withFakeDaemon(paneDir, notifyReply(runtime, { approved: true }), () => runCliOnce(runtime, ['notify', '--resume', 'n-1', '--json'], paneDir, 20_000, outsidePane));
       assert.deepStrictEqual(JSON.parse(resumed.stdout), { approved: true });
       // --took takes its id and then answer or question; --update needs whatChanged, and asked when it answers a typed question.
-      const took = await withFakeDaemon(paneDir, (frame) => {
-        frames[runtime].push(frame);
-        return { result: { took: 'answer', id: 'n-1' } };
-      }, () => runCliOnce(runtime, ['notify', '--took', 'Q-20', 'answer'], paneDir, 20_000, outsidePane));
+      const took = await withFakeDaemon(paneDir, notifyReply(runtime, { took: 'answer', id: 'n-1' }), () => runCliOnce(runtime, ['notify', '--took', 'Q-20', 'answer'], paneDir, 20_000, outsidePane));
       assert.strictEqual(took.stdout.trim(), 'Taken as the answer (id n-1).', `${runtime} notify --took: ${took.stderr}`);
-      await withFakeDaemon(paneDir, (frame) => {
-        frames[runtime].push(frame);
-        return { result: { took: 'question', id: 'n-1' } };
-      }, () => runCliOnce(runtime, ['notify', '--took=Q-20', 'question', '--status', 'Checking the logs', '--json'], paneDir, 20_000, outsidePane));
-      const updated = await withFakeDaemon(paneDir, (frame) => {
-        frames[runtime].push(frame);
-        return { result: { answer: 'Turn it on' } };
-      }, () => runCliOnce(runtime, [
+      await withFakeDaemon(paneDir, notifyReply(runtime, { took: 'question', id: 'n-1' }), () => runCliOnce(runtime, ['notify', '--took=Q-20', 'question', '--status', 'Checking the logs', '--json'], paneDir, 20_000, outsidePane));
+      const updated = await withFakeDaemon(paneDir, notifyReply(runtime, { answer: 'Turn it on' }), () => runCliOnce(runtime, [
         'notify', '--update', 'Q-20', '--asked', 'Can it be undone?', '--what-changed', 'Added: Settings turns it off',
         '--context', 'It can be undone.', '--choices', '[{"label":"Turn it on","was":"Yes"},{"label":"Wait"}]', '--links', '[{"label":"Q-19","approval":"Q-19"}]', '--json',
       ], paneDir, 20_000, insidePane));
       assert.deepStrictEqual(JSON.parse(updated.stdout), { answer: 'Turn it on' }, `${runtime} notify --update: ${updated.stderr}`);
-      await withFakeDaemon(paneDir, (frame) => {
-        frames[runtime].push(frame);
-        return { result: { answer: 'Ship · Skip', answers: ['Ship', 'Skip'] } };
-      }, () => runCliOnce(runtime, ['notify', '--ui', 'options', '--title', 'Ship 2.5?', '--questions', notifyQuestions, '--json'], paneDir, 20_000, outsidePane));
+      await withFakeDaemon(paneDir, notifyReply(runtime, { answer: 'Ship · Skip', answers: ['Ship', 'Skip'] }), () => runCliOnce(runtime, ['notify', '--ui', 'options', '--title', 'Ship 2.5?', '--questions', notifyQuestions, '--json'], paneDir, 20_000, outsidePane));
+      // --close withdraws the caller's own card and sends nothing else.
+      const closed = await withFakeDaemon(paneDir, notifyReply(runtime, { closed: true, id: 'n-1' }), () => runCliOnce(runtime, ['notify', '--close', 'Q-20', '--json'], paneDir, 20_000, outsidePane));
+      assert.deepStrictEqual(JSON.parse(closed.stdout), { closed: true, id: 'n-1' }, `${runtime} notify --close: ${closed.stderr}`);
 
       // No Pane is listening: an unavailable result, not an error, so the agent asks in its terminal.
       const offline = await runCliOnce(runtime, [...ask, '--json'], paneDir, 20_000, insidePane);
@@ -6527,21 +7700,22 @@ async function checkNotifyParity() {
     returnAfterMs: 50000,
     caller: { paneId: 'session-1', panelId: 'panel-1', cwd: rootDir, agent: 'Cursor' },
   };
-  assert.deepStrictEqual(frames.npm.map((frame) => frame.channel), Array(results.length * 2 + 7).fill('runpane:notify'));
+  assert.deepStrictEqual(frames.npm.map((frame) => frame.channel), Array(results.length * 2 + 8).fill('runpane:notify'));
   assert.deepStrictEqual(frames.npm[0].args, [question]);
-  assert.deepStrictEqual(frames.npm.at(-7).args, [{ ui: 'info', title: 'Notes are ready', links, caller: { cwd: rootDir } }]);
-  assert.deepStrictEqual(frames.npm.at(-6).args, [{
+  assert.deepStrictEqual(frames.npm.at(-8).args, [{ ui: 'info', title: 'Notes are ready', links, caller: { cwd: rootDir } }]);
+  assert.deepStrictEqual(frames.npm.at(-7).args, [{
     ui: 'approve', title: 'Drop the table?', detail: 'DROP TABLE t;', detailLabel: 'Show the SQL', caller: { cwd: rootDir },
   }]);
-  assert.deepStrictEqual(frames.npm.at(-5).args, [{ resume: 'n-1', caller: { cwd: rootDir } }]);
-  assert.deepStrictEqual(frames.npm.at(-4).args, [{ took: 'Q-20', tookAs: 'answer', caller: { cwd: rootDir } }]);
-  assert.deepStrictEqual(frames.npm.at(-3).args, [{ took: 'Q-20', tookAs: 'question', status: 'Checking the logs', caller: { cwd: rootDir } }]);
-  assert.deepStrictEqual(frames.npm.at(-2).args, [{
+  assert.deepStrictEqual(frames.npm.at(-6).args, [{ resume: 'n-1', caller: { cwd: rootDir } }]);
+  assert.deepStrictEqual(frames.npm.at(-5).args, [{ took: 'Q-20', tookAs: 'answer', caller: { cwd: rootDir } }]);
+  assert.deepStrictEqual(frames.npm.at(-4).args, [{ took: 'Q-20', tookAs: 'question', status: 'Checking the logs', caller: { cwd: rootDir } }]);
+  assert.deepStrictEqual(frames.npm.at(-3).args, [{
     update: 'Q-20', asked: 'Can it be undone?', whatChanged: 'Added: Settings turns it off', context: 'It can be undone.',
     choices: [{ label: 'Turn it on', was: 'Yes' }, { label: 'Wait' }], links: [{ label: 'Q-19', approval: 'Q-19' }],
     returnAfterMs: 50000, caller: { paneId: 'session-1', panelId: 'panel-1', cwd: rootDir, agent: 'Cursor' },
   }]);
-  assert.deepStrictEqual(frames.npm.at(-1).args, [{ ui: 'options', title: 'Ship 2.5?', questions, caller: { cwd: rootDir } }]);
+  assert.deepStrictEqual(frames.npm.at(-2).args, [{ ui: 'options', title: 'Ship 2.5?', questions, caller: { cwd: rootDir } }]);
+  assert.deepStrictEqual(frames.npm.at(-1).args, [{ close: 'Q-20', caller: { cwd: rootDir } }]);
   const Ajv = require(require.resolve('ajv', { paths: [rootDir] }));
   const ajv = new Ajv({ allErrors: true });
   const { $schema: _metaSchema, ...contractDocument } = contract;
@@ -6555,6 +7729,12 @@ async function checkNotifyParity() {
     assert.ok(valid(result), `notifyResult covers ${JSON.stringify(result)}: ${ajv.errorsText(valid.errors)}`);
   }
   assert.deepStrictEqual(frames.pip.map((frame) => frame.args), frames.npm.map((frame) => frame.args), 'Python and Node notify sent different requests');
+  // Each card was checked first with the request it then sent; --resume, --took and --close ask nothing new.
+  const asked = frames.npm.filter((frame) => frame.args[0].resume === undefined && frame.args[0].took === undefined && frame.args[0].close === undefined);
+  assert.deepStrictEqual(checks.npm.map((frame) => frame.args), asked.map((frame) => frame.args), 'notify checks each card with the request it sends');
+  assert.deepStrictEqual(checks.pip.map((frame) => frame.args), checks.npm.map((frame) => frame.args), 'Python and Node checked different cards');
+  await checkNotifyCardCheck();
+  await checkNotifyCompact();
 
   // Invalid input fails before any request, naming the field, the same way in both wrappers.
   const sevenLinks = JSON.stringify(Array.from({ length: 7 }, (_, index) => ({ label: `l${index}`, path: `f${index}.md` })));
@@ -6588,7 +7768,13 @@ async function checkNotifyParity() {
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes"}]'], 'links[0] needs one of "path" (a file), "url" (a web page) or "approval" (another approval\'s id or Q-n).'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Q-1","approval":" "}]'], 'links[0] approval must be another approval\'s id or Q-n.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":" "}]'], 'links[0] path must be non-empty text.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"PR","url":"https://example.com"},{"label":"Files","url":"file:///etc/hosts"}]'], 'links[1] url must start with http:// or https://.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"PR","url":"https://example.com"},{"label":"Files","url":"ftp://files.example/a.md"}]'], 'links[1] url must start with http:// or https://; for a local file use {"label":…,"path":"/abs/path"}; url is only for http(s) pages.'],
+    // On Windows another host's file:// URL is a UNC path, which both wrappers take as the path.
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Share","url":"file://server/share/a.md"}]'], 'links[0] url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); for a local file use {"label":…,"path":"/abs/path"}.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Docs","url":"file:docs/a.md"}]'], 'links[0] url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); for a local file use {"label":…,"path":"/abs/path"}.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Bad","url":"file:///tmp/a%ZZ.md"}]'], 'links[0] url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); for a local file use {"label":…,"path":"/abs/path"}.'],
+    ['check', ['--check', '--resume', 'n-1'], 'check shows a new card or an --update without posting it, so it does not go with --resume, --took or --close.'],
+    ['check', ['--check', '--close', 'Q-20'], 'check shows a new card or an --update without posting it, so it does not go with --resume, --took or --close.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"","url":"https://example.com"}]'], 'links[0] must be an object with a non-empty "label" and one of "path", "url" or "approval".'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', `[{"label":"${'x'.repeat(81)}","path":"a.md"}]`], 'links[0] label takes up to 80 characters; got 81.'],
     ['questions', ['--ui', 'ask', '--title', 'x', '--questions', twoQuestions], 'questions is only for ui options; this call is ui ask.'],
@@ -6607,11 +7793,16 @@ async function checkNotifyParity() {
     ['took', ['--took', 'Q-20', 'answer', '--ui', 'ask', '--title', 'x'], 'took records how a reply was taken, so it takes no other fields; remove ui, title.'],
     ['took', ['--took', 'Q-20', 'answer', '--update', 'Q-20'], 'took records how a reply was taken, so it takes no other fields; remove update.'],
     ['tookAs', ['--took-as', 'answer'], 'tookAs goes with took: --took <id|Q-n> answer|question.'],
+    ['close', ['--close', ' '], "close must be the approval's id or Q-n, such as --close Q-20."],
+    ['close', ['--close', 'Q-20', '--ui', 'ask', '--title', 'x'], 'close withdraws a card you asked, so it takes no other fields; remove ui, title.'],
     ['status', ['--took', 'Q-20', 'answer', '--status', 'Checking'], 'status says what you are doing about a question, so it goes with --took <id> question.'],
     ['status', ['--took', 'Q-20', 'question', '--status', ' '], 'status must be non-empty text, such as "Checking the logs".'],
     ['status', ['--ui', 'ask', '--title', 'x', '--status', 'Checking'], 'status goes with --took <id|Q-n> question.'],
-    ['update', ['--update', 'Q-20', '--ui', 'ask', '--asked', 'Why?', '--what-changed', 'x'], "update changes only title, context, choices, questions and links, and keeps the approval's ui; remove ui."],
-    ['update', ['--update', 'Q-20', '--detail', 'x', '--relays', 'in-1', '--asked', 'Why?', '--what-changed', 'x'], "update changes only title, context, choices, questions and links, and keeps the approval's ui; remove detail, relays."],
+    ['update', ['--update', 'Q-20', '--ui', 'ask', '--asked', 'Why?', '--what-changed', 'x'], "update changes only title, context, choices, questions, links, headline and subhead, and keeps the approval's ui; remove ui."],
+    ['update', ['--update', 'Q-20', '--detail', 'x', '--relays', 'in-1', '--asked', 'Why?', '--what-changed', 'x'], "update changes only title, context, choices, questions, links, headline and subhead, and keeps the approval's ui; remove detail, relays."],
+    ['headline', ['--ui', 'info', '--title', 'x', '--headline', 'Notes ready'], 'headline and subhead are for a card that waits (ui options, approve or ask), not ui info.'],
+    ['headline', ['--ui', 'info', '--title', 'x', '--subhead', 'For the release'], 'headline and subhead are for a card that waits (ui options, approve or ask), not ui info.'],
+    ['update', ['--update', 'Q-20', '--headline', 'x', '--detail', 'y', '--asked', 'Why?', '--what-changed', 'x'], "update changes only title, context, choices, questions, links, headline and subhead, and keeps the approval's ui; remove detail."],
     ['update', ['--update', ' ', '--asked', 'Why?', '--what-changed', 'x'], "update must be the approval's id or Q-n, such as --update Q-20."],
     ['whatChanged', ['--update', 'Q-20', '--asked', 'Why?'], 'whatChanged is required with update: one line per change, such as "Added: it can be undone from Settings".'],
     ['asked', ['--ui', 'ask', '--title', 'x', '--asked', 'Why?'], 'asked goes with --update <id|Q-n>, which saves a new version of an approval.'],
@@ -7003,7 +8194,7 @@ print(json.dumps(errors))
     '--about-session is only valid with runpane notify.',
     '--decision is only valid with runpane inbox ack.',
     '--because is only valid with runpane autopilot answer.',
-    '--reason is only valid with runpane secrets request or runpane autopilot close.',
+    '--reason is only valid with runpane secrets request or runpane secrets lease or runpane autopilot close or runpane todos drop.',
     '--approve is only valid with runpane autopilot answer.',
     '--took is only valid with runpane notify.',
     '--update is only valid with runpane notify.',
@@ -7036,100 +8227,133 @@ print(json.dumps(errors))
   assert.ok(!validAnswer({ id: 'n-1', answer: { text: 'main', note: 'x' }, because: 'D-1' }), 'a typed answer takes no note');
 }
 
+function runSetupPtyCheck() {
+  runPythonSnippet('import runpy; runpy.run_path("scripts/test-runpane-setup-pty.py", run_name="__main__")');
+}
+
+function runNodeTestFile(name) {
+  childProcess.execFileSync(process.execPath, ['--test', path.join(__dirname, name)], {
+    cwd: rootDir,
+    env: { ...process.env, PYTHON: findPython() },
+    stdio: 'inherit',
+  });
+}
+
+function runDispatchTests() {
+  runNodeTestFile('test-runpane-dispatch.js');
+}
+
+function runPythonParityTests() {
+  runNodeTestFile('test-runpane-python-parity.js');
+}
+
+// Each runs in one RUNPANE_TEST_SHARD part (scripts/runpane-test-shard.js),
+// dealt out back and forth, so the list runs slowest first (Windows CI times)
+// to give each part a fair share of the slow checks. The two prerequisites above the
+// list run in every part.
+const checks = [
+  checkWatchStreamParity,
+  checkAutopilotParity,
+  checkPanelsConversation,
+  checkWatchUntilEvent,
+  checkNotifyParity,
+  checkDispatchWait,
+  checkSecretsParity,
+  compareAgentContextParity,
+  checkPythonDaemonTimeouts,
+  checkReportStructuredOptions,
+  runPythonParityTests,
+  checkPauseCommands,
+  checkDryRunMessages,
+  checkReportDeliveryLine,
+  runDispatchTests,
+  compareParserParity,
+  checkSessionPinCommands,
+  checkHelpOutput,
+  checkPanesCreateBaseNotice,
+  checkSwitchProfileGuidance,
+  checkStartLinkParity,
+  checkReportParity,
+  checkReportTodoParity,
+  checkCliEventSubscriptions,
+  checkPaneArchiveDryRunParity,
+  compareRemoteSetupDiagnosticParity,
+  checkNoArgsAndSetupFallback,
+  checkDoctorExitStatus,
+  checkOverviewReportsAndLocks,
+  checkDoctorReportSafety,
+  compareLegacyRemoteDaemonHealthParity,
+  checkGuidedRemoteSetup,
+  checkFollowRequiresPositiveTimeout,
+  checkExistingDaemonShortCircuit,
+  checkComposerStrategyRequests,
+  checkLockParity,
+  checkLeadingDashTextArguments,
+  checkWatchFormatterGoldens,
+  checkPythonWatchReaderClosedErrnos,
+  compareWrapperTelemetrySanitizers,
+  checkFromJsonAcceptsBom,
+  checkWrapperAgentParity,
+  checkAttachParity,
+  checkDeliveryParity,
+  checkOlderOutputNote,
+  checkArchiveClosedAndCallerPanel,
+  checkPanesCostParity,
+  checkPanesAdoptCliParity,
+  checkPaneCreateResultFields,
+  compareExistingReusePolicy,
+  checkCreateAssociationSource,
+  checkPanePinParity,
+  checkFilePointerParity,
+  checkChatTabCreateParity,
+  checkPanelsCloseParity,
+  checkPanelResumeCommandExitedReadiness,
+  checkPanelCloseForceParity,
+  checkSessionChildPinDefaults,
+  checkPaneRenameParity,
+  checkRepoSettingsParity,
+  checkMachineParity,
+  checkLoopsParity,
+  checkTodosParity,
+  checkTodoCardFlagsParity,
+  checkMessagesParity,
+  checkAwaitReplyRequestParity,
+  function checkTodoSnoozeTimes() { require('./test-runpane-todo-times.js').checkTodoSnoozeTimes(); },
+  checkInstallerFailures,
+  compareArtifactSelectionParity,
+  checkPreferredDownloadUrls,
+  compareDaemonLaunchEnvironmentParity,
+  checkPythonUnixEndpointSeparatorsAreHostIndependent,
+  compareDaemonLaunchArgsParity,
+  checkPlatformMatchingEdgeCases,
+  checkWindowsPaneVersionDoesNotLaunchExecutable,
+  checkCreatePayloadErrorPaths,
+  comparePlatformParity,
+  compareDaemonEndpointParity,
+  runSetupPtyCheck,
+  compareDaemonRepairJsonParity,
+  checkLinuxPackageCompatibilityAlias,
+  checkUpdateInstallsWhenPaneIsNotRunning,
+  checkPaneAdoptOverrides,
+  checkPaneCreateBlockedReadiness,
+  checkSessionRuntime,
+  checkBoundaryDecoderCollectsEveryIssue,
+  checkSessionPayloadErrors,
+  checkContractDocListsEveryCommand,
+  checkAgentTemplateParity,
+  checkWorkspacesSummarySchema,
+  checkNodeReleaseTimeout,
+];
+
 async function runChecks() {
   checkGeneratedContractFresh();
   ensureBuiltCli();
-  await checkCliEventSubscriptions();
-  checkFollowRequiresPositiveTimeout();
-  await checkDoctorExitStatus();
-  await checkInstallerFailures();
-  await checkCreatePayloadErrorPaths();
-  await checkPaneCreateResultFields();
-  await checkDryRunMessages();
-  checkLeadingDashTextArguments();
-  await checkPythonDaemonTimeouts();
-  compareParserParity();
-  checkWatchFormatterGoldens();
-  await checkWatchStreamParity();
-  await checkWatchUntilEvent();
-  await checkDispatchWait();
-  checkPythonWatchReaderClosedErrnos();
-  compareLegacyRemoteDaemonHealthParity();
-  compareDaemonRepairJsonParity();
-  await checkLinuxPackageCompatibilityAlias();
-  comparePlatformParity();
-  compareDaemonEndpointParity();
-  checkPythonUnixEndpointSeparatorsAreHostIndependent();
-  compareArtifactSelectionParity();
-  await checkPreferredDownloadUrls();
-  await checkUpdateInstallsWhenPaneIsNotRunning();
-  compareWrapperTelemetrySanitizers();
-  compareExistingReusePolicy();
-  compareDaemonLaunchEnvironmentParity();
-  compareDaemonLaunchArgsParity();
-  compareRemoteSetupDiagnosticParity();
-  checkPlatformMatchingEdgeCases();
-  await checkGuidedRemoteSetup();
-  runPythonSnippet('import runpy; runpy.run_path("scripts/test-runpane-setup-pty.py", run_name="__main__")');
-  await checkExistingDaemonShortCircuit();
-  checkWindowsPaneVersionDoesNotLaunchExecutable();
-  await checkFromJsonAcceptsBom();
-  await checkCreateAssociationSource();
-  checkComposerStrategyRequests();
-  await checkPaneAdoptOverrides();
-  await checkPaneArchiveDryRunParity();
-  await checkPanePinParity();
-  await checkWrapperAgentParity();
-  await checkFilePointerParity();
-  await checkAttachParity();
-  await checkChatTabCreateParity();
-  await checkDeliveryParity();
-  await checkReportParity();
-  await checkOlderOutputNote();
-  await checkPanelsCloseParity();
-  await checkArchiveClosedAndCallerPanel();
-  await checkReportDeliveryLine();
-  await checkReportStructuredOptions();
-  await checkPanelsConversation();
-  await checkNotifyParity();
-  await checkAutopilotParity();
-  await checkPaneCreateBlockedReadiness();
-  await checkPanelResumeCommandExitedReadiness();
-  await checkPanelCloseForceParity();
-  await checkSessionChildPinDefaults();
-  await checkPanesCostParity();
-  await checkPaneRenameParity();
-  await checkRepoSettingsParity();
-  await checkSecretsParity();
-  await checkLockParity();
-  await checkMachineParity();
-  await checkLoopsParity();
-  await checkOverviewReportsAndLocks();
-  await checkSessionRuntime();
-  checkBoundaryDecoderCollectsEveryIssue();
-  await checkSessionPayloadErrors();
-  await checkSessionPinCommands();
-  await checkPauseCommands();
-  await checkPanesAdoptCliParity();
-  await checkPanesCreateBaseNotice();
-  checkContractDocListsEveryCommand();
-  await checkAgentTemplateParity();
-  checkHelpOutput();
-  checkWorkspacesSummarySchema();
-  compareAgentContextParity();
-  await checkNodeReleaseTimeout();
-  checkNoArgsAndSetupFallback();
-  checkDoctorReportSafety();
-  childProcess.execFileSync(process.execPath, ['--test', path.join(__dirname, 'test-runpane-dispatch.js')], {
-    cwd: rootDir,
-    env: { ...process.env, PYTHON: findPython() },
-    stdio: 'inherit',
-  });
-  childProcess.execFileSync(process.execPath, ['--test', path.join(__dirname, 'test-runpane-python-parity.js')], {
-    cwd: rootDir,
-    env: { ...process.env, PYTHON: findPython() },
-    stdio: 'inherit',
-  });
+  for (const [position, check] of checks.entries()) {
+    if (!inShard(position)) continue;
+    const started = Date.now();
+    await check();
+    console.log(`contract check ${check.name} passed (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+  }
   console.log('runpane CLI contract checks passed');
 }
 

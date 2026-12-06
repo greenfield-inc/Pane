@@ -1,4 +1,5 @@
 import type { ProjectEnvVar } from '../../../shared/types/projectEnvVars';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import net from 'net';
 import { once } from 'events';
 import { PaneDaemonServer } from '../daemon/server';
@@ -7,9 +8,12 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { getRemoteDaemonExecutableCandidates } from '../daemon/remoteDaemonService';
 import { pathToFileURL } from 'url';
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
+import { AgentMessageService, type MessagePanelInfo } from '../services/agentMessages/agentMessageService';
+import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import type { Project } from '../database/models';
@@ -36,6 +40,7 @@ import { getChatTabManager } from '../services/chatTabs';
 import { NamedLockService } from '../services/namedLockService';
 import { NamedLockStore } from '../services/namedLockStore';
 import { usageManager } from '../services/usage/usageManager';
+import { gitSteps } from '../test/gitBudget';
 import { CommandRunner } from '../utils/commandRunner';
 import { PathResolver } from '../utils/pathResolver';
 import { agentTranscripts } from '../services/agentTranscript';
@@ -47,6 +52,16 @@ import { createLoopTestDb } from '../services/loops/loopTestDb';
 import type { TaskQueue } from '../services/taskQueue';
 import { PaneError } from '../../../shared/paneError';
 import Database from 'better-sqlite3-multiple-ciphers';
+import { TodoService } from '../services/todos/todoService';
+import { EventEmitter } from 'events';
+import type { PaneCommandValue } from '../daemon/commandRegistry';
+import { RemoteMemberEvents } from '../services/remoteMemberEvents';
+import { SessionInbox } from '../services/sessionInbox';
+import { ApprovalStore } from '../services/approvals/approvalStore';
+import { NotifyService } from '../services/notify/notifyService';
+import { activeTodoService } from '../services/todos/todosFeature';
+import { TodoStore } from '../services/todos/todoStore';
+import { FakeHost } from '../services/todos/todoTestHost';
 import { agentTerminalCommand, configuredAgent } from '../../../shared/agents';
 
 /** The approvals table on its own, for tests that don't look at it. */
@@ -54,6 +69,7 @@ const memoryDatabase = () => new Database(':memory:');
 
 // Transcript reads are real file I/O; these tests script what the transcript says.
 const findUserTurnSince = vi.spyOn(agentTranscripts, 'findUserTurnSince');
+
 
 vi.spyOn(panelManager, 'createPanel');
 vi.spyOn(panelManager, 'getPanel');
@@ -188,7 +204,7 @@ function piComposer(text: string, topRule = '─'.repeat(40)): string {
 function terminalSnapshot(
   text: string,
   activityStatus: 'active' | 'idle',
-  agentType: 'claude' | 'codex' | 'cursor' | 'opencode' | 'pi' = 'codex',
+  agentType: 'claude' | 'codex' | 'cursor' | 'opencode' | 'pi' | 'agy' = 'codex',
   lastActivityTime = '2026-01-01T00:02:00.000Z',
 ) {
   return {
@@ -317,15 +333,18 @@ afterEach(() => {
   fs.rmSync(path.join(process.env.PANE_DIR!, 'expected-reports.json'), { force: true });
 });
 
-function createTempGitRepo(name = 'repo'): string {
+/**
+ * A fresh repository on `main` with a commit identity, removed by `owner`'s cleanup (each test's,
+ * by default). One `git` start: the identity is written to the repository's config directly,
+ * because every process start costs a busy Windows runner a large share of a test's 5 s.
+ */
+function createTempGitRepo(name = 'repo', owner: string[] = tempDirs): string {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-runpane-test-'));
-  tempDirs.push(parent);
+  owner.push(parent);
   const repoPath = path.join(parent, name);
   fs.mkdirSync(repoPath);
-  execFileSync('git', ['init'], { cwd: repoPath, stdio: 'ignore' });
-  execFileSync('git', ['branch', '-M', 'main'], { cwd: repoPath, stdio: 'ignore' });
-  execFileSync('git', ['config', 'user.name', 'Pane Test'], { cwd: repoPath, stdio: 'ignore' });
-  execFileSync('git', ['config', 'user.email', 'pane-test@example.invalid'], { cwd: repoPath, stdio: 'ignore' });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repoPath, stdio: 'ignore' });
+  fs.appendFileSync(path.join(repoPath, '.git', 'config'), '[user]\n\tname = Pane Test\n\temail = pane-test@example.invalid\n');
   return repoPath;
 }
 
@@ -333,6 +352,30 @@ function configStub(value: Partial<ConfigManager>): ConfigManager {
   // SAFETY: chat tab creation reads only getConfig() from the config manager;
   // any other method call fails at its own site.
   return value as ConfigManager;
+}
+
+/**
+ * Runs `run` with a stand-in installed Pane at one of its fixed install paths, as `runpane:doctor` looks for one. With none
+ * installed, as on CI, doctor looks Pane up on PATH with `where`/`sh -lc` (5 s each), which a busy
+ * runner can stretch past a test's 5 s.
+ */
+async function withInstalledPane<T>(run: () => Promise<T>): Promise<T> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-doctor-'));
+  const key = process.platform === 'win32' ? 'LOCALAPPDATA' : 'HOME';
+  const saved = process.env[key];
+  process.env[key] = root;
+  try {
+    const installed = getRemoteDaemonExecutableCandidates().find(candidate => candidate.startsWith(root));
+    if (!installed) throw new Error(`No install path under ${key} for ${process.platform}`);
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.writeFileSync(installed, '');
+    fs.chmodSync(installed, 0o755);
+    return await run();
+  } finally {
+    if (saved === undefined) delete process.env[key];
+    else process.env[key] = saved;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 function createRegistry(services = createServices()): PaneCommandRegistry {
@@ -485,6 +528,36 @@ describe('runpane IPC handlers', () => {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Coordinator', agent: 'opencode' }));
     expect(update).toHaveBeenCalledWith({ sessionId: 'coordinator' }, expect.objectContaining({ agent: 'opencode' }));
     expect(setAgent).toHaveBeenCalledWith({ name: 'Coordinator' }, 'opencode');
+  });
+
+  // T-171: an agent in the Session switches or reloads its profile, as the menu does, from this computer only.
+  it('switches and reloads a Session\'s profile for an agent, reports a generation, and refuses a remote caller', async () => {
+    const session = { id: 'sales', name: 'Sales Follow Ups', agent: 'claude' };
+    const switchProfileByCommand = vi.fn(async () => ({ session, previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect: 'kept', applied: 'after-turn' }));
+    const reloadProfileByCommand = vi.fn(async () => ({ session, applied: 'now' }));
+    // SAFETY: These commands only reach the two supplied Session methods.
+    const registry = createRegistry(createServices({ orchestrationSessionManager: { switchProfileByCommand, reloadProfileByCommand } as never }));
+
+    await expect(registry.invoke('runpane:sessions:switch-profile', [{ selector: { name: 'Sales Follow Ups' }, profile: 'tyler/sales' }]))
+      .resolves.toEqual({ ok: true, session, previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect: 'kept', applied: 'after-turn', generation: expect.any(Number) });
+    expect(switchProfileByCommand).toHaveBeenLastCalledWith({ name: 'Sales Follow Ups' }, { ref: 'tyler/sales', newConversation: false }, 'agent');
+    // --variant is the profile's variant; --new-conversation and --expect-revision pass through.
+    await registry.invoke('runpane:sessions:switch-profile', [{ selector: { sessionId: 'sales' }, profile: 'greenfield/orchestrator', variant: 'fast', agent: 'claude', newConversation: true, expectedRevision: 7 }]);
+    expect(switchProfileByCommand).toHaveBeenLastCalledWith({ sessionId: 'sales' }, { ref: 'greenfield/orchestrator:fast', agent: 'claude', newConversation: true, expectedRevision: 7 }, 'agent');
+    await expect(registry.invoke('runpane:sessions:switch-profile', [{ selector: { sessionId: 'sales' }, profile: 'greenfield/orchestrator:codex', variant: 'fast' }]))
+      .rejects.toMatchObject({ code: 'SESSION_PROFILE_VARIANT_CONFLICT' });
+    await expect(registry.invoke('runpane:sessions:reload-profile', [{ selector: { sessionId: 'sales' } }]))
+      .resolves.toEqual({ ok: true, session, applied: 'now', generation: expect.any(Number) });
+    expect(reloadProfileByCommand).toHaveBeenCalledWith({ sessionId: 'sales' }, 'agent');
+
+    switchProfileByCommand.mockClear();
+    reloadProfileByCommand.mockClear();
+    await expect(registry.invokeRemote('runpane:sessions:switch-profile', [{ selector: { sessionId: 'sales' }, profile: 'tyler/sales' }]))
+      .rejects.toMatchObject({ code: 'SESSION_PROFILE_LOCAL_ONLY' });
+    await expect(registry.invokeRemote('runpane:sessions:reload-profile', [{ selector: { sessionId: 'sales' } }]))
+      .rejects.toMatchObject({ code: 'SESSION_PROFILE_LOCAL_ONLY' });
+    expect(switchProfileByCommand).not.toHaveBeenCalled();
+    expect(reloadProfileByCommand).not.toHaveBeenCalled();
   });
 
   it('rejects unknown RunPane Session agents before calling the manager', async () => {
@@ -856,6 +929,54 @@ describe('runpane IPC handlers', () => {
         expect(panelManager.createPanel).not.toHaveBeenCalled();
       },
     );
+
+    it('adopts an Antigravity conversation by UUID and rejects non-UUIDs or commands with their own selector', async () => {
+      const { repoPath, worktreePath } = createAdoptWorktree('agy-adopt');
+      const services = adoptionServices(repoPath, worktreePath);
+      let createdPanel: ToolPanel | undefined;
+      vi.mocked(panelManager.createPanel).mockImplementation(async (request) => {
+        createdPanel = {
+          ...terminalPanel,
+          title: request.title ?? '',
+          // SAFETY: The create request is for a terminal panel, so its initial state is TerminalPanelState.
+          state: { isActive: false, customState: { ...(request.initialState as TerminalPanelState) } },
+        };
+        return createdPanel;
+      });
+      vi.mocked(panelManager.getPanel).mockImplementation(() => createdPanel);
+      terminalPanelStore.getPanel.mockImplementation(() => createdPanel);
+      vi.mocked(terminalPanelManager.initializeTerminal).mockResolvedValue(undefined);
+      const conversationId = '9185c7d9-2fb6-4d7c-b961-60653809aee6';
+
+      const adopted = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        panes: [{ path: worktreePath, name: 'Agy existing', tool: { agent: 'agy' }, resume: conversationId }],
+      }]);
+      expect(adopted, JSON.stringify(adopted)).toMatchObject({ ok: true, items: [{ ok: true }] });
+      expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
+        initialState: expect.objectContaining({ agentType: 'agy', agentSessionId: conversationId, hasClaudeSessionId: false }),
+      }));
+
+      const badId = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        dryRun: true,
+        panes: [{ path: worktreePath, name: 'Invalid Agy', tool: { agent: 'agy' }, resume: 'latest' }],
+      }]);
+      expect(badId).toMatchObject({
+        ok: false,
+        items: [{ ok: false, error: { message: expect.stringMatching(/Antigravity --resume must be a session id matching/) } }],
+      });
+
+      const ownSelector = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        dryRun: true,
+        panes: [{ path: worktreePath, name: 'Own selector', tool: { command: 'agy -c' }, resume: conversationId }],
+      }]);
+      expect(ownSelector).toMatchObject({
+        ok: false,
+        items: [{ ok: false, error: { message: expect.stringMatching(/--resume needs a plain Antigravity command/) } }],
+      });
+    });
 
     it.each(['', 'thread-1', 'ses_bad-value', ' ses_existing '])(
       'rejects invalid OpenCode resume %j before dry-run output or mutation',
@@ -1357,7 +1478,7 @@ describe('runpane IPC handlers', () => {
   it('reports top-level runpane doctor health', async () => {
     const registry = createRegistry();
 
-    const result = await registry.invoke('runpane:doctor');
+    const result = await withInstalledPane(() => registry.invoke('runpane:doctor'));
 
     expect(result).toMatchObject({
       ok: true,
@@ -1387,6 +1508,8 @@ describe('runpane IPC handlers', () => {
     const daemon = (result as { daemon: { channels: string[]; features: string[] } }).daemon;
     // runpane handoff carries a session only to a Pane that says create honours resume.
     expect(daemon.features).toContain('resume-on-create');
+    // #1828: runpane refuses --full-access, --mode, --model and --effort for a Pane without this.
+    expect(daemon.features).toContain('chat-settings');
     expect(daemon.channels).toContain('runpane:doctor');
     expect(daemon.channels).toContain('runpane:panes:rename');
     expect(daemon.channels).toContain('runpane:panes:focus');
@@ -3054,6 +3177,55 @@ describe('runpane IPC handlers', () => {
     }
   });
 
+  it('creates a chat tab with the composer settings it was asked for, and says whether they were applied (#1828)', async () => {
+    const chatPanel: ToolPanel = { ...terminalPanel, id: 'chat-panel', type: 'chat', title: 'OpenCode' };
+    vi.mocked(panelManager.createPanel).mockResolvedValue(chatPanel);
+    vi.mocked(panelManager.getPanel).mockReturnValue(chatPanel);
+    const manager = getChatTabManager();
+    const ensure = vi.spyOn(manager, 'ensure').mockResolvedValue(undefined);
+    const shown = { panelId: chatPanel.id, agent: 'opencode', permissions: [], questions: [], queue: [], messageCount: 0 };
+    const view = vi.spyOn(manager, 'view').mockReturnValue({ ...shown, status: 'idle' });
+    const settings = vi.spyOn(manager, 'composerSettings').mockReturnValue({ fullAccess: true, mode: 'default', model: 'fast' });
+    const config: AppConfig = { chatTabsEnabled: true };
+    setPaneRuntime({
+      eventSink: { send: () => undefined },
+      getConfigManager: () => configStub({ getConfig: () => config }),
+      getPtyHostRuntime: () => null,
+      getWebviewContextMap: () => new Map(),
+    });
+    try {
+      const registry = createRegistry(createServices());
+      const created = (chat: Record<string, string | boolean>) => registry.invoke('runpane:panels:create', [{ paneId: session.id, type: 'chat', chat, expectReport: false }]);
+      // Saved on the tab before it starts, so its start applies them ahead of the first prompt.
+      await expect(created({ agent: 'opencode', fullAccess: true, model: 'fast', initialInput: 'Fix it' })).resolves.toMatchObject({
+        ok: true, fullAccess: { requested: true, applied: true }, chat: { fullAccess: { requested: true, applied: true }, mode: 'default', model: 'fast' },
+      });
+      expect(vi.mocked(panelManager.createPanel).mock.calls[0][0].initialState?.customState).toMatchObject({
+        agent: 'opencode', launch: { kind: 'agent', fullAccess: true }, initialChoices: { model: 'fast' }, initialInput: 'Fix it',
+      });
+      // No flag, no change: the launch and the result are as before.
+      const plain = await created({ agent: 'opencode' });
+      expect(plain).not.toHaveProperty('fullAccess');
+      expect(plain).not.toHaveProperty('chat');
+      expect(vi.mocked(panelManager.createPanel).mock.calls[1][0].initialState?.customState).toEqual({ agent: 'opencode', launch: { kind: 'agent' }, cwd: expect.any(String), status: 'starting' });
+      // A start that failed left the prompt unsent: not ok, not applied, and why.
+      view.mockReturnValue({ ...shown, status: 'stopped', problem: { code: 'failed', message: 'OpenCode offers no model "opus-9", so the tab stopped before its first message was sent.', next: 'Close the tab.' } });
+      await expect(created({ agent: 'opencode', fullAccess: true, model: 'opus-9', initialInput: 'Fix it' })).resolves.toMatchObject({
+        ok: false, fullAccess: { requested: true, applied: false }, chat: { reason: expect.stringMatching(/offers no model "opus-9".*first prompt was not sent/) },
+      });
+      // Refused before a tab exists: a profile sets its own, and Claude's full access is its mode.
+      const before = vi.mocked(panelManager.createPanel).mock.calls.length;
+      await expect(created({ profile: 'greenfield/implementer', fullAccess: true, initialInput: 'Fix it' })).rejects.toMatchObject({ code: 'ERR_RUNPANE_CHAT_SETTINGS_PROFILE' });
+      await expect(created({ agent: 'claude', fullAccess: true, mode: 'plan' })).rejects.toMatchObject({ code: 'CHAT_FULL_ACCESS_MODE_CONFLICT' });
+      expect(vi.mocked(panelManager.createPanel).mock.calls.length).toBe(before);
+    } finally {
+      resetPaneRuntimeForTests();
+      ensure.mockRestore();
+      view.mockRestore();
+      settings.mockRestore();
+    }
+  });
+
   it('records who opened each tab it creates, so panels close can tell an agent\'s tab from the person\'s', async () => {
     vi.mocked(panelManager.createPanel).mockResolvedValue(terminalPanel);
     vi.mocked(panelManager.getPanel).mockReturnValue(terminalPanel);
@@ -3417,6 +3589,230 @@ describe('runpane IPC handlers', () => {
       enter: 'cr',
       nextCommand: `runpane panels wait --panel ${terminalPanel.id} --for ready --timeout-ms 30000 --json`,
     });
+  });
+
+  it("ends an agent tab's message to another tab with its M-n reply line, and leaves the person's and Pane's own lines as typed (T-104)", async () => {
+    vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+    const db = new Database(':memory:');
+    const tabs = new Map<string, MessagePanelInfo>([
+      ['agent-tab', { panelId: 'agent-tab', paneId: 'pane-a', sessionId: 's1', name: 'the "Omni Chat" Session orchestrator', orchestrator: true, agent: true }],
+      [terminalPanel.id, { panelId: terminalPanel.id, paneId: session.id, sessionId: null, name: 'Worker', orchestrator: false, agent: true }],
+    ]);
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: id => tabs.get(id) ?? null, orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const registry = createRegistry(createServices({ agentMessageService: messages }));
+      const fromAgent = (input: PaneCommandValue) => registry.invokeConnected('runpane:panels:submit', [input], new AbortController().signal, { panelId: 'agent-tab' });
+
+      const sent = await fromAgent({ panelId: terminalPanel.id, input: 'Is the API frozen?', expectReport: false });
+      expect(sent).toMatchObject({ ok: true, messageId: 'M-1' });
+      expect(terminalPanelManager.writeToTerminal).toHaveBeenLastCalledWith(terminalPanel.id,
+        'Is the API frozen?\n\nReply with runpane reply M-1 "…": it reaches the "Omni Chat" Session orchestrator, who never sees your own chat.\r');
+      expect(messages.show(1).message).toMatchObject({ state: 'delivered', text: 'Is the API frozen?', sender: { panelId: 'agent-tab' } });
+
+      for (const input of [
+        { panelId: terminalPanel.id, input: 'owed answer', fromPane: true, expectReport: false },
+        { panelId: terminalPanel.id, input: 'typed by the person', source: 'user', expectReport: false },
+      ]) {
+        expect(await fromAgent(input)).not.toHaveProperty('messageId');
+        expect(terminalPanelManager.writeToTerminal).toHaveBeenLastCalledWith(terminalPanel.id, `${input.input}\r`);
+      }
+      // Pane's own UI sends with no calling tab.
+      expect(await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'from the app', expectReport: false }])).not.toHaveProperty('messageId');
+      expect(messages.list({ limit: 10 }).map(message => message.ref)).toEqual(['M-1']);
+
+      // Autopilot's relay of the person's words stays the person's (--for-person, or its relay prefix); its own lines get an id.
+      for (const input of [
+        { panelId: terminalPanel.id, input: 'Ship it', personWords: true, source: 'agent', expectReport: false },
+        { panelId: terminalPanel.id, input: '[From the person, via Autopilot] Ship it', source: 'agent', expectReport: false },
+      ]) {
+        expect(await fromAgent(input)).not.toHaveProperty('messageId');
+        expect(terminalPanelManager.writeToTerminal).toHaveBeenLastCalledWith(terminalPanel.id, `${input.input}\r`);
+      }
+      expect(await fromAgent({ panelId: terminalPanel.id, input: '[From Autopilot] Where does T-3 stand?', source: 'agent', expectReport: false })).toMatchObject({ messageId: 'M-2' });
+
+      // A replayed submit (same operation id) types the same message with the same reply line.
+      const first = await fromAgent({ panelId: terminalPanel.id, input: 'Retry me', operationId: 'op-1', expectReport: false });
+      const firstText = vi.mocked(terminalPanelManager.writeToTerminal).mock.lastCall?.[1];
+      const replayed = await fromAgent({ panelId: terminalPanel.id, input: 'Retry me', operationId: 'op-1', expectReport: false });
+      expect(first).toMatchObject({ messageId: 'M-3' });
+      expect(replayed).toMatchObject({ messageId: 'M-3' });
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.lastCall?.[1]).toBe(firstText);
+
+      // --await-reply only watches: a reply before the wait call is still the call's answer, and it goes to the tab as well.
+      const awaited = await fromAgent({ panelId: terminalPanel.id, input: 'Ship Friday?', expectReport: false });
+      expect(awaited).toMatchObject({ messageId: 'M-4' });
+      await messages.reply({ to: 4, body: 'Yes', callerPanelId: terminalPanel.id });
+      await expect(messages.waitForReply(4, 10)).resolves.toMatchObject({ text: 'Yes' });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("puts a file-pointer message's id and reply line on the typed line, and records that line as its text (T-104)", async () => {
+    vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-message-pointer-'));
+    const worktree = path.join(root, 'worktree');
+    fs.mkdirSync(worktree);
+    execFileSync('git', ['init', '-q'], { cwd: worktree });
+    const db = new Database(':memory:');
+    const tabs = new Map<string, MessagePanelInfo>([
+      ['agent-tab', { panelId: 'agent-tab', paneId: 'pane-a', sessionId: 's1', name: 'Omni Chat', orchestrator: false, agent: true }],
+      [terminalPanel.id, { panelId: terminalPanel.id, paneId: session.id, sessionId: null, name: 'Worker', orchestrator: false, agent: true }],
+    ]);
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: id => tabs.get(id) ?? null, orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const base = createServices();
+      const registry = createRegistry(createServices({
+        agentMessageService: messages,
+        // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+        sessionManager: { ...base.sessionManager, getSession: vi.fn(() => ({ ...session, worktreePath: worktree })) } as never,
+      }));
+      // SAFETY: The panels:submit handler resolves to a RunpanePanelSubmitResult.
+      const result = await registry.invokeConnected('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Long brief\nwith lines', asFilePointer: true, expectReport: false }],
+        new AbortController().signal, { panelId: 'agent-tab' }) as { messageId?: string; promptFile?: string };
+
+      const relative = path.relative(fs.realpathSync.native(worktree), result.promptFile ?? '');
+      expect(result.messageId).toBe('M-1');
+      expect(fs.readFileSync(result.promptFile ?? '', 'utf8')).toBe('Long brief\nwith lines\n');
+      expect(terminalPanelManager.writeToTerminal).toHaveBeenLastCalledWith(terminalPanel.id,
+        `Read and follow ${relative}\n\nReply with runpane reply M-1 "…": it reaches Omni Chat, who never sees your own chat.\r`);
+      expect(messages.show(1).message.text).toBe(`Read and follow ${relative}`);
+    } finally {
+      db.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // Codex review 2 of #1736, Must-Fix 1: the chat tab's receipt contract survives the reply line.
+  it('replays the same chat send under its operation id, and still refuses other content under it (T-104)', async () => {
+    const chatPanel: ToolPanel = { ...terminalPanel, id: 'chat-panel', type: 'chat', title: 'Claude' };
+    vi.mocked(panelManager.getPanel).mockReturnValue(chatPanel);
+    const manager = getChatTabManager();
+    // The chat manager's own receipt rule (manager.send): one operation id, one text.
+    const receipts = new Map<string, string>();
+    const send = vi.spyOn(manager, 'send').mockImplementation((_panelId, request) => {
+      const previous = receipts.get(request.operationId);
+      if (previous !== undefined && previous !== request.text) throw new PaneError('CHAT_OPERATION_CONFLICT', 'This send was already used for a different message. Nothing new was sent.', 'Send the new message again.');
+      receipts.set(request.operationId, request.text);
+      return { operationId: request.operationId, generation: 1, fingerprint: request.text, state: 'accepted' };
+    });
+    const view = vi.spyOn(manager, 'view').mockReturnValue({ panelId: chatPanel.id, agent: 'claude', status: 'idle', permissions: [], questions: [], queue: [], messageCount: 0 });
+    const db = new Database(':memory:');
+    const tabs = new Map<string, MessagePanelInfo>([
+      ['agent-tab', { panelId: 'agent-tab', paneId: 'pane-a', sessionId: null, name: 'Omni Chat', orchestrator: false, agent: true }],
+      [chatPanel.id, { panelId: chatPanel.id, paneId: session.id, sessionId: null, name: 'Billing', orchestrator: false, agent: true }],
+    ]);
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: id => tabs.get(id) ?? null, orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const registry = createRegistry(createServices({ agentMessageService: messages }));
+      const fromAgent = (input: PaneCommandValue) => registry.invokeConnected('runpane:panels:submit', [input], new AbortController().signal, { panelId: 'agent-tab' });
+      const first = await fromAgent({ panelId: chatPanel.id, input: 'Ship Friday?', operationId: 'op-x', expectReport: false });
+      const again = await fromAgent({ panelId: chatPanel.id, input: 'Ship Friday?', operationId: 'op-x', expectReport: false });
+      expect(first).toMatchObject({ ok: true, messageId: 'M-1' });
+      expect(again).toMatchObject({ ok: true, messageId: 'M-1' });
+      expect(send.mock.calls.map(([, request]) => request.text)).toEqual([send.mock.calls[0][1].text, send.mock.calls[0][1].text]);
+      await expect(fromAgent({ panelId: chatPanel.id, input: 'Ship Monday?', operationId: 'op-x', expectReport: false })).rejects.toMatchObject({ code: 'CHAT_OPERATION_CONFLICT' });
+      expect(messages.show(1).message).toMatchObject({ text: 'Ship Friday?', state: 'delivered' });
+    } finally {
+      send.mockRestore();
+      view.mockRestore();
+      db.close();
+    }
+  });
+
+  // Codex review 2 of #1736, Must-Fix 2: a replayed file-pointer send returns the first send's files and writes none.
+  it('replays a file-pointer message with attachments: the same paths, the same typed line, no new files (T-104)', async () => {
+    vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-message-pointer-replay-'));
+    const worktree = path.join(root, 'worktree');
+    fs.mkdirSync(worktree);
+    execFileSync('git', ['init', '-q'], { cwd: worktree });
+    const plan = path.join(root, 'plan.md');
+    fs.writeFileSync(plan, '# Plan');
+    const db = new Database(':memory:');
+    const tabs = new Map<string, MessagePanelInfo>([
+      ['agent-tab', { panelId: 'agent-tab', paneId: 'pane-a', sessionId: null, name: 'Omni Chat', orchestrator: false, agent: true }],
+      [terminalPanel.id, { panelId: terminalPanel.id, paneId: session.id, sessionId: null, name: 'Worker', orchestrator: false, agent: true }],
+    ]);
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: id => tabs.get(id) ?? null, orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const base = createServices();
+      const registry = createRegistry(createServices({
+        agentMessageService: messages,
+        // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+        sessionManager: { ...base.sessionManager, getSession: vi.fn(() => ({ ...session, worktreePath: worktree })) } as never,
+      }));
+      const request = { panelId: terminalPanel.id, input: 'Build it', asFilePointer: true, attachments: [plan], operationId: 'op-p', expectReport: false };
+      const submit = () => registry.invokeConnected('runpane:panels:submit', [request], new AbortController().signal, { panelId: 'agent-tab' });
+      // SAFETY: The panels:submit handler resolves to a RunpanePanelSubmitResult.
+      const first = await submit() as { messageId?: string; promptFile?: string; attachments?: string[] };
+      const firstLine = vi.mocked(terminalPanelManager.writeToTerminal).mock.lastCall?.[1];
+      const written = fs.readdirSync(path.dirname(first.promptFile ?? '')).sort();
+      // The source attachment is gone by the replay: nothing is copied again, so nothing fails.
+      fs.rmSync(plan);
+      // SAFETY: The panels:submit handler resolves to a RunpanePanelSubmitResult.
+      const again = await submit() as { messageId?: string; promptFile?: string; attachments?: string[] };
+      expect(again).toMatchObject({ messageId: first.messageId, promptFile: first.promptFile, attachments: first.attachments });
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.lastCall?.[1]).toBe(firstLine);
+      expect(fs.readdirSync(path.dirname(first.promptFile ?? '')).sort()).toEqual(written);
+      expect(messages.list().map(message => message.ref)).toEqual(['M-1']);
+    } finally {
+      db.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // Codex review 3 of #1736, Must-Fix 1: overlapping retries of one file-pointer send write one file and return it.
+  it('answers two overlapping identical file-pointer submits with the one recorded prompt file (T-104)', async () => {
+    vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-message-pointer-overlap-'));
+    const worktree = path.join(root, 'worktree');
+    fs.mkdirSync(worktree);
+    execFileSync('git', ['init', '-q'], { cwd: worktree });
+    const plan = path.join(root, 'plan.md');
+    fs.writeFileSync(plan, '# Plan');
+    const db = new Database(':memory:');
+    const tabs = new Map<string, MessagePanelInfo>([
+      ['agent-tab', { panelId: 'agent-tab', paneId: 'pane-a', sessionId: null, name: 'Omni Chat', orchestrator: false, agent: true }],
+      [terminalPanel.id, { panelId: terminalPanel.id, paneId: session.id, sessionId: null, name: 'Worker', orchestrator: false, agent: true }],
+    ]);
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: id => tabs.get(id) ?? null, orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const base = createServices();
+      const registry = createRegistry(createServices({
+        agentMessageService: messages,
+        // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+        sessionManager: { ...base.sessionManager, getSession: vi.fn(() => ({ ...session, worktreePath: worktree })) } as never,
+      }));
+      const request = { panelId: terminalPanel.id, input: 'Build it', asFilePointer: true, attachments: [plan], operationId: 'op-o', expectReport: false };
+      const submit = () => registry.invokeConnected('runpane:panels:submit', [request], new AbortController().signal, { panelId: 'agent-tab' });
+      // SAFETY: The panels:submit handler resolves to a RunpanePanelSubmitResult.
+      const [first, second] = await Promise.all([submit(), submit()]) as Array<{ messageId?: string; promptFile?: string; attachments?: string[] }>;
+      expect(second).toMatchObject({ messageId: first.messageId, promptFile: first.promptFile, attachments: first.attachments });
+      const prompts = fs.readdirSync(path.dirname(first.promptFile ?? '')).filter(name => name.endsWith('.md'));
+      expect(prompts).toEqual([path.basename(first.promptFile ?? '')]);
+      const lines = vi.mocked(terminalPanelManager.writeToTerminal).mock.calls.map(([, text]) => text).filter(text => text.startsWith('Read and follow'));
+      expect(new Set(lines).size).toBe(1);
+      expect(messages.list().map(message => message.ref)).toEqual(['M-1']);
+    } finally {
+      db.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('types nothing into a Pi selector, and submits once Pi\'s input box is back', async () => {
@@ -3898,6 +4294,18 @@ describe('runpane IPC handlers', () => {
 
     expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, '\t');
     expect(result).toMatchObject({ ok: true, strategy: 'tab', sequenceName: 'tab', verifiedSubmitted: true });
+  });
+
+  it('verifies submit-composer cleared an Antigravity composer even when the prompt echoes into scrollback above', async () => {
+    const rule = '─'.repeat(40);
+    vi.mocked(terminalPanelManager.getOutputGeneration).mockReturnValueOnce(0).mockReturnValue(1);
+    vi.mocked(terminalPanelManager.getTerminalSnapshot)
+      .mockReturnValueOnce(terminalSnapshot(`${rule}\n> Fix the login test\n${rule}\n? for shortcuts\n`, 'idle', 'agy'))
+      .mockReturnValue(terminalSnapshot(`> Fix the login test\n  ● Generating · 1s\n${rule}\n>\n${rule}\n? for shortcuts\n`, 'active', 'agy'));
+    const result = await createRegistry().invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id, strategy: 'auto' }]);
+
+    expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, '\r');
+    expect(result).toMatchObject({ ok: true, verifiedSubmitted: true, delivery: { state: 'taken', evidence: 'screen' } });
   });
 
   it('blocks submit-composer when the Codex pasted-content composer remains visible', async () => {
@@ -4577,6 +4985,38 @@ describe('runpane IPC handlers', () => {
     });
   });
 
+  describe('runpane:panes:resume with chat tabs (T-134)', () => {
+    const chatTab = (id: string, paused: { at: string; by: 'auto' | 'move'; machine?: string }): ToolPanel => ({
+      ...terminalPanel, id, type: 'chat', title: 'Claude',
+      state: { isActive: false, customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: session.worktreePath, status: 'stopped', paused } },
+    });
+
+    it('restarts a chat that idle auto-pause paused, and reports one a move holds as held without touching it', async () => {
+      const autoPaused = chatTab('chat-auto', { at: '2026-11-26T22:00:00.000Z', by: 'auto' });
+      const moveHeld = chatTab('chat-move', { at: '2026-11-26T22:00:00.000Z', by: 'move', machine: 'build-box' });
+      vi.mocked(panelManager.getPanel).mockImplementation((panelId: string) => [autoPaused, moveHeld].find(panel => panel.id === panelId));
+      vi.mocked(panelManager.getPanelsForSession).mockImplementation((sessionId: string) => (sessionId === session.id ? [autoPaused, moveHeld] : []));
+      const manager = getChatTabManager();
+      const running = vi.spyOn(manager, 'isRunning').mockReturnValue(false);
+      const view = vi.spyOn(manager, 'view').mockImplementation(panelId => ({ panelId, agent: 'claude', status: 'idle', permissions: [], questions: [], queue: [], messageCount: 0 }));
+      const ensure = vi.spyOn(manager, 'ensure').mockResolvedValue(undefined);
+      const restart = vi.spyOn(manager, 'restart').mockResolvedValue(undefined);
+      try {
+        const result = await createRegistry(createServices()).invoke('runpane:panes:resume', [{ paneId: session.id }]);
+
+        expect(ensure.mock.calls.map(([panelId]) => panelId)).toEqual(['chat-auto']);
+        expect(restart).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ ok: false, action: 'resumed', panelIds: ['chat-auto'] });
+        expect(result.failed).toEqual([{ panelId: 'chat-move', error: expect.stringContaining('moving to build-box') }]);
+      } finally {
+        running.mockRestore();
+        view.mockRestore();
+        ensure.mockRestore();
+        restart.mockRestore();
+      }
+    });
+  });
+
   describe('runpane:panels:resume', () => {
     it('restarts a stopped panel in the same panel without focusing it', async () => {
       vi.mocked(terminalPanelManager.isTerminalInitialized).mockReturnValue(false);
@@ -4779,12 +5219,20 @@ describe('runpane IPC handlers', () => {
         );
       });
       const registry = createRegistry();
-
-      const result = await registry.invoke('runpane:panels:resume', [{
+      // A fake clock moves only while the wait sleeps between polls, so a slow machine can't use up the 50 ms.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      let settled = false;
+      const pending = Promise.resolve(registry.invoke('runpane:panels:resume', [{
         panelId: terminalPanel.id,
         waitReady: true,
         readyTimeoutMs: 50,
-      }]);
+      }])).finally(() => { settled = true; });
+      try {
+        while (!settled) await vi.advanceTimersToNextTimerAsync();
+      } finally {
+        vi.useRealTimers();
+      }
+      const result = await pending;
 
       expect(result).toMatchObject({
         ok: true,
@@ -5251,7 +5699,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('diagnoses built-in agents through the Pane project context', async () => {
-    const lookupCommand = process.platform === 'win32' ? 'where codex' : 'command -v codex';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:codex' : 'command -v codex';
     const executablePath = process.platform === 'win32'
       ? 'C:\\Users\\user\\AppData\\Roaming\\npm\\codex.cmd'
       : '/home/user/.local/bin/codex';
@@ -5301,7 +5749,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('reports OpenCode unavailable without attempting a session capability probe', async () => {
-    const lookupCommand = process.platform === 'win32' ? 'where opencode' : 'command -v opencode';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:opencode' : 'command -v opencode';
     const execAsync = vi.fn(async () => ({ stdout: '', stderr: '' }));
     const base = createServices();
     const services = createServices({
@@ -5365,7 +5813,7 @@ describe('runpane IPC handlers', () => {
     const executablePath = 'C:\\Program Files\\OpenCode\\opencode.cmd';
     const helpCommand = '"C:\\Program Files\\OpenCode\\opencode.cmd" --help';
     const execAsync = vi.fn(async (command: string) => {
-      if (command === 'where opencode') return { stdout: `${executablePath}\r\n`, stderr: '' };
+      if (command === 'where $PATH:opencode') return { stdout: `${executablePath}\r\n`, stderr: '' };
       if (command === 'opencode --version') return { stdout: '2.0.19\r\n', stderr: '' };
       if (command === helpCommand) return { stdout: '  --session, -s string\r\n', stderr: '' };
       return { stdout: '', stderr: '' };
@@ -5394,7 +5842,7 @@ describe('runpane IPC handlers', () => {
     ['session-id lookalike', 'Usage\n  --session-id string\n'],
     ['prose mention', 'Use --session to reconnect when supported.\n'],
   ])('rejects OpenCode help with %s', async (_caseName, help) => {
-    const lookupCommand = process.platform === 'win32' ? 'where opencode' : 'command -v opencode';
+    const lookupCommand = process.platform === 'win32' ? 'where $PATH:opencode' : 'command -v opencode';
     const executablePath = process.platform === 'win32' ? 'C:\\Tools\\opencode.cmd' : '/usr/local/bin/opencode';
     const helpCommand = process.platform === 'win32'
       ? '"C:\\Tools\\opencode.cmd" --help'
@@ -5468,6 +5916,47 @@ describe('runpane IPC handlers', () => {
             ok: supported,
             message: supported ? expect.stringContaining('--session-id') : expect.stringMatching(/upgrade pi to 0\.76\.0/i),
           }),
+        ]),
+      });
+    } finally {
+      if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+    }
+  });
+
+  it('finds Antigravity at $HOME/.local/bin/agy and checks --conversation in --help', async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const fallbackExecutable = '/Users/dev/.local/bin/agy';
+    const execAsync = vi.fn(async (command: string) => {
+      if (command === 'command -v agy') throw new Error('not found');
+      if (command === 'command -v "$HOME/.local/bin/agy"') return { stdout: `${fallbackExecutable}\n`, stderr: '' };
+      if (command === '"$HOME/.local/bin/agy" --version') return { stdout: '1.5.18\n', stderr: '' };
+      if (command === `'${fallbackExecutable}' --help`) {
+        return { stdout: '', stderr: '  --conversation                  Resume a previous conversation by ID\n' };
+      }
+      return { stdout: '', stderr: '' };
+    });
+    const base = createServices();
+    const services = createServices({
+      // SAFETY: This test fixture replaces only the command-runner seam used by the doctor unit.
+      sessionManager: {
+        ...base.sessionManager,
+        getProjectContextByProjectId: vi.fn(() => ({ commandRunner: { wslContext: null, execAsync } })),
+      } as never,
+    });
+
+    try {
+      const result = await createRegistry(services).invoke('runpane:agents:doctor', [{ agent: 'agy', repo: 'active' }]);
+      expect(result).toMatchObject({
+        ok: true,
+        available: true,
+        agent: 'agy',
+        command: 'agy --dangerously-skip-permissions',
+        executablePath: fallbackExecutable,
+        version: '1.5.18',
+        checks: expect.arrayContaining([
+          expect.objectContaining({ name: 'executable-fallback', ok: true }),
+          expect.objectContaining({ name: 'session-capability', ok: true, message: expect.stringContaining('--conversation') }),
         ]),
       });
     } finally {
@@ -7272,6 +7761,17 @@ describe('runpane IPC handlers', () => {
       expect(fs.readFileSync(state.initialInputFile ?? '', 'utf8')).toBe('Line one with !bang\nLine two\n');
     });
 
+    it('launches a short prompt with a tab from the prompt file, since a typed tab is shell completion', async () => {
+      vi.mocked(panelManager.createPanel).mockImplementation(async request => createdTerminalPanel(request));
+
+      await createRegistry().invoke('runpane:panes:create', [{
+        repo: { id: project.id },
+        panes: [{ name: 'tab', tool: { agent: 'claude', initialInput: 'Rename\tcolumns' } }],
+      }]);
+
+      expect(fs.readFileSync(createdInitialState().initialInputFile ?? '', 'utf8')).toBe('Rename\tcolumns\n');
+    });
+
     it('keeps a short single-line create prompt as a launch argument', async () => {
       vi.mocked(panelManager.createPanel).mockImplementation(async request => createdTerminalPanel(request));
 
@@ -7702,6 +8202,164 @@ describe('runpane IPC handlers', () => {
       });
     });
 
+    it('lands a report with --todo while To-dos is off, and stores it without the to-do (T-39)', async () => {
+      // SAFETY: Only recordAgentReport is reached by the report handler, and it is stubbed below.
+      const orchestrationSessionManager = Object.create(OrchestrationSessionManager.prototype) as OrchestrationSessionManager;
+      vi.spyOn(orchestrationSessionManager, 'recordAgentReport').mockResolvedValue([]);
+      const registry = createRegistry(createServices({ orchestrationSessionManager }));
+
+      const result = await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Which PDF library?', todo: 'T-404' }]);
+
+      expect(result.report).toMatchObject({ state: 'blocked', question: 'Which PDF library?' });
+      expect(result.report).not.toHaveProperty('todo');
+      expect(result.report).not.toHaveProperty('installId');
+      expect(result.warnings ?? []).not.toContainEqual(expect.stringContaining('was not checked on this machine'));
+      expect(stored.state.customState).not.toHaveProperty('agentReport.todo');
+    });
+
+    // T-181 review 2: the report's page check uses the scope of the approval the report becomes.
+    it('checks a blocked report\'s Summary page with the scope of its Session: a sibling folder there is fine, outside it is named', async () => {
+      const session = sessionWorkspacePath('sess-pages');
+      fs.mkdirSync(path.join(session, 'pages', 'q1'), { recursive: true });
+      fs.mkdirSync(path.join(session, 'pages', 'shots'), { recursive: true });
+      fs.writeFileSync(path.join(session, 'pages', 'shots', 'a.png'), 'A');
+      const page = path.join(session, 'pages', 'q1', 'summary.html');
+      fs.writeFileSync(page, '<img src="../shots/a.png">');
+      const report = async (inSession: boolean) => {
+        // SAFETY: Only recordAgentReport and approvalSession are reached by the report handler, and both are stubbed below.
+        const orchestrationSessionManager = Object.create(OrchestrationSessionManager.prototype) as OrchestrationSessionManager;
+        vi.spyOn(orchestrationSessionManager, 'recordAgentReport').mockResolvedValue([]);
+        vi.spyOn(orchestrationSessionManager, 'approvalSession').mockReturnValue(inSession ? { id: 'sess-pages', name: 'Pages', paneId: 'owner' } : undefined);
+        const registry = createRegistry(createServices({ orchestrationSessionManager }));
+        return registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Q-1: which direction?', summaryPath: page, choices: [{ label: 'A', detail: 'Builds A.', recommended: true }, { label: 'B', detail: 'Builds B.' }] }]);
+      };
+      expect(((await report(true)).warnings ?? []).join('\n')).not.toContain('shots/a.png');
+      expect((await report(false)).warnings).toContainEqual(expect.stringMatching(/^summary\.html references \.\.\/shots\/a\.png: outside/));
+    });
+
+    describe('--todo on the worker\'s machine (T-51, D-4)', () => {
+      let todoDb: Database.Database;
+      afterEach(() => todoDb.close());
+
+      /** This machine with To-dos on and its own T-28, the tab's Pane in a Session here or not. */
+      async function workerMachine(inLocalSession: boolean) {
+        todoDb = new Database(':memory:');
+        const todoService = new TodoService(new TodoStore(todoDb), new FakeHost(), () => Date.UTC(2026, 10, 24, 9, 0));
+        for (let i = 1; i < 28; i += 1) await todoService.create({ title: `Filler ${i}`, startNow: false }, { kind: 'person' });
+        await todoService.create({ title: 'Phone-number sign-up, sign-in and invites', startNow: false }, { kind: 'person' });
+        // SAFETY: Only recordAgentReport and approvalSession are reached by the report handler, and both are stubbed below.
+        const orchestrationSessionManager = Object.create(OrchestrationSessionManager.prototype) as OrchestrationSessionManager;
+        vi.spyOn(orchestrationSessionManager, 'recordAgentReport').mockResolvedValue([]);
+        vi.spyOn(orchestrationSessionManager, 'approvalSession').mockReturnValue(inLocalSession ? { id: 'sess-b', name: 'Local', paneId: 'owner-b' } : undefined);
+        const services = createServices({ orchestrationSessionManager, todoService });
+        vi.mocked(services.configManager.getConfig).mockReturnValue({ machineId: 'install-b', todosEnabled: true });
+        return { registry: createRegistry(services), todoService };
+      }
+
+      it('a Pane in no Session here: the report lands with its --todo and this machine\'s install id, a warning, and this machine\'s T-28 untouched', async () => {
+        const { registry, todoService } = await workerMachine(false);
+        const before = todoService.require(28);
+        const result = await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Q-84: go?', todo: 'T-28' }]);
+        expect(result.report).toMatchObject({ todo: 'T-28', installId: 'install-b' });
+        expect(result.warnings).toContainEqual(expect.stringContaining('T-28 was not checked on this machine'));
+        expect(todoService.require(28)).toEqual(before);
+        // A number this machine doesn't have is the Session's machine's to read, not a refusal here.
+        await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', todo: 'T-99' }])).resolves.toMatchObject({ ok: true, report: { todo: 'T-99' } });
+      });
+
+      it('a Pane in a Session here keeps D-408: a --todo with no open to-do is refused and nothing is stored', async () => {
+        const { registry } = await workerMachine(true);
+        await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', todo: 'T-99' }])).rejects.toMatchObject({ code: 'ERR_TODO_NOT_FOUND' });
+        expect(stored.state.customState).not.toHaveProperty('agentReport');
+        const result = await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', todo: 'T-28' }]);
+        expect(result.warnings).toBeUndefined();
+        expect(result.report).toMatchObject({ todo: 'T-28', installId: 'install-b' });
+      });
+
+      it('end to end, both machines have a T-28: B\'s journaled report reaches A\'s card linked to A\'s T-28, and B\'s T-28 is untouched (review F-3)', async () => {
+        vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
+        const { registry: worker, todoService: workerTodos } = await workerMachine(false);
+        const workersOwn = workerTodos.require(28);
+        const reported = await worker.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Q-84: Which sign-up flow?', todo: 'T-28' }]);
+        const memberPane = reported.paneId;
+
+        // A, the Session's machine: its own T-28, a journal, the inbox on its approvals table, and Notify.
+        const aDb = new Database(':memory:');
+        const aHost = new FakeHost();
+        aHost.installIdValue = 'install-a';
+        const aTodos = new TodoService(new TodoStore(aDb), aHost, () => Date.UTC(2026, 10, 24, 9, 0));
+        for (let i = 1; i < 28; i += 1) await aTodos.create({ title: `A filler ${i}`, startNow: false }, { kind: 'person' });
+        await aTodos.create({ title: 'Accept Google Cloud\'s HIPAA BAA', startNow: false }, { kind: 'person' });
+        const aJournal = new WorkspaceJournal();
+        const approvalStore = new ApprovalStore(aDb, 'mini');
+        const inbox = new SessionInbox(approvalStore, { sessionIdsFor: paneId => (paneId === memberPane ? ['sess-a'] : []), itemsPerSession: () => 10 });
+        inbox.attach(aJournal);
+        // B's entries reach A as RemoteMemberEvents reads them: B's own runpane:workspace:wait.
+        let cursor: { epoch: string; gen: number } | undefined;
+        const bridge = new RemoteMemberEvents({
+          machines: {
+            subscribe: () => () => {},
+            // SAFETY: a JSON round trip of B's reply is a PaneCommandValue, as the connection carries it.
+            invoke: async (_machineId, channel, args) => JSON.parse(JSON.stringify(await worker.invoke(channel, args))) as PaneCommandValue,
+          },
+          journal: aJournal,
+          members: {
+            remoteMember: paneId => (paneId === memberPane ? { machine: { id: 'macbook', label: 'tylers-macbook-pro' } } : undefined),
+            remoteMemberPaneIds: () => [memberPane],
+            remoteCursor: () => cursor,
+            saveRemoteCursor: (_machineId, next) => { cursor = next; },
+          },
+        });
+        await bridge.catchUp('macbook');
+        class FakeConfigManager extends EventEmitter {
+          getConfig(): AppConfig { return { machineId: 'install-a', todosEnabled: true }; }
+        }
+        const configManager = new FakeConfigManager();
+        const notify = new NotifyService({
+          // SAFETY: NotifyService reads only getConfig() and 'config-updated' from its ConfigManager.
+          configManager: configManager as ConfigManager,
+          getMainWindow: () => null,
+          findPane: () => undefined,
+          rendererArguments: () => [],
+          headless: true,
+          machine: 'mini',
+          publish: () => {},
+          sendToMachine: async () => {},
+          refreshMachine: async () => {},
+          memberMachine: paneId => (paneId === memberPane ? 'tylers-macbook-pro' : undefined),
+          todoOf: (panelId, explicit) => activeTodoService({ todoService: aTodos, configManager })?.todoLinkFor(panelId, explicit),
+          sessionRecord: () => ({ name: 'Firecracker Grain', paneId: 'owner-a', archived: false }),
+          inbox,
+          store: approvalStore,
+        });
+        try {
+          const card = notify.queue.snapshot().items.find(item => item.title.startsWith('Q-84'));
+          expect(card?.todo).toEqual({ number: 28, title: 'Accept Google Cloud\'s HIPAA BAA', installId: 'install-a' });
+          // The journal carried B's reference and install id to A's inbox.
+          expect(inbox.all()[0]?.report).toMatchObject({ todo: 'T-28', installId: 'install-b' });
+          expect(aDb.prepare('SELECT todo_id FROM approvals WHERE id = ?').get(card?.id)).toEqual({ todo_id: 28 });
+          expect(workerTodos.require(28)).toEqual(workersOwn);
+        } finally {
+          notify.dispose();
+          aDb.close();
+        }
+      });
+
+      it('a refused report leaves the to-do untouched; an accepted one records progress (review F-2)', async () => {
+        const { registry, todoService } = await workerMachine(true);
+        const before = todoService.require(28);
+        // The panel belongs to another Pane: refused after the to-do check.
+        await expect(registry.invoke('runpane:report', [{ paneId: 'another-pane', panelId: terminalPanel.id, state: 'ready', todo: 'T-28' }])).rejects.toThrow(/belongs to Pane/);
+        // Buttons on a report that isn't blocked: refused.
+        await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', choices: [{ label: 'A' }], todo: 'T-28' }])).rejects.toThrow();
+        expect(todoService.require(28)).toEqual(before);
+        expect(stored.state.customState).not.toHaveProperty('agentReport');
+
+        await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', todo: 'T-28' }]);
+        expect(todoService.require(28).lastProgressAt).not.toBe(before.lastProgressAt);
+      });
+    });
+
     it('stores the latest report in the panel custom state and journals an opt-in agent.report', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-09-27T18:00:00.000Z'));
@@ -7824,6 +8482,44 @@ describe('runpane IPC handlers', () => {
       const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'npm test' }]);
       expect(result.expectedReport).toBeUndefined();
       expect(services.expectedReportTracker?.expectation(terminalPanel.id)).toBeUndefined();
+    });
+
+    it('types nothing for an agentOnly submit while the shell has the foreground, and says it was not delivered (review F-1)', async () => {
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+      stored = structuredClone(terminalPanel);
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'rm -rf build', agentOnly: true, expectReport: false }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, verifiedSubmitted: false, blocked: { message: expect.stringContaining('not delivered') } });
+    });
+
+    it('fails closed for an agentOnly submit where Pane cannot name the foreground program (Windows, WSL, ptyHost; review F-1 follow-up)', async () => {
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue(undefined);
+      stored = structuredClone(terminalPanel);
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'rm -rf build', agentOnly: true, expectReport: false }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, verifiedSubmitted: false, blocked: { message: expect.stringContaining('cannot tell which program') } });
+    });
+
+    it('re-checks an agentOnly submit right before the write, so an agent that exits mid-send gets nothing typed into its shell (review F-1)', async () => {
+      vi.mocked(terminalPanelManager.getForegroundProcess)
+        .mockReturnValueOnce({ name: 'claude', isShell: false })
+        .mockReturnValue({ name: 'zsh', isShell: true });
+      stored = structuredClone(terminalPanel);
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'rm -rf build', agentOnly: true, expectReport: false }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, blocked: { message: expect.stringContaining('not delivered') } });
     });
 
     it('submits an in-worktree prompt file with attachments and still expects a report', async () => {
@@ -8801,7 +9497,40 @@ describe('runpane IPC handlers', () => {
         ok: false,
         archived: true,
         worktreeCleanup: 'failed',
+        // The reason travels with the result, so a caller never has to guess why the folder is still there.
+        cleanupError: 'worktree removal failed',
       });
+    }, 15000);
+
+    it('says which folder is still on disk when the saved cleanup job fails', async () => {
+      const repoPath = createTempGitRepo('cleanup-held-repo');
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
+      const cleanSession: Session = { ...session, worktreePath: repoPath };
+      const archiveProgressManager = new ArchiveProgressManager();
+      // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+      const services = createServices({
+        // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+        sessionManager: {
+          ...createServices().sessionManager,
+          getSession: vi.fn(() => cleanSession),
+        } as never,
+        archiveProgressManager,
+      } as never);
+      const registry = createRegistry(services);
+      const error = `Something still has a file open in ${repoPath}, so the folder is still on disk (EPERM).`;
+      // What ArchiveCleanupManager publishes for a job that failed with the folder still at its path.
+      registry.register('sessions:delete', async () => {
+        archiveProgressManager.setDurableTasks(() => [{
+          sessionId: session.id, sessionName: 'issue-252', worktreeName: 'issue-252-worktree', projectName: 'Pane',
+          status: 'failed', startTime: new Date().toISOString(), error, cleanupId: 'job-1', remainingPath: repoPath,
+        }]);
+        setImmediate(() => archiveProgressManager.publishDurableTasks());
+        return { success: true };
+      });
+
+      const result = await registry.invoke('runpane:panes:archive', [{ paneId: session.id }]);
+
+      expect(result).toMatchObject({ ok: false, archived: true, worktreeCleanup: 'failed', cleanupError: error, remainingPath: repoPath });
     }, 15000);
 
     it('polls for worktree removal when no archiveProgressManager is configured', async () => {
@@ -9254,6 +9983,10 @@ describe('runpane IPC handlers', () => {
        * the test past vitest's 5 s default.
        */
       const REAL_GH_TIMEOUT_MS = 30_000;
+      // Archives that check several Panes: each check runs about seven git processes one after
+      // another (upstream, remotes, a fetch from the local bare remote, ref and ahead checks,
+      // status), one Pane at a time. Each timeout is the git starts counted in that test's body
+      // (see test/gitBudget.ts).
 
       function createBulkServices(panes: Session[], associations: string[], lookupPr: (paneId: string) => Promise<PrLookup> = async () => merged) {
         const byId = new Map(panes.map(pane => [pane.id, pane]));
@@ -9289,9 +10022,9 @@ describe('runpane IPC handlers', () => {
         return { services, get };
       }
 
-      /** A repository whose main is on a bare remote, with one linked worktree per Pane. */
-      function createRemoteRepo() {
-        const repoPath = createTempGitRepo('bulk-repo');
+      /** A repository whose main is on a bare remote, with one linked worktree per Pane, removed by `owner`'s cleanup. */
+      function createRemoteRepo(owner: string[] = tempDirs) {
+        const repoPath = createTempGitRepo('bulk-repo', owner);
         const remotePath = path.join(path.dirname(repoPath), 'bulk-remote.git');
         execFileSync('git', ['init', '--bare', '-q', remotePath], { stdio: 'ignore' });
         execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
@@ -9422,7 +10155,7 @@ describe('runpane IPC handlers', () => {
           ],
         });
         expect(result).toEqual(expect.not.objectContaining({ closed: true }));
-      });
+      }, gitSteps(88));
 
       it('dry-runs the Session archive, says what it would do, and reports a reason for every skipped Pane', async () => {
         const { pane } = createRemoteRepo();
@@ -9535,15 +10268,27 @@ describe('runpane IPC handlers', () => {
       }, REAL_GH_TIMEOUT_MS);
 
       describe('archiving the Session', () => {
-        /** A clean Pane, one with an agent mid-turn, one with uncommitted work and one already archived. */
-        function createSessionPanes() {
-          const { pane } = createRemoteRepo();
-          const panes = [
+        /**
+         * Built once: archiving goes through the stubbed `sessions:delete`, so no test here changes
+         * the worktrees, and the archive checks only read them (their fetch is idempotent).
+         */
+        const fixtureDirs: string[] = [];
+        let fixturePanes: Session[] = [];
+        beforeAll(() => {
+          const { pane } = createRemoteRepo(fixtureDirs);
+          fixturePanes = [
             pane('pane-clean'),
             pane('pane-busy'),
             pane('pane-dirty', worktreePath => fs.writeFileSync(path.join(worktreePath, 'draft.txt'), 'unsaved work')),
-            { ...session, id: 'pane-archived', name: 'archived', archived: true },
           ];
+        });
+        afterAll(() => {
+          for (const dir of fixtureDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+        });
+
+        /** A clean Pane, one with an agent mid-turn, one with uncommitted work and one already archived. */
+        function createSessionPanes() {
+          const panes = [...fixturePanes, { ...session, id: 'pane-archived', name: 'archived', archived: true }];
           const busyPanel: ToolPanel = { ...terminalPanel, id: 'busy-panel', sessionId: 'pane-busy', title: 'Claude Code' };
           vi.mocked(panelManager.getPanelsForSession).mockImplementation((paneId: string) => paneId === 'pane-busy' ? [busyPanel] : []);
           vi.mocked(terminalPanelManager.getAgentStatus).mockImplementation(panelId => panelId === 'busy-panel' ? 'working' : 'idle');
@@ -9583,7 +10328,7 @@ describe('runpane IPC handlers', () => {
               failedPanes: [],
             },
           });
-        });
+        }, gitSteps(80));
 
         it('archives the other Panes when checking one fails, and previews that one as unsafe', async () => {
           const { services, registry, sessionsDelete } = createSessionPanes();
@@ -9606,7 +10351,7 @@ describe('runpane IPC handlers', () => {
             keptPanes: [],
             failedPanes: [{ paneId: 'pane-busy', name: 'pane-busy', error: 'panel store unavailable' }],
           });
-        });
+        }, gitSteps(80));
 
         it('archives the unsafe Panes the person chose to archive anyway', async () => {
           const { services, registry, sessionsDelete } = createSessionPanes();
@@ -9618,7 +10363,7 @@ describe('runpane IPC handlers', () => {
 
           expect(sessionsDelete.mock.calls.map(([paneId]) => paneId)).toEqual(['pane-clean', 'pane-busy', 'pane-dirty']);
           expect(panes?.archivedPaneIds).toEqual(['pane-clean', 'pane-busy', 'pane-dirty']);
-        });
+        }, gitSteps(40));
 
         it('keeps a Pane the person chose to keep even after its agent goes idle, and one that became busy after the check', async () => {
           const { services, registry, sessionsDelete } = createSessionPanes();
@@ -10056,7 +10801,7 @@ describe('runpane IPC handlers', () => {
 
     it('exposes the lock channels to runpane doctor', async () => {
       const registry = createRegistry(createLockServices());
-      const result = await registry.invoke('runpane:doctor');
+      const result = await withInstalledPane(() => registry.invoke('runpane:doctor'));
       // SAFETY: The doctor result carries a daemon.channels string array.
       const daemon = (result as { daemon: { channels: string[] } }).daemon;
       expect(daemon.channels).toEqual(expect.arrayContaining(['runpane:locks:acquire', 'runpane:locks:release', 'runpane:locks:list']));

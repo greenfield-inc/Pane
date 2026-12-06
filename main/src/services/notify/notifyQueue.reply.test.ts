@@ -28,7 +28,8 @@ describe('NotifyQueue replies (the reply contract)', () => {
   let closedTabs: Set<string>;
 
   const queueWith = (extra: Partial<NotifyQueueEnvironment> = {}) => new NotifyQueue({
-    settings: () => DEFAULT_NOTIFY_SETTINGS,
+    // The floating strip is off by default; these tests read it.
+    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true }),
     showOutsideSupported: true,
     shortcutRegistered: () => true,
     instructionFiles: () => [],
@@ -104,6 +105,71 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.sweep();
     await vi.advanceTimersByTimeAsync(1);
     expect(typed).toHaveLength(1);
+  });
+
+  it('F-1: a reply typed between resume rounds goes to the tab, since the call may never resume, and a late --resume still gets it', async () => {
+    const queue = queueWith();
+    const first = queue.ask({ question: q20, source: orchestrator, id: 'q20', returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await first).toMatchObject({ waiting: true, id: 'q20' });
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, turn it on', 'One train'], text: 'Only if it can be undone' } });
+    await vi.advanceTimersByTimeAsync(120_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'reply: Q-20 → "Only if it can be undone" (picked: Yes, turn it on · One train) (by you)']]);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', delivered: { via: 'tab' }, reply: { state: 'answer', reader: { kind: 'asker', panelId: 'orch' } } });
+    expect(await queue.ask({ resume: 'q20', source: orchestrator })).toMatchObject({ answer: 'Yes, turn it on · One train', note: 'Only if it can be undone' });
+  });
+
+  it('F-1: a reply to a card whose call was killed reaches the tab, and a later --resume still gets it', async () => {
+    const queue = queueWith();
+    const controller = new AbortController();
+    void queue.ask({ question: q20, source: orchestrator, id: 'q20' }, controller.signal);
+    controller.abort();
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, turn it on', 'One train'], text: 'Only if it can be undone' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'reply: Q-20 → "Only if it can be undone" (picked: Yes, turn it on · One train) (by you)']]);
+    expect(await queue.ask({ resume: 'q20', source: orchestrator })).toMatchObject({ answer: 'Yes, turn it on · One train', note: 'Only if it can be undone' });
+  });
+
+  it('review Should-Fix: --close drops a reply still waiting for the busy asking tab, so it is never typed later', async () => {
+    const queue = restoredQ20();
+    tabs.set('orch', 'busy');
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Why one train?' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([]);
+    expect(queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-20')).toEqual({ closed: true, id: 'q20' });
+    tabs.set('orch', 'delivered');
+    queue.flushTabMessages();
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(typed).toEqual([]);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'expired', closed: { reason: 'its asker withdrew it' } });
+  });
+
+  it('review Should-Fix: --close is refused while the reply is being typed into the tab, and the reply then lands as the answer', async () => {
+    let land: ((outcome: 'delivered') => void) | undefined;
+    const first = queueWith();
+    void first.ask({ question: q20, source: orchestrator, id: 'q20' });
+    first.dispose();
+    const queue = queueWith({
+      typeIntoTab: (panelId, text) => new Promise((resolve) => {
+        land = (outcome) => {
+          typed.push([panelId, text]);
+          resolve(outcome);
+        };
+      }),
+    });
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Only if it can be undone' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(land).toBeDefined();
+    expect(() => queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-20')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+    expect(item(queue, 'q20')?.state).toBe('waiting');
+    land?.('delivered');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'reply: Q-20 → "Only if it can be undone" (by you)']]);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', reply: { state: 'answer' } });
+    expect(() => queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-20')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_GONE' }));
   });
 
   it('J6: a busy tab gets the reply when it is next idle, still once', async () => {
@@ -200,6 +266,36 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(queue.took({}, result.replyId, 'answer')).toMatchObject({ took: 'answer', id: 'q50' });
   });
 
+  it('an updated approval goes back on top of the queue, as the newest (T-88)', () => {
+    const queue = restoredQ20();
+    vi.advanceTimersByTime(1_000);
+    void queue.ask({ question: { ui: 'approve', title: 'Apply migration 0042?' }, source: orchestrator, id: 'newer' });
+    expect(queue.snapshot().queue).toEqual(['newer', 'q20']);
+    vi.advanceTimersByTime(1_000);
+    void queue.update({ panelId: 'orch' }, 'Q-20', { asked: '', whatChanged: 'Two more items' });
+    expect(queue.snapshot().queue).toEqual(['q20', 'newer']);
+  });
+
+  it('orders approvals asked in the same millisecond by id, the way every list does, before and after a restart (T-88)', () => {
+    const first = queueWith();
+    // No time passes between them: the shared comparator's id tie-break decides.
+    void first.ask({ question: q20, source: orchestrator, id: 'b-card' });
+    void first.ask({ question: { ui: 'approve', title: 'Apply migration 0042?' }, source: orchestrator, id: 'a-card' });
+    void first.ask({ question: { ui: 'approve', title: 'Ship the badge?' }, source: orchestrator, id: 'c-card' });
+    expect(first.snapshot().queue).toEqual(['a-card', 'b-card', 'c-card']);
+    first.dispose();
+    expect(queueWith().snapshot().queue).toEqual(['a-card', 'b-card', 'c-card']);
+  });
+
+  it('keeps the newest approval first after a restart (T-88)', () => {
+    const first = queueWith();
+    void first.ask({ question: q20, source: orchestrator, id: 'q20' });
+    vi.advanceTimersByTime(1_000);
+    void first.ask({ question: { ui: 'approve', title: 'Apply migration 0042?' }, source: orchestrator, id: 'newer' });
+    first.dispose();
+    expect(queueWith().snapshot().queue).toEqual(['newer', 'q20']);
+  });
+
   it('an update answering a typed question must quote it; the asker\'s own update quotes nothing', async () => {
     const queue = restoredQ20();
     // The asker refreshes its own card (a loop's next run, say): no question of the person's to quote.
@@ -211,6 +307,21 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.took({ panelId: 'orch' }, 'Q-20', 'question');
     expect(() => queue.update({ panelId: 'orch' }, 'Q-20', { asked: ' ', whatChanged: 'Named them' })).toThrow(/didn't say what it was/);
     expect(item(queue, 'q20')).toMatchObject({ version: 2 });
+  });
+
+  it('a dismissed card reopened by --took question counts as open for its Session again, and the row says so', async () => {
+    const queue = restoredQ20();
+    queue.run({ type: 'dismiss', id: 'q20' });
+    expect(item(queue, 'q20')?.dismissedAt).toBeDefined();
+    expect(store.readItem('q20')?.dismissedAt).toBeDefined();
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Can it be undone?' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', reply: { state: 'answer' } });
+
+    queue.took({ panelId: 'orch' }, 'Q-20', 'question');
+    expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', reply: { state: 'question' } });
+    expect(item(queue, 'q20')?.dismissedAt).toBeUndefined();
+    expect(store.readItem('q20')?.dismissedAt).toBeUndefined();
   });
 
   it('J7: --took question, then --update makes v2 with the question, what changed and v1 kept', async () => {
@@ -651,5 +762,87 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(typed).toContainEqual(['orch', 'answer: Q-4 → Yes — "after lunch" (by you)']);
     queue.dispose();
+  });
+  describe('a Q-n two Sessions share, read by Autopilot', () => {
+    const otherSession = { id: 's2', name: 'Firecracker Grain', paneId: 'sp2', orchestrator: true };
+    const otherOrchestrator: NotifySource = { name: 'Session: Firecracker Grain', agent: 'Claude', paneId: 'sp2', panelId: 'orch2', session: otherSession };
+    const q1 = (title: string): NotifyQuestion => ({ ui: 'options', title: `Q-1: ${title}`, choices: [{ label: 'Yes', recommended: true }, { label: 'No' }] });
+    /** Each Session's orchestrator asks its own Q-1, then its tab closes, so Autopilot reads what the person types. */
+    const twoQ1s = () => {
+      const first = queueWith();
+      void first.ask({ question: q1('Ship the Doozy build?'), source: orchestrator, id: 'a1' });
+      void first.ask({ question: q1('Merge the Grain fix?'), source: otherOrchestrator, id: 'b1' });
+      first.dispose();
+      tabs.set('orch', 'gone');
+      tabs.set('orch2', 'gone');
+      autopilot = { panelId: 'autopilot-chat' };
+      return queueWith();
+    };
+    const refusal = (run: () => void): PaneError => {
+      try {
+        run();
+      } catch (error) {
+        if (error instanceof PaneError) return error;
+        throw error;
+      }
+      throw new Error('expected a refusal');
+    };
+
+    it('refuses --took and --update by Q-n when both replies went to Autopilot, names both ids, and changes nothing', async () => {
+      const queue = twoQ1s();
+      queue.run({ type: 'answer', id: 'a1', answer: { picks: [], text: 'why?' } });
+      queue.run({ type: 'answer', id: 'b1', answer: { picks: [], text: 'what for?' } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'a1')?.reply?.reader?.kind).toBe('autopilot');
+      expect(item(queue, 'b1')?.reply?.reader?.kind).toBe('autopilot');
+      const before = [item(queue, 'a1'), item(queue, 'b1')];
+
+      const took = refusal(() => queue.took({ panelId: 'autopilot-chat' }, 'Q-1', 'question'));
+      expect(took.code).toBe('ERR_NOTIFY_AMBIGUOUS');
+      expect(took.message).toContain('a1');
+      expect(took.message).toContain('b1');
+      expect(took.next).toMatch(/id/);
+      const update = refusal(() => queue.update({ panelId: 'autopilot-chat' }, 'Q-1', { asked: 'why?', whatChanged: ['Said why'] }));
+      expect(update.code).toBe('ERR_NOTIFY_AMBIGUOUS');
+      expect([item(queue, 'a1'), item(queue, 'b1')]).toEqual(before);
+
+      // Its id still names one card.
+      expect(queue.took({ panelId: 'autopilot-chat' }, 'b1', 'question')).toMatchObject({ took: 'question', id: 'b1' });
+      expect(item(queue, 'a1')).toEqual(before[0]);
+      queue.dispose();
+    });
+
+    it('F-1: refuses a Q-1 Autopilot itself asked about two Sessions, both replies taken as answers, naming both ids', async () => {
+      const autopilotSource: NotifySource = { name: 'Autopilot', agent: 'Claude', panelId: 'autopilot-chat', autopilot: true };
+      const first = queueWith();
+      void first.ask({ question: { ...q1('Ship the Doozy build?'), connected: { kind: 'session', id: session.id, name: session.name, paneId: session.paneId } }, source: autopilotSource, id: 'ap-a' });
+      void first.ask({ question: { ...q1('Merge the Grain fix?'), connected: { kind: 'session', id: otherSession.id, name: otherSession.name, paneId: otherSession.paneId } }, source: autopilotSource, id: 'ap-b' });
+      first.dispose();
+      const queue = queueWith();
+      queue.run({ type: 'answer', id: 'ap-a', answer: { picks: [], text: 'only after lunch' } });
+      queue.run({ type: 'answer', id: 'ap-b', answer: { picks: [], text: 'what for?' } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'ap-a')?.reply).toMatchObject({ state: 'answer', reader: { panelId: 'autopilot-chat' } });
+      expect(item(queue, 'ap-b')?.reply).toMatchObject({ state: 'answer', reader: { panelId: 'autopilot-chat' } });
+      const before = [item(queue, 'ap-a'), item(queue, 'ap-b')];
+
+      const took = refusal(() => queue.took({ panelId: 'autopilot-chat' }, 'Q-1', 'question'));
+      expect(took.code).toBe('ERR_NOTIFY_AMBIGUOUS');
+      expect(took.message).toContain('ap-a (Doozy)');
+      expect(took.message).toContain('ap-b (Firecracker Grain)');
+      expect(refusal(() => queue.update({ panelId: 'autopilot-chat' }, 'Q-1', { asked: 'why?', whatChanged: ['Said why'] })).code).toBe('ERR_NOTIFY_AMBIGUOUS');
+      expect([item(queue, 'ap-a'), item(queue, 'ap-b')]).toEqual(before);
+      queue.dispose();
+    });
+
+    it('takes the card whose reply went to Autopilot when the other Session\'s Q-1 only waits', async () => {
+      const queue = twoQ1s();
+      queue.run({ type: 'answer', id: 'b1', answer: { picks: [], text: 'what for?' } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'a1')?.reply).toBeUndefined();
+      expect(queue.took({ panelId: 'autopilot-chat' }, 'Q-1', 'question')).toMatchObject({ took: 'question', id: 'b1' });
+      expect(item(queue, 'a1')?.state).toBe('waiting');
+      queue.dispose();
+    });
   });
 });

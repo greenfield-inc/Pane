@@ -4,9 +4,12 @@ import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSess
 import type { TerminalPausedMark } from '@shared/types/panels';
 import type { PanePermissionRequest } from '@shared/types/permissions';
 
-import { answeredItems, approvalAt, approvalItems, isWithAgent, sessionKey, staleItems, waitingCounts, type OfflineMachine } from '@/features/approvals/approvals';
+import { answeredItems, approvalAt, approvalItems, isWithAgent, staleItems, type OfflineMachine } from '@/features/approvals/approvals';
 import { paneAgent, paneDisplayStatus, type AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import type { ProjectWithPanes } from '@/features/panes/paneList';
+
+/** A machine's lists besides its projects, each its own read. */
+export type MachinePart = 'statuses' | 'permissions' | 'notify' | 'sessions';
 
 /** What home lists for one machine; every read but the projects may be missing. */
 export interface MachineSnapshot {
@@ -16,6 +19,11 @@ export interface MachineSnapshot {
   notify?: NotifySharedState;
   /** Orchestrator Sessions; missing on hosts without them. */
   sessions?: OrchestrationSessionRecord[];
+  /**
+   * The lists whose read failed this time (it timed out, say): each holds its last answer, or
+   * nothing when there is none. Left out when every read answered.
+   */
+  missed?: readonly MachinePart[];
 }
 
 /** One saved machine's rows for All machines. */
@@ -27,6 +35,28 @@ export interface MachineFeed {
   snapshot: MachineSnapshot | undefined;
   /** Set while the machine can't be reached: its rows are from this time, and are drawn dimmed. */
   offlineSince?: number;
+  /** The machine the phone is on answers list by list: which lists are still on their way. */
+  waiting?: { lists: boolean; approvals: boolean };
+  /** It answers, but its list couldn't be read. */
+  error?: string;
+}
+
+/**
+ * Whether every machine's lists, and every machine's approvals, have answered. An offline machine
+ * counts with its last-known rows; with none it counts as unreachable, adding nothing, once another
+ * machine has rows, so one asleep computer never holds up All. One whose lists failed counts its
+ * lists. Until then a count shows a dash and "Nothing needs you" waits, so a list on its way, or a
+ * lone machine that is offline and never seen, never reads as zero.
+ */
+export function feedsAnswered(feeds: readonly MachineFeed[]): { lists: boolean; approvals: boolean } {
+  const anyRows = feeds.some(feed => feed.snapshot !== undefined);
+  const answered = (feed: MachineFeed, part: 'lists' | 'approvals') => (feed.offlineSince !== undefined && anyRows)
+    || (part === 'lists' && feed.error !== undefined)
+    || (feed.snapshot !== undefined && !feed.waiting?.[part]);
+  return {
+    lists: feeds.every(feed => answered(feed, 'lists')),
+    approvals: feeds.every(feed => answered(feed, 'approvals')),
+  };
 }
 
 interface RowBase {
@@ -59,7 +89,7 @@ export interface AllPane {
   name: string;
   repository: string;
   /** The Session this Pane works for, when one does. */
-  session?: string;
+  session?: { id: string; name: string };
   pinned: boolean;
   status: AgentDisplayStatus;
   agent?: string;
@@ -69,14 +99,19 @@ export interface AllPane {
 }
 
 export type RecentRow =
-  | RowBase & { type: 'pane'; pane: AllPane }
+  | RowBase & {
+    type: 'pane';
+    pane: AllPane;
+    /** Epoch ms someone last opened it, on any device. Left out for hosts that don't report Sessions' `openedAt`. */
+    openedAt?: number;
+  }
   | RowBase & {
     type: 'session';
     session: OrchestrationSessionRecord;
     paneCount: number;
     activeAt: number;
-    /** The approvals waiting from this Session on its machine: the row's amber count. */
-    waiting: number;
+    /** Epoch ms someone last opened it, on any device. Hosts before `openedAt` leave it out. */
+    openedAt?: number;
   };
 
 export interface AllMachinesList {
@@ -118,6 +153,8 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
     const asked = approvalItems(snapshot.notify);
     const blocked = new Set([...pending.map(request => request.sessionId), ...asked.flatMap(item => (item.state === 'waiting' && !isWithAgent(item) && item.source.paneId) || [])]);
     const sessions = (snapshot.sessions ?? []).filter(session => !session.archived);
+    // Hosts before Sessions' `openedAt` also left a Pane's last view stale (opening its Session never set it).
+    const reportsOpens = (snapshot.sessions ?? []).some(session => session.openedAt !== undefined);
     const sessionOf = new Map(sessions.flatMap(session => session.associations.map(association => [association.paneId, { id: session.id, name: session.name }] as const)));
     const paneNames = new Map<string, string>();
     const projectOfPane = new Map<string, string>();
@@ -127,8 +164,8 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
         paneNames.set(pane.id, pane.name);
         projectOfPane.set(pane.id, project.name);
         if (pane.archived || pane.isHidden) continue;
-        const session = sessionOf.get(pane.id)?.name;
-        if (!matches(pane.name, project.name, session, machine.name)) continue;
+        const session = sessionOf.get(pane.id);
+        if (!matches(pane.name, project.name, session?.name, machine.name)) continue;
         recent.push({
           ...base('pane', pane.id),
           type: 'pane',
@@ -143,13 +180,14 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
             paused: pane.paused,
             activeAt: timeOf(pane.lastActivity) ?? timeOf(pane.createdAt) ?? 0,
           },
+          openedAt: reportsOpens ? timeOf(pane.lastViewedAt) : undefined,
         });
       }
     }
     for (const session of sessions) {
       if (!matches(session.name, machine.name)) continue;
       const paneCount = session.associations.filter(association => paneNames.has(association.paneId)).length;
-      recent.push({ ...base('session', session.id), type: 'session', session, paneCount, activeAt: timeOf(session.updatedAt) ?? 0, waiting: 0 });
+      recent.push({ ...base('session', session.id), type: 'session', session, paneCount, activeAt: timeOf(session.updatedAt) ?? 0, openedAt: timeOf(session.openedAt) });
     }
     // A machine that isn't online shows one row with its count, never cards you can't act on.
     if (machine.offlineSince !== undefined) {
@@ -183,16 +221,12 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
 
   const questionTime = (row: WaitingRow) => (row.type === 'question' ? row.item.createdAt : 0);
   const recentTime = (row: RecentRow) => (row.type === 'pane' ? row.pane.activeAt : row.activeAt);
-  const waiting = [...questions.sort((a, b) => questionTime(a) - questionTime(b)), ...permissions];
-  const counts = waitingCounts(waiting).bySession;
   return {
-    waiting,
+    waiting: [...questions.sort((a, b) => questionTime(a) - questionTime(b)), ...permissions],
     staleQuestions: staleQuestions.sort((a, b) => a.item.createdAt - b.item.createdAt),
     answered: answered.sort((a, b) => (b.item.resolvedAt ?? b.item.createdAt) - (a.item.resolvedAt ?? a.item.createdAt)),
     offline,
-    recent: recent
-      .map(row => (row.type === 'session' ? { ...row, waiting: counts.get(sessionKey(row.machineKey, row.session.id)) ?? 0 } : row))
-      .sort((a, b) => recentTime(b) - recentTime(a)),
+    recent: recent.sort((a, b) => recentTime(b) - recentTime(a)),
   };
 }
 
@@ -210,8 +244,41 @@ export function sinceLabel(at: number, now: number): string {
   return days === 1 ? '1 day' : `${days} days`;
 }
 
+/** Home's Recent: how many rows it shows before Show more, and after. */
+export const RECENT_PREVIEW = 3;
+const RECENT_LIMIT = 10;
+
+/**
+ * The Panes and Sessions last opened, newest first: what the host reports, or this phone opened
+ * (`onPhone`: by machine, then Pane id). A Session counts as opened when its chat or a Pane in it was.
+ */
+export function recentlyOpened(recent: readonly RecentRow[], onPhone: Readonly<Record<string, Readonly<Record<string, number>>>> = {}): RecentRow[] {
+  const paneOpened = new Map(recent.flatMap(row => (row.type === 'pane' ? [[row.key, latest(row.openedAt, onPhone[row.machineKey]?.[row.pane.id])] as const] : [])));
+  return recent
+    .map((row): RecentRow => (row.type === 'pane'
+      ? { ...row, openedAt: paneOpened.get(row.key) }
+      : {
+        ...row,
+        openedAt: latest(
+          row.openedAt,
+          onPhone[row.machineKey]?.[row.session.internalSessionId],
+          ...row.session.associations.map(association => paneOpened.get(`${row.machineKey}:pane:${association.paneId}`)),
+        ),
+      }))
+    .filter(row => row.openedAt !== undefined)
+    // A Session sits above the Pane that made it recent.
+    .sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0) || Number(b.type === 'session') - Number(a.type === 'session'))
+    .slice(0, RECENT_LIMIT);
+}
+
+function latest(...times: Array<number | undefined>): number | undefined {
+  const known = times.filter((time): time is number => time !== undefined);
+  return known.length > 0 ? Math.max(...known) : undefined;
+}
+
+/** An ISO time, or SQLite's UTC `YYYY-MM-DD HH:MM:SS` (a Pane's `lastViewedAt`). */
 function timeOf(iso: string | undefined): number | undefined {
   if (!iso) return undefined;
-  const time = Date.parse(iso);
+  const time = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(iso) ? `${iso.replace(' ', 'T')}Z` : iso);
   return Number.isNaN(time) ? undefined : time;
 }

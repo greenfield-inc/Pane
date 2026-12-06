@@ -10,6 +10,8 @@ import {
   approvalListOrder,
   approvalOrder,
   approvalParams,
+  approvalNeighbours,
+  approvalPager,
   approvalPosition,
   approvalWorkspace,
   askerLine,
@@ -18,9 +20,10 @@ import {
   isStale,
   isWithAgent,
   itemEntry,
+  flickAllowed,
+  flickOutcome,
   linkIcon,
   machineOfflineLine,
-  nextApproval,
   NO_PROJECT,
   NOT_IN_A_SESSION,
   parseApprovalList,
@@ -180,9 +183,59 @@ describe('the approval screen', () => {
     expect(approvalPosition(order, 'held')).toBe('1 of 6');
     expect(approvalPosition(order, 'loose')).toBe('6 of 6');
     expect(approvalPosition(order, 'gone')).toBeNull();
-    expect(nextApproval(order, 'held')).toBe('relay');
-    expect(nextApproval(order, 'loose')).toBe('held');
-    expect(nextApproval(['only'], 'only')).toBeNull();
+  });
+
+  it('steps to the card before and after, and stops at both ends', () => {
+    expect(approvalNeighbours(order, 'held')).toEqual({ previous: null, next: 'relay' });
+    expect(approvalNeighbours(order, 'later')).toEqual({ previous: 'relay', next: 'orch' });
+    expect(approvalNeighbours(order, 'loose')).toEqual({ previous: 'worker', next: null });
+    expect(approvalNeighbours(['only'], 'only')).toEqual({ previous: null, next: null });
+    expect(approvalNeighbours(order, 'gone')).toEqual({ previous: null, next: null });
+  });
+
+  it('counts the card in the bottom bar and names the list it steps through', () => {
+    expect(approvalPager(order, 'later', 'waiting')).toEqual({ count: '3 of 6', list: 'waiting', spoken: 'Approvals, 3 of 6 waiting. Back' });
+    expect(approvalPager(['a', 'b'], 'b', 'agent')).toMatchObject({ count: '2 of 2', list: 'with the agent' });
+    expect(approvalPager(['a'], 'a', 'stale')).toMatchObject({ list: 'stale' });
+    expect(approvalPager(['a'], 'a', 'answered')).toMatchObject({ list: 'answered' });
+    expect(approvalPager(order, 'gone', 'waiting')).toBeNull();
+  });
+
+  it('flips on a sideways flick: left for the next card, right for the one before', () => {
+    const both = { previous: 'a', next: 'c' };
+    // A drag past a quarter of the card, however slow.
+    expect(flickOutcome({ dx: -120, vx: 0, width: 400 }, both)).toBe('next');
+    expect(flickOutcome({ dx: 120, vx: 0, width: 400 }, both)).toBe('previous');
+    // A short, fast flick.
+    expect(flickOutcome({ dx: -40, vx: -900, width: 400 }, both)).toBe('next');
+    expect(flickOutcome({ dx: 40, vx: 900, width: 400 }, both)).toBe('previous');
+    // Too short and too slow: the card springs back.
+    expect(flickOutcome({ dx: -40, vx: -100, width: 400 }, both)).toBe('stay');
+    // A fast flick back against the drag doesn't flip.
+    expect(flickOutcome({ dx: -40, vx: 900, width: 400 }, both)).toBe('stay');
+  });
+
+  it('needs a quarter of a narrow card, and at least 24 points however fast', () => {
+    const both = { previous: 'a', next: 'c' };
+    // A 200-wide card flips at 50; a 400-wide one needs 96, not 100.
+    expect(flickOutcome({ dx: -50, vx: 0, width: 200 }, both)).toBe('next');
+    expect(flickOutcome({ dx: -49, vx: 0, width: 200 }, both)).toBe('stay');
+    expect(flickOutcome({ dx: -96, vx: 0, width: 400 }, both)).toBe('next');
+    expect(flickOutcome({ dx: -95, vx: 0, width: 400 }, both)).toBe('stay');
+    // A brush: fast, but under the minimum.
+    expect(flickOutcome({ dx: -10, vx: -900, width: 400 }, both)).toBe('stay');
+    expect(flickOutcome({ dx: -24, vx: -900, width: 400 }, both)).toBe('next');
+  });
+
+  it('does not flip while the keyboard is up, when a drag is the reply box’s caret', () => {
+    expect(flickAllowed({ keyboardVisible: true })).toBe(false);
+    expect(flickAllowed({ keyboardVisible: false })).toBe(true);
+  });
+
+  it('refuses a flick past the first or last card', () => {
+    expect(flickOutcome({ dx: 120, vx: 0, width: 400 }, { previous: null, next: 'b' })).toBe('refused');
+    expect(flickOutcome({ dx: -120, vx: 0, width: 400 }, { previous: 'a', next: null })).toBe('refused');
+    expect(flickOutcome({ dx: -20, vx: 0, width: 400 }, { previous: 'a', next: null })).toBe('stay');
   });
 
   it('follows the sort home shows, group by group', () => {
@@ -381,7 +434,8 @@ describe('what an opened item is connected to (J32)', () => {
 });
 
 describe('a link to another approval', () => {
-  const now = 10 * 24 * 60 * 60 * 1000;
+  // Local noon, so an item answered 30 s earlier is today in every time zone.
+  const now = new Date(1970, 0, 11, 12).getTime();
   const answered = item('answered-q', now - 60_000, { state: 'answered', resolvedAt: now - 30_000 });
   const old = item('old-q', 1_000, { state: 'answered', resolvedAt: 2_000 });
   const links = at(loose, answered, old);

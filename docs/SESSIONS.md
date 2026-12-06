@@ -2,8 +2,8 @@
 
 Sessions are named, ongoing Pane Chats where work intent lives. Each Session
 opens one chat, and its sidebar row can expand to show associated Panes. The
-optional overview keeps the Session name, associated Panes, and recent
-activity together while the chat remains the focused work surface. A tab
+**Overview** tab beside the chat keeps the Session name, associated Panes, and
+recent activity together while the chat remains the focused work surface. A tab
 shares its parent Pane's worktree.
 
 In the sidebar, `+` opens an agent picker, an optional Session name field, and
@@ -12,12 +12,12 @@ Pane remembers the chosen agent as the default for future Sessions while
 existing Sessions keep their own agent. A blank name starts as `New chat` or
 `New chat 2`, and the Session agent renames it once, in 3 to 5 words, when it
 replies to your first task. A name you type or set later is kept. Each new Session opens as one Pane
-Chat and can be renamed later from the optional read-only overview. Expand a Session to see
+Chat and can be renamed later from its Overview. Expand a Session to see
 its associated Panes and open any Pane in its existing sidebar view.
 
 With [chat tabs](CHAT_TABS.md) on (Settings → AI & Agents → Chat tabs), a new
 Session runs its orchestrator in a chat tab instead of a terminal for any agent
-chat tabs run (Claude, Codex, Cursor and OpenCode), from
+chat tabs run (Claude, Codex, Cursor, OpenCode and Antigravity), from
 the plain agent or the Session's `agent-farm run <profile>` launch, and sends its
 opening prompt once. Like every chat, finished turns fold to one row. A worker
 Pane shows up as one line with **Open** while it is asking the person, and when
@@ -32,6 +32,274 @@ A Session already running in a terminal can move to chat with
 **Switch to chat…** in the Session's right-click menu, which switches every
 terminal agent tab in it (see
 [CHAT_TABS.md](CHAT_TABS.md#switching-a-terminal-tab-to-chat)).
+
+### Sessions run through Agent Farm
+
+With Profiles on (Settings › Advanced › Experimental, `sessionProfilesEnabled`; off
+by default), a new chat Session runs its agent through Pane's own Agent Farm (see
+[CHAT_TABS.md](CHAT_TABS.md#a-sessions-agent-farm-profile)). The record saves which
+profile in `agentProfile`, `{ ref, hash }`: the ref is `pane/claude` or
+`pane/codex` when the Session has no profile (the agent on its own, which adds
+nothing of Agent Farm's), the launch command's profile for `agent-farm run
+<profile>`, or the `agentProfile` passed to `runpane sessions create --from-json`
+(for example `greenfield/orchestrator`, which then picks the agent; a named variant must exist, and Pane asks its Agent Farm which agent a non-default variant runs, refusing an `agent` that disagrees before it saves anything). A new launch command keeps a named profile; a new agent moves the Session to that agent's plain profile. `hash` is the
+content hash of the profile's plugin when the Session took it. The profile's
+instructions go into the Session folder as `PROFILE.md` and a section of its
+`AGENTS.md`, rewritten at every start, naming the profile by Agent Farm's title
+and its ref (`Orchestrator (greenfield/orchestrator)`) and telling the agent to
+start linked agents with the exact command its Launch links list; a `PROFILE.md`
+Pane didn't write (it marks its own on the first line) is left alone, and the
+`AGENTS.md` section alone carries the profile. Sessions created before this, Sessions that
+keep a terminal, and Cursor, OpenCode and Pi Sessions have no `agentProfile` and
+start their agent directly, as before; so does a new Session when Pane's own
+plugin isn't installed yet. Changing a Session's agent or launch command keeps it
+on Agent Farm. `chat-tab:profiles` lists the profiles a Session can start with on a
+computer (another machine reads it through `machines:read`); Pane's plain profiles
+are marked `hidden`.
+
+With Profiles off, new Sessions start as on main: no new Session gets an
+`agentProfile`, `runpane sessions create` refuses one (`SESSION_PROFILE_UNSUPPORTED`),
+and `chat-tab:profiles` returns an empty list. Each Session records how it started
+(`startedThrough`: `agent-farm` or `direct`, D-510). One that started through Agent
+Farm keeps launching and resuming through Pane's own Agent Farm after Profiles
+turns off, so a Codex conversation kept in Agent Farm's private Codex home is still
+found. Sessions saved before that record follow the switch: their saved profile is
+ignored at the next start of the Session's agent and dropped when its agent or launch
+command changes.
+
+### Create New and Session rows (Profiles on)
+
+With Profiles on, **New**, the `+` beside Sessions and Search's **New Session**
+open **Create New**, the New Session page, instead of the dialogs below. It is a
+page in the main area, not a dialog: the sidebar stays, and the view it covers
+comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
+going anywhere from the sidebar, Home included, leaves it; opened from a
+maximized sidebar, it gives the main area back. While it is open, the covered
+view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
+sidebar's and the app's keep working. A create keeps the page until it is done,
+and one you leave meanwhile finishes without moving you. Opened from Approvals,
+it leaves Approvals for the view and Session it was opened from, as going
+anywhere else does, and covers the whole main area. The page has a large composer (the
+message and its images, the message growing with its text from about three lines
+to 60% of the window before it scrolls) with the attach **+** at its bottom left
+and a round send arrow at its bottom right; one quiet agent or profile chip
+above it, showing the current choice (plain Claude by default), whose list
+always starts with plain Claude and Codex, in view; Run on as a quiet chip
+below it, with the model and More options at the right; and the three most
+recent Sessions under it, each of which opens on a click. The model shows only
+for plain Claude or Codex: a profile decides its own model (its default
+variant). The page asks, in order:
+
+1. **To** (required): one type-ahead of Claude and Codex on their own, this
+   machine's Agent Farm profiles (`profiles list --json`, by their titles), then
+   Other agents (Cursor, OpenCode, Pi, which start directly). Type to filter,
+   **↑**/**↓** to move, **Return** picks and moves on to the message. Profiles
+   pinned in the Profiles tab (`pinnedProfiles` in config.json) come first. It
+   starts on the last choice made here.
+2. **Message** (optional): the agent's first message, sent once as a one-time
+   opening prompt. PNG, JPEG, WebP and GIF images up to 5 MB (a chat's limit)
+   can be attached (the button, paste or drop) when the Session will open in a
+   chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
+   not WSL. They go to its chat with the message; if that send fails, the message
+   and images wait unsent in the chat's composer. **Return** or the send
+   arrow creates; **Shift+Return** adds a line.
+3. **Run on**: the machine you last created on, else this one; **Return** on it
+   creates. Another machine
+   lists its own profiles and WSL distributions, creates there, and Pane
+   switches to it. The draft stays on the machine it shows: if that machine
+   drops offline, Create waits until it is back or you pick another.
+
+Create waits, with the reason under the message, while the first message
+couldn't all be delivered: images are still being read, attached images can't
+go to that Session (another machine, WSL, an agent without a chat, a launch
+that runs a terminal), or the text would go to a terminal whose shell is
+PowerShell or cmd, which can't take it on the launch line (turn on Chat tabs,
+or create without a message). Nothing in the draft is cleared. A Session that
+resumes with a custom command can't take a first message either: with launch
+settings left alone, a default custom resume is left out when there is a
+message; a launch command you set in More options whose Settings resume template
+resumes holds Create. Launch settings left alone
+are the chosen agent's defaults; a profile sends none.
+
+**More options** starts with **Create**: a Session or a Pane (the project, base
+branch and Pane name, with the project as a chip, and a **Create pane**
+button), and Create New opens in that mode next time. Below it are the old
+dialogs' settings: for a Session, an optional **Name** (left empty, the
+Session is named from its first message), what it's for, Start pinned, Run agent in (the Run on machine's WSL distributions), and the
+launch command and behavior; for a Pane, Start pinned, Use worktree and the
+number of Panes. Sending is only on the main screen: **Back** returns there.
+The page shows no hotkey hints.
+With Profiles on, a Session is renamed by double-clicking its name in the
+window title bar (macOS, and Windows or Linux with the title bar overlay) or
+with **Rename Session…** in its sidebar row's right-click menu.
+Create New has no resume options: Pane reconnects a chat Session itself, and
+Agent Farm resumes a profile or plain Claude or Codex. A custom launch command
+takes its resume template from Settings (a saved custom command's own, or
+**Settings › AI Agents › Session defaults** for the default command).
+A project's `+` opens Create New as a Pane in that project, on this computer.
+
+Session rows show the profile's avatar at the row's left padding (a profile's
+initials on a tint, `--color-avatar-1` to `--color-avatar-8`; Claude's or Codex's
+logo for the agent on its own and for older Sessions; another agent's initial).
+A profile's SVG photo replaces the initials: yours, set in the Profiles tab
+(kept by Agent Farm in `<PANE_DIR>/agent-farm/profile-overrides/`), else the
+one its plugin ships. A Session with Panes shows its expand chevron in the avatar's place on hover or
+keyboard focus. While it works, a grey spinner sits on the right, before the
+approvals count; an idle row shows none. In All machines, Session and Pane rows
+aren't tinted in their machine's colour: each ends with the machine's mark, and
+the row's actions take the mark's place on hover.
+With Profiles off, New, the `+` and the rows are as described below.
+
+### Switch and Reload profile (Profiles on)
+
+With Profiles on, a Session's right-click menu (or Shift+F10 on its row, then →) has **Switch
+profile ›**, which lists Claude, Codex and this computer's profiles with a filter,
+and **Reload profile**, which takes the profile's saved files again. Both wait for
+the agent to finish its current reply, then restart its chat tab on the new launch
+(`ChatTabManager.relaunch`) and draw a divider in the chat where it happened,
+with the new profile's photo; replies on either side keep the photo of the profile
+that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
+
+- Between Claude profiles the switch happens at once and the conversation goes on
+  (ACP `session/load` re-reads the Session folder's instructions, the profile's
+  skills and its subagents); an Undo toast switches back. Reload always keeps the
+  conversation.
+- Between Claude and Codex, and between two Codex profiles (Agent Farm keeps a
+  Codex home per profile, so the thread can't be found under another one), Pane
+  asks first. A new conversation then starts in the Session's tab for that agent
+  and is given the old one, saved as `transcripts/<conversation>.md` in the
+  Session folder. Agents say which kind they are with the contract's
+  `chat.profileSwitchKeepsConversation`. A switch that starts a new conversation is
+  refused while the agent is still replying, since the transcript must include the
+  reply, and when the whole conversation can't be saved (a tab not loaded since Pane
+  started: open it first). An empty conversation hands over nothing, and the
+  divider says so; the new tab never reads its own earlier conversation instead.
+- The menu sends what the person saw: the Session's agent and profile, and whether
+  the switch keeps the conversation. The host refuses a switch when either changed
+  since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
+  agent the Session ran before, so a profile variant comes back too. Both commands
+  answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+- Agents and scripts on that computer run the same switch and reload with
+  `runpane sessions switch-profile --session <id|name> --profile <ref>` and
+  `runpane sessions reload-profile --session <id|name>` (MCP `sessions_switch_profile`,
+  `sessions_reload_profile`), logged with the agent as the source. The host reads
+  what the switch does itself, in place of the menu's choice, and refuses one that
+  starts a new conversation unless the caller passes `--new-conversation`
+  (`SESSION_PROFILE_NEEDS_CONFIRM`); `--expect-revision` refuses a Session that
+  changed since it was read. A lead that runs the command mid-reply restarts when
+  its reply ends, and the result says so (`applied`: `now` or `after-turn`).
+  `previous` is what to switch back to: for a Session without a profile, the
+  profile its lead tab really started.
+- A lead that runs in a terminal (Chat tabs off, or a Session that kept its
+  terminal) switches and reloads too, when it runs `agent-farm run` natively with
+  Agent Farm's own resume (T-171). Pane saves the change on the tab
+  (`pendingRelaunch`), waits for the end of the lead's turn (so a lead can switch
+  itself; `applied` is `after-turn`), then stops it as Pause does (Ctrl+C twice)
+  and starts it again. A Switch between Claude profiles restarts it as
+  `agent-farm run <profile> --snapshot <new snapshot> --resume <id> --switch-profile`
+  (Agent Farm 0.3.2): the conversation goes on under the new profile, Agent Farm
+  prints a new launch ID, and later restarts resume that ID without the flag.
+  Claude Code ignores a new system prompt on `--resume`, so Agent Farm 0.3.3
+  (which Pane bundles) hands every resumed Claude the profile's instructions
+  through a SessionStart hook, marked as replacing any earlier ones; a Reload
+  and a switch back to an earlier profile take effect the same way. A
+  Reload restarts it as `<its command> --resume <id> --reload` (without
+  `--snapshot`, which Agent Farm won't take with `--reload`; both land on the same
+  content-addressed snapshot in the Session folder). Before anything stops, Pane
+  runs `agent-farm run <profile> --snapshot <folder> --explain` and refuses a
+  profile that wouldn't start (`SESSION_PROFILE_UNSTARTABLE`). If the restarted
+  lead prints an Agent Farm `error:` line or exits within 20 seconds without
+  printing its `AGENT_FARM_SESSION_ID` line (no launch record, no saved
+  conversation), Pane puts the tab back on its old command and snapshot, runs it
+  again in the same conversation, restores the Session's profile, and logs
+  "Switch to X failed: <reason>; back on Y". Where Pane can't see the foreground
+  process (Windows and the pty host), the restart's command ends by printing
+  `PANE_RELAUNCH_EXIT=<nonce>:<code>`, so a shell failure counts as an exit too.
+  The command is written in the lead's own shell (cmd.exe and PowerShell quote
+  differently from zsh). A change saved before a quit applies at the next start;
+  the new launch ID and the end of the change are saved in one write, so a quit
+  right after never adds `--switch-profile` to the new launch. A lead with no
+  saved launch to resume refuses the change, since it couldn't keep the
+  conversation, and so does a lead that is restarting on its last change
+  (`SESSION_PROFILE_RELAUNCH`: try again once it has restarted). A switch that starts a new conversation (Claude to Codex, or
+  between Codex profiles) stays refused for a terminal lead, as does any switch of
+  a terminal that runs a wrapper, a custom resume command or WSL
+  (`SESSION_PROFILE_TERMINAL`): switch the Session to chat first, or start a new
+  Session. The menu greys out those rows and says why (`terminalLead` on the
+  Session's summary).
+- `sessions update` doesn't change a Session's profile: a `launchCommand` that runs
+  another Agent Farm profile than the one the agent starts with is refused with
+  `SESSION_PROFILE_USE_SWITCH`, naming the `switch-profile` command, and nothing
+  changes. A chat lead never reads the record's launch command again, so before
+  this the change was accepted and silently ignored. The same profile with other
+  `--arg`s is still a launch command change, and a terminal lead that
+  switch-profile can't switch (one that doesn't run through Agent Farm, a wrapper,
+  a custom resume, WSL) still takes an `agent-farm run` command as given. `sessions get` returns the profile the
+  agent really starts as `effectiveProfile` (`{ref, source}`, where `source` is
+  `agentProfile`, `lead-tab` for what its lead tab starts, or `agent` for the agent
+  on its own), and `launchCommandIgnored` (`{ref, next}`) when an older record's
+  launch command names a profile nothing starts.
+- If the agent can't load the conversation after a Reload or Switch, Pane starts
+  a new one given the transcript, and the divider says so. It never drops the
+  history silently. The transcript for that case is kept in Pane's own chat-tabs
+  folder and goes into the Session folder only when it is handed over; otherwise
+  it is deleted once the agent has started.
+- Each Session created with Profiles on gets a snapshot when it is created: Agent
+  Farm's frozen copy of every plugin installed in Pane's Agent Farm
+  (`agent-farm snapshot create --directory <Session folder>`), kept at
+  `<Session folder>/.agent-farm/snapshots/<digest>/` and saved on the Session as
+  `agentFarmSnapshot`, relative to that folder. The lead's chat starts with
+  `--snapshot <folder>` at every start, so restarting Pane doesn't change its
+  version, and every terminal and chat tab opened in the Session's Panes gets
+  `AGENT_FARM_SNAPSHOT=<folder>`, so an `agent-farm run` typed in one reads the
+  same files (not in WSL or over SSH). A tab keeps the snapshot it opened with.
+  A chat tab started from a launch link's command keeps the link's `--snapshot`.
+  A greenfield update reaches a running Session only through Reload profile or
+  Switch profile, which take a new snapshot. The lead and tabs opened after that
+  get it; agents already running keep theirs until they close. A Session whose
+  lead runs in a terminal (a promoted or resumed conversation, WSL, a wrapper or
+  custom resume command, or Chat tabs off) gets a snapshot too. A terminal lead
+  that runs `agent-farm run` restarts on the new snapshot with Reload, as above.
+  Any other terminal lead's Reload takes a new snapshot without restarting the
+  lead (`applied`: `snapshot-only`), so only tabs opened afterwards use it; that
+  lead keeps the snapshot it started with, even across a Pane restart, and its tab
+  can't be closed: to run it on the new snapshot, start a new Session. If a Reload or Switch can't save its snapshot, it changes nothing and
+  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded."). If the snapshot
+  can't be saved when the Session is created, the Session is still created
+  without one. Its activity then says "No Agent Farm snapshot", and its agents
+  read the installed plugins until Reload profile, or, for a Session whose lead
+  runs in a terminal and so has nothing to reload, until a new Session. Sessions from before snapshots
+  have none.
+- When a profile's plugin changes after a Session took it, the row shows an amber
+  dot and Reload profile is marked. For a Session with a snapshot, the dot means
+  that some plugin in the snapshot differs from the installed copy (a worker may
+  run any plugin), not only the profile's own. Only the files the plugin's Agent
+  Farm receipt lists count, as a snapshot copies only those: a cache, `.venv` or
+  `.DS_Store` beside them never marks a Session, and an edit in place does. Pane
+  re-checks the plugins every 10 seconds, whether or not anything lists Sessions.
+  The dot shows only where Reload can act on it: on a Session with a snapshot, or
+  on a chat lead's profile. A Session from before profiles refuses Reload and says
+  why.
+- When Agent Farm refuses the Session's snapshot because it was deleted, a file
+  in it changed, or a newer Agent Farm wrote it, it never falls back to the
+  installed plugins. The lead's chat stops (`CHAT_PROFILE_SNAPSHOT_UNREADABLE`)
+  with **Reload profile**, which takes a new snapshot and keeps the conversation.
+  Another tab says to reload from the lead.
+- When this computer's Agent Farm no longer lists a Session's profile (greenfield
+  0.1.0 removed most of them), neither as a profile nor as an agent a profile
+  links to (a Session started from a launch link's command runs one), or its
+  profile no longer has the Session's saved variant, the row shows a red dot, Reload profile reads
+  *profile gone* and refuses (`SESSION_PROFILE_GONE`), and Switch profile reads
+  *pick again*: the person picks a profile again. A list Pane can't read, or one with
+  nothing from the profile's plugin yet (Pane's first start), marks nothing.
+
+With Profiles off, the menu has neither item, `orchestration-sessions:switch-profile`
+and `:reload-profile` refuse (`SESSION_PROFILE_UNSUPPORTED`), Pane reads no plugin for the changed mark, and rows show no amber dot.
+A Session tab whose profile Pane chose (its creation or a Switch, saved with
+`fromSession`) starts its agent on its own, as main does; a launch command's own
+Agent Farm profile still runs. A Reload or Switch still waiting for a reply is
+dropped, and a waiting confirmation or Undo toast closes.
+No snapshot is taken, no launch gets `--snapshot`, and no tab gets `AGENT_FARM_SNAPSHOT`.
 
 **New** at the top of the sidebar opens one dialog with a Session/Pane toggle
 on top and that kind's form below. When the desktop has saved other machines,
@@ -77,21 +345,21 @@ Sessions receive independent internal owners while keeping their names, folders,
 panel IDs, saved histories, and settings. Interrupted ownership moves resume on
 startup; no transcript or workspace files are deleted by this migration.
 
-## Launch configuration and profile
+## Launch configuration and behavior
 
 Sessions use the same built-in launch presets and saved custom commands as
 ordinary project/worktree panels, including custom arguments. The application
 default seeds new Sessions. Creating a Session remembers its launch command and
 arguments for the next creation; cancelling, or a create Pane refuses, leaves that default unchanged.
 Selecting the agent default clears the remembered custom command. Each Session saves its own launch configuration
-and behavior profile. Changing defaults does not overwrite existing Sessions.
+and behavior. Changing defaults does not overwrite existing Sessions.
 Launch changes take effect on the next explicit restart.
 Use **Edit behavior…** during creation or in Session settings to open the
-separate profile editor. **Back** discards the draft; **Save behavior** applies it
+separate behavior editor. **Back** discards the draft; **Save behavior** applies it
 to the form, which is persisted when you create the Session or save settings.
 
-The command, behavior profile, and saved task context have separate purposes.
-A command selects how the agent runs; a profile describes how it should behave;
+The command, Session behavior, and saved task context have separate purposes.
+A command selects how the agent runs; the behavior describes how it should act;
 saved goals, decisions, and next actions help it respond to later user input.
 Custom commands (including Agent Farm wrappers) retain their arguments. Pane
 only adds native flags through compatible built-in adapters, an explicit custom
@@ -164,15 +432,16 @@ not stored.
 
 ## Resuming custom launchers
 
-Use **Enable custom command resume** in Session launch settings or a saved custom
-command's editor. This is an explicit contract, independent of executable names.
+Use **Enable custom command resume** in Session launch settings (Settings › AI
+Agents › Session defaults, or the Create Session dialog with Profiles off) or a
+saved custom command's editor. This is an explicit contract, independent of executable names.
 Agent Farm is the one exception, described in [Agent Farm](#agent-farm) below.
 Choose a session ID source and provide first-launch and resume templates:
 
 - **Claude:** Pane allocates a UUID and resumes it only when its transcript exists.
 - **Codex / Cursor:** Pane captures the native resume ID from terminal output.
   OpenCode does the same without this setting (see
-  [Launch configuration and profile](#launch-configuration-and-profile)); OpenCode
+  [Launch configuration and behavior](#launch-configuration-and-behavior)); OpenCode
   Sessions refuse custom command resume.
 - **Pane allocates an ID:** for other CLIs that accept a caller-provided ID.
 - **CLI reports its ID:** the CLI or wrapper prints a standalone newline-terminated
@@ -260,6 +529,62 @@ out of Pinned until it is restored. RunPane can set the same preference with
 `isPinned` (default false), and update JSON accepts it without changing the
 preference when omitted.
 
+**Arrow keys open chat Sessions** (Settings > Shortcuts, on by default). With a
+Session row focused, **↑** and **↓** show each chat Session as the cursor reaches
+it, and keyboard focus stays in the sidebar. A Session shown before paints at
+once; one not opened since Pane started shows its newest messages as they were
+saved, without starting its agent. The cursor *settles* when it rests on a row
+for a second, or you press **Enter** (which also moves focus into the message
+box), **Space**, start typing, or click into the Session: only then is the
+Session selected and its agent started. Passing over a Session never starts its
+agent or resumes a paused one; Enter or a click resumes it when **Resume a
+paused Pane when you open it** is on. In the **All machines** view this
+computer's Session rows work the same way. The rows of your other machines
+(those this computer mirrors: see the desktop mirror below) show their Session
+at once too, read-only and without switching the window: the header says
+**On** *machine*, its tabs are listed but not usable, and the message box reads
+"Type to continue on *machine*". The chat paints from the mirror (its newest 30
+messages); once the cursor stays about 150 ms, one read of that machine
+(`orchestration-sessions:peek`, which starts nothing) brings its newest 200
+messages, and while it is shown the chat follows that machine's chat events for
+it alone. If its live events skip ahead of what is held (a gap, or its agent
+starting a new run there), one more read of that machine catches it up, with the
+events that arrive meanwhile applied on top. **Earlier messages** reads older
+messages from that machine (`chat-tab:history`, which starts nothing). On a
+chat that machine hasn't run since it started, only its saved window is there:
+the host answers `unavailable` (asked with `{ withStatus: true }`; an older
+desktop still gets the plain list), and the button gives way to "Older messages
+load once this chat is opened on *machine*", asked again only once the chat runs. These
+reads (`peek` and `chat-tab:history`) are served only for your own machines.
+A Session the mirror doesn't hold (just created, or one whose agent runs in a
+terminal) shows its name at once and fills from that same one read.
+An offline machine's Session shows what it last sent, with an **Offline · last
+seen** *time* chip and a note in place of the message box; while the mirror
+catches up after a reconnect, the header says **Updating from** *machine*; and
+a chat its host can't read yet says its messages load when it is opened there.
+Typing into that message box (or on the row), pressing Enter, clicking into the
+Session, or resting on its row for a second **engages** it: the window switches to
+that machine and opens the Session there. Arrow keys, shortcuts and Escape don't
+engage, and an arrow press cancels a rest that hasn't ended or a switch still
+running, so the window stays where it was. While the switch runs, the mirrored
+view stays on screen (the sidebar marks its row) and keeps taking text; once the
+chat there shows, what you typed moves into its own message box, once, and an
+Enter pressed meanwhile sends it there once. If the switch fails, the text stays
+in the box with the reason; an offline machine refuses with its offline reason
+and switches nothing. A rest alone keeps a paused chat there paused until you
+type, press Enter or click, as on this computer. A teammate's machine,
+or one that isn't mirrored, keeps Enter (the cursor stops on its rows). The same
+holds whichever machine the window shows: after an engage moves the window to
+another machine, that machine's rows show from its own Sessions, and this
+computer's and your other machines' rows show read-only as above, until a rest,
+Enter, typing or a click engages one. Sessions whose agent runs in a terminal,
+and Pane and project rows, keep Enter. With the setting off, the arrows only
+move the cursor.
+
+While the cursor only passes over a chat, it draws the newest 30 messages, so a
+held arrow key never waits on a long chat; the rest of what it holds draws once
+the cursor stays.
+
 Drag a Session up or down in Pinned, in Sessions, or in the compact rail to
 change its place; a line shows where it will land. With a Session row focused,
 **Alt+↑** and **Alt+↓** move it one place and a screen reader hears its new
@@ -271,6 +596,45 @@ start at the top. A host that has never saved an order lists Sessions newest
 first. A host running an older Pane cannot save an order: the list snaps back
 and the error says to update Pane on that host. Dragging a Session onto the
 workspace still tiles it.
+
+A Session's name is bold while its agent has a message you haven't read: its
+own agent finished a turn with text you can read, after you last opened the
+Session. That counts whatever started the turn (you, a worker's report, a
+`[From Pane …]`, watcher or Autopilot line). A turn that ends with no message
+(tool calls only, progress text followed by a tool call, or an empty reply to a
+watcher wake) does not bold it. Pane lines (status, approvals, to-dos,
+`[From Pane …]` messages), worker tabs and your own messages never bold it by
+themselves.
+
+Opening the Session clears the bold, and so does reading it beside its approval
+in Approvals, or coming back to the window while it is on screen. A reply that
+arrives while you are looking at it is read at once. A hover preview doesn't
+count as reading.
+
+How Pane knows a turn ended with text:
+- A chat Session checks the turn's last reply as the turn ends.
+- A Claude or Codex terminal Session reads the agent's own transcript, split
+  into turns at its own prompts (typed, queued or a task notification). Pane
+  judges the turns finished since it last looked, by the order of the rows, not
+  the clock: a turn still working never counts, and an empty turn never takes
+  the next turn's reply. If the transcript lands a moment after the turn ends,
+  Pane reads it again for a few seconds, and a reply counts only once a second
+  read agrees. With no transcript, the turn doesn't bold the Session. Pane saves
+  where it stopped reading with the Session, for each of the last 8 transcript
+  files, so a restart, or going back to an earlier conversation after `/clear`,
+  picks up there. A transcript made since Pane started and not read before (a
+  new Session, or an agent relaunched without resuming) is read from its start,
+  so its first reply bolds. Otherwise, when Pane has no such place (an older
+  transcript, one rewritten or replaced, or one it read earlier but no longer
+  keeps a place for), it starts at the transcript's end and counts nothing until
+  the agent's next turn: resumed history never bolds a Session.
+- Any other terminal agent has no transcript Pane can read, so each of its
+  finished turns counts as a message. That is a known limit.
+
+The Session's host keeps the order of its last reply and your last view, so the
+clock never decides: a reply in the same second as a view, or after the clock
+was set back, still reads right. The mark survives a restart and reads the same
+in This Mac and All machines.
 
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement
@@ -293,8 +657,9 @@ adding Panes, or `runpane` focusing one of its Panes leaves it collapsed. Each
 device remembers the Sessions you opened, separately for each host: the
 desktop in its own settings, the remote web app (PWA) in browser storage
 (`pane.remotePwa.expandedSessions@<host id>`). Opening a Session under Pinned
-opens it under Sessions too. The native iOS and Android app does not follow
-this yet: its Sessions start expanded and it forgets on restart.
+opens it under Sessions too. The native iOS and Android app keeps them in one
+file per host in its cache folder (`open-sessions/`), and Home and its Sessions
+screen share them.
 Child Pane rows are indented beyond the Session chat icon and keep the ordinary
 Pane actions. Create Pane, opened while a Session is showing, has an
 **Add to <Session>** checkbox, on by default, that files the new Pane under that
@@ -367,12 +732,21 @@ until its agent works again. The row under the Inbox counts the hidden Panes
 ("3 running · 1 idle") and **Show all** lists every Pane. Pinned rows are
 unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
-The right sidebar has Overview, Files, and Changes tabs. When the Session
+Every Session opens with a split view: the conversation on the left and, on
+the right, the **Overview** tab first, before any page, file or browser tab
+opened beside the chat. A Session with no split yet gets one; an existing
+right split gains Overview as its leftmost tab and keeps the tab that was
+selected there. Overview can be dragged like any tab and stays where you put
+it on this computer, but it has no close button. **To-dos** comes right after
+it, the same kind of permanent tab: the to-dos this Session asked for, with an
+amber count while one of their approvals waits on you (see
+[In a Session](TODOS.md#in-a-session)). A `pane://open?session=` link
+opens the Session with Overview selected. When the Session
 folder holds a status page at `session/index.html` (an orchestrator renders it
 there from a status JSON with the `orchestrate-sessions` skill's bundled
 renderer), Overview shows that page under a header with the Session name, Rename,
-**Open beside chat** (the page full-size in the split, in the tab already
-showing it) and **Show Session details** (the record described next). Pane checks for
+**Open as a browser tab** (the page in a browser tab beside chat, in the tab
+already showing it) and **Show Session details** (the record described next). Pane checks for
 the page each time the Session refreshes. Links in the page to
 `pane://open?pane=<id>&panel=<id>` open that tab and show its oldest waiting
 question in Approvals, as Open in Pane does; other links open as a browser tab beside chat. A client connected to
@@ -386,7 +760,8 @@ machine ([workers on another machine](RUNPANE_WORKSPACES.md#workers-on-another-m
 shows "On <machine>" with its tabs' states as that machine reports them, or
 "unreachable" when it doesn't answer, or "needs a Pane update" when its Pane is
 too old to report here; its card is read-only and opens from All machines. Agent state changes stay out
-of Activity; the status dot shows them. Files browses the Session workspace.
+of Activity; the status dot shows them. The right sidebar has Files and
+Changes tabs. Files browses the Session workspace.
 Changes summarizes the Session's Panes and opens a Pane for detailed review. The upper-right sidebar
 button shows or hides the selected tab. A single Session uses two rows at the
 top: the window title bar shows its name and controls, and the tab strip sits
@@ -445,35 +820,151 @@ replace an unrelated selection.
 ### Move a Session to another machine
 
 Right-click a Session, or use its ⋯ button, and choose **Move to machine…** to
-continue it on another machine. The dialog lists your Tailscale machines
-running Pane, except the one the Session is on, and your teammates' machines
-running Pane, shown with the owner's login after the name. A teammate's machine
-is a target only when its owner set Who can connect to Everyone on tailnet.
-Machines Pane can't reach, or that accept only their owner, are shown disabled
-with the reason. If none can be reached, it says so:
-open Pane on the other machine, or sign in to Tailscale. While you view a host
-connected with a pairing code rather than over Tailscale, the item is disabled,
-because Pane can't tell which machine that is. In All machines, the same item
-is in each Session's menu and moves the Session from its own machine, without
-switching to it; it is disabled, with the reason, while that machine isn't
-connected or was paired with a code. Choosing a machine
-sends the Session's agent a prompt to hand the Session off with
-[`runpane handoff`](RUNPANE_WORKSPACES.md#hand-a-task-to-another-machine) and
-the `handoff` skill.
+carry the whole Session to another of your machines: every Pane on its branch
+with its uncommitted work, every tab and its conversation, and the Session
+folder. It carries on there from where it is now, with the same Session, Pane
+and tab IDs.
 
-The agent writes a handoff note, and handoff creates a Session on that machine
-with the same name (numbered "<name> 2" if the name is taken), goal and agent.
-Its next action is to read the note, which handoff saved in that machine's
-`~/.pane/handoffs/`. When the new Session uses the same agent, the conversation
-moves too: its agent session's files are copied to that machine, and the new
-Session resumes that conversation when you first open it. Check that it shows
-the last message, and if that is unclear, ask it what it was last working on.
-With a different agent, or `--note-only`, only the note moves and the new
-Session starts fresh from it. Like every Session, it waits for your first
-message: switch to that machine, open the Session, and send "continue". The
-Session folder and its Panes stay where they are, and the original Session is
-not archived; archive it from the same menu when you are done with it, which
-also archives its Panes on this machine.
+The dialog lists your Tailscale machines running Pane, except the one the
+Session is on. Your teammates' machines are listed but disabled: a whole
+Session moves only between your own macOS and Linux machines, so for a teammate
+use **Hand off with a note…** (below). Machines Pane can't reach, or that run a
+Pane too old to receive a Session, are disabled with the reason. While you view
+a host connected with a pairing code rather than over Tailscale, the item is
+disabled. In All machines, the same item is in each Session's menu and moves
+the Session from its own machine without switching to it.
+
+Choosing a machine runs the checks at once, and nothing is paused until they
+pass:
+
+- each repository the Panes use is on that machine, matched by its remote.
+  A missing one offers **Clone**, to the same place under your home folder;
+- no branch there has commits this machine doesn't have, and none is checked
+  out in another folder there;
+- each agent the tabs use is installed there, with a warning naming both
+  versions when it is older there. Agent Farm profiles must be installed there
+  (a different version warns), and **Trust** runs `agent-farm workspace trust`
+  for a repository Agent Farm doesn't trust there yet;
+- project environment variables set here but not there are listed by name
+  (values never travel; Pane secrets sync on their own).
+
+A to-do's own Session never moves: its to-do stays on this machine, and the
+same number names a different to-do there, so the check blocks it
+(`ERR_MOVE_TODO_SESSION` from a start). A Session arriving from an older Pane
+keeps no to-do number.
+
+**Move** then stops each tab as soon as its turn ends. A tab whose agent is
+only waiting in `runpane watch` counts as idle and stops at once. The dialog
+lists the agents still working; **Stop now** interrupts them, and they pick up
+the interrupted turn on the other machine. A stopped tab shows "Moving to
+<machine>" and refuses input, including messages and Notify answers, until the
+move is done. Run scripts stop too. **Cancel move** restarts everything here,
+unchanged.
+
+Pane then packs, sends and rebuilds the Session:
+
+- each Pane's branch travels as a git bundle with the commits its origin
+  lacks, plus a snapshot of its staged, unstaged and untracked work. The other
+  machine creates the worktree on the same branch (upstream set when origin has
+  it), puts the work back so staged stays staged, checks it, then runs the
+  Pane's normal setup. Ignored files such as `.env` or `node_modules` aren't
+  copied; setup rebuilds them there, and the done screen lists what stayed
+  behind on this machine;
+- conversations (Claude, Codex and Cursor tabs, and chat tabs) are copied byte
+  for byte into that machine's agent stores, never edited. A copy there that was
+  continued after an earlier move is never overwritten: the move stops instead;
+- the Session folder is copied with its text files rewritten for that machine's
+  paths. `moved.json` in the folder records the path map, for anything that
+  still names the old paths (conversation history keeps them). Agent Farm's
+  rebuilt launch bundles (`.agent-farm/generated/`) stay behind; its snapshots
+  (`.agent-farm/snapshots/`) are copied byte for byte, so the Session runs the
+  same profile files on that machine until Reload profile. The other machine
+  checks each snapshot against its own checksums. One that doesn't arrive intact
+  fails the move (`ERR_MOVE_SNAPSHOT_UNREADABLE`), and nothing changes on this
+  machine. The check before the move accepts a tab's Agent Farm profile that the
+  snapshot holds even when that machine hasn't installed its plugin, and blocks only
+  a profile that neither the snapshot nor that machine's plugins hold (with
+  Profiles off there, only the installed plugins count). A tab started from a launch
+  link's command keeps its `--snapshot`, which a restore replays before Agent Farm's own
+  record, so the move points it at the moved folder, quoted as one word for that machine;
+- a browser tab previewing a file (`runpane panels open --file`) moves when
+  the file moved with the Session: in one of its worktrees or its Session
+  folder, and there on the other machine. It opens the file at its new path
+  there. Any other preview (a file elsewhere, an ignored file, one that's
+  gone) stays behind, and the done screen names each and why. A preview
+  never stops the move;
+- terminal tabs keep their scrollback;
+- waiting approvals move with the Session, dismissed ones too. Stopping the
+  tab that asked doesn't end them; they leave this machine's Approvals when the
+  move packs and show in Approvals on the other machine once it starts there.
+  An answer there is typed into the asking tab (`answer: Q-n → …`), and a
+  worker's question moves with its inbox item, so `runpane inbox ack` and its
+  decision work there. A card answered while the move stops the tabs stays here
+  with its answer, and the done screen names it so you can tell the agent. The
+  check holds the move for an answer still in its few-second Undo hold, and for
+  a secret, lease or permission prompt, which can't move.
+
+Until it starts, the Session shows as "Arriving from <machine>" there. Once
+this machine has frozen its copy (shown as "Moving to <machine>"), the other
+machine starts each tab that was running on its conversation. The orchestrator
+and each agent that was working get one line saying the Session moved, the
+path map, and to restart their servers and watches. A tab that can't resume
+shows the problem there; the move isn't undone.
+
+This machine then archives the Session as "Moved to <machine>", with its Panes
+archived and their worktrees removed. The uncommitted work stays in each
+repository (`refs/pane/move/<pane id>`), and the ignored files that stayed
+behind move into the repository's `.git/pane-moved/<pane id>/` first, so
+**Restore here** from the archived list brings back the Session and its Panes
+with their work and those files while the archive lasts. Restore only when the other machine no longer runs it. Moving the
+Session back later replaces that archived copy, but only once the move back
+succeeds: until then its tabs, history and terminal output wait out of sight,
+and a failed move back leaves the archive as it was. If a Pane's ignored files
+can't be set aside, that Pane stays here, paused, with its worktree, and the
+summary says which files wait where.
+
+If anything fails before the other machine starts the tabs, it removes
+everything it set up, this machine restarts the tabs and removes the snapshot
+refs the move made (putting back an earlier move's, kept for Restore), and the
+dialog says what happened and what to fix. The other machine writes down how to undo each step
+as it takes it, so that clean-up also happens if Pane there quit partway
+through: when it starts again, it removes the Panes, worktrees, tabs,
+conversations and arriving Session it made, and puts back what it had replaced.
+Clean-up undoes the newest step first and stops at a step that fails, so an
+older step never puts something back that the failed one still has to remove.
+That step is retried (a permissions or disk problem), and after five tries Pane
+there shows one notice naming what was left and how to fix it. After the freeze, the other machine records
+its one decision on disk before acting on it: that the move started there, or
+that it was rolled back and can never start. This machine keeps the Session
+paused as "Moving to <machine>" and keeps asking until it hears that decision,
+also after either Pane restarts: it asks again to start while the other machine
+says the move is set up but not started (a lost message, or a restart there),
+retires its copy once the move started there, and runs the Session here again
+only once the other machine confirms it rolled the move back. A start cut short
+by a restart there finishes on its own when that Pane starts again. While the
+other machine doesn't answer, or can't say, the Session stays paused here, so it
+never runs twice, and the dialog says which: not answering means open Pane
+there; answering without a decision (including an error from Pane there, such
+as a record it can't read) means check the Session there. A record
+there that can't be read counts as no answer, never as a roll-back. **Check
+again** asks at once, and retries a start that failed
+there before any tab started.
+
+Not moved: secret values and keychain items, running processes (restart them
+there), Agent Farm telemetry, and conversations of agents whose sessions aren't
+plain files (an OpenCode tab starts fresh).
+
+**Hand off with a note…** in the same dialog keeps the older way: it asks the
+Session's agent to write a handoff note and run
+[`runpane handoff`](RUNPANE_WORKSPACES.md#hand-a-task-to-another-machine) with
+the `handoff` skill. That suits a single task, another agent, or a teammate's
+machine. Handoff creates a Session on that machine with the same name (numbered
+"<name> 2" if the name is taken), goal and agent, whose next action is to read
+the note in that machine's `~/.pane/handoffs/`. With the same agent, the
+agent session's files are copied too, and the new Session starts on that
+conversation right away; check that it shows the last message. With a
+different agent, or `--note-only`, only the note moves. The Session folder and
+its Panes stay where they are, and the original Session is not archived.
 
 ## Bring your existing sessions into Pane
 
@@ -684,13 +1175,49 @@ Every skipped Pane has a `skipped.code` and a message with the next step.
 `--remove-worktree` also removes adopted worktrees; local branches are always
 kept. Run it with `--dry-run` first.
 
+### To-dos in a Session
+
+Every top-level [to-do](TODOS.md) you start gets its own Session, named
+"T-41 · Title" and kept out of the sidebar, with its own orchestrator. Its
+sub-to-dos stay in that Session. The generated instructions (the Session
+folder's `AGENTS.md` and the `pane-orchestrator` skill, from `todosSection()`
+in `main/src/services/sessionTidyRules.ts`; the bundled `pane-orchestration`
+skill says the same in its own words) make the to-do list the orchestrator's
+work list:
+
+- It creates to-dos and sub-to-dos as soon as work exists (`runpane todos
+  create`, `--parent T-n`), assigns each sub-to-do to the worker tab doing it
+  (`runpane todos assign T-n --panel <tab-id>`), and keeps an agent working on
+  every in-progress to-do until it is ready for review.
+- It follows the attach rule, which a test checks word for word in each of
+  those instructions and in the `runpane` and `pane` skills: "Attach every
+  plan, mock-up, design, PR, findings file and decision page you produce or
+  rely on, as soon as it exists. Read a to-do's attachments before you start
+  on it."
+- It asks the to-do's requester first (`runpane todos ask`: plain text in an
+  agent requester's tab, never an approval), then the person with
+  `--todo T-n`; its workers ask it with `runpane report --state blocked
+  --todo T-n`. It replies in the to-do's chat with short summaries
+  (`runpane todos comment`, at most 2,000 characters).
+- When every done-when check is met it runs `runpane todos review`; after the
+  person's Accept it does the wrap-up (merging only if asked, cleanup,
+  `runpane todos archive`) and runs `runpane todos done`.
+- An agent start refused with `machine_busy` means wait: Pane types
+  "Capacity is back" into its tab.
+
+The orchestrator's watch keeps its workers moving as before. Pane's
+[supervisor](TODOS.md#the-supervisor) keeps the orchestrator moving, and on
+launch restarts the orchestrators and assigned tabs of in-progress to-dos.
+
 ### Keeping a Session tidy
 
 The generated Session instructions have their own "Keep the Session tidy"
 section (`main/src/services/sessionTidyRules.ts`, used by the Session folder's
 `AGENTS.md` and the generated `pane-orchestrator` skill; the bundled
 `pane-orchestration` skill carries the same rules). The orchestrator cleans up
-as it goes without asking, and says in one line what it closed or archived:
+as it goes without asking, and says in one line what it closed or archived.
+In a to-do's own Session, `runpane todos archive T-n` after the person's
+Accept archives its Panes with the same checks:
 
 - It keeps one status document at `session/index.html` in the Session folder,
   updated in place, which the Session's Overview tab shows (it never opens it
@@ -789,7 +1316,7 @@ write it; the orchestrator is its only writer. What each built-in template gets:
 | --- | --- |
 | Claude Code (`claude --dangerously-skip-permissions`) | Pane adds `--settings '{"permissions":{"additionalDirectories":["<folder>"],"deny":["Edit(/<folder>/**)"]}}'`. `additionalDirectories` (like `--add-dir`) makes the folder a working directory, which grants read and write; an `allow` rule alone does not lift `blockReadsOutsideWorkingDirectories`. The `Edit` deny rule takes the file tools' write access back (it covers Write too; Claude ignores `Write(path)` rules). Under bypass permissions Bash can still write anywhere, so the read-only rule is a guard, not a sandbox. The folder's `CLAUDE.md` is not loaded. Not added on Windows. At launch Pane merges this value into the tab's one settings file ([Claude's own prompts](PANE_NOTIFY.md#claudes-own-prompts)). |
 | Codex (`codex --yolo`) | Nothing to add: `--yolo` runs without a sandbox, and every Codex sandbox mode reads the whole disk. Codex's `--add-dir` grants write access, so Pane does not pass it. |
-| Cursor, OpenCode, Pi | Only `PANE_SESSION_DIR`. |
+| Cursor, OpenCode, Pi, Antigravity | Only `PANE_SESSION_DIR`. |
 | `--tool-command` wrappers (agent-farm) and custom commands | Only `PANE_SESSION_DIR`; the wrapper maps it to its harness's flag. |
 
 The flag is fixed when the tab is created: a tab opened before its Pane was
@@ -865,8 +1392,8 @@ The daemon and Electron IPC channels are:
 `orchestration-sessions:list`, `orchestration-sessions:select`,
 `orchestration-sessions:create`, `orchestration-sessions:get`,
 `orchestration-sessions:update`, `orchestration-sessions:archive-preview`, `orchestration-sessions:archive`, `orchestration-sessions:reorder`, `orchestration-sessions:set-agent`,
-`orchestration-sessions:associate`, `orchestration-sessions:detach`, and
-`orchestration-sessions:overview`.
+`orchestration-sessions:associate`, `orchestration-sessions:detach`, `orchestration-sessions:overview`, and
+`orchestration-sessions:snapshots`.
 
 Selectors accept a stable Session ID or an exact Session name. Phone apps
 released before chat tabs crash on a tab kind they don't know, so clients that
@@ -875,7 +1402,132 @@ show chat tabs pass `{ chatTabs: true }` as a second argument to
 (desktop, the PWA and current phone apps do). For any other client, `create`
 starts the orchestrator in a terminal, `get` of a Session whose orchestrator is a
 chat tab fails with `CHAT_TAB_CLIENT_OUTDATED`, which says to update Pane on the
-phone, and `panels:list` leaves chat tabs out. The existing
+phone, and `panels:list` leaves chat tabs out.
+
+`orchestration-sessions:list`, `:select` and `:reorder` take `{ summary: true }`
+as their last argument. The answer then leaves each Session's `activity` log and
+`profile` out, which are most of a record's size: on one machine with 123
+Sessions the list fell from 4.5 MB to 262 KB. The sidebar, the All machines feed,
+a host switch and the phone ask for it; `get` and `overview` still carry the
+full record. A host older than this ignores the argument and sends full records.
+Desktop requests to another machine also ask for gzip, and the host compresses
+answers of 1 KB or more.
+
+`orchestration-sessions:snapshots` serves host snapshots, which let the owner's
+other machines show a chat Session ahead of opening it. There is one snapshot
+per unarchived chat Session. It holds:
+
+- the summary record, without its launch settings (`launchCommand`,
+  `customResume`, `openingPrompt`, `profile`);
+- its chat and terminal tabs, as names and kinds only, with the few state
+  fields a Read only device sees. No terminal screen, launch input, selection
+  or file content leaves the machine, and other kinds of tab are left out;
+- the stored layout;
+- the chat view with its newest 30 messages.
+
+Any string over 4 KB outside a message's own text is replaced in place by
+`{ omitted: { field, length } }`. That covers an image's `data`, a `data:` URI,
+a resource's `blob` or `text`, a tool's input or output, a waiting approval's
+tool call and a question's form.
+
+Each snapshot has a `revision` that rises on any change to the record (except
+order and selection), the tabs, the layout or the chat.
+
+The request is `{ since?, epoch?, held? }`. The answer lists every snapshotted
+Session id, the snapshots newer than `since`, and the `revision` and `epoch` to
+send next time. `held` maps a Session id to the `{ generation, count, revision }`
+of the messages the caller already has. Only messages added or changed since
+that transcript revision are sent, including an earlier tool call that
+finished later. The host sends the whole window when it can't tell what
+changed.
+
+`epoch` names the host's run. An answer from another run, such as after a
+restart or with the clock set back, has `since` and `held` ignored, so every
+Session is sent whole.
+
+After a restart, a chat whose agent hasn't run yet carries the newest window
+the host saved beside the tab (`recent.json`, as a read that starts nothing
+shows it), so a cold host's snapshots have their messages without starting
+any agent. Only a chat with no saved window (never written, or saved for
+another conversation) has no `chat.transcript`, `messageCount` 0 and
+`transcriptUnknown: true`, which means "not known yet", not "empty". Once the
+chat is opened there, its snapshot's revision rises and carries its messages.
+
+A change also sends `session-snapshot:changed` `{ sessionId, revision }` on the
+event stream, at most once a second per Session. Reading creates no tab and
+starts no agent. Only the owner's own devices get an answer; teammates and Read
+only devices are refused with `SESSION_SNAPSHOTS_OWNER_ONLY`.
+
+The desktop keeps a mirror of these snapshots for each of the owner's other
+machines (`main/src/services/machineMirror.ts`). Each machine has a folder,
+`<PANE_DIR>/machine-mirror/<machine id>/` (0700), holding an `index.json` and
+one `<session id>.json` per Session (each 0600, written to a temporary file
+and renamed; at most one save every 2 s per machine, the index last). Main
+keeps every machine's index in memory (each Session's revision, size and held
+window) and the 30 Sessions read or changed most recently, across all
+machines; any other Session is read from its file (under 10 ms for 100 KB).
+It reads `snapshots` once when a machine connects or resyncs, then after its
+`session-snapshot:changed` notices, batched for 250 ms. Each read sends back
+`since`, `epoch` and `held`, so only changed messages cross. A machine stays
+at 25 MB at most; when it is over, the Sessions changed longest ago (lowest
+snapshot revision) are left out first.
+
+Only the person's own machines are mirrored (D-500). A saved computer is
+theirs when its Tailscale owner, as this computer's Tailscale reports it, is
+this computer's own Tailscale login. That is checked each time a connection
+starts on, or moves to, one of the computer's Tailscale routes, where
+Tailscale itself names the peer, and saved on it as `mine: 'tailscale'`. A
+Tailscale name a host reported about itself is never trusted on its own. On a
+connection over Same network or the relay, which are pinned to the computer's
+relay key, a side check makes one short read over each of its Tailscale routes,
+through this computer's Tailscale (`computers:routes-report`, as this
+computer's login). Only a machine there that holds the same relay key is the
+one connected, so only its Tailscale owner sets or clears the mark. It runs
+once per connect while the computer is unmarked (backing off after one that
+proved nothing, up to an hour) and once a day after a result either way. When
+Tailscale here can't say, the last result is kept.
+
+The mark is bound to the relay key of the machine it was proved for
+(`mineRelay`): read with `computers:routes-report` over the proving Tailscale
+connection, or the key the side check matched. While connected, it counts on a
+Tailscale route (checked by name on every connect) and on a Same network or
+relay route only when that route is pinned to the same key; on any other key or
+route the machine is not mirrored until proved again. While offline the mark
+stands, so the saved copy stays. A Tailscale route a host reports under a name
+another saved computer already has is refused, unless the name is the
+reporting computer's own: it is proved yours for the key its route is pinned
+to, or a read over Tailscale finds that same key at the name (a read that
+fails is not repeated for that name and key for a day). Then the other
+record's routes under it that a host reported are dropped; a route the person
+or this computer saved stays, and no record is deleted. A machine with no
+Tailscale name here (relay only, say) or owned by another login is not
+mirrored. **This is my computer** in Settings › Remote Access › Computers
+(`mineOverride`) wins over the check both ways: on mirrors the machine, off
+never does; **Use Tailscale** goes back to the check. The host's
+`SESSION_SNAPSHOTS_OWNER_ONLY` check stays as a second layer.
+
+Some machines are never copied, and their folder is removed:
+- a machine that is not the person's own (see above);
+- a machine this computer only watches (a Read only token), whatever the
+  switch says;
+- a machine whose host answers `SESSION_SNAPSHOTS_OWNER_ONLY` (tried again on
+  its next connection);
+- a machine that is forgotten;
+- a machine not seen for 30 days.
+
+A Session whose file is lost or unreadable is never rebuilt from a delta:
+its held window is dropped and the next read lists every Session again, so
+the host sends that one whole. At start, index entries whose file is missing
+are dropped the same way.
+
+A snapshot marked `transcriptUnknown` (its host restarted, hasn't run the
+chat's agent since and saved no window for it) keeps the messages and count the mirror already holds, in
+any host run, until a snapshot with a transcript arrives. A machine whose Pane
+has no snapshots (`ERR_HOST_OUTDATED`, or `ERR_UNKNOWN_CHANNEL` from an older
+host) is left alone until it reconnects. Each machine's state is `live`,
+`catching-up` or `offline`, with `lastSeenAt`.
+
+The existing
 `pane-chat:*` channels remain compatibility endpoints for the imported legacy
 conversation.
 
@@ -890,6 +1542,8 @@ runpane sessions update --session <session-id-or-name> --from-json <path|-> --js
 runpane sessions pin --session <session-id-or-name> --json
 runpane sessions unpin --session <session-id-or-name> --json
 runpane sessions set-agent --session <session-id-or-name> --agent <agent> --json
+runpane sessions switch-profile --session <session-id-or-name> --profile <ref> [--new-conversation] --json
+runpane sessions reload-profile --session <session-id-or-name> --json
 runpane sessions associate --session <session-id-or-name> --pane <pane-id> --json
 runpane sessions detach --session <session-id-or-name> --pane <pane-id> --json
 ```
@@ -1085,18 +1739,26 @@ every Pane in it. Pause leaves a chat tab running: the result counts it in
 `chatIdleReleaseMinutes` (30 by default), outside the Pane on screen and never
 while it works, holds a queued message or waits on the person. Opening the tab
 or sending it a message resumes it in its conversation, and it reports no
-`panel.paused`. A Session whose orchestrator is a chat tab therefore never reads as paused.
+`panel.paused`. A Session whose chat auto-pause paused reads as paused (its row
+shows the pause mark) once every Pane in it is paused too, and `runpane
+sessions resume` or **Resume** starts its chat again. Resting the sidebar
+cursor on it shows it without resuming it; Enter or a click resumes it.
 A paused terminal tab stays stopped through clicks, app restarts and updates until
 `runpane panels resume --panel <panel-id>`, `runpane panes resume --pane
 <pane-id> --yes` or `runpane sessions resume --session <session-id>` restarts
-it in its conversation. The watch reports each paused tab once as
+it in its conversation. A tab held by a
+[Session move](#move-a-session-to-another-machine) is the exception: only the
+move starts it again. While it is held, submitting to it and resuming it are
+refused with `ERR_SESSION_MOVING` until the move finishes or is cancelled, or
+the Session is restored here. The watch reports each paused tab once as
 `panel.paused` (`PAUSED <pane-name> pane <pane-id> panel <panel-id>`) and each
 resumed one as `panel.unpaused` (`UNPAUSED ...`), followed by its usual ready
 signal. An orchestrator leaves paused workers paused unless the person asks.
 Any other start of a paused terminal tab (opening it, a retry, another machine)
 fails with `ERR_PANEL_PAUSED` and starts nothing.
 `runpane panes list --json` reports each Pane's `paused` mark (`{ at, by:
-"manual" | "auto", idleHours? }`) and `inactiveSince`, the latest terminal
+"manual" | "auto" | "move", idleHours?, machine?, arriving?, interrupted? }`;
+`machine`, `arriving` and `interrupted` come only with `move`) and `inactiveSince`, the latest terminal
 output or input or chat agent activity in its tabs or the last time the person
 selected it;
 `runpane panels list` reports each tab's `paused`.
@@ -1490,11 +2152,16 @@ default), a Session has one voice to the person: its orchestrator.
   `--questions` (checked as `runpane notify` checks them) first. A question
   that ends with options in brackets ("(A / B)") and has no buttons from
   either source is refused with `ERR_REPORT_PACKED_OPTIONS`, showing nothing.
+  A bracketed unit with a spaced slash ("(requests / second)") reads as
+  options too; word a value's unit as prose ("in requests per second") or
+  drop the spaces ("(requests/second)").
   From a JSON status file or a bare `needs_you`
   block, the card takes its question and `why` as
   context, its question's `options` as answer buttons (a `(recommended)`
   suffix marks the recommended one; several questions get an answer box), and
-  its `files` as links (past six, the card names the rest). When the journal
+  its `files` as links (past six, the card names the rest), and its `compact`
+  (`{"headline": "…", "subhead": "…"}`) and each option's `short` as the
+  phone text ([docs/PANE_NOTIFY.md](PANE_NOTIFY.md), Phone text). When the journal
   cut the summary short, Pane reads the first 256 KB of the status file itself
   (a regular file holding JSON), so a long `needs_you` keeps its buttons and
   links; a `needs_you` past 256 KB gets none, and `runpane report` warns the
@@ -1668,7 +2335,7 @@ Both halves stay fully live. A tile that is not focused keeps its agent running
 and its output streaming; nothing is throttled or suspended, so a Session you
 are watching out of the corner of your eye is the same Session you were just
 typing in. Each tile keeps its own tab splits, its own Terminal dock, its own
-Files and Changes sidebar, and its own navigation.
+Files, Changes and To-dos sidebar, and its own navigation.
 
 The focused tile's Session is the selected one: its title row carries the focus
 ring, and clicking a Session in the sidebar focuses its tile when it already has

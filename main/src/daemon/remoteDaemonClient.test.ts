@@ -37,12 +37,14 @@ function createFakeHost() {
   let hostDown = false;
   let tunnelDown = false;
   let ready = '{"replay":"none"}';
+  let roundTripMs = 0;
   let invokeHandler: (body: { channel: string; args: unknown[]; requestId?: string }) => Response | Promise<Response> = () =>
     Response.json({ ok: true, result: null });
 
   const fetch = vi.fn(async (url: string, init?: RequestInit): Promise<Response> => {
     requests.push({ url, init });
     const path = new URL(url).pathname;
+    if (roundTripMs) await new Promise(resolve => setTimeout(resolve, roundTripMs));
     if (hostDown) throw new TypeError('Network request failed');
     // Like a VPN tunnel still coming back after sleep: the request goes nowhere, even once the tunnel returns.
     if (tunnelDown) {
@@ -89,6 +91,8 @@ function createFakeHost() {
     hangEvents(hang: boolean) { hangEvents = hang; },
     goDown(down: boolean) { hostDown = down; },
     dropTunnel(down: boolean) { tunnelDown = down; },
+    /** Every answer arrives this long after its request, like a host across the internet. */
+    setRoundTrip(ms: number) { roundTripMs = ms; },
     onInvoke(handler: typeof invokeHandler) { invokeHandler = handler; },
   };
 }
@@ -386,6 +390,114 @@ describe('RemoteDaemonClient with the fetch event stream transport', () => {
 });
 
 describe('RemoteDaemonClient when the phone leaves and returns', () => {
+  it('answers a read sent while the first connection is being made, sending it once', async () => {
+    const host = createFakeHost();
+    let attempts = 0;
+    host.onInvoke(() => { attempts += 1; return Response.json({ ok: true, result: ['pane'] }); });
+    const client = createClient(host, 600_000);
+
+    // A screen reads as it mounts, before its provider connects the client.
+    let answer: unknown;
+    void client.invoke('sessions:get-all-with-projects').then(result => { answer = result; });
+    await client.connect();
+    await flush();
+
+    expect(answer).toEqual(['pane']);
+    expect(attempts).toBe(1);
+    client.disconnect();
+  });
+
+  it('sends a read again when an attempt gets no answer for 15 s, as on a socket that died in the background', async () => {
+    const host = createFakeHost();
+    let attempts = 0;
+    host.onInvoke(() => (++attempts === 1 ? new Promise<Response>(() => {}) : Response.json({ ok: true, result: ['pane'] })));
+    const client = createClient(host, 600_000);
+    await client.connect();
+    await flush();
+
+    let answer: unknown;
+    void client.invoke('sessions:get-all-with-projects').then(result => { answer = result; });
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(answer).toEqual(['pane']);
+    expect(attempts).toBe(2);
+    client.disconnect();
+  });
+
+  it('gives a slow read a longer deadline on each attempt, so one that takes 20 s still answers', async () => {
+    const host = createFakeHost();
+    let attempts = 0;
+    host.onInvoke(() => { attempts += 1; return new Promise<Response>(resolve => setTimeout(() => resolve(Response.json({ ok: true, result: 'diff' })), 20_000)); });
+    const client = createClient(host, 600_000);
+    await client.connect();
+    await flush();
+
+    let answer: unknown;
+    void client.invoke('sessions:get-diff-manifest').then(result => { answer = result; });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(answer).toBe('diff');
+    expect(attempts).toBe(2);
+    client.disconnect();
+  });
+
+  it('says how long it waited when a read never answers', async () => {
+    const host = createFakeHost();
+    host.onInvoke(() => new Promise<Response>(() => {}));
+    const client = createClient(host, 600_000);
+    await client.connect();
+    await flush();
+
+    const read = client.invoke('sessions:get-diff-manifest');
+    const failed = expect(read).rejects.toThrow(/did not answer within 60 s/);
+    await vi.advanceTimersByTimeAsync(400_000);
+    await failed;
+    client.disconnect();
+  });
+
+  it('waits for a slow dictation cleanup instead of sending it again, since each one is billed', async () => {
+    const host = createFakeHost();
+    let attempts = 0;
+    host.onInvoke(() => { attempts += 1; return new Promise<Response>(resolve => setTimeout(() => resolve(Response.json({ ok: true, result: 'text' })), 40_000)); });
+    const client = createClient(host, 600_000);
+    await client.connect();
+    await flush();
+
+    let answer: unknown;
+    void client.invoke('voice:finalize-streaming').then(result => { answer = result; });
+    await vi.advanceTimersByTimeAsync(41_000);
+
+    expect(answer).toBe('text');
+    expect(attempts).toBe(1);
+    client.disconnect();
+  });
+
+  it('lets a screen wait for the connection to come back, up to a limit', async () => {
+    const host = createFakeHost();
+    const client = createClient(host, 600_000);
+    await client.connect();
+    await flush();
+    await expect(client.whenConnected(10_000)).resolves.toBeUndefined();
+
+    client.suspend();
+    let back = false;
+    void client.whenConnected(10_000).then(() => { back = true; });
+    client.resume();
+    await flush();
+    expect(back).toBe(true);
+
+    client.suspend();
+    host.dropTunnel(true);
+    const waiting = client.whenConnected(10_000);
+    const gaveUp = expect(waiting).rejects.toThrow(/did not reconnect within 10 s, so nothing was sent/);
+    client.resume();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await gaveUp;
+    client.disconnect();
+  });
+
   it('reconnects on return after more than five minutes in the background', async () => {
     const host = createFakeHost();
     // No heartbeats in these tests; keep the stale-stream timer out of the way.
@@ -426,6 +538,23 @@ describe('RemoteDaemonClient when the phone leaves and returns', () => {
     client.disconnect();
   });
 
+  it('keeps the event stream it asked for on return when the path is healthy, so a return costs one round trip', async () => {
+    const host = createFakeHost();
+    const client = createClient(host, 600_000);
+    await client.connect();
+    await flush();
+
+    client.suspend();
+    host.setRoundTrip(200);
+    const before = host.requests.length;
+    client.resume();
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(client.getState().status).toBe('connected');
+    expect(host.requests.slice(before).filter(request => request.url.endsWith('/events'))).toHaveLength(1);
+    client.disconnect();
+  });
+
   it('keeps probing on the backoff after the first seconds, so a longer outage still ends well before the stale-stream timer', async () => {
     const host = createFakeHost();
     const client = createClient(host, 20_000);
@@ -456,6 +585,19 @@ describe('RemoteDaemonClient when the phone leaves and returns', () => {
     client.resume();
     await flush();
     expect(client.getState().status).toBe('connected');
+    client.disconnect();
+  });
+
+  it('sends the reads of the listener registered last first, so the screen in view is not queued behind app-wide lists', async () => {
+    const host = createFakeHost();
+    const client = createClient(host, 600_000);
+    client.onRestore(async () => { await client.read('panels:list', ['pane-1'], { timeoutMs: 5_000 }); }, 'lists');
+    client.onRestore(async () => { await client.read('panels:checkInitialized', ['panel-1'], { timeoutMs: 5_000 }); }, 'terminal');
+    await client.connect();
+    await flush();
+
+    const bodies = host.requests.filter(request => request.url.endsWith('/invoke')).map(request => JSON.parse(String(request.init?.body)));
+    expect(bodies).toMatchObject([{ channel: 'panels:checkInitialized' }, { channel: 'panels:list' }]);
     client.disconnect();
   });
 
@@ -802,6 +944,21 @@ describe('RemoteDaemonClient against a host that runs each request id once', () 
 
     await expect(client.invoke('terminal:input', ['panel-1', 'x'])).rejects.toMatchObject({ message: 'No terminal panel-1', code: 'ERR_PANEL_NOT_FOUND' });
     expect(host.requests.filter(request => request.url.endsWith('/invoke'))).toHaveLength(1);
+    client.disconnect();
+  });
+
+  it('sends a streamed page\'s input once, and refuses it at once while the link is down', async () => {
+    const { host, client, drop } = await connectToDeduplicatingHost();
+    const attempts: Array<string | undefined> = [];
+    host.onInvoke(body => { attempts.push(body.requestId); return Response.json({ ok: true, result: { success: true, field: null } }); });
+    await client.invoke('browser:input', ['tab-1', 'viewer-1', []]);
+    expect(attempts).toEqual([undefined]);
+
+    drop();
+    await flush();
+    await expect(client.invoke('browser:input', ['tab-1', 'viewer-1', []])).rejects.toMatchObject({ code: 'ERR_REMOTE_OFFLINE' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(attempts).toHaveLength(1);
     client.disconnect();
   });
 

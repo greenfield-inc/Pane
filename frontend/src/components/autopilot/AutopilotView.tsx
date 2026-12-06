@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { FolderOpen, MoreHorizontal, Navigation, Pause, Play, Plus, Shield } from 'lucide-react';
+import { newestFirst } from '../../../../shared/approvalOrder';
 import type { AutopilotSnapshot } from '../../../../shared/types/autopilot';
 import { cn } from '../../utils/cn';
 import { markAutopilotOpened, moveAutopilotStack, runAutopilot, shownStackEntry, useAutopilotStore, useRenderedItems } from '../../stores/autopilotStore';
@@ -26,6 +27,7 @@ import { AutopilotStack } from './AutopilotStack';
 import { useObservedContentBox } from '../../hooks/useObservedContentBox';
 import { useOuterPanelResize } from '../../hooks/useOuterPanelResize';
 import { OuterResizeSeparator } from '../ui/OuterResizeSeparator';
+import { Bone, Skeleton, TextBone, LoadingStatus, useSkeletonHold } from '../ui/Skeleton';
 import { OUTER_PANEL_CONFIGS } from '../../utils/outerPanelSizing';
 import { AWAY_BLOCK, controlLine, ITEMS_BLOCK, LOG_BLOCK, queuedControlLabel } from '../../../../shared/autopilotTranscript';
 
@@ -130,7 +132,12 @@ function CurrentDock({ snapshot }: { snapshot: AutopilotSnapshot }) {
   // Its machine can't be reached: nothing to answer, so no card.
   if (item.unreachable) {
     const [row] = offlineRows(withMachineLabels([item], machines));
-    return row ? <p className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2 text-[12.5px] text-text-tertiary" data-testid="autopilot-dock-offline">{offlineRowText(row)}</p> : null;
+    // A pill of its own: the dock floats over the conversation, which shows only around it (T-137).
+    return row ? (
+      <div className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2">
+        <p className="w-fit max-w-full rounded-lg bg-surface-primary px-2 py-0.5 text-[12.5px] text-text-tertiary" data-testid="autopilot-dock-offline">{offlineRowText(row)}</p>
+      </div>
+    ) : null;
   }
   return (
     <div className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2" data-testid="autopilot-dock">
@@ -187,7 +194,7 @@ function RunMenu({ snapshot, pending }: { snapshot: AutopilotSnapshot; pending: 
         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-dropdown mt-1 w-72 rounded-xl bg-surface-primary p-1.5 shadow-card ring-1 ring-border-secondary">
+        <div role="menu" className="pane-glass absolute right-0 top-full z-dropdown mt-1 w-72 p-1.5">
           {folder && (
             <button type="button" role="menuitem" className={item} title={folder} data-testid="autopilot-folder"
               onClick={() => { setOpen(false); void window.electronAPI.openExternal(`file://${folder}`); }}>
@@ -246,6 +253,35 @@ function Header({ snapshot, pending }: { snapshot: AutopilotSnapshot; pending: b
   );
 }
 
+/** Autopilot while its snapshot loads: the chat column and the Stack, each with its header. */
+function AutopilotSkeleton() {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 bg-bg-primary">
+      <LoadingStatus label="Loading Autopilot" />
+      <section className="flex w-[44%] min-w-[340px] max-w-[720px] min-h-0 flex-col border-r border-border-primary">
+        <Skeleton className="flex h-view-header shrink-0 items-center gap-2.5 border-b border-border-primary px-4">
+          <Bone className="h-7 w-7 shrink-0 rounded-lg" />
+          <span className="shrink-0 text-[15px] font-semibold leading-none"><TextBone text="Autopilot" /></span>
+          <span className="shrink-0 text-[10.5px] font-semibold uppercase leading-none tracking-wider"><TextBone text="Experimental" className="px-1.5" /></span>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <Bone className="h-8 w-[118px] rounded-full" />
+            <Bone className="h-8 w-8 rounded-lg" />
+          </div>
+        </Skeleton>
+      </section>
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <Skeleton className="flex h-view-header shrink-0 items-center gap-2 border-b border-border-primary px-4">
+          <Bone className="h-4 w-4 shrink-0" />
+          <span className="hidden shrink-0 text-[14px] font-semibold leading-none min-[1180px]:block"><TextBone text="Stack" /></span>
+          <span className="flex h-7 w-7 items-center justify-center"><Bone className="h-4 w-4" /></span>
+          <span className="flex h-7 w-7 items-center justify-center"><Bone className="h-4 w-4" /></span>
+          <div className="ml-auto"><Bone className="h-7 w-8 rounded-lg" /></div>
+        </Skeleton>
+      </section>
+    </div>
+  );
+}
+
 const RENDERING: ChatRendering = {
   blocks: {
     [ITEMS_BLOCK]: (content) => <AutopilotItemRows content={content} />,
@@ -270,6 +306,7 @@ const RENDERING: ChatRendering = {
 export function AutopilotView() {
   const snapshot = useAutopilotStore((state) => state.snapshot);
   const pending = useAutopilotStore((state) => state.pending);
+  const { holding, reveal } = useSkeletonHold(!snapshot);
   const machine = useActiveMachineStore((state) => state.machine);
   const navigateToSessions = useNavigationStore((state) => state.navigateToSessions);
   const approvalOpen = useApprovalColumnStore((state) => state.open.autopilot !== undefined);
@@ -293,11 +330,11 @@ export function AutopilotView() {
   }, []);
   // Turning Autopilot off while it is open leaves for the Sessions home.
   useEffect(() => { if (snapshot && !snapshot.enabled) navigateToSessions(); }, [snapshot, navigateToSessions]);
-  if (!snapshot) return <div className="flex flex-1 items-center justify-center bg-bg-primary text-[13px] text-text-tertiary">Loading Autopilot…</div>;
+  if (!snapshot || holding) return <AutopilotSkeleton />;
   const fresh = snapshot.state === 'stopped' && snapshot.stack.entries.length === 0;
 
   return (
-    <div ref={viewBox.ref} className="autopilot-view flex min-h-0 min-w-0 flex-1 bg-bg-primary" data-testid="autopilot-view" data-state={snapshot.state}>
+    <div ref={viewBox.ref} className={cn('autopilot-view flex min-h-0 min-w-0 flex-1 bg-bg-primary', reveal && 'skeleton-reveal')} data-testid="autopilot-view" data-state={snapshot.state} data-expand-stage>
       <section aria-label="Autopilot chat"
         className={cn('relative flex min-h-0 flex-col border-r border-border-primary', chatSized ? 'shrink-0' : 'w-[44%] min-w-[340px] max-w-[720px]')}
         style={chatSized ? { width: chatResize.renderedPx } : undefined}>
@@ -348,7 +385,7 @@ export function AutopilotView() {
 function StackWithApproval() {
   const open = useApprovalColumnStore((state) => state.open.autopilot);
   const items = useNotifyStore((state) => state.snapshot?.items);
-  const order = useMemo(() => (items ?? []).filter(countsAsWaiting).sort((a, b) => a.createdAt - b.createdAt).map((item) => item.id), [items]);
+  const order = useMemo(() => (items ?? []).filter(countsAsWaiting).sort(newestFirst).map((item) => item.id), [items]);
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1">
       <AutopilotStack />

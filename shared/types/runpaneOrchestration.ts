@@ -1,5 +1,5 @@
 import type { ProjectEnvVar } from './projectEnvVars';
-import type { NotifyChoice, NotifySubQuestion } from './notify';
+import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
 import type { RunpaneAgent } from './generatedRunpaneContract';
 import type { RemoteDaemonExecutableHealth } from './remoteDaemon';
@@ -10,6 +10,8 @@ import type { Loop, LoopSchedulePreview } from './loop';
 import type {
   OrchestrationSessionArchivedPanes,
   OrchestrationSessionOverview,
+  OrchestrationSessionProfileReload,
+  OrchestrationSessionProfileSwitch,
   OrchestrationSessionRecord,
 } from './orchestrationSession';
 
@@ -42,6 +44,16 @@ export interface RunpaneSessionResult {
   internalSessionId?: string;
   /** On `sessions update` with `archived: true`: what happened to each associated Pane. */
   panes?: OrchestrationSessionArchivedPanes;
+}
+
+/** `runpane sessions switch-profile` (T-171): what the switch did, and `previous` to switch back to. */
+export interface RunpaneSessionProfileSwitchResult extends OrchestrationSessionProfileSwitch {
+  ok: true;
+}
+
+/** `runpane sessions reload-profile` (T-171). */
+export interface RunpaneSessionProfileReloadResult extends OrchestrationSessionProfileReload {
+  ok: true;
 }
 
 export interface RunpaneSessionOverviewResult extends OrchestrationSessionOverview {
@@ -370,9 +382,12 @@ export interface RunpaneRepoListResult {
  * What this Pane's daemon supports beyond its channel list, so a newer runpane can tell an older
  * Pane apart before relying on a field an older one would drop. `resume-on-create`: panes create,
  * panels create and sessions create honour `resume`, launching the agent's own resume for that id
- * and recording it as the tab's conversation.
+ * and recording it as the tab's conversation. `session-move`: this Pane can receive a whole Session
+ * from another of the owner's machines (the `runpane:move:` calls, docs/SESSIONS.md).
+ * `chat-settings`: panels create applies a chat tab's `fullAccess`, `mode`, `model` and `effort`
+ * before the first prompt; runpane refuses those flags for a Pane without it.
  */
-export const RUNPANE_DAEMON_FEATURES = ['resume-on-create'] as const;
+export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings'] as const;
 
 export interface RunpaneDoctorResult {
   ok: true;
@@ -1030,6 +1045,10 @@ export interface RunpanePaneArchiveSuccessResult {
   forced: boolean;
   worktreeCleanup: RunpaneWorktreeCleanupState;
   trashDeletion?: RunpaneWorktreeTrashDeletion;
+  /** With worktreeCleanup `failed`: why the folder could not be removed. */
+  cleanupError?: string;
+  /** With worktreeCleanup `failed`: the worktree folder still on disk, when there is one. */
+  remainingPath?: string;
   worktreePath?: string;
   safetyCheck: RunpanePaneArchiveSafetyCheck;
 }
@@ -1083,6 +1102,8 @@ export interface RunpanePaneArchiveBulkItem {
   safetyCheck?: RunpanePaneArchiveSafetyCheck;
   worktreeCleanup?: RunpaneWorktreeCleanupState;
   trashDeletion?: RunpaneWorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
   worktreePath?: string;
   scratch?: RunpanePaneScratch;
 }
@@ -1241,9 +1262,29 @@ export interface RunpaneChatTabSpec {
   /** An Agent Farm profile, started through `agent-farm run --print-acp`. */
   profile?: string;
   args?: Record<string, string>;
+  /** The Agent Farm parent token (`--parent`) of a launch link the profile is started as (T-83 P3). */
+  parent?: string;
   /** The first prompt, sent once when the conversation starts. */
   initialInput?: string;
   title?: string;
+  /** `--full-access`: the composer's Full access, on before the first prompt. Refused for a profile. */
+  fullAccess?: boolean;
+  /** `--mode`, `--model`, `--effort`: composer settings chosen before the first prompt, by value or shown name. */
+  mode?: string;
+  model?: string;
+  effort?: string;
+}
+
+/** What `panels create --chat` did with the composer settings it was asked for. */
+export interface RunpaneChatSettingsResult {
+  /** Present when `--full-access` was passed. */
+  fullAccess?: { requested: true; applied: boolean };
+  /** The settings as the composer shows them once the agent runs. */
+  mode?: string;
+  model?: string;
+  effort?: string;
+  /** Why a requested setting is not applied (yet); the first prompt is sent only after it is. */
+  reason?: string;
 }
 
 export interface RunpanePanelCreateRequest {
@@ -1292,6 +1333,10 @@ export interface RunpanePanelCreateResult {
   warnings?: RunpanePromptWarning[];
   /** The report Pane now waits for (`expectReport`). */
   expectedReport?: TerminalExpectedReport;
+  /** `--full-access`: whether the chat tab has it. A copy of `chat.fullAccess`. */
+  fullAccess?: { requested: true; applied: boolean };
+  /** A chat tab created with `--full-access`, `--mode`, `--model` or `--effort`: what was applied. */
+  chat?: RunpaneChatSettingsResult;
   nextCommand?: string;
 }
 
@@ -1441,6 +1486,10 @@ export interface RunpaneReportRequest {
   choices?: NotifyChoice[];
   /** `--state blocked` only, instead of choices: 2 to 4 questions, each with its own buttons. */
   questions?: NotifySubQuestion[];
+  /** `--state blocked` only: the card's small text (`--headline`, `--subhead`). */
+  compact?: NotifyCompact;
+  /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
+  todo?: string;
 }
 
 export interface RunpaneReportResult {
@@ -1512,6 +1561,12 @@ export interface RunpanePanelSubmitRequest {
   source?: 'user' | 'agent';
   /** The sender waits for a `runpane report`: journal `agent.report.missing` if the agent goes ready or exits without one. */
   expectReport?: boolean;
+  /** Write only while an agent, not the tab's shell, has the foreground; otherwise type nothing and return blocked (`agents send --session`). */
+  agentOnly?: boolean;
+  /** Pane's own line (an owed answer, a to-do message, a reply): never an agent-to-agent message, so it gets no M-n reply line. */
+  fromPane?: boolean;
+  /** `--for-person`: the person's own words an agent passes on (Autopilot's relay); sent as the person's, with no reply line. */
+  personWords?: boolean;
 }
 
 export type RunpanePanelVerification = 'observed' | 'unverifiable';
@@ -1553,6 +1608,8 @@ export interface RunpanePanelSubmitResult {
   warnings?: RunpanePromptWarning[];
   /** The report Pane now waits for (`expectReport`); absent when nothing was sent. */
   expectedReport?: TerminalExpectedReport;
+  /** T-104: the message's id when one agent's tab sent it to another; its reply comes back with `runpane reply`. */
+  messageId?: string;
   nextCommand?: string;
 }
 

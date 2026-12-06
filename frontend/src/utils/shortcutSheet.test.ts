@@ -35,19 +35,27 @@ describe('buildShortcutSheet', () => {
       'Decide, Summary and reference tabs',
       'Move between options',
       'Pick the focused option',
+      'Highlight the next / previous option (stops at the ends)',
+      'Send the highlighted options',
       'Next / previous question',
       'Send your answer',
+      'Send the recommended options (nothing picked)',
       'Approvals list: move, open, back',
+      'Approvals list: archive the focused row (Undo on its toast)',
       'Approvals list: Group by… (set your own key)',
       'Approvals list: Waiting / Done today (your tab keys)',
       'Back to where you were',
       'Answer all, from any app',
     ]);
     expect(caps(groups, 'approvals', 'Open or close Approvals')).toEqual(['⌘⇧A']);
+    expect(caps(groups, 'approvals', 'Highlight the next / previous option (stops at the ends)')).toEqual(['J', 'K']);
+    expect(caps(groups, 'approvals', 'Send the highlighted options')).toEqual(['↩']);
     expect(caps(groups, 'approvals', 'Open this Session’s approval (from its chat)')).toEqual(['⌘⌥A']);
     expect(caps(groups, 'approvals', 'Next / previous approval (from anywhere; set your own key)')).toEqual([]);
     expect(caps(groups, 'approvals', 'Next / previous question')).toEqual(['tab', '⇧tab']);
     expect(caps(groups, 'approvals', 'Send your answer')).toEqual(['⌘↩']);
+    expect(caps(groups, 'approvals', 'Send the recommended options (nothing picked)')).toEqual(['⇧↩']);
+    expect(caps(groups, 'approvals', 'Approvals list: archive the focused row (Undo on its toast)')).toEqual(['⌫']);
     expect(caps(groups, 'approvals', 'Answer all, from any app')).toEqual(['⌃⇧Space']);
     expect(row(groups, 'approvals', 'Answer all, from any app')?.link).toBe('answer-all');
   });

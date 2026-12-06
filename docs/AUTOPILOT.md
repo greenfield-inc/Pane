@@ -148,8 +148,9 @@ owner too old for these commands is reported as needing an update.
   the others in a message are one line until you click them. If the current
   item isn't in any message in view, its card is docked above the composer.
 - **The right side shows only the current item's context**, as tabs: its
-  documents (HTML renders as a page, any other file as text), the app (a
-  URL), a Session's overview. It never holds the question or answer buttons.
+  documents (HTML renders as a page, an image fits the space, audio and video
+  play from a `pane-media://doc/` stream under a header naming the file, any
+  other file as text), the app (a URL), a Session's overview. It never holds the question or answer buttons.
   A page follows Pane's theme, not the Mac's (D-163): whenever the page's
   `prefers-color-scheme` differs from Pane's light or dark, Pane swaps dark and
   light in the page's `prefers-color-scheme` rules (`guestColorScheme.ts`), so
@@ -177,11 +178,16 @@ The phone shows the same Autopilot as the computer it is on, over the
 host connection (`autopilot:*` channels, the `autopilot:changed` event). There
 are no tabs on the phone.
 
-- **Home** has an **Autopilot** bar above **Needs you** while Autopilot is on
-  for that computer. Before Start it reads "Walk these with Autopilot" and
-  carries **Start**, which starts Autopilot and opens it; then it says Paused,
-  or what it is walking, with how many items are open on the stack. A computer
-  whose Pane predates Autopilot shows no bar.
+- **Home** has an **Autopilot** bar under its four tiles, whichever tile is
+  selected, while Autopilot is on for that computer; the collapsed rail of a
+  wide window has Autopilot's mark. Before Start the bar carries **Start**,
+  which starts Autopilot and opens it, and reads "Autopilot · Walk these"
+  over Needs you; then it says Paused, or what it is walking, with how many
+  items are open on the stack. With **All** selected, every saved computer
+  with Autopilot on has its own bar, marked with that computer; tapping
+  another computer's bar switches to it and opens Autopilot there. A computer
+  with Autopilot off, paired Read only, or whose Pane predates Autopilot shows
+  no bar, as the desktop shows no sidebar row while the switch is off.
 - **The Autopilot screen** is its chat tab, with the walk bar above it:
   Running or Paused, every Session with what waits in it (the current one
   violet), and **Pause** or **Go on**. Opening it never starts a turn: until
@@ -204,7 +210,9 @@ are no tabs on the phone.
   to answer" returns to the approval. HTML files are read through the phone's
   connection (`autopilot:read-doc` with `{ inline: true }`) and show as their
   page as the Summary does: JavaScript off, nothing loaded from the network,
-  anchors followed and web links opened in the phone's browser. A web address
+  anchors followed and web links opened in the phone's browser. Audio and
+  video aren't sent to the phone: it says the file plays in Pane on the
+  computer. A web address
   loads the way page tabs do. Only files on the stack, in the
   run's folder, or linked from a waiting item open.
 - Phone builds without chat tabs (runtimes before 1.4) never show Autopilot:
@@ -337,4 +345,3 @@ rewrites its own environment.
 | Settings › Autopilot (your instructions) | `frontend/src/components/settings/categories/AutopilotSettings.tsx` |
 | Phone: home's Autopilot bar, chat with cards, approval and document screens | `native/src/features/autopilot/`, routes in `native/src/app/autopilot/` |
 | CLI | `packages/runpane/src/autopilot.ts`, `packages/runpane-py/src/runpane/autopilot.py` |
-| Journeys (scripted agent) | `tests/autopilot.spec.ts` (`pnpm test:chat-tabs`) |

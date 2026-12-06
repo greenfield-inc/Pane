@@ -3,6 +3,9 @@ import { isRemotePaneConnectionProfile, type RemotePaneConnectionProfile } from 
 
 import { isDemoProfile } from '@/features/demo/demoHost';
 
+import { isReadOnlyProfile } from './access';
+import { hostIdHash } from './hostIdHash';
+
 /** The Pane hosts (daemons) this phone is paired with. */
 export interface SavedHosts {
   profiles: RemotePaneConnectionProfile[];
@@ -11,14 +14,19 @@ export interface SavedHosts {
 
 export const EMPTY_HOSTS: SavedHosts = { profiles: [], activeId: null };
 
-/** Adds a paired host and makes it active. Pairing a host again replaces its old token. */
 /** The demo lives in memory only: a code or list entry naming its address never becomes a saved host. */
 export function assertSavableHost(profile: RemotePaneConnectionProfile): void {
   if (isDemoProfile(profile)) throw new Error('This address belongs to the in-app demo. Pair with Pane on your own computer.');
 }
 
+/**
+ * Adds a paired host and makes it active. Pairing a host again replaces its old token, except that a
+ * read-only pairing never takes the place of full access to the same computer.
+ */
 export function addHost(hosts: SavedHosts, profile: RemotePaneConnectionProfile): SavedHosts {
   assertSavableHost(profile);
+  const full = isReadOnlyProfile(profile) ? hosts.profiles.find(p => (p.baseUrl === profile.baseUrl || p.id === profile.id) && !isReadOnlyProfile(p)) : undefined;
+  if (full) return { profiles: hosts.profiles, activeId: full.id };
   const others = hosts.profiles.filter(p => p.baseUrl !== profile.baseUrl && p.id !== profile.id);
   return { profiles: [...others, profile], activeId: profile.id };
 }
@@ -50,14 +58,11 @@ export interface KeyValueStore {
 
 const INDEX_KEY = 'pane.hosts.index';
 
+
 // Each profile lives under its own key: iOS Keychain items over ~2 KB can fail,
 // and a profile with a tunnel note is already ~0.5 KB.
 function profileKey(id: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < id.length; index += 1) {
-    hash = Math.imul(hash ^ id.charCodeAt(index), 0x01000193);
-  }
-  return `pane.host.${(hash >>> 0).toString(16)}`;
+  return `pane.host.${hostIdHash(id)}`;
 }
 
 export async function loadHosts(store: KeyValueStore): Promise<SavedHosts> {

@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
-const { test } = require('node:test');
+const { test } = require('./runpane-test-shard');
+const { after } = require('node:test');
 
 const rootDir = path.resolve(__dirname, '..');
 const runpaneDir = path.join(rootDir, 'packages', 'runpane');
@@ -20,6 +22,13 @@ const Ajv = require(require.resolve('ajv', { paths: [rootDir] }));
 function assertMatchesAdvertisedSchema(tool, payload) {
   const validate = new Ajv({ allErrors: true }).compile(tool.outputSchema);
   assert.equal(validate(payload), true, JSON.stringify(validate.errors));
+}
+
+/** A Pane directory with To-dos on (T-39: it is off unless config.json says otherwise). */
+function todosOnPaneDir() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-todos-on-'));
+  fs.writeFileSync(path.join(paneDir, 'config.json'), JSON.stringify({ todosEnabled: true }));
+  return paneDir;
 }
 
 test('doctor structured content matches its advertised output schema', async () => {
@@ -116,6 +125,11 @@ async function withStubDaemon(paneDir, results, action) {
           socket.write(`${JSON.stringify({ type: 'response', id: frame.id, ok: true, result: { included: frame.args?.[0]?.include ?? [] } })}\n`);
           continue;
         }
+        // notify checks each card before it waits; unless a test answers it, Pane passes it unchanged.
+        if (answer === undefined && frame.channel === 'runpane:notify:check') {
+          socket.write(`${JSON.stringify({ type: 'response', id: frame.id, ok: true, result: { check: true, card: frame.args?.[0] ?? {}, warnings: [] } })}\n`);
+          continue;
+        }
         requests.push({ channel: frame.channel, args: frame.args, socket });
         if (answer === HOLD) continue;
         const result = answer instanceof Function ? answer(frame.args, socket) : answer;
@@ -206,6 +220,49 @@ test('a new contract command becomes a tool with inputs from its usage and agent
   assert.throws(() => buildToolArgv(tool, { widget: 'w1', color: 'red' }), /Unknown argument\(s\) for widgets_frob: color/);
 });
 
+test('todos tools need no yes, take the to-do and text as inputs, and pass lists the CLI reads back', () => {
+  const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
+  const { parseRunpaneArgs } = require(dist('commands.js'));
+  const tools = buildMcpTools().filter((tool) => tool.name.startsWith('todos_'));
+  assert.equal(tools.length, 17);
+  for (const tool of tools) {
+    assert.ok(!('yes' in tool.inputSchema.properties), `${tool.name} must run without yes`);
+    if (tool.name !== 'todos_list') assert.ok(tool.inputSchema.required.includes(tool.name === 'todos_create' ? 'title' : 'todo'), tool.name);
+  }
+  const byName = (name) => tools.find((tool) => tool.name === name);
+  assert.equal(byName('todos_create').inputSchema.properties.doneWhen.type, 'array');
+  assert.equal(byName('todos_create').annotations.destructiveHint, false);
+  assert.equal(byName('todos_list').annotations.readOnlyHint, true);
+  assert.deepEqual(byName('todos_attach').inputSchema.properties.kind.enum, ['plan', 'mockup', 'design', 'pr', 'findings', 'decision', 'doc', 'image', 'link']);
+  const argv = buildToolArgv(byName('todos_create'), { title: '- Fix the sheet', doneWhen: ['Opens with ?', 'Approvals work'], noStart: true });
+  assert.deepEqual(argv, ['todos', 'create', '- Fix the sheet', '--done-when=["Opens with ?","Approvals work"]', '--no-start', '--json']);
+  const parsed = parseRunpaneArgs(argv);
+  assert.deepEqual([parsed.todoArgs, parsed.doneWhen, parsed.noStart], [['- Fix the sheet'], ['Opens with ?', 'Approvals work'], true]);
+  assert.deepEqual(buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: '- done', escalate: true }), ['todos', 'comment', 'T-12', '- done', '--escalate', '--json']);
+  // T-147: the card fields go as notify's JSON flags.
+  const cardChoices = [{ label: 'Accept', detail: 'Clear error', recommended: true }, { label: 'Wait' }];
+  assert.deepEqual(
+    buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: 'Not mine to say.', escalate: true, title: 'Retire old names?', context: 'It bends D-474.', choices: cardChoices }),
+    ['todos', 'comment', 'T-12', 'Not mine to say.', '--escalate', '--title=Retire old names?', '--context=It bends D-474.', `--choices=${JSON.stringify(cardChoices)}`, '--json'],
+  );
+  assert.deepEqual(
+    buildToolArgv(byName('todos_ask'), { todo: 'T-12', question: 'Which?', title: 'Which currency?', questions: [{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }] }),
+    ['todos', 'ask', 'T-12', 'Which?', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json'],
+  );
+  // Fix round 1: asking an agent requester is plain text; the schema says the card fields are only for the person.
+  assert.match(byName('todos_ask').inputSchema.properties.title.description, /an agent requester gets plain text/);
+  assert.match(byName('todos_ask').description, /never an approval/);
+  // todos_snooze takes the same --until text as the CLI, which reads it in its own zone (round 9, T-17).
+  assert.deepEqual(byName('todos_snooze').inputSchema.required.sort(), ['todo', 'until']);
+  assert.equal(byName('todos_snooze').annotations.destructiveHint, true);
+  assert.deepEqual(buildToolArgv(byName('todos_snooze'), { todo: 'T-12', until: 'tomorrow 14:30', note: '- check Sentry', remindMe: true }),
+    ['todos', 'snooze', 'T-12', '--until=tomorrow 14:30', '--note=- check Sentry', '--remind-me', '--json']);
+  assert.deepEqual(buildToolArgv(byName('todos_wake'), { todo: 'T-12' }), ['todos', 'wake', 'T-12', '--json']);
+  assert.deepEqual(byName('todos_list').inputSchema.properties.status.enum, ['waiting', 'working', 'queued', 'snoozed', 'idle', 'done', 'dropped']);
+  const notify = buildMcpTools().find((tool) => tool.name === 'notify');
+  assert.equal(notify.inputSchema.properties.todo.type, 'string');
+});
+
 test('notify types its inputs, so a model passes choices as objects, and needs no yes', () => {
   const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
   const notify = buildMcpTools().find((tool) => tool.name === 'notify');
@@ -217,7 +274,11 @@ test('notify types its inputs, so a model passes choices as objects, and needs n
   assert.equal(choices.maxItems, 9);
   assert.equal(choices.items.type, 'object');
   assert.deepEqual(choices.items.required, ['label']);
-  assert.deepEqual(Object.keys(choices.items.properties).sort(), ['detail', 'label', 'recommended', 'was']);
+  assert.deepEqual(Object.keys(choices.items.properties).sort(), ['detail', 'label', 'recommended', 'short', 'was']);
+  assert.equal(choices.items.properties.short.maxLength, 12);
+  const { headline, subhead } = notify.inputSchema.properties;
+  assert.equal(headline.maxLength, 40);
+  assert.equal(subhead.maxLength, 80);
   assert.equal(questions.type, 'array');
   assert.equal(questions.minItems, 2);
   assert.equal(questions.maxItems, 4);
@@ -305,10 +366,10 @@ test('a tool call never runs a CLI from the paneDir it names', async () => {
   }
 });
 
-test('agents reach secrets only through list, delete and request: no MCP tool sets or prints a value', async () => {
+test('agents reach secrets only through list, delete, request and leases: no MCP tool sets or prints a value', async () => {
   const { buildMcpTools } = require(dist('mcpTools.js'));
   const names = buildMcpTools().map((tool) => tool.name).filter((name) => name.startsWith('secrets_')).sort();
-  assert.deepEqual(names, ['secrets_delete', 'secrets_list', 'secrets_request']);
+  assert.deepEqual(names, ['secrets_delete', 'secrets_lease', 'secrets_lease_end', 'secrets_list', 'secrets_request']);
 
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
   const listed = { ok: true, secrets: [{ project: 'stripe', name: 'STRIPE_SECRET_KEY', updatedAt: '2026-11-04T10:00:00.000Z', machine: 'studio' }], storage: { kind: 'keychain', encrypted: true } };
@@ -349,6 +410,45 @@ test('agents reach secrets only through list, delete and request: no MCP tool se
             returnAfterMs: 50000, caller: { cwd: requests[2].args[0].caller.cwd, agent: 'Cursor' },
           }],
         },
+      ]);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('secrets_lease asks for a lease on a card and secrets_lease_end ends one', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
+  const leased = { status: 'leased', project: 'stripe', names: ['STRIPE_LIVE_KEY', 'WEBHOOK_KEY'], leaseId: 'lease-a', expiresAt: '2026-11-05T12:00:00.000Z', machines: ['studio'] };
+  try {
+    await withStubDaemon(paneDir, {
+      'runpane:notify': leased,
+      'runpane:secrets:lease:end': { ok: true, ended: true },
+    }, async (requests) => {
+      await withMcpClient(async (client) => {
+        const tools = (await client.listTools()).tools;
+        const lease = tools.find((tool) => tool.name === 'secrets_lease');
+        assert.deepEqual(lease.inputSchema.required.sort(), ['names', 'project']);
+        const answer = await client.callTool({
+          name: 'secrets_lease',
+          arguments: { names: ['STRIPE_LIVE_KEY', 'WEBHOOK_KEY'], project: 'stripe', reason: 'Run the webhook tests.', paneDir },
+        });
+        assert.deepEqual(answer.structuredContent, leased);
+        assertMatchesAdvertisedSchema(lease, answer.structuredContent);
+        const refused = await client.callTool({ name: 'secrets_lease_end', arguments: { id: 'lease-a', paneDir } });
+        assert.equal(refused.isError, true);
+        const ended = await client.callTool({ name: 'secrets_lease_end', arguments: { id: 'lease-a', yes: true, paneDir } });
+        assert.deepEqual(ended.structuredContent, { ok: true, ended: true });
+      }, { args: ['--toolsets', 'core,secrets'], clientName: 'cursor-agent', env: { PANE_SESSION_ID: '', PANE_PANEL_ID: '' } });
+      assert.deepEqual(requests.map(({ channel, args }) => ({ channel, args })), [
+        {
+          channel: 'runpane:notify',
+          args: [{
+            ui: 'approve', title: 'Lease 2 secrets', context: 'Run the webhook tests.', lease: { project: 'stripe', names: ['STRIPE_LIVE_KEY', 'WEBHOOK_KEY'] },
+            returnAfterMs: 50000, caller: { cwd: requests[0].args[0].caller.cwd, agent: 'Cursor' },
+          }],
+        },
+        { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'lease-a' }] },
       ]);
     });
   } finally {
@@ -447,6 +547,17 @@ test('workspace tools place the machine and path in the command line and the com
   );
   assert.deepEqual(tool('workspace_exec').inputSchema.required, ['command']);
   assert.deepEqual(buildToolArgv(tool('workspace_read'), { path: '~/notes.md' }), ['workspace', 'read', '~/notes.md', '--json']);
+});
+
+test('a look tool with a machine asks that machine, and only a machine name fits there', () => {
+  const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
+  const tool = (name) => buildMcpTools().find((item) => item.name === name);
+  assert.deepEqual(buildToolArgv(tool('agents_status'), { machine: 'tylers-mac', panel: 'p1' }), ['workspace', 'tylers-mac', 'agents', 'status', '--panel=p1', '--json']);
+  assert.deepEqual(buildToolArgv(tool('sessions_overview'), { session: 's1' }), ['sessions', 'overview', '--session=s1', '--json']);
+  for (const machine of ['write', 'list', '--help', '']) {
+    assert.throws(() => buildToolArgv(tool('sessions_list'), { machine }), /machine must be a computer's name/);
+  }
+  assert.equal(tool('panels_submit').inputSchema.properties.machine, undefined);
 });
 
 test('workspace write needs yes from the server, then writes the content it was given', async () => {
@@ -827,29 +938,46 @@ test('cancelling a call stops its runpane process', async () => {
 });
 
 test('serves the core toolset by default, and named toolsets or read-only on request', async () => {
-  const names = (args) => withMcpClient(async (client) => (await client.listTools()).tools, { args });
+  const paneDir = todosOnPaneDir();
+  after(() => fs.rmSync(paneDir, { recursive: true, force: true }));
+  const names = (args) => withMcpClient(async (client) => (await client.listTools()).tools, { args, env: { PANE_DIR: paneDir } });
 
   const core = await names([]);
   assert.deepEqual(core.map((tool) => tool.name).sort(), [
     'agents_ask', 'agents_send', 'agents_start', 'agents_status',
+    'browser_click', 'browser_close', 'browser_dialog', 'browser_evaluate', 'browser_fill', 'browser_navigate', 'browser_open', 'browser_press',
+    'browser_screenshot', 'browser_scroll', 'browser_select', 'browser_snapshot', 'browser_tabs', 'browser_type', 'browser_upload', 'browser_wait',
     'device_act', 'device_close', 'device_list', 'device_open', 'device_run', 'device_screenshot',
     'docs_read', 'docs_search', 'doctor', 'links_create',
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
-    'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
-    'theme_read', 'theme_set', 'workspace_exec', 'workspace_list', 'workspace_read', 'workspace_state', 'workspace_write',
+    'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
+    'sessions_reload_profile', 'sessions_switch_profile', 'theme_read', 'theme_set',
+    'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
+    'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
+    'workspace_exec', 'workspace_list', 'workspace_read', 'workspace_state', 'workspace_write',
   ]);
   const devices = await names(['--toolsets', 'devices']);
   assert.deepEqual(devices.map((tool) => tool.name).sort(), [
     'device_act', 'device_close', 'device_free', 'device_list', 'device_open', 'device_run', 'device_screenshot', 'device_usage',
+  ]);
+  const browser = await names(['--toolsets', 'browser']);
+  assert.deepEqual(browser.map((tool) => tool.name).sort(), [
+    'browser_click', 'browser_close', 'browser_dialog', 'browser_evaluate', 'browser_fill', 'browser_navigate', 'browser_open', 'browser_press',
+    'browser_screenshot', 'browser_scroll', 'browser_select', 'browser_snapshot', 'browser_tabs', 'browser_type', 'browser_upload', 'browser_wait',
   ]);
   const git = await names(['--toolsets', 'git']);
   assert.deepEqual(git.map((tool) => tool.name).sort(), [
     'panes_commit', 'panes_fetch', 'panes_git_status', 'panes_pull', 'panes_push', 'panes_rebase_main',
     'panes_soft_reset', 'panes_squash_rebase', 'panes_stash', 'panes_stash_pop',
   ]);
+  const todos = await names(['--toolsets', 'todos']);
+  assert.deepEqual(todos.map((tool) => tool.name).sort(), [
+    'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
+    'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
+  ]);
   const secrets = await names(['--toolsets', 'secrets']);
-  assert.deepEqual(secrets.map((tool) => tool.name).sort(), ['secrets_delete', 'secrets_list']);
+  assert.deepEqual(secrets.map((tool) => tool.name).sort(), ['secrets_delete', 'secrets_lease', 'secrets_lease_end', 'secrets_list']);
   const readOnly = await names(['--toolsets', 'all', '--read-only']);
   assert.ok(readOnly.length > 0 && readOnly.every((tool) => tool.annotations.readOnlyHint));
   assert.ok(!readOnly.some((tool) => tool.name === 'panes_archive'));
@@ -858,12 +986,16 @@ test('serves the core toolset by default, and named toolsets or read-only on req
 // The Claude plugin serves `--toolsets plugin`, and a pinned plugin hands calls to whichever Pane
 // release is installed, so these hold on every release (Anthropic directory policy §2 and §5).
 test('the plugin toolset is core without the tools that reach other machines', async () => {
-  const tools = await withMcpClient(async (client) => (await client.listTools()).tools, { args: ['--toolsets', 'plugin'] });
+  const paneDir = todosOnPaneDir();
+  after(() => fs.rmSync(paneDir, { recursive: true, force: true }));
+  const tools = await withMcpClient(async (client) => (await client.listTools()).tools, { args: ['--toolsets', 'plugin'], env: { PANE_DIR: paneDir } });
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
     'agents_send', 'agents_start', 'agents_status', 'docs_read', 'docs_search', 'doctor', 'links_create',
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
-    'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
+    'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
+    'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
+    'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
     'workspace_state',
   ]);
 });
@@ -936,6 +1068,12 @@ test('an unknown toolset stops the server with the valid names', () => {
   });
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Unknown toolset\(s\): everything\. Choose from: .*core.*git/);
+});
+
+test('a saved toolset Pane retired still starts and serves the rest', async () => {
+  const tools = await withMcpClient(async (client) => (await client.listTools()).tools, { args: ['--toolsets', 'git,profiles'] });
+  assert.ok(tools.some((tool) => tool.name === 'panes_commit'));
+  assert.ok(!tools.some((tool) => tool.name.startsWith('profiles_')));
 });
 
 test('a tool outside the served toolsets says which toolset has it', async () => {
@@ -1130,6 +1268,35 @@ test('panels_input presses named keys, so a model can answer a menu without raw 
         assert.match(unknown.content[0].text, /Unknown key "pagedown"\. Use enter, escape/);
       }, { args: [] });
       assert.deepEqual(requests.map((request) => request.args[0]), [{ panelId: 'panel-8', input: '\u001b[B\r' }]);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('reply answers an agent-to-agent message through the daemon, like runpane reply (T-104)', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
+  const party = (panelId, name) => ({ panelId, paneId: `pane-${panelId}`, sessionId: null, name, orchestrator: false });
+  const reply = {
+    ref: 'M-13', number: 13, kind: 'reply', replyTo: 'M-12', sender: party('panel-b', 'Billing'), receiver: party('panel-a', 'Omni Chat'),
+    text: 'Yes, until Friday.', state: 'delivered', deliveredVia: 'tab', undeliveredReason: null, replies: [],
+    createdAt: '2026-11-25T10:05:00.000Z', deliveredAt: '2026-11-25T10:05:01.000Z', answeredAt: null,
+  };
+  try {
+    await withStubDaemon(paneDir, {
+      'runpane:reply': () => ({ ok: true, reply, delivery: 'delivered' }),
+    }, async (requests) => {
+      await withMcpClient(async (client) => {
+        const tool = (await client.listTools()).tools.find((item) => item.name === 'reply');
+        assert.ok(tool, 'the core toolset serves reply');
+        assert.deepEqual(tool.inputSchema.required, ['message']);
+        const answered = await client.callTool({ name: 'reply', arguments: { message: 'M-12', text: 'Yes, until Friday.', paneDir } });
+        assert.equal(answered.isError, undefined, answered.content[0].text);
+        assertMatchesAdvertisedSchema(tool, answered.structuredContent);
+        assert.equal(answered.structuredContent.reply.ref, 'M-13');
+      }, { args: [] });
+      // The tab that runs it (PANE_PANEL_ID) rides along as callerPanelId when there is one.
+      assert.deepEqual(requests.map(({ args: [{ callerPanelId: _caller, ...request }] }) => request), [{ message: 'M-12', text: 'Yes, until Friday.' }]);
     });
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });
@@ -1420,6 +1587,13 @@ test("Pane's HTTP endpoint serves the same instructions, tools and docs as stdio
   const handler = createPaneMcpHttpHandler({
     runCli: (argv, signal, env, auth) => {
       calls.push({ argv, client: auth?.clientId });
+      if (argv[0] === 'workspace') {
+        return Promise.resolve({ code: 1, stderr: '', stdout: JSON.stringify({ ok: false, error: {
+          code: 'ERR_READ_ONLY_ACCESS',
+          message: 'Use `runpane workspace tylers-mac panels screen --panel p1`, not `runpane workspace tylers-mac panels submit --panel p1`.',
+          next: 'Ask the owner.',
+        } }) });
+      }
       return runCliProcess(process.execPath, [dist('cli.js'), ...argv], { env: { ...process.env, ...env }, signal });
     },
   });
@@ -1446,8 +1620,140 @@ test("Pane's HTTP endpoint serves the same instructions, tools and docs as stdio
     const result = await overHttp.callTool({ name: 'docs_search', arguments: { query: 'notify' } });
     assert.equal(result.isError, undefined);
     assert.deepEqual(calls, [{ argv: ['docs', 'search', '--query=notify', '--json'], client: 'tab-1' }]);
+    const refused = await overHttp.callTool({ name: 'agents_status', arguments: { machine: 'tylers-mac', panel: 'p1' } });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /^Use `panels_screen` with machine: tylers-mac, panel: p1/);
+    assert.match(refused.content[0].text, /not `runpane workspace tylers-mac panels submit --panel p1`\.\nNext: Ask the owner\.\nCode: ERR_READ_ONLY_ACCESS$/);
   } finally {
     await overHttp.close();
     server.close();
+  }
+});
+
+// T-39: To-dos is off unless the person turns it on. While off, agents see no to-do text in help,
+// agent-context or the MCP tool list, `todos` refuses, and `--todo` elsewhere is accepted and dropped.
+const TODO_TEXT = /to-do|todos|--todo/i;
+const TODOS_DISABLED = {
+  code: 'TODOS_DISABLED',
+  message: 'To-dos is turned off in this Pane, so nothing was read or changed. Saved to-dos are kept.',
+  next: 'Turn it on in Settings > Advanced > Experimental > To-dos, then run this again.',
+};
+const pythonSource = path.join(rootDir, 'packages', 'runpane-py', 'src');
+
+function runBoth(args, paneDir) {
+  // UTF-8 like the contract suite's Python runs: Windows' default console encoding can't print the contract's arrows.
+  const env = { ...process.env, RUNPANE_TELEMETRY_DISABLED: '1', PANE_DIR: paneDir, PYTHONPATH: pythonSource, PYTHONIOENCODING: 'utf-8' };
+  const run = (command, prefix) => require('node:child_process').spawnSync(command, [...prefix, ...args], { encoding: 'utf8', env });
+  return { npm: run(process.execPath, [dist('cli.js')]), python: run(process.env.PYTHON ?? 'python3', ['-m', 'runpane']) };
+}
+
+async function withTodosDirs(action) {
+  const off = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-todos-off-'));
+  const on = todosOnPaneDir();
+  try {
+    return await action({ off, on });
+  } finally {
+    fs.rmSync(off, { recursive: true, force: true });
+    fs.rmSync(on, { recursive: true, force: true });
+  }
+}
+
+test('with To-dos off, help and agent-context carry no to-do text in either CLI; with it on they keep it', () => withTodosDirs(({ off, on }) => {
+  const views = [['--help'], ['agent-context'], ['agent-context', '--json'], ['agent-context', '--command', 'report', '--json'],
+    ['agent-context', '--command', 'notify'], ['agent-context', '--command', 'agents start', '--json'], ['help', 'report'], ['help', 'agents start']];
+  for (const args of views) {
+    for (const [runtime, result] of Object.entries(runBoth(args, off))) {
+      assert.equal(result.status, 0, `${runtime} ${args.join(' ')}: ${result.stderr}`);
+      assert.doesNotMatch(result.stdout, TODO_TEXT, `${runtime} ${args.join(' ')} names to-dos with To-dos off`);
+    }
+  }
+  for (const args of [['--help'], ['agent-context', '--command', 'report', '--json'], ['help', 'agents start']]) {
+    for (const [runtime, result] of Object.entries(runBoth(args, on))) {
+      assert.match(result.stdout, TODO_TEXT, `${runtime} ${args.join(' ')} lost its to-do text with To-dos on`);
+    }
+  }
+  // Off keeps every other usage intact: only `[--todo <T-n>]` leaves the report line.
+  const report = runBoth(['help', 'report'], off).npm.stdout.split('\n')[1];
+  const reportOn = runBoth(['help', 'report'], on).npm.stdout.split('\n')[1];
+  assert.equal(report, reportOn.replace(' [--todo <T-n>]', ''));
+}));
+
+test('with To-dos off, runpane todos refuses before reaching Pane, and its help and agent-context refuse too', () => withTodosDirs(({ off }) => {
+  for (const args of [['todos', 'list', '--json'], ['todos', 'show', 'T-1', '--json'], ['agent-context', '--command', 'todos list', '--json'], ['help', 'todos']]) {
+    for (const [runtime, result] of Object.entries(runBoth(args, off))) {
+      assert.equal(result.status, 1, `${runtime} ${args.join(' ')} should refuse: ${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /^To-dos is turned off in this Pane, so nothing was read or changed\. Saved to-dos are kept\.\r?\nNext: Turn it on in Settings > Advanced > Experimental > To-dos, then run this again\.\r?\n$/);
+      if (args.includes('--json') && !args.includes('agent-context')) assert.deepEqual(JSON.parse(result.stdout), { ok: false, error: TODOS_DISABLED });
+    }
+  }
+}));
+
+test('with To-dos off, notify --todo still asks the person, without the to-do', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-todos-off-'));
+  try {
+    await withStubDaemon(paneDir, { 'runpane:notify': { answer: 'Yes' } }, async (requests) => {
+      const result = await runCli(['notify', '--ui', 'ask', '--title', 'Which way?', '--todo', 'T-3', '--json', '--pane-dir', paneDir]);
+      assert.equal(result.status, 0, result.stderr);
+      const asked = requests.filter((request) => request.channel === 'runpane:notify');
+      assert.equal(asked.length, 1);
+      assert.equal(asked[0].args[0].title, 'Which way?');
+      assert.equal(asked[0].args[0].todo, undefined);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('the notify tool\'s check is a switch: it returns the card as Pane would post it and posts nothing', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-notify-check-'));
+  const warning = 'Attached /tmp/mock/index.html as a link: the card names it but --links didn\'t.';
+  try {
+    await withStubDaemon(paneDir, {
+      'runpane:notify:check': (args) => ({ check: true, card: { ui: args[0].ui, title: args[0].title, links: args[0].links }, warnings: [warning] }),
+      'runpane:notify': { approved: true },
+    }, async (requests) => {
+      await withMcpClient(async (client) => {
+        const notify = (await client.listTools()).tools.find((tool) => tool.name === 'notify');
+        assert.equal(notify.inputSchema.properties.check.type, 'boolean');
+        const checked = await client.callTool({ name: 'notify', arguments: {
+          ui: 'approve', title: 'Ship the mock-ups?', check: true, paneDir,
+          links: [{ label: 'Mock-ups', url: pathToFileURL(path.resolve('/tmp/mock/index.html')).href }],
+        } });
+        assert.notEqual(checked.isError, true, checked.content[0].text);
+        assert.deepEqual(checked.structuredContent, {
+          check: true, card: { ui: 'approve', title: 'Ship the mock-ups?', links: [{ label: 'Mock-ups', path: path.resolve('/tmp/mock/index.html') }] }, warnings: [warning],
+        });
+      });
+      assert.deepEqual(requests.map((request) => request.channel), ['runpane:notify:check']);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('with To-dos off, the MCP server lists no to-do tools or text and refuses a todos call; on, it serves them', async () => withTodosDirs(async ({ off, on }) => {
+  const listed = (paneDir, args) => withMcpClient(async (client) => (await client.listTools()).tools, { args, env: { PANE_DIR: paneDir } });
+  for (const args of [[], ['--toolsets', 'all'], ['--toolsets', 'todos']]) {
+    const tools = await listed(off, args);
+    assert.equal(tools.filter((tool) => tool.name.startsWith('todos_')).length, 0, `todos tools listed with ${args.join(' ')}`);
+    assert.doesNotMatch(JSON.stringify(tools), TODO_TEXT);
+  }
+  assert.equal((await listed(on, [])).filter((tool) => tool.name.startsWith('todos_')).length, 17);
+  const refused = await withMcpClient((client) => client.callTool({ name: 'todos_list', arguments: {} }), { args: [], env: { PANE_DIR: off } });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.content[0].text, `${TODOS_DISABLED.message}\nNext: ${TODOS_DISABLED.next}\nCode: ${TODOS_DISABLED.code}`);
+}));
+
+test('the MCP server reads the To-dos setting on each tools/list, so a flip shows without a restart', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-todos-flip-'));
+  try {
+    await withMcpClient(async (client) => {
+      const count = async () => (await client.listTools()).tools.filter((tool) => tool.name.startsWith('todos_')).length;
+      assert.equal(await count(), 0);
+      fs.writeFileSync(path.join(paneDir, 'config.json'), JSON.stringify({ todosEnabled: true }));
+      assert.equal(await count(), 17);
+    }, { args: [], env: { PANE_DIR: paneDir } });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
   }
 });

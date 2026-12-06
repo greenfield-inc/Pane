@@ -10,6 +10,7 @@ import { Button } from './ui/Button';
 import { EnhancedInput } from './ui/EnhancedInput';
 import { FieldWithTooltip } from './ui/FieldWithTooltip';
 import { Card } from './ui/Card';
+import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
 import { Toggle } from './ui/Toggle';
 import { useConfigStore } from '../stores/configStore';
 import { BUILT_IN_IDES, nextDefaultIdeCommand } from '../../../shared/utils/ideCommands';
@@ -273,7 +274,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
         <div className="space-y-8">
           {/* Project Overview */}
           <div className="space-y-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-border-primary">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <FolderIcon className="w-5 h-5 text-interactive" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-text-primary">Project Overview</h3>
@@ -343,9 +344,14 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
               <Card variant="bordered" padding="md" className="bg-surface-secondary">
                 <div className="flex items-center gap-2">
                   <GitBranch className="w-4 h-4 text-text-tertiary" />
-                  <span className="font-mono text-text-primary">
-                    {currentBranch || 'Detecting...'}
-                  </span>
+                  <SkeletonSwap loading={!currentBranch} skeleton={
+                    <>
+                      <LoadingStatus label="Detecting the current branch" />
+                      <Skeleton className="font-mono"><TextBone text="main" /></Skeleton>
+                    </>
+                  }>
+                    <span className="font-mono text-text-primary">{currentBranch}</span>
+                  </SkeletonSwap>
                   <span className="ml-auto px-2 py-1 text-xs bg-surface-tertiary text-text-tertiary rounded">
                     Auto-detected
                   </span>
@@ -356,7 +362,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
 
           {/* Worktree Configuration */}
           <div className="space-y-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-border-primary">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <GitBranch className="w-5 h-5 text-interactive" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-text-primary">Worktree Configuration</h3>
@@ -406,7 +412,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
 
           {/* Session Behavior */}
           <div className="space-y-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-border-primary">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <Code2 className="w-5 h-5 text-interactive" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-text-primary">Pane Behavior</h3>
@@ -574,7 +580,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
 
           {/* AI Prompt Customization */}
           <div className="space-y-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-border-primary">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <BrainCircuit className="w-5 h-5 text-interactive" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-text-primary">AI Prompt Customization</h3>
@@ -601,7 +607,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
 
           {/* Danger Zone */}
           <div className="border-t border-status-error/20 pt-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-status-error/20">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-status-error/20">
               <Trash2 className="w-5 h-5 text-status-error" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-status-error">Danger Zone</h3>

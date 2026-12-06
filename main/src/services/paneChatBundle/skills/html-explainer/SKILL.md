@@ -28,6 +28,9 @@ CSS in a single `<style>` block, inline SVG for every drawing, no
 external requests of any kind: no CDN, no web fonts, no remote images,
 no scripts unless the page genuinely needs interaction, and then only
 vanilla inline JS. System font stacks only. Target well under 200KB.
+Screenshots may sit beside the page, referenced by a relative path in
+its folder or worktree: Pane inlines them when an approval card or its
+Summary shows the page on another machine.
 Write it to `./tmp/` (or the caller's stated destination), then open it
 unless the caller says not to. Inside Pane (`PANE_SESSION_ID` is set), run
 `runpane panels open --file <path> --source agent --yes --json`; it opens a

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { API } from '../utils/api';
 import type { AppConfig, HtmlFileOpenMode, UpdateConfigRequest } from '../types/config';
+import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 
 interface ConfigStore {
   config: AppConfig | null;
@@ -38,6 +40,25 @@ export function isChatTabsEnabled(config: AppConfig | null): boolean {
 /** Notes is experimental: every entry point and the agents' notes file wait for this opt-in. */
 export function isNotesEnabled(config: AppConfig | null): boolean {
   return config?.notesEnabled === true;
+}
+
+/** To-dos is experimental (T-39): every screen, shortcut and palette entry waits for this opt-in. */
+export function isTodosEnabled(config: AppConfig | null): boolean {
+  return config?.todosEnabled === true;
+}
+
+/**
+ * Profiles is experimental (T-63): Pane's own Agent Farm everywhere, its telemetry switch, and the
+ * Profiles screens later PRs add wait for this opt-in. Saved as `sessionProfilesEnabled`; the
+ * removed Profiles engine's `profilesEnabled`, still saved on some computers, never turns it on.
+ */
+export function isProfilesEnabled(config: AppConfig | null): boolean {
+  return config?.sessionProfilesEnabled === true;
+}
+
+/** The computer this window shows: this one (`local`), or the saved machine it was switched to (All machines, T-37). */
+export function shownHostId(config: AppConfig | null): string {
+  return getActiveRemoteHostId(config?.remoteDaemon) ?? LOCAL_MACHINE_ID;
 }
 
 /** Copy on select (Settings > Terminal); always on in remote mode, so text lands on this computer's clipboard. */

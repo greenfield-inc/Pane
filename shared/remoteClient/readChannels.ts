@@ -9,8 +9,13 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:keys',
   // The host's chat agent catalog; nothing on the host changes.
   'chat-tab:agents',
+  // The host's Agent Farm profiles (T-63); nothing on the host changes.
+  'chat-tab:profiles',
+  // The host's profile sync records (T-63 PR 6); reading them only records what changed there already.
+  'profile-sync:state',
   // Lists the folder's past conversations for the picker; nothing on the host changes.
   'chat-tab:conversations',
+  'chat-tab:files',
   // Autopilot's state and its documents; nothing on the host changes.
   'autopilot:snapshot',
   'autopilot:read-doc',
@@ -24,6 +29,22 @@ export const REMOTE_READ_CHANNELS = new Set([
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
+  // A machine's usage report (Usage & Limits, the leaderboard); nothing on the host changes.
+  'usage:get-report',
+  // A device tab's screen, controls, log and frame rate: a remote tab reads them twice a second;
+  // a frame is too large to keep as a write's answer, and nothing on the host changes.
+  'devices:frame',
+  'devices:controls',
+  'devices:logs',
+  'devices:frame-rate',
+  // A screen saying it shows a browser tab, every 5 s: repeating a report changes nothing more.
+  'browser:watch',
+  // A browser tab's newest frame and state for another screen: nothing on the host changes, and a
+  // frame is too large to keep as a write's answer.
+  'browser:frame',
+  'browser:view',
+  // The person's pointer passing over a streamed page: a repeated move changes nothing.
+  'browser:pointer',
   'config:get',
   'config:get-session-preferences',
   'ui-state:get-expanded',
@@ -45,6 +66,10 @@ export const REMOTE_READ_CHANNELS = new Set([
   'orchestration-sessions:overview',
   'orchestration-sessions:runtimes',
   'orchestration-sessions:archive-preview',
+  // Host snapshots: reads only, creates no tab and starts no agent.
+  'orchestration-sessions:snapshots',
+  // Reads a Session's view, tabs, layout and chat; creates no tab and starts no agent.
+  'orchestration-sessions:peek',
   'projects:get-all',
   'projects:get-running-script',
   'terminal:getAltScreenState',
@@ -53,6 +78,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'panels:list',
   'panels:getActive',
   'panels:agent-statuses',
+  // Every agent's screen as text; a read-only viewer reads a terminal's size from it.
+  'mission-control:snapshots',
   'orchestration-sessions:activity-list',
   'panels:checkInitialized',
   'panels:get-output',
@@ -61,9 +88,15 @@ export const REMOTE_READ_CHANNELS = new Set([
   'projects:detect-branch',
   'remote:pwa-affordances',
   'mobile:push-status',
+  // A computer's last two hours as letters, for the phone's Status board widget; nothing on the host changes.
+  'mobile:status-history',
   'runpane:workspace:state',
   'runpane:workspaces:machines',
   'runpane:loops:list',
+  'runpane:todos:list',
+  'runpane:todos:show',
+  'todos:snapshot',
+  'todos:detail',
   'runpane:loops:preview',
   'loops:list',
   'loops:preview',
@@ -86,8 +119,22 @@ export const REMOTE_READ_CHANNELS = new Set([
   'sessions:get-file-diff',
   // A Pane's git status, for the chat's PR item: returns the cached status and starts a refresh, safe to resend.
   'sessions:get-git-status',
+  // What the window reads about a host while it restores a switch to it; each only reads the host's state.
+  'sessions:get-pane-order',
+  'sessions:get-resumable',
+  'archive:get-progress',
+  'ssh-hosts:list',
+  'terminal:get-shell-settings',
+  'pane-chat:intro-offer',
 ]);
 
+
+/**
+ * Writes the person makes live on a streamed browser page. Each is sent once, with no request id,
+ * and never resent after a drop: a click or key that arrives minutes late could land on a page
+ * that changed. The screen shows the stream as stopped and the person acts again.
+ */
+export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver']);
 
 /** Mutations the host de-duplicates by the operation ID they carry, so a retry cannot apply twice. */
 export const REMOTE_DEDUPLICATED_CHANNELS = new Set(['agent-chat:send', 'chat-tab:send']);
@@ -105,11 +152,14 @@ export const REMOTE_STREAMLESS_CHANNELS = new Set([
   'relay:client:preview-address',
 ]);
 
-/** Idempotent viewer bookkeeping required to restore a connected workspace. `panels:initialize` starts a terminal only once. */
+/**
+ * Idempotent viewer bookkeeping required to restore a connected workspace. `panels:initialize` starts a terminal only once;
+ * `sessions:set-active-session` only tells the host which Pane to refresh git status for first.
+ */
 export const REMOTE_RESTORE_CHANNELS = new Set([
   'panels:initialize', 'terminal:resize', 'panels:resize-terminal', 'terminal:setVisibility',
   'terminal:ack', 'terminal:resetFlowControl', 'sessions:mark-viewed',
-  'panels:set-active', 'terminal:reply',
+  'panels:set-active', 'terminal:reply', 'sessions:set-active-session',
 ]);
 
 /** A host that runs each request id once refuses a write with this code, before running it, while its memory of answers is full; resending is safe. */

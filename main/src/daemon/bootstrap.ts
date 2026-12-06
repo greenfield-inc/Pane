@@ -1,6 +1,7 @@
 import { prepareNotifyForQuit } from '../ipc/notify';
 import { getChatTabManager } from '../services/chatTabs';
-import { getRunpaneShimState, installRunpaneShimBestEffort } from '../services/runpaneShim';
+import { getRunpaneShimState, installRunpaneShimBestEffort, syncAgentFarmShim, writeBrowserShim } from '../services/runpaneShim';
+import { DEFAULT_BROWSER_SETTINGS } from '../../../shared/types/browser';
 import { BUNDLED_MCP_HTTP_MODULE, PaneMcpEndpoint, setPaneMcpEndpoint, type PaneMcpHttpModule } from '../services/paneMcpEndpoint';
 import { tabListener } from '../services/tabListener';
 import os from 'os';
@@ -12,6 +13,7 @@ import { ConfigManager } from '../services/configManager';
 import { Logger } from '../utils/logger';
 import { DatabaseService } from '../database/database';
 import { AnalyticsManager } from '../services/analyticsManager';
+import { setPairingAnalytics } from '../services/pairingAnalytics';
 import { SessionManager } from '../services/sessionManager';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
 import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
@@ -29,9 +31,14 @@ import { WorktreeNameGenerator } from '../services/worktreeNameGenerator';
 import { RunCommandManager } from '../services/runCommandManager';
 import { VersionChecker } from '../services/versionChecker';
 import { SkillCacheManager } from '../services/skillCacheManager';
+import { agentFarmConfigRoot, agentFarmTelemetrySync, bundledAgentFarm, installBundledAgentFarm } from '../services/agentFarm/bundledAgentFarm';
+import { profilesEnabled, readProfilesSwitchFrom } from '../services/agentFarm/profilesFeature';
 import { applyManagedAgentsMdSetting } from '../services/agentContextManager';
+import type { AppConfig } from '../types/config';
 import { PaneChatManager } from '../services/paneChatManager';
-import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { hostSessionTerminals, OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { SessionSnapshotService } from '../services/sessionSnapshots';
+import { hostSnapshotSources } from '../services/sessionSnapshotSources';
 import { TaskQueue } from '../services/taskQueue';
 import { registerIpcHandlers } from '../ipc';
 import { isLockOwnerLive } from '../ipc/runpane';
@@ -96,6 +103,15 @@ import { REMOTE_MEMBER_KINDS } from '../services/remoteMemberEvents';
 import { WorkspaceJournal } from '../services/workspaceJournal';
 import { SessionPrMonitor } from '../services/sessionPrMonitor';
 import { LoopManager } from '../services/loops/loopManager';
+import { TodoService } from '../services/todos/todoService';
+import { TodoStore } from '../services/todos/todoStore';
+import { createTodoHost } from '../services/todos/todoHost';
+import { AgentMessageService } from '../services/agentMessages/agentMessageService';
+import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
+import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
+import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
+import { readTodosSwitchFrom, todosEnabled } from '../services/todos/todosFeature';
+import type { GitStatus } from '../types/session';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
@@ -184,6 +200,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   const configManager = new ConfigManager();
   await configManager.initialize();
+  readTodosSwitchFrom(() => configManager.getConfig());
   // Outside edits to config.json (by hand, a script, an agent) reload at once.
   configManager.startWatching();
   installPaneRuntime(rendererEventSink, configManager, options.getPtyHostRuntime, getWebviewContextMap);
@@ -225,6 +242,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   databaseService.initialize();
 
   const analyticsManager = new AnalyticsManager(configManager);
+  setPairingAnalytics(analyticsManager);
   const sessionManager = new SessionManager(databaseService, analyticsManager);
   sessionManager.initializeFromDatabase();
 
@@ -295,7 +313,32 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const runCommandManager = new RunCommandManager(databaseService);
   const versionChecker = new VersionChecker(configManager, logger);
   // Terminals launched below find this build's runpane first on PATH.
-  installRunpaneShimBestEffort(getAppDirectory());
+  // Their BROWSER follows Settings > Links (pane-browser).
+  const openLinksIn = () => ({ ...DEFAULT_BROWSER_SETTINGS, ...configManager.getConfig().browser }).openLinksIn;
+  // While Profiles is on (T-63), their `agent-farm` is the Agent Farm bundled with this build, on
+  // Pane's own config root; while it is off, whatever is on PATH, as before.
+  readProfilesSwitchFrom(() => configManager.getConfig());
+  const agentFarmBundle = bundledAgentFarm();
+  const agentFarmShim = (config: AppConfig) => profilesEnabled(config) && agentFarmBundle ? { entry: agentFarmBundle.entry, configRoot: agentFarmConfigRoot(getAppDirectory()) } : undefined;
+  installRunpaneShimBestEffort(getAppDirectory(), openLinksIn(), agentFarmShim(configManager.getConfig()));
+  let shimHadProfiles = profilesEnabled(configManager.getConfig());
+  configManager.on('config-updated', (config: AppConfig) => {
+    if (profilesEnabled(config) === shimHadProfiles) return;
+    try {
+      syncAgentFarmShim(agentFarmShim(config));
+      shimHadProfiles = profilesEnabled(config);
+    } catch (error) {
+      logger.warn(`[runpane] Could not ${profilesEnabled(config) ? 'add' : 'remove'} the agent-farm command in Pane's terminals after Profiles was turned ${profilesEnabled(config) ? 'on' : 'off'}; Pane tries again at the next settings change and the next start.`, error instanceof Error ? error : undefined);
+    }
+  });
+  configManager.on('config-updated', () => {
+    // A shim Pane can't write keeps the last choice; the setting still saves and other listeners still run.
+    try {
+      writeBrowserShim(openLinksIn());
+    } catch (error) {
+      console.error('[runpane] Could not rewrite pane-browser for Settings > Links:', error);
+    }
+  });
   // The loopback listener for the tabs Pane starts (Claude's prompt hooks, Pane's MCP tools). Not awaited: the
   // first window doesn't wait for it, and a tab spawned before it listens just keeps stdio.
   void tabListener.start().catch(error => {
@@ -317,6 +360,39 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     logger.warn('[SkillCache] Failed to install Pane Chat skills', error instanceof Error ? error : undefined);
   });
   await skillCacheManager.syncHomeSkill(configManager.getConfig(), databaseService.getAllProjects());
+  // T-39: turning To-dos on or off rewrites what Pane installed for agents (the bundled and home skills, the
+  // repo's managed AGENTS.md section) with or without their To-dos parts. Session folders follow on their next open.
+  let todosWereOn = todosEnabled(configManager.getConfig());
+  configManager.on('config-updated', (config: AppConfig) => {
+    if (todosEnabled(config) === todosWereOn) return;
+    todosWereOn = todosEnabled(config);
+    void Promise.all([
+      skillCacheManager.ensurePaneChatGuide(),
+      skillCacheManager.syncHomeSkill(config, databaseService.getAllProjects()),
+      config.agentContext?.managedAgentsMd === true
+        ? applyManagedAgentsMdSetting(config, { all: () => databaseService.getAllProjects(), active: () => sessionManager.getActiveProject() })
+        : Promise.resolve(true),
+    ]).catch(error => logger.warn('[Todos] Could not rewrite agent instructions after To-dos was turned on or off', error instanceof Error ? error : undefined));
+  });
+  // Bundled Agent Farm: set up greenfield and the other bundled plugins in Pane's own Agent Farm
+  // config root, without delaying startup. It never touches the person's own Agent Farm.
+  // While Profiles is on, Agent Farm telemetry stays off unless Settings › AI & Agents turns it on for
+  // this computer; while it is off (undefined), Agent Farm's own default decides, as before T-63.
+  // Startup and every settings change write through one queue that ends on the latest config
+  // (review F-6). Launches decide from the saved switches too, so an off that settings.json missed
+  // still holds; a failed write is retried at the next config change and the next start.
+  const telemetrySync = agentFarmTelemetrySync(getAppDirectory(), () => {
+    const config = configManager.getConfig();
+    return profilesEnabled(config) ? config.agentFarmTelemetry === true : undefined;
+  }, {
+    onError: (error, wanted) => {
+      const what = wanted === undefined ? 'hand Agent Farm telemetry back to what it was before Profiles' : `turn Agent Farm telemetry ${wanted ? 'on' : 'off'}`;
+      const launches = wanted === true ? 'Launches stay unrecorded' : wanted === false ? 'Launches still stay unrecorded, since they follow the saved switch' : 'Launches follow Agent Farm\'s own setting';
+      logger.warn(`[AgentFarm] Could not ${what} in its settings.json. ${launches}; Pane tries again at the next settings change and the next start.`, error instanceof Error ? error : undefined);
+    },
+  });
+  void installBundledAgentFarm({ paneDir: getAppDirectory(), profiles: profilesEnabled(configManager.getConfig()), syncTelemetry: () => telemetrySync.sync(), log: message => logger.info(message) });
+  configManager.on('config-updated', () => { void telemetrySync.sync(); });
   if (configManager.getConfig().agentContext?.cleanupPending && configManager.getConfig().agentContext?.managedAgentsMd !== true) {
     // Retry until all saved repositories are available, without delaying startup.
     const migrationConfig = configManager.getConfig();
@@ -341,6 +417,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     gitStatusManager,
   );
   orchestrationSessionManager.liveActivity.start();
+  // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
+  orchestrationSessionManager.attachTerminals(hostSessionTerminals());
+  orchestrationSessionManager.watchProfileChanges();
   await orchestrationSessionManager.initialize().catch(error => {
     // Keep the rest of Pane available when a previously-written Session store
     // cannot be read. Session APIs retry and return the exact failure instead
@@ -348,6 +427,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     logger.error('[Sessions] Failed to initialize durable Session metadata', error instanceof Error ? error : new Error(String(error)));
   });
   getMobilePushSender(configManager, { resolveSubject: paneId => orchestrationSessionManager.alertSubject(paneId) });
+  // Watches the events below (it is one of their sinks) and answers `orchestration-sessions:snapshots`.
+  const sessionSnapshots = new SessionSnapshotService(hostSnapshotSources({
+    sessions: orchestrationSessionManager,
+    panels: panelManager,
+    chats: getChatTabManager,
+    storedLayout: paneId => databaseService.getSessionPanelLayout(paneId),
+    events: getPaneEventSink,
+  }));
   const taskQueue = new TaskQueue({
     sessionManager,
     worktreeManager,
@@ -417,7 +504,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     startRun: (loop, slotAtMs) => startLoopRun(commandRegistry, loop, slotAtMs, { launchedCommand: panelId => terminalPanelManager.launchedCommand(panelId) }),
     archiveRun: sessionId => archiveLoopRun(commandRegistry, sessionId),
     projectExists: projectId => Boolean(databaseService.getProject(projectId)),
-    prepareSession: (target, loop) => prepareLoopSession(commandRegistry, target, loop),
+    prepareSession: (target, loop) => prepareLoopSession(commandRegistry, target, loop, { isChatTab: panelId => panelManager.getPanel(panelId)?.type === 'chat' }),
     ask: async (card, signal) => {
       const queue = services.notifyService?.queue;
       if (!queue) return null;
@@ -536,6 +623,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     skillCacheManager,
     paneChatManager,
     orchestrationSessionManager,
+    sessionSnapshots,
     taskQueue,
     getMainWindow: options.getMainWindow,
     logger,
@@ -558,6 +646,113 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   };
 
   const commandRegistry = registerIpcHandlers(services);
+
+  // To-dos (D-409): the service answers reads everywhere; only the instance that does housekeeping
+  // runs the supervisor, the load gate and launch resume, so one data folder has one supervisor.
+  // Test-only (D-409 validation): PANE_TODOS_TIME_SCALE=60 runs the supervisor's and gate's minutes as seconds. Ignored when packaged.
+  const todoTimeScale = options.app?.isPackaged !== false ? 1 : Math.max(1, Number(process.env.PANE_TODOS_TIME_SCALE) || 1);
+  const todoClockStart = Date.now();
+  const todoClock = todoTimeScale === 1 ? Date.now : () => todoClockStart + (Date.now() - todoClockStart) * todoTimeScale;
+  const todoService = new TodoService(new TodoStore(databaseService.getDb()), createTodoHost(services, commandRegistry), todoClock);
+  services.todoService = todoService;
+  // T-39: open Session folders' AGENTS.md follow the switch too, with or without their To-dos parts.
+  let sessionFoldersHadTodos = todosEnabled(configManager.getConfig());
+  configManager.on('config-updated', (config: AppConfig) => {
+    if (todosEnabled(config) === sessionFoldersHadTodos) return;
+    sessionFoldersHadTodos = todosEnabled(config);
+    // Connected phones and other screens read the to-dos again, and a host that turned them off refuses.
+    getPaneEventSink().send('todos:changed');
+    void services.orchestrationSessionManager?.refreshSessionInstructions()
+      .catch(error => logger.warn('[Todos] Could not rewrite Session folders after To-dos was turned on or off', error instanceof Error ? error : undefined));
+  });
+  // T-39: To-dos is off unless the person turned it on. Off, nothing below acts: no supervisor, load gate,
+  // wakes, launch resume or "[From Pane, To-dos]" message, and the saved to-dos are left as they are.
+  const todosOn = () => todosEnabled(configManager.getConfig());
+  // T-7: to-do Sessions made before Sessions carried their to-do's number get it now, so no list shows them.
+  void services.orchestrationSessionManager?.markTodoSessions(todoService.sessionLinks()).catch((error: Error) => {
+    console.warn('[todos] Could not mark older to-do Sessions; the Sessions list hides them once the to-dos load:', error);
+  });
+  daemonServices.todoService = todoService;
+  let todosChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  todoService.on('changed', () => {
+    if (todosChangedTimer) return;
+    todosChangedTimer = setTimeout(() => {
+      todosChangedTimer = undefined;
+      getPaneEventSink().send('todos:changed');
+    }, 150);
+  });
+  services.notifyService?.queue.on('change', () => {
+    const queue = services.notifyService?.queue;
+    if (queue && todosOn()) todoService.onApprovalsChanged(queue.snapshot().items);
+  });
+  const lastCommits = new Map<string, number>();
+  gitStatusManager.on('git-status-updated', (paneId: string, status: GitStatus) => {
+    if (status.prNumber && status.prUrl && todosOn()) todoService.onPr(paneId, { url: status.prUrl, number: status.prNumber, title: status.prTitle });
+    const commits = status.totalCommits ?? 0;
+    const before = lastCommits.get(paneId);
+    lastCommits.set(paneId, commits);
+    if (before !== undefined && commits > before && todosOn()) todoService.noteProgressForPane(paneId);
+  });
+  // T-104: agent-to-agent messages. Every instance records and answers them; the housekeeping one also
+  // types replies that wait for a tab (after a restart, or a tab that was mid-turn), on idle and every few seconds.
+  const agentMessageService = new AgentMessageService(new AgentMessageStore(databaseService.getDb()), createAgentMessageHost(services, commandRegistry));
+  services.agentMessageService = agentMessageService;
+  daemonServices.agentMessageService = agentMessageService;
+  let agentMessagesChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  agentMessageService.on('changed', () => {
+    if (agentMessagesChangedTimer) return;
+    agentMessagesChangedTimer = setTimeout(() => {
+      agentMessagesChangedTimer = undefined;
+      getPaneEventSink().send(AGENT_MESSAGES_CHANGED_EVENT);
+    }, 150);
+  });
+  let agentMessageTimer: ReturnType<typeof setInterval> | undefined;
+  if (duties.housekeeping) {
+    agentMessageService.start();
+    const flushMessages = () => { void agentMessageService.flush().catch(error => logger.warn('[Messages] reply delivery failed', error instanceof Error ? error : undefined)); };
+    agentMessageTimer = setInterval(flushMessages, 3_000);
+    terminalPanelManager.on('agent-status', (change: { state: string }) => { if (change.state === 'idle') flushMessages(); });
+  }
+  let todoTimer: ReturnType<typeof setInterval> | undefined;
+  let todoLaunchTimer: ReturnType<typeof setTimeout> | undefined;
+  if (duties.housekeeping) {
+    // T-39: turned back on, the to-dos' quiet clocks start again, so the off time never reads as stuck.
+    let supervisorWasOn = todosOn();
+    configManager.on('config-updated', () => {
+      const on = todosOn();
+      if (on && !supervisorWasOn) {
+        todoService.restartClocksAfterTurnedOn();
+        // Launch resume waited while To-dos was off: run it now (first time) or as a wake, so stopped agents
+        // restart and snoozes that came due while it was off wake.
+        void todoService.resumeOnLaunch(todoService.launchHasResumed ? 'wake' : 'launch')
+          .catch(error => logger.warn('[Todos] resume after turning To-dos on failed', error instanceof Error ? error : undefined));
+      }
+      supervisorWasOn = on;
+    });
+    let ticking = false;
+    todoTimer = setInterval(() => {
+      if (ticking || !todosOn()) return;
+      ticking = true;
+      // Round 9: the wake check reads the wall clock each tick (no timer per to-do), so a snooze that came due
+      // while Pane was closed or the Mac slept wakes on the first tick after; it waits for launch resume below.
+      // Each stage catches its own failure, so one can't stop wakes, the load gate or the supervisor (F-4).
+      const stage = (name: string, run: () => Promise<void>) => () => run().catch(error => logger.warn(`[Todos] ${name} failed`, error));
+      void stage('tick', () => todoService.fastTick())()
+        .then(stage('wake check', () => todoService.wakeTick()))
+        .then(stage('load check', () => todoService.loadTick()))
+        .then(stage('supervisor pass', () => todoService.supervisorPass()))
+        .finally(() => { ticking = false; });
+    }, 2_000);
+    if (todosOn()) todoService.prune();
+    // Launch resume, once the window and tabs have settled.
+    todoLaunchTimer = setTimeout(() => {
+      if (!todosOn()) return;
+      void todoService.resumeOnLaunch('launch').catch(error => logger.warn('[Todos] launch resume failed', error));
+    }, 10_000);
+    powerMonitor.on('resume', () => {
+      setTimeout(() => { if (todosOn()) void todoService.resumeOnLaunch('wake').catch(error => logger.warn('[Todos] wake resume failed', error)); }, 10_000);
+    });
+  }
   const autoPauser = new AutoPauser({
     now: () => Date.now(),
     settings: () => ({ enabled: configManager.getConfig().autoPauseEnabled, hours: configManager.getConfig().autoPauseAfterHours, chatMinutes: configManager.getConfig().chatIdleReleaseMinutes }),
@@ -701,7 +896,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     void remoteHostTailnetMonitor.start();
   }
 
-  const daemonSinks: PaneEventSink[] = [workspaceJournal, namedLockService];
+  const daemonSinks: PaneEventSink[] = [workspaceJournal, namedLockService, sessionSnapshots];
   if (paneDaemonServer) {
     daemonSinks.push(paneDaemonServer.getEventSink());
   }
@@ -882,26 +1077,21 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   }
   const healthCards = new HealthCardController({
     now: () => Date.now(),
-    ask: question => {
+    notificationsOn: () => configManager.getConfig().machineHealth?.notifications === true,
+    ask: (question, id) => {
       const queue = services.notifyService?.queue;
       if (!queue) return Promise.resolve({ unavailable: 'Approvals are not running.', next: 'Turn on Approvals in Settings.' });
       return queue.ask({
         question: { ui: 'options', title: question.title, context: question.context, choices: question.choices.map((label, index) => ({ label, recommended: index === 0 })), machineHealth: question.card },
         source: { name: 'Pane', agent: 'Pane' },
+        id,
       });
     },
-    inventory: () => machineHealth.cachedInventory(),
-    idleOffer: () => memoryRelief.idleOffer(),
-    pauseIdleHours: () => configManager.getConfig().machineHealth?.pauseIdleHours ?? 2,
+    withdraw: (id, reason) => services.notifyService?.queue.withdraw(id, reason),
     paneName: paneId => databaseService.getSession(paneId)?.name ?? paneId,
     paneState,
     tabName: panelId => panelManager.getPanel(panelId)?.title ?? null,
     canRestart: leak => canRestartProcess(machineHealth.latestSnapshot(), leak, paneId => logsManager.isRunning(paneId)),
-    cleanUp: async itemIds => {
-      await machineCleanup.run({ source: 'card', tiers: [1, 2], ids: itemIds });
-      // Rescan so Resources and the CLI stop listing what the card removed.
-      void machineHealth.scanInventory().catch(() => undefined);
-    },
     readKept: () => {
       try {
         return decodeOptionalBoundary(JSON.parse(databaseService.getUserPreference(KEPT_PROCESSES_PREFERENCE) ?? '[]'), boundary.array(boundary.string)) ?? [];
@@ -910,13 +1100,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       }
     },
     writeKept: identities => databaseService.setUserPreference(KEPT_PROCESSES_PREFERENCE, JSON.stringify(identities)),
-    pauseIdle: async () => { await memoryRelief.pauseIdle('card'); },
     stopProcess: async leak => { await commandRegistry.invoke(MACHINE_HEALTH_STOP_PROCESSES_CHANNEL, [{ source: 'card', processes: [{ pid: leak.pid, started: leak.started }] }]); },
     stopProcesses: processes => memoryRelief.stopProcesses(processes, 'card'),
     restartProcess: async leak => { await commandRegistry.invoke(MACHINE_HEALTH_RESTART_PROCESS_CHANNEL, [{ pid: leak.pid, started: leak.started }]); },
     ignoreLeak: leak => machineHealth.ignoreLeak(leak.pid, leak.started),
     archive: async paneIds => { await finishedPanes.archive(paneIds, 'card'); },
-    alert: (title, body) => showDesktopAlert(services, services.notifyService?.queue.alertsHere() ?? true, title, body),
+    // The card chimes and, when it floats over other apps, is the one notice.
+    alert: (title, body) => services.notifyService?.queue.floatsOutsidePane()
+      || showDesktopAlert(services, services.notifyService?.queue.alertsHere() ?? true, title, body, { silent: true, onClick: () => services.notifyService?.openResources() }),
     log: message => logger.warn(message),
   });
   if (duties.housekeeping) {
@@ -979,6 +1170,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       prepareNotifyForQuit();
       // First, so no run starts while the services it needs are closing.
       loopManager.stop();
+      clearInterval(todoTimer);
+      clearTimeout(todoLaunchTimer);
+      clearInterval(agentMessageTimer);
       machineHealth.stop();
       finishedPanes.stop();
       autoPauser.stop();
@@ -987,6 +1181,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       await archiveCleanupManager.stop();
       // Before terminals stop: their exits during shutdown must not release locks.
       namedLockService.dispose();
+      sessionSnapshots.dispose();
       await getChatTabManager().stopAll();
       setPaneMcpEndpoint(undefined);
       paneMcpEndpoint.detachAll();
