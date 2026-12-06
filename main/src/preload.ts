@@ -10,7 +10,9 @@ import type { RestartToUpdateSource, RestartToUpdateState, UpdateRestoreResult }
 import { contextBridge, ipcRenderer } from 'electron';
 import { createPreferencesApi } from '../../shared/types/preferences';
 import { isDaemonOwnedChannel } from '../../shared/types/daemon';
+import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
+import type { ProfileSyncStatus } from '../../shared/types/profileSync';
 import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import {
   WINDOW_CONTROLS_OVERLAY_ARG,
@@ -32,6 +34,7 @@ import type {
   RemoteHostSetupResult,
   RemoteHostSetupTerminalCommandResult,
   RemotePaneConnectionState,
+  RestorePhase,
   RemoteConnectionCheckStage,
   RemoteHostSetupProgress,
   RemotePaneConnectionProfile,
@@ -55,6 +58,7 @@ import type {
   OrchestrationSessionCreateInput,
   OrchestrationSessionArchiveSelection,
   OrchestrationSessionSelector,
+  OrchestrationSessionProfileSwitchRequest,
   SessionActivity,
   OrchestrationSessionUpdateInput,
 } from '../../shared/types/orchestrationSession';
@@ -435,6 +439,36 @@ let machineMirrorListeners = 0;
 window.addEventListener('online', () => ipcRenderer.send('remote-daemon:network-online'));
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  /** The Profiles tab (T-63): this computer's Agent Farm plugins, their files and photos. */
+  profiles: {
+    list: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:list'),
+    read: (plugin: string, file: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:read', plugin, file),
+    save: (plugin: string, changes: { path: string; content: string }[]): Promise<IPCResponse> => ipcRenderer.invoke('profiles:save', plugin, changes),
+    newProfile: (name: string, agent: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:new-profile', name, agent),
+    newFile: (plugin: string, profile: string, kind: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:new-file', plugin, profile, kind, name),
+    restore: (plugin: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:restore', plugin),
+    photos: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:photos'),
+    setPhoto: (ref: string, svg: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:set-photo', ref, svg),
+    removePhoto: (ref: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:remove-photo', ref),
+    setDetails: (plugin: string, profile: string, details: { title: string; description: string }): Promise<IPCResponse> => ipcRenderer.invoke('profiles:set-details', plugin, profile, details),
+    parseYaml: (source: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:parse-yaml', source),
+    dismissRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-recovery', id),
+    openRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:open-recovery', id),
+    syncStatus: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-status'),
+    syncNow: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-now'),
+    /** Each computer's sync state, whenever a sync starts or ends (T-63 PR 6). */
+    onSyncStatus: (callback: (status: ProfileSyncStatus) => void) => {
+      const wrappedCallback = (_event: Electron.IpcRendererEvent, status: ProfileSyncStatus) => callback(status);
+      ipcRenderer.on('profiles:sync-status', wrappedCallback);
+      return () => ipcRenderer.removeListener('profiles:sync-status', wrappedCallback);
+    },
+    /** A profile changed here: a save, or one that arrived from another computer. */
+    onChanged: (callback: () => void) => {
+      const wrappedCallback = () => callback();
+      ipcRenderer.on('profiles:changed', wrappedCallback);
+      return () => ipcRenderer.removeListener('profiles:changed', wrappedCallback);
+    },
+  },
   /** Settings → Secrets: this computer's Pane secret store. Values go in only; nothing returns one. */
   paneSecrets: {
     list: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:list'),
@@ -473,6 +507,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     settings: (): Promise<IPCResponse> => ipcRenderer.invoke('device-settings:get'),
     updateSettings: (patch: { enabled?: boolean; iosMachineId?: string | null; maxBooted?: number }): Promise<IPCResponse> => ipcRenderer.invoke('device-settings:update', patch),
   },
+  /** Live dictation through the main process, which holds the key (main/src/ipc/dictationStream.ts). */
+  dictationStream: {
+    open: (): Promise<string> => ipcRenderer.invoke('dictation-stream:open'),
+    send: (streamId: string, data: string | Uint8Array): void => ipcRenderer.send('dictation-stream:send', streamId, data),
+    close: (streamId: string): void => ipcRenderer.send('dictation-stream:close', streamId),
+    onMessage: (callback: (streamId: string, text: string) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, streamId: string, text: string) => callback(streamId, text);
+      ipcRenderer.on('dictation-stream:message', listener);
+      return () => ipcRenderer.removeListener('dictation-stream:message', listener);
+    },
+    onClosed: (callback: (streamId: string) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, streamId: string) => callback(streamId);
+      ipcRenderer.on('dictation-stream:closed', listener);
+      return () => ipcRenderer.removeListener('dictation-stream:closed', listener);
+    },
+  },
   onNotesChanged: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('notes:changed', listener);
@@ -495,6 +545,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   appearanceSnapshot: decodeAppearanceSnapshotArg(process.argv),
   // The chat this launch reopens, drawn in the window's first frame (frontend/index.html).
   launchChat: decodeLaunchChatArg(process.argv),
+  // This launch plays the first-launch animation (main decided; frontend/index.html puts up its ground).
+  launchIntro: process.argv.includes(LAUNCH_INTRO_ARG),
   setTitleBarOverlay: (colors: WindowControlsOverlayColors): Promise<IPCResponse> =>
     invokeIpc('window:set-title-bar-overlay', colors),
   setBackgroundColor: (payload: { theme: ThemeChoice; color: string }): Promise<IPCResponse> =>
@@ -600,6 +652,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     keys: () => invokeIpc('chat-tab:keys'),
     setKey: (agent: string, key: string | null) => invokeIpc('chat-tab:set-key', agent, key),
     agents: () => invokeIpc('chat-tab:agents'),
+    profiles: () => invokeIpc('chat-tab:profiles'),
     registry: (refresh?: boolean) => invokeIpc('chat-tab:registry', refresh ?? false),
     installAgent: (id: string, options?: { allowUnverified?: boolean }) => invokeIpc('chat-tab:install-agent', id, options ?? {}),
     removeAgent: (id: string) => invokeIpc('chat-tab:remove-agent', id),
@@ -642,6 +695,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:update', selector, input),
     reorder: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reorder', { sessionIds }, SESSION_LIST_SUMMARY),
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
+    switchProfile: (selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:switch-profile', selector, request),
+    reloadProfile: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector),
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:associate', selector, association),
     detach: (selector: OrchestrationSessionSelector, paneId?: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:detach', selector, paneId),
     overview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:overview', selector),
@@ -880,7 +935,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   remoteDaemon: {
-    restoreComplete: (restoreId: number, error?: string): Promise<void> => ipcRenderer.invoke('remote-daemon:restore-complete', restoreId, error),
+    restoreComplete: (restoreId: number, error?: string, phases?: RestorePhase[]): Promise<void> => ipcRenderer.invoke('remote-daemon:restore-complete', restoreId, error, phases),
     /** The renderer now handles restorations; main resends one it sent too early. */
     restoreReady: (): void => ipcRenderer.send('remote-daemon:restore-ready'),
     getConfig: (): Promise<IPCResponse<RemoteDaemonConfig>> => invokeIpc('remote-daemon:get-config'),
@@ -931,8 +986,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       invokeIpc('remote-daemon:save-tailnet-machine', input),
     runCheckFix: (checkId: number, stage: RemoteConnectionCheckStage): Promise<IPCResponse<RemotePaneConnectionState>> =>
       invokeIpc('remote-daemon:run-check-fix', { checkId, stage }),
-    dismissCheck: (checkId: number): Promise<IPCResponse<RemotePaneConnectionState>> =>
-      invokeIpc('remote-daemon:dismiss-check', { checkId }),
     cancelSwitch: (computerId: string): Promise<IPCResponse<{ cancelled: boolean; outcome?: 'cancelled' | 'committed' | 'nothing' }>> =>
       invokeIpc('remote-daemon:cancel-switch', computerId),
     onSetupProgress: (callback: (progress: RemoteHostSetupProgress) => void) => {

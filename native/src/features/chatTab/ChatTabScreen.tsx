@@ -1,6 +1,8 @@
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type AppendMessage } from '@assistant-ui/react-native';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import * as Haptics from 'expo-haptics';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { File } from 'expo-file-system';
 import { Keyboard, StyleSheet, View } from 'react-native';
 
 import { chatAgentLabel } from '@shared/chatAgentMenu';
@@ -10,18 +12,21 @@ import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabP
 import { rejectOption } from '@shared/chatTabPermissions';
 import type { ChatTabSend } from '@shared/types/chatTab';
 
+import type { ReceivedContent } from '../../../modules/pane-content';
+
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { EmptyState, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, failureHaptic, LatestButton, SkeletonSwap, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
-import { ListeningBar } from '../controller/ListeningBar';
 import { rumbleOnConfirm } from '../controller/rumble';
 import { useControllerActions } from '../controller/useControllerActions';
+import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/DictationSheets';
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
+import { VoiceMessage } from '../voice/VoiceMessage';
 import { Dimmed } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
@@ -31,8 +36,12 @@ import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } fr
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
 import { ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
 import { chatRows } from './chatRows';
+import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments } from './chatThread';
 import { pickChatImages } from './pickChatImages';
+import { ContentReceiver } from '../receive/ContentReceiver';
+import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
+import { useTakeShare } from '../receive/useTakeShare';
 import { onChatImageAdded, takeChatImages } from './chatAddedImages';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
@@ -123,7 +132,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const act = async (operation: () => Promise<unknown>) => {
     setBusy(true);
     try { await operation(); viewer.setError(undefined); }
-    catch (error) { viewer.setError(errorText(error)); }
+    catch (error) { failureHaptic(); viewer.setError(errorText(error)); }
     finally { setBusy(false); }
   };
   /** One request per message; a lost answer is resolved by its receipt, never by sending again blind. */
@@ -133,6 +142,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
       await whenConnected();
     } catch (error) {
       // A send that never left keeps its text; a delivery check only couldn't run, and the message may be on the host.
+      failureHaptic();
       viewer.setError(retry
         ? `${errorText(error)} Your message is still in the box.`
         : 'Delivery could not be checked: the connection is not back. The message is still unconfirmed; check again once it reconnects.');
@@ -140,21 +150,24 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     } finally {
       setAwaitingConnection(false);
     }
-    viewer.setPendingDelivery(request);
-    try {
-      const receipt = retry ? await chat.send(panelId, request) : await chat.receipt(panelId, request.operationId);
-      if (!receipt) { viewer.setError('The computer has no record of that message yet. Retry sends it once, with the same ID.'); return; }
-      viewer.setPendingDelivery(undefined);
-      viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
-      if (receipt.state !== 'failed') {
-        rumbleOnConfirm();
-        viewer.setDraft('');
-        runtime.thread.composer.setText('');
-        void runtime.thread.composer.clearAttachments();
+    await viewer.confirmDelivery(request, async () => {
+      try {
+        const receipt = retry ? await chat.send(panelId, request) : await chat.receipt(panelId, request.operationId);
+        if (!receipt) { failureHaptic(); viewer.setError('The computer has no record of that message yet. Retry sends it once, with the same ID.'); return; }
+        viewer.setPendingDelivery(undefined);
+        viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
+        if (receipt.state === 'failed') failureHaptic();
+        else {
+          rumbleOnConfirm();
+          viewer.setDraft('');
+          runtime.thread.composer.setText('');
+          void runtime.thread.composer.clearAttachments();
+        }
+      } catch (error) {
+        failureHaptic();
+        viewer.setError(`${errorText(error)} Not sent, or not confirmed: check delivery before sending again.`);
       }
-    } catch (error) {
-      viewer.setError(`${errorText(error)} Not sent, or not confirmed: check delivery before sending again.`);
-    }
+    });
   };
   /** The composer's send. It detached the draft; put it back until the host confirms the message. */
   const send = async (composed: AppendMessage) => {
@@ -166,8 +179,10 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     for (const attachment of restorableAttachments(composed)) await runtime.thread.composer.addAttachment(attachment);
     let request: ChatTabSend | undefined;
     try { request = chatSendFromComposer(newOperationId(), composed); }
-    catch (error) { viewer.setError(errorText(error)); return; }
+    catch (error) { failureHaptic(); viewer.setError(errorText(error)); return; }
     if (disabled || awaitingConnection || snapshot.pendingDelivery || !request) return;
+    // The same tap the terminal's Send gives.
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     Keyboard.dismiss();
     // Typing while an approval waits tells the agent what to do instead.
     for (const permission of view?.permissions ?? []) {
@@ -231,17 +246,50 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
       for (const image of picked.images) await runtime.thread.composer.addAttachment(chatImageAttachment(image));
       viewer.setError(picked.problem);
     } catch (error) {
+      failureHaptic();
       viewer.setError(`${errorText(error)} No image was attached: try again, or choose another image.`);
     }
   };
 
+  // Images dropped on the composer, pasted into it, sent from the keyboard or shared into Pane.
+  const receiveImages = async (content: ReceivedContent) => {
+    if (!content.files.length) return viewer.setError(content.error);
+    if (!view?.canAttachImages) return viewer.setError('This agent can’t take images. Nothing was attached.');
+    try {
+      const received = await chatImagesFrom(content.files, uri => new File(uri).base64());
+      for (const image of received.images) await runtime.thread.composer.addAttachment(chatImageAttachment(image));
+      viewer.setError(received.problem ?? content.error);
+    } catch (error) {
+      viewer.setError(`${errorText(error)} No image was attached: try again, or attach it with the + button.`);
+    }
+  };
+  useTakeShare(use(ColumnActive) && !disabled && !pending, shared => {
+    if (shared.text) {
+      const next = insertAtSelection(viewer.snapshot().draft, null, shared.text).text;
+      viewer.setDraft(next);
+      runtime.thread.composer.setText(next);
+    }
+    void receiveImages(shared);
+  });
+
   // A controller: Y sends like Send, R2 dictates into the box (the words wait for Y), the right stick scrolls.
+  // The mic dictates into the box too; with "Send when I stop" on, a clean recording sends.
   const list = useRef<LegendListRef>(null);
-  const voice = useVoiceDictation(text => {
+  /** Scrolled up, out of reach of the newest message: Latest shows. */
+  const [away, setAway] = useState(false);
+  const toLatest = () => void list.current?.scrollToEnd({ animated: true });
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => {
+    setRefreshing(true);
+    void viewer.refresh().catch(() => undefined).then(() => setRefreshing(false));
+  };
+  const voice = useVoiceDictation((text, send) => {
     const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
     viewer.setDraft(next);
     runtime.thread.composer.setText(next);
+    if (send) runtime.thread.composer.send();
   });
+  const dictation = useDictationSheets();
   const scrollBy = (by: number) => {
     const current = list.current;
     if (current) void current.scrollToOffset({ offset: Math.max(0, current.getState().scroll + by), animated: false });
@@ -249,13 +297,18 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   useControllerActions('tab', {
     'send-draft': () => (readOnly ? false : runtime.thread.composer.send()),
     'dictate-hold': event => {
-      if (readOnly || !voice.available) return false;
+      if (readOnly || !voice.loaded) return false;
+      // With no voice key on the host, R2 opens setup as the mic does.
+      if (!voice.available) {
+        if (event.phase === 'start') dictation.openSetup();
+        return;
+      }
       if (event.phase === 'start') voice.hold();
       else voice.release();
     },
     'scroll-focused-surface-up': () => scrollBy(-SCROLL_STEP),
     'scroll-focused-surface-down': () => scrollBy(SCROLL_STEP),
-    'jump-to-bottom': () => void list.current?.scrollToEnd({ animated: true }),
+    'jump-to-bottom': toLatest,
   }, use(ColumnActive));
 
   const error = snapshot.error;
@@ -282,15 +335,21 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           </View>}>
           {notRunning ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} /> : <LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
             contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
+            // Dragging the conversation puts the keyboard away, as it does in Messages.
+            keyboardDismissMode="on-drag"
+            scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
+            // Pull down at the top to read the conversation from the computer again.
+            refreshing={refreshing} onRefresh={refresh}
             // A window that stops short of the newest message must not chase the end.
             maintainScrollAtEnd={snapshot.hasNewer ? false : { animated: false }} maintainScrollAtEndThreshold={0.05}
             ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
             renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} />}
+          {away && !notRunning ? <LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /> : null}
         </SkeletonSwap>
       </Dimmed>
       {readOnly ? null : <View style={styles.dock}>
-        {snapshot.pendingDelivery && <View style={styles.inline}>
+        {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, false)} />
           <DockButton testID="chat-retry-delivery" title="Retry same message" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, true)} />
@@ -299,15 +358,20 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
         {!!view?.queue.length && <QueueList queue={view.queue} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
-        <ListeningBar phase={voice.phase} preview={voice.preview} />
-        {voice.error ? <Text testID="chat-voice-error" variant="footnote" tone="danger" onPress={voice.clearError}>{voice.error}</Text> : null}
+        {dictation.saved ? <VoiceSavedNotice /> : null}
+        {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         <ChatCommandList chat={chat} panelId={panelId} trigger={pending ? null : menu.open} view={view} onPick={pick} />
+        <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !pending && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
         <ChatTabComposer agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
-          disabled={disabled} pending={pending} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
+          disabled={disabled} pending={pending} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
           model={labels.model} effort={labels.effort}
           riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings={showSettings}
           marks={marksOf(snapshot.draft)} caret={caret}
-          onDraft={draftChanged} onCaret={caretMoved} onAttach={() => void attach()} onSettings={() => setSettings(true)} onStop={() => void act(() => chat.cancel(panelId))} />
+          onDraft={draftChanged} onCaret={caretMoved} onAttach={() => void attach()} onSettings={() => setSettings(true)} onStop={() => void act(() => chat.cancel(panelId))}
+          onSubmit={() => runtime.thread.composer.send()}
+          voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
+        </ContentReceiver>
+        <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">
         <ChatTabSettings arranged={arranged} disabled={disabled || busy || view?.status !== 'idle'} configure={(id, value) => void act(() => chat.configure(panelId, id, value))} />

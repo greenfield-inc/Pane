@@ -263,6 +263,24 @@ thumb, subtle focus ring — that only the accessibility family commits to;
 `shared/types/appearance.ts`, add it to the script's copy too (and to
 `GATED_THEMES` when it should be enforced).
 
+## generate-theme-palettes.mjs
+
+Writes `shared/theme/generatedThemePalettes.ts`: every shipped theme's
+`THEME_COLOR_TOKENS`, resolved from `frontend/src/styles/tokens/colors.css` to
+plain colours (`#rrggbb`, or `rgba()` when translucent) the way Chromium
+computes them, `color-mix()` included. A token a theme never sets is `null`.
+colors.css stays the authored source; the generated file is for code outside
+the desktop's CSS, such as the phone.
+
+```bash
+pnpm generate-theme-palettes           # rewrite the file after editing colors.css
+pnpm generate-theme-palettes --check   # exit 1 when the file is stale
+```
+
+`frontend/src/styles/themePalettes.test.ts` fails, naming each theme and token,
+when the file is stale, and `tests/theme-palettes.spec.ts` checks every colour
+against Chromium.
+
 ## build-win.js
 
 Builds the Windows installer. Downloads the Electron prebuilt for

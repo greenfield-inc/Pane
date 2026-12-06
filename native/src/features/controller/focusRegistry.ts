@@ -1,6 +1,8 @@
 import { pickInDirection, type Rect } from '@shared/controller/geometry';
 import type { Direction } from '@shared/controller/types';
 
+import type { RowCorners } from '@/ui/groupShape';
+
 export type { Direction, Rect };
 
 /**
@@ -25,6 +27,8 @@ interface FocusItem {
   onEdge?(direction: Direction): boolean;
   /** Scrolls the control's list so `rect` is in view. */
   reveal?(rect: Rect): void;
+  /** A grouped row's corners now: the ring takes the row's shape. */
+  corners?(): RowCorners | null;
 }
 
 interface FocusScope {

@@ -99,7 +99,7 @@ export function MachineSwitcher({ machineId, hostname, onSelect, all, describe }
         <ChevronDown className={cn('h-4 w-4 text-text-secondary transition-transform', open && 'rotate-180')} aria-hidden="true" />
       </button>
       {open && (
-        <ul role="listbox" aria-label="Machine" className="absolute left-0 top-full z-30 mt-2 w-[420px] max-w-[calc(100vw-2rem)] rounded-xl border border-border-primary bg-surface-primary p-1.5 shadow-xl">
+        <ul role="listbox" aria-label="Machine" className="absolute left-0 top-full z-30 mt-2 w-[420px] max-w-[calc(100vw-2rem)] pane-glass p-1.5">
           {all !== undefined && (
             <li role="option" aria-selected={allSelected}>
               <button type="button" onClick={() => pick(ALL_MACHINES)}

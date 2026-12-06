@@ -17,7 +17,7 @@ its associated Panes and open any Pane in its existing sidebar view.
 
 With [chat tabs](CHAT_TABS.md) on (Settings → AI & Agents → Chat tabs), a new
 Session runs its orchestrator in a chat tab instead of a terminal for any agent
-chat tabs run (Claude, Codex, Cursor and OpenCode), from
+chat tabs run (Claude, Codex, Cursor, OpenCode and Antigravity), from
 the plain agent or the Session's `agent-farm run <profile>` launch, and sends its
 opening prompt once. Like every chat, finished turns fold to one row. A worker
 Pane shows up as one line with **Open** while it is asking the person, and when
@@ -32,6 +32,213 @@ A Session already running in a terminal can move to chat with
 **Switch to chat…** in the Session's right-click menu, which switches every
 terminal agent tab in it (see
 [CHAT_TABS.md](CHAT_TABS.md#switching-a-terminal-tab-to-chat)).
+
+### Sessions run through Agent Farm
+
+With Profiles on (Settings › Advanced › Experimental, `sessionProfilesEnabled`; off
+by default), a new chat Session runs its agent through Pane's own Agent Farm (see
+[CHAT_TABS.md](CHAT_TABS.md#a-sessions-agent-farm-profile)). The record saves which
+profile in `agentProfile`, `{ ref, hash }`: the ref is `pane/claude` or
+`pane/codex` when the Session has no profile (the agent on its own, which adds
+nothing of Agent Farm's), the launch command's profile for `agent-farm run
+<profile>`, or the `agentProfile` passed to `runpane sessions create --from-json`
+(for example `greenfield/orchestrator`, which then picks the agent; a named variant must exist, and Pane asks its Agent Farm which agent a non-default variant runs, refusing an `agent` that disagrees before it saves anything). A new launch command keeps a named profile; a new agent moves the Session to that agent's plain profile. `hash` is the
+content hash of the profile's plugin when the Session took it. The profile's
+instructions go into the Session folder as `PROFILE.md` and a section of its
+`AGENTS.md`, rewritten at every start, naming the profile by Agent Farm's title
+and its ref (`Orchestrator (greenfield/orchestrator)`) and telling the agent to
+start linked agents with the exact command its Launch links list; a `PROFILE.md`
+Pane didn't write (it marks its own on the first line) is left alone, and the
+`AGENTS.md` section alone carries the profile. Sessions created before this, Sessions that
+keep a terminal, and Cursor, OpenCode and Pi Sessions have no `agentProfile` and
+start their agent directly, as before; so does a new Session when Pane's own
+plugin isn't installed yet. Changing a Session's agent or launch command keeps it
+on Agent Farm. `chat-tab:profiles` lists the profiles a Session can start with on a
+computer (another machine reads it through `machines:read`); Pane's plain profiles
+are marked `hidden`.
+
+With Profiles off, new Sessions start as on main: no new Session gets an
+`agentProfile`, `runpane sessions create` refuses one (`SESSION_PROFILE_UNSUPPORTED`),
+and `chat-tab:profiles` returns an empty list. Each Session records how it started
+(`startedThrough`: `agent-farm` or `direct`, D-510). One that started through Agent
+Farm keeps launching and resuming through Pane's own Agent Farm after Profiles
+turns off, so a Codex conversation kept in Agent Farm's private Codex home is still
+found. Sessions saved before that record follow the switch: their saved profile is
+ignored at the next start of the Session's agent and dropped when its agent or launch
+command changes.
+
+### Create New and Session rows (Profiles on)
+
+With Profiles on, **New**, the `+` beside Sessions and Search's **New Session**
+open **Create New**, the New Session page, instead of the dialogs below. It is a
+page in the main area, not a dialog: the sidebar stays, and the view it covers
+comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
+going anywhere from the sidebar, Home included, leaves it; opened from a
+maximized sidebar, it gives the main area back. While it is open, the covered
+view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
+sidebar's and the app's keep working. A create keeps the page until it is done,
+and one you leave meanwhile finishes without moving you. Opened from Approvals,
+it leaves Approvals for the view and Session it was opened from, as going
+anywhere else does, and covers the whole main area. The page has a large composer (the
+message and its images, the message growing with its text from about three lines
+to 60% of the window before it scrolls) with the attach **+** at its bottom left
+and a round send arrow at its bottom right; one quiet agent or profile chip
+above it, showing the current choice (plain Claude by default), whose list
+always starts with plain Claude and Codex, in view; Run on as a quiet chip
+below it, with the model and More options at the right; and the three most
+recent Sessions under it, each of which opens on a click. The model shows only
+for plain Claude or Codex: a profile decides its own model (its default
+variant). The page asks, in order:
+
+1. **To** (required): one type-ahead of Claude and Codex on their own, this
+   machine's Agent Farm profiles (`profiles list --json`, by their titles), then
+   Other agents (Cursor, OpenCode, Pi, which start directly). Type to filter,
+   **↑**/**↓** to move, **Return** picks and moves on to the message. Profiles
+   pinned in the Profiles tab (`pinnedProfiles` in config.json) come first. It
+   starts on the last choice made here.
+2. **Message** (optional): the agent's first message, sent once as a one-time
+   opening prompt. PNG, JPEG, WebP and GIF images up to 5 MB (a chat's limit)
+   can be attached (the button, paste or drop) when the Session will open in a
+   chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
+   not WSL. They go to its chat with the message; if that send fails, the message
+   and images wait unsent in the chat's composer. **Return** or the send
+   arrow creates; **Shift+Return** adds a line.
+3. **Run on**: the machine you last created on, else this one; **Return** on it
+   creates. Another machine
+   lists its own profiles and WSL distributions, creates there, and Pane
+   switches to it. The draft stays on the machine it shows: if that machine
+   drops offline, Create waits until it is back or you pick another.
+
+Create waits, with the reason under the message, while the first message
+couldn't all be delivered: images are still being read, attached images can't
+go to that Session (another machine, WSL, an agent without a chat, a launch
+that runs a terminal), or the text would go to a terminal whose shell is
+PowerShell or cmd, which can't take it on the launch line (turn on Chat tabs,
+or create without a message). Nothing in the draft is cleared. A Session that
+resumes with a custom command can't take a first message either: with launch
+settings left alone, a default custom resume is left out when there is a
+message; a launch command you set in More options whose Settings resume template
+resumes holds Create. Launch settings left alone
+are the chosen agent's defaults; a profile sends none.
+
+**More options** starts with **Create**: a Session or a Pane (the project, base
+branch and Pane name, with the project as a chip, and a **Create pane**
+button), and Create New opens in that mode next time. Below it are the old
+dialogs' settings: for a Session, an optional **Name** (left empty, the
+Session is named from its first message), what it's for, Start pinned, Run agent in (the Run on machine's WSL distributions), and the
+launch command and behavior; for a Pane, Start pinned, Use worktree and the
+number of Panes. Sending is only on the main screen: **Back** returns there.
+The page shows no hotkey hints.
+With Profiles on, a Session is renamed by double-clicking its name in the
+window title bar (macOS, and Windows or Linux with the title bar overlay) or
+with **Rename Session…** in its sidebar row's right-click menu.
+Create New has no resume options: Pane reconnects a chat Session itself, and
+Agent Farm resumes a profile or plain Claude or Codex. A custom launch command
+takes its resume template from Settings (a saved custom command's own, or
+**Settings › AI Agents › Session defaults** for the default command).
+A project's `+` opens Create New as a Pane in that project, on this computer.
+
+Session rows show the profile's avatar at the row's left padding (a profile's
+initials on a tint, `--color-avatar-1` to `--color-avatar-8`; Claude's or Codex's
+logo for the agent on its own and for older Sessions; another agent's initial).
+A profile's SVG photo replaces the initials: yours, set in the Profiles tab
+(kept by Agent Farm in `<PANE_DIR>/agent-farm/profile-overrides/`), else the
+one its plugin ships. A Session with Panes shows its expand chevron in the avatar's place on hover or
+keyboard focus. While it works, a grey spinner sits on the right, before the
+approvals count; an idle row shows none. In All machines, Session and Pane rows
+aren't tinted in their machine's colour: each ends with the machine's mark, and
+the row's actions take the mark's place on hover.
+With Profiles off, New, the `+` and the rows are as described below.
+
+### Switch and Reload profile (Profiles on)
+
+With Profiles on, a Session's right-click menu (or Shift+F10 on its row, then →) has **Switch
+profile ›**, which lists Claude, Codex and this computer's profiles with a filter,
+and **Reload profile**, which takes the profile's saved files again. Both wait for
+the agent to finish its current reply, then restart its chat tab on the new launch
+(`ChatTabManager.relaunch`) and draw a divider in the chat where it happened,
+with the new profile's photo; replies on either side keep the photo of the profile
+that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
+
+- Between Claude profiles the switch happens at once and the conversation goes on
+  (ACP `session/load` re-reads the Session folder's instructions, the profile's
+  skills and its subagents); an Undo toast switches back. Reload always keeps the
+  conversation.
+- Between Claude and Codex, and between two Codex profiles (Agent Farm keeps a
+  Codex home per profile, so the thread can't be found under another one), Pane
+  asks first. A new conversation then starts in the Session's tab for that agent
+  and is given the old one, saved as `transcripts/<conversation>.md` in the
+  Session folder. Agents say which kind they are with the contract's
+  `chat.profileSwitchKeepsConversation`. A switch that starts a new conversation is
+  refused while the agent is still replying, since the transcript must include the
+  reply, and when the whole conversation can't be saved (a tab not loaded since Pane
+  started: open it first). An empty conversation hands over nothing, and the
+  divider says so; the new tab never reads its own earlier conversation instead.
+- The menu sends what the person saw: the Session's agent and profile, and whether
+  the switch keeps the conversation. The host refuses a switch when either changed
+  since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
+  agent the Session ran before, so a profile variant comes back too. Both commands
+  answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+- If the agent can't load the conversation after a Reload or Switch, Pane starts
+  a new one given the transcript, and the divider says so. It never drops the
+  history silently. The transcript for that case is kept in Pane's own chat-tabs
+  folder and goes into the Session folder only when it is handed over; otherwise
+  it is deleted once the agent has started.
+- Each Session created with Profiles on gets a snapshot when it is created: Agent
+  Farm's frozen copy of every plugin installed in Pane's Agent Farm
+  (`agent-farm snapshot create --directory <Session folder>`), kept at
+  `<Session folder>/.agent-farm/snapshots/<digest>/` and saved on the Session as
+  `agentFarmSnapshot`, relative to that folder. The lead's chat starts with
+  `--snapshot <folder>` at every start, so restarting Pane doesn't change its
+  version, and every terminal and chat tab opened in the Session's Panes gets
+  `AGENT_FARM_SNAPSHOT=<folder>`, so an `agent-farm run` typed in one reads the
+  same files (not in WSL or over SSH). A tab keeps the snapshot it opened with.
+  A chat tab started from a launch link's command keeps the link's `--snapshot`.
+  A greenfield update reaches a running Session only through Reload profile or
+  Switch profile, which take a new snapshot. The lead and tabs opened after that
+  get it; agents already running keep theirs until they close. A Session whose
+  lead runs in a terminal (a promoted or resumed conversation, WSL, a wrapper or
+  custom resume command, or Chat tabs off) gets a snapshot too. Its Reload profile
+  takes a new snapshot without restarting the lead, so only tabs opened afterwards
+  use it. The lead keeps the snapshot it started with, even across a Pane restart,
+  and its tab can't be closed: to run a lead on the new snapshot, start a new
+  Session. If a Reload or Switch can't save its snapshot, it changes nothing and
+  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded."). If the snapshot
+  can't be saved when the Session is created, the Session is still created
+  without one. Its activity then says "No Agent Farm snapshot", and its agents
+  read the installed plugins until Reload profile, or, for a Session whose lead
+  runs in a terminal and so has nothing to reload, until a new Session. Sessions from before snapshots
+  have none.
+- When a profile's plugin changes after a Session took it, the row shows an amber
+  dot and Reload profile is marked. For a Session with a snapshot, the dot means
+  that some plugin in the snapshot differs from the installed copy (a worker may
+  run any plugin), not only the profile's own. Only the files the plugin's Agent
+  Farm receipt lists count, as a snapshot copies only those: a cache, `.venv` or
+  `.DS_Store` beside them never marks a Session, and an edit in place does. Pane
+  re-checks the plugins every 10 seconds, whether or not anything lists Sessions.
+  The dot shows only where Reload can act on it: on a Session with a snapshot, or
+  on a chat lead's profile. A Session from before profiles refuses Reload and says
+  why.
+- When Agent Farm refuses the Session's snapshot because it was deleted, a file
+  in it changed, or a newer Agent Farm wrote it, it never falls back to the
+  installed plugins. The lead's chat stops (`CHAT_PROFILE_SNAPSHOT_UNREADABLE`)
+  with **Reload profile**, which takes a new snapshot and keeps the conversation.
+  Another tab says to reload from the lead.
+- When this computer's Agent Farm no longer lists a Session's profile (greenfield
+  0.1.0 removed most of them), neither as a profile nor as an agent a profile
+  links to (a Session started from a launch link's command runs one), or its
+  profile no longer has the Session's saved variant, the row shows a red dot, Reload profile reads
+  *profile gone* and refuses (`SESSION_PROFILE_GONE`), and Switch profile reads
+  *pick again*: the person picks a profile again. A list Pane can't read, or one with
+  nothing from the profile's plugin yet (Pane's first start), marks nothing.
+
+With Profiles off, the menu has neither item, `orchestration-sessions:switch-profile`
+and `:reload-profile` refuse (`SESSION_PROFILE_UNSUPPORTED`), Pane reads no plugin for the changed mark, and rows show no amber dot.
+A Session tab whose profile Pane chose (its creation or a Switch, saved with
+`fromSession`) starts its agent on its own, as main does; a launch command's own
+Agent Farm profile still runs. A Reload or Switch still waiting for a reply is
+dropped, and a waiting confirmation or Undo toast closes.
+No snapshot is taken, no launch gets `--snapshot`, and no tab gets `AGENT_FARM_SNAPSHOT`.
 
 **New** at the top of the sidebar opens one dialog with a Session/Pane toggle
 on top and that kind's form below. When the desktop has saved other machines,
@@ -164,8 +371,9 @@ not stored.
 
 ## Resuming custom launchers
 
-Use **Enable custom command resume** in Session launch settings or a saved custom
-command's editor. This is an explicit contract, independent of executable names.
+Use **Enable custom command resume** in Session launch settings (Settings › AI
+Agents › Session defaults, or the Create Session dialog with Profiles off) or a
+saved custom command's editor. This is an explicit contract, independent of executable names.
 Agent Farm is the one exception, described in [Agent Farm](#agent-farm) below.
 Choose a session ID source and provide first-launch and resume templates:
 
@@ -567,7 +775,18 @@ Pane then packs, sends and rebuilds the Session:
   continued after an earlier move is never overwritten: the move stops instead;
 - the Session folder is copied with its text files rewritten for that machine's
   paths. `moved.json` in the folder records the path map, for anything that
-  still names the old paths (conversation history keeps them);
+  still names the old paths (conversation history keeps them). Agent Farm's
+  rebuilt launch bundles (`.agent-farm/generated/`) stay behind; its snapshots
+  (`.agent-farm/snapshots/`) are copied byte for byte, so the Session runs the
+  same profile files on that machine until Reload profile. The other machine
+  checks each snapshot against its own checksums. One that doesn't arrive intact
+  fails the move (`ERR_MOVE_SNAPSHOT_UNREADABLE`), and nothing changes on this
+  machine. The check before the move accepts a tab's Agent Farm profile that the
+  snapshot holds even when that machine hasn't installed its plugin, and blocks only
+  a profile that neither the snapshot nor that machine's plugins hold (with
+  Profiles off there, only the installed plugins count). A tab started from a launch
+  link's command keeps its `--snapshot`, which a restore replays before Agent Farm's own
+  record, so the move points it at the moved folder, quoted as one word for that machine;
 - a browser tab previewing a file (`runpane panels open --file`) moves when
   the file moved with the Session: in one of its worktrees or its Session
   folder, and there on the other machine. It opens the file at its new path
@@ -996,7 +1215,7 @@ write it; the orchestrator is its only writer. What each built-in template gets:
 | --- | --- |
 | Claude Code (`claude --dangerously-skip-permissions`) | Pane adds `--settings '{"permissions":{"additionalDirectories":["<folder>"],"deny":["Edit(/<folder>/**)"]}}'`. `additionalDirectories` (like `--add-dir`) makes the folder a working directory, which grants read and write; an `allow` rule alone does not lift `blockReadsOutsideWorkingDirectories`. The `Edit` deny rule takes the file tools' write access back (it covers Write too; Claude ignores `Write(path)` rules). Under bypass permissions Bash can still write anywhere, so the read-only rule is a guard, not a sandbox. The folder's `CLAUDE.md` is not loaded. Not added on Windows. At launch Pane merges this value into the tab's one settings file ([Claude's own prompts](PANE_NOTIFY.md#claudes-own-prompts)). |
 | Codex (`codex --yolo`) | Nothing to add: `--yolo` runs without a sandbox, and every Codex sandbox mode reads the whole disk. Codex's `--add-dir` grants write access, so Pane does not pass it. |
-| Cursor, OpenCode, Pi | Only `PANE_SESSION_DIR`. |
+| Cursor, OpenCode, Pi, Antigravity | Only `PANE_SESSION_DIR`. |
 | `--tool-command` wrappers (agent-farm) and custom commands | Only `PANE_SESSION_DIR`; the wrapper maps it to its harness's flag. |
 
 The flag is fixed when the tab is created: a tab opened before its Pane was
@@ -1837,7 +2056,9 @@ default), a Session has one voice to the person: its orchestrator.
   block, the card takes its question and `why` as
   context, its question's `options` as answer buttons (a `(recommended)`
   suffix marks the recommended one; several questions get an answer box), and
-  its `files` as links (past six, the card names the rest). When the journal
+  its `files` as links (past six, the card names the rest), and its `compact`
+  (`{"headline": "…", "subhead": "…"}`) and each option's `short` as the
+  phone text ([docs/PANE_NOTIFY.md](PANE_NOTIFY.md), Phone text). When the journal
   cut the summary short, Pane reads the first 256 KB of the status file itself
   (a regular file holding JSON), so a long `needs_you` keeps its buttons and
   links; a `needs_you` past 256 KB gets none, and `runpane report` warns the

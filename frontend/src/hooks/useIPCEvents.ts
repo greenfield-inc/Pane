@@ -13,7 +13,7 @@ import { API } from '../utils/api';
 import { rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { switchTodosHost } from '../stores/todosStore';
 import { sessionOverviewTabId } from '../utils/panelLayout';
-import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
+import { getActiveRemoteHostId, type RestorePhase } from '../../../shared/types/remoteDaemon';
 import { restoreRemoteTerminals, restoreRemoteWorkspace } from '../utils/remoteRestoration';
 import { devLog } from '../utils/console';
 import { claimCreatedPane, markAppReady } from '../utils/journeyTimings';
@@ -48,7 +48,21 @@ export function nextHostRestored(timeoutMs: number): Promise<boolean> {
 // the whole outgoing continuation, including lists, restoration and events.
 let runtimeGeneration = 0;
 
-async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean): Promise<void> {
+/** Collects how long each part of a restoration took, in whole ms and in order, for main's log. */
+function restorePhases() {
+  const phases: RestorePhase[] = [];
+  let since = performance.now();
+  return {
+    phases,
+    lap: (phase: string): void => {
+      const now = performance.now();
+      phases.push({ phase, ms: Math.round(now - since) });
+      since = now;
+    },
+  };
+}
+
+async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean, lap: (phase: string) => void): Promise<void> {
   if (!ownsRuntime()) return;
   if (hostChanged) {
     // Said first, while the outgoing views are still on screen: an engage that just landed in one
@@ -76,12 +90,15 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     await useSessionStore.getState().setActiveSession(null);
     if (!ownsRuntime()) return;
   }
+  lap('reset');
   await useConfigStore.getState().fetchConfig(ownsRuntime);
+  lap('config');
   if (!ownsRuntime()) return;
   // The to-dos are the host's too, and the incoming one may not say it changed (T-37): read them now.
   if (hostChanged) void switchTodosHost();
 
   const sessionsResponse = await API.sessions.getAll();
+  lap('panes');
   if (!ownsRuntime()) return;
   if (!sessionsResponse.success || !sessionsResponse.data) throw new Error(sessionsResponse.error || 'Could not restore Sessions');
   if (sessionsResponse.success && sessionsResponse.data) {
@@ -105,12 +122,14 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     // The new host's config and Panes have landed, so its remembered location
     // can be validated and reopened; the panel load below brings back its tab.
     await restoreHostNavigation(ownsRuntime);
+    lap('navigation');
     if (!ownsRuntime()) return;
   }
 
   const activeSessionId = useSessionStore.getState().activeSessionId;
   if (activeSessionId) {
     const panels = await panelApi.loadPanelsForSession(activeSessionId);
+    lap('tabs');
     if (!ownsRuntime()) return;
     // The tab shown stays this desktop's own; the host's active flag is only
     // the last one any client picked.
@@ -122,18 +141,20 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
   window.dispatchEvent(new Event('project-sessions-refresh'));
   // Sessions belong to the host too; adopt the new host's selection.
   await useOrchestrationSessionStore.getState().refresh({ adoptServerSelection: true, throwOnError: true });
+  lap('sessions');
   if (ownsRuntime()) await restoreRemoteWorkspace();
+  lap('overview');
 }
 
-async function resyncRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean): Promise<void> {
+async function resyncRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean, lap: (phase: string) => void): Promise<void> {
   if (!hostChanged) {
-    await reloadRemoteRuntimeState(loadSessions, false, ownsRuntime);
+    await reloadRemoteRuntimeState(loadSessions, false, ownsRuntime, lap);
     return;
   }
   // A switch clears the outgoing host's selection before restoring the incoming
   // host's; don't let those intermediate states be remembered as either one's.
   try {
-    await withHostNavigationWritesPaused(() => reloadRemoteRuntimeState(loadSessions, true, ownsRuntime));
+    await withHostNavigationWritesPaused(() => reloadRemoteRuntimeState(loadSessions, true, ownsRuntime, lap));
   } finally {
     // The Session a press landed on stays held a moment longer, then the layout may pick again.
     useOrchestrationSessionStore.getState().settleLanding();
@@ -586,12 +607,14 @@ export function useIPCEvents() {
         panelApi.invalidateHostLoads();
         usePanelStore.getState().removeBrowserPanelsForHostSwitch();
       }
+      const { lap, phases } = restorePhases();
       void (async () => {
         try {
-          await resyncRemoteRuntimeState(loadSessions, hostChanged, ownsRuntime);
+          await resyncRemoteRuntimeState(loadSessions, hostChanged, ownsRuntime, lap);
           if (hostChanged && ownsRuntime()) window.dispatchEvent(new Event(HOST_RESTORED_EVENT));
           if (ownsRuntime()) await restoreRemoteTerminals();
-          if (ownsRuntime() && restoreId !== undefined) await window.electronAPI.remoteDaemon.restoreComplete(restoreId);
+          lap('terminals');
+          if (ownsRuntime() && restoreId !== undefined) await window.electronAPI.remoteDaemon.restoreComplete(restoreId, undefined, phases);
         } catch (error) {
           if (ownsRuntime()) {
             console.error('[useIPCEvents] Failed to resync renderer state after remote reconnect:', error);

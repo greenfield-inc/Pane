@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaneError } from '@shared/paneError';
@@ -11,13 +11,18 @@ import type { OrchestrationSessionView } from '@shared/types/orchestrationSessio
 import { pausedMarkOf, type BrowserPanelState, type EditorPanelState, type PanelActivationRequest, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '@shared/types/panels';
 import { offersViewLive, streamChoices, viewLive } from '@shared/utils/streamChoice';
 import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
+import { dictationForTerminal } from '@shared/voice/dictationMic';
+
+import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, Icon, SkeletonSwap, Text } from '@/ui';
-import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
+import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
+import { SessionApprovalMentions } from '../approvals/ApprovalMentions';
+import { SessionApprovalsPill } from '../approvals/SessionApprovalsPill';
 import { BrowserTab } from '../browser/BrowserTab';
 import { DeviceTab } from '../device/DeviceTab';
 import { DiffEditorTab, DiffTab } from '../diff/DiffTab';
@@ -25,7 +30,7 @@ import { ExplorerTab } from '../files/ExplorerTab';
 import { FileViewer } from '../files/FileViewer';
 import { isDemoProfile } from '../demo/demoHost';
 import { explainDemoLimit } from '../demo/explainDemoLimit';
-import { draftKey } from '../composer/composerDrafts';
+import { composerDraftStore, draftKey } from '../composer/composerDrafts';
 import { useComposerDraft } from '../composer/useComposerDraft';
 import { perfMark } from '../perf/perfMarks';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '../perf/usePerfMarks';
@@ -40,12 +45,19 @@ import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet';
 import { PlaceholderTab } from '../tabs/PlaceholderTab';
 import { ChatTabBody } from '../chatTab/ChatTabBody';
 import { LinkPane } from '../links/LinkMenu';
+import { ContentReceiver } from '../receive/ContentReceiver';
+import { discardReceived, newReceivedFile } from '../receive/discard';
+import { ANY_FILE, plainSharedText } from '../receive/received';
+import { ShareDestination, useTakeShare } from '../receive/useTakeShare';
 import { AttachSheet } from '../upload/AttachSheet';
+import { toPickedFile } from '../upload/pickFiles';
 import { UploadReceipts } from '../upload/UploadReceipts';
 import { useUploads } from '../upload/useUploads';
+import { dictationMaySend, joinDictation } from '../voice/dictationRules';
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
-import { VoiceSetupSheet } from '../voice/VoiceSetupSheet';
+import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/DictationSheets';
+import { VoiceMessage } from '../voice/VoiceMessage';
 import { ColumnActive } from '../controller/focusContext';
 import { Focusable } from '../controller/Focusable';
 import { KeyPad } from '../controller/KeyPad';
@@ -59,7 +71,9 @@ import { KEYS } from './keys';
 import { followsHost, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
-import { closeBeside, focusedTab, followOpen, openBeside, selectTab, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { RefitVeil } from './RefitVeil';
+import { tabSwitchRefused } from './tabSwitchFailure';
+import { besideOwnTab, closeBeside, focusedTab, followOpen, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
 import { TerminalTopBar } from './TerminalTopBar';
@@ -67,18 +81,22 @@ import { TerminalTouchSurface } from './TerminalTouchSurface';
 import { TerminalWebView } from './TerminalWebView';
 import { useTerminal } from './useTerminal';
 
-/** Space between the box and the keyboard while it is up. */
-const KEYBOARD_GAP = 8;
-/** How long "Voice keys saved" stays above the box. */
-const NOTICE_MS = 4000;
+/** A terminal tab running an agent, not a plain shell. */
+function isAgentTerminal(panel: ToolPanel): boolean {
+  // SAFETY: a terminal tab's custom state is a TerminalPanelState.
+  return (panel.state.customState as TerminalPanelState | undefined)?.isCliPanel === true;
+}
+
 const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:activeChanged', 'panel:layoutChanged'];
 
 /**
  * A pane's tabs, laid out like the web app on a phone: the host bar and tabs
  * on top, then the open tab. A terminal shows xterm with the composer box
  * below; other tabs get a view for their type. With a `session`, it shows
- * that Session's workspace pane, its agent chat first. The approval screen
- * passes its own `topBar` and its own tabs (`leading`), which open first.
+ * that Session's workspace pane, its agent chat first, with its waiting
+ * approvals a tap away in the top bar. The approval screen passes its own
+ * `topBar` and its own tabs (`leading`), which open first; beside the docked
+ * Home, where two columns fit, its tab shows on the right of the chat.
  */
 export function TerminalScreen({ paneId, session, topBar, leading }: {
   paneId: string;
@@ -115,7 +133,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const [contentWidth, setContentWidth] = useState(0);
   const resumePanel = useInvokeMutation<[{ panelId: string }]>('runpane:panels:resume', { invalidates: ['panels:list'] });
   const resume = (tab: ToolPanel) => resumePanel.mutate([{ panelId: tab.id }], {
-    onError: error => Alert.alert('Couldn’t resume the tab', error.message),
+    onError: error => toastFailure('Couldn’t resume the tab', error),
   });
 
   // Tabs opened, closed or switched on the desktop show up here too. When the
@@ -168,8 +186,18 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // otherwise the focused side's tab shows alone, and the split comes back when there is room.
   const right = leadingTab || !beside ? undefined : panels.find(candidate => candidate.id === beside && candidate.id !== panel?.id);
   const split: SplitState = { left: panel?.id ?? null, right: right?.id ?? null, focus: right && focus === 'right' ? 'right' : 'left' };
-  const twoColumns = right !== undefined && splitFits(contentWidth);
+  // Decide the split from the width this screen lands at, not the wider one it is laid out at while Home's column moves.
+  const landing = use(LandingWidth);
+  const fitsTwo = splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
+  const twoColumns = right !== undefined && fitsTwo;
+  // Beside the docked Home a screen's own tab (an approval) takes the right column, and the Pane's
+  // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`homeColumn`).
+  const besideOwn = leadingTab && wide ? besideOwnTab(panels.map(candidate => ({ id: candidate.id, view: tabView(candidate) })), session?.panel.id) : null;
+  const ownBeside = panels.find(candidate => candidate.id === besideOwn) ?? null;
+  const ownSplit = ownBeside !== null && fitsTwo;
   const focusedPanel = right && focusedTab(split) === right.id ? right : panel;
+  // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
+  const columnOf = (tab: ToolPanel | undefined): Column | undefined => (wide && tab ? homeColumn(tabView(tab)) : undefined);
   // The left tab this screen last put in the route; any other `panelId` came from outside (a link, a new tab, View diff).
   const ownLeft = useRef(panelId);
   // The tab the route named when the screen opened (an alert or a link), which wins over the desktop's split.
@@ -184,9 +212,11 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     const previous = ownLeft.current;
     ownLeft.current = panelId;
     if (!panelId || !previous || panelId === previous || leading) return;
-    // A tab named from outside shows on the focused side, beside the other column.
+    // A tab named from outside shows in its column beside the docked Home, else on the focused side.
+    // One the list doesn't hold yet was just made here, so it is a terminal or a chat.
     const was = shownRoute.current;
-    const next = selectTab({ left: previous, right: was.beside || null, focus: was.focus === 'right' ? 'right' : 'left' }, panelId);
+    const named = panels.find(candidate => candidate.id === panelId);
+    const next = selectTab({ left: previous, right: was.beside || null, focus: was.focus === 'right' ? 'right' : 'left' }, panelId, named || !wide ? columnOf(named) : 'left');
     applySplit(next, was.mirrored === undefined ? undefined : { mirrored: was.mirrored });
   }, [panelId]);
   useEffect(() => {
@@ -195,14 +225,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // Home folds to its rail when that makes room for both columns.
   const makeRoom = useEffectEvent(() => {
     const layout = useWideLayout.getState();
-    if (!layout.wide || layout.collapsed || twoColumns || contentWidth === 0) return;
+    if (!layout.wide || layout.collapsed || twoColumns || ownSplit || contentWidth === 0) return;
     if (splitFits(contentWidth + columnWidth(layout.window.width) - RAIL_WIDTH)) useWideLayout.setState({ collapsed: true });
   });
   // Also once the content's width is known: a reopened split can be set before the first layout.
   const widthKnown = contentWidth > 0;
   useEffect(() => {
-    if (right) makeRoom();
-  }, [right?.id, widthKnown]);
+    if (right || ownBeside) makeRoom();
+  }, [right?.id, ownBeside?.id, widthKnown]);
   // Opening a Session shows the desktop's split, and follows it while open; rearranging here stays here.
   const mirror = splitFromLayout(hostLayout.data, new Set(panels.map(candidate => candidate.id)));
   const mirrorKey = mirror ? `${mirror.left}|${mirror.right}|${mirror.focus}` : null;
@@ -210,7 +240,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (leading || mirrorKey === (mirrored || null)) return;
     const named = mirrored === undefined ? namedAtOpen.current : undefined;
     namedAtOpen.current = undefined;
-    if (mirror) applySplit(named ? selectTab(mirror, named) : mirror, { mirrored: mirrorKey ?? '' });
+    if (mirror) applySplit(named ? selectTab(mirror, named, columnOf(panels.find(candidate => candidate.id === named))) : mirror, { mirrored: mirrorKey ?? '' });
     else applySplit(closeBeside(split), { mirrored: '' });
   });
   useEffect(() => {
@@ -221,7 +251,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (!followed || !follow) return;
     // Reading the screen's own tab (an approval), the phone stays put.
     if (followsHost(followed) && !leadingTab) {
-      const next = followOpen(split, followed.id, follow.placement, wide);
+      const next = followOpen(split, followed.id, follow.placement, columnOf(followed));
       // The desktop saves this open with the new tab's side focused; that echo leaves the phone's focus on the left.
       const echo = next.right === followed.id && follow.placement === 'split' ? { mirrored: `${next.left}|${next.right}|right` } : undefined;
       applySplit(next, echo);
@@ -255,8 +285,11 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   });
 
   const selectPanel = (next: ToolPanel) => {
-    applySplit(selectTab(split, next.id));
-    setActive.mutate([paneId, next.id]);
+    applySplit(selectTab(split, next.id, columnOf(next)));
+    // The phone shows the tab either way; only the computer's own refusal is worth an alert.
+    setActive.mutate([paneId, next.id], {
+      onError: error => { if (tabSwitchRefused(error, client.getState().status)) toastFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
+    });
     if (resumeOnOpen && next.id !== focusedPanel?.id && pausedMarkOf(next)) resume(next);
   };
   // Where two columns could fit, a tab's menu opens it beside the left one, or shows it alone again.
@@ -270,7 +303,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   // A long press on a tab offers Close (and View live on a page tab an agent used); a tab whose agent is still at work asks once more.
   const closePanel = (tab: ToolPanel) => {
-    const close = () => deletePanel.mutate([tab.id], { onError: error => Alert.alert('Couldn’t close the tab', error.message) });
+    const close = () => deletePanel.mutate([tab.id], { onError: error => toastFailure('Couldn’t close the tab', error) });
     const state = statuses.data?.agentStatus[tab.id];
     const confirm = state === 'working' || state === 'blocked'
       ? () => Alert.alert(`Close “${tab.title}”?`, 'Its agent is still working. Closing the tab stops it.', [
@@ -313,18 +346,33 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     onOpenShortcuts: () => void affordances.refetch(),
   };
 
+  // The footer floats over the one tab that leaves room for it (the approval's card scrolls on under
+  // its glass); under any other (a Summary, a file, a page) it sits below the body, in flow.
+  const floats = leadingTab !== undefined && leadingTab.id === leading?.footerFloatsOver;
+  const footerOver = floats && leading?.footer ? <View pointerEvents="box-none" style={styles.footer}>{leading.footer}</View> : null;
+  const footerUnder = !floats && leading?.footer ? leading.footer : null;
+  const footerInColumn = floats ? footerOver : footerUnder;
+
   return (
     <ColumnActive value={focused}>
-    <KeyboardAvoidingView
+    <ShareDestination value={session?.session.id ?? paneId}>
+    <MentionsOf sessionId={session?.session.id}>
+    <KeyboardAvoider
       testID="pane-detail-screen"
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
-      behavior="padding"
       enabled={avoidsKeyboard}
-      style={[styles.fill, { backgroundColor: theme.colors.surface }]}
+      // The page and its wash: the header and the tabs sit on it, the terminal is a solid block.
+      style={[styles.fill, pageStyle(theme.colors, true)]}
     >
-      {/* A watched terminal pans sideways, so swipe-back there starts from the left edge only. */}
-      <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) }} />
-      {topBar ?? <TerminalTopBar paneName={title} onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined} />}
+      {/* A watched terminal pans sideways, and a screen's own tabs can take a sideways flick (an approval's card), so swipe-back there starts from the left edge only. */}
+      <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) && !(leadingTab && leading?.edgeBack) }} />
+      {topBar ?? (
+        <TerminalTopBar
+          paneName={title}
+          onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
+          trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
+        />
+      )}
       {/* An approval's layout is final once the tabs and the tab body stop moving (perf marks). */}
       <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
         {/* Tab lists of recent Panes are kept on the phone, so this skeleton shows only for a Pane never opened here. */}
@@ -342,11 +390,21 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         </SkeletonSwap>
       </View>
       <View style={styles.fill} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `body=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
-      {leading ? <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} /> : null}
-      {leadingTab ? null : (
+      {/* One row whether or not the screen's own tab shares it, so its body keeps its state through a fold. */}
       <View style={styles.row}>
         {/* The left column keeps its place in the tree, so a tab opening beside it keeps its draft and keyboard. */}
-        {twoColumns || focusedPanel === panel ? (
+        {leadingTab ? (ownSplit ? (
+          <TabColumn
+            key="left"
+            {...columnProps}
+            panel={ownBeside}
+            actions={leftActions}
+            focused={false}
+            // The controller drives the screen's own tab (an approval's card), not the chat beside it.
+            controllerActive={false}
+            empty={null}
+          />
+        ) : null) : twoColumns || focusedPanel === panel ? (
           <TabColumn
             key="left"
             {...columnProps}
@@ -383,20 +441,45 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             empty={null}
           />
         ) : null}
+        {leading ? (
+          <View
+            key="own"
+            testID={ownSplit ? 'split-own-column' : undefined}
+            style={leadingTab ? [styles.fill, ownSplit && styles.beside] : styles.hidden}
+          >
+            <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} />
+            {/* In its own column the footer (an approval's pager) stays under the tab, and the chat's box reaches the bottom. */}
+            {leadingTab && ownSplit ? footerInColumn : null}
+          </View>
+        ) : null}
       </View>
-      )}
+      {leadingTab && !ownSplit ? footerOver : null}
       </View>
+      {leadingTab && !ownSplit ? footerUnder : null}
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
-    </KeyboardAvoidingView>
+    </KeyboardAvoider>
+    </MentionsOf>
+    </ShareDestination>
     </ColumnActive>
   );
+}
+
+/** In a Session, a "Q-n" in its tabs' Markdown opens that Session's open approval. */
+function MentionsOf({ sessionId, children }: { sessionId: string | undefined; children: ReactNode }) {
+  return sessionId ? <SessionApprovalMentions sessionId={sessionId}>{children}</SessionApprovalMentions> : children;
 }
 
 /** A screen's own tabs ahead of the Pane's, picked through the `panelId` route param like the rest; the first opens when none is picked. */
 export interface LeadingTabs {
   tabs: readonly LeadingTab[];
   render: (id: string) => ReactNode;
+  /** Sits under these tabs' bodies, above the bottom safe area (an approval's pager island). */
+  footer?: ReactNode;
+  /** The tab whose body leaves room at its end for the footer, which floats over it there (the approval's card). */
+  footerFloatsOver?: string;
+  /** These tabs take sideways drags themselves, so the iPhone's swipe-back starts from the left edge only while one shows. */
+  edgeBack?: boolean;
 }
 
 /**
@@ -441,15 +524,36 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   onOpenShortcuts: () => void;
 }) {
   const theme = useTheme();
+  const readOnly = useReadOnlyHost();
   const { profile } = useDaemon();
   const composer = useComposerDraft(panel ? draftKey(profile.id, paneId, panel.id) : null);
-  const voice = useVoiceDictation(composer.insert);
+  // The tab a recording started in: its words go to that tab's box even when another tab is open by the time
+  // they arrive. While nothing records it follows the open tab.
+  const dictatingIn = useRef<ToolPanel | null>(null);
+  const openPanel = useRef<ToolPanel | null>(null);
+  const voice = useVoiceDictation((text, send) => {
+    const into = dictatingIn.current;
+    // A terminal reads a line break as Enter, so dictated words arrive as one line.
+    const words = dictationForTerminal(text);
+    if (!into || !words) return;
+    const stillOpen = openPanel.current?.id === into.id;
+    if (stillOpen) composer.insert(words);
+    else composerDraftStore.update(draftKey(profile.id, paneId, into.id), draft => joinDictation(draft, words));
+    // "Send when I stop": the terminal sends its box as Send would, only while it is the open tab (the
+    // open tab's Send is the one within reach) and only to an agent: a plain shell never gets Enter by itself.
+    if (send && dictationMaySend({ stillOpen, agent: isAgentTerminal(into) })) actions.current?.submit();
+  });
+  useEffect(() => {
+    openPanel.current = panel ?? null;
+    if (voice.phase === 'idle') dictatingIn.current = panel ?? null;
+  });
   const uploads = useUploads(paneId, composer.insert);
   const paused = panel ? pausedMarkOf(panel) : undefined;
   return (
     <View
       testID={beside ? 'split-right-column' : 'split-left-column'}
-      style={[styles.fill, beside && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border }]}
+      // The right side of a split stands apart by a strip of the page, not a line.
+      style={[styles.fill, beside && styles.beside]}
       // A touch anywhere in a column (finger or mouse) makes it the focused side; it doesn't take the touch.
       onTouchStart={onFocus}
     >
@@ -458,7 +562,13 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
       {/* Dictation's audio, here so a recording survives switching tabs; mounted on first use. */}
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <ColumnActive value={controllerActive}>
-      <SkeletonSwap loading={loading && !panel} skeleton={<TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" />} style={styles.fill}>
+      <SkeletonSwap loading={loading && !panel} skeleton={!readOnly ? (
+        // Reserve the composer while the Pane loads, so the terminal doesn't jump up when it arrives.
+        <View style={styles.fill}>
+          <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" style={styles.fill} />
+          <View style={[styles.inputArea, { height: composerHeight, backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} />
+        </View>
+      ) : <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" />} style={styles.fill}>
       {panel && tabView(panel) !== 'terminal' ? (
         <TabBody panel={panel} title={title} panels={panels} />
       ) : panel && paused ? (
@@ -514,6 +624,8 @@ function TabView({ panel, title, panels }: { panel: ToolPanel; title: string; pa
 
 interface TerminalActions {
   clearScrollback: () => void;
+  /** Sends the box, as Send does. */
+  submit: () => void;
 }
 
 function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads, voice, shortcuts, shortcutsLoading, onOpenShortcuts }: {
@@ -538,17 +650,10 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showAttach, setShowAttach] = useState(false);
   const [showCopy, setShowCopy] = useState(false);
-  const [showVoiceSetup, setShowVoiceSetup] = useState(false);
+  const dictation = useDictationSheets();
   const [controllerShown, setControllerShown] = useControllerShown();
   const [terminalHeight, setTerminalHeight] = useState(0);
   const terminalWidth = useRef(0);
-  const [voiceSaved, setVoiceSaved] = useState(false);
-  useEffect(() => {
-    if (!voiceSaved) return;
-    const timer = setTimeout(() => setVoiceSaved(false), NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [voiceSaved]);
-  const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   // Input waits for a live terminal. While the connection comes back the last screen stays at full
   // strength and keys wait for it (useTerminal); past the grace window it dims.
@@ -578,6 +683,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         terminal.scrollToBottom();
         void terminal.clearScrollback().catch(() => undefined);
       },
+      submit: () => submit(),
     };
     return () => {
       actions.current = null;
@@ -601,6 +707,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       rumbleOnConfirm();
     }).catch((error: unknown) => {
       const mayHaveLanded = textLanded || error instanceof RemoteUnconfirmedResultError || (error instanceof PaneError && error.code === 'ERR_REMOTE_DELIVERY_UNKNOWN');
+      failureHaptic();
       setSendError(mayHaveLanded
         ? 'Not confirmed: this may have reached the terminal. Check it before sending again.'
         : 'Not sent. Your text is still in the box; send it again when connected.');
@@ -618,23 +725,50 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     'scroll-focused-surface-down': () => terminal.scrollLines(SCROLL_LINES),
     'jump-to-bottom': () => terminal.scrollToBottom(),
     'dictate-hold': event => {
-      if (readOnly || !voice.available) return false;
+      if (readOnly) return false;
+      // With no voice key on the host, R2 opens setup as the mic does.
+      if (!voice.available) {
+        if (!voice.loaded) return false;
+        if (event.phase === 'start') dictation.openSetup();
+        return;
+      }
       if (event.phase === 'start') voice.hold();
       else voice.release();
     },
   }, use(ColumnActive));
   const insertText = (text: string) => {
     composer.insert(text);
-    setClipboardError(null);
     voice.clearError();
   };
+  // Files dropped on the box, pasted into it, sent from the keyboard or shared into Pane: upload each and insert its host path.
+  const receiveFiles = (content: ReceivedContent) => {
+    if (content.error) uploads.setPickError(content.error);
+    if (!content.files.length) return;
+    if (isDemoProfile(profile)) {
+      for (const file of content.files) discardReceived(file.uri);
+      return explainDemoLimit('Sending files');
+    }
+    uploads.attachFiles(content.files.map(file => toPickedFile(file.uri, file.name, file.mimeType)));
+  };
+  useTakeShare(use(ColumnActive) && !readOnly && !disabled, shared => {
+    // Another app chose this text: nothing in it may act on the terminal.
+    const text = plainSharedText(shared.text);
+    if (text) insertText(text);
+    receiveFiles(shared);
+  });
   const paste = async () => {
     try {
       const text = await Clipboard.getStringAsync();
-      if (text) insertText(text);
-      else setClipboardError('Clipboard is empty or unavailable.');
+      if (text) return insertText(text);
+      // A copied screenshot: upload it like an attached photo.
+      const image = disabled ? null : await Clipboard.getImageAsync({ format: 'png' });
+      const data = image?.data.split(',')[1];
+      if (!data) return toastFailure('Nothing to paste: the clipboard is empty or unavailable');
+      const file = newReceivedFile(`pasted-${Date.now()}.png`);
+      file.write(data, { encoding: 'base64' });
+      receiveFiles({ files: [{ uri: file.uri, name: file.name, mimeType: 'image/png', size: file.size }] });
     } catch {
-      setClipboardError('Clipboard access is unavailable. Paste into the input instead.');
+      toastFailure('Couldn’t read the clipboard. Paste into the box instead');
     }
   };
   const openShortcuts = () => {
@@ -669,16 +803,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           ) : null}
           {keyPad ? <KeyPad onKey={sendKey} onClose={() => setKeyPad(false)} /> : null}
           {shown && !terminal.atBottom ? (
-            <Pressable
-              testID="terminal-scroll-bottom"
-              accessibilityRole="button"
-              accessibilityLabel="Scroll to bottom"
-              onPress={terminal.scrollToBottom}
-              style={[styles.toBottom, { borderRadius: theme.radius.md, backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
-            >
-              <Icon ios="arrow.down" android="arrow_downward" size={14} color={theme.colors.textSecondary} />
-              <Text variant="callout" tone="secondary">Latest</Text>
-            </Pressable>
+            <LatestButton testID="terminal-scroll-bottom" accessibilityLabel="Scroll to bottom" onPress={terminal.scrollToBottom} />
           ) : null}
         </Dimmed>
         {/*
@@ -706,19 +831,20 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.terminal.background }]}>
             <EmptyState testID="terminal-not-running" title="Not running" message={`This tab isn’t running on ${profile.label}. Its output shows here once someone starts it there.`} />
           </View>
-        ) : (blank && drawn) || terminal.refitting ? (
+        ) : blank && drawn ? (
           <View testID="terminal-refreshing" style={[StyleSheet.absoluteFill, { backgroundColor: theme.terminal.background }]} />
+        ) : null}
+        {terminal.status !== 'error' && !stopped ? (
+          <RefitVeil active={terminal.refitting} text={terminal.screenText} rows={terminal.rows} height={terminalHeight} />
         ) : null}
       </View>
       {readOnly ? null : <>
-      <View style={[styles.inputArea, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border }]}>
-        {voiceSaved ? (
-          <View testID="voice-keys-saved" accessibilityLiveRegion="polite" style={[styles.notice, { borderRadius: theme.radius.lg, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised }]}>
-            <Icon ios="checkmark" android="check" size={13} color={theme.colors.success} />
-            <Text variant="footnote" style={{ color: theme.colors.success }}>Voice keys saved to {profile.label}</Text>
-          </View>
-        ) : null}
+      {/* The composer: a platform docked under the terminal. */}
+      <View style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
+        {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
+        {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
+        <ContentReceiver accepts={ANY_FILE} enabled={!disabled} onReceive={receiveFiles}>
         <TerminalInputBar
           draft={draft}
           onChangeDraft={onChangeDraft}
@@ -729,14 +855,15 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           onPaste={() => void paste()}
           onShortcuts={openShortcuts}
           onCopy={() => setShowCopy(true)}
-          onSetupVoice={() => (isDemoProfile(profile) ? explainDemoLimit('Voice') : setShowVoiceSetup(true))}
+          onSetupVoice={() => dictation.openSetup()}
+          onVoiceOptions={dictation.openOptions}
           controllerShown={controllerShown}
           onToggleController={() => setControllerShown(!controllerShown)}
           onSelectionChange={composer.onSelectionChange}
           selection={composer.selection}
           disabled={disabled}
         />
-        {clipboardError ? <Text variant="footnote" tone="danger">{clipboardError}</Text> : null}
+        </ContentReceiver>
         {sendError ? (
           <Pressable testID="send-error" onPress={() => setSendError(null)} accessibilityHint="Dismiss">
             <Text variant="footnote" tone="danger">{sendError}</Text>
@@ -745,11 +872,6 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         {uploads.pickError ? (
           <Pressable testID="upload-pick-error" onPress={uploads.clearPickError} accessibilityHint="Dismiss">
             <Text variant="footnote" tone="danger">{uploads.pickError}</Text>
-          </Pressable>
-        ) : null}
-        {voice.error ? (
-          <Pressable testID="voice-error" onPress={voice.clearError} accessibilityHint="Dismiss">
-            <Text variant="footnote" tone="danger">{voice.error}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -761,40 +883,15 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         loading={shortcutsLoading}
         onPick={insertText}
       />
-      <VoiceSetupSheet
-        visible={showVoiceSetup}
-        onClose={() => setShowVoiceSetup(false)}
-        voice={voice}
-        onStarted={saved => {
-          setShowVoiceSetup(false);
-          setVoiceSaved(saved);
-        }}
-      />
+      <DictationSheets sheets={dictation} voice={voice} />
       <CopySheet visible={showCopy} onClose={() => setShowCopy(false)} panelId={panel.id} screenText={terminal.screenText} />
       </>}
     </>
   );
 }
 
-/** The space under a screen's last row: the bottom safe area, or a hair above the keyboard while it is up. */
-export function BottomGap() {
-  const insets = useSafeAreaInsets();
-  const keyboardVisible = useKeyboardVisible();
-  return <View style={{ height: keyboardVisible ? KEYBOARD_GAP : insets.bottom }} />;
-}
-
-function useKeyboardVisible(): boolean {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setVisible(true));
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setVisible(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  return visible;
-}
+/** The composer's last laid-out height, reserved while the next Pane loads so the terminal doesn't jump up when it arrives. */
+let composerHeight = 104;
 
 /** Lines the right stick scrolls per step (about 16 a second at its repeat rate). */
 const SCROLL_LINES = 1;
@@ -807,17 +904,7 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   // The web app insets xterm 8 pt from the sides and top.
   screen: { flex: 1, paddingHorizontal: 8, paddingTop: 8 },
-  toBottom: {
-    position: 'absolute',
-    bottom: 12,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    height: 36,
-    borderWidth: 1,
-  },
-  notice: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1 },
-  inputArea: { borderTopWidth: 1, paddingHorizontal: 12, paddingTop: 6, gap: 6 },
+  inputArea: { paddingHorizontal: 12, paddingTop: 6, gap: 6 },
+  beside: { marginLeft: 4 },
+  footer: { position: 'absolute', left: 0, right: 0, bottom: 0 },
 });

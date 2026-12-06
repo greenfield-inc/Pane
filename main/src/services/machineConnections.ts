@@ -17,6 +17,7 @@ import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
 import { readingMachines } from '../daemon/readingMachines';
+import { STALE_STREAM_TIMEOUT_MS } from '../../../shared/remoteClient/recoveryCycle';
 import {
   LOCAL_MACHINE_ID,
   MACHINE_EVENT_CHANNELS,
@@ -33,11 +34,23 @@ import {
 
 /** A client gives up after its reconnect budget; a saved machine may sleep for hours, so try again this often. */
 const RETRY_AFTER_GIVE_UP_MS = 60_000;
+/**
+ * A saved relay computer that has not answered once since Pane opened is probably gone, not asleep:
+ * after this long it is retried about once a minute instead of every 5 s. It still reconnects at
+ * once when it reaches this computer first, or on Retry.
+ */
+const UNANSWERED_SLOW_AFTER_MS = 2 * 60_000;
 /** A computer the side check proved is checked again after this long. */
 const SIDE_CHECK_AGAIN_MS = 24 * 60 * 60 * 1000;
 /** After a side check that proved nothing, the next waits this long, doubling up to an hour. */
 const SIDE_CHECK_BACKOFF_MS = 60_000;
 const SIDE_CHECK_BACKOFF_MAX_MS = 60 * 60 * 1000;
+/**
+ * A stream is called dead 12 s after its last heartbeat. A machine last heard longer ago than this
+ * when it is called offline was not being listened to: this computer was asleep or its stream was
+ * closed, so that silence says nothing about the machine.
+ */
+const LAST_HEARD_COUNTS_WITHIN_MS = STALE_STREAM_TIMEOUT_MS + 18_000;
 
 type RemoteClientOptions = NonNullable<ConstructorParameters<typeof RemotePaneClient>[1]>;
 export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'measureLatency' | 'lastHeardAt' | 'profile'>;
@@ -334,6 +347,14 @@ export class MachineConnections {
     }
   }
 
+  /**
+   * The window just connected to this machine, so it answers: an offline background connection to it
+   * retries now instead of waiting out its backoff, which is up to a minute for one that had not answered.
+   */
+  retryIfOffline(machineId: string): void {
+    if (this.machines.get(machineId)?.state.status === 'offline') void this.retry(machineId).catch(() => undefined);
+  }
+
   /** Reconnects a saved machine now instead of waiting for its next retry. */
   async retry(machineId: string): Promise<void> {
     const machine = this.machines.get(machineId);
@@ -397,6 +418,7 @@ export class MachineConnections {
       client: this.createClient(profile, {
         machineId: this.deps.configManager.getConfig().machineId,
         routes,
+        unansweredSlowAfterMs: UNANSWERED_SLOW_AFTER_MS,
         prepareRoute: (route) => this.deps.routes?.prepare(route) ?? Promise.resolve(route.profile),
         eventSink: {
           send: (channel, ...args) => {
@@ -542,20 +564,29 @@ export class MachineConnections {
 
   private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, hostMachineId?: string, workspaceEntries?: boolean): void {
     const { state } = machine;
-    const before = `${state.status}|${state.offlineSince}|${state.installId}|${state.workspaceEntries}`;
+    const before = `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}`;
     if (hostMachineId) state.installId = hostMachineId;
     if (workspaceEntries !== undefined) state.workspaceEntries = workspaceEntries;
     if (status === 'connected') {
       if (state.status !== 'online') state.onlineSince = new Date().toISOString();
       state.status = 'online';
       state.offlineSince = null;
+      delete state.lastHeardAt;
     } else if (status === 'reconnecting' || status === 'error') {
       // The time it first stopped answering, kept through every retry.
-      if (state.status !== 'offline') state.offlineSince = new Date().toISOString();
+      if (state.status !== 'offline') {
+        const now = Date.now();
+        state.offlineSince = new Date(now).toISOString();
+        // The stream is called dead up to 12 s after its last heartbeat: the outage began then. After
+        // this computer slept, the last heartbeat is from before the sleep, which is no outage of the
+        // machine's: the count then starts now.
+        const heard = machine.client.lastHeardAt();
+        if (heard !== null && now - heard <= LAST_HEARD_COUNTS_WITHIN_MS) state.lastHeardAt = new Date(heard).toISOString();
+      }
       state.status = 'offline';
       delete state.onlineSince;
     }
-    if (`${state.status}|${state.offlineSince}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
+    if (`${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
   }
 
   private emitMachines(): void {

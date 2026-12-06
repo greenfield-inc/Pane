@@ -12,6 +12,7 @@
  */
 import { create } from 'zustand';
 import { useNavigationStore } from '../stores/navigationStore';
+import { useProfilesStore } from '../stores/profilesStore';
 import { holdCursorThroughSwitch, machineSwitchInFlight, releaseSwitchCursorHold } from './switchCursorHold';
 import {
   SESSION_CURSOR_ATTRIBUTE,
@@ -582,6 +583,8 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
     case 'Escape': {
       // In Approvals, Esc goes back to where you were before Approvals (D-251).
       if (useNavigationStore.getState().activeView === 'notify') return;
+      // On an open profile, Esc returns to the Profiles list, as it does from the tab (#1789 review F-5).
+      if (useNavigationStore.getState().activeView === 'profiles' && useProfilesStore.getState().place.level === 'profile') return;
       event.preventDefault();
       releaseCursorHold?.();
       releaseSwitchCursorHold();

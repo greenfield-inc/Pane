@@ -705,15 +705,6 @@ export function registerRemoteDaemonHandlers(
     }
   });
 
-  ipcMain.handle('remote-daemon:dismiss-check', async (_event, input: PaneCommandValue) => {
-    try {
-      const { checkId } = decodeBoundary(input, boundary.object({ checkId: boundary.number }));
-      return { success: true, data: remotePaneClientController.dismissCheck(checkId) };
-    } catch (error) {
-      return { success: false, error: getErrorMessage(error, 'Failed to close the connection checklist') };
-    }
-  });
-
   // Out of band: a switch waiting on another's probes asks for them to stop, so it runs now (T-128, D-6).
   ipcMain.handle('remote-daemon:cancel-switch', async (_event, computerId: PaneCommandValue) => {
     try {

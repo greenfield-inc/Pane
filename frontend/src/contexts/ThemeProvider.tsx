@@ -8,11 +8,12 @@ import {
   type AppearanceConfig,
   type ThemeChoice,
 } from '../../../shared/types/appearance';
-import { CUSTOM_THEME_CLASS, CUSTOM_THEME_ID, paletteForChoice, themeChoiceClasses } from '../../../shared/types/customTheme';
+import { CUSTOM_THEME_CLASS, CUSTOM_THEME_ID, paletteForChoice, shownWindowBase, themeChoiceClasses } from '../../../shared/types/customTheme';
 import { applyCustomThemeStyles, useCustomThemeState } from '../utils/customTheme';
 import { useConfigStore } from '../stores/configStore';
 import { readAppearanceCache, readLegacyThemeAsFixed, writeAppearanceCache } from '../utils/appearanceCache';
 import { isWindowControlsOverlayEnabled, readThemeTokenHex, readTitleBarOverlayColors } from '../utils/titleBarOverlay';
+import { isLaunchIntroPlaying } from '../launchIntro/launchIntroState';
 import { THEME_CLASSES, ThemeContext, type ThemeContextType } from './themeContextValue';
 
 const ALL_THEME_CLASSES = [...new Set([...Object.values(THEME_CLASSES).flat(), CUSTOM_THEME_CLASS])];
@@ -40,6 +41,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const deferConfigAppearanceSyncRef = useRef(false);
   const [prefersDark, setPrefersDark] = useState(() => mediaQuery().matches);
   const [highContrast, setHighContrast] = useState(() => localStorage.getItem('high-contrast') === 'true');
+  const [reduceTransparency, setReduceTransparency] = useState(() => localStorage.getItem('reduce-transparency') === 'true');
   const customTheme = useCustomThemeState();
   const themeChoice = resolveAppearanceTheme(appearance, prefersDark);
   const slotDefault = appearance.appearanceMode === 'system' && prefersDark ? DEFAULT_APPEARANCE.systemDarkTheme : DEFAULT_APPEARANCE.systemLightTheme;
@@ -92,6 +94,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [config?.highContrast]);
 
+  useEffect(() => {
+    if (config?.reduceTransparency !== undefined) {
+      setReduceTransparency(config.reduceTransparency);
+      localStorage.setItem('reduce-transparency', String(config.reduceTransparency));
+    }
+  }, [config?.reduceTransparency]);
+
   // Layout effect (not passive): descendants read the stamped classes and color-scheme via
   // getComputedStyle in their own effects (terminal palette, log ANSI colours), while the
   // passive background-colour and overlay-colour readers need current tokens; a passive
@@ -104,10 +113,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.classList.add(...themeClasses.split(' '));
     body.classList.add(...themeClasses.split(' '));
     root.style.colorScheme = themeBase(resolvedTheme);
+    // In the same effect as the classes, so no frame pairs one theme with the other's base.
+    root.setAttribute('data-pane-base', shownWindowBase(resolvedTheme, shownCustomTheme));
     root.classList.toggle('high-contrast', highContrast);
     body.classList.toggle('high-contrast', highContrast);
+    // Floating glass turns solid (index.css, "Floating glass"); the system setting does the same through a media query.
+    root.classList.toggle('reduce-transparency', reduceTransparency);
     applyCustomThemeStyles(shownCustomTheme);
-  }, [themeClasses, resolvedTheme, shownCustomTheme, highContrast]);
+  }, [themeClasses, resolvedTheme, shownCustomTheme, highContrast, reduceTransparency]);
 
   useEffect(() => {
     const color = readThemeTokenHex('--color-bg-primary');
@@ -125,6 +138,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     if (!isWindowControlsOverlayEnabled()) return;
+    // The launch animation wears its own dark plate and hands back the theme's when it leaves.
+    if (isLaunchIntroPlaying()) return;
     const colors = readTitleBarOverlayColors();
     if (!colors) return;
     void window.electronAPI?.setTitleBarOverlay(colors)

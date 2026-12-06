@@ -317,7 +317,8 @@ describe('HostHub', () => {
     await one.answer(card, { choice: 'Yes' });
     await one.submit(card.computerId, 'panel-1', 'rerun the tests');
     expect(calls).toEqual([
-      ['notify:remote-command', [{ type: 'answer', id: 'a1', answer: { choice: 'Yes' } }]],
+      // With the card's version, so the computer refuses an answer to a card its asker has since updated.
+      ['notify:remote-command', [{ type: 'answer', id: 'a1', answer: { choice: 'Yes' }, version: 1 }]],
       ['runpane:panels:submit', [{ panelId: 'panel-1', input: 'rerun the tests', source: 'user' }]],
     ]);
     one.stop();
