@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endRange, keepFocused, rangeHolds, remapRange, visibleRange } from './turnWindow';
+import { endRange, keepFocused, rangeHolds, remapRange, staysAtEnd, visibleRange } from './turnWindow';
 
 // Ten turns of 100 px: turn n spans [100n, 100n + 100).
 const tens = Array.from({ length: 10 }, () => 100);
@@ -77,5 +77,24 @@ describe('keepFocused', () => {
   it('leaves the range alone with no focused turn, or one already in it', () => {
     expect(keepFocused({ start: 10, end: 15 }, undefined)).toEqual({ start: 10, end: 15 });
     expect(keepFocused({ start: 10, end: 15 }, 12)).toEqual({ start: 10, end: 15 });
+  });
+});
+
+describe('staysAtEnd', () => {
+  const at = { follows: true, wasAtEnd: true, top: 3122, previousTop: 3122 };
+  it('stays at the end when the scroll lands at the bottom', () => {
+    expect(staysAtEnd({ ...at, wasAtEnd: false, previousTop: 4000, gap: 2 })).toBe(true);
+  });
+  it('stays when the bottom grew under a scroll that did not move up (the dock settling after a revisit, #1735 F-1)', () => {
+    expect(staysAtEnd({ ...at, gap: 158 })).toBe(true);
+  });
+  it('leaves when the reader scrolls up', () => {
+    expect(staysAtEnd({ ...at, top: 3000, gap: 280 })).toBe(false);
+  });
+  it('does not come back to the end without reaching the bottom', () => {
+    expect(staysAtEnd({ ...at, wasAtEnd: false, top: 3200, previousTop: 3000, gap: 80 })).toBe(false);
+  });
+  it('is never at the end of a chat that does not follow it', () => {
+    expect(staysAtEnd({ ...at, follows: false, gap: 0 })).toBe(false);
   });
 });

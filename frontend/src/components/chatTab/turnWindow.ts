@@ -115,6 +115,19 @@ function memoryOf(chatId: string): ChatMemory {
   return memory;
 }
 
+/** How far a viewport may sit above its bottom and still be at the live end. */
+const AT_END_PX = 4;
+
+/**
+ * Whether a chat that follows its live end is still there after a scroll. Only the reader scrolling up
+ * leaves it: a scroll that lands short of a bottom which grew meanwhile (the composer dock's padding
+ * settling just after a revisit restored the end) is not the reader leaving (#1735 review F-1).
+ */
+export function staysAtEnd({ follows, wasAtEnd, top, previousTop, gap }: { follows: boolean; wasAtEnd: boolean; top: number; previousTop: number; gap: number }): boolean {
+  if (!follows) return false;
+  return gap < AT_END_PX || (wasAtEnd && top >= previousTop);
+}
+
 /** Whether this chat was left away from its live end, so it mounts paged (before the window hook runs). */
 export function leftAway(chatId: string): boolean {
   const memory = memories.get(chatId);
@@ -179,6 +192,8 @@ export function useTurnWindow({ chatId, turns, viewportRef, listRef, all, follow
   // What the listeners read: this commit's, published in the first layout effect below (a render React drops never reaches them).
   const live = useRef({ keys, sizes, shown, follows, all });
   const restored = useRef(false);
+  /** The scroll position last remembered: a scroll that did not move up from it did not take the reader away from the end. */
+  const lastTop = useRef(0);
   const observed = useRef<{ observer: ResizeObserver; rows: Set<Element> } | null>(null);
 
   /** Measures the rendered turns; a change above the viewport's top moves the scroll by as much, unless the chat follows its end. */
@@ -203,11 +218,17 @@ export function useTurnWindow({ chatId, turns, viewportRef, listRef, all, follow
     while (memory.heights.size > HEIGHTS_PER_CHAT) memory.heights.delete(memory.heights.keys().next().value!);
     if (shift && restored.current && !(live.current.follows && memory.atEnd)) viewport.scrollTop += shift;
   };
-  /** Where the reader is. Whether they are at the live end is read only from scrolling: content growing is not the reader leaving. */
+  /** Where the reader is. Whether they are at the live end is read only from scrolling up: content growing is not the reader leaving. */
   const remember = (viewport: HTMLElement, list: HTMLElement, scrolled: boolean) => {
     const { sizes: current, keys: currentKeys, follows: following } = live.current;
     memory.height = viewport.clientHeight;
-    if (scrolled) memory.atEnd = following && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 4;
+    if (scrolled) {
+      const gap = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+      memory.atEnd = staysAtEnd({ follows: following, wasAtEnd: memory.atEnd, top: viewport.scrollTop, previousTop: lastTop.current, gap });
+      // Still at the end, but its bottom moved down under it: follow it there.
+      if (memory.atEnd && gap >= AT_END_PX) viewport.scrollTop = viewport.scrollHeight;
+    }
+    lastTop.current = viewport.scrollTop;
     let offset = viewport.scrollTop - listTop(viewport, list);
     let index = 0;
     while (index < current.length - 1 && offset >= current[index]) offset -= current[index++];
