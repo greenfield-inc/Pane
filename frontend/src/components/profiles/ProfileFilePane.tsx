@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { FileText, LayoutTemplate, Pencil, Save, SquareTerminal } from 'lucide-react';
 import { agentLabel } from '../../../../shared/agents';
 import type { ProfilePlugin, ProfileSubagentNode, ProfileSummary } from '../../../../shared/types/profileEditor';
@@ -35,7 +35,7 @@ function useSessionsOnPlugin(plugin: ProfilePlugin): number {
  * in Edit. The changed-on-disk notice (profileDiskSync.ts) shows here either way. ⌘F searches the
  * preview with Pane's find, and the source in Edit with the editor's own, as in a file tab.
  */
-export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenTab, searchRef }: {
+export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenTab, searchRef, readOnly = false, about, aboutLine }: {
   plugin: ProfilePlugin;
   profile: ProfileSummary;
   file: string;
@@ -46,6 +46,12 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
   onOpenTab: (node: ProfileSubagentNode) => void;
   /** What Pane's find searches: the file shown, below its header. */
   searchRef: RefObject<HTMLDivElement | null>;
+  /** Managed by its source (T-164): files preview without Edit. */
+  readOnly?: boolean;
+  /** About, at the end of the profile's generated cover. */
+  about?: ReactNode;
+  /** About in one line, above the profile's own cover file. */
+  aboutLine?: ReactNode;
 }) {
   const overview = useProfilesStore(state => state.overview);
   const open = useProfilesStore(state => state.open);
@@ -136,7 +142,7 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
       />
     );
   } else if (cover && !path) {
-    body = <GeneratedCover plugin={plugin.name} profile={profile} subagent={subagent} onOpenSubagent={id => onShow(id, `cover:${id}`)} onOpenTab={onOpenTab} />;
+    body = <GeneratedCover plugin={plugin.name} profile={profile} subagent={subagent} onOpenSubagent={id => onShow(id, `cover:${id}`)} onOpenTab={onOpenTab} about={subagent ? undefined : about} />;
   } else if (saved === undefined || !path) body = <div className="flex-1" />;
   else {
     const kind = previewKind(path);
@@ -162,7 +168,7 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
         {subagentProfile && !editing && (
           <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-open-subagent-profile" onClick={() => open(plugin.name, subagentProfile.name)}>Open its profile</button>
         )}
-        {path && !editing && (
+        {path && !editing && !readOnly && (
           <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-edit" onClick={() => setEditing(true)} disabled={saved === undefined}>
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit
           </button>
@@ -177,6 +183,7 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
         )}
       </div>
       {coverNote && <div className="shrink-0 border-b border-border-primary px-4 py-1.5 text-[12px] text-text-secondary" data-testid="profiles-cover-note">{coverNote}</div>}
+      {cover && path && !subagent && !editing && aboutLine}
       {path && onDisk !== undefined && (
         <div role="status" data-testid="profiles-disk-changed" className="flex shrink-0 items-center gap-3 border-b border-status-warning/30 bg-status-warning/10 px-4 py-2 text-[13px] text-text-primary">
           <span className="min-w-0 flex-1">

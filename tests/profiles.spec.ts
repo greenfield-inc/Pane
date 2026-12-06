@@ -143,6 +143,9 @@ function fixture() {
   files['greenfield/covers/orchestrator.html'] = '<html><head><title>Orchestrator</title></head><body><h1>Greenfield orchestrator</h1><p>Runs one workstream from idea to merged pull request.</p><h2>How it works</h2><p>1 Plan with you · 2 Build in a Pane · 3 Review every PR · 4 Ask before merging</p><script>document.body.dataset.ran = "yes"</script></body></html>';
   files['greenfield/instructions/standing-rules.md'] = STANDING_RULES;
   files['greenfield/agents/business.md'] =`${identity('Answer BloomText support tickets.', '\nskills: [triage]\nreferences: business')}# Support\n\nAnswer new tickets in the help desk. Escalate refunds to the person through an approval.\n`;
+  // Your copy of Pane's greenfield (T-164: managed by you), so its files can be edited here; the
+  // Mine / Installed tests make it managed by its plugin, read-only, with `adjust`.
+  greenfield.management = { managedBy: 'me', base: { version: '0.1.0' } };
   const overview: ProfilesOverview = { machine: 'studio-mac', plugins: [greenfield] };
   const photos: ProfilePhotos = { profiles: { 'greenfield/orchestrator': ORCHESTRATOR_PHOTO }, sources: { 'greenfield/orchestrator': 'plugin' }, titles: { 'greenfield/orchestrator': 'Orchestrator', 'greenfield/business': 'Business', 'greenfield/seo': 'SEO' } };
   return { overview, files, photos };
@@ -250,17 +253,16 @@ async function shot(page: Page, name: string): Promise<void> {
 test('the list shows every profile Agent Farm lists, by title, pinned first, and pins from a row', async ({ page }) => {
   await openProfilesTab(page, { pins: ['greenfield/business'] });
   const list = page.getByTestId('profiles-list');
-  await expect(page.getByTestId('profiles-pinned-heading')).toBeVisible();
+  // Your copy of greenfield is under Mine (T-164); nothing is installed from elsewhere.
+  await expect(page.getByTestId('profiles-mine-heading')).toHaveText('Mine');
+  await expect(page.getByTestId('profiles-installed-heading')).toHaveCount(0);
   await expect(list.getByTestId('profile-row-greenfield-business')).toContainText('Business');
   // greenfield 0.1.0's three profiles; its helpers are agents in the Orchestrator's tree, not profiles.
   await expect(list.locator('[data-profiles-item]')).toHaveCount(3);
   await expect(list.getByTestId('profile-row-greenfield-planner')).toHaveCount(0);
-  await expect(page.getByTestId('profiles-all-heading')).toHaveText('All profiles· 2');
-  await expect(list.getByTestId('profile-row-greenfield-orchestrator')).toContainText('Orchestrator');
-  await expect(list.getByTestId('profile-row-greenfield-orchestrator')).toContainText('7 subagents · 1 Session · Claude or Codex');
+  // A row is photo, name and one line: no counts, chips or Edited pill (T-164 simplified).
+  await expect(list.getByTestId('profile-row-greenfield-orchestrator')).toHaveText(/^O?Orchestrator\s*Coordinate planners, implementers and reviewers for one workstream\.$/);
   await expect(list.getByTestId('profile-row-greenfield-seo')).toContainText('SEO');
-  // A single-agent profile names its one harness.
-  await expect(list.getByTestId('profile-row-greenfield-seo')).toContainText(/voice\.Claude$/);
   // greenfield's own SVG photo shows on the Orchestrator's row.
   await expect(list.getByTestId('profile-row-greenfield-orchestrator').getByTestId('profile-avatar')).toHaveAttribute('data-avatar', 'picture');
   await expect(list.getByTestId('profile-row-greenfield-seo').getByTestId('profile-avatar')).toHaveAttribute('data-avatar', 'initials');
@@ -269,7 +271,8 @@ test('the list shows every profile Agent Farm lists, by title, pinned first, and
   await page.getByTestId('profile-pin-greenfield/orchestrator').click();
   await expect(page.getByTestId('profile-pin-greenfield/orchestrator')).toHaveAttribute('aria-pressed', 'true');
   await expect(rows.nth(1)).toHaveAttribute('data-testid', 'profile-row-greenfield-orchestrator');
-  await expect(page.getByTestId('profiles-footer')).toContainText('3 profiles · 2 Sessions use one');
+  // The footer keeps the sync line and telemetry; the stats are gone.
+  await expect(page.getByTestId('profiles-footer')).not.toContainText('profiles ·');
   // Sync (PR 6) is live while the Profiles switch is on.
   await expect(page.getByTestId('profiles-sync')).toBeEnabled();
   await expectNoAxeViolations(page, { include: '[data-testid="profiles-view"]' });
@@ -279,9 +282,150 @@ test('the list shows every profile Agent Farm lists, by title, pinned first, and
   await expect(rows.nth(1)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('profiles-title')).toHaveText('Orchestrator');
-  await expect(page.getByTestId('profiles-subtitle')).toHaveText('greenfield/orchestrator · Coordinate planners, implementers and reviewers for one workstream. · ships with Pane');
+  await expect(page.getByTestId('profiles-subtitle')).toHaveText('Coordinate planners, implementers and reviewers for one workstream. · Your copy, from Pane');
   await expect(page.getByTestId('profiles-tree-cover')).toHaveAttribute('aria-selected', 'true');
 });
+
+/**
+ * T-164 Phase 1 (concept C simplified): greenfield managed by its plugin, a fork of greenfield-inc/skills,
+ * a plugin from dcouple, and one made in Pane, with the first pass's notice.
+ */
+function managedFixture(data: ReturnType<typeof fixture>): void {
+  const greenfield = data.overview.plugins[0];
+  greenfield.management = { managedBy: 'plugin', profiles: greenfield.profiles.map(item => item.name) };
+  const support = profile('dcouple', 'support', 'claude', 'Support', 'First reply on new help-desk tickets', [
+    file('support/identity', 'agents/support.md', 'identity'),
+    folder('support/skills', 'Skills', [skill('support', 'refunds'), skill('support', 'tone')]),
+    settings('support', 'support'),
+  ]);
+  const writer = profile('dcouple', 'writer', 'claude', 'Writer', 'Release notes and changelogs', []);
+  const dcouple = plugin('dcouple', '0.1.10', false, [support, writer], ['plugin.yaml', 'agents/support.md', 'agents/writer.md', 'profiles/support.yaml', 'profiles/writer.yaml', 'skills/refunds/SKILL.md', 'skills/tone/SKILL.md']);
+  dcouple.management = { managedBy: 'me', source: { repository: 'https://github.com/greenfield-inc/skills', commit: '31eeb54d0c1e' }, base: { version: '0.1.10', commit: '31eeb54d0c1e' } };
+  const overseer = profile('orchestra', 'overseer', 'claude', 'Overseer', 'Watches a fleet of agents overnight', []);
+  const orchestra = plugin('orchestra', '0.1.10', false, [overseer], ['plugin.yaml', 'agents/overseer.md', 'profiles/overseer.yaml']);
+  orchestra.management = { managedBy: 'plugin', source: { repository: 'https://github.com/dcouple/orchestra', commit: 'cd3d468' }, profiles: ['overseer'] };
+  const standup = profile('standup', 'standup', 'claude', 'Standup', 'Morning summary of yesterday\'s Sessions', []);
+  const made = plugin('standup', '0.1.0', false, [standup], ['plugin.yaml', 'agents/standup.md', 'profiles/standup.yaml']);
+  made.management = { managedBy: 'me' };
+  data.overview.plugins.push(dcouple, orchestra, made);
+  for (const entry of [dcouple, orchestra, made]) {
+    for (const path of entry.files) data.files[`${entry.name}/${path}`] = `# ${path}\n`;
+    for (const item of entry.profiles) data.files[`${entry.name}/agents/${item.name}.md`] = `${identity(item.description ?? '')}# ${item.title}\n`;
+    data.files[`${entry.name}/plugin.yaml`] = `name: ${entry.name}\nversion: ${entry.version}\ncli_major: 0\n`;
+  }
+  data.overview.migration = { moved: [{ plugin: 'dcouple', reason: 'edited', from: 'greenfield-inc/skills' }, { plugin: 'standup', reason: 'no-source' }] };
+}
+
+test('Mine, then Installed under source labels: forks carry a mark, pins lead their group, and the first-run notice shows once (T-164)', async ({ page }) => {
+  await openProfilesTab(page, { pins: ['greenfield/seo'], adjust: managedFixture });
+  const list = page.getByTestId('profiles-list');
+  const order = await list.locator('[data-profiles-item], [data-testid="profiles-mine-heading"], [data-testid="profiles-installed-heading"], [data-testid="profiles-group-label"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid') === 'profiles-group-label' ? `label:${node.textContent}` : node.getAttribute('data-testid')));
+  expect(order).toEqual([
+    'profiles-mine-heading', 'profile-row-dcouple-support', 'profile-row-dcouple-writer', 'profile-row-standup-standup',
+    'profiles-installed-heading',
+    'label:Greenfield', 'profile-row-greenfield-seo', 'profile-row-greenfield-orchestrator', 'profile-row-greenfield-business',
+    'label:dcouple', 'profile-row-orchestra-overseer',
+  ]);
+  // A fork has the mark; a plugin made in Pane and an installed one don't.
+  await expect(page.getByTestId('profile-fork-dcouple/support')).toBeVisible();
+  await expect(page.getByTestId('profile-fork-standup/standup')).toHaveCount(0);
+  await expect(page.getByTestId('profile-fork-orchestra/overseer')).toHaveCount(0);
+  // No Edited pill, chips, Recently used or stats.
+  await expect(page.locator('[data-testid^="profiles-edited-"]')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-footer')).not.toContainText('Session');
+  // Browse profiles comes with its view (Phase 4).
+  await expect(page.getByRole('button', { name: 'Browse profiles' })).toHaveCount(0);
+  const notice = page.getByTestId('profiles-migration');
+  await expect(notice).toContainText('2 plugins moved to Mine. Your edits are kept exactly as they were');
+  await expect(page.getByTestId('profiles-migration-list')).toHaveText(/dcouple · edited, from greenfield-inc\/skills\s*standup · made in Pane/);
+  await shot(page, 'profiles-mine-installed-light');
+  await expectNoAxeViolations(page, { include: '[data-testid="profiles-view"]' });
+  await page.getByTestId('profiles-migration-dismiss').click();
+  await expect(notice).toHaveCount(0);
+  await shot(page, 'profiles-state-1-light');
+});
+
+test('search matches title, description, plugin, skills and agents, across Mine and Installed (T-164)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: managedFixture });
+  const search = page.getByTestId('profiles-search');
+  const rows = page.getByTestId('profiles-list').locator('[data-profiles-item]');
+  // "refund" finds Support by its skill, refunds, and Business by its description.
+  await search.fill('refund');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toHaveAttribute('data-testid', 'profile-row-dcouple-support');
+  await expect(rows.nth(1)).toHaveAttribute('data-testid', 'profile-row-greenfield-business');
+  // "tone" only by a skill: Business's tone.md is a reference.
+  await search.fill('tone');
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByTestId('profiles-installed-heading')).toHaveCount(0);
+  // By description, and by plugin.
+  await search.fill('overnight');
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByTestId('profiles-group-label')).toHaveText('dcouple');
+  await search.fill('orchestra');
+  await expect(rows.first()).toHaveAttribute('data-testid', 'profile-row-greenfield-orchestrator');
+  // By an agent the profile runs.
+  await search.fill('cold reader');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toHaveAttribute('data-testid', 'profile-row-greenfield-orchestrator');
+  await search.fill('nothing at all');
+  await expect(page.getByTestId('profiles-no-match')).toHaveText('No profile matches “nothing at all”.');
+  await search.fill('');
+  await expect(rows).toHaveCount(7);
+});
+
+test('an opened profile says who it belongs to: From its source and read-only, Made by you, or Your copy (T-164 states 4, 6, 7)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: managedFixture });
+  // Managed by its source: read-only, no Edit or New, and About names it.
+  await page.getByTestId('profile-row-orchestra-overseer').click();
+  await expect(page.getByTestId('profiles-ownership')).toHaveText('From dcouple · read-only');
+  await expect(page.getByTestId('profiles-add')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-cover-main-agent')).toHaveText('Main agent · Claude · claude-opus-5-5');
+  await expect(page.getByTestId('profiles-about-from')).toHaveText('dcouple/orchestra');
+  await expect(page.getByTestId('profiles-about-version')).toHaveText('0.1.10');
+  await expect(page.getByTestId('profiles-about-used-by')).toHaveText('No Sessions');
+  await page.getByTestId('profiles-file-agents/overseer.md').click();
+  await expect(page.getByTestId('profiles-path')).toHaveText('agents/overseer.md');
+  await expect(page.getByTestId('profiles-edit')).toHaveCount(0);
+  await shot(page, 'profiles-state-4-light');
+  // Greenfield's own cover file shows About in one line above it, with its Session.
+  await openProfile(page, 'greenfield', 'orchestrator');
+  await expect(page.getByTestId('profiles-ownership')).toHaveText('From Greenfield · read-only');
+  await expect(page.getByTestId('profiles-about')).toHaveText('From Pane (greenfield) · Version 0.1.0 · Used by 1 Session');
+  // Made in Pane.
+  await openProfile(page, 'standup', 'standup');
+  await expect(page.getByTestId('profiles-ownership')).toHaveText('Made by you');
+  await expect(page.getByTestId('profiles-add')).toBeVisible();
+  await expect(page.getByTestId('profiles-about-made-by')).toHaveText('You');
+  await expect(page.getByTestId('profiles-about-updates')).toHaveText('None: it’s yours');
+  await shot(page, 'profiles-state-6-light');
+  // A fork.
+  await openProfile(page, 'dcouple', 'support');
+  await expect(page.getByTestId('profiles-ownership')).toHaveText('Your copy, from greenfield-inc/skills');
+  await expect(page.getByTestId('profiles-about-copied-from')).toHaveText('greenfield-inc/skills');
+  await expect(page.getByTestId('profiles-about-based-on')).toHaveText('0.1.10 · 31eeb54');
+  await expect(page.getByTestId('profiles-about-copied-with-it')).toHaveText('Writer');
+  await page.getByTestId('profiles-file-agents/support.md').click();
+  await expect(page.getByTestId('profiles-edit')).toBeVisible();
+  await page.getByTestId('profiles-tree-cover').click();
+  await shot(page, 'profiles-state-7-fork-light');
+});
+
+for (const theme of ['light', 'dark']) {
+  test(`screenshots of states 1, 6 and a fork in ${theme} (T-164 Phase 1)`, async ({ page }) => {
+    test.skip(!shotsDir, 'Set PANE_PROFILES_SHOTS to a folder to save them.');
+    await openProfilesTab(page, { theme, adjust: data => { managedFixture(data); delete data.overview.migration; } });
+    await shot(page, `t164-state-1-${theme}`);
+    await page.getByTestId('profile-row-standup-standup').click();
+    await expect(page.getByTestId('profiles-ownership')).toHaveText('Made by you');
+    await shot(page, `t164-state-6-${theme}`);
+    await openProfile(page, 'dcouple', 'support');
+    await expect(page.getByTestId('profiles-ownership')).toHaveText('Your copy, from greenfield-inc/skills');
+    await shot(page, `t164-state-7-fork-${theme}`);
+    await openProfile(page, 'orchestra', 'overseer');
+    await shot(page, `t164-state-4-${theme}`);
+  });
+}
 
 test('pins lead Create New\'s To, which shows each profile by its title', async ({ page }) => {
   await openProfilesTab(page, { pins: ['greenfield/business'] });
@@ -506,7 +650,7 @@ test('Edit details saves the title and description through Agent Farm, leaving g
   await page.getByTestId('profiles-details-save').click();
   await expect(page.getByTestId('profiles-title')).toHaveText('Blog writer');
   // Still Pane's own copy: no ", edited", and nothing to restore.
-  await expect(page.getByTestId('profiles-subtitle')).toHaveText('greenfield/seo · Drafts posts in my voice, then cuts a third. · ships with Pane');
+  await expect(page.getByTestId('profiles-subtitle')).toHaveText('Drafts posts in my voice, then cuts a third. · Your copy, from Pane');
   await expect(page.getByTestId('profiles-restore')).toHaveCount(0);
   await backToList(page);
   await expect(page.getByTestId('profile-row-greenfield-seo')).toContainText('Blog writer');
@@ -727,7 +871,7 @@ test('Profiles is one sidebar item that opens the Profiles screen; a profile\'s 
   expect(sessionsBox!.y - (navBox!.y + navBox!.height)).toBeLessThan(40);
   // The screen lists the profiles, pinned first.
   await expect(page.getByTestId('profiles-list')).toBeVisible();
-  await expect(page.getByTestId('profiles-pinned-heading')).toBeVisible();
+  await expect(page.getByTestId('profile-row-greenfield-business')).toBeVisible();
   await page.getByTestId('profile-row-greenfield-orchestrator').click();
   await expect(page.getByTestId('profiles-title')).toHaveText('Orchestrator');
   // A back arrow in the top bar, left of the title, returns to All profiles.
