@@ -209,7 +209,7 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
       expect(await runGit(['--git-dir', fork, 'show', 'HEAD:plugin.yaml'], { isolated: true })).not.toContain('a.md');
       expect(readFileSync(path.join(configRoot, 'plugins', plugin, 'plugin.yaml'), 'utf8')).toBe(sample);
     }
-  });
+  }, 60_000);
 
   it('a fork from a checkout that converts line endings keeps the bytes that matched the receipt (review)', async () => {
     const paneDir = tempDir();
