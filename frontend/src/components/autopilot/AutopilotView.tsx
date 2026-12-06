@@ -132,7 +132,12 @@ function CurrentDock({ snapshot }: { snapshot: AutopilotSnapshot }) {
   // Its machine can't be reached: nothing to answer, so no card.
   if (item.unreachable) {
     const [row] = offlineRows(withMachineLabels([item], machines));
-    return row ? <p className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2 text-[12.5px] text-text-tertiary" data-testid="autopilot-dock-offline">{offlineRowText(row)}</p> : null;
+    // A pill of its own: the dock floats over the conversation, which shows only around it (T-137).
+    return row ? (
+      <div className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2">
+        <p className="w-fit max-w-full rounded-lg bg-surface-primary px-2 py-0.5 text-[12.5px] text-text-tertiary" data-testid="autopilot-dock-offline">{offlineRowText(row)}</p>
+      </div>
+    ) : null;
   }
   return (
     <div className="mx-auto w-full max-w-[var(--thread-max-width)] px-6 pb-2" data-testid="autopilot-dock">

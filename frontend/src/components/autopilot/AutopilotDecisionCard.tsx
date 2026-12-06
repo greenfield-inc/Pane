@@ -96,7 +96,7 @@ export function AutopilotDecisionCard({ item, current, onMakeCurrent }: { item: 
     const decision = decisionLine(item);
     const correction = item.corrections?.at(-1);
     return (
-      <div className="overflow-hidden rounded-2xl ring-1 ring-border-secondary" data-testid="autopilot-decision" data-state={model.state}>
+      <div className="overflow-hidden rounded-2xl bg-surface-primary ring-1 ring-border-secondary" data-testid="autopilot-decision" data-state={model.state}>
         <div className="flex items-start gap-2.5 px-3.5 py-2.5">
           <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-text-tertiary" aria-hidden="true" />
           <span className="min-w-0 flex-1">
