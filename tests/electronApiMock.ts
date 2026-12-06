@@ -1430,6 +1430,25 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const chatTabWithProfiles = profilesList ? { ...chatTabApi, profiles: () => Promise.resolve(clone(profilesList)) } : chatTabApi;
     // The Profiles tab (T-63 PR 5): an in-memory copy of the plugins it edits. Saves mark Pane's own plugins Edited.
     const profilesApi = mockOptions.profileEditor ? (() => {
+      const acme = 'github.com/acme/agent-plugins';
+      const catalogProfile = (name: string, title: string, description: string, extra: { skills?: string[]; recommended?: boolean } = {}) => ({
+        ref: `acme-support/${name}`, plugin: 'acme-support', name, source: acme, title, description, harness: 'claude', model: 'opus', effort: 'high',
+        agents: [{ alias: 'ledger', agent: 'ledger' }], skills: extra.skills ?? [], recommended: extra.recommended ?? false, installed: false,
+        filesUrl: `https://github.com/acme/agent-plugins/tree/main/plugins/acme-support`,
+      });
+      const catalog = {
+        sources: [{ repository: 'https://github.com/acme/agent-plugins', key: acme, label: 'acme/agent-plugins', owner: 'acme', kind: 'added' as const, branch: 'main', refreshedAt: Date.now() }],
+        plugins: [{ name: 'acme-support', version: '0.2.0', path: 'plugins/acme-support', source: acme, profiles: ['billing', 'disputes'] }],
+        profiles: [catalogProfile('billing', 'Billing', 'Refunds and invoices', { skills: ['refunds', 'tone'], recommended: true }), catalogProfile('disputes', 'Disputes', 'Chargebacks and disputes')],
+        github: { signedIn: true, remaining: 4962, limit: 5000 },
+        removedForks: [],
+      };
+      /** Add source's look-up: acme/website has no plugins, acme/secret is private or missing, anything else is found. */
+      const lookup = (input: string) => {
+        if (input.includes('website')) return { kind: 'no-plugins' as const, label: 'acme/website', branch: 'main' };
+        if (input.includes('secret')) return { kind: 'not-found' as const, label: 'acme/secret', signedIn: true, account: 'octo' };
+        return { kind: 'found' as const, source: { repository: `https://github.com/${input}` }, key: `github.com/${input}`, label: input, branch: 'main', plugins: [{ name: 'acme-eng', profiles: ['release-captain'] }] };
+      };
       const state = clone(mockOptions.profileEditor);
       // Photos as Agent Farm resolves them (T-83, SVG only): yours over the plugin's own, by `plugin/profile`.
       const photos: ProfilePhotos = state.photos ?? { profiles: {}, sources: {}, titles: {} };
@@ -1640,6 +1659,26 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         onSyncStatus: () => () => undefined,
         onChanged: () => () => undefined,
+        // Browse profiles (T-164 P-11, P-12, P-13): one added source with two profiles; Install marks one installed.
+        catalog: () => ok(catalog),
+        lookupSource: (input: string) => ok(lookup(input)),
+        addSource: (input: string) => ok(lookup(input)),
+        removeSource: (key: string) => {
+          catalog.sources = catalog.sources.filter(source => source.key !== key);
+          catalog.profiles = catalog.profiles.filter(entry => entry.source !== key);
+          return ok({ removed: key });
+        },
+        install: (ref: string) => {
+          const entry = catalog.profiles.find(item => item.ref === ref);
+          if (!entry) return Promise.resolve({ success: false, error: `None of your sources lists ${ref}.` });
+          entry.installed = true;
+          return ok({ plugin: entry.plugin, profile: ref, version: '0.2.0', profiles: [ref], downloaded: true, restored: false });
+        },
+        uninstall: (ref: string) => {
+          const entry = catalog.profiles.find(item => item.ref === ref);
+          if (entry) entry.installed = false;
+          return ok({ plugin: ref.split('/')[0], removed: [ref], pluginRemoved: true });
+        },
       };
     })() : undefined;
     /** Every call the renderer made to the Profiles API, by method; a spec checks none happen with Profiles off. */

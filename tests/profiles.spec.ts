@@ -317,6 +317,45 @@ function managedFixture(data: ReturnType<typeof fixture>): void {
   data.overview.migration = { moved: [{ plugin: 'dcouple', reason: 'edited', from: 'greenfield-inc/skills' }, { plugin: 'standup', reason: 'no-source' }] };
 }
 
+test('Browse profiles: cards from your sources, search, a preview with Install, and Add source looks a repository up first (T-164 P-11, P-12, P-13)', async ({ page }) => {
+  await openProfilesTab(page);
+  await page.getByRole('button', { name: 'Browse profiles' }).click();
+  await expect(page.getByTestId('profiles-browse')).toBeVisible();
+  await expect(page.getByTestId('profiles-list')).toHaveCount(0);
+  const billing = page.getByTestId('profiles-browse-card-acme-support/billing');
+  await expect(billing).toContainText('Billing');
+  await expect(billing).toContainText('acme');
+  await expect(billing).toContainText('Recommended');
+  await expect(page.getByTestId('profiles-browse-footer')).toContainText('2 profiles in 1 plugin from 1 source');
+  // Search reaches skills, across sources.
+  await page.getByTestId('profiles-browse-search').fill('refunds');
+  await expect(page.getByTestId('profiles-browse-card-acme-support/disputes')).toHaveCount(0);
+  await page.getByTestId('profiles-browse-search').fill('');
+  // The preview says what it runs, then Install marks the card installed.
+  await billing.click();
+  const preview = page.getByTestId('profiles-browse-preview');
+  await expect(preview).toContainText('claude · opus · high effort');
+  await expect(preview).toContainText('refunds');
+  await page.getByTestId('profiles-browse-install').click();
+  await expect(billing).toContainText('Installed');
+  await expect(page.getByTestId('profiles-browse-uninstall')).toBeVisible();
+  // Add source: a repository with no plugins keeps Add off; a private one names the account.
+  await page.getByTestId('profiles-browse-sources').click();
+  await page.getByText('Add source…').click();
+  await page.getByTestId('profiles-add-source-input').fill('acme/website');
+  await page.getByTestId('profiles-add-source-look').click();
+  await expect(page.getByTestId('profiles-add-source-result')).toContainText('No plugins in acme/website');
+  await expect(page.getByTestId('profiles-add-source-add')).toBeDisabled();
+  await page.getByTestId('profiles-add-source-input').fill('acme/secret');
+  await page.getByTestId('profiles-add-source-look').click();
+  await expect(page.getByTestId('profiles-add-source-result')).toContainText('Pane asked as octo');
+  await expect(page.getByTestId('profiles-add-source-add')).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  // Back to Profiles.
+  await page.getByTestId('profiles-browse-back').click();
+  await expect(page.getByTestId('profiles-list')).toBeVisible();
+});
+
 test('Mine, then Installed under source labels: forks carry a mark, pins lead their group, and the first-run notice shows once (T-164)', async ({ page }) => {
   await openProfilesTab(page, { pins: ['greenfield/seo'], adjust: managedFixture });
   const list = page.getByTestId('profiles-list');
@@ -334,8 +373,8 @@ test('Mine, then Installed under source labels: forks carry a mark, pins lead th
   // No Edited pill, chips, Recently used or stats.
   await expect(page.locator('[data-testid^="profiles-edited-"]')).toHaveCount(0);
   await expect(page.getByTestId('profiles-footer')).not.toContainText('Session');
-  // Browse profiles comes with its view (Phase 4).
-  await expect(page.getByRole('button', { name: 'Browse profiles' })).toHaveCount(0);
+  // Browse profiles opens its own view (Phase 4).
+  await expect(page.getByRole('button', { name: 'Browse profiles' })).toHaveCount(1);
   const notice = page.getByTestId('profiles-migration');
   await expect(notice).toContainText('2 plugins moved to Mine. Your edits are kept exactly as they were');
   await expect(page.getByTestId('profiles-migration-list')).toHaveText(/dcouple · edited, from greenfield-inc\/skills\s*standup · made in Pane/);
