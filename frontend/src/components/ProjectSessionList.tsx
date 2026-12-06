@@ -5,7 +5,8 @@ import { Check, ChevronDown, ChevronRight, Plus, GitBranch, MoreHorizontal, Arch
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
-import { isMissionControlEnabled, useConfigStore } from '../stores/configStore';
+import { isMissionControlEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
+import { requestOpenNewPane } from '../utils/openNewSession';
 import { SETTINGS_PREFERENCE_KEYS, normalizeSidebarPaneRowLayout, type SidebarPaneRowLayout } from '../types/settings';
 import { CreateSessionDialog } from './CreateSessionDialog';
 import { AddProjectDialog } from './AddProjectDialog';
@@ -42,6 +43,7 @@ import { useAnyLoopRunning } from './loops/loopRunView';
 import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
 import { TodosNavRow } from './todos/TodosNavRow';
+import { ProfilesNavRow } from './profiles/ProfilesNavRow';
 import { SSH_HOSTS_SESSION_ID } from '../../../shared/types/sshHosts';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../hooks/useRowReorder';
 import { useErrorStore } from '../stores/errorStore';
@@ -255,6 +257,11 @@ export function ProjectSessionList({
   }, [navigateToSessions, setActiveSession, setSidebarNavigationScope]);
 
   const handleNewSession = (project: Project) => {
+    // Profiles on (T-63): Create New as a Pane, with this project picked.
+    if (isProfilesEnabled(useConfigStore.getState().config)) {
+      requestOpenNewPane(project.id);
+      return;
+    }
     setCreateForProject(project);
     setShowCreateDialog(true);
   };
@@ -471,6 +478,7 @@ export function ProjectSessionList({
         <AutopilotNavRow />
         <ApprovalsNavRow />
         <TodosNavRow />
+        <ProfilesNavRow />
 
         {missionControlEnabled && (
           <button

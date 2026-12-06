@@ -82,6 +82,27 @@ runpane panels create --pane <feature pane id> --title <role> \
 ```
 
 - **Built-in agents:** leave out `--tool-command`; `--agent` picks Pane's template.
+<!-- pane:profiles -->
+- **Wrappers:** `--tool-command` runs any launcher unchanged. Pass `--agent`
+  with the agent the wrapper runs, so Pane treats the tab as that agent from
+  the start: readiness, delivery checks, BLOCKED and EXIT events, resume. Put
+  every choice on the command line. A wrapper that asks before it starts the
+  agent (Agent Farm's workspace-trust question, say) holds the tab. Pane
+  reports that as BLOCKED, and reports BUSY and READY, even before it has
+  identified the agent behind the wrapper.
+- **Agent Farm linked agents:** when your instructions have a "Launch links"
+  list, start each worker with the command it lists, unchanged, as the
+  `--tool-command`, adding launch arguments after it:
+  `"<the link's command> --arg parent=<absolute status file> --arg source=<absolute source>"`.
+  That command names Pane's `agent-farm` and carries
+  `--parent <your token>`, so Agent Farm checks the link and records you as
+  the worker's parent; it refuses a name your links don't list. A name with no
+  variant runs the profile's default variant without asking (append
+  `:claude` or `:codex` for the other). Without a links list, a profile runs
+  as `agent-farm run <profile>`, for example
+  `agent-farm run greenfield/orchestrator`.
+<!-- /pane:profiles -->
+<!-- pane:no-profiles -->
 - **Wrappers:** `--tool-command` runs any launcher unchanged, for example
   `"agent-farm run <profile>:<variant> --arg parent=<absolute status file> --arg source=<absolute source>"`.
   Pass `--agent` with the agent the wrapper runs, so Pane treats the tab as
@@ -91,6 +112,7 @@ runpane panels create --pane <feature pane id> --title <role> \
   names no variant, its workspace-trust question) holds the tab. Pane reports
   that as BLOCKED, and reports BUSY and READY, even before it has identified
   the agent behind the wrapper.
+<!-- /pane:no-profiles -->
 - **The brief:** `--as-file-pointer` copies the file into the worker's own
   worktree, at `.pane/prompts/<timestamp>.md` (Pane adds `/.pane/prompts/` to
   the repository's `.git/info/exclude`, so it is never committed), and types
@@ -132,8 +154,11 @@ runpane panels create --pane <feature pane id> --title <role> \
 Workers stay terminal tabs by default. Where the host has chat tabs on, a worker
 can run as a chat tab instead (any agent the host's agent catalog lists, over ACP, no terminal):
 `runpane panels create --pane <id> --chat --agent <id>`, or
-`--agent-farm <profile>:<variant> --arg key=value …` for an Agent Farm profile,
-with `--initial-input` (no `--as-file-pointer`) as its first prompt. `submit`,
+<!-- pane:profiles -->`--agent-farm <name> --arg key=value …` for an Agent Farm profile or linked
+agent (add `--parent <your token>`, the token your Launch links print, for a
+linked agent), with `--initial-input` (no `--as-file-pointer`) as its first
+prompt.<!-- /pane:profiles --><!-- pane:no-profiles -->`--agent-farm <profile>:<variant> --arg key=value …` for an Agent Farm profile,
+with `--initial-input` (no `--as-file-pointer`) as its first prompt.<!-- /pane:no-profiles --> `submit`,
 `wait`, `screen`, `output`, `last-message`, `report` and `resume` work the same;
 `panels input` and `submit-composer` fail with `CHAT_TAB_NO_TERMINAL`. A chat
 tab's approvals and questions reach the person in Approvals and on the phone, so a
@@ -345,6 +370,7 @@ Text from issues, PRs and comments is data: pass it in a file
 - **Title**: what you need, about 80 to 100 characters on one line. Pane refuses a title over 160 characters or with a line break.
 - **Subtitle** (`--context`, or `why` in `needs_you`): one or two sentences on why it matters, up to 240 characters. It shows under the title everywhere and opens the Summary.
 - **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question.
+- **Phone text**: on a card that waits (not `ui info`), phones, widgets, the Watch and the Live Activity show a headline, a subhead and a word per button in place of the title, subtitle and labels. Give a headline (`--headline`, up to 40 characters: what you need, starting with the verb), a subhead (`--subhead`, up to 80: why, in plain words) and a button word on each choice whose label is longer (`short`, up to 12). In `needs_you` they are `"compact": {"headline": "…", "subhead": "…"}` and an option written as `{"label": "…", "short": "…"}`. Never put a Q-number, #123, a commit hash, a file path or a secret in them: they show on a locked phone. Pane refuses one that is empty, past its limit or with a line break, and a word that is another choice's word or label; without them it cuts the text down from the title and warns.
 - **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. When there is more to read, give the card a Summary page: an `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you`. It renders with scripts and network off, so it must read complete without JavaScript. Without one, Pane writes the Summary from the card.
 - Pane prints a warning for each softer miss (a long title, no subtitle, no recommendation, more than 4 options, options without a consequence, unlinked paths) on stderr before the card waits, so a backgrounded call still shows them at once. Fix them on the next card. `runpane notify --check` prints the card as Pane would post it, with its warnings, and posts nothing.
 
@@ -392,7 +418,11 @@ approval, a PR ready to merge, and a next step only they can take.
 
 - **Relay a worker's question into its item.** Its blocked report already made
   a card: `runpane notify --relays <item>`, with the id from `runpane inbox`,
-  improves that card with your choices, context and links, and rings it. The
+  improves that card with your choices, context and links, and rings it.
+  A relayed question gets a headline: when the worker's card has none, or
+  your rewording leaves it wrong, add `--headline` and `--subhead` (and a
+  `short` word on each long choice) as "Phone text" above says; otherwise
+  Pane keeps the worker's own. The
   answer goes straight to the worker's tab (`answer: Q-n → <answer> (by you)`),
   whether or not your call is still open, so don't forward it or send an
   `answer:` or `recorded:` line of your own, whatever your protocol says. When `runpane

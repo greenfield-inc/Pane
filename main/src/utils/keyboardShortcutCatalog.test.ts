@@ -94,7 +94,7 @@ describe('keyboard shortcut catalog', () => {
       .map(entry => entry.id);
     expect(notReleasedFromTerminal).toEqual(['send-approval', 'usage-share']);
     const notForwarded = KEYBOARD_SHORTCUT_CATALOG.filter(entry => !entry.forwardFromWebview).map(entry => entry.id).sort();
-    expect(notForwarded).toEqual(['find-in-tab', 'find-next', 'find-previous', 'send-approval', 'show-keyboard-shortcuts', 'split-down', 'split-right', 'usage-download', 'usage-share']);
+    expect(notForwarded).toEqual(['dictate-hold', 'find-in-tab', 'find-next', 'find-previous', 'send-approval', 'show-keyboard-shortcuts', 'split-down', 'split-right', 'usage-download', 'usage-share']);
     const releasedInTui = KEYBOARD_SHORTCUT_CATALOG
       .filter(entry => entry.releaseInTui)
       .map(entry => entry.id)
@@ -107,6 +107,8 @@ describe('keyboard shortcut catalog', () => {
       // New navigation keys (D-236): they reach Pane from vim and agent interfaces.
       'cycle-sidebar-session-next', 'cycle-sidebar-session-prev',
       'cycle-tab-next-d', 'cycle-tab-prev-a',
+      // Dictate: its words go to the agent whose interface fills the terminal.
+      'dictate-hold',
       'focus-group-down', 'focus-group-left', 'focus-group-right', 'focus-group-up',
       'focus-next-region', 'focus-previous-region', 'focus-sidebar',
       'minimize-region', 'next-approval', 'next-machine', 'open-command-palette', 'open-machine-switcher',

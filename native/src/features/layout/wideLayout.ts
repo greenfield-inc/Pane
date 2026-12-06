@@ -5,7 +5,7 @@ import { Dimensions } from 'react-native';
 import { create } from 'zustand';
 
 import { secureStore } from '@/auth/secureStore';
-import { screenCount, topScreen, type NavigationState, type ScreenToReopen } from '@/features/app/reopenScreen';
+import { screenCount, screenUnderSheet, topScreen, type NavigationState, type ScreenToReopen } from '@/features/app/reopenScreen';
 
 import { isWide, type Orientation, type WindowSize } from './windowRule';
 
@@ -18,6 +18,12 @@ interface WideLayoutState {
   open: ScreenToReopen | null;
   /** Screens in the stack, its root included and sheets left out. */
   depth: number;
+  /** The key of the screen a sheet is open over: it steps back behind the sheet. */
+  underSheet: string | null;
+  /** On a folded phone, Home is open over the Pane, which recedes with an edge of it in view. */
+  homeOver: boolean;
+  /** When the column last replaced what was open beside it (ms): the screen appearing next slides in. */
+  switching: number;
   /** The column's search has the keyboard: the screen beside it stays put. */
   searching: boolean;
   /** The person collapsed Home to its rail. Remembered on the phone. */
@@ -29,6 +35,9 @@ interface WideLayoutState {
   setWindow(window: WindowSize): void;
   setStack(root: NavigationState | undefined): void;
   setSearching(searching: boolean): void;
+  setHomeOver(open: boolean): void;
+  /** Whether the screen appearing now replaces another beside the column; reading it clears it. */
+  takeSwitch(): boolean;
   setCollapsed(collapsed: boolean, options?: { search?: boolean }): void;
   /** Keeps the dragged width for this orientation; null goes back to the default. */
   setColumnWidth(orientation: Orientation, width: number | null): void;
@@ -62,15 +71,32 @@ export const useWideLayout = create<WideLayoutState>((set, get) => ({
   wide: isWide(initial),
   open: null,
   depth: 1,
+  underSheet: null,
+  homeOver: false,
+  switching: 0,
   searching: false,
   collapsed: false,
   searchRequested: false,
   columnWidths: readColumnWidths(),
-  setWindow: window => set({ window, wide: isWide(window) }),
+  // Unfolding docks Home beside the Pane, so Home over it closes.
+  setWindow: window => set(state => ({ window, wide: isWide(window), homeOver: isWide(window) ? false : state.homeOver })),
   setStack: root => {
     const open = topScreen(root);
     const depth = screenCount(root);
-    set(state => (sameScreen(state.open, open) && state.depth === depth ? state : { open, depth }));
+    const underSheet = screenUnderSheet(root);
+    const state = get();
+    if (sameScreen(state.open, open) && state.depth === depth && state.underSheet === underSheet) return;
+    // Home over a Pane sits above the stack, so anything the stack opens or closes (a screen, a
+    // sheet, Home's own links) closes it first: nothing the stack shows is ever under it.
+    set({ open, depth, underSheet, homeOver: false });
+  },
+  setHomeOver: homeOver => set({ homeOver }),
+  takeSwitch: () => {
+    const { switching } = get();
+    if (switching === 0) return false;
+    set({ switching: 0 });
+    // A screen that appears long after (the push opened nothing new) doesn't count.
+    return Date.now() - switching < 1_000;
   },
   setSearching: searching => set({ searching }),
   setCollapsed: (collapsed, options) => {
@@ -140,6 +166,17 @@ export function screenJustClosed(): boolean {
 /** Rendered around Home when it is the docked column. */
 export const InColumn = createContext(false);
 
+/** Rendered around Home when it is open over a Pane on a folded phone (`HomeOver`). */
+export const OverPane = createContext(false);
+
+/**
+ * The width the open screen will have once the current column change lands. While the column moves,
+ * the screen is laid out wider than that (so its edge never shows), and a layout rule that reads its
+ * own width, such as whether a Session splits into two columns, would flicker into the wide answer and
+ * back. Null when Home isn't docked.
+ */
+export const LandingWidth = createContext<number | null>(null);
+
 /**
  * How Home opens a Pane, a Session or a question. In the column it replaces what is open beside it,
  * so Back leaves it for "Nothing open"; tapping what is already open does nothing. On a phone it
@@ -147,9 +184,20 @@ export const InColumn = createContext(false);
  */
 export function useOpenFromHome(): (href: ScreenToReopen) => void {
   const inColumn = use(InColumn);
+  const overPane = use(OverPane);
   return href => {
+    if (overPane) {
+      // Home over a Pane: the same Pane closes Home; another replaces it, so Back still leads Home.
+      useWideLayout.getState().setHomeOver(false);
+      if (sameScreen(useWideLayout.getState().open, href)) return;
+      if (router.canDismiss()) router.dismissTo('/');
+      return router.push(href as Href);
+    }
     if (!inColumn) return router.push(href as Href);
-    if (sameScreen(useWideLayout.getState().open, href)) return;
+    const open = useWideLayout.getState().open;
+    if (sameScreen(open, href)) return;
+    // Something was open: the new screen slides in over it (ScreenMotion).
+    if (open) useWideLayout.setState({ switching: Date.now() });
     // Both in one frame: the stack never draws its root in between.
     if (router.canDismiss()) router.dismissTo('/');
     router.push(href as Href);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useDaemon } from '@/daemon';
 
 import { uploadToHost } from '@shared/chunkedUpload';
+import { discardReceived } from '../receive/discard';
 import { pickFiles, type AttachSource, type PickedFile } from './pickFiles';
 
 /** After this long without the host confirming new bytes, the receipt reads "Paused, retrying". */
@@ -53,6 +54,9 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
   const update = (id: string, patch: Partial<UploadReceipt>) =>
     setReceipts(current => current.map(receipt => (receipt.id === id ? { ...receipt, ...patch } : receipt)));
   const remove = (id: string) => {
+    // A dropped, pasted or shared file was copied into the cache for this upload: it is done with now.
+    const job = jobs.current.get(id);
+    if (job) discardReceived(job.file.uri);
     jobs.current.delete(id);
     setReceipts(current => current.filter(receipt => receipt.id !== id));
   };
@@ -109,6 +113,11 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
       setPickError(error instanceof Error ? error.message : String(error));
       return;
     }
+    attachFiles(files);
+  };
+
+  /** Uploads files already on the phone: a drop, a paste or a share. */
+  const attachFiles = (files: readonly PickedFile[]) => {
     for (const file of files) {
       const id = createUploadId();
       jobs.current.set(id, { file, controller: new AbortController(), nudge: null });
@@ -153,7 +162,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
     };
   }, []);
 
-  return { receipts, attach, cancel, retry, pickError, clearPickError: () => setPickError(null) };
+  return { receipts, attach, attachFiles, cancel, retry, pickError, setPickError, clearPickError: () => setPickError(null) };
 }
 
 function createUploadId(): string {
