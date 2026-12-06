@@ -453,12 +453,18 @@ export async function installedState(configRoot: string, name: string): Promise<
 export async function withoutPackChecksums(manifestFile: string): Promise<void> {
   const content = await fs.readFile(manifestFile, 'utf8').catch(() => undefined);
   if (content === undefined) return;
+  const stripped = manifestWithoutChecksums(content);
+  if (stripped !== content) await fs.writeFile(manifestFile, stripped);
+}
+
+/** A plugin.yaml's text without the pack's checksums; unchanged when it has none or isn't YAML Pane can read. */
+function manifestWithoutChecksums(content: string): string {
   let data: JsonObject | undefined;
   try { data = decodeOptionalBoundary(yaml.load(content), boundary.jsonObject); }
-  catch { return; }
-  if (!data || !('checksums' in data)) return;
+  catch { return content; }
+  if (!data || !('checksums' in data)) return content;
   const { checksums: _packed, ...rest } = data;
-  await fs.writeFile(manifestFile, yaml.dump(rest, { lineWidth: -1 }));
+  return yaml.dump(rest, { lineWidth: -1 });
 }
 
 /**

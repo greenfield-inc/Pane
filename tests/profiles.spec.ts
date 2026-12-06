@@ -9,6 +9,7 @@ import { expectNoAxeViolations } from './axeTest';
 import type { AgentFarmProfileEntry } from '../shared/types/agentFarmProfiles';
 import type { ProfileLinkMode, ProfilePhotos, ProfilePlugin, ProfileRecovery, ProfileSubagentNode, ProfileSummary, ProfileTreeNode, ProfilesOverview } from '../shared/types/profileEditor';
 import type { ProfileSyncStatus } from '../shared/types/profileSync';
+import type { PluginProposal, PluginPullPreview, PluginUpstream } from '../shared/types/pluginPull';
 
 /**
  * The Profiles tab (T-63 PR 5, design round 4 "Tree + preview"; T-83 P2, Agent Farm 0.3.0's
@@ -111,7 +112,18 @@ const STANDING_RULES = [
   '',
 ].join('\n');
 
-function fixture() {
+/** The Profiles tab's fixture: plugins and files, with Pull from source and Propose changes when a test adds them (T-164 Phase 5). */
+interface ProfilesFixture {
+  overview: ProfilesOverview;
+  files: Record<string, string>;
+  photos: ProfilePhotos;
+  upstream?: Record<string, PluginUpstream>;
+  pullPreviews?: Record<string, PluginPullPreview>;
+  proposals?: Record<string, PluginProposal>;
+  sourceFiles?: Record<string, Record<string, string>>;
+}
+
+function fixture(): ProfilesFixture {
   const orchestrator = profile('greenfield', 'orchestrator', 'claude', 'Orchestrator', 'Coordinate planners, implementers and reviewers for one workstream.', orchestratorTree(),
     { cover: 'covers/orchestrator.html', variants: BOTH });
   const business = profile('greenfield', 'business', 'claude', 'Business', 'Answers BloomText support tickets and escalates refunds to you.', [
@@ -430,6 +442,112 @@ test('an opened profile says who it belongs to: From its source and read-only, M
   await expect(page.getByTestId('profiles-edit')).toBeVisible();
   await page.getByTestId('profiles-tree-cover').click();
   await shot(page, 'profiles-state-7-fork-light');
+});
+
+/** T-164 Phase 5: dcouple (a fork of greenfield-inc/skills) has 3 new changes upstream, one in a file you changed. */
+function pullFixture(data: ReturnType<typeof fixture>): void {
+  managedFixture(data);
+  data.upstream = { dcouple: { plugin: 'dcouple', kind: 'repository', source: 'greenfield-inc/skills', from: '31eeb54', to: 'a9e41c0', head: 'a9e41c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', changes: 3, matches: false, checkedAt: 1 } };
+  data.pullPreviews = { dcouple: {
+    plugin: 'dcouple', kind: 'repository', source: 'greenfield-inc/skills', from: '31eeb54', to: 'a9e41c0', target: 'a9e41c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', changes: 3, yours: 4,
+    files: [
+      { path: 'profiles/support.yaml', status: 'conflict', diff: '', conflict: { mine: 'agent: support\ntone: warm\n', source: 'agent: support\ntone: brisk\n', merged: 'agent: support\n<<<<<<< yours\ntone: warm\n=======\ntone: brisk\n>>>>>>> source\n', both: 'agent: support\ntone: warm\ntone: brisk\n', binary: false } },
+      { path: 'profiles/writer.yaml', status: 'clean', diff: '@@ -1,2 +1,2 @@\n agent: writer\n-description: Release notes and changelogs\n+description: Release notes, changelogs and upgrade guides\n' },
+      { path: 'references/sql-style.md', status: 'added', diff: '@@ -0,0 +1 @@\n+# SQL style\n' },
+    ],
+  } };
+  data.proposals = { dcouple: {
+    plugin: 'dcouple', repository: 'greenfield-inc/skills', path: '', signedIn: true, account: 'tyler', title: 'dcouple: update 2 files', body: 'Changes to dcouple made in Pane.',
+    files: [{ path: 'agents/support.md', added: 3, removed: 1, status: 'modified' }, { path: 'skills/refunds/SKILL.md', added: 22, removed: 4, status: 'modified' }],
+  } };
+}
+
+test('a fork shows its source\'s new changes; nothing merges until Pull, a conflict keeps Pull off, and Undo pull puts it back (T-164 Phase 5, R9)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: pullFixture });
+  await openProfile(page, 'dcouple', 'support');
+  const card = page.getByTestId('profiles-upstream');
+  await expect(card).toHaveAttribute('data-kind', 'changes');
+  await expect(page.getByTestId('profiles-upstream-line')).toHaveText('3 new changes in greenfield-inc/skills');
+  await shot(page, 'profiles-state-7-changes-light');
+  await page.getByTestId('profiles-review-changes').click();
+  const sheet = page.getByTestId('profiles-pull-sheet');
+  await expect(sheet).toContainText('dcouple: pull 3 changes from greenfield-inc/skills');
+  // The conflict opens first, and Pull waits for a choice.
+  await expect(sheet.getByTestId('profiles-pull-conflict')).toBeVisible();
+  await expect(sheet.getByTestId('profiles-pull-needs')).toHaveText('1 file needs you before you can pull.');
+  await expect(sheet.getByTestId('profiles-pull-confirm')).toBeDisabled();
+  await shot(page, 'profiles-pull-sheet-conflict-light');
+  // Edit result starts from Git's merge, with its markers: still not resolved.
+  await sheet.getByTestId('profiles-pull-choice-edit').click();
+  await expect(sheet.getByTestId('profiles-pull-edit')).toHaveValue(/<<<<<<< yours/);
+  await expect(sheet.getByTestId('profiles-pull-confirm')).toBeDisabled();
+  await sheet.getByTestId('profiles-pull-edit').fill('agent: support\ntone: warm but brisk\n');
+  await expect(sheet.getByTestId('profiles-pull-confirm')).toBeEnabled();
+  // Another file shows the source's change.
+  await sheet.getByTestId('profiles-pull-file-profiles/writer.yaml').click();
+  await expect(sheet.getByTestId('profiles-pull-diff')).toContainText('+description: Release notes, changelogs and upgrade guides');
+  await sheet.getByTestId('profiles-pull-confirm').click();
+  await expect(page.getByTestId('profiles-notice')).toContainText('Pulled 3 changes from greenfield-inc/skills into dcouple.');
+  await expect(card).toHaveAttribute('data-kind', 'pulled');
+  await page.getByTestId('profiles-undo-pull').click();
+  await expect(page.getByTestId('profiles-notice')).toContainText('dcouple is back to how it was before the pull.');
+  await expect(card).toHaveAttribute('data-kind', 'changes');
+});
+
+test('Propose changes is prefilled from your changes, sends the files you choose and opens a pull request (T-164 Phase 5, R10)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: pullFixture });
+  await openProfile(page, 'dcouple', 'support');
+  await page.getByTestId('profiles-propose').click();
+  const sheet = page.getByTestId('profiles-propose-sheet');
+  await expect(sheet).toContainText('Propose your changes to greenfield-inc/skills');
+  await expect(sheet.getByTestId('profiles-propose-title')).toHaveValue('dcouple: update 2 files');
+  await expect(sheet.getByTestId('profiles-propose-account')).toHaveText('Signed in to GitHub as tyler');
+  await shot(page, 'profiles-propose-sheet-light');
+  await sheet.getByTestId('profiles-propose-file-skills/refunds/SKILL.md').uncheck();
+  await expect(sheet).toContainText('Files · 1 of 2');
+  await sheet.getByTestId('profiles-propose-confirm').click();
+  await expect(sheet).toHaveAttribute('data-result', 'pull-request');
+  await expect(sheet).toContainText('pane/dcouple-1');
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await expect(sheet).toHaveCount(0);
+  // A plugin made in Pane has no source to propose to, and someone else's isn't yours to propose from.
+  await openProfile(page, 'standup', 'standup');
+  await expect(page.getByTestId('profiles-propose')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-upstream')).toHaveCount(0);
+});
+
+test('once your copy matches its source, the card offers Go back to the original (T-164 Phase 5)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: data => { pullFixture(data); if (data.upstream) data.upstream.dcouple = { ...data.upstream.dcouple, changes: 0, matches: true }; } });
+  await openProfile(page, 'dcouple', 'support');
+  await expect(page.getByTestId('profiles-upstream-line')).toHaveText('Your copy matches greenfield-inc/skills now.');
+  await page.getByTestId('profiles-upstream-go-back').click();
+  await expect(page.getByTestId('profiles-return-sheet')).toBeVisible();
+});
+
+test('the card follows your saves: a save ends Undo pull, and saving the source\'s files offers Go back (T-164 Phase 5, QA F-2)', async ({ page }) => {
+  const source = '# Support\n\nFirst reply on new help-desk tickets, from the source.\n';
+  await openProfilesTab(page, { adjust: data => {
+    pullFixture(data);
+    if (data.upstream) data.upstream.dcouple = { ...data.upstream.dcouple, changes: 0, lastPull: { changes: 3, at: 1 } };
+    data.sourceFiles = { dcouple: { 'agents/support.md': source } };
+  } });
+  await openProfile(page, 'dcouple', 'support');
+  const card = page.getByTestId('profiles-upstream');
+  await expect(card).toHaveAttribute('data-kind', 'pulled');
+  await expect(page.getByTestId('profiles-undo-pull')).toBeVisible();
+  // A save after the pull: Undo pull can't put it back any more, so the card stops offering it.
+  await page.getByTestId('profiles-file-agents/support.md').click();
+  await page.getByTestId('profiles-edit').click();
+  await setEditorText(page, '# Support\n\nMine.\n');
+  await page.getByTestId('profiles-save').click();
+  await expect(page.getByTestId('profiles-undo-pull')).toHaveCount(0);
+  await expect(card).toHaveCount(0);
+  // Saving the source's files back: the copy matches, and Go back is offered without a reload.
+  await page.getByTestId('profiles-edit').click();
+  await setEditorText(page, source);
+  await page.getByTestId('profiles-save').click();
+  await expect(card).toHaveAttribute('data-kind', 'matches');
+  await expect(page.getByTestId('profiles-upstream-go-back')).toBeVisible();
 });
 
 test('Start a Session opens Create New with the profile in To, and leaves the To it remembers alone (T-164)', async ({ page }) => {

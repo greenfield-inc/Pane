@@ -1,8 +1,10 @@
-import type { IpcMain } from 'electron';
+import { app, type IpcMain } from 'electron';
+import { homedir } from 'os';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { profileDetailsSchema, profileFileChangesSchema } from '../../../shared/types/profileEditor';
 import { PROFILE_SYNC_CHANGED_EVENT, PROFILE_SYNC_CHANNELS } from '../../../shared/types/profileSync';
+import { pluginProposeRequestSchema, pluginPullResolutionsSchema } from '../../../shared/types/pluginPull';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getPaneEventSink } from '../core/runtime';
 import { ProfileEditor, parseYaml } from '../services/agentFarm/profileEditor';
@@ -190,6 +192,15 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   const editor = new ProfileEditor({
     paneDir,
     machine: name,
+    // Propose changes (T-164 P-14): signed out, the patch goes to Downloads and GitHub's compare page opens.
+    propose: {
+      patchDir: () => {
+        // No Downloads folder (a headless host): the home folder, never a new folder in PANE_DIR.
+        try { return app.getPath('downloads'); }
+        catch { return homedir(); }
+      },
+      openUrl: async url => (await import('../utils/openExternalUrl')).openExternalUrl(url),
+    },
     // Each change runs under sync's lock and is recorded before it lets go (review F-2).
     exclusive: (plugin, work) => host.exclusive(plugin, work),
     // Lists wait out a save being installed, so a plugin never drops out mid-replace (QA F-1).
@@ -215,6 +226,15 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   // Fork to edit, and Go back to the original (T-164 P-14): who manages the plugin, synced as a save.
   ipcMain.handle('profiles:fork', (_event, plugin: PaneCommandValue) => respond(() => editor.fork(decodeBoundary(plugin, text))));
   ipcMain.handle('profiles:return', (_event, plugin: PaneCommandValue) => respond(() => editor.returnToSource(decodeBoundary(plugin, text))));
+  // Pull from source and Propose changes (T-164 P-14, R9, R10): only when pressed.
+  ipcMain.handle('profiles:upstream', (_event, plugin: PaneCommandValue) => respond(() => editor.upstream(decodeBoundary(plugin, text))));
+  ipcMain.handle('profiles:pull-preview', (_event, plugin: PaneCommandValue) => respond(() => editor.previewPull(decodeBoundary(plugin, text))));
+  ipcMain.handle('profiles:pull', (_event, plugin: PaneCommandValue, target: PaneCommandValue, resolutions: PaneCommandValue) =>
+    respond(() => editor.pull(decodeBoundary(plugin, text), decodeBoundary(target, text), decodeBoundary(resolutions, pluginPullResolutionsSchema))));
+  ipcMain.handle('profiles:undo-pull', (_event, plugin: PaneCommandValue) => respond(() => editor.undoPull(decodeBoundary(plugin, text))));
+  ipcMain.handle('profiles:proposal', (_event, plugin: PaneCommandValue) => respond(() => editor.proposal(decodeBoundary(plugin, text))));
+  ipcMain.handle('profiles:propose', (_event, plugin: PaneCommandValue, request: PaneCommandValue) =>
+    respond(() => editor.propose(decodeBoundary(plugin, text), decodeBoundary(request, pluginProposeRequestSchema))));
   ipcMain.handle('profiles:photos', () => respond(() => editor.photos()));
   // The photo is an SVG's text (T-83); Agent Farm checks it and keeps it as its own display override.
   ipcMain.handle('profiles:set-photo', (_event, ref: PaneCommandValue, svg: PaneCommandValue) => respond(() => editor.setPhoto(decodeBoundary(ref, text), decodeBoundary(svg, text))));

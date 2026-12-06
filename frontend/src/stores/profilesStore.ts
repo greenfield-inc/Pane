@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  pluginManagementOf,
   profilePhotosSchema,
   profileSaveResultSchema,
   profilesOverviewSchema,
@@ -14,6 +15,19 @@ import {
 import { reconcileFromDisk, type FileCopy } from '../components/profiles/profileDiskSync';
 import { findNode } from '../components/profiles/profilePreview';
 import { profileSyncStatusSchema, type ProfileSyncStatus } from '../../../shared/types/profileSync';
+import {
+  pluginProposalSchema,
+  pluginProposeResultSchema,
+  pluginPullPreviewSchema,
+  pluginPullResultSchema,
+  pluginUpstreamSchema,
+  type PluginProposal,
+  type PluginProposeRequest,
+  type PluginProposeResult,
+  type PluginPullPreview,
+  type PluginPullResolution,
+  type PluginUpstream,
+} from '../../../shared/types/pluginPull';
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 /** Where the Profiles tab is: the list, or a profile's files with one file open. */
@@ -55,6 +69,20 @@ interface ProfilesState {
   fork: (plugin: string) => Promise<ProfileSaveResult>;
   /** Go back to the original: a fork's files become its source's again, and its edits stay in history. */
   returnToSource: (plugin: string) => Promise<ProfileSaveResult>;
+  /** What each opened fork's source has (T-164 P-14): read when the fork opens, never merged by itself. */
+  upstream: Record<string, UpstreamState>;
+  /** Reads a fork's source again (the network, for a repository): its new changes and whether your copy matches it. */
+  loadUpstream: (plugin: string) => Promise<void>;
+  /** Review changes (R9): how each of the source's changed files would merge. Changes nothing. */
+  previewPull: (plugin: string) => Promise<PluginPullPreview>;
+  /** Pull: merges the source with your choices for its conflicts, as one commit Undo pull takes back. */
+  pull: (plugin: string, target: string, resolutions: PluginPullResolution[]) => Promise<PluginUpstream>;
+  /** Undo pull: your copy exactly as it was before the last pull. */
+  undoPull: (plugin: string) => Promise<void>;
+  /** Propose changes (R10): the sheet's prefill. */
+  proposal: (plugin: string) => Promise<PluginProposal>;
+  /** Opens the pull request, or (signed out) saves a patch and opens the compare page. Your copy doesn't change. */
+  propose: (plugin: string, request: PluginProposeRequest) => Promise<PluginProposeResult>;
   /** Edit details: a profile's title and description, kept by Agent Farm on this computer (`profiles set`); empty goes back to the plugin's own. */
   setDetails: (plugin: string, profile: string, details: ProfileDetails) => Promise<ProfileSaveResult>;
   /** YAML as data for a preview (main parses it), or why it doesn't parse. */
@@ -77,6 +105,12 @@ interface ProfilesState {
   /** Follows sync and changes that arrive from other computers while the tab is open; returns the stop. */
   follow: () => () => void;
 }
+
+/** A fork's source as the opened profile's card shows it: being read, read, or not reachable. */
+export type UpstreamState =
+  | { state: 'loading'; value?: PluginUpstream }
+  | { state: 'ready'; value: PluginUpstream }
+  | { state: 'error'; error: string; value?: PluginUpstream };
 
 const EMPTY_PHOTOS: ProfilePhotos = { profiles: {}, sources: {}, titles: {} };
 
@@ -150,6 +184,15 @@ const nothing: BoundarySchema<null> = { decode: () => null };
 let refreshing = false;
 /** Counts the tab's own changes, so a list read that started before one never undoes it (a new profile vanishing, QA round 2). */
 let changes = 0;
+/**
+ * Reading a fork's source (Pull from source): one read per plugin at a time, since two at once
+ * collide in the source cache (QA F-1). A request while one runs reads once more after it.
+ */
+const upstreamLoads = new Map<string, Promise<void>>();
+const upstreamAgain = new Set<string>();
+const upstreamTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** How long a changed plugin waits before its source is read again, so a save and its change event read once. */
+export const UPSTREAM_RELOAD_DELAY_MS = 250;
 
 /** The open file's place in `state`, as one record (profileDiskSync.ts's FileCopy). */
 function copyOf(state: Pick<ProfilesState, 'saved' | 'drafts' | 'onDisk'>, key: string): FileCopy {
@@ -187,9 +230,35 @@ function withoutPlugin<Value>(record: Record<string, Value>, plugin: string): Re
 
 export const useProfilesStore = create<ProfilesState>((set, get) => {
   /** Applies a save's result: the plugin's new state, and its files read again when next opened. */
-  const applied = (result: ProfileSaveResult): ProfileSaveResult => {
+  /**
+   * The opened fork's card read its source before this change; read it again (QA F-2): a save ends
+   * Undo pull, and saving the source's files makes the copy match it. Plugins whose card never
+   * loaded aren't read.
+   */
+  const staleUpstream = (plugin: string) => {
+    if (!get().upstream[plugin]) return;
+    const entry = get().overview?.plugins.find(item => item.name === plugin);
+    if (entry && pluginManagementOf(entry).managedBy !== 'me') {
+      // No longer a fork (Go back): nothing to read, and a later fork starts its card afresh.
+      clearTimeout(upstreamTimers.get(plugin));
+      upstreamTimers.delete(plugin);
+      set(state => {
+        const upstream = { ...state.upstream };
+        delete upstream[plugin];
+        return { upstream };
+      });
+      return;
+    }
+    clearTimeout(upstreamTimers.get(plugin));
+    upstreamTimers.set(plugin, setTimeout(() => {
+      upstreamTimers.delete(plugin);
+      void get().loadUpstream(plugin);
+    }, UPSTREAM_RELOAD_DELAY_MS));
+  };
+  const applied = (result: ProfileSaveResult, options: { upstream?: boolean } = {}): ProfileSaveResult => {
     changes += 1;
     set(state => ({ overview: replacePlugin(state.overview, result.plugin) }));
+    if (options.upstream !== false) staleUpstream(result.plugin.name);
     return result;
   };
   /** After a restore or Go back to the original replaced a plugin's files: its copies and drafts here go. */
@@ -337,6 +406,48 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
       return result;
     },
     returnToSource: async (plugin) => replaced(plugin, applied(await answer(api().returnToSource(plugin), profileSaveResultSchema))),
+    upstream: {},
+    loadUpstream: (plugin) => {
+      const running = upstreamLoads.get(plugin);
+      if (running) {
+        upstreamAgain.add(plugin);
+        return running;
+      }
+      const read = async () => {
+        do {
+          upstreamAgain.delete(plugin);
+          const before = get().upstream[plugin];
+          // What the card showed stays while the source is read again.
+          set(state => ({ upstream: { ...state.upstream, [plugin]: { state: 'loading', value: before?.value } } }));
+          try {
+            const value = await answer(api().upstream(plugin), pluginUpstreamSchema);
+            set(state => ({ upstream: { ...state.upstream, [plugin]: { state: 'ready', value } } }));
+          } catch (cause) {
+            const error = cause instanceof Error ? cause.message : String(cause);
+            set(state => ({ upstream: { ...state.upstream, [plugin]: { state: 'error', error, value: before?.value } } }));
+          }
+        } while (upstreamAgain.has(plugin));
+      };
+      const run = read().finally(() => upstreamLoads.delete(plugin));
+      upstreamLoads.set(plugin, run);
+      return run;
+    },
+    previewPull: (plugin) => answer(api().previewPull(plugin), pluginPullPreviewSchema),
+    pull: async (plugin, target, resolutions) => {
+      const result = await answer(api().pull(plugin, target, resolutions), pluginPullResultSchema);
+      replaced(plugin, applied({ plugin: result.plugin, path: '' }, { upstream: false }));
+      set(state => ({ upstream: { ...state.upstream, [plugin]: { state: 'ready', value: result.upstream } } }));
+      return result.upstream;
+    },
+    undoPull: async (plugin) => {
+      // Undo puts files back and drops the plugin's copies here: unsaved edits would go with them (review 6209439263).
+      const unsaved = Object.keys(get().drafts).filter(key => key.startsWith(`${plugin}/`)).length;
+      if (unsaved) throw new Error(`${plugin} has ${unsaved === 1 ? 'an unsaved edit' : `${unsaved} unsaved edits`}. Save or discard ${unsaved === 1 ? 'it' : 'them'} first, then undo the pull. Nothing changed.`);
+      replaced(plugin, applied(await answer(api().undoPull(plugin), profileSaveResultSchema), { upstream: false }));
+      await get().loadUpstream(plugin);
+    },
+    proposal: (plugin) => answer(api().proposal(plugin), pluginProposalSchema),
+    propose: (plugin, request) => answer(api().propose(plugin, request), pluginProposeResultSchema),
     setDetails: async (plugin, profile, details) => {
       const saved = applied(await answer(api().setDetails(plugin, profile, details), profileSaveResultSchema));
       // Avatars name a profile by the title the photos answer carries (T-83).
@@ -396,6 +507,9 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
       const stopChanged = profiles.onChanged(() => {
         void get().refresh();
         void get().loadPhotos();
+        // A synced save may end Undo pull or make the opened fork match its source (QA F-2).
+        const place = get().place;
+        if (place.level === 'profile') staleUpstream(place.plugin);
       });
       return () => { stopStatus(); stopChanged(); };
     },

@@ -161,6 +161,12 @@ interface ElectronAPI {
     restore: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
     fork: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
     returnToSource: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    upstream: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/pluginPull').PluginUpstream>>;
+    previewPull: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/pluginPull').PluginPullPreview>>;
+    pull: (plugin: string, target: string, resolutions: import('../../../shared/types/pluginPull').PluginPullResolution[]) => Promise<IPCResponse<import('../../../shared/types/pluginPull').PluginPullResult>>;
+    undoPull: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    proposal: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/pluginPull').PluginProposal>>;
+    propose: (plugin: string, request: import('../../../shared/types/pluginPull').PluginProposeRequest) => Promise<IPCResponse<import('../../../shared/types/pluginPull').PluginProposeResult>>;
     photos: () => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfilePhotos>>;
     setPhoto: (ref: string, svg: string) => Promise<IPCResponse<void>>;
     removePhoto: (ref: string) => Promise<IPCResponse<void>>;

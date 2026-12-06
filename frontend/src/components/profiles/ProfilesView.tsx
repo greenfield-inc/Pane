@@ -21,6 +21,8 @@ import { ProfileAvatar } from './ProfileAvatar';
 import { PROFILES_FIND_ID, ProfileFilePane } from './ProfileFilePane';
 import { ForkSheet, ReturnSheet } from './ProfileForkSheet';
 import { QUIET_TEXT_CONTROL, canGoBack } from './profileFork';
+import { ProposeSheet, PullSheet, UpstreamCard } from './ProfilePullSheet';
+import { canPropose } from './profilePull';
 import { useSurfaceFind } from '../find/surfaceFind';
 import { ProfileTree } from './ProfileTree';
 import { isPinned, togglePinnedProfile, usePinnedProfiles } from './profilePins';
@@ -454,6 +456,8 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
   const [newKind, setNewKind] = useState<ProfileNewFileKind | null>(null);
   const [forking, setForking] = useState(false);
   const [returning, setReturning] = useState(false);
+  const [pulling, setPulling] = useState(false);
+  const [proposing, setProposing] = useState(false);
   const [details, setDetails] = useState(false);
   // Someone else's plugin is read-only (T-164 P-14): Fork to edit, and every New opens the Fork sheet.
   const readOnly = ownership.readOnly;
@@ -526,10 +530,15 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
         {readOnly && (
           <button type="button" className={QUIET_TEXT_CONTROL} data-testid="profiles-fork" onClick={() => setForking(true)}>Fork to edit</button>
         )}
+        {canPropose(plugin) && (
+          <button type="button" className={QUIET_TEXT_CONTROL} data-testid="profiles-propose" onClick={() => setProposing(true)}>Propose changes</button>
+        )}
         {canGoBack(plugin) && (
           <button type="button" className={QUIET_TEXT_CONTROL} data-testid="profiles-go-back" onClick={() => setReturning(true)}>Go back to the original</button>
         )}
       </div>
+      {/* A fork's source (T-164 P-14, state 7): its new changes, Undo pull, or Go back once your copy matches it. */}
+      {canGoBack(plugin) && <UpstreamCard plugin={plugin} notify={notify} onReview={() => setPulling(true)} onGoBack={() => setReturning(true)} />}
       <div ref={findRoot} className="flex min-h-0 flex-1">
         {/* Round 5, layout (a): the file in the middle, the profile's files and subagents in a right sidebar. */}
         <ProfileFilePane
@@ -549,6 +558,8 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
       {details && <EditDetailsDialog plugin={plugin} profile={profile} onClose={() => setDetails(false)} notify={notify} />}
       {forking && <ForkSheet plugin={plugin} notify={notify} onClose={() => setForking(false)} />}
       {returning && <ReturnSheet plugin={plugin} notify={notify} onClose={() => setReturning(false)} />}
+      {pulling && <PullSheet plugin={plugin} notify={notify} onClose={() => setPulling(false)} />}
+      {proposing && <ProposeSheet plugin={plugin} notify={notify} onClose={() => setProposing(false)} />}
     </>
   );
 }

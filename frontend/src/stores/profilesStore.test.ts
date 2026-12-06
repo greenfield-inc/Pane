@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProfilePlugin, ProfilesOverview } from '../../../shared/types/profileEditor';
-import { displayedFile, fileKey, profilePhotoSource, profilePicture, useProfilesStore } from './profilesStore';
+import type { PluginUpstream } from '../../../shared/types/pluginPull';
+import { UPSTREAM_RELOAD_DELAY_MS, displayedFile, fileKey, profilePhotoSource, profilePicture, useProfilesStore } from './profilesStore';
 
 function plugin(name: string): ProfilePlugin {
   return { name, version: '0.1.0', bundled: false, edited: false, files: ['plugin.yaml'], profiles: [{ name, ref: `${name}/${name}`, entry: `agents/${name}.md`, harness: 'claude', tree: [] }] };
@@ -143,5 +144,65 @@ describe('a refused Profiles call (QA F-3)', () => {
       code: 'PROFILE_FORK_FAILED',
       message: expect.stringContaining('couldn\'t fork orchestra'),
     });
+  });
+});
+
+describe('the opened fork\'s source card (T-164 Phase 5, QA F-1, F-2)', () => {
+  const fork: ProfilePlugin = { ...plugin('dcouple'), management: { managedBy: 'me', source: { repository: 'https://github.com/greenfield-inc/skills.git', commit: '31eeb54' } } };
+  const upstream = (changes: number, pulled: boolean): PluginUpstream => {
+    const value: PluginUpstream = { plugin: 'dcouple', kind: 'repository', source: 'greenfield-inc/skills', from: '31eeb54', to: 'a9e41c0', changes, matches: false, checkedAt: 1 };
+    if (pulled) value.lastPull = { changes: 3, at: 1 };
+    return value;
+  };
+
+  afterEach(() => { useProfilesStore.setState({ upstream: {} }); });
+
+  it('reads one plugin\'s source one read at a time, once more after a read already running', async () => {
+    let running = 0;
+    let most = 0;
+    let calls = 0;
+    vi.stubGlobal('window', { electronAPI: { profiles: {
+      upstream: async () => {
+        calls += 1;
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        running -= 1;
+        return { success: true, data: upstream(calls, false) };
+      },
+    } } });
+    const store = useProfilesStore.getState();
+    await Promise.all([store.loadUpstream('dcouple'), store.loadUpstream('dcouple'), store.loadUpstream('dcouple')]);
+    expect(most).toBe(1);
+    expect(calls).toBe(2);
+    expect(useProfilesStore.getState().upstream.dcouple).toMatchObject({ state: 'ready', value: { changes: 2 } });
+  });
+
+  it('reads the source again after a save, so Undo pull goes once a save moved past the pull', async () => {
+    let pulled = true;
+    vi.stubGlobal('window', { electronAPI: { profiles: {
+      upstream: () => Promise.resolve({ success: true, data: upstream(0, pulled) }),
+      save: () => { pulled = false; return Promise.resolve({ success: true, data: { plugin: fork, path: 'agents/dcouple.md' } }); },
+    } } });
+    useProfilesStore.setState({ overview: { machine: 'this-mac', plugins: [fork] }, drafts: { [fileKey('dcouple', 'agents/dcouple.md')]: 'Mine.' } });
+    await useProfilesStore.getState().loadUpstream('dcouple');
+    expect(useProfilesStore.getState().upstream.dcouple?.value?.lastPull).toBeDefined();
+    await useProfilesStore.getState().save('dcouple', 'agents/dcouple.md');
+    await vi.waitFor(() => expect(useProfilesStore.getState().upstream.dcouple).toMatchObject({ state: 'ready' }), { timeout: UPSTREAM_RELOAD_DELAY_MS + 1000 });
+    await vi.waitFor(() => expect(useProfilesStore.getState().upstream.dcouple?.value?.lastPull).toBeUndefined(), { timeout: UPSTREAM_RELOAD_DELAY_MS + 1000 });
+  });
+});
+
+describe('Undo pull with unsaved edits (review 6209439263)', () => {
+  afterEach(() => { useProfilesStore.setState({ upstream: {} }); });
+
+  it('refuses before anything is sent, and keeps the edit', async () => {
+    const undoPull = vi.fn(() => Promise.resolve({ success: true, data: { plugin: plugin('dcouple'), path: 'agents/dcouple.md' } }));
+    vi.stubGlobal('window', { electronAPI: { profiles: { undoPull, upstream: () => Promise.resolve({ success: true, data: {} }) } } });
+    const key = fileKey('dcouple', 'skills/report/SKILL.md');
+    useProfilesStore.setState({ overview: { machine: 'this-mac', plugins: [plugin('dcouple')] }, drafts: { [key]: 'Typed after the pull.' } });
+    await expect(useProfilesStore.getState().undoPull('dcouple')).rejects.toThrow('Save or discard it first');
+    expect(undoPull).not.toHaveBeenCalled();
+    expect(useProfilesStore.getState().drafts[key]).toBe('Typed after the pull.');
   });
 });

@@ -861,6 +861,60 @@ commit and receipt the same way when they are the save's files, rather than
 installing the exported pack. A plugin made in Pane has no source, so it can't
 go back (`PROFILE_NO_SOURCE`).
 
+### Pull from source and Propose changes
+
+Both run only when you press them (T-164 P-14, `services/agentFarm/pluginPull.ts`
+and `pluginPropose.ts`). When a fork opens, `profiles:upstream` reads its
+source: the default branch's head for a repository (fetched into the cache at
+`<PANE_DIR>/agent-farm/updates/<plugin>.git`), or for greenfield the copy in
+Pane's bundle (Q-2). The card under the header says "N new changes in
+<source>" (commits touching the plugin's folder since the fork's base) with
+**Review changes**, else once your files are exactly the source's, "Your copy
+matches <source> now" with **Go back to the original**, else "Pulled N changes".
+**Undo pull** sits beside any of them while the last pull can be undone, and waits,
+as Pull does, until the plugin has no unsaved edits. A source it can't reach is one quiet line with Check again. The card reads
+the source each time the fork opens, and again after a save, Go back or a synced
+save, one read per plugin at a time.
+
+The merge is Git's three-way merge in the fork's repository. Its sides are trees
+of the files Agent Farm installs (plugin.yaml and its sections), plugin.yaml
+without the pack's checksums and with your copy's `source`: the base is
+`refs/pane/base` (the source as your last pull took it, its message naming the
+commit or version), else the fork's installed commit when it is the base, else
+the source packed at the base commit; the source's side is its head packed by
+Agent Farm (a head that fails `plugin pack` can't be pulled:
+`PROFILE_SOURCE_INVALID`). **Review changes** (`profiles:pull-preview`) lists
+each file as Merges cleanly, You both changed it · merges, New file, Removed in
+the source, or You both changed it (a conflict), and changes nothing. A conflict
+takes Keep mine, Take source, Keep both (`git merge-file --union`) or Edit
+result, which starts from Git's merge and counts once its markers are gone. Pull
+stays off until each conflict has a choice and while the plugin has unsaved
+edits.
+
+**Pull** (`profiles:pull`) commits anything pending, checks the source's head is
+still the one reviewed (`PROFILE_PULL_STALE`), applies your choices, and runs
+`agent-farm plugin validate` on the merged files before anything is committed
+(`PROFILE_PULL_INVALID`). It then makes one merge commit, whose parents are your
+copy and the source (a commit on top of the base), moves `refs/pane/base` to the
+source, drops `refs/pane/installed` (so Go back reaches the new version), and
+records the new `source.commit` and `base`, synced like a save. Undo pull
+(`profiles:undo-pull`) puts the files, the refs and the management record back
+exactly, while nothing was saved since (`forks/<plugin>.pull.json` holds the
+record).
+
+**Propose changes** (`profiles:proposal`, `profiles:propose`) is a text control
+on a fork with a GitHub source, and on greenfield, whose pull requests go to
+greenfield-inc/agent-farm under `plugins/greenfield/`. The sheet is prefilled
+with a title, a description and your changed files since the base, with line
+counts; unchecking a file rewrites Pane's own title and description for the files
+still chosen, and leaves text you wrote alone. Signed in to gh, Pane makes your GitHub copy of the source if needed
+(`gh api -X POST repos/<owner>/<repo>/forks`), branches `pane/<plugin>-<time>`
+from the source's default branch, applies your diff of the chosen files under the
+plugin's folder (`PROFILE_PROPOSE_CONFLICT` when the source changed the same
+lines: pull first), pushes with gh's credentials, and runs `gh pr create`.
+Signed out, or without gh, it saves the patch to Downloads (else your home folder) and opens GitHub's
+compare page. Your copy, its history and its HEAD never change.
+
 ### Profile sync across your computers
 
 Sync runs only with [Profiles](#profiles-switch) on. Off, nothing is recorded or
