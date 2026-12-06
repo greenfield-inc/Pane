@@ -13,6 +13,7 @@ import { todosOn } from './todos/todosFeature';
 import { withProfilesText } from '../../../shared/profilesText';
 import { profilesOn } from './agentFarm/profilesFeature';
 import { APPROVALS_RULES } from './approvalsRules';
+import { AGENT_REPLY_RULE } from './agentMessages/agentMessageText';
 import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
 
 // Every skill Pane installs for its agents ships with Pane.
@@ -602,6 +603,12 @@ ${SESSION_STARTUP_GUIDANCE}
 
 ${SESSION_PANE_ASSOCIATION_GUIDANCE}
 
+## Messages from other agents
+
+${AGENT_REPLY_RULE} To ask another agent something and wait for its answer, send with
+\`runpane panels submit --panel <id> --text "…" --await-reply --timeout 30m --yes --json\`;
+\`runpane messages list\` shows this tab's messages and whether each was answered.
+
 ## The Onboarding Session
 
 When this Session is named Onboarding, it is where a new person starts, and it
@@ -695,7 +702,9 @@ discussion-only, coordinate one Pane, or coordinate several. Tabs share their
 parent Pane's worktree.
 
 RunPane Sessions commands are \`list\`, \`create\`, \`get\`, \`update\`,
-\`set-agent\`, \`associate\`, \`detach\`, and \`overview\`. Selectors accept
+\`set-agent\`, \`switch-profile\`, \`reload-profile\`, \`associate\`, \`detach\`,
+and \`overview\`. Change a Session's profile only when the person asks, and only
+with \`switch-profile\` (\`update\` refuses a profile-changing \`launchCommand\`). Selectors accept
 the stable Session ID or an exact name. Use \`--from-json <path|->\` for
 structured \`create\` and \`update\` input. The IPC counterparts are
 \`orchestration-sessions:list/select/create/get/update/set-agent/associate/detach/overview\`.

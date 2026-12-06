@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { shellCommandLine } from './agents/shellWord';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from './configManager';
 import { PaneChatManager } from './paneChatManager';
@@ -8,7 +9,8 @@ import type { SessionManager } from './sessionManager';
 import { SkillCacheManager } from './skillCacheManager';
 import type { Session } from '../types/session';
 import type { ChatConversationExport } from '../../../shared/types/chatTab';
-import type { ToolPanel, TerminalPanelState } from '../../../shared/types/panels';
+import type { ToolPanel, TerminalPanelState, TerminalRelaunch, TerminalRelaunchRollback } from '../../../shared/types/panels';
+import { AGENT_FARM_RESUME } from '../../../shared/types/customCommandResume';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { databaseService } from './database';
 import { panelManager } from './panelManager';
@@ -26,6 +28,7 @@ import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
 import { sessionWorkspacePath, prepareSessionWorkspace, writeSessionProfile } from './sessionWorkspace';
 import { OrchestrationSessionManager } from './orchestrationSessionManager';
+import { decodeChatPanelState } from './chatTabs/state';
 import { normalizeAgentReport } from './agentReport';
 import { serializeJsonTransport } from '../daemon/jsonTransport';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -326,8 +329,11 @@ describe('OrchestrationSessionManager', () => {
       profiles: vi.fn(async () => ({ profiles: [
         { ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '0.0.46', harness: 'claude', hidden: false, defaultVariant: 'claude', variants: [{ name: 'claude', model: 'claude-opus-5-5' }, { name: 'codex', model: 'gpt-6-astra' }, { name: 'fast', model: 'claude-haiku-5-5' }] },
         { ref: 'greenfield/product-researcher', plugin: 'greenfield', version: '0.0.46', harness: 'codex', hidden: false },
+        { ref: 'tyler/sales', plugin: 'tyler', version: '0.1.0', harness: 'claude', hidden: false },
       ] })),
       harness: vi.fn(async (ref: string) => (ref === 'greenfield/orchestrator:codex' ? 'codex' : ref === 'greenfield/orchestrator:fast' ? 'claude' : undefined)),
+      // T-171 (D4-A): `agent-farm run <ref> --snapshot <folder> --explain`; what it printed when it refused.
+      explain: vi.fn(async (_ref: string, _snapshot: string | undefined, _cwd: string): Promise<string | undefined> => undefined),
     });
     const withChatTabs = async (run: (fixture: ReturnType<typeof createFixture>, port: ReturnType<typeof agentFarm>) => Promise<void>, installed?: string[], profiles = true) => {
       const fixture = createFixture();
@@ -528,8 +534,10 @@ describe('OrchestrationSessionManager', () => {
       const other = await fixture.manager.create({ name: 'Becomes Codex', agentProfile: 'greenfield/orchestrator' });
       const codex = await fixture.manager.update({ sessionId: other.session.id }, { launchCommand: 'codex' });
       expect(codex).toMatchObject({ agent: 'codex', agentProfile: { ref: 'pane/codex' } });
-      const moved = await fixture.manager.update({ sessionId: created.session.id }, { launchCommand: 'agent-farm run greenfield/product-researcher' });
-      expect(moved.agentProfile?.ref).toBe('greenfield/product-researcher');
+      // T-171 (D5-A): a launch command that runs another Agent Farm profile is refused; Switch profile changes it.
+      await expect(fixture.manager.update({ sessionId: created.session.id }, { launchCommand: 'agent-farm run greenfield/product-researcher' }))
+        .rejects.toMatchObject({ code: 'SESSION_PROFILE_USE_SWITCH', next: `runpane sessions switch-profile --session ${created.session.id} --profile greenfield/product-researcher` });
+      expect((await fixture.manager.get({ sessionId: created.session.id })).agentProfile?.ref).toBe('greenfield/orchestrator');
     }));
 
     it('moves a plain Session to the new agent\'s plain profile when its agent changes', async () => withChatTabs(async fixture => {
@@ -949,6 +957,302 @@ describe('OrchestrationSessionManager', () => {
         await expect(switchTo(fixture, terminal.session.id, 'greenfield/orchestrator', 'kept')).rejects.toMatchObject({ code: 'SESSION_PROFILE_TERMINAL' });
         await expect(switchTo(fixture, terminal.session.id, 'team/missing', 'kept')).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNKNOWN', message: expect.stringContaining('The Session was not switched.') });
       }));
+
+      // T-171 PR B: a terminal lead restarts on the new profile at the end of its turn, in the same conversation.
+      describe('a terminal lead (T-171 PR B)', () => {
+        const terminals = () => {
+          let failed: ((event: { panelId: string; relaunch: TerminalRelaunch; reason: string }) => void) | undefined;
+          return {
+            relaunch: vi.fn(async (_panelId: string, _request: Omit<TerminalRelaunch, 'previous' | 'requestedAt'>) => undefined),
+            midTurn: vi.fn((_panelId: string) => false),
+            onRelaunchFailed: (listener: (event: { panelId: string; relaunch: TerminalRelaunch; reason: string }) => void) => { failed = listener; return () => { failed = undefined; }; },
+            fail: (event: { panelId: string; relaunch: TerminalRelaunch; reason: string }) => failed?.(event),
+            shellType: vi.fn((_panelId: string): string | undefined => 'zsh'),
+          };
+        };
+        type Lead = { id: string; panelId: string; snapshot?: string };
+        /** A Session whose lead is an Agent Farm terminal on greenfield/orchestrator (chat tabs off), which ran once as launch-1. */
+        const withTerminalLead = (run: (fixture: ReturnType<typeof createFixture>, farm: ReturnType<typeof agentFarm>, port: ReturnType<typeof terminals>, lead: Lead) => Promise<void>) => withChatTabs(async (fixture, farm) => {
+          const port = terminals();
+          fixture.manager.attachTerminals(port);
+          Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
+          const created = await fixture.manager.create({ name: 'Terminal lead', agent: 'claude', launchCommand: 'agent-farm run greenfield/orchestrator', customResume: AGENT_FARM_RESUME });
+          expect(created.panel.type).toBe('terminal');
+          const panel = panelManager.getPanel(created.panel.id);
+          if (!panel) throw new Error('No lead tab');
+          // SAFETY: create() gave this Session a terminal lead (asserted above), whose state is TerminalPanelState.
+          await panelManager.updatePanel(panel.id, { state: { ...panel.state, customState: { ...(panel.state.customState as TerminalPanelState), agentSessionId: 'launch-1', customResumeStarted: true } } });
+          await run(fixture, farm, port, { id: created.session.id, panelId: panel.id, snapshot: created.session.agentFarmSnapshot });
+        }, ['pane', 'greenfield', 'tyler']);
+        const snapshotFolder = (id: string, relative: string | undefined) => path.join(sessionWorkspacePath(id), ...String(relative).split('/'));
+        // SAFETY: withTerminalLead's lead is a terminal (asserted there), whose state is TerminalPanelState.
+        const leadState = (panelId: string) => panelManager.getPanel(panelId)?.state.customState as TerminalPanelState | undefined;
+
+        // Review #1886: cmd.exe and PowerShell don't read POSIX quotes, so the command is written in the lead's own shell.
+        it('writes the switch command for the lead\'s own shell', async () => withTerminalLead(async (fixture, _farm, port, lead) => {
+          port.shellType.mockReturnValue('cmd.exe');
+          const switched = await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent');
+          const snapshot = snapshotFolder(lead.id, switched.session.agentFarmSnapshot);
+          expect(switched.session.launchCommand).toBe(shellCommandLine(['agent-farm', 'run', 'tyler/sales', '--snapshot', snapshot], 'cmd.exe'));
+          expect(port.shellType).toHaveBeenCalledWith(lead.panelId);
+        }));
+
+        it('changes nothing when the lead can\'t take the restart, passing on why and what to do', async () => withTerminalLead(async (fixture, _farm, port, lead) => {
+          const before = await fixture.manager.get({ sessionId: lead.id });
+          port.relaunch.mockRejectedValueOnce(new PaneError('ERR_TERMINAL_RELAUNCH_BUSY', `Tab ${lead.panelId} is restarting on its last change right now. Nothing changed.`, 'Try again in a few seconds, once it has restarted.'));
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent')).rejects.toMatchObject({
+            code: 'SESSION_PROFILE_RELAUNCH', message: expect.stringMatching(/is restarting on its last change right now\. Nothing changed\.$/), next: 'Try again in a few seconds, once it has restarted.',
+          });
+          const after = await fixture.manager.get({ sessionId: lead.id });
+          expect(after.revision).toBe(before.revision);
+          expect(after.launchCommand).toBe(before.launchCommand);
+        }));
+
+        it('switches between Claude profiles at the end of the lead\'s turn, keeping its conversation (D1-A, D3-A)', async () => withTerminalLead(async (fixture, farm, port, lead) => {
+          port.midTurn.mockReturnValue(true);
+          const switched = await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent');
+          const snapshot = snapshotFolder(lead.id, switched.session.agentFarmSnapshot);
+          const command = shellCommandLine(['agent-farm', 'run', 'tyler/sales', '--snapshot', snapshot], 'zsh');
+          expect(switched).toMatchObject({ effect: 'kept', applied: 'after-turn', previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, session: { agent: 'claude', agentProfile: { ref: 'tyler/sales' }, launchCommand: command } });
+          expect(switched.session.agentFarmSnapshot).not.toBe(lead.snapshot);
+          // D4-A: the new profile resolves before anything stops.
+          expect(farm.explain).toHaveBeenCalledWith('tyler/sales', snapshot, sessionWorkspacePath(lead.id));
+          expect(port.relaunch).toHaveBeenCalledWith(lead.panelId, {
+            initialCommand: command, resumeFlag: 'switch-profile', agentFarmSnapshot: snapshot, divider: 'Switched to Tyler sales · conversation kept',
+            rollback: { launchCommand: 'agent-farm run greenfield/orchestrator', agentFarmSnapshot: lead.snapshot, failed: 'Switch to Tyler sales', backOn: 'Greenfield orchestrator' },
+          });
+          // The conversation stays the tab's: Agent Farm's new launch ID replaces it only once it prints one.
+          expect(leadState(lead.panelId)?.agentSessionId).toBe('launch-1');
+          const after = await fixture.manager.get({ sessionId: lead.id });
+          expect(after.effectiveProfile).toEqual({ ref: 'tyler/sales', source: 'agentProfile' });
+          expect(after.launchCommandIgnored).toBeUndefined();
+          expect(after.activity.at(-1)).toMatchObject({ message: 'Switched to Tyler sales · conversation kept.', source: 'agent' });
+          // The menu switches it too, at once when the lead is idle, and a refresh keeps the profile's command.
+          port.midTurn.mockReturnValue(false);
+          const back = await switchTo(fixture, lead.id, 'greenfield/orchestrator', 'kept');
+          expect(back).toMatchObject({ effect: 'kept', applied: 'now', session: { agentProfile: { ref: 'greenfield/orchestrator' }, launchCommand: expect.stringMatching(/^agent-farm run greenfield\/orchestrator --snapshot /) } });
+          await fixture.manager.update({ sessionId: lead.id }, { context: 'New context' });
+          expect(leadState(lead.panelId)?.initialCommand).toBe(back.session.launchCommand);
+        }));
+
+        it('refuses Claude to Codex, and Codex profiles, on a terminal lead, naming chat or a new Session (D1-A)', async () => withTerminalLead(async (fixture, farm, port, lead) => {
+          const before = fixture.store.read().sessions.find(session => session.id === lead.id);
+          const taken = farm.snapshot.mock.calls.length;
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'greenfield/product-researcher', newConversation: true }, 'agent')).rejects.toMatchObject({
+            code: 'SESSION_PROFILE_TERMINAL',
+            message: expect.stringContaining('only a Claude conversation'),
+            next: expect.stringMatching(/Switch to chat.*or start a new Session/),
+          });
+          await expect(switchTo(fixture, lead.id, 'greenfield/orchestrator:codex', 'new-conversation', 'codex')).rejects.toMatchObject({ code: 'SESSION_PROFILE_TERMINAL' });
+          expect(fixture.store.read().sessions.find(session => session.id === lead.id)).toEqual(before);
+          expect(farm.snapshot.mock.calls.length).toBe(taken);
+          expect(port.relaunch).not.toHaveBeenCalled();
+        }));
+
+        it('refuses a terminal lead that runs a custom resume or a wrapper, as before', async () => withTerminalLead(async (fixture, _farm, port) => {
+          const custom = await fixture.manager.create({ name: 'Custom', agent: 'claude', launchCommand: 'agent-farm run greenfield/orchestrator', customResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: 'resume-it {sessionId}' } });
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: custom.session.id }, { ref: 'tyler/sales' }, 'agent')).rejects.toMatchObject({ code: 'SESSION_PROFILE_TERMINAL', message: expect.stringContaining('custom resume') });
+          const wrapper = await fixture.manager.create({ name: 'Wrapper', agent: 'claude', launchCommand: 'my-wrapper claude' });
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: wrapper.session.id }, { ref: 'tyler/sales' }, 'agent')).rejects.toMatchObject({ code: 'SESSION_PROFILE_TERMINAL', message: expect.stringContaining('through Agent Farm') });
+          expect(port.relaunch).not.toHaveBeenCalled();
+        }));
+
+        it('changes nothing when the new profile can\'t start, checked with --explain first (D4-A)', async () => withTerminalLead(async (fixture, farm, port, lead) => {
+          const before = fixture.store.read().sessions.find(session => session.id === lead.id);
+          farm.explain.mockResolvedValueOnce('profile tyler/sales: plugin tyler is not installed');
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent')).rejects.toMatchObject({
+            code: 'SESSION_PROFILE_UNSTARTABLE', message: expect.stringContaining('plugin tyler is not installed'),
+          });
+          expect(fixture.store.read().sessions.find(session => session.id === lead.id)).toEqual(before);
+          expect(port.relaunch).not.toHaveBeenCalled();
+        }));
+
+        it('reloads a terminal lead with a real restart that resumes with --reload', async () => withTerminalLead(async (fixture, farm, port, lead) => {
+          const reloaded = await fixture.manager.reloadProfileByCommand({ sessionId: lead.id }, 'agent');
+          const snapshot = snapshotFolder(lead.id, reloaded.session.agentFarmSnapshot);
+          expect(reloaded).toMatchObject({ applied: 'now', session: { launchCommand: 'agent-farm run greenfield/orchestrator' } });
+          expect(reloaded.session.agentProfile).toBeUndefined();
+          expect(reloaded.session.agentFarmSnapshot).not.toBe(lead.snapshot);
+          expect(farm.explain).toHaveBeenCalledWith('greenfield/orchestrator', snapshot, sessionWorkspacePath(lead.id));
+          // Agent Farm takes --reload or --snapshot, not both: the reload restart has no --snapshot.
+          expect(port.relaunch).toHaveBeenCalledWith(lead.panelId, {
+            initialCommand: 'agent-farm run greenfield/orchestrator', resumeFlag: 'reload', agentFarmSnapshot: snapshot, divider: 'Reloaded Greenfield orchestrator · conversation kept',
+            rollback: { launchCommand: 'agent-farm run greenfield/orchestrator', agentFarmSnapshot: lead.snapshot, failed: 'Reload of Greenfield orchestrator', backOn: 'Greenfield orchestrator' },
+          });
+          expect(reloaded.session.activity.at(-1)).toMatchObject({ message: 'Reloaded Greenfield orchestrator · conversation kept.', source: 'agent' });
+          // After a switch, Reload drops the switch's --snapshot too.
+          await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent');
+          const panel = panelManager.getPanel(lead.panelId);
+          // The switch is still waiting (the fake terminal never applies it): Reload keeps it a switch, on the new snapshot.
+          const waiting = port.relaunch.mock.calls.at(-1)?.[1];
+          if (!panel || !waiting) throw new Error('No waiting switch');
+          const pendingRelaunch: TerminalRelaunch = { ...waiting, previous: {}, requestedAt: new Date().toISOString() };
+          await panelManager.updatePanel(panel.id, { state: { ...panel.state, customState: { ...leadState(panel.id), pendingRelaunch } } });
+          await fixture.manager.reloadProfileByCommand({ sessionId: lead.id }, 'agent');
+          expect(port.relaunch).toHaveBeenLastCalledWith(lead.panelId, expect.objectContaining({ resumeFlag: 'switch-profile', initialCommand: expect.stringMatching(/^agent-farm run tyler\/sales --snapshot /) }));
+        }));
+
+        it('rolls a failed switch back to the profile the lead ran, and says why (D4-A)', async () => withTerminalLead(async (fixture, _farm, port, lead) => {
+          const switched = await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent');
+          const request = port.relaunch.mock.calls.at(-1)?.[1];
+          if (!request?.rollback) throw new Error('No rollback');
+          const relaunch: TerminalRelaunch = { ...request, previous: { initialCommand: 'agent-farm run greenfield/orchestrator' }, requestedAt: new Date().toISOString() };
+          port.fail({ panelId: lead.panelId, relaunch, reason: '--switch-profile found no saved conversation for launch-1, so there is nothing to continue as tyler/sales.' });
+          await vi.waitFor(() => expect(fixture.store.read().sessions.find(session => session.id === lead.id)?.launchCommand).toBe('agent-farm run greenfield/orchestrator'));
+          const after = await fixture.manager.get({ sessionId: lead.id });
+          expect(after).toMatchObject({ agentFarmSnapshot: lead.snapshot, effectiveProfile: { ref: 'greenfield/orchestrator', source: 'lead-tab' } });
+          expect(after.agentProfile).toBeUndefined();
+          expect(after.activity.at(-1)?.message).toBe('Switch to Tyler sales failed: --switch-profile found no saved conversation for launch-1, so there is nothing to continue as tyler/sales; back on Greenfield orchestrator.');
+          // A failure that no longer matches the Session (it switched again since) changes nothing.
+          const again = await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'tyler/sales' }, 'agent');
+          await fixture.manager.switchProfileByCommand({ sessionId: lead.id }, { ref: 'pane/claude' }, 'agent');
+          const stale: TerminalRelaunchRollback = { ...request.rollback };
+          port.fail({ panelId: lead.panelId, relaunch: { ...relaunch, initialCommand: again.session.launchCommand ?? '', rollback: stale }, reason: 'late' });
+          await new Promise(resolve => setTimeout(resolve, 20));
+          expect(fixture.store.read().sessions.find(session => session.id === lead.id)?.agentProfile?.ref).toBe('pane/claude');
+          expect(switched.session.agentProfile?.ref).toBe('tyler/sales');
+        }));
+      });
+
+      // T-171: the CLI and agents switch a Session's profile; `sessions update` no longer changes it silently.
+      describe('from the CLI (T-171)', () => {
+        const withSales = (run: (fixture: ReturnType<typeof createFixture>, port: ReturnType<typeof chatTabs>, sales: { id: string; panelId: string }) => Promise<void>) => withChatTabs(async fixture => {
+          const port = chatTabs();
+          fixture.manager.attachChatTabs(port);
+          // The Sales Follow Ups shape (plan §1): a chat lead created before profiles, whose tab saved
+          // greenfield/orchestrator as its launch, with no agentProfile and no launch command on the record.
+          const created = await fixture.manager.create({ name: 'Sales Follow Ups', agent: 'claude' });
+          const id = created.session.id;
+          fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id ? { ...session, agentProfile: undefined, agentFarmSnapshot: undefined, startedThrough: undefined, launchCommand: undefined } : session) });
+          const panel = panelManager.getPanel(created.panel.id);
+          if (!panel) throw new Error('No lead tab');
+          const chat = decodeChatPanelState(panel.state.customState);
+          if (!chat) throw new Error('The lead is not a chat');
+          panelManager.commitChatTab(panel.id, { ...chat, launch: { kind: 'profile', profile: 'greenfield/orchestrator' }, acpSessionId: 'c3f51d60-acp' });
+          await run(fixture, port, { id, panelId: panel.id });
+        }, ['pane', 'greenfield', 'tyler']);
+
+        it('reports the profile a chat lead really starts, not the record\'s launch command (Sales)', async () => withSales(async (fixture, _port, sales) => {
+          expect((await fixture.manager.get({ sessionId: sales.id })).effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'lead-tab' });
+          const created = await fixture.manager.create({ name: 'Named', agentProfile: 'greenfield/orchestrator' });
+          expect((await fixture.manager.get({ sessionId: created.session.id })).effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'agentProfile' });
+        }));
+
+        it('refuses a launch command that runs another profile, naming switch-profile, and changes nothing (Sales)', async () => withSales(async (fixture, port, sales) => {
+          const before = fixture.store.read().sessions.find(session => session.id === sales.id);
+          await expect(fixture.manager.update({ sessionId: sales.id }, { launchCommand: 'agent-farm run tyler/sales' })).rejects.toMatchObject({
+            code: 'SESSION_PROFILE_USE_SWITCH',
+            message: expect.stringContaining('launchCommand can\'t change a Session\'s profile'),
+            next: `runpane sessions switch-profile --session ${sales.id} --profile tyler/sales`,
+          });
+          expect(fixture.store.read().sessions.find(session => session.id === sales.id)).toEqual(before);
+          expect(port.relaunch).not.toHaveBeenCalled();
+          // The same profile with other args is still a launch command change.
+          const updated = await fixture.manager.update({ sessionId: sales.id }, { launchCommand: 'agent-farm run greenfield/orchestrator --arg task=x' });
+          expect(updated.launchCommand).toBe('agent-farm run greenfield/orchestrator --arg task=x');
+        }));
+
+        it('still lets a plain terminal lead take an Agent Farm launch command, as before', async () => withSales(async fixture => {
+          const terminal = await fixture.manager.create({ name: 'Terminal', agent: 'claude', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' });
+          expect(terminal.panel.type).toBe('terminal');
+          expect((await fixture.manager.get({ sessionId: terminal.session.id })).effectiveProfile).toEqual({ ref: 'pane/claude', source: 'agent' });
+          const updated = await fixture.manager.update({ sessionId: terminal.session.id }, { launchCommand: 'agent-farm run greenfield/orchestrator' });
+          expect(updated.effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'lead-tab' });
+          // Once it runs a profile, another one is a switch.
+          await expect(fixture.manager.update({ sessionId: terminal.session.id }, { launchCommand: 'agent-farm run tyler/sales' })).rejects.toMatchObject({ code: 'SESSION_PROFILE_USE_SWITCH' });
+        }));
+
+        it('switches the Sales lead from the CLI, keeping its conversation, and logs the agent as the source', async () => withSales(async (fixture, port, sales) => {
+          const switched = await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales' }, 'agent');
+          // Undo is a switch back to what the lead really ran, though the record had no profile.
+          expect(switched).toMatchObject({ effect: 'kept', applied: 'now', previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, session: { agentProfile: { ref: 'tyler/sales' } } });
+          expect(port.relaunch).toHaveBeenCalledWith(sales.panelId, { launch: expect.objectContaining({ kind: 'profile', profile: 'tyler/sales' }), divider: 'Switched to Tyler sales · conversation kept' });
+          const after = await fixture.manager.get({ sessionId: sales.id });
+          expect(after.effectiveProfile).toEqual({ ref: 'tyler/sales', source: 'agentProfile' });
+          expect(after.activity.at(-1)).toMatchObject({ message: 'Switched to Tyler sales · conversation kept.', source: 'agent' });
+        }));
+
+        it('applies after the reply when the lead is replying, as the lead running the command itself is', async () => withSales(async (fixture, port, sales) => {
+          port.replying.mockReturnValue(true);
+          expect((await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales' }, 'agent')).applied).toBe('after-turn');
+        }));
+
+        it('starts a new conversation only with newConversation, and refuses a stale revision', async () => withSales(async (fixture, port, sales) => {
+          const before = fixture.store.read().sessions.find(session => session.id === sales.id);
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'greenfield/product-researcher' }, 'agent')).rejects.toMatchObject({
+            code: 'SESSION_PROFILE_NEEDS_CONFIRM', next: expect.stringContaining('--new-conversation'),
+          });
+          await expect(fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales', expectedRevision: (before?.revision ?? 0) - 1 }, 'agent')).rejects.toMatchObject({ code: 'SESSION_PROFILE_CHANGED' });
+          expect(fixture.store.read().sessions.find(session => session.id === sales.id)).toEqual(before);
+          expect(port.relaunch).not.toHaveBeenCalled();
+          const switched = await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'greenfield/product-researcher', newConversation: true, expectedRevision: before?.revision }, 'agent');
+          expect(switched).toMatchObject({ effect: 'new-conversation', session: { agent: 'codex' } });
+        }));
+
+        it('treats choosing the profile a legacy lead already runs as no switch at all (review #1863)', async () => withSales(async (fixture, port, sales) => {
+          const before = fixture.store.read().sessions.find(session => session.id === sales.id);
+          for (const newConversation of [false, true]) {
+            const result = await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'greenfield/orchestrator', newConversation }, 'agent');
+            expect(result).toMatchObject({ effect: 'current', applied: 'now', previous: { agent: 'claude', ref: 'greenfield/orchestrator' } });
+          }
+          expect(port.relaunch).not.toHaveBeenCalled();
+          expect(fixture.store.read().sessions.find(session => session.id === sales.id)).toEqual(before);
+          // Another profile is still a switch away from what the lead runs.
+          expect(await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales' }, 'agent')).toMatchObject({ effect: 'kept', previous: { ref: 'greenfield/orchestrator' } });
+        }));
+
+        it('keeps the profile when an update echoes an unchanged stale launch command (review #1863)', async () => withSales(async (fixture, port) => {
+          const created = await fixture.manager.create({ name: 'Named', agentProfile: 'greenfield/orchestrator' });
+          const id = created.session.id;
+          // An older record: its profile is greenfield/orchestrator, its stored command names another one.
+          fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id ? { ...session, launchCommand: 'agent-farm run tyler/sales' } : session) });
+          const read = await fixture.manager.get({ sessionId: id });
+          expect(read.launchCommandIgnored).toEqual({ ref: 'tyler/sales', next: `runpane sessions switch-profile --session ${id} --profile tyler/sales` });
+          // A get, edit context, update round trip sends the command back as it was.
+          const updated = await fixture.manager.update({ sessionId: id }, { launchCommand: read.launchCommand, context: 'New context' });
+          expect(updated.agentProfile?.ref).toBe('greenfield/orchestrator');
+          expect(updated.effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'agentProfile' });
+          expect(updated.launchCommandIgnored?.ref).toBe('tyler/sales');
+          expect(port.relaunch).not.toHaveBeenCalled();
+        }));
+
+        it('reads a terminal lead\'s profile from its Agent Farm launch record before its command (review #1863)', async () => withSales(async fixture => {
+          const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-launch-record-'));
+          // os.homedir(), which Agent Farm also uses, reads HOME on macOS and Linux and USERPROFILE on Windows.
+          vi.stubEnv('HOME', home);
+          vi.stubEnv('USERPROFILE', home);
+          try {
+            const terminal = await fixture.manager.create({ name: 'Terminal', agent: 'claude', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' });
+            const id = terminal.session.id;
+            const panel = panelManager.getPanel(terminal.panel.id);
+            if (!panel) throw new Error('No lead tab');
+            // Its command now names tyler/sales, but the launch it resumes started greenfield/orchestrator.
+            const launchId = '7a6f3c1e-launch';
+            // SAFETY: create() gave this Session a terminal lead (asserted above), whose state is TerminalPanelState.
+            await panelManager.updatePanel(panel.id, { state: { ...panel.state, customState: { ...(panel.state.customState as TerminalPanelState), initialCommand: 'agent-farm run tyler/sales', agentSessionId: launchId } } });
+            fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id ? { ...session, launchCommand: 'agent-farm run tyler/sales' } : session) });
+            // Without a record, the command is all there is.
+            expect((await fixture.manager.get({ sessionId: id })).effectiveProfile).toEqual({ ref: 'tyler/sales', source: 'lead-tab' });
+            const launches = path.join(home, '.local', 'state', 'agent-farm', 'launches');
+            fs.mkdirSync(launches, { recursive: true });
+            fs.writeFileSync(path.join(launches, `${launchId}.json`), JSON.stringify({ id: launchId, profile: 'greenfield/orchestrator', harness: 'claude', started_at: '2026-12-01T00:00:00.000Z' }));
+            const read = await fixture.manager.get({ sessionId: id });
+            expect(read.effectiveProfile).toEqual({ ref: 'greenfield/orchestrator', source: 'lead-tab' });
+            expect(read.launchCommandIgnored?.ref).toBe('tyler/sales');
+          } finally {
+            vi.unstubAllEnvs();
+            fs.rmSync(home, { recursive: true, force: true });
+          }
+        }));
+
+        it('reloads a chat lead from the CLI and says when it applies', async () => withSales(async (fixture, port, sales) => {
+          await fixture.manager.switchProfileByCommand({ sessionId: sales.id }, { ref: 'tyler/sales' }, 'agent');
+          port.replying.mockReturnValue(true);
+          const reloaded = await fixture.manager.reloadProfileByCommand({ sessionId: sales.id }, 'agent');
+          expect(reloaded).toMatchObject({ applied: 'after-turn', session: { agentProfile: { ref: 'tyler/sales' } } });
+          expect(reloaded.session.activity.at(-1)).toMatchObject({ source: 'agent' });
+        }));
+      });
     });
   });
 

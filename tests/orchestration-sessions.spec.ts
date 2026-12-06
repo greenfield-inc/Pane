@@ -336,13 +336,19 @@ test('Session metadata refresh stays quiet and cannot steal a later selection', 
   const sessionsHeader = page.getByTestId('sessions-section-header');
   const beforeHeaderBox = await layoutBox(sessionsHeader);
   const beforeFirstRowBox = await layoutBox(firstSessionRow);
+  const selectCalls = () => page.evaluate(() => {
+    // SAFETY: installSessionsFixture adds these controls before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationSelectCalls: () => number } };
+    return mockWindow.__paneTestElectronMock.getOrchestrationSelectCalls();
+  });
+  // Clicking the Session already shown selects it once, or (arrow keys opening Sessions, T-87) not again.
+  const selectedByClick = await selectCalls();
   await page.evaluate(() => {
     // SAFETY: installSessionsFixture adds these controls before the app loads.
     const mockWindow = window as typeof window & {
       __paneTestElectronMock: {
         setOrchestrationListDelay: (delayMs: number) => void;
         emitOrchestrationChanged: (kind?: string) => void;
-        getOrchestrationSelectCalls: () => number;
       };
     };
     mockWindow.__paneTestElectronMock.setOrchestrationListDelay(50);
@@ -354,11 +360,8 @@ test('Session metadata refresh stays quiet and cannot steal a later selection', 
   // A list refresh must not swap the open Session back to its opening skeleton.
   await expect(page.getByRole('status', { name: /^Opening / })).toHaveCount(0);
   await expect(page.getByTestId('session-workspace-skeleton')).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => {
-    // SAFETY: installSessionsFixture adds these controls before the app loads.
-    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationSelectCalls: () => number } };
-    return mockWindow.__paneTestElectronMock.getOrchestrationSelectCalls();
-  })).toBe(1);
+  // The refreshes select nothing.
+  expect(await selectCalls()).toBe(selectedByClick);
 
   await page.evaluate(() => {
     // SAFETY: installSessionsFixture adds these controls before the app loads.
@@ -386,11 +389,8 @@ test('Session metadata refresh stays quiet and cannot steal a later selection', 
   expect(await layoutBox(firstSessionRow)).toEqual(beforeFirstRowBox);
   await expect(page.getByRole('heading', { level: 1, name: 'Beta', exact: true })).toBeAttached();
   await expect(page.getByRole('heading', { level: 1, name: 'Alpha', exact: true })).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => {
-    // SAFETY: installSessionsFixture adds these controls before the app loads.
-    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationSelectCalls: () => number } };
-    return mockWindow.__paneTestElectronMock.getOrchestrationSelectCalls();
-  })).toBe(2);
+  // Beta's click is the one selection since.
+  await expect.poll(selectCalls).toBe(selectedByClick + 1);
 });
 
 test('Session view follows an external agent switch without selecting again or reloading on event bursts', async ({ page }) => {
@@ -3899,7 +3899,7 @@ test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves
   await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')))).toBe(true);
 });
 
-test('T-88: a Session\'s approvals open newest first, and the column moves on to the next after each Send until all caught up', async ({ page }, testInfo) => {
+test('T-88: a Session\'s approvals open newest first, and the column moves on to the next after each Send, then closes with a toast (T-156)', async ({ page }, testInfo) => {
   const approvals = sessionApprovalsSnapshot();
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
@@ -3950,17 +3950,16 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   await expect.poll(answers).toHaveLength(3);
   await emit({ ...waiting, items: [{ ...realUse, state: 'sent', answerSummary: 'Copy to dev' }, { ...q20, state: 'answered' }, { ...q21, state: 'answered' }], queue: [] });
 
-  // None left: all caught up, with Undo and the way back focused.
-  const caughtUp = page.getByTestId('approval-caught-up');
-  await expect(caughtUp).toContainText('All caught up');
-  await expect(caughtUp).toContainText('Sent “Copy to dev” to Plan demo');
-  await expect(caughtUp.getByTestId('approval-caught-up-close')).toBeFocused();
-  await page.screenshot({ path: testInfo.outputPath('t88-06-session-all-caught-up.png') });
+  // None left: the column closes, back to what it covered, and a toast says what was sent (T-156).
+  await expect(split).toHaveCount(0);
+  await expect(page.getByTestId('approval-caught-up')).toHaveCount(0);
+  await expect(page.getByTestId('approval-sent-toast')).toContainText('Sent “Copy to dev” to Plan demo');
+  await page.screenshot({ path: testInfo.outputPath('t156-06-session-back-with-toast.png') });
 
-  // A new approval for the Session takes the caught-up column's place.
+  // A new approval for the Session opens its column again.
   const q22: NotifyItem = { ...q21, id: 'q22', title: 'Q-22: Ship the docs today?', createdAt: Date.now() };
   await emit({ ...waiting, items: [{ ...realUse, state: 'answered' }, q22], queue: ['q22'] });
-  await expect(split.getByTestId('approval-title')).toHaveText(q22.title);
+  await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toHaveText(q22.title);
 });
 
 /**
@@ -4322,12 +4321,14 @@ test('F-8: opened cold from the sidebar count, the approval waits for the saved 
   await expect(page.getByTestId('session-approval-split')).toHaveCount(0);
 });
 
+// With arrow keys opening Sessions off: Pane reads a Session one call after another, behind
+// a skeleton. On (the default, T-87), a Session not held keeps the previous one on screen, dimmed.
 test('A Session opens behind one skeleton of its workspace: bones only past 150 ms, unbroken from record to layout', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await installSessionsFixture(page, [
     sessionFixture('alpha', 'Alpha', 'Alpha goal.', 'Alpha context.', '2026-09-16T12:00:00.000Z'),
     sessionFixture('beta', 'Beta', 'Beta goal.', 'Beta context.', '2026-09-16T12:01:00.000Z'),
-  ]);
+  ], [], { initialConfig: { arrowKeysOpenSessions: false } });
   await page.clock.install();
   await gotoApp(page);
   await dismissStartupDialogs(page);
