@@ -2,7 +2,7 @@ import { customCommandResumeSchema } from '../../../shared/types/customCommandRe
 import { listWSLDistributions } from '../utils/wslUtils';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { IpcMain } from 'electron';
-import { isRemotePaneCommand, readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import type {
   OrchestrationAssociationInput,
@@ -15,6 +15,7 @@ import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
 import { previewOrchestrationSessionArchive, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab } from './panels';
+import { refuseRemoteProfileChange } from './sessionProfileCaller';
 import {
   decodeOrchestrationSessionPayload,
   orchestrationExpectedRevisionSchema,
@@ -34,11 +35,6 @@ const profileSwitchSchema = boundary.object({
   expect: boundary.object({ agent: configuredAgentSchema, ref: boundary.optional(profileRefSchema), effect: boundary.enumeration('kept', 'new-conversation') }),
 });
 
-/** Switch and Reload profile are the desktop menu's alone for now (T-63): a remote caller is refused (review F-1). */
-function refuseRemoteProfileChange(outcome: string): void {
-  if (!isRemotePaneCommand()) return;
-  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY', `A Session's profile changes only from Pane on the computer it runs on. ${outcome}`, 'Right-click the Session in Pane on that computer.');
-}
 
 const selectorSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),

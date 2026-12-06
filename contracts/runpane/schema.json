@@ -1153,6 +1153,8 @@
         "sessions pause",
         "sessions resume",
         "sessions set-agent",
+        "sessions switch-profile",
+        "sessions reload-profile",
         "sessions associate",
         "sessions detach",
         "sessions overview",
@@ -1606,6 +1608,12 @@
           "$ref": "#/$defs/helpLines"
         },
         "sessions set-agent": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions switch-profile": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions reload-profile": {
           "$ref": "#/$defs/helpLines"
         },
         "sessions associate": {

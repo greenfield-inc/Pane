@@ -529,6 +529,36 @@ describe('runpane IPC handlers', () => {
     expect(setAgent).toHaveBeenCalledWith({ name: 'Coordinator' }, 'opencode');
   });
 
+  // T-171: an agent in the Session switches or reloads its profile, as the menu does, from this computer only.
+  it('switches and reloads a Session\'s profile for an agent, reports a generation, and refuses a remote caller', async () => {
+    const session = { id: 'sales', name: 'Sales Follow Ups', agent: 'claude' };
+    const switchProfileByCommand = vi.fn(async () => ({ session, previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect: 'kept', applied: 'after-turn' }));
+    const reloadProfileByCommand = vi.fn(async () => ({ session, applied: 'now' }));
+    // SAFETY: These commands only reach the two supplied Session methods.
+    const registry = createRegistry(createServices({ orchestrationSessionManager: { switchProfileByCommand, reloadProfileByCommand } as never }));
+
+    await expect(registry.invoke('runpane:sessions:switch-profile', [{ selector: { name: 'Sales Follow Ups' }, profile: 'tyler/sales' }]))
+      .resolves.toEqual({ ok: true, session, previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect: 'kept', applied: 'after-turn', generation: expect.any(Number) });
+    expect(switchProfileByCommand).toHaveBeenLastCalledWith({ name: 'Sales Follow Ups' }, { ref: 'tyler/sales', newConversation: false }, 'agent');
+    // --variant is the profile's variant; --new-conversation and --expect-revision pass through.
+    await registry.invoke('runpane:sessions:switch-profile', [{ selector: { sessionId: 'sales' }, profile: 'greenfield/orchestrator', variant: 'fast', agent: 'claude', newConversation: true, expectedRevision: 7 }]);
+    expect(switchProfileByCommand).toHaveBeenLastCalledWith({ sessionId: 'sales' }, { ref: 'greenfield/orchestrator:fast', agent: 'claude', newConversation: true, expectedRevision: 7 }, 'agent');
+    await expect(registry.invoke('runpane:sessions:switch-profile', [{ selector: { sessionId: 'sales' }, profile: 'greenfield/orchestrator:codex', variant: 'fast' }]))
+      .rejects.toMatchObject({ code: 'SESSION_PROFILE_VARIANT_CONFLICT' });
+    await expect(registry.invoke('runpane:sessions:reload-profile', [{ selector: { sessionId: 'sales' } }]))
+      .resolves.toEqual({ ok: true, session, applied: 'now', generation: expect.any(Number) });
+    expect(reloadProfileByCommand).toHaveBeenCalledWith({ sessionId: 'sales' }, 'agent');
+
+    switchProfileByCommand.mockClear();
+    reloadProfileByCommand.mockClear();
+    await expect(registry.invokeRemote('runpane:sessions:switch-profile', [{ selector: { sessionId: 'sales' }, profile: 'tyler/sales' }]))
+      .rejects.toMatchObject({ code: 'SESSION_PROFILE_LOCAL_ONLY' });
+    await expect(registry.invokeRemote('runpane:sessions:reload-profile', [{ selector: { sessionId: 'sales' } }]))
+      .rejects.toMatchObject({ code: 'SESSION_PROFILE_LOCAL_ONLY' });
+    expect(switchProfileByCommand).not.toHaveBeenCalled();
+    expect(reloadProfileByCommand).not.toHaveBeenCalled();
+  });
+
   it('rejects unknown RunPane Session agents before calling the manager', async () => {
     const create = vi.fn();
     const update = vi.fn();

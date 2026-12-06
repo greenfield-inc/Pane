@@ -179,6 +179,28 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
   agent the Session ran before, so a profile variant comes back too. Both commands
   answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+- Agents and scripts on that computer run the same switch and reload with
+  `runpane sessions switch-profile --session <id|name> --profile <ref>` and
+  `runpane sessions reload-profile --session <id|name>` (MCP `sessions_switch_profile`,
+  `sessions_reload_profile`), logged with the agent as the source. The host reads
+  what the switch does itself, in place of the menu's choice, and refuses one that
+  starts a new conversation unless the caller passes `--new-conversation`
+  (`SESSION_PROFILE_NEEDS_CONFIRM`); `--expect-revision` refuses a Session that
+  changed since it was read. A lead that runs the command mid-reply restarts when
+  its reply ends, and the result says so (`applied`: `now` or `after-turn`).
+  `previous` is what to switch back to: for a Session without a profile, the
+  profile its lead tab really started.
+- `sessions update` doesn't change a Session's profile: a `launchCommand` that runs
+  another Agent Farm profile than the one the agent starts with is refused with
+  `SESSION_PROFILE_USE_SWITCH`, naming the `switch-profile` command, and nothing
+  changes. A chat lead never reads the record's launch command again, so before
+  this the change was accepted and silently ignored. The same profile with other
+  `--arg`s is still a launch command change, and a terminal lead that doesn't run
+  through Agent Farm yet still takes an `agent-farm run` command. `sessions get` returns the profile the
+  agent really starts as `effectiveProfile` (`{ref, source}`, where `source` is
+  `agentProfile`, `lead-tab` for what its lead tab starts, or `agent` for the agent
+  on its own), and `launchCommandIgnored` (`{ref, next}`) when an older record's
+  launch command names a profile nothing starts.
 - If the agent can't load the conversation after a Reload or Switch, Pane starts
   a new one given the transcript, and the divider says so. It never drops the
   history silently. The transcript for that case is kept in Pane's own chat-tabs
@@ -1422,6 +1444,8 @@ runpane sessions update --session <session-id-or-name> --from-json <path|-> --js
 runpane sessions pin --session <session-id-or-name> --json
 runpane sessions unpin --session <session-id-or-name> --json
 runpane sessions set-agent --session <session-id-or-name> --agent <agent> --json
+runpane sessions switch-profile --session <session-id-or-name> --profile <ref> [--new-conversation] --json
+runpane sessions reload-profile --session <session-id-or-name> --json
 runpane sessions associate --session <session-id-or-name> --pane <pane-id> --json
 runpane sessions detach --session <session-id-or-name> --pane <pane-id> --json
 ```
