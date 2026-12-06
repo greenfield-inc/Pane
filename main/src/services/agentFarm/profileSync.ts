@@ -579,6 +579,15 @@ export class ProfileSyncHost {
     return { machine: this.options.machine(), name: this.options.name(), plugins: records };
   }
 
+  /**
+   * Runs `work` (a read of the installed plugins) under the lock, so it never sees a plugin an
+   * arriving save, Fork or Go back has set aside while it installs (QA F-1). It changes nothing,
+   * so it runs with the switch off too.
+   */
+  steady<T>(work: () => Promise<T>): Promise<T> {
+    return this.lock.run(work);
+  }
+
   /** After a save here: records it, so the next sync sends it. Off, nothing is recorded. */
   async recordChange(): Promise<void> {
     await this.lock.run(async () => { if (this.on()) await this.refreshUnlocked(true); });

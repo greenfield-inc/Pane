@@ -296,7 +296,7 @@ function forkManifest(content: string, source?: JsonObject[string]): string | un
 const CHECKSUMS_FILTER = "sed -e '/^checksums:/,/^[^[:space:]]/{' -e '/^checksums:/d' -e '/^[[:space:]]/d' -e '}'";
 
 /** Gives a fork's repository that filter on `/plugin.yaml`; safe to run again on one that has it. */
-export async function useChecksumsFilter(gitDir: string, git: GitRunner): Promise<void> {
+export async function setChecksumsFilter(gitDir: string, git: GitRunner): Promise<void> {
   await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER], { isolated: true });
   // Required: a Git that can't run the filter fails, never reports the checksums as your edit.
   await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.required', 'true'], { isolated: true });

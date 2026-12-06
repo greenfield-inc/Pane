@@ -127,7 +127,7 @@ function api() {
 }
 
 /** A refused `profiles:*` call: its text already says what to do; `code` is main's PaneError code. */
-export class ProfilesCallError extends Error {
+class ProfilesCallError extends Error {
   constructor(message: string, readonly code?: string) {
     super(message);
     this.name = 'ProfilesCallError';

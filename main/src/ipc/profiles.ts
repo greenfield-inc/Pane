@@ -192,6 +192,8 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     machine: name,
     // Each change runs under sync's lock and is recorded before it lets go (review F-2).
     exclusive: (plugin, work) => host.exclusive(plugin, work),
+    // Lists wait out a save being installed, so a plugin never drops out mid-replace (QA F-1).
+    steady: work => host.steady(work),
     setManagement: (plugin, management) => host.setManagement(plugin, management),
     onChanged: () => {
       recheckSessions();

@@ -1440,6 +1440,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       const ok = <T,>(data: T) => Promise.resolve({ success: true, data: clone(data) });
       const pluginOf = (name: string) => state.overview.plugins.find(plugin => plugin.name === name);
       const result = (name: string, path: string) => ok({ plugin: pluginOf(name), path });
+      const hidden = new Set<string>();
       // Someone else's plugin (T-164 P-14), as pluginManagementOf reads it: read-only until forked.
       const readOnly = (plugin: ProfilePlugin) => (plugin.management?.managedBy ?? (plugin.bundled && !plugin.edited ? 'plugin' : 'me')) === 'plugin';
       type TreeNode = ProfileTreeNode;
@@ -1504,7 +1505,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return { data: lines.length ? block(lines[0].length - lines[0].trimStart().length) : null };
       };
       return {
-        list: () => ok(state.overview),
+        // A plugin a spec hides (as sync does while it installs a save) is missing from the list.
+        list: () => ok({ ...state.overview, plugins: state.overview.plugins.filter(plugin => !hidden.has(plugin.name)) }),
         read: (plugin: string, file: string) => {
           const content = state.files[`${plugin}/${file}`];
           return content === undefined ? Promise.resolve({ success: false, error: `${plugin}/${file} doesn't exist. Open the profile again to see its files.` }) : ok(content);
@@ -1616,6 +1618,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           return result(plugin, entry.profiles[0]?.entry ?? 'plugin.yaml');
         },
         photos: () => ok(photos),
+        /** Not part of Pane's API: a spec hides a plugin from the list, as sync's install does for a second (QA F-1). */
+        hidePlugin: (plugin: string, hide: boolean) => {
+          if (hide) hidden.add(plugin); else hidden.delete(plugin);
+        },
         /** Not part of Pane's API: a spec changes a file "on disk", as an agent or sync would. Null removes it. */
         writeOnDisk: (plugin: string, path: string, content: string | null) => {
           const entry = pluginOf(plugin);
@@ -2670,6 +2676,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         writeProfileFile(plugin: string, path: string, content: string | null) {
           profilesApi?.writeOnDisk(plugin, path, content);
+        },
+        hideProfilePlugin(plugin: string, hide: boolean) {
+          profilesApi?.hidePlugin(plugin, hide);
         },
         setTodoReplyRefusal(on: boolean) {
           todoRepliesRefused = on;

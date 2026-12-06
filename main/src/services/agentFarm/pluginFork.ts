@@ -5,7 +5,7 @@ import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { pluginOwner, sourceLabel, type PluginManagement, type PluginSource } from '../../../../shared/types/pluginManagement';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { bundledAgentFarmProcess, installedState, runAgentFarm, type AgentFarmRunner, type BundledAgentFarm } from './bundledAgentFarm';
-import { EXACT_BYTES, forkGitDir, runGit, stripManifestChecksums, useChecksumsFilter, type GitRunner } from './pluginManagement';
+import { EXACT_BYTES, forkGitDir, runGit, stripManifestChecksums, setChecksumsFilter, type GitRunner } from './pluginManagement';
 import { pluginFiles } from './profileEditor';
 
 /**
@@ -85,7 +85,7 @@ export async function recordInstalled(context: PluginForkContext, plugin: string
   const git = context.git ?? runGit;
   if (await present(gitDir)) {
     const run = forkGit(context, gitDir, plugin);
-    await useChecksumsFilter(gitDir, git);
+    await setChecksumsFilter(gitDir, git);
     await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, root)]);
     await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
     await run(['update-ref', INSTALLED_REF, 'HEAD']);
@@ -98,7 +98,7 @@ export async function recordInstalled(context: PluginForkContext, plugin: string
     await git(['init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
     await git(['--git-dir', building, 'config', 'core.bare', 'false'], { isolated: true });
     await git(['--git-dir', building, 'config', 'core.worktree', root], { isolated: true });
-    await useChecksumsFilter(building, git);
+    await setChecksumsFilter(building, git);
     const run = forkGit(context, building, plugin);
     await run([...EXACT_BYTES, 'add', '-A', '--', ...await pluginFiles(root)]);
     await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);

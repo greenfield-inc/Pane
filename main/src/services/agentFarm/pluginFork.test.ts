@@ -6,7 +6,7 @@ import { promisify } from 'util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PaneError } from '../../../../shared/paneError';
 import { sourceLabel } from '../../../../shared/types/pluginManagement';
-import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm } from './bundledAgentFarm';
+import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm, runAgentFarm, type AgentFarmRunner } from './bundledAgentFarm';
 import { INSTALLED_REF, PROFILE_MANAGED_BY_PLUGIN } from './pluginFork';
 import { forkGitDir, runGit } from './pluginManagement';
 import { ProfileEditor } from './profileEditor';
@@ -98,13 +98,14 @@ interface Computer {
   editor: ProfileEditor;
 }
 
-function computer(name: string, id: string, paneDir = tempDir()): Computer {
-  const host = new ProfileSyncHost({ paneDir, machine: () => id, name: () => name, bundle });
+function computer(name: string, id: string, paneDir = tempDir(), run?: AgentFarmRunner): Computer {
+  const host = new ProfileSyncHost({ paneDir, machine: () => id, name: () => name, bundle, run });
   const editor = new ProfileEditor({
     paneDir,
     machine: () => name,
     bundle,
     exclusive: (plugin, work) => host.exclusive(plugin, work),
+    steady: work => host.steady(work),
     setManagement: (plugin, management) => host.setManagement(plugin, management),
   });
   return { name, id, paneDir, host, editor };
@@ -260,6 +261,40 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     expect(snapshot(root)).toEqual(installed);
     expect((await readProfileSync(configRoot)).plugins.greenfield).toMatchObject({ state: 'pane', managedBy: 'plugin' });
     expect(await fork(a.paneDir, 'greenfield')(['log', '--format=%s'])).toContain(`Edit ${profile.entry}`);
+  });
+
+  it('a list read while a synced save is being installed waits for it, so the plugin never drops out (QA F-1)', async () => {
+    const { checkout } = await publishOrchestra();
+    // A list starts the moment A's sync installs the arriving save, while orchestra is set aside. It
+    // is chained outside the sync, as the screen's poll is, not inside the lock's work (which the
+    // lock lets through at once), and it gets a moment to read before the install goes on.
+    let installing = false;
+    let opened: () => void = () => undefined;
+    const runner: AgentFarmRunner = async process => {
+      if (installing && process.args[1] === 'plugin' && process.args[2] === 'install') {
+        installing = false;
+        opened();
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      return runAgentFarm(process);
+    };
+    const a = computer('studio', 'a-id', tempDir(), runner);
+    const b = computer('laptop', 'b-id');
+    await installOrchestra(a.paneDir, checkout);
+    await installOrchestra(b.paneDir, checkout);
+    await a.host.migrate();
+    await b.host.migrate();
+    await a.editor.fork('orchestra');
+    await syncRound(a, [b]);
+    const bRoot = path.join(agentFarmConfigRoot(b.paneDir), 'plugins', 'orchestra');
+    await b.editor.save('orchestra', [{ path: OVERSEER, content: readFileSync(path.join(bRoot, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: FROM-B') }]);
+    const listing = new Promise<void>(resolve => { opened = resolve; }).then(() => a.editor.list());
+    installing = true;
+    await syncRound(a, [b]);
+    const overview = await listing;
+    expect(overview.error).toBeUndefined();
+    expect(overview.plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('me');
+    expect(readFileSync(path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra', OVERSEER), 'utf8')).toContain('Marker: FROM-B');
   });
 
   it('two linked computers: a fork on A is managed by you on B after one round, and B\'s edit lands in A\'s history as Synced from B', async () => {

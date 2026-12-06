@@ -65,6 +65,12 @@ export interface ProfileEditorOptions {
    */
   exclusive?: <T>(plugin: string, work: () => Promise<T>) => Promise<T>;
   /**
+   * Runs a read of the plugins once no change holds profile sync's lock (QA F-1): a save arriving
+   * from another computer sets its plugin aside while it installs, and a list read then would miss
+   * it. ProfileSyncHost.steady.
+   */
+  steady?: <T>(work: () => Promise<T>) => Promise<T>;
+  /**
    * Records who manages a plugin after Fork or Return, as a new save profile sync sends on (T-164
    * P-3); ProfileSyncHost.setManagement. Absent: written to sync.json without a hash.
    */
@@ -522,6 +528,10 @@ export class ProfileEditor {
 
   /** Every plugin and profile in this computer's Pane, greenfield first. */
   async list(): Promise<ProfilesOverview> {
+    return this.options.steady ? this.options.steady(() => this.listNow()) : this.listNow();
+  }
+
+  private async listNow(): Promise<ProfilesOverview> {
     const machine = (this.options.machine ?? (() => os.hostname().replace(/\.local$/i, '')))();
     const names = await this.pluginNames();
     names.sort((a, b) => comparePlugins({ name: a, bundled: BUNDLED.includes(a) }, { name: b, bundled: BUNDLED.includes(b) }));

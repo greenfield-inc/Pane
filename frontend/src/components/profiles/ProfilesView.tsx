@@ -36,6 +36,12 @@ import { machineLetter } from '../../../../shared/utils/machineMarks';
 
 /** How often the open tab looks for changes made outside it. */
 const PROFILES_REFRESH_MS = 3000;
+/**
+ * How long an opened profile outlasts its plugin missing from the list (QA F-1): sync sets a plugin
+ * aside for a second or two while it installs a save from another computer, so the profile, and a
+ * Fork or Go back sheet on it, stay until the plugin has been gone this long.
+ */
+const PROFILE_GONE_GRACE_MS = 2 * PROFILES_REFRESH_MS;
 
 /** Sync (PR 6) follows the Profiles switch (D-474): off, no Sync button, sync line or sync wording. */
 function useSyncOn(): boolean {
@@ -229,10 +235,27 @@ export function ProfilesView() {
     };
   }, []);
 
-  const plugin = place.level === 'profile' ? overview?.plugins.find(entry => entry.name === place.plugin) : undefined;
-  const profile = place.level === 'profile' ? plugin?.profiles.find(entry => entry.name === place.profile) : undefined;
-  // A profile that went away (restored without it, or removed on disk) returns to the list.
-  useEffect(() => { if (place.level === 'profile' && overview && !profile) back(); }, [back, overview, place.level, profile]);
+  const listedPlugin = place.level === 'profile' ? overview?.plugins.find(entry => entry.name === place.plugin) : undefined;
+  const listedProfile = place.level === 'profile' ? listedPlugin?.profiles.find(entry => entry.name === place.profile) : undefined;
+  // The opened profile as last listed, shown while its plugin is briefly missing (QA F-1).
+  const [lastShown, setLastShown] = useState<{ plugin: ProfilePlugin; profile: ProfileSummary } | null>(null);
+  useEffect(() => { if (listedPlugin && listedProfile) setLastShown({ plugin: listedPlugin, profile: listedProfile }); }, [listedPlugin, listedProfile]);
+  const held = place.level === 'profile' && !listedProfile && lastShown?.plugin.name === place.plugin && lastShown.profile.name === place.profile ? lastShown : null;
+  const plugin = listedPlugin && listedProfile ? listedPlugin : held?.plugin;
+  const profile = listedProfile ?? held?.profile;
+  // A profile that went away (restored without it, or removed on disk) returns to the list, once it
+  // has been gone longer than a sync replacing its plugin takes.
+  const goneSince = useRef<number | null>(null);
+  useEffect(() => {
+    if (place.level !== 'profile' || !overview) return undefined;
+    if (listedProfile) { goneSince.current = null; return undefined; }
+    if (!held) { back(); return undefined; }
+    goneSince.current ??= Date.now();
+    const left = PROFILE_GONE_GRACE_MS - (Date.now() - goneSince.current);
+    if (left <= 0) { back(); return undefined; }
+    const timer = window.setTimeout(back, left);
+    return () => window.clearTimeout(timer);
+  }, [back, held, listedProfile, overview, place.level]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

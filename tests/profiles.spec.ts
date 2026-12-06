@@ -236,6 +236,13 @@ const editorText = (page: Page) => page.evaluate(() => {
   return api?.editor.getEditors()[0]?.getValue() ?? null;
 });
 
+/** Hides a plugin from the list for a moment, as sync does while it installs a save from another computer (QA F-1). */
+const hidePlugin = (page: Page, plugin: string, hide: boolean) => page.evaluate(({ plugin, hide }) => {
+  // SAFETY: installElectronApiMock adds this control before the app loads.
+  const mockWindow = window as typeof window & { __paneTestElectronMock: { hideProfilePlugin: (plugin: string, hide: boolean) => void } };
+  mockWindow.__paneTestElectronMock.hideProfilePlugin(plugin, hide);
+}, { plugin, hide });
+
 /** Changes a profile file "on disk" behind the tab's back, as an agent, the CLI or sync would. Null removes it. */
 const writeOnDisk = (page: Page, plugin: string, path: string, content: string | null) => page.evaluate(({ plugin, path, content }) => {
   // SAFETY: installElectronApiMock adds this control before the app loads.
@@ -633,6 +640,28 @@ test('files preview first: Markdown under a metadata header, YAML as key/value; 
   await expect(page.getByTestId('profiles-go-back')).toHaveCount(0);
   await expect(page.getByTestId('profiles-fork')).toBeVisible();
   await expect(yaml).not.toContainText('KUMQUAT');
+});
+
+test('a plugin missing from one read, as while sync installs a save, keeps the opened profile and its Fork sheet (QA F-1)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: data => { data.overview.plugins[0].management = { managedBy: 'plugin' }; } });
+  await page.getByTestId('profile-row-greenfield-seo').click();
+  await page.getByTestId('profiles-fork').click();
+  await expect(page.getByTestId('profiles-fork-sheet')).toBeVisible();
+  // Gone from the next read (the window's focus reads the list at once), back a moment later.
+  await hidePlugin(page, 'greenfield', true);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => profilesCalls(page).then(calls => calls.filter(call => call === 'list').length)).toBeGreaterThan(1);
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('profiles-fork-sheet')).toBeVisible();
+  await hidePlugin(page, 'greenfield', false);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(7_000);
+  await expect(page.getByTestId('profiles-fork-sheet')).toBeVisible();
+  await expect(page.getByTestId('profiles-title')).toBeVisible();
+  // A plugin that stays gone still goes back to the list, after the grace.
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await hidePlugin(page, 'greenfield', true);
+  await expect(page.getByTestId('profiles-title')).toHaveCount(0, { timeout: 15_000 });
 });
 
 test('New subagent on someone else\'s plugin opens the Fork sheet first; Edit details doesn\'t fork (T-164 P-14)', async ({ page }) => {
