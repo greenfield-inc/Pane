@@ -22,9 +22,9 @@ export default function NotesDialog({ label, children, onDismiss, className }: {
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
-  return createPortal(<div ref={overlay} className="pane-notes-dialog fixed inset-0 z-modal flex items-center justify-center bg-modal-overlay p-4 backdrop-blur-sm">
+  return createPortal(<div ref={overlay} className="pane-notes-dialog pane-glass-scrim fixed inset-0 z-modal flex items-center justify-center bg-modal-overlay p-4">
     <div ref={content} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
-      className={cn('flex h-full w-full flex-col overflow-hidden rounded-modal border border-border-primary bg-bg-primary text-text-primary shadow-modal outline-none', className)}
+      className={cn('pane-glass pane-glass-dialog flex h-full w-full flex-col overflow-hidden text-text-primary outline-none', className)}
       onKeyDown={event => {
         // Nested Excalidraw portals manage their own focus and Escape.
         if (!(event.target instanceof Node) || !content.current?.contains(event.target)) return;

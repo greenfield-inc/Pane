@@ -11,6 +11,7 @@ import type { ToolPanel } from '@shared/types/panels';
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 
+import { useOwnsBack } from '../app/backOwner';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
 import { FileViewer } from '../files/FileViewer';
 import { ChatTabScreen } from './ChatTabScreen';
@@ -51,6 +52,8 @@ export function ChatTabBody({ panel, panels }: { panel: ToolPanel; panels: reado
     const back = BackHandler.addEventListener('hardwareBackPress', () => { close(); return true; });
     return () => back.remove();
   }, [file, close]);
+  // Back closes the file even on the app's first screen, so Android must not take the gesture then.
+  useOwnsBack(!!file);
   const paneId = panel.sessionId;
   const cwd = state?.cwd;
   const openFile = useCallback(async (reference: string) => {

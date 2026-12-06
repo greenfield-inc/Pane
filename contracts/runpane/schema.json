@@ -553,6 +553,14 @@
               "type": "string",
               "minLength": 1
             },
+            "efforts": {
+              "description": "The reasoning efforts the CLI accepts, when not all of runpane's (minimal, low, medium, high, xhigh, max).",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
             "aliases": {
               "description": "Model names the CLI accepts when it has no list command.",
               "type": "array",
@@ -740,6 +748,51 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "idFlags": {
+                  "description": "Other flags that open a conversation by id, such as aliases for `flag`.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "exitIdPattern": {
+                  "description": "Multiline regular expression whose first capture group reads the conversation id the CLI prints when its TUI exits.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "idLog": {
+                  "description": "A log the running CLI writes: Pane gives each direct launch its own log file when `flag` is set, else finds the tab's file in `dir` by its process id, and reads the open conversation's id.",
+                  "type": "object",
+                  "required": [
+                    "dir",
+                    "pidPattern",
+                    "idPattern"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "flag": {
+                      "description": "The flag that sets the log file path for one launch, as `<flag> <file>`.",
+                      "type": "string",
+                      "pattern": "^--"
+                    },
+                    "dir": {
+                      "description": "The log folder, relative to the home folder.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "pidPattern": {
+                      "description": "Multiline regular expression whose first capture group reads the process id that wrote the file.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "idPattern": {
+                      "description": "Multiline regular expression whose first capture group reads a conversation id; the last match wins.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
                 "paneChoosesId": {
                   "description": "The flag also creates the conversation when none has the id, so Pane picks the id and every launch runs the same command.",
                   "type": "boolean"
@@ -778,6 +831,14 @@
             "command": {
               "type": "string",
               "minLength": 1
+            },
+            "fallbackPaths": {
+              "description": "Shell-expanded executable paths checked by `agents doctor` outside Windows when the CLI's default install folder is off PATH.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },
@@ -898,6 +959,15 @@
         },
         "paneMcpHttp": {
           "description": "Chat tabs pass Pane's MCP server to the agent over HTTP in session/new, and the agent uses it in place of a user-level server of the same name.",
+          "type": "boolean"
+        },
+        "profileModel": {
+          "description": "The model of Pane's plain Agent Farm profile for this agent (pane/<agent>), which a Session started without a profile runs. Only agents Agent Farm runs (claude, codex) have one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "profileSwitchKeepsConversation": {
+          "description": "A Session switched to another Agent Farm profile of this agent keeps its conversation: the agent finds it whatever the profile. Without it, Agent Farm keeps the agent's home per profile, so a switch starts a new conversation given the transcript (T-63).",
           "type": "boolean"
         },
         "registryIds": {

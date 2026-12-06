@@ -20,8 +20,6 @@ function StatusBadge({ status }: { status: RemoteConnectionCheckRowStatus }) {
       return <span className={cn(box, 'border-status-success bg-status-success text-text-on-status-success')}><Check aria-hidden="true" className="h-2.5 w-2.5" strokeWidth={3} /></span>;
     case 'failed':
       return <span className={cn(box, 'border-status-error text-status-error')} aria-hidden="true">!</span>;
-    case 'warning':
-      return <span className={cn(box, 'border-status-warning text-status-warning')} aria-hidden="true">!</span>;
     case 'running':
       return <span className={cn(box, 'animate-spin border-interactive border-r-transparent')} aria-hidden="true" />;
     case 'waiting':
@@ -39,7 +37,7 @@ interface ChecklistRowProps {
 
 /** One step of a checklist: a status badge, the step's text, and a metric or a fix on the right. */
 export function ChecklistRow({ status, label, metric, detail, action }: ChecklistRowProps) {
-  const problem = status === 'failed' || status === 'warning';
+  const problem = status === 'failed';
   const right = action ?? (status === 'waiting' ? 'waiting' : metric);
   return (
     <li
@@ -74,11 +72,10 @@ function footnote(check: RemoteConnectionCheck): string | null {
 interface ConnectionChecklistProps {
   check: RemoteConnectionCheck;
   onOpenSettings: (target: SettingsTarget) => void;
-  onUpdatePane: () => void;
 }
 
-/** The main area while a connect the user started runs, fails or warns: each stage and the fix for the failing one. */
-export function ConnectionChecklist({ check, onOpenSettings, onUpdatePane }: ConnectionChecklistProps) {
+/** The main area while a connect the user started runs or fails: each stage and the fix for the failing one. It closes on its own once the workspace loads. */
+export function ConnectionChecklist({ check, onOpenSettings }: ConnectionChecklistProps) {
   const [copiedStage, setCopiedStage] = useState<string | null>(null);
   const note = footnote(check);
 
@@ -106,9 +103,6 @@ export function ConnectionChecklist({ check, onOpenSettings, onUpdatePane }: Con
       case 'paste-code':
         onOpenSettings({ category: 'remote-access', setting: 'remote-add-code' });
         return;
-      case 'update-pane':
-        onUpdatePane();
-        return;
     }
   };
 
@@ -116,16 +110,9 @@ export function ConnectionChecklist({ check, onOpenSettings, onUpdatePane }: Con
     void API.remoteDaemon.updateClientState(mode === 'remote' ? { mode, activeProfileId: check.profileId } : { mode });
   };
 
-  const warned = check.outcome === 'warning';
-  const rowAction = (row: RemoteConnectionCheckRow) => row.fix && (row.status === 'failed' || row.status === 'warning') ? (
-    // While "Continue to workspace" waits below, the fix is the secondary choice.
-    <Button
-      size="sm"
-      variant={warned ? 'secondary' : 'primary'}
-      // The mockup's small row button; the secondary one gets an edge so it reads as a button on the row's surface.
-      className={cn('h-[22px] px-2 py-0 text-[11px]', warned && 'border border-border-primary bg-surface-primary')}
-      onClick={() => runFix(row)}
-    >
+  const rowAction = (row: RemoteConnectionCheckRow) => row.fix && row.status === 'failed' ? (
+    // The mockup's small row button.
+    <Button size="sm" className="h-[22px] px-2 py-0 text-[11px]" onClick={() => runFix(row)}>
       {copiedStage === row.stage ? 'Copied' : row.fix.label}
     </Button>
   ) : undefined;
@@ -141,11 +128,6 @@ export function ConnectionChecklist({ check, onOpenSettings, onUpdatePane }: Con
             <ChecklistRow key={row.stage} status={row.status} label={row.label} metric={row.metric} detail={row.detail} action={rowAction(row)} />
           ))}
         </ul>
-        {warned && (
-          <div className="mt-2.5 flex justify-end">
-            <Button size="sm" onClick={() => void API.remoteDaemon.dismissCheck(check.id)}>Continue to workspace</Button>
-          </div>
-        )}
         {note && <p className="mt-2.5 text-xs text-text-tertiary">{note}</p>}
         <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary">
           <button type="button" className={quietLink} onClick={() => connect('remote')}>Retry</button>
