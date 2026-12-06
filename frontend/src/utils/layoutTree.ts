@@ -137,15 +137,20 @@ export function normalizeTree<Leaf extends LayoutLeaf>(
   return { ...root, children, sizes };
 }
 
-/** Update the sizes array of one split node, found by id. */
+/**
+ * Update the sizes array of one split node, found by id. Sizes for a different number of children
+ * are dropped and the tree comes back unchanged: a drag that ends while a tile is removed reports
+ * the split as it was (allotment 1.20.6 ends the drag before it removes the view).
+ */
 export function updateSplitSizes<Leaf extends LayoutLeaf>(
   root: LayoutTree<Leaf>,
   splitNodeId: string,
   newSizes: number[],
 ): LayoutTree<Leaf> {
   if (!isSplit(root)) return root;
-  if (root.id === splitNodeId) return { ...root, sizes: newSizes };
-  return { ...root, children: root.children.map(child => updateSplitSizes(child, splitNodeId, newSizes)) };
+  if (root.id === splitNodeId) return newSizes.length === root.children.length ? { ...root, sizes: newSizes } : root;
+  const children = root.children.map(child => updateSplitSizes(child, splitNodeId, newSizes));
+  return children.every((child, index) => child === root.children[index]) ? root : { ...root, children };
 }
 
 /**
