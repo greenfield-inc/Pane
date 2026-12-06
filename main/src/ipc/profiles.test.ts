@@ -76,7 +76,7 @@ describe('the Profiles channels', () => {
     expect([...handlers.keys()].sort()).toEqual(CALLS.map(([channel]) => channel).sort());
     for (const [channel, args] of CALLS) {
       const answer = await handlers.get(channel)!(event, ...args);
-      expect(answer, channel).toMatchObject({ success: false, error: expect.stringContaining('Profiles is off on this computer') });
+      expect(answer, channel).toMatchObject({ success: false, code: 'PROFILES_OFF', error: expect.stringContaining('Profiles is off on this computer') });
     }
     expect(existsSync(path.join(paneDir, 'agent-farm')) ? readdirSync(path.join(paneDir, 'agent-farm')) : []).toEqual([]);
   });

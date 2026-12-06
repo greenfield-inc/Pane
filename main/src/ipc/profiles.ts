@@ -16,7 +16,8 @@ import { computerName } from '../utils/computerName';
 import type { AppServices } from './types';
 import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 
-type ProfilesResponse<Data> = { success: true; data: Data } | { success: false; error: string };
+/** A failure carries its PaneError code too (PROFILE_MANAGED_BY_PLUGIN, say), so the screen can tell refusals apart. */
+type ProfilesResponse<Data> = { success: true; data: Data } | { success: false; error: string; code?: string };
 
 async function respond<Data>(work: () => Promise<Data> | Data): Promise<ProfilesResponse<Data>> {
   try {
@@ -24,7 +25,8 @@ async function respond<Data>(work: () => Promise<Data> | Data): Promise<Profiles
     if (!profilesOn()) throw new PaneError('PROFILES_OFF', 'Profiles is off on this computer.', 'Turn it on in Settings > Advanced > Experimental > Profiles.');
     return { success: true, data: await work() };
   } catch (error) {
-    return { success: false, error: error instanceof PaneError ? paneErrorText(error) : `Pane couldn't change its profiles: ${reasonOf(error)}.` };
+    if (error instanceof PaneError) return { success: false, error: paneErrorText(error), code: error.code };
+    return { success: false, error: `Pane couldn't change its profiles: ${reasonOf(error)}.` };
   }
 }
 

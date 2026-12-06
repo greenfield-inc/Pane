@@ -126,10 +126,18 @@ function api() {
   return profiles;
 }
 
+/** A refused `profiles:*` call: its text already says what to do; `code` is main's PaneError code. */
+export class ProfilesCallError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+    this.name = 'ProfilesCallError';
+  }
+}
+
 /** The data of a `profiles:*` answer, decoded; throws its error, which already says what to do. */
-async function answer<T>(call: Promise<{ success: boolean; data?: unknown; error?: string }>, schema: BoundarySchema<T>): Promise<T> {
+async function answer<T>(call: Promise<{ success: boolean; data?: unknown; error?: string; code?: string }>, schema: BoundarySchema<T>): Promise<T> {
   const response = await call;
-  if (!response.success) throw new Error(response.error ?? 'Pane couldn\'t change its profiles.');
+  if (!response.success) throw new ProfilesCallError(response.error ?? 'Pane couldn\'t change its profiles.', response.code);
   const data = decodeOptionalBoundary(response.data, schema);
   if (data === undefined) throw new Error('Pane got an answer it couldn\'t read from its profiles. Restart Pane, then try again.');
   return data;
