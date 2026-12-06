@@ -934,13 +934,39 @@ describe('program status reports (OSC 7501)', () => {
       expect(fixture.terminal.pty.write).toHaveBeenCalledTimes(1);
     });
 
-    it('drops the answers a renderer writes to the same requests, and keeps what was typed', () => {
+    it('answers secondary attributes, status and the DEC cursor too, in the order a program asks them', async () => {
       const fixture = attachOnBundledConpty();
-      manager.writeToTerminal('p', '\x1b[?1;2c');
-      manager.writeToTerminal('p', '\x1b[1;5R');
+      fixture.data('\x1b[>c\x1b[5n\x1b[?6n\x1b[c');
+      await vi.waitFor(() => expect(fixture.terminal.pty.write).toHaveBeenCalledTimes(4));
+      expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual([
+        '\x1b[>0;276;0c',
+        '\x1b[0n',
+        '\x1b[?1;1R',
+        DEVICE_ATTRIBUTES_REPLY,
+      ]);
+    });
+
+    it('drops the answers a viewer writes to the same requests, and keeps what was typed', () => {
+      const fixture = attachOnBundledConpty();
+      for (const answer of ['\x1b[?1;2c', '\x1b[1;5R', '\x1b[>0;276;0c', '\x1b[0n', '\x1b[?1;5R']) manager.writeViewerInput('p', answer);
       expect(fixture.terminal.pty.write).not.toHaveBeenCalled();
-      manager.writeToTerminal('p', 'c');
-      expect(fixture.terminal.pty.write).toHaveBeenCalledWith('c');
+      manager.writeViewerInput('p', 'c');
+      manager.writeViewerInput('p', '\x1b]11;rgb:0000/0000/0000\x1b\\');
+      expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['c', '\x1b]11;rgb:0000/0000/0000\x1b\\']);
+    });
+
+    it('keeps text Pane itself sends, even text shaped like an answer', () => {
+      const fixture = attachOnBundledConpty();
+      manager.writeToTerminal('p', 'see \x1b[1;5R\r');
+      expect(fixture.terminal.pty.write).toHaveBeenCalledWith('see \x1b[1;5R\r');
+    });
+
+    it('lets a viewer\'s answers through once the screen model is gone, since nothing else answers', () => {
+      const fixture = attachOnBundledConpty();
+      fixture.terminal.screenEmulator.dispose();
+      manager.writeViewerInput('p', '\x1b[?1;2c');
+      manager.writeViewerInput('p', '\x1b[1;5R');
+      expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['\x1b[?1;2c', '\x1b[1;5R']);
     });
   });
 
@@ -949,8 +975,8 @@ describe('program status reports (OSC 7501)', () => {
     fixture.data('\x1b[c\x1b[6n');
     await fixture.terminal.screenEmulator.refresh();
     expect(fixture.terminal.pty.write).not.toHaveBeenCalled();
-    manager.writeToTerminal('p', '\x1b[?1;2c');
-    manager.writeToTerminal('p', '\x1b[1;1R');
+    manager.writeViewerInput('p', '\x1b[?1;2c');
+    manager.writeViewerInput('p', '\x1b[1;1R');
     expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['\x1b[?1;2c', '\x1b[1;1R']);
   });
 

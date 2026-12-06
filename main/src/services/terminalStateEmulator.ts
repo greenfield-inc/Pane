@@ -2,7 +2,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
 import { ProgramStatusRecords, type ProgramStatus } from './agentStatus/programStatus';
-import { DEVICE_ATTRIBUTES_REPLY } from '../ptyHost/bundledConpty';
+import { DEVICE_ATTRIBUTES_REPLY, DEVICE_STATUS_REPLY, SECONDARY_DEVICE_ATTRIBUTES_REPLY } from '../ptyHost/bundledConpty';
 
 const HEADLESS_SCROLLBACK_LINES = 2500;
 
@@ -122,18 +122,31 @@ export class TerminalStateEmulator {
       this.win32InputMode = false;
       return false;
     });
-    // CSI c or CSI 0 c (primary device attributes) and CSI 6 n (cursor
-    // position). This model sees them in order with an OSC 7501 query and
-    // knows the cursor with no renderer attached, so its owner can answer.
+    // The requests the ConPTY built into Windows answers itself: device
+    // attributes (CSI c, CSI > c), device status (CSI 5 n) and the cursor
+    // position (CSI 6 n, CSI ? 6 n). This model sees them in order with an
+    // OSC 7501 query and knows the cursor with no renderer attached, so its
+    // owner can answer them all in the order they were asked.
+    const firstParamIsZero = (params: (number | number[])[]) => params.length <= 1 && (params[0] ?? 0) === 0;
     this.terminal.parser.registerCsiHandler({ final: 'c' }, (params) => {
-      if (params.length <= 1 && (params[0] ?? 0) === 0) this.onConsoleQuery?.(DEVICE_ATTRIBUTES_REPLY);
+      if (firstParamIsZero(params)) this.onConsoleQuery?.(DEVICE_ATTRIBUTES_REPLY);
       return false;
     });
+    this.terminal.parser.registerCsiHandler({ prefix: '>', final: 'c' }, (params) => {
+      if (firstParamIsZero(params)) this.onConsoleQuery?.(SECONDARY_DEVICE_ATTRIBUTES_REPLY);
+      return false;
+    });
+    const cursorReport = (prefix: string) => {
+      const { cursorX, cursorY } = this.terminal.buffer.active;
+      return `\x1b[${prefix}${cursorY + 1};${cursorX + 1}R`;
+    };
     this.terminal.parser.registerCsiHandler({ final: 'n' }, (params) => {
-      if (params.length === 1 && params[0] === 6) {
-        const { cursorX, cursorY } = this.terminal.buffer.active;
-        this.onConsoleQuery?.(`\x1b[${cursorY + 1};${cursorX + 1}R`);
-      }
+      if (params.length === 1 && params[0] === 5) this.onConsoleQuery?.(DEVICE_STATUS_REPLY);
+      if (params.length === 1 && params[0] === 6) this.onConsoleQuery?.(cursorReport(''));
+      return false;
+    });
+    this.terminal.parser.registerCsiHandler({ prefix: '?', final: 'n' }, (params) => {
+      if (params.length === 1 && params[0] === 6) this.onConsoleQuery?.(cursorReport('?'));
       return false;
     });
     // Capture OSC window/icon title (OSC 0 / OSC 2) — agents encode live status

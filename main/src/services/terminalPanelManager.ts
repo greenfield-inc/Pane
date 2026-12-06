@@ -56,7 +56,7 @@ import { runpaneWaits, terminalMidTurn } from './agentStatus/midTurn';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
 import { getManifestForAgent } from './agentStatus/manifests';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
-import { prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
+import { paneStartsAgent, prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
 import { isProgramResumeCommand, newProgramResumeToken, PROGRAM_RESUME_TOKEN_ENV, ProgramResumeRecords } from './programResume/programResume';
 import { displayProgramResumeCommand, prepareProgramResumeLaunch } from './programResume/resumeLaunch';
 import type { AgentDetectionResult, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
@@ -1726,8 +1726,23 @@ export class TerminalPanelManager extends EventEmitter {
     if (viewerId === undefined) return REPLY_DROPPED;
     if (this.normalizeVisibilityViewerId(viewerId) !== designated) return REPLY_DROPPED;
 
-    this.writeToTerminal(panelId, data);
+    this.writeViewerInput(panelId, data);
     return REPLY_DELIVERED;
+  }
+
+  /**
+   * Input from a viewer's terminal: keys, pastes, and its xterm.js's answers
+   * to requests the program or the console layer sent. On the bundled Windows
+   * ConPTY this manager has already answered the console requests from its own
+   * screen model (setupTerminalHandlers), so the viewer's answers to them are
+   * dropped. If that model is gone (its thread died), the viewer's answers
+   * are the only ones and go through.
+   */
+  writeViewerInput(panelId: string, input: string): void {
+    const terminal = this.terminals.get(panelId);
+    const answered = terminal?.answersConsoleQueries && terminal.screenEmulator?.isLive;
+    const data = answered ? withoutConsoleQueryAnswers(input) : input;
+    if (data) this.writeToTerminal(panelId, data);
   }
 
   acknowledgeBytes(panelId: string, bytesConsumed: number, viewerId?: string): void {
@@ -2238,6 +2253,12 @@ export class TerminalPanelManager extends EventEmitter {
     let launchResolution: CliLaunchResolution | undefined;
     let launchStatePersistedBeforeSpawn = false;
     const commandAgent = resolveAgentTypeFromCommand(initialCommand);
+    // Whether Pane starts an agent here. Saved with the tab once its PTY has
+    // started, so that an agent detected in it later cannot change the answer
+    // (ptyHost/bundledConpty.ts).
+    const startsAgent = paneStartsAgent(existingState, Boolean(commandAgent));
+    const agentLaunchUnsaved = startsAgent && existingState.agentLaunch !== initialCommand;
+    if (agentLaunchUnsaved) existingState = { ...existingState, agentLaunch: initialCommand };
     const directNativeOpenCode = (Boolean(existingState.orchestrationSessionId)
       && (existingState.agentType === 'opencode' || commandAgent === 'opencode'))
       || (existingState.launchMode !== 'wrapped'
@@ -2385,7 +2406,7 @@ export class TerminalPanelManager extends EventEmitter {
     // manager answers in setupTerminalHandlers (see ptyHost/bundledConpty.ts).
     // A plain Git Bash tab keeps the built-in one. True once the PTY has
     // started on the bundled one, false when it fell back.
-    const wantsBundledConpty = prefersBundledConpty({ gitBash: !isWSL && shellType === 'gitbash', startsAgent: Boolean(mcpAgent) });
+    const wantsBundledConpty = prefersBundledConpty({ gitBash: !isWSL && shellType === 'gitbash', startsAgent });
     let bundledConpty = false;
 
     if (usePtyHost && supervisor) {
@@ -2496,6 +2517,13 @@ export class TerminalPanelManager extends EventEmitter {
     if (projectEnv.warnings.length > 0) {
       this.scheduleAfterShellPrompt(ptyProcess, () => {
         for (const warning of projectEnv.warnings) this.showNotice(panel.id, warning);
+      });
+    }
+
+    if (agentLaunchUnsaved) {
+      panel.state.customState = { ...terminalCustomState(panel.state), agentLaunch: initialCommand };
+      void panelManager.updatePanel(panel.id, { state: panel.state }).catch(error => {
+        console.warn(`[TerminalPanelManager] Failed to save how panel ${panel.id} was launched:`, error);
       });
     }
 
@@ -2836,7 +2864,7 @@ export class TerminalPanelManager extends EventEmitter {
     this.flushOutputBuffer(terminal);
   }
 
-  writeToTerminal(panelId: string, input: string): void {
+  writeToTerminal(panelId: string, data: string): void {
     const terminal = this.terminals.get(panelId);
     if (!terminal) {
       console.warn(`[TerminalPanelManager] Terminal ${panelId} not found`);
@@ -2844,9 +2872,6 @@ export class TerminalPanelManager extends EventEmitter {
     }
 
     if (terminal.destroying) return;
-    // On the bundled Windows ConPTY this manager has already answered (setupTerminalHandlers).
-    const data = terminal.answersConsoleQueries ? withoutConsoleQueryAnswers(input) : input;
-    if (!data) return;
     if (terminal.heldInput) {
       terminal.heldInput.push(data);
       return;

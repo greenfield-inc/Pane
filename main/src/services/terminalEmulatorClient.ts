@@ -155,8 +155,8 @@ export class RemoteTerminalEmulator {
   /** Answers a program's `OSC 7501 ; ? ST` feature-detection query. */
   onProgramStatusQuery: (() => void) | undefined;
   /**
-   * Receives this terminal's answer to each device-attributes (`CSI c`) and
-   * cursor-position (`CSI 6 n`) request, in the order the terminal printed them.
+   * Receives this terminal's answer to each device-attributes, device-status
+   * and cursor-position request, in the order the terminal printed them.
    */
   onConsoleQuery: ((answer: string) => void) | undefined;
   /** Receives the body of each OSC 7577 resume report the terminal printed. */
@@ -170,6 +170,14 @@ export class RemoteTerminalEmulator {
 
   get state(): ScreenState {
     return this.cached;
+  }
+
+  /**
+   * False once the model is gone: disposed, or its host died. Nothing then
+   * reaches `onProgramStatusQuery`, `onConsoleQuery` or `onProgramResumeReport`.
+   */
+  get isLive(): boolean {
+    return !this.final && !this.host.isClosed;
   }
 
   write(data: string): void {

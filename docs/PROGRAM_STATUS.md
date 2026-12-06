@@ -123,6 +123,13 @@ order they were asked.
 | A PowerShell, cmd or WSL terminal | Bundled | Reports. |
 | A plain Git Bash terminal | Built into Windows | Does not report. Pane reads its screen. |
 
+"Pane starts an agent in" means Pane types the launch command itself: a tab
+made from an agent button, `runpane panes create --agent`, `panels create
+--agent` or `--tool-command`. Pane saves that with the tab (`agentLaunch`), so
+the tab keeps its ConPTY across restarts. A plain Git Bash terminal where you
+run an agent by hand stays a plain Git Bash terminal, also after Pane has
+noticed the agent and after a restart.
+
 - A plain Git Bash terminal keeps the built-in ConPTY because Git Bash, on the
   bundled one, reorders what you type while a Windows program is finishing
   (seen with Git for Windows 2.55.0), and its prompt runs `git.exe` after every
@@ -132,11 +139,18 @@ order they were asked.
   prompt is ready can arrive out of order.
 - The bundled ConPTY asks the terminal `CSI c` when it starts and the cursor
   position (`CSI 6 n`) after a resize, and waits for the answers. Pane's main
-  process answers both, and the program's own `CSI c`, from its model of the
-  screen, so a tab with no window attached starts and resizes without a wait.
-- When the bundled ConPTY cannot start (its files are missing from the
-  install), Pane logs a `[conpty]` line and starts that tab on the built-in
-  one.
+  process answers both from its model of the screen, so a tab with no window
+  attached starts and resizes without a wait.
+- Pane's main process also answers the requests the built-in ConPTY answered
+  itself and the bundled one passes on: `CSI c`, `CSI > c`, `CSI 5 n`,
+  `CSI 6 n` and `CSI ? 6 n`, in the order the program asked them. A window's
+  own answers to those are dropped, so each is answered once. Other requests
+  (the background colour, `OSC 11`; keyboard flags, `CSI ? u`) are answered by
+  an attached window, as on the built-in ConPTY. If the main process's screen
+  model stops, the window's answers go through instead.
+- Before a tab starts, Pane checks that `conpty.dll` and `OpenConsole.exe` are
+  in the install. When either is missing, or the bundled ConPTY fails to
+  start, Pane logs a `[conpty]` line and starts that tab on the built-in one.
 - `PANE_DISABLE_BUNDLED_CONPTY=1` in Pane's environment keeps every tab on
   the built-in ConPTY.
 - Programs that report without asking (Codex, a script) work on both. Pi can

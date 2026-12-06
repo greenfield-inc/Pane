@@ -430,6 +430,45 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     }
   });
 
+  describe('which Windows ConPTY a Git Bash tab starts on', () => {
+    beforeEach(() => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: 'bash.exe', name: 'gitbash', args: [] });
+    });
+
+    async function startedOnBundledConpty(id: string, customState: TerminalPanelState): Promise<boolean | undefined> {
+      const panel = makePanel(id);
+      panel.state.customState = customState;
+      await startTerminal(panel);
+      return ptyHost.spawnOptions.at(-1)?.bundledConpty;
+    }
+
+    it('keeps a plain terminal on the built-in one', async () => {
+      expect(await startedOnBundledConpty('plain-git-bash', {})).toBe(false);
+    });
+
+    it('keeps a plain terminal on the built-in one after the person ran an agent in it by hand', async () => {
+      // What Pane saves when it notices the agent: no launch command of its own.
+      const detected: TerminalPanelState = { agentType: 'claude', agentDetection: 'process', isCliPanel: true, isCliReady: true, launchMode: 'wrapped' };
+      expect(await startedOnBundledConpty('hand-run-agent', detected)).toBe(false);
+      expect(await startedOnBundledConpty('hand-run-agent-screen', { ...detected, agentDetection: 'screen' })).toBe(false);
+      expect(databaseService.getPanel('hand-run-agent')?.state.customState?.agentLaunch).toBeUndefined();
+    });
+
+    it('starts a tab Pane launches an agent in on the bundled one, and saves that with the tab', async () => {
+      expect(await startedOnBundledConpty('agent-tab', { initialCommand: 'claude' })).toBe(true);
+      expect(databaseService.getPanel('agent-tab')?.state.customState?.agentLaunch).toBe('claude');
+    });
+
+    it('keeps a wrapper-launched agent tab on the bundled one after a restart, when detection has replaced how the agent is known', async () => {
+      const wrapper: TerminalPanelState = { initialCommand: 'my-launcher run', agentType: 'codex', agentDetection: 'declared', launchMode: 'wrapped' };
+      expect(await startedOnBundledConpty('wrapper-tab', wrapper)).toBe(true);
+      const saved = databaseService.getPanel('wrapper-tab')?.state.customState;
+      expect(saved?.agentLaunch).toBe('my-launcher run');
+      expect(await startedOnBundledConpty('wrapper-tab-restarted', { ...saved, agentDetection: 'process' })).toBe(true);
+    });
+  });
+
   it.each([
     { command: 'bash -lc "opencode --auto"', usePtyHost: true },
     { command: 'env -- opencode --auto', usePtyHost: true },

@@ -226,6 +226,12 @@ export interface TerminalPanelState {
   /** The command the panel was launched (or staged) with, as the user gave it. */
   launchCommand?: string;
   /**
+   * The `initialCommand` Pane started an agent with in this tab. While it
+   * matches, the tab counts as one Pane starts an agent in, whatever was
+   * detected in it later (Windows: main/src/ptyHost/bundledConpty.ts).
+   */
+  agentLaunch?: string;
+  /**
    * `wrapped`: the launch command is a wrapper (or unknown command) that runs the agent.
    * Pane runs it unchanged — no `--session-id`, resume, or prompt-argument rewrites.
    */
