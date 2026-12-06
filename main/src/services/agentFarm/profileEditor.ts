@@ -227,9 +227,10 @@ export async function writeAtomic(file: string, content: string | Buffer): Promi
 /**
  * Writes every file, or none (review F-6): when one write fails, the files already written go
  * back to what they held, and a file that was new is removed, so a retry isn't refused as a
- * duplicate. Folders it created under `root` for a new file are removed when empty.
+ * duplicate. Folders it created under `root` for a new file are removed when empty. `then` runs
+ * once every file is written (a save's commit, review MF-2); when it fails, the files go back too.
  */
-async function writeAllOrNone(root: string, writes: { file: string; content: string }[]): Promise<void> {
+async function writeAllOrNone(root: string, writes: { file: string; content: string }[], then?: () => Promise<void>): Promise<void> {
   const done: { file: string; before: string | undefined }[] = [];
   try {
     for (const write of writes) {
@@ -237,6 +238,7 @@ async function writeAllOrNone(root: string, writes: { file: string; content: str
       await writeAtomic(write.file, write.content);
       done.push({ file: write.file, before });
     }
+    await then?.();
   } catch (error) {
     for (const { file, before } of done.reverse()) {
       if (before !== undefined) await writeAtomic(file, before).catch(() => undefined);
@@ -622,9 +624,10 @@ export class ProfileEditor {
       await fs.rm(staging, { recursive: true, force: true });
       await fs.rmdir(path.join(this.configRoot, 'drafts')).catch(() => undefined);
     }
-    await writeAllOrNone(root, checked.map(change => ({ file: path.join(root, ...change.parts), content: change.content })));
-    // Every save in a plugin you manage is a commit in its fork's history (P-2).
-    await commitSave(this.forkContext(), plugin, [...new Set(checked.map(change => change.path))]);
+    // Every save in a plugin you manage is a commit in its fork's history (P-2): a save whose commit
+    // fails isn't kept, so no save is live without its history (review MF-2).
+    await writeAllOrNone(root, checked.map(change => ({ file: path.join(root, ...change.parts), content: change.content })),
+      () => commitSave(this.forkContext(), plugin, [...new Set(checked.map(change => change.path))]));
     this.options.onChanged?.(plugin);
     return { plugin: await this.readPlugin(plugin), path: changes[0].path };
   }

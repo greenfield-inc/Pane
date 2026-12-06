@@ -58,7 +58,11 @@ async function stagedPaths(run: (args: string[]) => Promise<string>, root: strin
   return [...new Set([...await pluginFiles(root), ...tracked])].sort();
 }
 
-/** Commits what changed among `paths` (all the plugin's files when absent); returns whether it made a commit. */
+/**
+ * Commits what changed among `paths` (all the plugin's files when absent); returns whether it made a
+ * commit. Throws when Git fails, with nothing left staged: the next commit holds only its own
+ * changes, never a failed one's (review MF-2).
+ */
 async function commitChanges(context: PluginForkContext, plugin: string, message: string, paths?: string[]): Promise<boolean> {
   const gitDir = forkGitDir(context.configRoot, plugin);
   if (!await present(gitDir)) return false;
@@ -66,11 +70,21 @@ async function commitChanges(context: PluginForkContext, plugin: string, message
   const root = pluginRoot(context.configRoot, plugin);
   const staged = paths ?? await stagedPaths(run, root);
   if (!staged.length) return false;
-  await run(['add', '-A', '--', ...staged]);
-  // Nothing staged: nothing to keep.
-  if (!(await run(['diff', '--cached', '--name-only'])).trim()) return false;
-  await run(['commit', '-q', '--no-verify', '-m', message]);
-  return true;
+  try {
+    await run(['add', '-A', '--', ...staged]);
+    // Nothing staged: nothing to keep.
+    if (!(await run(['diff', '--cached', '--name-only'])).trim()) return false;
+    await run(['commit', '-q', '--no-verify', '-m', message]);
+    return true;
+  } catch (error) {
+    await run(['reset', '-q', '--', ...staged]).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** A history write that failed, as the error a save, a sync or Go back reports. */
+function historyFailed(plugin: string, context: PluginForkContext, error: unknown, what: string, next: string): PaneError {
+  return new PaneError('PROFILE_HISTORY_FAILED', `${what}: Pane couldn't add it to ${plugin}'s history in ${forkGitDir(context.configRoot, plugin)} (${reasonOf(error)}).`, next);
 }
 
 /**
@@ -130,22 +144,34 @@ export async function forkPlugin(context: PluginForkContext, plugin: string, man
   await commitChanges(context, plugin, `Fork ${plugin}: plugin.yaml without the pack's checksums, so your edits validate`, ['plugin.yaml']);
 }
 
-/** One save in a fork, as one commit of the files it changed (P-2); a fork without a history yet is left alone. */
+/**
+ * One save in a fork, as one commit of the files it changed (P-2); a fork without a history yet is
+ * left alone. Throws when the commit fails, so the save puts its files back (review MF-2).
+ */
 export async function commitSave(context: PluginForkContext, plugin: string, files: string[]): Promise<void> {
   try {
     await commitChanges(context, plugin, files.length === 1 ? `Edit ${files[0]}` : `Edit ${files.join(', ')}`, files);
   } catch (error) {
-    (context.log ?? console.warn)(`[Profiles] ${plugin} was saved, but Pane couldn't add the save to its history in ${forkGitDir(context.configRoot, plugin)} (${reasonOf(error)}); the next save is kept as usual.`);
+    throw historyFailed(plugin, context, error, `${plugin} wasn't saved`, 'Check that the folder can be written, then save again. Nothing was changed.');
   }
 }
 
-/** Every change in the plugin since the fork's last commit, as one commit (a save that arrived from another computer). */
-export async function commitAll(context: PluginForkContext, plugin: string, message: string): Promise<boolean> {
+/**
+ * A save that arrived from another computer, as one commit of every change since the fork's last
+ * one (P-2). Returns how to take that commit back when the save is rolled back, so it lands only
+ * with the save; throws when Git fails, so sync keeps your copy and tries again (review MF-2).
+ */
+export async function commitSynced(context: PluginForkContext, plugin: string, message: string): Promise<(() => Promise<void>) | undefined> {
+  const gitDir = forkGitDir(context.configRoot, plugin);
+  if (!await present(gitDir)) return undefined;
+  const run = forkGit(context, gitDir, plugin);
   try {
-    return await commitChanges(context, plugin, message);
+    const before = (await run(['rev-parse', '--verify', 'HEAD'])).trim();
+    if (!await commitChanges(context, plugin, message)) return undefined;
+    // Back to the commit before, index too; the work tree is the rollback's.
+    return async () => { await run(['reset', '-q', before]); };
   } catch (error) {
-    (context.log ?? console.warn)(`[Profiles] Pane couldn't add "${message}" to ${plugin}'s history in ${forkGitDir(context.configRoot, plugin)} (${reasonOf(error)}).`);
-    return false;
+    throw historyFailed(plugin, context, error, `${plugin} from your other computer wasn't installed`, 'Check that the folder can be written; the next sync tries again. Your copy was kept.');
   }
 }
 
@@ -166,8 +192,12 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
   const owner = pluginOwner(management, bundled) ?? 'its source';
   const gitDir = forkGitDir(context.configRoot, plugin);
   const message = `Back to managed by ${owner}: files as ${bundled ? 'Pane ships them' : sourceLabel(management.source) ?? 'the source has them'}`;
-  // Saves since the last commit (an edit outside Pane) are kept in the history first.
-  await commitAll(context, plugin, `Your changes to ${plugin} before going back to the original`);
+  // Saves since the last commit (an edit outside Pane) are kept in the history first; when they
+  // can't be, nothing goes back (review MF-2).
+  try { await commitChanges(context, plugin, `Your changes to ${plugin} before going back to the original`); }
+  catch (error) {
+    throw historyFailed(plugin, context, error, `${plugin} didn't go back: your latest changes would have been lost`, 'Check that the folder can be written, then try again. Your copy is as it was.');
+  }
   const run = forkGit(context, gitDir, plugin);
   const installed = await present(gitDir) && await run(['rev-parse', '--verify', '-q', INSTALLED_REF]).then(() => true, () => false);
   if (bundled) {
@@ -196,9 +226,15 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
     throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back ${plugin} as ${owner} installed it: its files don't match the install receipt. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
   }
   if (await present(gitDir)) {
-    await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, pluginRoot(context.configRoot, plugin))]);
-    await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
-    await run(['update-ref', INSTALLED_REF, 'HEAD']);
+    try {
+      await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, pluginRoot(context.configRoot, plugin))]);
+      await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
+      await run(['update-ref', INSTALLED_REF, 'HEAD']);
+    } catch (error) {
+      // Undo, as above: the fork's last commit is your copy, so going back never outruns its history.
+      await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
+      throw historyFailed(plugin, context, error, `${plugin} didn't go back`, 'Check that the folder can be written, then try again. Your copy is as it was.');
+    }
   }
 }
 

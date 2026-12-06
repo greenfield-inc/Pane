@@ -45,7 +45,7 @@ import {
 import { agentFarmReason, checkRelative, writeAtomic } from './profileEditor';
 import { classifyPlugin, ensureFork, forkGitDir, forkPristine, repairFork, type GitRunner } from './pluginManagement';
 import { migrationRan, recordMigration } from './pluginMigrationState';
-import { commitAll, installedMessage, recordInstalled } from './pluginFork';
+import { commitSynced, installedMessage, recordInstalled } from './pluginFork';
 import { readProfileSync, writeProfileSync, type ProfileSyncFileData } from './profileSyncFile';
 
 const gzip = promisify(zlib.gzip);
@@ -810,8 +810,8 @@ export class ProfileSyncHost {
       const here = await this.contents(plugin).catch(() => undefined);
       if (here && packHash('saved', here.files, {}) === packHash('saved', files, {})) {
         await this.startForkHere(plugin, record, current);
-        const kept = await this.replaceLive(plugin, record, { movePlugin: false, overrides }, async () => undefined);
-        await this.keepInHistory(plugin, record, from);
+        const kept = await this.replaceWithHistory(plugin, record, { movePlugin: false, overrides }, from, async () => undefined);
+        await this.forkIfMissing(plugin, record);
         return kept;
       }
     }
@@ -819,7 +819,7 @@ export class ProfileSyncHost {
     if (record.state === 'saved') {
       const source = await this.stagePack(plugin, files, transferId);
       await this.startForkHere(plugin, record, current);
-      result = await this.replaceLive(plugin, record, { movePlugin: true, overrides }, async () => {
+      result = await this.replaceWithHistory(plugin, record, { movePlugin: true, overrides }, from, async () => {
         await this.installStaged(plugin, source);
         // Pane's own files, which Agent Farm's install leaves out.
         for (const [file, content] of Object.entries(files)) {
@@ -830,7 +830,7 @@ export class ProfileSyncHost {
       if (!BUNDLED.includes(plugin)) throw new PaneError('PROFILE_SYNC_DAMAGED', `${plugin} arrived as Pane's own version, but it isn't a plugin that ships with Pane, so nothing was changed.`, 'Sync profiles again.');
       const installed = (await this.receipts(new Set([plugin])))?.names.includes(plugin) === true;
       const reinstall = await this.isYours(plugin, current) || !installed;
-      result = await this.replaceLive(plugin, record, { movePlugin: reinstall, overrides }, async () => {
+      result = await this.replaceWithHistory(plugin, record, { movePlugin: reinstall, overrides }, from, async () => {
         if (!reinstall) return;
         try { await reinstallBundledPlugin(this.options.paneDir, plugin, this.bundle(), this.options.run); }
         catch (error) {
@@ -840,7 +840,7 @@ export class ProfileSyncHost {
         }
       });
     }
-    await this.keepInHistory(plugin, record, from);
+    await this.forkIfMissing(plugin, record);
     const here = await this.contents(plugin).catch(() => undefined);
     if (here && packHash(record.state, here.files, here.overrides) !== record.hash) {
       console.warn(`[ProfileSync] ${plugin} was installed, but its files here hash differently from the save; the next sync records the difference.`);
@@ -873,11 +873,28 @@ export class ProfileSyncHost {
    * pack's checksums in plugin.yaml included; the next save here drops them), so they still match
    * their receipt.
    */
-  private async keepInHistory(plugin: string, record: ProfileSyncRecord, from: string | undefined): Promise<void> {
-    if (record.state === 'deleted') return;
-    const context = this.forkContext();
-    if (await present(forkGitDir(this.configRoot, plugin))) await commitAll(context, plugin, `Synced from ${from || record.machine}`);
-    else if (record.managedBy === 'me') await ensureFork(context, plugin, managementOf(record));
+  /**
+   * replaceLive, with the save kept in the fork's history as part of it (P-2): the commit lands
+   * before the record says the save is here, and goes again if the save is rolled back. A commit
+   * that fails fails the save, so the next sync applies it again, commit and all (review MF-2).
+   */
+  private async replaceWithHistory(plugin: string, record: ProfileSyncRecord, options: { movePlugin: boolean; overrides: Record<string, Buffer> }, from: string | undefined, change: () => Promise<void>): Promise<ProfileSyncApplyResult> {
+    let undo: (() => Promise<void>) | undefined;
+    try {
+      return await this.replaceLive(plugin, record, options, async () => {
+        await change();
+        if (record.state !== 'deleted') undo = await commitSynced(this.forkContext(), plugin, `Synced from ${from || record.machine}`);
+      });
+    } catch (error) {
+      await undo?.().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** A plugin that became yours elsewhere starts its history here, from the save's files. */
+  private async forkIfMissing(plugin: string, record: ProfileSyncRecord): Promise<void> {
+    if (record.state === 'deleted' || record.managedBy !== 'me' || await present(forkGitDir(this.configRoot, plugin))) return;
+    await ensureFork(this.forkContext(), plugin, managementOf(record));
   }
 
   /**

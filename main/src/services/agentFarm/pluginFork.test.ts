@@ -8,7 +8,7 @@ import { PaneError } from '../../../../shared/paneError';
 import { sourceLabel } from '../../../../shared/types/pluginManagement';
 import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm, runAgentFarm, type AgentFarmRunner } from './bundledAgentFarm';
 import { INSTALLED_REF, PROFILE_MANAGED_BY_PLUGIN } from './pluginFork';
-import { forkGitDir, runGit } from './pluginManagement';
+import { forkGitDir, runGit, type GitRunner } from './pluginManagement';
 import { ProfileEditor } from './profileEditor';
 import { ProfileSyncHost, runProfileSyncCommand } from './profileSync';
 import { ProfileSyncCoordinator, type ProfileSyncPeer } from './profileSyncCoordinator';
@@ -98,12 +98,13 @@ interface Computer {
   editor: ProfileEditor;
 }
 
-function computer(name: string, id: string, paneDir = tempDir(), run?: AgentFarmRunner): Computer {
-  const host = new ProfileSyncHost({ paneDir, machine: () => id, name: () => name, bundle, run });
+function computer(name: string, id: string, paneDir = tempDir(), run?: AgentFarmRunner, git?: GitRunner): Computer {
+  const host = new ProfileSyncHost({ paneDir, machine: () => id, name: () => name, bundle, run, git });
   const editor = new ProfileEditor({
     paneDir,
     machine: () => name,
     bundle,
+    git,
     exclusive: (plugin, work) => host.exclusive(plugin, work),
     steady: work => host.steady(work),
     classify: () => host.migrate(),
@@ -129,6 +130,13 @@ async function syncRound(here: Computer, others: Computer[]): Promise<void> {
 }
 
 const OVERSEER = 'agents/overseer.md';
+
+/** Git as Pane runs it, except that a fork's ordinary commits fail while `broken.commit` is set (an unwritable Git folder). */
+function breakableGit(broken: { commit: boolean }): GitRunner {
+  return (args, options) => broken.commit && args.includes('commit') && !args.includes('--allow-empty')
+    ? Promise.reject(new Error('fatal: Unable to create index.lock: Permission denied'))
+    : runGit(args, options);
+}
 
 describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { timeout: 120_000 }, () => {
   it('a plugin installed from its source after the management pass is read-only before any refresh classifies it (review MF-1)', async () => {
@@ -312,6 +320,82 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     expect(overview.error).toBeUndefined();
     expect(overview.plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('me');
     expect(readFileSync(path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra', OVERSEER), 'utf8')).toContain('Marker: FROM-B');
+  });
+
+  it('a save whose commit fails is not kept, leaves nothing staged, and the next save commits only itself (review MF-2)', async () => {
+    const { checkout } = await publishOrchestra();
+    const broken = { commit: false };
+    const a = computer('studio', 'a-id', tempDir(), undefined, breakableGit(broken));
+    await installOrchestra(a.paneDir, checkout);
+    await a.host.migrate();
+    await a.editor.fork('orchestra');
+    const root = path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra');
+    const history = fork(a.paneDir, 'orchestra');
+    const before = readFileSync(path.join(root, OVERSEER), 'utf8');
+
+    broken.commit = true;
+    await expect(a.editor.save('orchestra', [{ path: OVERSEER, content: before.replace('Marker: APPLE', 'Marker: LOST') }]))
+      .rejects.toMatchObject({ code: 'PROFILE_HISTORY_FAILED' });
+    expect(readFileSync(path.join(root, OVERSEER), 'utf8')).toBe(before);
+    expect((await history(['diff', '--cached', '--name-only'])).trim()).toBe('');
+
+    broken.commit = false;
+    const skill = 'skills/triage/SKILL.md';
+    await a.editor.save('orchestra', [{ path: skill, content: readFileSync(path.join(root, skill), 'utf8').replace('Triage.', 'Triage, kept.') }]);
+    expect((await history(['show', '--name-only', '--format=%s', 'HEAD'])).trim().split('\n')).toEqual([`Edit ${skill}`, '', skill]);
+  });
+
+  it('Go back stops, files as they were, when your latest changes can\'t be kept in the history first (review MF-2)', async () => {
+    const { checkout } = await publishOrchestra();
+    const broken = { commit: false };
+    const a = computer('studio', 'a-id', tempDir(), undefined, breakableGit(broken));
+    await installOrchestra(a.paneDir, checkout);
+    await a.host.migrate();
+    await a.editor.fork('orchestra');
+    const root = path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra');
+    // An edit outside Pane, not yet in the history.
+    const outside = readFileSync(path.join(root, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: OUTSIDE');
+    writeFileSync(path.join(root, OVERSEER), outside);
+
+    broken.commit = true;
+    await expect(a.editor.returnToSource('orchestra')).rejects.toMatchObject({ code: 'PROFILE_HISTORY_FAILED' });
+    expect(readFileSync(path.join(root, OVERSEER), 'utf8')).toBe(outside);
+    expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.managedBy).toBe('me');
+
+    broken.commit = false;
+    await a.editor.returnToSource('orchestra');
+    expect(await fork(a.paneDir, 'orchestra')(['log', '--format=%s'])).toContain('Your changes to orchestra before going back to the original');
+  });
+
+  it('a synced save whose history commit fails isn\'t recorded as here, and the next round applies it, commit and all (review MF-2)', async () => {
+    const { checkout } = await publishOrchestra();
+    const broken = { commit: false };
+    const a = computer('studio', 'a-id', tempDir(), undefined, breakableGit(broken));
+    const b = computer('laptop', 'b-id');
+    await installOrchestra(a.paneDir, checkout);
+    await installOrchestra(b.paneDir, checkout);
+    await a.host.migrate();
+    await b.host.migrate();
+    await a.editor.fork('orchestra');
+    await syncRound(a, [b]);
+    const bRoot = path.join(agentFarmConfigRoot(b.paneDir), 'plugins', 'orchestra');
+    await b.editor.save('orchestra', [{ path: OVERSEER, content: readFileSync(path.join(bRoot, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: FROM-B') }]);
+    const saved = (await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.orchestra;
+    const aRoot = path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra');
+    const history = fork(a.paneDir, 'orchestra');
+    const head = (await history(['rev-parse', 'HEAD'])).trim();
+
+    broken.commit = true;
+    await syncRound(a, [b]).catch(() => undefined);
+    expect(readFileSync(path.join(aRoot, OVERSEER), 'utf8')).toContain('Marker: APPLE');
+    expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.hash).not.toBe(saved.hash);
+    expect((await history(['rev-parse', 'HEAD'])).trim()).toBe(head);
+
+    broken.commit = false;
+    await syncRound(a, [b]);
+    expect(readFileSync(path.join(aRoot, OVERSEER), 'utf8')).toContain('Marker: FROM-B');
+    expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.hash).toBe(saved.hash);
+    expect((await history(['log', '-1', '--format=%s'])).trim()).toBe('Synced from laptop');
   });
 
   it('two linked computers: a fork on A is managed by you on B after one round, and B\'s edit lands in A\'s history as Synced from B', async () => {
