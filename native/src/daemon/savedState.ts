@@ -1,6 +1,6 @@
 import { dehydrate, hashKey, hydrate, type DehydratedState, type Query, type QueryClient } from '@tanstack/react-query';
 
-import { hostIdHash } from '@/auth/hosts';
+import { keepMachineFiles, machineFileName, type SavedStateFiles } from './machineFiles';
 
 /** A saved file with any other version is discarded. */
 const VERSION = 1;
@@ -26,24 +26,8 @@ const SAVED_CHANNELS = new Set([
 /** Lists kept for the Panes and Sessions read most recently: their tabs, and a Session's name and members. */
 const RECENT_CHANNELS = new Set(['panels:list', 'orchestration-sessions:get']);
 
-/** Files by name, one per machine; the name carries nothing of the machine's token. */
-export interface SavedStateFiles {
-  read(name: string): string | null;
-  write(name: string, text: string): void;
-  remove(name: string): void;
-  /** Every saved file's name. */
-  list(): string[];
-}
-
-/** A machine's file: named by a hash of its id, so nothing of its token is in the name. */
-export const machineFileName = (machineId: string) => `${hostIdHash(machineId)}.json`;
+export { keepMachineFiles, machineFileName, type SavedStateFiles };
 const fileName = machineFileName;
-
-/** Deletes every file in `files` that belongs to none of `machineIds`. */
-export function keepMachineFiles(files: SavedStateFiles, machineIds: readonly string[]) {
-  const kept = new Set(machineIds.map(fileName));
-  for (const name of files.list()) if (!kept.has(name)) files.remove(name);
-}
 
 /**
  * Keeps each machine's last-known lists on the phone, so a launch, a return or a switch paints

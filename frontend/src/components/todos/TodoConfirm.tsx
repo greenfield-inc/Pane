@@ -93,7 +93,7 @@ export function TodoConfirm({ request, onCancel, onConfirm }: TodoConfirmProps) 
       aria-describedby="todo-confirm-body"
       data-todos-confirm
       data-testid="todo-confirm"
-      className="fixed z-50 rounded-xl border border-border-primary bg-surface-primary px-3.5 py-3 text-[12.5px] text-text-primary shadow-modal"
+      className="pane-glass fixed z-50 px-3.5 py-3 text-[12.5px] text-text-primary"
       style={{ top, right, width: WIDTH }}
     >
       <h3 id="todo-confirm-title" className="mb-1.5 text-[13.5px] font-semibold">{copy.title}</h3>

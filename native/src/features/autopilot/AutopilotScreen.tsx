@@ -110,7 +110,7 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
           ) : null}
           <AutopilotMark size={30} />
           <Text variant="title" accessibilityRole="header" numberOfLines={1} style={styles.fill}>Autopilot</Text>
-          {current ? <MachineBadge machine={current} full /> : null}
+          {current ? <MachineBadge machine={current} /> : null}
           {/* r4/J24: turning Sentinel on starts Autopilot, so it is here before Start too. */}
           {snapshot?.enabled && snapshot.state === 'stopped' ? <SentinelToggle snapshot={snapshot} /> : null}
         </View>
@@ -266,10 +266,11 @@ function ItemCards({ content }: { content: string }) {
 }
 
 function ChatCard({ notifyId, items }: { notifyId: string; items: readonly NotifyItem[] | undefined }) {
-  const answer = useDecisionAnswer(notifyId);
+  const item = items?.find(candidate => candidate.id === notifyId);
+  const answer = useDecisionAnswer(notifyId, item);
   return (
     <SkeletonSwap loading={!items} skeleton={<DecisionCardSkeleton testID="autopilot-card-skeleton" />}>
-      <DecisionCard notifyId={notifyId} item={items?.find(item => item.id === notifyId)} variant="chat" answer={answer} onOpen={() => openAutopilotItem(notifyId)} />
+      <DecisionCard notifyId={notifyId} item={item} variant="chat" answer={answer} onOpen={() => openAutopilotItem(notifyId)} />
     </SkeletonSwap>
   );
 }

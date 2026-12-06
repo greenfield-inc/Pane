@@ -167,7 +167,7 @@ test.describe('Smoke Tests', () => {
 
     await clickDomNode(page.getByRole('menuitem', { name: 'Project Settings' }));
 
-    await expect(page.getByText('Project Settings')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('heading', { name: 'Project Settings' })).toBeVisible({ timeout: 5000 });
     await expect(page.getByText('Worktree Folder')).toBeVisible();
 
     const worktreeFolderInput = page.getByPlaceholder('worktrees');

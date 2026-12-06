@@ -1,5 +1,5 @@
 import type { ProjectEnvVar } from './projectEnvVars';
-import type { NotifyChoice, NotifySubQuestion } from './notify';
+import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
 import type { RunpaneAgent } from './generatedRunpaneContract';
 import type { RemoteDaemonExecutableHealth } from './remoteDaemon';
@@ -1462,6 +1462,8 @@ export interface RunpaneReportRequest {
   choices?: NotifyChoice[];
   /** `--state blocked` only, instead of choices: 2 to 4 questions, each with its own buttons. */
   questions?: NotifySubQuestion[];
+  /** `--state blocked` only: the card's small text (`--headline`, `--subhead`). */
+  compact?: NotifyCompact;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }

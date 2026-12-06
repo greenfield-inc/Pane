@@ -20,8 +20,8 @@ export function defineWidgetBackgroundTask(refresh: () => Promise<void>): void {
 }
 
 /**
- * Registers the task while a Pane widget is placed and removes it when none is, so a phone
- * without a widget is never woken for one.
+ * Registers the task while a Pane widget is placed, or Pane is on a paired Apple Watch, and
+ * removes it otherwise, so a phone with neither is never woken for one.
  */
 export async function syncWidgetBackgroundTask(placed: boolean): Promise<void> {
   try {

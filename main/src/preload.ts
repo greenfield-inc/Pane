@@ -10,6 +10,7 @@ import type { RestartToUpdateSource, RestartToUpdateState, UpdateRestoreResult }
 import { contextBridge, ipcRenderer } from 'electron';
 import { createPreferencesApi } from '../../shared/types/preferences';
 import { isDaemonOwnedChannel } from '../../shared/types/daemon';
+import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
 import type { ProfileSyncStatus } from '../../shared/types/profileSync';
 import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
@@ -541,6 +542,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   appearanceSnapshot: decodeAppearanceSnapshotArg(process.argv),
   // The chat this launch reopens, drawn in the window's first frame (frontend/index.html).
   launchChat: decodeLaunchChatArg(process.argv),
+  // This launch plays the first-launch animation (main decided; frontend/index.html puts up its ground).
+  launchIntro: process.argv.includes(LAUNCH_INTRO_ARG),
   setTitleBarOverlay: (colors: WindowControlsOverlayColors): Promise<IPCResponse> =>
     invokeIpc('window:set-title-bar-overlay', colors),
   setBackgroundColor: (payload: { theme: ThemeChoice; color: string }): Promise<IPCResponse> =>

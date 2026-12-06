@@ -279,12 +279,12 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
               <div className="mb-2 text-sm font-medium leading-5"><TextBone text="Repository" /></div>
               <div className="flex h-[38px] items-center rounded border border-border-primary px-3"><Bone className="h-3.5 w-36" /></div>
             </div>
-            <div className="border-b border-border-primary px-6 pb-5 pt-6">
+            <div className="pane-glass-divider border-b border-border-primary px-6 pb-5 pt-6">
               <div className="mb-2 flex items-center gap-2 text-sm font-medium leading-5"><Bone className="h-4 w-4" /><TextBone text="Base Branch" /></div>
               <div className="flex h-[38px] items-center gap-2 rounded-md border border-border-primary px-3"><Bone className="h-4 w-4 shrink-0" /><Bone className="h-3.5 w-28" /></div>
               <p className="mt-2 text-xs"><TextBone text="Remote branches will automatically track the remote for git pull/push." /></p>
             </div>
-            <div className="border-b border-border-primary px-6 pb-5 pt-6">
+            <div className="pane-glass-divider border-b border-border-primary px-6 pb-5 pt-6">
               <div className="mb-2 text-sm font-medium leading-5"><TextBone text="Pane Name" /></div>
               <div className="h-[38px] rounded-input border border-border-primary" />
             </div>

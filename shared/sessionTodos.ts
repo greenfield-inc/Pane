@@ -1,7 +1,7 @@
-import type { NotifyItem } from '../../../../shared/types/notify';
-import { isOpenTodoState, type TodoListRow } from '../../../../shared/types/todos';
-import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { machineOfItem, todoKey, todoKeyOfItem, todoKeyOfRow, type TodoKey } from '../../../../shared/todoKey';
+import type { NotifyItem } from './types/notify';
+import { isOpenTodoState, type TodoListRow } from './types/todos';
+import { LOCAL_MACHINE_ID } from './types/machineConnections';
+import { machineOfItem, todoKey, todoKeyOfItem, todoKeyOfRow, type TodoKey } from './todoKey';
 
 /**
  * A Session's to-dos (T-22, T-23): the top-level to-dos it requested (its orchestrator created them), or, for a

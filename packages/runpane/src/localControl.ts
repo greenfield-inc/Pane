@@ -4126,7 +4126,7 @@ export async function runReport(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   const summaryPath = parsed.summaryFile !== undefined && parsed.summaryFile !== '-'
     ? path.resolve(parsed.summaryFile)
     : undefined;
-  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions);
+  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions, { headline: parsed.notifyHeadline, subhead: parsed.notifySubhead });
   const result = await invokeDaemon('runpane:report', [{
     ...identity,
     state: parsed.reportState,

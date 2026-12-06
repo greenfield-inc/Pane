@@ -148,10 +148,13 @@ test('All machines lists every machine\'s rows, one project per repository, and 
 
   await expect(page.getByTestId('all-machines-project')).toHaveCount(4);
   // acme-web is open on studio-mac and build-box: one project, each Pane with its machine.
-  await expect(projectRows(page, 'acme-web')).toHaveText([/fix-checkout-race.*S$/, /add-dark-mode.*S$/, /load-test-checkout.*B$/]);
+  // A row names its machine to screen readers; on screen its tint shows it (D-41).
+  expect(await projectRows(page, 'acme-web').locator('[data-row-open]').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))))
+    .toEqual(['fix-checkout-race on studio-mac', 'add-dark-mode on studio-mac', 'load-test-checkout on build-box']);
   await expect(page.getByRole('button', { name: 'fix-checkout-race on studio-mac' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'load-test-checkout on build-box' })).toBeVisible();
-  await expect(page.getByTestId('all-machines-session-row')).toHaveText([/Spring sale launch.*2.*S$/, /Backup rotation.*1.*B$/]);
+  await expect(page.getByTestId('all-machines-session-row')).toHaveText([/Spring sale launch.*2$/, /Backup rotation.*1$/]);
+  await expect(page.getByRole('button', { name: 'Session Backup rotation on build-box' })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'travel-laptop went offline at 9:14' })).toContainText('Its rows are from then.');
   await expect(page.getByRole('button', { name: 'trip-notes on travel-laptop' })).toBeVisible();
   expect(await (await mock(page)).evaluate(api => api.getPreferences().sidebar_all_machines)).toBe('true');
@@ -199,7 +202,7 @@ test('All machines shows each machine\'s own Session activity, and an offline ma
   const offline = machines.map(machine => machine.id === 'build' ? { ...machine, status: 'offline' as const, offlineSince: new Date(Date.now() - 60_000).toISOString() } : machine);
   await (await mock(page)).evaluate((api, list) => api.emitMachineEvent({ type: 'machines', machines: list }), offline);
   await expect(icon('Backup rotation')).toHaveAttribute('data-state', 'idle');
-  await expect(sessionRows(page).filter({ hasText: 'Backup rotation' }).getByTestId('machine-mark')).toHaveAttribute('data-presence', 'pulsing');
+  await expect(sessionRows(page).filter({ hasText: 'Backup rotation' })).toHaveAttribute('data-machine-presence', 'pulsing');
   await page.screenshot({ path: testInfo.outputPath('j13-all-machines-offline.png') });
 });
 
@@ -218,7 +221,8 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline briefly
   } } } });
   await page.setViewportSize({ width: 1280, height: 900 });
   const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`offline-${name}-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
-  const names = () => sessionRows(page).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')));
+  // Which Sessions are listed where, whatever their machine's outage adds to the label.
+  const names = () => sessionRows(page).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')?.replace(/, (reconnecting|offline)$/, '')));
   const everySession = ['Session Spring sale launch on studio-mac', 'Session Backup rotation on build-box', 'Session Key rotation on build-box', 'Session Nightly builds on build-box'];
   await expect.poll(names).toEqual(everySession);
   const buildOffline = async (minutes: number) => {
@@ -233,13 +237,15 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline briefly
   const banner = page.getByRole('status').filter({ hasText: 'build-box went offline' });
   const line = page.getByTestId('all-machines-away');
 
-  // A brief outage: every row where it was, the machine's mark pulsing, and no banner.
+  // A brief outage: every row where it was, the machine's edge bar pulsing, and no banner.
   await buildOffline(1);
-  await expect(row('Backup rotation').getByRole('img', { name: 'on build-box, reconnecting', exact: true })).toBeVisible();
-  await expect(row('Backup rotation').getByTestId('machine-mark')).toHaveAttribute('data-presence', 'pulsing');
+  await expect(row('Backup rotation').getByRole('button', { name: 'Session Backup rotation on build-box, reconnecting', exact: true })).toBeVisible();
+  await expect(row('Backup rotation')).toHaveAttribute('data-machine-presence', 'pulsing');
   expect(await names()).toEqual(everySession);
   await expect(banner).toHaveCount(0);
   await expect(line).toHaveCount(0);
+  // The actions button takes its place once the row is hovered.
+  await row('Backup rotation').hover();
   await row('Backup rotation').getByRole('button', { name: 'Actions for Backup rotation' }).hover();
   await expect(page.getByRole('tooltip')).toHaveText('build-box · Linux · reconnecting');
   await page.mouse.move(600, 400);
@@ -247,7 +253,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline briefly
 
   // Past five minutes it reads offline, with the banner that says since when.
   await buildOffline(6);
-  await expect(row('Backup rotation').getByRole('img', { name: 'on build-box, offline', exact: true })).toBeVisible();
+  await expect(row('Backup rotation').getByRole('button', { name: 'Session Backup rotation on build-box, offline', exact: true })).toBeVisible();
   await expect(banner).toBeVisible();
   expect(await names()).toEqual(everySession);
 
@@ -276,7 +282,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline briefly
   await (await mock(page)).evaluate((api, next) => api.emitMachineEvent({ type: 'machines', machines: next }), fleet);
   await expect(line).toHaveCount(0);
   await expect.poll(names).toEqual(everySession);
-  await expect(row('Backup rotation').getByTestId('machine-mark')).toHaveAttribute('data-presence', 'solid');
+  await expect(row('Backup rotation')).not.toHaveAttribute('data-machine-presence');
   await shot('4-reconnected');
 
   // Away a second time, it starts folded again.
@@ -339,7 +345,8 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline for 15 
   } } } });
   await page.setViewportSize({ width: 1280, height: 900 });
   const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`offline-panes-${name}-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
-  const names = (projectName: string) => projectRows(page, projectName).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')));
+  // Which Panes are listed where, whatever their machine's outage adds to the label.
+  const names = (projectName: string) => projectRows(page, projectName).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')?.replace(/, (reconnecting|offline)$/, '')));
   const everyPane = {
     'acme-web': ['fix-checkout-race on studio-mac', 'add-dark-mode on studio-mac', 'load-test-checkout on build-box', 'perf-baseline on build-box'],
     infra: ['terraform-upgrade on build-box', 'rotate-keys on build-box'],
@@ -362,7 +369,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline for 15 
 
   // Offline for under fifteen minutes: every Pane where it was, and no line.
   await buildOffline(6);
-  await expect(projectRows(page, 'acme-web').filter({ hasText: 'load-test-checkout' }).getByRole('img', { name: 'on build-box, offline', exact: true })).toBeVisible();
+  await expect(projectRows(page, 'acme-web').filter({ hasText: 'load-test-checkout' }).getByRole('button', { name: 'load-test-checkout on build-box, offline', exact: true })).toBeVisible();
   await inPlace();
   await expect(lines).toHaveCount(0);
 
@@ -408,7 +415,7 @@ const ink = (name: Locator) => name.evaluate((element) => {
   return { color: style.color, weight: style.fontWeight, opacity };
 });
 
-for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed the same on every machine, and an offline machine dims its mark, not its rows (${scheme})`, async ({ page }, testInfo) => {
+for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed the same on every machine, and an offline machine dims its edge bar, not its rows (${scheme})`, async ({ page }, testInfo) => {
   const paused = { at: '2026-10-30T08:50:00Z', by: 'manual' };
   // A running and a paused Session and Pane on this computer, on build-box (online) and on travel-laptop
   // (offline for ten minutes: past reconnecting, and not yet long enough for its Sessions to fold).
@@ -431,6 +438,8 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed th
   const sessionRow = (name: string) => sessionRows(page).filter({ hasText: name });
   const paneRow = (name: string) => page.getByTestId('all-machines-pane-row').filter({ hasText: name });
   await page.setViewportSize({ width: 1280, height: 900 });
+  // Off the rows: a hovered row lifts its faint text (index.css).
+  await page.mouse.move(1200, 880);
   await expect(sessionRows(page)).toHaveCount(6);
   await expect(page.getByTestId('all-machines-pane-row')).toHaveCount(7);
   await page.screenshot({ path: testInfo.outputPath(`paused-and-offline-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
@@ -456,14 +465,15 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed th
   expect(await projectName('blog')).toEqual(await projectName('infra'));
   await expect(page.getByRole('button', { name: 'Collapse project blog' }).getByTestId('machine-mark')).toHaveAttribute('data-presence', 'dimmed');
 
-  // Offline is said by the machine's mark: dimmed, and named so in its label and tooltip.
+  // Offline is said by the machine's edge bar: dimmed, and named so in the row's label and tooltip.
   for (const row of [sessionRow('Trip planning'), sessionRow('Paused on travel'), paneRow('trip-notes'), paneRow('old-drafts')]) {
-    await expect(row.getByTestId('machine-mark')).toHaveAttribute('data-presence', 'dimmed');
-    await expect(row.getByRole('img', { name: 'on travel-laptop, offline', exact: true })).toBeVisible();
+    await expect(row).toHaveAttribute('data-machine-presence', 'dimmed');
+    await expect(row.getByRole('button', { name: /on travel-laptop, offline/ }).first()).toBeVisible();
   }
   for (const row of [sessionRow('Backup rotation'), sessionRow('Paused on build'), sessionRow('Paused here'), paneRow('rotate-keys')]) {
-    await expect(row.getByTestId('machine-mark')).toHaveAttribute('data-presence', 'solid');
+    await expect(row).not.toHaveAttribute('data-machine-presence');
   }
+  await sessionRow('Trip planning').hover();
   await sessionRow('Trip planning').getByRole('button', { name: 'Actions for Trip planning' }).hover();
   await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
 });
@@ -473,7 +483,7 @@ test('a row on a read-only machine, which has no actions button, still names its
   await openAllMachines(page, 'light', { extra: { machineConnections: { machines: watched, reads } } });
   const row = page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' });
   await expect(row).toContainText('Read only');
-  await row.getByRole('img', { name: 'on travel-laptop, offline', exact: true }).hover();
+  await row.getByText('Read only').hover();
   await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
 });
 
@@ -487,7 +497,7 @@ test('with Profiles off, a Session row keeps its activity icon after the chevron
   expect(name.x - (toggle.x + toggle.width)).toBe(6 + 12 + 6);
 });
 
-test('a Session row shows its avatar at the row\'s padding, and while it works a spinner before its count and machine mark (T-63, J18)', async ({ page }, testInfo) => {
+test('a Session row shows its avatar at the row\'s padding, and while it works a spinner before its count, then its machine mark, which its actions replace on hover (T-63, J18, D-526)', async ({ page }, testInfo) => {
   const withProfile = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
     { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' } },
   ] } } } };
@@ -516,13 +526,16 @@ test('a Session row shows its avatar at the row\'s padding, and while it works a
   ), { 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } });
   const spinner = row.getByTestId('session-activity-icon');
   await expect(spinner).toHaveAttribute('data-state', 'working');
-  // The right side reads spinner, then the Pane count (or approvals badge), then the machine mark.
+  // The right side reads spinner, then the Pane count (or approvals badge), then the machine mark,
+  // last on the row; the row's actions button sits over the mark and shows in its place on hover (D-526).
   const spinnerBox = await layoutBox(spinner);
   const countBox = await layoutBox(row.getByTestId('session-approvals-slot'));
-  const markBox = await layoutBox(row.getByTestId('all-machines-mark-slot'));
+  const labelBox = await layoutBox(row.getByTestId('all-machines-machine-label'));
+  const actionsBox = await layoutBox(row.getByTestId('all-machines-row-actions'));
   await expect(row.getByTestId('session-approvals-slot')).toHaveText('1');
   expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(countBox.x);
-  expect(countBox.x + countBox.width).toBeLessThanOrEqual(markBox.x);
+  expect(countBox.x + countBox.width).toBeLessThanOrEqual(labelBox.x);
+  expect(actionsBox).toEqual(labelBox);
   expect(await offsets(row)).toEqual({ avatar: 8, name: 8 + 16 + 6 });
   await page.screenshot({ path: testInfo.outputPath('j18-all-machines-rows.png') });
 });
@@ -544,7 +557,128 @@ test('in All machines, Profiles is one sidebar item too: it opens the Profiles s
   await expect(page.getByTestId('profiles-view')).toHaveCount(0);
 });
 
-test('a working Session with approvals waiting reads spinner, badge, machine mark (T-63)', async ({ page }) => {
+for (const scheme of ['light', 'dark'] as const) {
+  test(`on hover, a working row's actions button sits after its spinner and its count, never over them, even with a one-digit count (T-63, ${scheme})`, async ({ page }, testInfo) => {
+    const working = { ...reads, build: { ...reads.build, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
+    await openAllMachines(page, scheme, { extra: { machineConnections: { machines, reads: working }, initialConfig: PROFILES_ON } });
+    const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+    const spinner = row.getByTestId('session-activity-icon');
+    await expect(spinner).toHaveAttribute('data-state', 'working');
+    await expect(row.getByTestId('session-approvals-slot')).toHaveText('1');
+    const actions = row.getByTestId('all-machines-row-actions');
+    await row.hover();
+    await expect(actions).toHaveCSS('opacity', '1');
+    await row.screenshot({ path: testInfo.outputPath(`row-working-hovered-${scheme}.png`) });
+    const spinnerBox = await layoutBox(spinner);
+    const countBox = await layoutBox(row.getByTestId('session-approvals-slot'));
+    const actionsBox = await layoutBox(actions);
+    expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(actionsBox.x);
+    expect(countBox.x + countBox.width).toBeLessThanOrEqual(actionsBox.x);
+    // The count stays readable on hover: nothing fades it out.
+    await expect(row.locator('.pane-row-trailing')).toHaveCSS('opacity', '1');
+  });
+}
+
+test('on hover, a row\'s actions button sits after its changed-profile dot, never over it (T-63)', async ({ page }) => {
+  const changed = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
+    { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ] } } } };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: changed }, initialConfig: PROFILES_ON } });
+  const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+  const dot = row.getByTestId('session-profile-changed');
+  await expect(dot).toBeVisible();
+  const actions = row.getByTestId('all-machines-row-actions');
+  await row.hover();
+  await expect(actions).toHaveCSS('opacity', '1');
+  const dotBox = await layoutBox(dot);
+  const actionsBox = await layoutBox(actions);
+  expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
+});
+
+// D-526: with Profiles on, a Session row isn't tinted and names its machine with its mark at the right
+// end, as in build 19; with Profiles off it is main's tinted row (#1901), unchanged.
+for (const scheme of ['light', 'dark'] as const) {
+  test(`with Profiles on, a Session row has no machine tint and shows its machine mark on the right, idle, working and hovered (T-63, D-526, ${scheme})`, async ({ page }, testInfo) => {
+    const working = { ...reads, build: { ...reads.build, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
+    await openAllMachines(page, scheme, { extra: { machineConnections: { machines, reads: working }, initialConfig: PROFILES_ON } });
+    const rows = sessionRows(page);
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) {
+      await expect(row).not.toHaveClass(/pane-machine-tint/);
+      await expect(row).not.toHaveAttribute('data-machine-run');
+      await expect(row).not.toHaveAttribute('style', /--pane-machine-tint/);
+      expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
+      await expect(row.getByTestId('machine-row-mark')).toBeVisible();
+    }
+    await expect(rows.filter({ hasText: 'Backup rotation' }).getByTestId('machine-row-mark')).toHaveAttribute('aria-label', 'on build-box');
+    // Idle, working, hovered and selected: the mark stays at the end until the actions take its place on hover.
+    const row = rows.filter({ hasText: 'Backup rotation' });
+    const mark = row.getByTestId('machine-row-mark');
+    await page.mouse.move(900, 600);
+    await row.screenshot({ path: testInfo.outputPath(`c-row-working-${scheme}.png`) });
+    await rows.filter({ hasText: 'Spring sale launch' }).screenshot({ path: testInfo.outputPath(`c-row-idle-${scheme}.png`) });
+    await row.hover();
+    await expect(mark).toBeHidden();
+    await expect(row.getByTestId('all-machines-row-actions')).toHaveCSS('opacity', '1');
+    await row.screenshot({ path: testInfo.outputPath(`c-row-hovered-${scheme}.png`) });
+    // Hover and selected use the sidebar's own shades, as the Sessions sidebar does.
+    await expect(row).toHaveClass(/hover:bg-surface-hover/);
+  });
+}
+
+// D-526 (M-1484): with Profiles on, Pane rows are untinted too, so nothing in the sidebar is tinted.
+for (const scheme of ['light', 'dark'] as const) {
+  test(`with Profiles on, a Pane row has no machine tint and shows its machine mark on the right, which its actions replace on hover (T-63, D-526, ${scheme})`, async ({ page }, testInfo) => {
+    await openAllMachines(page, scheme, { extra: { initialConfig: PROFILES_ON } });
+    const rows = page.getByTestId('all-machines-pane-row');
+    await expect(rows.first()).toBeVisible();
+    await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-tint')).toHaveCount(0);
+    for (const row of await rows.all()) {
+      await expect(row).not.toHaveAttribute('data-machine-run');
+      await expect(row).not.toHaveAttribute('style', /--pane-machine-tint/);
+      expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
+      await expect(row.getByTestId('machine-row-mark')).toHaveCount(1);
+    }
+    const row = rows.filter({ hasText: 'load-test-checkout' });
+    const mark = row.getByTestId('machine-row-mark');
+    await expect(mark).toHaveAttribute('aria-label', 'on build-box');
+    await page.mouse.move(900, 600);
+    await expect(mark).toBeVisible();
+    await row.hover();
+    await expect(mark).toBeHidden();
+    const actions = row.getByTestId('all-machines-row-actions');
+    await expect(actions).toHaveCSS('opacity', '1');
+    expect(await layoutBox(actions)).toEqual(await layoutBox(row.getByTestId('all-machines-machine-label')));
+    await expect(row).toHaveClass(/hover:bg-surface-hover/);
+    await page.screenshot({ path: testInfo.outputPath(`c-pane-rows-${scheme}.png`), clip: { x: 0, y: 200, width: 352, height: 460 } });
+    // The Pane rows under an open Session are untinted too.
+    await sessionRows(page).filter({ hasText: 'Spring sale launch' }).hover();
+    await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
+    const under = page.locator('[data-row-key]').filter({ has: sessionRows(page).filter({ hasText: 'Spring sale launch' }) }).getByTestId('all-machines-pane-row');
+    await expect(under).toHaveCount(2);
+    for (const nested of await under.all()) await expect(nested.getByTestId('machine-row-mark')).toHaveCount(1);
+    await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-tint')).toHaveCount(0);
+    await page.mouse.move(900, 600);
+    await page.screenshot({ path: testInfo.outputPath(`c-session-open-${scheme}.png`), clip: { x: 0, y: 200, width: 352, height: 300 } });
+  });
+}
+
+test('with Profiles off, Session and Pane rows are main\'s tinted rows, with no machine mark (T-63, D-526)', async ({ page }) => {
+  await openAllMachines(page);
+  for (const row of await page.getByTestId('all-machines-pane-row').all()) {
+    await expect(row).toHaveClass(/pane-machine-tint/);
+    await expect(row).toHaveAttribute('style', /--pane-machine-tint/);
+    await expect(row.getByTestId('all-machines-machine-label')).toHaveCount(0);
+  }
+  for (const row of await sessionRows(page).all()) {
+    await expect(row).toHaveClass(/pane-machine-tint/);
+    await expect(row).toHaveAttribute('style', /--pane-machine-tint/);
+    await expect(row).toHaveAttribute('data-machine-run', /.+/);
+    await expect(row.getByTestId('all-machines-machine-label')).toHaveCount(0);
+  }
+});
+
+test('a working Session with approvals waiting reads spinner, then badge, with its actions at the end (T-63)', async ({ page }) => {
   const working = { ...reads, local: { ...reads.local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
   const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
     { id: 'q-row', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's1', name: 'Spring sale launch' } }, state: 'waiting' as const, createdAt: Date.now() },
@@ -555,9 +689,10 @@ test('a working Session with approvals waiting reads spinner, badge, machine mar
   await expect(badge).toHaveText('1');
   const spinnerBox = await layoutBox(row.getByTestId('session-activity-icon'));
   const badgeBox = await layoutBox(badge);
-  const markBox = await layoutBox(row.getByTestId('all-machines-mark-slot'));
+  const actionsBox = await layoutBox(row.getByTestId('all-machines-row-actions'));
   expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(badgeBox.x);
-  expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(markBox.x);
+  expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(actionsBox.x);
+  expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(actionsBox.x + actionsBox.width);
 });
 
 test('switching to All machines opens no project, and what you open is remembered across a relaunch', async ({ page, browser }) => {
@@ -693,7 +828,8 @@ for (const scheme of ['light', 'dark'] as const) test(`one project row per repos
   await expect(projects.getByTestId('all-machines-project-machines').nth(2)).toHaveAccessibleName('On parsa-devbox');
 
   await projects.nth(0).getByRole('button', { name: 'Expand project acme-web' }).click();
-  await expect(projects.nth(0).getByTestId('all-machines-pane-row')).toHaveText([/fix-checkout-race.*S$/, /load-test-checkout.*B$/]);
+  expect(await projects.nth(0).getByTestId('all-machines-pane-row').locator('[data-row-open]').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')?.replace(/, (reconnecting|offline)$/, ''))))
+    .toEqual(['fix-checkout-race on studio-mac', 'load-test-checkout on build-box']);
   await page.screenshot({ path: testInfo.outputPath(`all-machines-repositories-${scheme}.png`) });
 });
 
@@ -867,6 +1003,10 @@ test('a Session on the machine the app is on reads like the Sessions sidebar: th
   const actions = page.getByRole('button', { name: 'Actions for Spring sale launch' });
   await actions.focus();
   await page.keyboard.press('Enter');
+  // With no pointer, the menu opens under the button, not in the window's corner.
+  const button = await actions.boundingBox();
+  const menu = await page.getByRole('menu').boundingBox();
+  expect(button && menu && Math.abs(menu.x - button.x) < 24 && Math.abs(menu.y - (button.y + button.height)) < 24).toBe(true);
   await page.getByRole('menuitem', { name: 'Turn on chat tabs' }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menuitem', { name: 'Turn on chat tabs' })).toHaveCount(0);
@@ -907,7 +1047,7 @@ test('a pinned Pane shows its pin at rest and sorts first in its project', async
     { build },
   ), { 'sessions:get-all-with-projects': { success: true, data: [project(1, 'acme-web', [pinned])] } });
 
-  await expect(projectRows(page, 'acme-web').first()).toHaveText(/load-test-checkout.*B$/);
+  await expect(projectRows(page, 'acme-web').first().getByRole('button', { name: /^load-test-checkout on build-box/ })).toBeVisible();
   await expect(projectRows(page, 'acme-web').first().getByRole('img', { name: 'Pinned' })).toBeVisible();
   await expect(projectRows(page, 'acme-web').getByRole('img', { name: 'Pinned' })).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath('all-machines-pinned-light.png') });
@@ -974,24 +1114,31 @@ for (const scheme of ['light', 'dark'] as const) test(`All machines shows the Au
   await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
 });
 
-// P6, journey 10: every row ends with an 18px letter mark on the machine's colour.
-for (const scheme of ['light', 'dark'] as const) test(`each row ends with an 18px letter mark that names its machine and OS (${scheme})`, async ({ page }, testInfo) => {
+// P6, journey 10, D-41/D-42: in All machines a row shows its machine as a tint, with no mark taking its width.
+for (const scheme of ['light', 'dark'] as const) test(`each row is tinted in its machine's colour, with its actions over its right end (${scheme})`, async ({ page }, testInfo) => {
   await openAllMachines(page, scheme);
   const tripNotes = page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' });
-  await expect(tripNotes.getByRole('img', { name: 'on travel-laptop, offline', exact: true })).toHaveText('T');
-  await expect(page.getByTestId('all-machines-session-row').getByTestId('machine-row-mark')).toHaveText(['S', 'B']);
-  // The mark and the actions button share one 18px box.
-  for (const box of [await tripNotes.getByTestId('all-machines-mark-slot').boundingBox(), await tripNotes.getByRole('button', { name: 'Actions for trip-notes' }).boundingBox()]) {
-    expect(box).toMatchObject({ width: 18, height: 18 });
-  }
-  // Project rows show one bare letter per machine.
+  await expect(page.getByTestId('all-machines-sidebar').getByTestId('machine-row-mark')).toHaveCount(0);
+  await expect(tripNotes).toHaveClass(/pane-machine-tint/);
+  // Each machine's rows are washed in its own tint, and the wash follows the theme.
+  const washes = await page.getByTestId('all-machines-session-row').evaluateAll(rows => rows.map(row => getComputedStyle(row, '::before').backgroundColor));
+  expect(new Set(washes).size).toBe(2);
+  for (const wash of washes) expect(wash).not.toBe('rgba(0, 0, 0, 0)');
+  // The actions button is 18px, over the row's right end, and shows on hover.
+  const actions = tripNotes.getByRole('button', { name: 'Actions for trip-notes' });
+  await expect(actions).toHaveCSS('opacity', '0');
+  await tripNotes.hover();
+  await expect(actions).toHaveCSS('opacity', '1');
+  expect(await actions.boundingBox()).toMatchObject({ width: 18, height: 18 });
+  // Project rows still show one bare letter per machine.
   await expect(page.getByTestId('all-machines-project-machines').first()).toHaveText('SB');
   await page.screenshot({ path: testInfo.outputPath(`p6-all-machines-${scheme}.png`), clip: { x: 0, y: 0, width: 720, height: 700 } });
 
-  // Focusing the box (Tab from the row reaches its actions button) names the machine and its OS.
-  await page.getByRole('button', { name: 'trip-notes on travel-laptop' }).focus();
+  // Focusing the actions button (Tab from the row) names the machine and its OS.
+  await page.mouse.move(600, 650);
+  await page.getByRole('button', { name: 'trip-notes on travel-laptop, offline' }).focus();
   await page.keyboard.press('Tab');
-  await expect(tripNotes.getByRole('button', { name: 'Actions for trip-notes' })).toBeFocused();
+  await expect(actions).toBeFocused();
   await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
   await page.screenshot({ path: testInfo.outputPath(`p6-all-machines-tooltip-${scheme}.png`), clip: { x: 0, y: 0, width: 720, height: 700 } });
 });
@@ -1017,12 +1164,12 @@ test('the switcher\'s pencil changes a machine\'s letter and colour on this comp
   await expect(popover).toHaveCount(0);
   await expect(page.getByRole('menu', { name: 'Agents run on' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('img', { name: 'on travel-laptop, offline', exact: true })).toHaveText('TL');
+  await expect(page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' })).toHaveAttribute('style', /--pane-machine-tint: var\(--color-machine-4\)/);
 
   // A relaunch on this computer keeps it; Reset to automatic brings back T.
   const relaunched = await browser.newPage();
   await openAllMachines(relaunched, 'light', { extra: { initialConfig: { appearanceMode: 'system', machineMarks: saved } } });
-  await expect(relaunched.getByRole('img', { name: 'on travel-laptop, offline', exact: true })).toHaveText('TL');
+  await expect(relaunched.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' })).toHaveAttribute('style', /--pane-machine-tint: var\(--color-machine-4\)/);
   await relaunched.getByRole('button', { name: 'Showing all machines. Switch machine' }).click();
   await relaunched.getByRole('menuitemradio', { name: /travel-laptop/ }).hover();
   await relaunched.getByRole('button', { name: 'Change the mark for travel-laptop' }).click();
@@ -1051,6 +1198,26 @@ test('typing a digit in the mark editor\'s letter field sets the mark instead of
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Showing all machines. Switch machine' })).toBeVisible();
   await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
+});
+
+test('the mark editor rings a colour another machine shows and names it, and still lets it be picked (D-46)', async ({ page }) => {
+  await openAllMachines(page);
+  await page.getByRole('button', { name: 'Showing all machines. Switch machine' }).click();
+  await page.getByRole('menuitemradio', { name: /travel-laptop/ }).hover();
+  await page.getByRole('button', { name: 'Change the mark for travel-laptop' }).click();
+  const popover = page.getByRole('dialog', { name: 'Mark for travel-laptop' });
+  // build-box's colour says whose it is, in its name and its tooltip; travel-laptop's own does not.
+  const taken = popover.getByRole('radio', { name: /, used by B$/ });
+  await expect(taken).toHaveCount(1);
+  await expect(taken).toHaveAttribute('title', 'Used by B');
+  await expect(taken).toHaveAttribute('aria-checked', 'false');
+  await expect(popover.getByRole('radio', { checked: true })).not.toHaveAccessibleName(/used by/);
+  await expect(popover.getByTestId('machine-mark-used')).toHaveText('Ringed: used by another machine');
+  // Picking it anyway is allowed: the list settles the clash (a pick keeps its colour over an automatic one).
+  const color = (await taken.getAttribute('aria-label'))?.split(',')[0] ?? '';
+  await taken.click();
+  await expect(popover.getByRole('radio', { name: color, exact: true })).toHaveAttribute('aria-checked', 'true');
+  expect(await (await mock(page)).evaluate(api => api.getConfig().machineMarks ?? null)).toEqual({ 'travel-laptop': { color } });
 });
 
 // P6, journey 9: machines by key.

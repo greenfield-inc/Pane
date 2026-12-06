@@ -16,9 +16,9 @@ import { MachineMark } from '@/features/machines/MachineMark';
 import { Notice } from '@/features/panes/PaneKit';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { scaleBox, useTheme } from '@/theme';
-import { Icon, SkeletonSwap, Text } from '@/ui';
+import { GroupedRow, Icon, SkeletonSwap, Text } from '@/ui';
 
-import { Card, CardSkeleton, EmptyCard, RowDivider, STALE_OPACITY } from './BoardRows';
+import { Card, CardSkeleton, EmptyCard, STALE_OPACITY } from './BoardRows';
 import { historyTabLabel } from './historyLabel';
 import { todayBuckets } from './statusBoard';
 import { useHomeFeeds } from './useHomeData';
@@ -123,7 +123,7 @@ export function HistoryScreen() {
                 : undefined;
               const refused = tab === 'stale' ? archiving.failed.get(row.key) : undefined;
               return (
-                <View key={row.key}>
+                <GroupedRow key={row.key} index={index} count={group.rows.length}>
                 <HistoryRow
                   id={row.item.id}
                   title={title}
@@ -132,7 +132,6 @@ export function HistoryScreen() {
                   spoken={[title, detail, time, machine?.name].filter(Boolean).join(', ')}
                   done={tab === 'done'}
                   dimmed={row.stale}
-                  divided={index > 0}
                   machine={machine ? <MachineMark os={machine.os} slot={machine.slot} state={machine.state} size={12} /> : null}
                   onPress={() => openWaitingRow(row, tab === 'done' ? 'answered' : 'stale', here.profile.id)}
                   onArchive={archive}
@@ -140,7 +139,7 @@ export function HistoryScreen() {
                 {refused === undefined ? null : (
                   <Notice testID={`history-archive-error-${row.item.id}`} danger message={notArchivedLine(refused)} action={{ title: 'Dismiss', onPress: () => archiving.dismiss(row.key) }} />
                 )}
-                </View>
+                </GroupedRow>
               );
             })}
           </Card>
@@ -153,7 +152,7 @@ export function HistoryScreen() {
 }
 
 /** One answered, closed or stale approval. With `onArchive` it swipes left to archive, and offers it on a long press. */
-function HistoryRow({ id, title, detail, time, spoken, done, dimmed, divided, machine, onPress, onArchive }: {
+function HistoryRow({ id, title, detail, time, spoken, done, dimmed, machine, onPress, onArchive }: {
   id: string;
   title: string;
   detail: string;
@@ -161,7 +160,6 @@ function HistoryRow({ id, title, detail, time, spoken, done, dimmed, divided, ma
   spoken: string;
   done: boolean;
   dimmed: boolean;
-  divided: boolean;
   machine: ReactNode;
   onPress: () => void;
   onArchive?: () => void;
@@ -178,9 +176,8 @@ function HistoryRow({ id, title, detail, time, spoken, done, dimmed, divided, ma
       {...accessibility}
       {...menu}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, { opacity: dimmed ? STALE_OPACITY : 1, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+      style={({ pressed }) => [styles.row, { opacity: dimmed ? STALE_OPACITY : 1, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
     >
-      {divided ? <RowDivider inset={40} /> : null}
       <View style={scaleBox(styles.icon, theme.uiScale)}>
         {done
           ? <Icon ios="checkmark.circle" android="check_circle" size={15} color={theme.colors.neutral} />
