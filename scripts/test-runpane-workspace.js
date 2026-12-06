@@ -723,6 +723,10 @@ test('with PANE_DISABLE_TAILSCALE=1 neither CLI runs Tailscale, so no machine is
 
   const npm = spawnSync(process.execPath, [cli, 'workspace', 'parsa-devbox', 'read', '/x'], { cwd: home, encoding: 'utf8', timeout: 20_000, env });
   const npmOutput = `${npm.stdout}${npm.stderr}`;
+  // It reached discovery and found no Tailscale, not a spawn failure or a timeout before it (#1767 review F-16).
+  assert.equal(npm.error, undefined, `the npm CLI did not run: ${npm.error}`);
+  assert.equal(npm.status, 1, npmOutput);
+  assert.match(npmOutput, /needs Tailscale or a computer saved in Pane, and this machine has neither: Tailscale is not installed\./, npmOutput);
   assert.doesNotMatch(npmOutput, /Could not reach Pane on parsa-devbox/, npmOutput);
   assert.equal(fs.existsSync(ran), false, `the npm CLI ran tailscale: ${npmOutput}`);
 

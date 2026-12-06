@@ -85,6 +85,8 @@ async function parkHost(rig: Rig): Promise<void> {
 /**
  * One Enter on a Session's row, timed from the keydown:
  * - shown: the first frame where the sidebar marks a row of the target's machine as the one on screen;
+ * - settledOnMachine: the row marked at the end is on the target's machine, so a machine that only
+ *   flashed on screen before the window went back does not count as a switch (#1767 review F-14);
  * - landedOn: the row marked at the end, and whether it is the target (today a switch can land on
  *   the host's own selected Session instead: T-116 PR 3 fixes that and turns it into a hard check);
  *   hostSelection is the host's own selection at the press (parked, for opens on the host);
@@ -97,6 +99,7 @@ interface OpenSample {
   session: string;
   hostSelection: string | null;
   shown: number | null;
+  settledOnMachine: boolean;
   landedOn: string | null;
   rightSession: boolean;
   visible: number | null;
@@ -142,8 +145,9 @@ async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSampl
   const machine = target.slice(target.lastIndexOf(' on ') + 4);
   const selectedOnHost = await hostSelection(rig);
   await armVisibleProbe(page, { panelId: session.panelId, mark: endMark(session.name), focuses: false, timeoutMs: OPEN_TIMEOUT_MS });
-  // The recorder stops itself once the chat probe is done and a row of the target's machine is
-  // marked (or a grace period passed), or once a landing on another Session has held.
+  // The recorder stops itself once the chat probe is done and the row marked now is on the target's
+  // machine (or a grace period passed), or once a landing on another Session of that machine has held.
+  // A machine that flashed and went back is neither: the recorder waits out the grace period.
   const timeOrigin = await page.evaluate(({ target, suffix, landedElsewhereMs, rowGraceMs }) => {
     const recorder: ShownRows = { rows: [] };
     globalThis.__paneShownRows = recorder;
@@ -157,11 +161,12 @@ async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSampl
       const input = probe?.input;
       const onMachine = input !== undefined && recorder.rows.some(([at, row]) => at >= input && row.endsWith(suffix));
       const last = recorder.rows.at(-1);
+      const onMachineNow = onMachine && !!last && last[1].endsWith(suffix);
       if (probe?.timedOut !== undefined) {
         probeDoneAt ??= now;
-        if (onMachine) return finish('probe-and-row', now);
+        if (onMachineNow) return finish('probe-and-row', now);
         if (now - probeDoneAt > rowGraceMs) return finish('no-row', now);
-      } else if (probe && onMachine && last && input !== undefined && last[0] >= input && last[1] !== target && now - last[0] > landedElsewhereMs) {
+      } else if (probe && onMachineNow && last && input !== undefined && last[0] >= input && last[1] !== target && now - last[0] > landedElsewhereMs) {
         probe.cancelled = true;
         return finish('landed-elsewhere', now);
       }
@@ -202,6 +207,7 @@ async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSampl
     session: session.name,
     hostSelection: selectedOnHost,
     shown: since(rows.find(([t, label]) => done.input !== undefined && t >= done.input && label.endsWith(` on ${machine}`))?.[0]),
+    settledOnMachine: landedOn?.endsWith(` on ${machine}`) ?? false,
     landedOn,
     rightSession,
     visible: since(done.visible),
@@ -221,14 +227,16 @@ interface CursorPress {
   repeat: boolean;
   /** The row the cursor should be on after this press: one row on from where it was. */
   expected: string;
-  /** ms from the keydown to the first frame with focus on the expected row, before the next press. */
+  /** ms from the keydown to the first frame with focus on the expected row, before the next press arrived. */
   moved: number | null;
+  /** ms from the keydown to its move, when the move came only after the next press arrived (counted lost). */
+  late: number | null;
   /** The press found the cursor at the end of the list, so it had nowhere to go (not counted). */
   edge: boolean;
   /** The press found focus off the sidebar's rows (a switch took it): the cursor can't move, so it counts as lost. */
   offRows: boolean;
 }
-interface CursorProbe { presses: CursorPress[]; longTasks: number[]; strayedFrames: number; frames: number; stop: boolean; focusOffRows: string[] }
+interface CursorProbe { presses: CursorPress[]; longTasks: number[]; strayedFrames: number; frames: number; stop: boolean; focusOffRows: string[]; lastFocus?: { key: string; at: number } }
 
 interface CursorResult {
   label: string;
@@ -237,6 +245,8 @@ interface CursorResult {
   moved: number;
   /** Presses whose cursor wasn't on the expected row by the next press (or 1 s for the last), offRows included. */
   lost: number;
+  /** Of those, presses whose cursor did reach the row, but only after the next press arrived (#1767 review F-15). */
+  late: number;
   /** Of those, presses that found focus off the sidebar's rows, and where focus was instead. */
   offRows: number;
   focusOffRows: string[];
@@ -267,7 +277,8 @@ interface CursorResult {
  * - presses go out on fixed deadlines as held-key repeats (keydown with repeat: true, one keyup
  *   when the direction turns), and the rate the page saw is reported;
  * - each press expects the cursor one row on from where it was, by row key, and counts as moved
- *   only when focus is on that row by the next press; a press that misses is lost, and the next
+ *   only when focus is on that row before the next press arrived (its input timestamp, not when its
+ *   handler ran: a queued key runs late); a press that misses is lost (late, if it moved after), and the next
  *   press starts from where the cursor really is, so no press is credited with another's move;
  * - a press that finds focus off the sidebar's rows (a switch took it) is lost too, and counted;
  *   frames with focus off the rows are counted, and long tasks meanwhile.
@@ -303,8 +314,16 @@ async function measureCursor({ app, page }: { app: ElectronApplication; page: Pa
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-      // Runs before the sidebar's own handler: the previous press had until now.
-      check(performance.now());
+      // Runs before the sidebar's own handler. The previous press had until this key arrived (its
+      // timeStamp), not until this handler ran: a key queued behind a busy renderer runs late (#1767 review F-15).
+      const previous = probe.presses.at(-1);
+      if (previous && previous.moved === null && !previous.edge && !previous.offRows && keyOf(document.activeElement) === previous.expected && probe.lastFocus?.key === previous.expected) {
+        previous.moved = probe.lastFocus.at - previous.at;
+      }
+      if (previous && previous.moved !== null && previous.at + previous.moved > event.timeStamp) {
+        previous.late = previous.moved;
+        previous.moved = null;
+      }
       const list = rowList();
       const from = activeIndex(list);
       if (from < 0) {
@@ -312,9 +331,12 @@ async function measureCursor({ app, page }: { app: ElectronApplication; page: Pa
         if (!probe.focusOffRows.includes(where)) probe.focusOffRows.push(where);
       }
       const to = Math.max(0, Math.min(list.length - 1, from + (event.key === 'ArrowDown' ? 1 : -1)));
-      probe.presses.push({ at: event.timeStamp, repeat: event.repeat, expected: keyOf(list[to]), moved: null, edge: from >= 0 && to === from, offRows: from < 0 });
+      probe.presses.push({ at: event.timeStamp, repeat: event.repeat, expected: keyOf(list[to]), moved: null, late: null, edge: from >= 0 && to === from, offRows: from < 0 });
     };
     window.addEventListener('keydown', onKey, { capture: true });
+    // When focus really reached a row, for a press whose move no frame showed before the next key.
+    const onFocus = (event: FocusEvent) => { if (event.target instanceof Element && event.target.matches('[data-sidebar-item]')) probe.lastFocus = { key: keyOf(event.target), at: event.timeStamp }; };
+    window.addEventListener('focusin', onFocus, { capture: true });
     const tick = () => {
       const now = performance.now();
       probe.frames += 1;
@@ -323,6 +345,7 @@ async function measureCursor({ app, page }: { app: ElectronApplication; page: Pa
       const last = probe.presses.at(-1);
       if (probe.stop && (!last || last.moved !== null || now - last.at > 1_000)) {
         window.removeEventListener('keydown', onKey, { capture: true });
+        window.removeEventListener('focusin', onFocus, { capture: true });
         observer.disconnect();
         return;
       }
@@ -378,6 +401,7 @@ async function measureCursor({ app, page }: { app: ElectronApplication; page: Pa
     repeats: probe.presses.filter(press => press.repeat).length,
     moved: moves.length,
     lost: counted.length - moves.length,
+    late: probe.presses.filter(press => press.late !== null).length,
     offRows: probe.presses.filter(press => press.offRows).length,
     focusOffRows: probe.focusOffRows,
     edge: probe.presses.length - counted.length,
@@ -437,7 +461,7 @@ function markdown(): string {
   if (wrong.length) lines.push('', `Landed elsewhere: ${wrong.map(sample => `${sample.session} → ${sample.landedOn ?? 'no Session'}`).join('; ')}. The host's own selection was ${PARKED} before each open there.`);
   for (const cursor of report.cursor) {
     const tasks = cursor.longTasks ? `${cursor.longTasks} long tasks (longest ${ms(cursor.longestTask)} ms)` : 'no long tasks';
-    lines.push('', `Arrow keys ${cursor.label}: ${cursor.presses} presses (${cursor.repeats} key repeats) at **${cursor.rateHz ?? '–'} a second** (interval p95 ${ms(cursor.intervalP95)} ms, longest ${ms(Math.max(...cursor.intervals))} ms); the cursor reached the next row before the next press on **${cursor.moved} of ${cursor.presses - cursor.edge}**, ${cursor.lost} lost${cursor.offRows ? ` (${cursor.offRows} found focus off the sidebar's rows, on ${cursor.focusOffRows.join('; ')})` : ''}${cursor.edge ? `, ${cursor.edge} at the end of the list` : ''}; keydown → row p50 **${ms(cursor.p50)} ms**, p95 **${ms(cursor.p95)} ms**, max ${ms(cursor.max)} ms; key sent → row p95 **${ms(cursor.sentToRowP95)} ms**, max ${ms(cursor.sentToRowMax)} ms (key sent → keydown p95 ${ms(cursor.lagP95)} ms, max ${ms(cursor.lagMax)} ms; the main process's longest stall ${ms(cursor.mainStallMax)} ms); focus off the rows for ${cursor.strayedFrames} frames; ${tasks}.`);
+    lines.push('', `Arrow keys ${cursor.label}: ${cursor.presses} presses (${cursor.repeats} key repeats) at **${cursor.rateHz ?? '–'} a second** (interval p95 ${ms(cursor.intervalP95)} ms, longest ${ms(Math.max(...cursor.intervals))} ms); the cursor reached the next row before the next press on **${cursor.moved} of ${cursor.presses - cursor.edge}**, ${cursor.lost} lost${cursor.late ? ` (${cursor.late} moved only after the next press arrived)` : ''}${cursor.offRows ? ` (${cursor.offRows} found focus off the sidebar's rows, on ${cursor.focusOffRows.join('; ')})` : ''}${cursor.edge ? `, ${cursor.edge} at the end of the list` : ''}; keydown → row p50 **${ms(cursor.p50)} ms**, p95 **${ms(cursor.p95)} ms**, max ${ms(cursor.max)} ms; key sent → row p95 **${ms(cursor.sentToRowP95)} ms**, max ${ms(cursor.sentToRowMax)} ms (key sent → keydown p95 ${ms(cursor.lagP95)} ms, max ${ms(cursor.lagMax)} ms; the main process's longest stall ${ms(cursor.mainStallMax)} ms); focus off the rows for ${cursor.strayedFrames} frames; ${tasks}.`);
   }
   if (report.idle) lines.push('', `Idle link, window on this computer: **${report.idle.perMinute} bytes per minute** (${report.idle.toHost} bytes to the host, ${report.idle.toDesktop} back, over ${Math.round(report.idle.ms / 1000)} s).`);
   if (report.offline) lines.push('', `Link cut: the sidebar marked the host reconnecting **${ms(report.offline.sinceCutMs)} ms** after the cut, ${ms(report.offline.sinceLastByteMs)} ms after the host's last bytes reached the desktop.`);
@@ -497,10 +521,12 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
       const sample = await openWithEnter(rig, there, 'there');
       report.opens.push(sample);
       expect(sample.shown, `Enter on ${there.name} switches the window to ${HOST_LABEL} (rows on screen: ${JSON.stringify(sample.timeline)})`).not.toBeNull();
+      expect(sample.settledOnMachine, `the window stays on ${HOST_LABEL} after Enter on ${there.name} (rows on screen: ${JSON.stringify(sample.timeline)})`).toBe(true);
       const back = rig.desktop.sessions[index % rig.desktop.sessions.length];
       const returned = await openWithEnter(rig, back, 'back');
       report.opens.push(returned);
       expect(returned.shown, `Enter on ${back.name} switches the window back to this computer (rows on screen: ${JSON.stringify(returned.timeline)})`).not.toBeNull();
+      expect(returned.settledOnMachine, `the window stays on this computer after Enter on ${back.name} (rows on screen: ${JSON.stringify(returned.timeline)})`).toBe(true);
     }
 
     // Arrow keys again, right after an Enter on a host Session, while that switch is in flight (D-6).
@@ -511,7 +537,9 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
     }));
     await page.waitForTimeout(3_000);
     await dismissWelcome(page);
-    await openWithEnter(rig, rig.desktop.sessions[0], 'back');
+    const home = await openWithEnter(rig, rig.desktop.sessions[0], 'back');
+    // The idle bytes below are labeled as the window on this computer (#1767 review F-18).
+    expect(home.settledOnMachine, `the window is back on this computer before the idle sample (rows on screen: ${JSON.stringify(home.timeline)})`).toBe(true);
 
     // Idle: the window on this computer, the host's Sessions listed.
     rig.proxy.resetBytes();
