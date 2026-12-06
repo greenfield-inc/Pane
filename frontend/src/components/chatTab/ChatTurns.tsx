@@ -1,7 +1,8 @@
-import { memo, useContext, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { ChatBlocksContext } from './chatRendering';
+import { memo, useContext, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { ChatBlocksContext, type ChatPhoto } from './chatRendering';
 import { AlertCircle, Brain, ChevronDown, ChevronRight, Circle, CircleCheck, Eye, LoaderCircle, Pencil, Smartphone, Terminal, Wrench, XCircle } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
+import type { ChatRendering } from './chatRendering';
 import { markdownBlocks } from './markdownBlocks';
 import remarkGfm from 'remark-gfm';
 import { describeChatContent } from '../../../../shared/agentChatPresentation';
@@ -9,13 +10,18 @@ import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import type { AgentChatMessage } from '../../../../shared/types/agentChat';
 import { imageOf, messageTime, planEntryKeys, stoppedText, turnDisplay, type WorkerNote, type ChatStep, type ChatTurn, type PlanEntry, type StepGroup, type TurnItem } from '../../../../shared/chatTabPresentation';
 import { responseText, userMarkdown } from '../../../../shared/chatTabMarkdown';
+import { ReferencedText } from './ReferencedText';
 import { ChatCopyButton } from './ChatCopyButton';
 import { DeviceCard, type ChatDeviceActions } from './DeviceCard';
 import { deviceMarkerOf } from '../../../../shared/deviceMarker';
+import { AgentLineView, SentMessageCards } from './AgentMessageCard';
+import { useChatLine } from './agentMessagesContext';
 
 export interface ChatTurnActions {
   /** Opens the file's diff in Pane's diff view. A diff never renders in the thread by itself. */
   onViewDiff?: (path: string) => void;
+  /** Opens a file a message names, relative to the tab's folder; false when it is not there. Without it file references are not clickable. */
+  onOpenFile?: (path: string) => Promise<boolean>;
   /** Opens a Session worker's Pane, at the given tab when one is named. */
   onOpenWorker?: (paneId: string, panelId?: string) => void;
   /** Device cards at device_open steps; without it, the step is a plain row. */
@@ -42,34 +48,94 @@ function blockLanguage(node: HastNode | undefined): string | undefined {
   return language?.slice('language-'.length);
 }
 
+/** One set of markdown components per set of custom blocks, so a parse cached for them stays valid across mounts. */
+const componentsByBlocks = new WeakMap<object, Components>();
+const NO_BLOCKS = {};
+function markdownComponents(blocks: ChatRendering['blocks']): Components {
+  const key = blocks ?? NO_BLOCKS;
+  let components = componentsByBlocks.get(key);
+  if (!components) {
+    components = {
+      a: ({ children, href, ...props }: ComponentProps<'a'>) => <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+      pre: ({ node, children, ...props }: ComponentProps<'pre'> & { node?: HastNode }) => {
+        const language = blockLanguage(node);
+        const render = language ? blocks?.[language] : undefined;
+        return render ? <>{render(hastText(node).replace(/\n$/, ''))}</> : <CodeBlock {...props}>{children}</CodeBlock>;
+      },
+    };
+    componentsByBlocks.set(key, components);
+  }
+  return components;
+}
+
+/**
+ * Parsed markdown, kept across mounts (T-87 Phase 2): a chat shown again, or a turn
+ * scrolled back into the window, reuses the elements instead of parsing again. Keyed by
+ * the text, per components set; the least recently used goes first.
+ */
+const PARSED_LIMIT = 4000;
+/** And at most this much source text in all, in UTF-16 units (about 16 MB). */
+const PARSED_CHARS = 8 * 1024 * 1024;
+let parsedChars = 0;
+const parsed = new WeakMap<Components, Map<string, ReactElement>>();
+const REMARK_PLUGINS = [remarkGfm];
+function parsedMarkdown(text: string, components: Components): ReactElement {
+  let cache = parsed.get(components);
+  if (!cache) { cache = new Map(); parsed.set(components, cache); }
+  const hit = cache.get(text);
+  if (hit) {
+    cache.delete(text);
+    cache.set(text, hit);
+    return hit;
+  }
+  // react-markdown's sync Markdown is a plain function of its options (no hooks): its result is the tree it would render.
+  const tree = ReactMarkdown({ children: text, remarkPlugins: REMARK_PLUGINS, components });
+  cache.set(text, tree);
+  parsedChars += text.length;
+  while (cache.size > PARSED_LIMIT || (parsedChars > PARSED_CHARS && cache.size > 1)) {
+    const oldest = cache.keys().next().value!;
+    cache.delete(oldest);
+    parsedChars -= oldest.length;
+  }
+  return tree;
+}
+
 /**
  * `live`: the turn is still writing. Text that mounts while its turn writes parses block by block,
  * so each token re-parses only the block being written; text that mounts finished parses whole,
  * which mounts faster. The choice holds for the text's lifetime, so a turn ending never remounts
- * its blocks and the state inside them (a half-typed form) survives.
+ * its blocks and the state inside them (a half-typed form) survives. The block still being
+ * written is never cached: each token would add an entry.
  */
 const Markdown = memo(({ text, live }: { text: string; live: boolean }) => {
-  const { blocks, openLink } = useContext(ChatBlocksContext);
-  const components = useMemo<Components>(() => ({
-    a: ({ children, href, ...props }: ComponentProps<'a'>) => <a {...props} href={href} target="_blank" rel="noopener noreferrer" onClick={openLink && (event => {
-      event.preventDefault();
-      openLink(event.currentTarget.href);
-    })}>{children}</a>,
-    pre: ({ node, children, ...props }: ComponentProps<'pre'> & { node?: HastNode }) => {
-      const language = blockLanguage(node);
-      const render = language ? blocks?.[language] : undefined;
-      return render ? <>{render(hastText(node).replace(/\n$/, ''))}</> : <CodeBlock {...props}>{children}</CodeBlock>;
-    },
-  }), [blocks, openLink]);
+  const { blocks } = useContext(ChatBlocksContext);
+  const components = markdownComponents(blocks);
   const split = useRef(live).current;
   const parts = split ? markdownBlocks(text) : [text];
-  return <div className="chat-markdown">{parts.map((block, index) => <MarkdownBlock key={index} text={block} components={components} />)}</div>;
+  return <div className="chat-markdown">{parts.map((block, index) => <MarkdownBlock key={index} text={block} components={components} cache={!live || index < parts.length - 1} />)}</div>;
 });
 Markdown.displayName = 'Markdown';
 
-const MarkdownBlock = memo(({ text, components }: { text: string; components: Components }) =>
-  <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown>);
+/** Both modes return the same tree (react-markdown's output, with no component of its own around it), so a block that becomes cacheable as its turn ends keeps its elements, focus and state. */
+const MarkdownBlock = memo(({ text, components, cache }: { text: string; components: Components; cache: boolean }) =>
+  cache ? parsedMarkdown(text, components) : ReactMarkdown({ children: text, remarkPlugins: REMARK_PLUGINS, components }));
 MarkdownBlock.displayName = 'MarkdownBlock';
+
+/**
+ * Folds and step groups the reader opened, by id: a turn that leaves the chat's window
+ * (turnWindow.ts) and comes back, or a chat shown again, keeps them open. Bounded; the oldest goes first.
+ */
+const OPENED_LIMIT = 2000;
+const opened = new Set<string>();
+function useOpened(id: string): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(() => opened.has(id));
+  return [open, next => {
+    opened.delete(id);
+    if (next) opened.add(id);
+    while (opened.size > OPENED_LIMIT) opened.delete(opened.values().next().value!);
+    setOpen(next);
+  }];
+}
 
 const VERBS = { explore: ['Exploring', 'Explored'], edit: ['Edit', 'Edited'], run: ['Run', 'Ran'], think: ['Thinking', 'Thought'], other: ['Using', 'Used'] } satisfies Record<ChatStep['kind'], [string, string]>;
 const ICONS = { explore: Eye, edit: Pencil, run: Terminal, think: Brain, other: Wrench };
@@ -124,7 +190,7 @@ function StepGroupRow({ group, waiting, actions }: { group: StepGroup; waiting: 
 
 function StepGroupLine({ group, waiting, actions }: { group: StepGroup; waiting: ReadonlySet<string>; actions: ChatTurnActions }) {
   const state = groupState(group, waiting);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useOpened(group.id);
   const single = group.steps.length === 1 ? group.steps[0] : undefined;
   const verb = VERBS[group.kind][state === 'running' || state === 'waiting' ? 0 : 1];
   const liveOutput = single?.kind === 'run' && state === 'running' && single.output;
@@ -170,7 +236,7 @@ function TodoList({ entries }: { entries: PlanEntry[] }) {
 function Item({ item, waiting, actions, live }: { item: TurnItem; waiting: ReadonlySet<string>; actions: ChatTurnActions; live: boolean }) {
   switch (item.type) {
     case 'text': return <div data-pane-part="chat-message" data-anchor-id={item.id}><Markdown text={item.text} live={live} /></div>;
-    case 'user': return <div className="chat-user-row"><div className="chat-user" data-pane-part="chat-message" data-anchor-id={item.id}><UserParts message={item.message} /></div></div>;
+    case 'user': return <SteeredMessage id={item.id} message={item.message} />;
     case 'thought': return <details className="chat-thought"><summary><Brain aria-hidden="true" />Thinking</summary><div className="whitespace-pre-wrap">{item.text}</div></details>;
     case 'image': return <img className="chat-image" alt="Sent by the agent" src={`data:${item.mimeType};base64,${item.data}`} />;
     case 'plan': return <TodoList entries={item.entries} />;
@@ -189,15 +255,34 @@ function UserImage({ content }: { content: JsonValue }) {
 
 function UserParts({ message }: { message: AgentChatMessage }) {
   return <>{message.parts.map((part, index) => part.type === 'text'
-    ? <span key={`${message.id}:${index}`} className="whitespace-pre-wrap">{part.text}</span>
+    ? <ReferencedText key={`${message.id}:${index}`} text={part.text} />
     : part.type === 'content' ? <UserImage key={`${message.id}:${index}`} content={part.content} /> : null)}</>;
+}
+
+const renderAgentText = (text: string) => <Markdown text={text} live={false} />;
+
+const messageText = (message: AgentChatMessage) => message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
+
+/** Pane and other agents type text only: a message with an attachment is the person's, drawn with its parts (review F-2). */
+const textOnly = (message: AgentChatMessage) => message.parts.every(part => part.type === 'text');
+
+/** A message sent into a running turn (Send now): drawn like any other, an agent's as its sender's card (T-105). */
+function SteeredMessage({ id, message }: { id: string; message: AgentChatMessage }) {
+  const text = messageText(message);
+  const line = useChatLine(text);
+  if (line && textOnly(message)) return <AgentLineView line={line} anchorId={id} text={text} renderText={renderAgentText} />;
+  return <div className="chat-user-row"><div className="chat-user" data-pane-part="chat-message" data-anchor-id={id}><UserParts message={message} /></div></div>;
 }
 
 function UserMessage({ turn }: { turn: ChatTurn }) {
   const { userMessage } = useContext(ChatBlocksContext);
+  const text = turn.user ? messageText(turn.user) : '';
+  // T-105: a message Pane or another agent typed here is drawn with its sender, not as the person's own.
+  const line = useChatLine(text);
   if (!turn.user) return null;
-  const custom = userMessage?.(turn.user.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'));
+  const custom = userMessage?.(text);
   if (custom !== undefined) return <>{custom}</>;
+  if (line && textOnly(turn.user)) return <AgentLineView line={line} anchorId={turn.user.id} startedAt={turn.startedAt} text={text} renderText={renderAgentText} />;
   return <div className="chat-user-row" title={messageTime(turn.startedAt)?.full}>
     <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} /></div>
     {userMarkdown(turn) && <div className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => userMarkdown(turn)} /></div>}
@@ -221,9 +306,26 @@ export function WorkerNoteLine({ note, onOpen }: { note: WorkerNote; onOpen?: (p
  * One turn (D-192): the agent's text, with its activity folded into one row. While
  * the turn runs the row says what it's doing now; afterwards, how long it worked.
  */
-export const ChatTurnView = memo(function ChatTurnView({ turn, waiting, actions, latest = false }: { turn: ChatTurn; waiting: ReadonlySet<string>; actions: ChatTurnActions; latest?: boolean }) {
-  const [open, setOpen] = useState(false);
-  // D-202: the latest turn says when it finished; every message shows its time on hover.
+export const ChatTurnView = memo(function ChatTurnView({ turn, waiting, actions, latest = false, photo, author }: {
+  turn: ChatTurn; waiting: ReadonlySet<string>; actions: ChatTurnActions; latest?: boolean;
+  /** The agent's photo (T-63 round 5); without it, replies and dividers carry none. */
+  photo?: ChatPhoto;
+  /** The profile that wrote this reply; none: no photo beside it. */
+  author?: string;
+}) {
+  if (turn.divider) return <ProfileDivider text={turn.divider.text} at={turn.divider.at} mark={photo && turn.divider.profile ? photo.avatar(turn.divider.profile, 16) : undefined} />;
+  return <ChatTurnBody turn={turn} waiting={waiting} actions={actions} latest={latest} mark={photo && author ? photo.avatar(author, 28) : undefined} />;
+});
+
+/** Where the Session's profile changed (T-63): "Switched to Greenfield planner · conversation kept", with the new profile's photo. */
+function ProfileDivider({ text, at, mark }: { text: string; at: string; mark?: ReactNode }) {
+  const time = messageTime(at);
+  return <p className="chat-divider" role="separator" data-testid="chat-profile-divider" title={time?.full}><span className="chat-divider-text">{mark}{text}</span></p>;
+}
+
+function ChatTurnBody({ turn, waiting, actions, latest, mark }: { turn: ChatTurn; waiting: ReadonlySet<string>; actions: ChatTurnActions; latest: boolean; mark?: ReactNode }) {
+  const [open, setOpen] = useOpened(`fold:${turn.id}`);
+  // D-202, T-138: each finished turn shows when it finished on hover; the latest one keeps it in view.
   const { before, after, activity, fold: row, ended } = turnDisplay(turn, { latest, waiting });
   // The icon box stays after the turn ends, so the label never shifts.
   const icon = <span className="chat-step-icon" data-state={row?.waiting ? 'waiting' : turn.running ? 'running' : 'done'}>
@@ -241,14 +343,19 @@ export const ChatTurnView = memo(function ChatTurnView({ turn, waiting, actions,
   </div>;
   return <div className="chat-turn" data-anchor-id={turn.id} data-running={turn.running}>
     <UserMessage turn={turn} />
+    {/* Beside the reply's first line, left of the column; shown only when the chat is wide enough (chatTab.css). */}
+    {mark && (before.length > 0 || fold || after.length > 0) && <div className="chat-reply-photo" data-testid="chat-reply-photo"><span className="chat-reply-photo-mark">{mark}</span></div>}
     <div className="contents" title={ended?.full}>{before.map(item => <Item key={item.id} item={item} waiting={waiting} actions={actions} live={turn.running} />)}</div>
     {fold}
     {!open && actions.device && pinnedMarkers(activity, latest ? actions.device.openedHere : []).map(marker => <PinnedDeviceCard key={marker.panelId} marker={marker} device={actions.device!} />)}
     <div className="contents" title={ended?.full}>{after.map(item => <Item key={item.id} item={item} waiting={waiting} actions={actions} live={turn.running} />)}</div>
-    {!turn.running && (responseText(turn) || (latest && !activity.length && ended)) && <div className="chat-message-actions chat-response-actions">
+    <SentMessageCards turnId={turn.id} renderText={renderAgentText} />
+    {!turn.running && (responseText(turn) || (ended && !(latest && activity.length))) && <div className="chat-message-actions chat-response-actions">
       {responseText(turn) && <ChatCopyButton label="Copy response" text={() => responseText(turn)} />}
-      {latest && !activity.length && ended && <span className="chat-turn-time" title={ended.full}>{ended.short}</span>}
+      {/* T-138: every finished agent turn shows its time at the row's end on hover; the latest
+          turn keeps it in view (D-202), here or in its fold row ("Worked for 27s · 2:04 PM"). */}
+      {ended && !(latest && activity.length) && <span className="chat-turn-time" data-pinned={latest} title={ended.full}>{ended.short}</span>}
     </div>}
     {stoppedText(turn) && <p className="chat-turn-stopped">{stoppedText(turn)}</p>}
   </div>;
-});
+}

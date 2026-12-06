@@ -1,6 +1,8 @@
+import { tokenAccess } from '../../../shared/types/accessLevel';
+import { setHostAccess, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import type { OrchestrationSessionRecord, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
 import { pausedMarkOf, type PanelActivationRequest, type ToolPanel, type ToolPanelType } from '../../../shared/types/panels';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus, RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
 import type { Session } from '../types/session';
@@ -55,9 +57,10 @@ import { remoteDeviceClient } from './components/remoteDeviceClient';
 import { RemoteTodos } from './components/RemoteTodos';
 import { startRemoteTodos } from './runtime/remoteTodosHost';
 import { isOverlayRoute, parseRouteView, routeParent, routeView, stepTodosStack, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
-import { useSessionTodosWaiting, useTodosStore } from '../stores/todosStore';
+import { todoDetailNow, useSessionTodosWaiting, useTodosStore } from '../stores/todosStore';
 import type { PhoneTodosSession } from '../components/todos/phone/PhoneSessionTodos';
 import { LoadingStatus } from '../components/ui/Skeleton';
+import { LinkPopoverHost, type LinkActions } from '../components/links/LinkPopover';
 
 const EMPTY_AFFORDANCES: RemotePwaAffordances = {
   terminalShortcuts: [],
@@ -126,6 +129,7 @@ function connectionReducer(state: ConnectionState, update: Partial<ConnectionSta
 export function RemotePwaApp() {
   const [savedProfiles, setSavedProfiles] = useState<RemotePaneConnectionProfile[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(true);
+  const readOnly = useReadOnlyHost();
   const [pendingPushRoute, setPendingPushRoute] = useState<NativePushRoute | null>(null);
   const [pushStatus, setPushStatus] = useState<{ registration: 'registered' | 'not-registered' | 'revoked'; provider: string; message: string; needsInputEnabled?: boolean; completedEnabled?: boolean } | null>(null);
   const [pushControls, setPushControls] = useState(DEFAULT_PUSH_CONTROLS);
@@ -145,7 +149,7 @@ export function RemotePwaApp() {
   const [mountedTerminalPanelIds, setMountedTerminalPanelIds] = useState<string[]>([]);
   /** The sidebar row the open Pane was tapped in, so only that copy is highlighted. */
   const [selectedPaneScope, setSelectedPaneScope] = useState<{ paneId: string; scope: string } | null>(null);
-  const [archivedSessionToast, setArchivedSessionToast] = useState<OrchestrationSessionRecord | null>(null);
+  const [archivedSessionToast, setArchivedSessionToast] = useState<OrchestrationSessionSummary | null>(null);
   /** The saved profile being reconnected to on open, until that attempt ends. */
   const [reconnectingProfile, setReconnectingProfile] = useState<RemotePaneConnectionProfile | null>(null);
   /** A pairing link that would join this browser's computers with another group, until the person answers. */
@@ -172,6 +176,9 @@ export function RemotePwaApp() {
   /** The history views under each To-dos screen opened forward, so back can step out through the history. */
   const todosStackRef = useRef<string[]>([]);
   const todosAvailable = useTodosStore(state => state.snapshot !== null);
+  // T-39: the host turned To-dos off: a To-dos screen open (or restored from history) closes back to the workspace.
+  const hostTodosOff = useTodosStore(state => state.hostTodosOff);
+  useEffect(() => { if (hostTodosOff && todosRoute) setTodosRoute(null); }, [hostTodosOff, todosRoute]);
   /** To-dos opened from a Session's header (T-23): that Session's list, until To-dos closes. */
   const [todosSession, setTodosSession] = useState<PhoneTodosSession | null>(null);
   useEffect(() => { if (!todosRoute) setTodosSession(null); }, [todosRoute]);
@@ -522,7 +529,7 @@ export function RemotePwaApp() {
       setTodosRoute(routeParent(route));
       return;
     }
-    const parentNumber = route.screen === 'todo' ? useTodosStore.getState().details.get(route.number)?.todo.parentNumber ?? null : null;
+    const parentNumber = route.screen === 'todo' ? todoDetailNow(route.number)?.todo.parentNumber ?? null : null;
     const parent = routeParent(route, parentNumber);
     const stack = todosStackRef.current;
     const under = stack[stack.length - 1];
@@ -610,6 +617,7 @@ export function RemotePwaApp() {
     const runtime = new RemoteRuntimeAdapter(profile);
     activeRuntimeRef.current?.disconnect();
     activeRuntimeRef.current = runtime;
+    setHostAccess(runtime.access);
     updateConnection({ ...INITIAL_CONNECTION, connectionStatus: 'connecting' });
     resetHostState(profile.id);
     updateConnection({ adapter: runtime, activeProfile: profile });
@@ -690,23 +698,27 @@ export function RemotePwaApp() {
     void connectProfile(profile).then(applyRoute).catch(() => {});
   }, [activeProfile?.id, adapter, closeTodos, connectProfile, loadPanels, pendingPushRoute, profilesLoading, requestView, savedProfiles, selectSession, setLastError]);
 
-  const pairFromLink = useCallback(async (secret: string) => {
+  const pairFromLink = useCallback(async (secret: string, watching = false) => {
     setLastError(null);
     try {
       const [computer, ...linked] = await pairThisBrowser(window, secret, {
         fetch: (url, init) => fetch(url, init),
         label: getClientLabel(),
         phoneId: getRuntimeId(),
+        saved: savedProfiles,
+        watching,
       });
       if (!computer) return;
       // Computers the Pane app already linked with this one come along. The browser links none itself:
       // each computer's browser app has its own storage, so it never sees the others.
       setSavedProfiles(previous => withNewProfiles(previous, linked));
-      await connectProfile(computer);
+      // A read-only link never takes the place of full access this browser already has.
+      const saved = tokenAccess(computer.token) === 'read' ? savedProfiles.find(profile => profile.id === computer.id && tokenAccess(profile.token) !== 'read') : undefined;
+      await connectProfile(saved ?? computer);
     } catch (error) {
       setLastError(error instanceof Error ? pairingErrorText(error) : 'Pairing failed.');
     }
-  }, [connectProfile, setLastError]);
+  }, [connectProfile, savedProfiles, setLastError]);
 
   // Reconnects to the last used host once on open; a notification tap picks its own host instead.
   useEffect(() => {
@@ -748,6 +760,7 @@ export function RemotePwaApp() {
   const disconnect = useCallback(() => {
     activeRuntimeRef.current?.disconnect();
     activeRuntimeRef.current = null;
+    setHostAccess(undefined);
     setAutoConnectPaused(true);
     updateConnection(INITIAL_CONNECTION);
     resetHostState();
@@ -757,6 +770,7 @@ export function RemotePwaApp() {
   const cancelReconnect = useCallback(() => {
     activeRuntimeRef.current?.disconnect();
     activeRuntimeRef.current = null;
+    setHostAccess(undefined);
     setReconnectingProfile(null);
     updateConnection(INITIAL_CONNECTION);
   }, []);
@@ -982,6 +996,13 @@ export function RemotePwaApp() {
     refresh: () => void resyncHost(adapter),
   }), [adapter, cancelRequest, closeTodos, loadArchived, loadArchivedIfShown, openCreateOrchestrationSession, openCreateSession, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, requestView, resyncHost, runSidebarAction, selectRemoteSession]);
 
+  // Links in a chat: Open in Pane opens a tab on the host, as the desktop does; the browser and clipboard are this device's.
+  const linkActions = useMemo<LinkActions | null>(() => adapter && ({
+    openInPane: async (paneId, url) => { await adapter.invoke('runpane:panels:open', [{ paneId, url, placement: 'split', source: 'user' }]); },
+    openInBrowser: async url => { window.open(url, '_blank', 'noopener,noreferrer'); },
+    copy: url => navigator.clipboard.writeText(url),
+  }), [adapter]);
+
   const dismissArchivedSessionToast = useCallback(() => setArchivedSessionToast(null), []);
   const archivedSessionToastElement = archivedSessionToast && (
     <UndoToast
@@ -1061,7 +1082,8 @@ export function RemotePwaApp() {
   }, [adapter]);
 
   useEffect(() => {
-    if (!adapter || !activeProfile || !isNativeMobile()) return;
+    // A computer this device only watches sends it no alerts.
+    if (!adapter || !activeProfile || !isNativeMobile() || readOnly) return;
     let cancelled = false;
     void (async () => {
       const pushError = await setupNativePush(activeProfile, adapter);
@@ -1074,7 +1096,7 @@ export function RemotePwaApp() {
       if (!cancelled) setLastError(error instanceof Error ? error.message : 'Could not set up notifications.');
     });
     return () => { cancelled = true; };
-  }, [adapter, activeProfile, setLastError]);
+  }, [adapter, activeProfile, readOnly, setLastError]);
 
   const changePushControl = useCallback((key: 'needsInputEnabled' | 'completedEnabled', value: boolean) => {
     if (!adapter) return;
@@ -1185,7 +1207,7 @@ export function RemotePwaApp() {
         join={pendingJoin.join}
         onLink={() => {
           setPendingJoin(null);
-          void pairFromLink(pendingJoin.secret);
+          void pairFromLink(pendingJoin.secret, pendingJoin.join.access === 'read');
         }}
         onCancel={() => setPendingJoin(null)}
       />
@@ -1262,6 +1284,8 @@ export function RemotePwaApp() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+      {/* Once for the whole app, outside the drawer: links in chats need it whether or not the drawer is open. */}
+      {linkActions && <LinkPopoverHost actions={linkActions} />}
 
       <RemoteSidebar
         loading={loading}
@@ -1302,7 +1326,7 @@ export function RemotePwaApp() {
           />
           {connectionBar}
 
-          {isNativeMobile() && (
+          {isNativeMobile() && !readOnly && (
             <details className="border-b border-border-primary bg-surface-secondary px-3 py-2 text-sm">
               <summary className="cursor-pointer font-medium text-text-secondary">Notifications {pushStatus?.registration === 'registered' ? 'enabled' : 'setup'}</summary>
               <p className="mt-2 text-text-tertiary">{pushStatus?.message ?? 'Allow notifications to receive host attention alerts.'}</p>
@@ -1379,9 +1403,9 @@ export function RemotePwaApp() {
               className="flex min-h-0 flex-1 flex-col overflow-hidden"
             >
               {selectedPanel.type === 'browser' && adapter && (
-                // The page streams from the host; a host on an older Pane gets the page's own copy.
-                <RemoteStreamedBrowser key={selectedPanel.id} adapter={adapter} panel={selectedPanel} hostName={activeProfile?.label ?? listeningPorts?.host ?? 'the computer'} ownCopy={() => (
-                  <RemoteBrowserPanel panel={selectedPanel} ports={listeningPorts} onRefreshPorts={refreshListeningPorts} onNavigate={url => navigateBrowser(selectedPanel, url)} onRequestAddress={requestPhoneAddress} onError={setLastError} onRelayAddress={isRelayComputer ? relayAddress : undefined} />
+                // The page's own copy, or the host's stream while an agent acts on it.
+                <RemoteStreamedBrowser key={selectedPanel.id} adapter={adapter} panel={selectedPanel} hostName={activeProfile?.label ?? listeningPorts?.host ?? 'the computer'} ownCopy={onViewLive => (
+                  <RemoteBrowserPanel panel={selectedPanel} ports={listeningPorts} onRefreshPorts={refreshListeningPorts} onNavigate={url => navigateBrowser(selectedPanel, url)} onRequestAddress={requestPhoneAddress} onError={setLastError} onRelayAddress={isRelayComputer ? relayAddress : undefined} onViewLive={onViewLive} />
                 )} />
               )}
               {selectedPanel.type === 'explorer' && adapter && (
@@ -1389,7 +1413,7 @@ export function RemotePwaApp() {
               )}
               {selectedPanel.type === 'chat' && adapter && (
                 <Suspense fallback={null}>
-                  <RemoteChatTab key={selectedPanel.id} adapter={adapter} panel={selectedPanel} panels={selectedPanels} connected={connectionStatus === 'connected'}
+                  <RemoteChatTab key={selectedPanel.id} adapter={adapter} panel={selectedPanel} panels={selectedPanels} worktreePath={selectedSession.worktreePath} connected={connectionStatus === 'connected'}
                     onOpenWorker={openWorkerPane} onSelectPanel={selectPanel} />
                 </Suspense>
               )}

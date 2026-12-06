@@ -115,3 +115,53 @@ describe('MoveCoordinator.start', () => {
     expect((await coordinator.status({ sessionId: 'session' }))?.moveId).toBe(first.moveId);
   });
 });
+
+describe('MoveCoordinator.resume (T-44)', () => {
+  const card = (id: string) => ({ item: { id, ui: 'ask', title: `Q-${id}: go?`, state: 'waiting', createdAt: 1, source: { name: 'S', agent: 'Claude', panelId: 'orch' } } });
+  const handoff = (moveId: string, ids: string[]) => {
+    const dir = path.join(root, 'pane', 'moves-out', moveId);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'approvals.json'), JSON.stringify(ids.map(card)));
+    return path.join(dir, 'approvals.json');
+  };
+
+  it('puts back the cards of a move that never froze, and keeps those of a finished one away', async () => {
+    const lost = handoff('move-never-froze', ['1', '2']);
+    const done = handoff('move-finished', ['3']);
+    const adopted: string[] = [];
+    const servicesFixture = {
+      configManager: { getConfig: () => ({}) },
+      orchestrationSessionManager: { list: async () => ({ sessions: [{ id: 'gone', name: 'Moved away', move: { state: 'moved', machine: 'B', moveId: 'move-finished', at: '' } }] }) },
+      notifyService: { adoptMovedApprovals: (approvals: Array<{ item: { id: string } }>) => adopted.push(...approvals.map(approval => approval.item.id)) },
+    };
+    // SAFETY: the fixture supplies the exact AppServices members resume reads, with their call shapes.
+    const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
+    await coordinator.resume();
+    expect(adopted).toEqual(['1', '2']);
+    expect(fs.existsSync(lost)).toBe(false);
+    expect(fs.existsSync(done)).toBe(false);
+  });
+});
+
+describe('MoveCoordinator: a to-do\'s own Session (T-51, W11)', () => {
+  const record = { id: 'todo-sess', name: 'T-28 work', internalSessionId: '__todo__', associations: [], archived: false, todoNumber: 28 };
+  const coordinatorFor = (session: Partial<OrchestrationSessionRecord>) => {
+    const servicesFixture = {
+      // No saved machine: the check must refuse before it looks for the target.
+      configManager: { getConfig: () => ({}) },
+      orchestrationSessionManager: { get: async () => session },
+    };
+    // SAFETY: the fixture supplies the exact AppServices members check and start read before they refuse.
+    return new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
+  };
+
+  it('the preflight blocks it, naming the to-do, and asks nothing of the target', async () => {
+    const preflight = await coordinatorFor(record).check({ sessionId: 'todo-sess', target: 'macbook' });
+    expect(preflight.ready).toBe(false);
+    expect(preflight.checks).toEqual([expect.objectContaining({ id: 'todo', level: 'block', title: "T-28's Session stays on this machine" })]);
+  });
+
+  it('a start is refused with ERR_MOVE_TODO_SESSION and moves nothing', async () => {
+    await expect(coordinatorFor(record).start({ sessionId: 'todo-sess', target: 'macbook' })).rejects.toMatchObject({ code: 'ERR_MOVE_TODO_SESSION' });
+  });
+});

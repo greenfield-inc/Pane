@@ -65,6 +65,7 @@ const PLACEMENTS = {
     { command: 'cycle-tab-next-d' }, { command: 'cycle-tab-prev-a' }, { run: 'panel-tab-', label: 'Switch to tab 1–9' },
     { command: 'close-active-tab' }, { command: 'open-add-tool' }, { command: 'split-right' }, { command: 'split-down' },
     { command: 'zoom-toggle' }, { command: 'minimize-region' },
+    { command: 'toggle-expand-tab', label: 'Expand a browser tab or page to fill the main content, or collapse it' },
   ],
   find: [
     { command: 'find-in-tab', label: 'Find in the focused tab, chat or approval' }, { command: 'find-next' }, { command: 'find-previous' },
@@ -79,8 +80,8 @@ const PLACEMENTS = {
     { command: 'open-session-approval', label: 'Open this Session’s approval (from its chat)' },
     { commands: ['next-approval', 'previous-approval'], label: 'Next / previous approval (from anywhere; set your own key)' },
     { reference: 'reference-approval-page' }, { reference: 'reference-approval-tabs' },
-    { reference: 'reference-approval-move' }, { reference: 'reference-approval-pick' }, { reference: 'reference-approval-question' },
-    { command: 'send-approval', label: 'Send your answer' },
+    { reference: 'reference-approval-move' }, { reference: 'reference-approval-pick' }, { reference: 'reference-approval-highlight' }, { reference: 'reference-approval-send-highlighted' }, { reference: 'reference-approval-question' },
+    { command: 'send-approval', label: 'Send your answer' }, { reference: 'reference-approval-recommended' },
     { reference: 'reference-approvals-list' }, { reference: 'reference-approvals-archive' },
     { command: 'approvals-group-by', label: 'Approvals list: Group by… (set your own key)' },
     { reference: 'reference-approvals-filter' }, { reference: 'reference-approvals-back' }, { reference: 'reference-answer-all' },
@@ -125,6 +126,7 @@ const CATEGORY_GROUP = {
   shortcuts: 'help',
   debug: 'help',
   approvals: 'approvals',
+  controller: 'navigation',
 } satisfies Record<ShortcutMapRow['category'], SheetGroupId>;
 
 const ACCELERATOR_MODIFIERS = new Map([

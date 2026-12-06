@@ -6,12 +6,35 @@ start its own [Session](SESSIONS.md) and orchestrator agent, and keeps an
 agent working on it until it is ready for your review. You read its progress,
 answer its questions and accept the result on the to-do's page.
 
+To-dos is experimental and off by default: turn it on in Settings › Advanced
+› Experimental › To-dos. While it is off, Pane shows no To-dos screen, tab,
+approval link or palette entry; its supervisor, load gate and
+`[From Pane, To-dos]` messages don't run; `runpane todos` and the `todos_*`
+MCP tools refuse with `TODOS_DISABLED`; `--todo` on `report`, `notify` and
+`agents start` is accepted and ignored; and the instructions and skills Pane
+writes for agents leave out their To-dos parts. Saved to-dos and their
+Sessions are kept: turning it on brings everything back. Pane rewrites its
+skills and the repository's managed AGENTS.md section when the switch flips;
+a Session folder's AGENTS.md follows the next time the Session opens, without
+a restart. Pane's instructions mark their To-dos parts with
+`<!-- pane:todos -->` … `<!-- /pane:todos -->` (`shared/todosText.ts`), and
+the home `pane` skill's To-dos section is its own `pane-todos` skill, written
+only while To-dos is on.
+
 - **One list.** The To-dos screen lists every to-do on every machine, once
   each, with the status you need: waiting on you, working, queued or idle. A
   saved machine that is this computer (or, in remote mode, the computer the
   window shows) isn't read a second time. Opening another machine's to-do
   (its row reads Open on devbox) switches the window to that machine and
-  shows the to-do there; an offline machine says so instead.
+  shows the to-do there; an offline machine says so instead. Every machine
+  numbers its own to-dos, so a to-do's page belongs to the machine it was
+  opened on: switching the window to another computer closes it rather than
+  showing that computer's to-do with the same number, its split and closed
+  tabs are remembered per machine and number, and its Open its Session opens
+  the Session on that machine. A page or list read from a saved computer
+  names it by the label it is saved under (T-5 · devbox), never "This Mac".
+  Just after a switch the list waits for the new computer's own list, and a
+  Session's To-dos tab keeps its open to-do per machine.
 - **Kept moving.** A plain-code supervisor on each machine notices a to-do
   that has gone quiet, reminds its orchestrator, restarts it, and then asks
   you. See [The supervisor](#the-supervisor).
@@ -39,7 +62,9 @@ answer its questions and accept the result on the to-do's page.
 - **A requester.** Whoever created the to-do: you, or the orchestrator of the
   Session whose chat it came from. Sub-to-dos share their parent's requester.
 - **A number.** To-dos are numbered T-1, T-2 and so on per machine, and a
-  number is never handed out twice.
+  number is never handed out twice. Two machines can each have a T-28, so
+  Pane always reads a number with its machine: another machine's to-do reads
+  **T-28 · tylers-macbook-pro**, by the name that machine is saved under.
 
 ## Statuses
 
@@ -91,18 +116,34 @@ can assign a worker.
 ## The requester
 
 A to-do's orchestrator asks its requester first, with
-`runpane todos ask T-n "<question>"`:
+`runpane todos ask T-n "<question>"`. Asking an agent requester is plain
+text typed into its tab, never an approval: Approvals cards are only for
+questions to a person. Card fields (`--title`, `--context` and `--choices` or
+`--questions`, the JSON `runpane notify` takes) belong only where the person
+is asked: `todos comment --escalate`, and `todos ask` when the requester is
+you or its Session is gone. Pane checks them as it checks notify's: it refuses
+a title over 160 characters or with a line break and two recommended options,
+and prints the softer misses as warnings on stderr. Given on a `todos ask` to
+an agent requester, they are ignored with a warning.
 
 - When the requester is an orchestrator, Pane types the question into its tab
   when it is idle. Its answer (`runpane todos comment T-n "<answer>"`) comes
   back to the to-do's orchestrator. If it can't settle the question, it runs
-  `runpane todos comment T-n --escalate "<why>"` and the question comes to
-  you.
+  `runpane todos comment T-n "<why>" --escalate --title … --context …
+  --choices …` and the question comes to you as that card. Only the
+  requester's own tab can escalate with card fields: from any other tab Pane
+  refuses them and posts nothing.
+- A question that comes to you has a short title, a one- or two-sentence
+  subtitle and the options it was given. When nobody gave a title, Pane writes
+  one from the question's first sentence (never the whole text). The whole
+  question, and the requester's reason when it escalated, are in the card's
+  Summary.
 - When the requester is you, or the requesting Session is gone, the question
   comes to you as an approval linked to the to-do. Your answer, picked or
   typed, is typed into the tab that asked as `[From the person, via To-dos
-  T-n] Answer to your question: …`, or into the to-do's orchestrator when the
-  question came from outside a tab.
+  T-n] Answer to your question: …` (a pick with a note reads `<pick> (note:
+  <note>)`, and several questions' picks keep their order, joined by ` · `),
+  or into the to-do's orchestrator when the question came from outside a tab.
 
 The requester also gets one line when the to-do asks for review, is done, is
 dropped, or is stuck.
@@ -304,6 +345,10 @@ none open or closed this week it says so in one quiet line, as Changes does for
 a Session with no Panes. On All machines, a Session on another machine shows
 that machine's to-dos: switching rereads them, and only that machine's
 approvals count, so another computer's T-14 never adds to this one's.
+A Session's chat card, approval column, ⌥⌘A and sidebar count take only
+the cards of the machine the Session is on, and none from a machine that has
+gone offline until it is back; another machine's cards stay in Approvals under
+that machine.
 
 In the web app, an open Session's header has a **To-dos** button with the same
 count. It opens that list full screen; a to-do opens on the phone's to-do
@@ -390,9 +435,17 @@ the desktop, and its approvals through `notify:remote-snapshot` and
 ## Review, accept, done
 
 1. When every done-when check is met, the orchestrator runs
-   `runpane todos review T-n --summary "<what to look at>"`. Pane raises a
-   review approval listing the attachments, and the to-do reads Waiting on
-   you. Asking again replaces the open review card, so only one waits.
+   `runpane todos review T-n --summary $'<headline>\nTry it: <steps>\nAccept means: <what merges, in what order>'`
+   (`$'…'` turns each `\n` into a line break; inside plain double quotes it stays two characters).
+   Pane raises a review approval whose subtitle is that summary, so you can
+   decide from the card alone: a plain headline of what was built, `Try it:`
+   with steps to follow, and `Accept means:` with which PRs merge, in what
+   order, and what blocks them, in words. Its References show the five most
+   useful attachments, each once (the plan, the newest PR and the explainer
+   first), and "+N more" opens the to-do's page. Pane warns the orchestrator
+   about a missing part or an id with nothing saying what it is (T-n, Q-n,
+   D-n, #n). The to-do reads Waiting on you. Asking again replaces the open
+   review card, so only one waits.
 2. You choose **Accept** or **Ask for changes**. Asking for changes sends your
    note back and returns the to-do to In progress. Commenting in the to-do's
    chat instead does the same, and closes the review card.
@@ -494,7 +547,7 @@ wakes it and delivers them at once.
   the orchestrator's first message), **Snooze 1 hour**, **Snooze to the next
   morning** (9:00 AM tomorrow in the zone it was set in, or Monday instead of
   a weekend day) and "Snooze to another time…", which opens the to-do with
-  the menu. It is in Approvals and the floating strip like any card, covers
+  the menu (on its own machine, for another machine's reminder). It is in Approvals and the floating strip like any card, covers
   the to-do's split, and opens full screen on the phone.
 
 **Waking early.** Wake now, R on a snoozed row and `runpane todos wake` wake
@@ -663,8 +716,8 @@ runpane todos detach T-n <attachment-id>
 runpane todos show T-n
 runpane todos list [--all] [--status waiting|working|queued|snoozed|idle|done|dropped]
 runpane todos assign T-n [--panel <tab-id>]
-runpane todos ask T-n "<question>"
-runpane todos comment T-n "<text>" [--escalate]
+runpane todos ask T-n "<question>" [--title <text>] [--context <text>] [--choices <json>|--questions <json>]   # card fields only when the requester is you
+runpane todos comment T-n "<text>" [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]]
 runpane todos review T-n [--summary <text>] [--no-attachments "<why>"]
 runpane todos done T-n [--person-said "<their words>"]
 runpane todos drop T-n [--reason <text>]
@@ -687,6 +740,24 @@ runpane todos wake T-n
 - `--todo T-n` on `runpane notify`, `runpane report` and `runpane agents start`
   links that card, report or new agent to a to-do. An agent started with
   `--todo` is assigned that to-do.
+- A worker in a Pane on another machine, in a Session on this one, means this
+  machine's T-n: the Session's machine reads the number against its own
+  to-dos and links the card there; a number it has no open to-do for leaves
+  the card unlinked. The worker's machine keeps no record that its Pane is in
+  another machine's Session, so it checks `report --todo` only when the Pane
+  is in a Session there or the to-do is assigned to that tab (a number with no
+  open to-do is then refused). Otherwise it records nothing on its own
+  to-dos and the report says so in a warning. Progress is recorded only once
+  the report is accepted, so a refused report changes no to-do.
+- That rule needs an updated Pane on the worker's machine. A worker's machine
+  on an older Pane still checks `--todo` against its own to-dos: it refuses
+  the report when it has no open to-do with that number (so nothing reaches
+  the Session's machine), and otherwise records progress on its own,
+  unrelated T-n. An updated Session's machine still links its own T-n to any
+  report that arrives.
+- To-do links, the to-dos snapshot and a report with `--todo` carry the owning
+  machine's install id (`installId`); a card whose link names another install
+  id than the machine that sent it shows unlinked. Older machines send none.
 
 The full contract is in [RUNPANE_CLI_CONTRACT.md](RUNPANE_CLI_CONTRACT.md).
 

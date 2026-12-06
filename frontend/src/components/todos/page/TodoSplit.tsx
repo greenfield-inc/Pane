@@ -1,5 +1,7 @@
+import { useReadOnlyHost } from '../../../stores/readOnlyHostStore';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { BarChart3, ExternalLink, Image as ImageIcon, ListTodo, MessageSquareMore, MoreHorizontal, Plus, X, type LucideIcon } from 'lucide-react';
+import { newestFirst } from '../../../../../shared/approvalOrder';
 import { leadingQn } from '../../../../../shared/autopilotDecision';
 import type { TodoAttachment, TodoDetail } from '../../../../../shared/types/todos';
 import { LOCAL_MACHINE_ID } from '../../../../../shared/types/machineConnections';
@@ -14,6 +16,9 @@ import { ApprovalOrigin } from '../../approvals/ApprovalOrigin';
 import { SplitApprovalOverlay } from '../../approvals/SplitApprovalOverlay';
 import { MachineDocument } from '../../approvals/MachineContext';
 import { AutopilotDocument, AutopilotWebPage, FittedImage } from '../../autopilot/AutopilotDocument';
+import { ExpandableRegion } from '../../expand/ExpandableRegion';
+import { ExpandButton } from '../../expand/ExpandButton';
+import { todoAttachmentExpandId } from '../../../stores/expandedTabStore';
 import { Dropdown } from '../../ui/Dropdown';
 import { useNow } from '../../notify/useNow';
 import { relativeAge } from '../../notify/notifyFormat';
@@ -235,7 +240,7 @@ function AttachButton({ detail, onAttached }: { detail: TodoDetail; onAttached: 
   return attaching
     ? <AttachField number={detail.todo.number} onAttached={onAttached} onClose={() => setAttaching(false)} className="my-auto ml-1" />
     : (
-      <button type="button" onClick={() => setAttaching(true)} aria-label="Attach a file or link" title="Attach a file or link" className="my-auto ml-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary" data-testid="todo-split-attach">
+      <button type="button" onClick={() => setAttaching(true)} aria-label="Attach a file or link" title="Attach a file or link" className="needs-full-access my-auto ml-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary" data-testid="todo-split-attach">
         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
     );
@@ -331,16 +336,18 @@ function StripTab({ icon: Icon, label, title, active, id, controls, onPick, onCl
 /** A file or page attached to the to-do: the file bar, then a URL as a page, or a file from the to-do's machine. */
 function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; attachment: TodoAttachment; from?: number }) {
   const now = useNow();
+  const readOnly = useReadOnlyHost();
   const act = useTodosStore((state) => state.act);
   const activeMachineId = useAllMachinesStore((state) => state.entries.find((entry) => entry.active)?.id ?? LOCAL_MACHINE_ID);
   const machineId = detail.machineId ?? LOCAL_MACHINE_ID;
   const web = isWebTarget(attachment.target);
   const here = attachmentIsHere(detail, attachment, activeMachineId);
   const Icon = ATTACHMENT_KIND_ICON[attachment.kind];
+  const expandId = todoAttachmentExpandId(detail.todo.number, attachment.id);
   const revealLabel = isMac() ? 'Reveal in Finder' : isWindows() ? 'Show in Explorer' : 'Show in folder';
   const menu = [
     { id: 'reveal', label: revealLabel, disabled: web || !here, onClick: () => revealAttachment(attachment) },
-    { id: 'detach', label: 'Detach', variant: 'danger' as const, disabled: from !== undefined, description: from !== undefined ? `Attached to T-${from}` : undefined, onClick: () => void act({ kind: 'detach', number: detail.todo.number, attachmentId: attachment.id }) },
+    ...(readOnly ? [] : [{ id: 'detach', label: 'Detach', variant: 'danger' as const, disabled: from !== undefined, description: from !== undefined ? `Attached to T-${from}` : undefined, onClick: () => void act({ kind: 'detach', number: detail.todo.number, attachmentId: attachment.id }) }]),
   ];
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="todo-split-attachment" data-attachment={attachment.id}>
@@ -351,6 +358,7 @@ function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; att
         {from !== undefined && <span className="shrink-0">· from T-{from}</span>}
         {!here && <span className="shrink-0 truncate">· on {attachment.machine ?? detail.machine}</span>}
         <span className="flex-1" />
+        <ExpandButton id={expandId} />
         {here && (
           <button type="button" onClick={() => openAttachmentOutside(attachment)} className="inline-flex shrink-0 items-center gap-1 text-interactive-text hover:underline" data-testid="todo-split-open">
             Open <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -363,12 +371,17 @@ function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; att
           menuLabel={`${attachment.label} actions`}
         />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {web
-          ? <AutopilotWebPage key={attachment.target} src={attachment.target} title={attachment.label} />
-          : here
-            ? <AutopilotDocument key={attachment.target} path={attachment.target} label={attachment.label} goneLine={`${attachment.label} isn't on ${attachment.machine ?? detail.machine} anymore`} />
-            : <MachineDocument key={attachment.target} item={{ machineId }} path={attachment.target} label={attachment.label} machine={attachment.machine ?? detail.machine} />}
+      {/* Expand fills the main content with the page or file, without reloading it (T-161). */}
+      <div className="relative min-h-0 flex-1">
+        <ExpandableRegion id={expandId} label={attachment.label}>
+          <div className="flex h-full min-h-0 flex-col overflow-hidden">
+            {web
+              ? <AutopilotWebPage key={attachment.target} src={attachment.target} title={attachment.label} />
+              : here
+                ? <AutopilotDocument key={attachment.target} path={attachment.target} label={attachment.label} goneLine={`${attachment.label} isn't on ${attachment.machine ?? detail.machine} anymore`} />
+                : <MachineDocument key={attachment.target} item={{ machineId }} path={attachment.target} label={attachment.label} machine={attachment.machine ?? detail.machine} />}
+          </div>
+        </ExpandableRegion>
       </div>
     </div>
   );
@@ -398,7 +411,7 @@ function ApprovalOverSplit({ baseRef, detail, approval, onOpenApproval, onClose,
   const waiting = item ? countsAsWaiting(item) : false;
   const order = useMemo(() => {
     const linked = new Set(detail.approvalIds);
-    return items.filter((candidate) => linked.has(candidate.id) && countsAsWaiting(candidate)).sort((a, b) => a.createdAt - b.createdAt).map((candidate) => candidate.id);
+    return items.filter((candidate) => linked.has(candidate.id) && countsAsWaiting(candidate)).sort(newestFirst).map((candidate) => candidate.id);
   }, [items, detail.approvalIds]);
   // Each approval opens on its Q&A tab; the column keeps its own tab within it after that.
   useEffect(() => {

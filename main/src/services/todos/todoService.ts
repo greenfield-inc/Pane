@@ -1,12 +1,12 @@
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import { PaneError } from '../../../../shared/paneError';
-import type { NotifyItem, NotifyLink, NotifyResult, NotifyTodoLink } from '../../../../shared/types/notify';
+import type { NotifyChoice, NotifyItem, NotifyLink, NotifyResult, NotifySubQuestion, NotifySummarySection, NotifyTodoLink } from '../../../../shared/types/notify';
 import {
   MOVING_TODO_STATES, TODO_AGENT_REPLY_MAX, TODO_ATTACHMENT_KINDS, TODO_SNOOZE_MAX_MS, TODO_SNOOZE_OVERDUE_MS, isOpenTodoState, parseTodoRef, todoRef,
   type LoadGateSnapshot, type TodoActivity, type TodoAttachment, type TodoAttachmentGroup, type TodoAttachmentKind,
   type TodoAttachmentSource, type TodoCreateInput, type TodoDetail, type TodoListRow, type TodoRecord, type TodoSnooze, type TodoState, type TodoStatus,
-  type TodoWakeAction, type TodosSnapshot,
+  type TodoQuestionCard, type TodoWakeAction, type TodosSnapshot,
 } from '../../../../shared/types/todos';
 import { LOAD_GATE, LoadGate, pickShedTarget, type LoadSample } from './loadGate';
 import {
@@ -15,9 +15,12 @@ import {
   type HandOver, type RequesterUpdate, type WakeLine,
 } from './todoMessages';
 import { clockText, durationText, isKnownZone, nextMorning, snoozeWhen } from './snoozeClock';
+import { reviewLinks } from './reviewLinks';
+import { checkReviewSummary } from './reviewSummary';
 import { SUPERVISOR, dayOf, decideSupervisorAction, lastMovedAt, reminderText, attachReminderText, stuckCardText, type SupervisorInputs } from './supervisorRules';
 import { STATUS_ORDER, deriveTodoStatus, workingTabOf } from './todoStatus';
 import { NO_WAKE, type LinkedApproval, type StoredWake, type TodoPatch, type TodoStore } from './todoStore';
+import { hasCardFields, todoQuestionCard, type TodoQuestionCardResult } from './todoQuestionCard';
 
 /** Who acts: the person (Pane's own UI), or an agent through runpane or the MCP. */
 export type TodoActor =
@@ -51,12 +54,23 @@ export interface CreatedTodoSession {
 
 export type TypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
 
+/** A review card's References chips (T-157): the five most useful, then "+N more". */
+const REVIEW_REFERENCES_MAX = 5;
+
 export interface TodoCard {
   id: string;
   title: string;
   context?: string;
   choices: string[];
+  /** A question's own buttons (T-147), as notify takes them: used in place of `choices`. */
+  options?: NotifyChoice[];
+  /** Several questions, each with its own buttons, in place of `choices`. */
+  questions?: NotifySubQuestion[];
+  /** Text the title and subtitle sum up, shown in full on the Summary. */
+  summarySections?: NotifySummarySection[];
   links?: NotifyLink[];
+  /** A review card's attachments left off its References (T-154): its "+N more" opens the to-do. */
+  moreAttachments?: number;
   todo: TodoRecord;
   kind: 'review' | 'stuck' | 'question' | 'reminder';
   /** The tab whose question this is; its answer is typed there. Absent: Pane's own card. */
@@ -93,9 +107,21 @@ export interface TodoHost {
   restoreSession(sessionId: string): Promise<void>;
   sampleLoad(): Promise<Omit<LoadSample, 'at'>>;
   loadGateEnabled(): boolean;
+  /** T-39: Settings › Advanced › Experimental › To-dos. Off, nothing here acts. Absent: on. */
+  todosOn?(): boolean;
   /** The PR on any of these Panes: "#1390 · CI running". */
   prOf(paneIds: string[]): TodoListRow['pr'] | undefined;
   log(message: string, error?: Error | string): void;
+  /** T-51: this machine's install id, carried on to-do links and the snapshot. Absent: none sent. */
+  installId?(): string | undefined;
+}
+
+/** What a `runpane report --todo` came to on this machine (T-51, D-4). Checking it writes nothing. */
+export interface ReportTodoCheck {
+  /** This machine's own open to-do the report is about: `recordReportTodo` records progress on it once the report is accepted. */
+  todoNumber?: number;
+  /** Set when this machine left the number to the Session's machine: nothing is recorded here. */
+  warning?: string;
 }
 
 interface OutboxEntry {
@@ -172,9 +198,16 @@ function labelOf(target: string): string {
  * To-dos (D-408, D-409): the store's rules, statuses, delivery, the supervisor and the load gate on
  * one machine. Runs on the machine that hosts the Sessions; other machines read it.
  */
+/** The event row that records an orchestrator's question to its requester; an escalation reads the question back from it. */
+const ASKED_REQUESTER = 'Asked the requester: ';
+
 export interface TodoCommentOptions {
   toOrchestrator?: boolean;
   escalate?: boolean;
+  /** With `escalate`: the card's fields, as `runpane notify` takes them (T-147). */
+  card?: TodoQuestionCard;
+  /** With `escalate`: the card check's warnings land here. */
+  warnings?: string[];
   chatRef?: { panelId: string; messageId?: string };
   /** The activity row this answers (round 7): typed to that card's author. */
   replyTo?: number;
@@ -184,6 +217,23 @@ interface ReplyTarget {
   target: TodoDetail['chatTarget'];
   /** The closed tab's name, when the reply fell back to the orchestrator. */
   gone?: string;
+}
+
+/**
+ * The person's whole answer to a to-do question, as the asker reads it: their picks and their note
+ * together (review F-1), never the note alone. Several questions keep their order, joined with " · "
+ * as an answer's own picks are, with "(no pick)" where a question has none.
+ */
+function questionAnswerText(result: NotifyResult): string | null {
+  const withNote = (decision: string, note: string | undefined) => (note?.trim() ? `${decision} (note: ${note.trim()})` : decision);
+  if ('answer' in result) return withNote(result.answer, result.note);
+  if ('reply' in result) {
+    const picks = result.picks ?? [];
+    if (!picks.some(Boolean)) return result.reply;
+    return withNote(picks.length > 1 ? picks.map(pick => pick || '(no pick)').join(' · ') : picks[0], result.reply);
+  }
+  if ('approved' in result) return withNote(result.approved ? 'Approved' : 'Denied', result.note);
+  return null;
 }
 
 export class TodoService extends EventEmitter {
@@ -233,6 +283,16 @@ export class TodoService extends EventEmitter {
     this.emit('changed');
   }
 
+  /** T-39: checked at every tick and again right before Pane types into, resumes or restarts a tab, so a switch flipped mid-tick stops it. */
+  private active(): boolean {
+    return this.host.todosOn?.() ?? true;
+  }
+
+  /** Whether launch resume has run since Pane started (it waits while To-dos is off). */
+  get launchHasResumed(): boolean {
+    return this.launchResumed;
+  }
+
   // ── Reading ─────────────────────────────────────────────────────────────
 
   get(number: number): TodoRecord | undefined {
@@ -257,6 +317,7 @@ export class TodoService extends EventEmitter {
 
   private waitingByTodo(): Map<number, LinkedApproval[]> {
     const byTodo = new Map<number, LinkedApproval[]>();
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
     for (const approval of this.store.waitingApprovals()) byTodo.set(approval.todoNumber, [...(byTodo.get(approval.todoNumber) ?? []), approval]);
     return byTodo;
   }
@@ -322,7 +383,10 @@ export class TodoService extends EventEmitter {
     // Snoozed: soonest first.
     const wakesAt = (row: TodoListRow) => row.status.status === 'snoozed' ? row.todo.snooze?.until ?? 0 : 0;
     rows.sort((a, b) => STATUS_ORDER[a.status.status] - STATUS_ORDER[b.status.status] || wakesAt(a) - wakesAt(b) || b.todo.updatedAt - a.todo.updatedAt);
-    return { rows, gate: this.gateSnapshot(), machine: this.host.machineName(), ownSessionIds: this.store.ownSessionIds() };
+    const snapshot: TodosSnapshot = { rows, gate: this.gateSnapshot(), machine: this.host.machineName(), ownSessionIds: this.store.ownSessionIds() };
+    const installId = this.host.installId?.();
+    if (installId) snapshot.installId = installId;
+    return snapshot;
   }
 
   /** Own attachments, then the parent's (for a sub-to-do) or each sub-to-do's (for a parent). Read, never copied. */
@@ -636,6 +700,7 @@ export class TodoService extends EventEmitter {
   detach(number: number, attachmentId: number, actor: TodoActor): void {
     const todo = this.require(number);
     const attachment = this.store.attachment(attachmentId);
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
     if (!attachment || attachment.todoNumber !== number || !this.store.detach(attachmentId, this.now())) {
       throw new PaneError('ERR_TODO_ATTACHMENT', `${todo.ref} has no attachment ${attachmentId}. Nothing changed.`, `Run runpane todos show ${todo.ref} to see its attachments and their ids.`);
     }
@@ -673,8 +738,52 @@ export class TodoService extends EventEmitter {
     if (!todo) return undefined;
     this.progress(todo);
     this.changed();
-    return { number: todo.number, title: todo.title };
+    return this.linkOf(todo);
   }
+
+  /** A to-do's link on a card: its number here, with this machine's install id (T-51). */
+  linkOf(todo: Pick<TodoRecord, 'number' | 'title'>, kind?: NotifyTodoLink['kind']): NotifyTodoLink {
+    const link: NotifyTodoLink = { number: todo.number, title: todo.title };
+    if (kind) link.kind = kind;
+    const installId = this.host.installId?.();
+    if (installId) link.installId = installId;
+    return link;
+  }
+
+  /**
+   * `runpane report --todo T-n` on the machine the reporting tab runs on (T-51, D-4). This machine
+   * can't tell whether the tab's Pane belongs to a Session on another machine: that membership is
+   * recorded only there. So it checks the to-do only when it can tell the report is its own: the Pane
+   * is in a Session here (`inLocalSession`), or the to-do is assigned to this tab. Then a number with no
+   * open to-do is refused, as before (D-408), and `recordReportTodo` records progress once the report is
+   * accepted. Otherwise nothing is recorded on its own to-dos, and the Session's machine resolves the
+   * number against its to-dos (D-1 C). Checking writes nothing either way.
+   */
+  checkReportTodo(panelId: string, explicit: string, inLocalSession: boolean): ReportTodoCheck {
+    const number = parseTodoRef(explicit);
+    if (number === null) throw notFound(explicit);
+    const own = this.store.get(number);
+    if (inLocalSession || own?.assignee?.panelId === panelId) {
+      if (!own) throw notFound(explicit);
+      this.requireOpen(own, 'asked about');
+      return { todoNumber: own.number };
+    }
+    return {
+      warning: `${todoRef(number)} was not checked on this machine: this tab's Pane is in no Session here, so the machine whose Session it is in reads ${todoRef(number)} as its own to-do. Nothing was recorded on this machine's to-dos.`,
+    };
+  }
+  /**
+   * The report passed every check and was stored: progress on the to-do `checkReportTodo` found (T-51 review F-2).
+   * A refused report never gets here, so it never resets the supervisor's clock.
+   */
+  recordReportTodo(check: ReportTodoCheck): void {
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
+    const todo = check.todoNumber === undefined ? undefined : this.store.get(check.todoNumber);
+    if (!todo || !isOpenTodoState(todo.state)) return;
+    this.progress(todo);
+    this.changed();
+  }
+
 
   /** The one open to-do a tab is assigned to, if exactly one (unlinked questions link to it). */
   soleTodoOfPanel(panelId: string): TodoRecord | undefined {
@@ -762,10 +871,24 @@ export class TodoService extends EventEmitter {
     const name = this.actorName(actor);
     const orchestrator = this.orchestratorOf(todo.parentNumber !== null ? this.store.get(todo.parentNumber) ?? todo : todo);
     const fromRequester = todo.requester.kind === 'orchestrator' && actor.panelId !== undefined && actor.panelId === todo.requester.panelId;
+    if (options.escalate && options.card && !fromRequester) {
+      // Card fields only shape a card for the person, which only the requester's tab raises (review F-2).
+      throw new PaneError(
+        'ERR_TODO_ESCALATE_NOT_REQUESTER',
+        `Only the tab that asked for ${todo.ref} (${todo.requester.kind === 'orchestrator' ? todo.requester.name : 'the person'}) can escalate it to the person with a card, so nothing was posted and no card was raised.`,
+        `From the requester's tab, run runpane todos comment ${todo.ref} "<why>" --escalate with the card flags; from here, post it without --escalate and the card flags: runpane todos comment ${todo.ref} "<text>".`,
+      );
+    }
     if (fromRequester && options.escalate) {
+      const asked = this.store.activity(number).reverse().find(row => row.kind === 'event' && row.body.startsWith(ASKED_REQUESTER));
+      // Checked before anything is stored: a refused card leaves no message behind.
+      const card = todoQuestionCard({
+        question: asked?.body.slice(ASKED_REQUESTER.length) ?? text, card: options.card,
+        escalation: { by: todo.requester.name, text },
+      });
+      options.warnings?.push(...card.warnings);
       const message = this.store.addActivity({ todoNumber: number, kind: 'message', authorKind: 'requester', authorName: todo.requester.name, authorTab: actor.panelId, body: text, now: this.now() });
-      const question = this.store.activity(number).reverse().find(row => row.kind === 'event' && row.body.startsWith('Asked the requester: '))?.body.slice('Asked the requester: '.length) ?? text;
-      this.raiseQuestion(todo, question, `${todo.requester.name} couldn't settle it: ${text}`, orchestrator ?? undefined);
+      this.raiseQuestion(todo, card, orchestrator ?? undefined);
       this.progress(todo);
       this.changed();
       return message;
@@ -793,6 +916,7 @@ export class TodoService extends EventEmitter {
   private commentAnswersWaiting(todo: TodoRecord, text: string): TodoRecord {
     const reminderCard = this.store.wake(todo.number)?.reminderCardId ?? null;
     // Only cards linked to the to-do: a permission prompt asked in its Session waits for the person's own answer.
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
     const cards = this.store.waitingApprovals().filter(approval => approval.linked && approval.todoNumber === todo.number && approval.id !== reminderCard);
     if (todo.state !== 'in_review' && cards.length === 0 && todo.stuckCardId === null) return todo;
     const words = text.length > 300 ? `${text.slice(0, 299)}…` : text;
@@ -816,6 +940,7 @@ export class TodoService extends EventEmitter {
   private replyTarget(todo: TodoRecord, replyTo: number): ReplyTarget {
     const row = this.store.activityRow(replyTo);
     const refuse = (why: string) => new PaneError('ERR_TODO_REPLY_TARGET', `That reply can’t be sent: ${why}. Nothing was sent.`, `Reply under a card on ${todo.ref}’s own page, or leave a comment instead.`);
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
     if (!row || row.todoNumber !== todo.number) throw refuse(`the card it answers isn’t on ${todo.ref}`);
     const orchestrator: ReplyTarget = { target: this.chatTarget(todo, true) };
     const tab = row.authorKind === 'agent' ? row.authorTab : row.authorKind === 'person' ? row.toTab : undefined;
@@ -828,8 +953,13 @@ export class TodoService extends EventEmitter {
     return { target: { panelId: tab, name: row.authorKind === 'agent' ? row.authorName : row.toName ?? info.name, kind: tab === orchestrator.target.panelId ? 'orchestrator' : 'assignee' } };
   }
 
-  /** The orchestrator asks: its requester first, or you when the requester is you or gone. */
-  async ask(number: number, question: string, actor: TodoActor): Promise<{ routedTo: 'requester' | 'person'; approvalId?: string }> {
+  /**
+   * The orchestrator asks: its requester first, or you when the requester is you or gone. Asking an agent
+   * requester is plain text typed into its tab, never an approval: Approvals are only for asking a person.
+   * `card` is the approval card's fields (T-147), checked as notify checks them, used only when the question
+   * comes to you; given for an agent requester, they are ignored with a warning.
+   */
+  async ask(number: number, question: string, actor: TodoActor, card: TodoQuestionCard = {}): Promise<{ routedTo: 'requester' | 'person'; approvalId?: string; warnings: string[] }> {
     const todo = this.require(number);
     const text = question.trim();
     if (!text) throw new PaneError('ERR_TODO_ASK_EMPTY', 'The question is empty. Nothing was asked.', `Pass it: runpane todos ask ${todo.ref} "…".`);
@@ -837,22 +967,31 @@ export class TodoService extends EventEmitter {
     const requester = owner.requester;
     const requesterSession = requester.sessionId ? this.host.session(requester.sessionId) : null;
     const requesterTab = requester.kind === 'orchestrator' && requesterSession && !requesterSession.archived ? requester.panelId ?? requesterSession.orchestratorPanelId : null;
-    this.progress(todo);
     if (requesterTab) {
-      this.event(todo, `Asked the requester: ${text}`, 'agent', this.actorName(actor));
+      const warnings = hasCardFields(card)
+        ? [`The question goes to ${requester.name} as text in its tab, not as an approval, so --title, --context, --choices and --questions were ignored. Card fields apply only when a question reaches the person: on todos comment --escalate, or todos ask when the requester is the person.`]
+        : [];
+      this.progress(todo);
+      this.store.addActivity({ todoNumber: number, kind: 'event', authorKind: 'agent', authorName: this.actorName(actor), body: `${ASKED_REQUESTER}${text}`, now: this.now() });
       this.enqueue({ panelId: requesterTab, text: requesterQuestionText(todo, text), todoNumber: number, resumeIfDown: true });
       this.changed();
-      return { routedTo: 'requester' };
+      return { routedTo: 'requester', warnings };
     }
-    const id = this.raiseQuestion(todo, text, requester.kind === 'orchestrator' ? `${requester.name} is gone, so this comes to you.` : undefined, actor.kind === 'agent' ? actor.panelId : undefined);
+    const built = todoQuestionCard({ question: text, card, fallbackContext: requester.kind === 'orchestrator' ? `${requester.name} is gone, so this comes to you.` : undefined });
+    this.progress(todo);
+    const id = this.raiseQuestion(todo, built, actor.kind === 'agent' ? actor.panelId : undefined);
     this.changed();
-    return { routedTo: 'person', approvalId: id };
+    return { routedTo: 'person', approvalId: id, warnings: built.warnings };
   }
 
-  private raiseQuestion(todo: TodoRecord, question: string, context: string | undefined, askerPanelId: string | undefined): string {
+  private raiseQuestion(todo: TodoRecord, card: TodoQuestionCardResult, askerPanelId: string | undefined): string {
     const id = randomUUID();
+    const question = card.summarySections.find(section => section.heading === 'The question')?.text ?? card.title;
     this.event(todo, `Asked you: ${question}`);
-    void this.host.ask({ id, title: question, context, choices: [], todo, kind: 'question', askerPanelId })
+    void this.host.ask({
+      id, title: card.title, context: card.context, choices: [], options: card.choices, questions: card.questions, links: card.links,
+      summarySections: card.summarySections.length ? card.summarySections : undefined, todo, kind: 'question', askerPanelId,
+    })
       .then(result => this.onQuestionAnswered(todo.number, result, askerPanelId))
       .catch(error => this.host.log(`[Todos] ${todo.ref} question failed`, error));
     return id;
@@ -865,7 +1004,7 @@ export class TodoService extends EventEmitter {
   private onQuestionAnswered(number: number, result: NotifyResult, askerPanelId: string | undefined): void {
     const todo = this.store.get(number);
     if (!todo) return;
-    const answer = 'answer' in result ? result.answer : 'reply' in result ? result.reply : 'approved' in result ? (result.approved ? 'Approved' : 'Denied') : null;
+    const answer = questionAnswerText(result);
     if (answer === null) return;
     this.progress(todo);
     this.event(todo, `You answered: ${answer}`, 'person', 'you');
@@ -907,7 +1046,7 @@ export class TodoService extends EventEmitter {
 
   // ── Review, done, drop ──────────────────────────────────────────────────
 
-  async review(number: number, options: { summary?: string; noAttachments?: string }, actor: TodoActor): Promise<{ todo: TodoRecord; approvalId: string }> {
+  async review(number: number, options: { summary?: string; noAttachments?: string }, actor: TodoActor): Promise<{ todo: TodoRecord; approvalId: string; warnings?: string[] }> {
     const todo = this.require(number);
     this.requireOpen(todo, 'sent for review');
     const count = this.attachmentCount(todo);
@@ -915,23 +1054,27 @@ export class TodoService extends EventEmitter {
       throw new PaneError('ERR_TODO_REVIEW_NO_ATTACHMENTS', `${todo.ref} has no attachments, so there is nothing for the person to review. Nothing was sent.`,
         `Attach what you are asking them to review (runpane todos attach ${todo.ref} <file|url>), or pass --no-attachments "<why>".`);
     }
-    const groups = this.attachmentGroups(todo);
-    const links: NotifyLink[] = groups.flatMap(group => group.attachments).slice(0, 6).map(attachment => /^https?:/.test(attachment.target) ? { label: attachment.label.slice(0, 80), url: attachment.target } : { label: attachment.label.slice(0, 80), path: attachment.target });
+    // References only (T-154): each file once, the plan, PR and explainer first, at most five (T-157); "+N more" opens the to-do.
+    const { links, more } = reviewLinks(this.attachmentGroups(todo), REVIEW_REFERENCES_MAX);
     // Asking again replaces the open review card, so one waits (T-19).
     const reviewTitle = `Review ${todo.ref}: `;
     for (const open of this.store.waitingApprovals()) {
+      // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
       if (open.linked && open.todoNumber === number && open.title.startsWith(reviewTitle)) this.host.closeCard(open.id, 'Replaced by a newer review request');
     }
     const id = randomUUID();
-    const context = [options.summary?.trim(), count === 0 ? `No attachments: ${options.noAttachments?.trim()}` : `Attachments: ${groups.flatMap(group => group.attachments).map(attachment => `${attachment.kind} · ${attachment.label}`).join('; ')}`].filter(Boolean).join('\n\n');
+    // The subtitle is the agent's summary; the attachments show as References, never listed in it.
+    const context = [options.summary?.trim(), count === 0 ? `No attachments: ${options.noAttachments?.trim()}` : undefined].filter(Boolean).join('\n\n') || undefined;
     const updated = this.progress(todo, { state: 'in_review', ...this.endWake(number, `${this.actorName(actor)} asked for your review`) });
     this.event(updated, `${this.actorName(actor)} asked for your review${options.summary ? `: ${options.summary.trim()}` : ''}`, 'agent', this.actorName(actor));
     this.notifyRequester(updated, 'review');
-    void this.host.ask({ id, title: `Review ${todo.ref}: ${todo.title}`, context, choices: ['Accept', 'Ask for changes'], links, todo: updated, kind: 'review' })
+    void this.host.ask({ id, title: `Review ${todo.ref}: ${todo.title}`, context, choices: ['Accept', 'Ask for changes'], links, moreAttachments: more, todo: updated, kind: 'review' })
       .then(result => this.onReviewAnswered(number, result))
       .catch(error => this.host.log(`[Todos] ${todo.ref} review failed`, error));
     this.changed();
-    return { todo: updated, approvalId: id };
+    // Posted anyway; the agent hears what would make the card decidable on its own (T-157).
+    const warnings = checkReviewSummary(options.summary);
+    return warnings.length ? { todo: updated, approvalId: id, warnings } : { todo: updated, approvalId: id };
   }
 
   private onReviewAnswered(number: number, result: NotifyResult): void {
@@ -1098,6 +1241,7 @@ export class TodoService extends EventEmitter {
   private async flushOnce(): Promise<void> {
     const tried = new Set<string>();
     for (const entry of [...this.outbox]) {
+      if (!this.active()) return;
       // A comment queued before a snooze waits for the wake message too (round 9).
       if (entry.activityId !== undefined && this.holdsComments(entry.todoNumber)) continue;
       if (tried.has(entry.panelId)) continue;
@@ -1118,13 +1262,14 @@ export class TodoService extends EventEmitter {
       return;
     }
     if (await this.host.isPanelDown(entry.panelId)) {
-      if (!entry.resumeIfDown || !this.gate.allowsStart()) return;
+      if (!entry.resumeIfDown || !this.gate.allowsStart() || !this.active()) return;
       // Resume before delivery: the asker's tab is down after a restart.
       if (await this.host.resumePanel(entry.panelId)) this.resumeFailures.delete(entry.panelId);
       else this.resumeFailed(entry, 'it would not restart');
       return;
     }
     if (this.host.isMidTurn(entry.panelId) || await this.host.hasUnsentText(entry.panelId)) return;
+    if (!this.active()) return;
     const result = await this.host.typeIntoTab(entry.panelId, entry.text);
     if (result === 'busy') return;
     if (result !== 'delivered') {
@@ -1150,6 +1295,7 @@ export class TodoService extends EventEmitter {
   private settleUndelivered(entry: OutboxEntry, why: string): void {
     const index = this.outbox.indexOf(entry);
     if (index >= 0) this.outbox.splice(index, 1);
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
     const todo = this.store.get(entry.todoNumber);
     if (!todo) return;
     const line = `Couldn't reach ${this.host.panel(entry.panelId)?.name ?? 'the tab'}: ${why}`;
@@ -1177,6 +1323,7 @@ export class TodoService extends EventEmitter {
 
   /** Every 2 s: settle mid-turn into Working, count work time, deliver, and announce status changes. */
   async fastTick(): Promise<void> {
+    if (!this.active()) return;
     const now = this.now();
     const elapsed = this.lastFastTick === 0 ? 0 : Math.min(now - this.lastFastTick, 10_000);
     this.lastFastTick = now;
@@ -1213,6 +1360,7 @@ export class TodoService extends EventEmitter {
 
   /** Every 10 s while a to-do is in progress or queued: read load and act on the gate. */
   async loadTick(): Promise<void> {
+    if (!this.active()) return;
     const open = this.store.listOpen();
     const active = open.some(todo => MOVING_TODO_STATES.includes(todo.state) || todo.loadHold !== null);
     const now = this.now();
@@ -1364,6 +1512,7 @@ export class TodoService extends EventEmitter {
 
   /** Once a minute: keep every in-progress and accepted to-do moving (P6). */
   async supervisorPass(): Promise<void> {
+    if (!this.active()) return;
     const now = this.now();
     if (now - this.lastSupervisorPass < SUPERVISOR.passEveryMs - 1000) return;
     this.lastSupervisorPass = now;
@@ -1375,6 +1524,7 @@ export class TodoService extends EventEmitter {
     const waiting = this.waitingByTodo();
     const open = this.store.listOpen();
     const children = this.childrenIndex(open);
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
     const reminding = new Set(this.store.reminders().map(entry => entry.todo.number));
     let moving = false;
     for (const todo of open) {
@@ -1570,6 +1720,7 @@ export class TodoService extends EventEmitter {
 
   /** Comments written to its agents and not yet typed: they go inside the wake message. */
   private heldComments(number: number): TodoActivity[] {
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
     const held = this.store.undelivered().filter(row => row.todoNumber === number && row.authorKind === 'person');
     const ids = new Set(held.map(row => row.id));
     for (let index = this.outbox.length - 1; index >= 0; index -= 1) {
@@ -1718,7 +1869,7 @@ export class TodoService extends EventEmitter {
    * At most three start agents per tick; the rest wake on later ticks. Reminder cards aren't limited.
    */
   async wakeTick(): Promise<void> {
-    if (!this.launchResumed) return;
+    if (!this.launchResumed || !this.active()) return;
     const now = this.now();
     const lastCheck = this.lastWakeCheck;
     this.lastWakeCheck = now;
@@ -1823,6 +1974,8 @@ export class TodoService extends EventEmitter {
    * Wake checks start only once this has run (round 9), so a to-do due at launch is restarted once.
    */
   async resumeOnLaunch(why: 'launch' | 'wake' = 'launch'): Promise<{ restarted: number; queued: number }> {
+    // Off, it waits for To-dos to be turned on, which runs it then (bootstrap).
+    if (!this.active()) return { restarted: 0, queued: 0 };
     try {
       return await this.resumeOnLaunchOnce(why);
     } finally {
@@ -1833,6 +1986,7 @@ export class TodoService extends EventEmitter {
   private async resumeOnLaunchOnce(why: 'launch' | 'wake'): Promise<{ restarted: number; queued: number }> {
     const now = this.now();
     if (why === 'launch') this.reraiseReminders();
+    // oxlint-disable-next-line pane/no-bare-todo-number -- main's to-do service reads only this machine's database, so every to-do number here is this machine's.
     const reminding = new Set(this.store.reminders().map(entry => entry.todo.number));
     const waiting = this.waitingByTodo();
     const top = this.store.listOpen().filter(todo => todo.parentNumber === null && todo.sessionId !== null);
@@ -1888,6 +2042,22 @@ export class TodoService extends EventEmitter {
   }
 
   /** Retention: closed to-dos go 30 days after closing. */
+  /**
+   * T-39: To-dos was off and is on again. The time it was off isn't time a to-do sat quiet, so every
+   * moving to-do's quiet clock starts now and the supervisor's ladder begins again from its first rung.
+   */
+  restartClocksAfterTurnedOn(): void {
+    const now = this.now();
+    for (const todo of this.store.listOpen()) {
+      if (!MOVING_TODO_STATES.includes(todo.state)) continue;
+      // The whole quiet episode starts over: its age, its reminders and restarts, and its stuck card.
+      if (todo.stuckCardId) this.host.closeCard(todo.stuckCardId, 'To-dos was turned back on, so its quiet time starts again');
+      this.store.update(todo.number, { lastProgressAt: now, stuckSince: null, episodeReminders: 0, episodeRestarts: 0, stuckCardId: null }, todo.updatedAt);
+      if (todo.parentNumber === null) this.event(todo, 'To-dos was turned back on: its quiet time starts again now');
+    }
+    this.changed();
+  }
+
   prune(): void {
     this.store.pruneClosed(this.now());
   }

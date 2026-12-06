@@ -5,7 +5,7 @@ import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import { pipeline } from 'stream/promises';
 import { constants as zlibConstants, createGzip, gzip } from 'zlib';
 import net, { type AddressInfo } from 'net';
-import WebSocket, { createWebSocketStream, type RawData, WebSocketServer } from 'ws';
+import WebSocket, { createWebSocketStream, WebSocketServer } from 'ws';
 import { createFanoutEventSink, noopPaneEventSink, type PaneEventSink } from '../core/eventSink';
 import type { ConfigManager } from '../services/configManager';
 import {
@@ -22,9 +22,8 @@ export type { WorkspaceAccessPolicy } from './auth';
 import { isPaneDaemonEventChannel } from './server';
 import { readingMachines } from './readingMachines';
 import { remoteEventStreams } from './remoteEventStreams';
+import { mayInvoke, mayReceive, readableEvent, readableResult, readOnlyAnswer, readOnlyRefusal, type CallerAccess } from './accessLevel';
 import {
-  GLASSES_CHANNELS,
-  GLASSES_EVENT_CHANNELS,
   glassesKeyInput, glassesSubmitInput,
   glassesSessionInput,
   glassesSource,
@@ -32,6 +31,7 @@ import {
   type GlassesFailureReason,
 } from './glassesAccess';
 import { GLASSES_COMMANDS, GLASSES_TOKEN_PREFIX, GLASSES_WEBSOCKET_PROTOCOL } from '../../../shared/types/glasses';
+import type { ReadOnlyMark } from '../../../shared/types/accessLevel';
 import type { RelayComputer, RelayComputerGrant } from '../../../shared/types/relay';
 import {
   createDefaultRemoteDaemonConfig,
@@ -49,10 +49,14 @@ import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../share
 import type { BoundarySchema, JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { serializeJsonTransport } from './jsonTransport';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
-import type { VoiceStreamErrorCode } from '../../../shared/voice/deepgramLive';
-import { voiceKeyProblem } from '../../../shared/voice/voiceKeys';
+import { DEEPGRAM_LISTEN_ENDPOINT } from '../../../shared/voice/deepgramLive';
+import { relayDeepgramLive, savedDeepgramKey } from '../services/voiceStreamRelay';
+import { dictationLanguageOf } from '../../../shared/voice/deepgramLive';
 import { streamWorktreePreview } from '../services/mediaStream';
+import { confirmedSharers } from './relay/confirmedSharers';
 import { RecentWrites, type InvokeAnswer } from './recentWrites';
+import type { ForwardedClient } from './relay/computerTlsServer';
+import { trackPairingCompleted, type PairingRouteKind } from '../services/pairingAnalytics';
 import { REMOTE_WRITES_BUSY_CODE } from '../../../shared/remoteClient/readChannels';
 
 interface RemoteHttpAddress {
@@ -89,17 +93,19 @@ interface ConnectedRemoteEventClient {
   remoteAddress: string | null;
   connectedAt: string;
   heartbeatTimer: NodeJS.Timeout;
+  /** What the stream carries: everything, the read-only events, or the glasses ones. */
+  access: CallerAccess;
   /** What a workspace client signed in with, checked again before each event it receives. */
   workspaceCredentials: WorkspaceCredentials | null;
   /**
-   * Set for the Pane glasses app to the origin it came in with: its stream carries only
-   * GLASSES_EVENT_CHANNELS, and ends when that origin is no longer allowed.
+   * Set for the Pane glasses app to the origin it came in with: its stream ends when that origin
+   * is no longer allowed.
    */
   glassesOrigin: string | null;
 }
 
 /** Who signed in, kept so access can be checked again after the request was admitted. */
-type AdmittedIdentity = Pick<ConnectedRemoteEventClient, 'remoteClientId' | 'remoteClientTokenHash' | 'workspaceCredentials' | 'glassesOrigin'>;
+type AdmittedIdentity = Pick<ConnectedRemoteEventClient, 'remoteClientId' | 'remoteClientTokenHash' | 'access' | 'workspaceCredentials' | 'glassesOrigin'>;
 
 interface WorkspaceRefusal {
   statusCode: number;
@@ -116,12 +122,12 @@ interface GlassesAdmission {
 }
 
 function glassesIdentity(client: NonNullable<GlassesAdmission['client']>): AdmittedIdentity {
-  return { remoteClientId: client.id, remoteClientTokenHash: client.tokenHash, workspaceCredentials: null, glassesOrigin: client.origin };
+  return { remoteClientId: client.id, remoteClientTokenHash: client.tokenHash, access: 'glasses', workspaceCredentials: null, glassesOrigin: client.origin };
 }
 
-/** Glasses streams get only the glasses channels; every other stream gets every daemon event. */
-function receives(client: ConnectedRemoteEventClient, channel: string): boolean {
-  return client.glassesOrigin === null || GLASSES_EVENT_CHANNELS.has(channel);
+/** The level an authenticated request runs at. Glasses take their own path and never reach this. */
+function accessOf(auth: RemoteRequestAuthResult): CallerAccess {
+  return auth.ok && auth.client?.access === 'read' ? 'read' : 'full';
 }
 
 interface WorkspaceCredentials {
@@ -174,6 +180,11 @@ type RemoteRequestAuthResult =
       label: string;
       /** "computer" for a computer linked through QR pairing. */
       kind?: 'glasses' | 'computer';
+      /** "read" for a device paired Read only; absent for full access. */
+      access?: ReadOnlyMark;
+      /** A read-only token another computer handed out: that computer's relay id, and its name. */
+      grantedBy?: string;
+      linkedBy?: string;
     } | null;
   }
   | {
@@ -196,52 +207,9 @@ const DEFAULT_STOP_GRACE_MS = 1_000;
 const REMOTE_VISIBILITY_VIEWER_STALE_MS = 15 * 60 * 1000;
 const MIN_GZIP_BODY_BYTES = 1024;
 const GZIP_HEADERS = { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } as const;
-const DEEPGRAM_LISTEN_ENDPOINT = 'wss://api.deepgram.com/v1/listen';
 const VOICE_DEEPGRAM_STREAM_PATH = '/voice/deepgram-stream';
 /** `/ports/<port>`: a WebSocket that carries raw TCP bytes to that host loopback port. */
 const PORT_STREAM_PATH = /^\/ports\/(\d{1,5})$/;
-const DEEPGRAM_STREAMING_KEYTERMS = [
-  'Doozy',
-  'Pane',
-  'Dcouple',
-  'Composio',
-  'Anthropic',
-  'Claude',
-  'Claude Opus',
-  'Claude Sonnet',
-  'GPT',
-  'GPT-5.5',
-  'GPT-5.5 medium',
-  'GPT-5.5 medium-high',
-  'Gemini',
-  'Gemini 3.1 Flash Lite',
-  'Postgres',
-  'PostgreSQL',
-  'Supabase',
-  'Next.js',
-  'TypeScript',
-  'JavaScript',
-  'useState',
-  'useEffect',
-  'useMemo',
-  'useCallback',
-  'gRPC',
-  'GraphQL',
-  'OAuth',
-  'JWT',
-  'Kubernetes',
-  'Cursor',
-  'Aider',
-  'Codex',
-  'OpenRouter',
-  'RAG',
-  'embeddings',
-  'BM25',
-  'SWE-bench',
-  'n8n',
-  'Tailwind',
-  'shadcn/ui',
-];
 const REMOTE_DAEMON_CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -299,13 +267,13 @@ type PairingRouteResult =
   | PairingRefusal;
 
 /** Whose code it is, without spending it: this computer, then every computer linked with it. */
-type PairingPreviewResult = { ok: true; group: Array<{ id: string; name: string }>; expiresAt: string } | PairingRefusal;
+type PairingPreviewResult = { ok: true; group: Array<{ id: string; name: string }>; expiresAt: string; access?: ReadOnlyMark } | PairingRefusal;
 
 export interface PairingRoute {
   exchange(request: PairingRequest): Promise<PairingRouteResult>;
   preview(request: { secret: string; source: string }): Promise<PairingPreviewResult>;
-  /** The client IP behind a connection the relay's TLS terminator forwarded here; null for any other connection. */
-  clientAddress(remoteAddress: string | undefined, remotePort: number | undefined): string | null;
+  /** The client behind a connection the relay's TLS terminator forwarded here; null for any other connection. */
+  forwardedClient(remoteAddress: string | undefined, remotePort: number | undefined): ForwardedClient | null;
 }
 
 const pairingBodySchema = boundary.object({
@@ -344,7 +312,7 @@ const WORKSPACE_ONLY_CHANNEL_PREFIXES = ['runpane:machine:', 'runpane:glasses:',
 
 const WORKSPACE_LISTEN_HOST = '127.0.0.1';
 
-type RemoteHttpConfig = Pick<ReturnType<ConfigManager['getConfig']>, 'deepgramApiKey' | 'remoteDaemon' | 'machineId'>;
+type RemoteHttpConfig = Pick<ReturnType<ConfigManager['getConfig']>, 'deepgramApiKey' | 'voiceDictationLanguage' | 'remoteDaemon' | 'machineId'>;
 
 interface RemoteHttpConfigProvider {
   getConfig(): RemoteHttpConfig;
@@ -428,23 +396,36 @@ export class PaneRemoteHttpApiServer {
             return;
           }
 
+          const eventArgs = serializeJsonTransport(args, boundary.array(boundary.json));
           const payload: RemoteDaemonEventEnvelope = {
             channel,
-            args: serializeJsonTransport(args, boundary.array(boundary.json)),
+            args: eventArgs,
             timestamp: new Date().toISOString(),
           };
 
+          // Worked out once, for the first read-only stream that carries the event.
+          let readPayload: RemoteDaemonEventEnvelope | null | undefined;
+
           for (const [clientConnectionId, client] of this.eventClients) {
-            if (!receives(client, channel)) {
+            if (!mayReceive(client.access, channel)) {
               continue;
             }
+            let shown: RemoteDaemonEventEnvelope | null = payload;
+            if (client.access === 'read') {
+              if (readPayload === undefined) {
+                const readArgs = readableEvent(channel, eventArgs);
+                readPayload = readArgs && { ...payload, args: readArgs };
+              }
+              shown = readPayload;
+            }
+            if (!shown) continue;
             if (!this.isStillAdmitted(client)) {
               this.dropEventClient(clientConnectionId);
               continue;
             }
 
             try {
-              writeSseEvent(client.stream, 'daemon-event', payload);
+              writeSseEvent(client.stream, 'daemon-event', shown);
             } catch {
               this.dropEventClient(clientConnectionId);
             }
@@ -465,7 +446,7 @@ export class PaneRemoteHttpApiServer {
 
   /** Whether a connected event stream receives `channel`. */
   hasEventSubscriber(channel: string): boolean {
-    return isPaneDaemonEventChannel(channel) && [...this.eventClients.values()].some(client => receives(client, channel));
+    return isPaneDaemonEventChannel(channel) && [...this.eventClients.values()].some(client => mayReceive(client.access, channel));
   }
 
   getConnectedClients(): RemoteDaemonConnectedClient[] {
@@ -658,8 +639,13 @@ export class PaneRemoteHttpApiServer {
       writeRawHttpError(socket, auth.statusCode, auth.error.message);
       return;
     }
+    if (auth && accessOf(auth) === 'read') {
+      this.refuseReadOnlyUpgrade(socket, 'voice');
+      return;
+    }
 
-    const deepgramApiKey = firstNonEmpty(this.configManager.getConfig().deepgramApiKey, process.env.DEEPGRAM_API_KEY);
+    const config = this.configManager.getConfig();
+    const deepgramApiKey = savedDeepgramKey(config);
     if (!deepgramApiKey) {
       writeRawHttpError(socket, 503, 'Deepgram API key is not configured');
       return;
@@ -675,7 +661,7 @@ export class PaneRemoteHttpApiServer {
     const identity = glassesClient ? glassesIdentity(glassesClient) : auth?.ok ? this.admittedIdentity(request, auth, url) : null;
     wss.handleUpgrade(request, socket, head, (client) => {
       if (identity) this.trackAdmittedSocket(client, identity);
-      this.handleDeepgramProxySocket(client, deepgramApiKey);
+      relayDeepgramLive(client, deepgramApiKey, { endpoint: this.deepgramListenEndpoint, language: dictationLanguageOf(config) });
     });
   }
 
@@ -687,6 +673,10 @@ export class PaneRemoteHttpApiServer {
     const auth = this.authenticateRequest(request, url.searchParams.get('access_token'));
     if (!auth.ok) {
       writeRawHttpError(socket, auth.statusCode, auth.error.message, auth.error.code);
+      return;
+    }
+    if (accessOf(auth) === 'read') {
+      this.refuseReadOnlyUpgrade(socket, 'port forwarding');
       return;
     }
     // Node drops its own error listener on upgrade; a client that resets during the read would
@@ -725,11 +715,17 @@ export class PaneRemoteHttpApiServer {
     });
   }
 
+  private refuseReadOnlyUpgrade(socket: Duplex, what: string): void {
+    const refusal = readOnlyRefusal(what);
+    writeRawHttpError(socket, 403, `${refusal.message} ${refusal.next}`, refusal.code);
+  }
+
   /** Who an admitted WebSocket belongs to, so a later revoke or narrower access closes it. */
   private admittedIdentity(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>, url: URL): AdmittedIdentity {
     return {
       remoteClientId: auth.client?.id ?? null,
       remoteClientTokenHash: auth.client?.tokenHash ?? null,
+      access: accessOf(auth),
       workspaceCredentials: this.workspace
         ? {
           login: request.headers['tailscale-user-login'],
@@ -758,97 +754,6 @@ export class PaneRemoteHttpApiServer {
         clearInterval(this.admittedSocketCheckTimer);
         this.admittedSocketCheckTimer = null;
       }
-    });
-  }
-
-  private handleDeepgramProxySocket(client: WebSocket, deepgramApiKey: string): void {
-    /** Tells the client why its stream ended, in an Error frame with a code, then closes it. */
-    const refuse = (code: VoiceStreamErrorCode, message: string) => {
-      if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ type: 'Error', code, message }));
-      client.close(1011);
-    };
-    const fix = 'Fix it in Pane on this computer: Settings › Integrations › Voice transcription.';
-    const keyProblem = voiceKeyProblem('deepgramApiKey', deepgramApiKey);
-    if (keyProblem) {
-      refuse('ERR_VOICE_KEY_INVALID', `The Deepgram key saved on this computer can't be used. ${keyProblem.message} ${fix}`);
-      return;
-    }
-    const upstream = new WebSocket(buildDeepgramListenUrl(this.deepgramListenEndpoint), {
-      headers: {
-        Authorization: `Token ${deepgramApiKey}`,
-      },
-    });
-    const pendingMessages: Array<{ data: RawData; isBinary: boolean }> = [];
-    let closing = false;
-
-    const closeBoth = (received?: number, receivedReason?: Buffer) => {
-      if (closing) {
-        return;
-      }
-      closing = true;
-      // 1005, 1006 and 1015 only report a close that sent no code (a terminated socket); they can't be sent on.
-      const forwardable = received !== undefined && received !== 1005 && received !== 1006 && received !== 1015;
-      const code = forwardable ? received : undefined;
-      const reason = forwardable ? receivedReason : undefined;
-      if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        client.close(code, reason);
-      }
-      if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-        upstream.close(code, reason);
-      }
-    };
-
-    upstream.on('open', () => {
-      while (pendingMessages.length > 0 && upstream.readyState === WebSocket.OPEN) {
-        const message = pendingMessages.shift();
-        if (message) {
-          upstream.send(message.data, { binary: message.isBinary });
-        }
-      }
-    });
-    upstream.on('message', (data, isBinary) => {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(data, { binary: isBinary });
-      }
-    });
-    // Deepgram answers a refused key with an HTTP status instead of upgrading.
-    upstream.on('unexpected-response', (request, response) => {
-      request.destroy();
-      const status = response.statusCode ?? 0;
-      if (closing) return;
-      closing = true;
-      if (status === 401 || status === 403) refuse('ERR_VOICE_KEY_REJECTED', `Deepgram rejected the key saved on this computer (HTTP ${status}). ${fix}`);
-      else refuse('ERR_VOICE_UPSTREAM', `Deepgram refused the stream (HTTP ${status}).`);
-    });
-    upstream.on('error', (error) => {
-      if (closing) return;
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(JSON.stringify({
-          type: 'Error',
-          code: 'ERR_VOICE_UPSTREAM' satisfies VoiceStreamErrorCode,
-          message: `Deepgram streaming connection failed: ${error.message}`,
-        }));
-      }
-      closeBoth(1011);
-    });
-    upstream.on('close', (code, reason) => {
-      closeBoth(code, reason);
-    });
-
-    client.on('message', (data, isBinary) => {
-      if (upstream.readyState === WebSocket.OPEN) {
-        upstream.send(data, { binary: isBinary });
-        return;
-      }
-      if (upstream.readyState === WebSocket.CONNECTING) {
-        pendingMessages.push({ data, isBinary });
-      }
-    });
-    client.on('error', () => {
-      closeBoth(1011);
-    });
-    client.on('close', (code, reason) => {
-      closeBoth(code, reason);
     });
   }
 
@@ -955,6 +860,7 @@ export class PaneRemoteHttpApiServer {
       return;
     }
     const { client, ...rest } = result;
+    trackPairingCompleted(exchangeRequest.computer === undefined ? 'phone' : 'computer', this.pairingRoute(request));
     this.writeJson(response, 200, { ...rest, clientId: client.id });
   }
 
@@ -1011,6 +917,22 @@ export class PaneRemoteHttpApiServer {
       throw error;
     }
 
+    // The header check only sizes the upload; access can change while the body arrives.
+    const auth = this.authenticateRequest(request, headerAuth.ok ? undefined : invokeRequest.token);
+    const access = accessOf(auth);
+    if (auth.ok && access === 'read') {
+      const answer = readOnlyAnswer(invokeRequest.channel);
+      if (answer !== undefined) {
+        this.writeJson(response, 200, { ok: true, result: answer } satisfies RemoteInvokeSuccessPayload);
+        return;
+      }
+      if (!mayInvoke(access, invokeRequest.channel)) {
+        // 409, not 403: clients take a 401 or 403 on /invoke to mean their sign-in was rejected, and stop the connection.
+        this.writeJson(response, 409, { ok: false, error: readOnlyRefusal(invokeRequest.channel) } satisfies RemoteInvokeErrorPayload);
+        return;
+      }
+    }
+
     // The glasses app pairs here with only its pairing secret, which the owner's paired phone minted.
     if (invokeRequest.channel === GLASSES_COMMANDS.pair && this.glasses && !this.workspace) {
       const refusal = this.admitGlasses(request, this.glasses, null, request.url ?? '/');
@@ -1019,12 +941,10 @@ export class PaneRemoteHttpApiServer {
         this.writeJson(response, refusal?.statusCode ?? 403, { ok: false, error: refusal?.error ?? GLASSES_OWNER_REQUIRED } satisfies RemoteInvokeErrorPayload);
         return;
       }
-      await this.pairGlasses(response, this.glasses, invokeRequest, admission);
+      await this.pairGlasses(request, response, this.glasses, invokeRequest, admission);
       return;
     }
 
-    // The header check only sizes the upload; access can change while the body arrives.
-    const auth = this.authenticateRequest(request, headerAuth.ok ? undefined : invokeRequest.token);
     if (!auth.ok) {
       this.writeJson(response, auth.statusCode, auth);
       return;
@@ -1085,11 +1005,14 @@ export class PaneRemoteHttpApiServer {
     // A teammate the workspace lets in may use this computer, but never its Pane secrets.
     // A paired token is the owner's own device, whichever Tailscale login carried it.
     const teammate = ownerIdentity && !this.workspaceOwnerLogin(request) ? login || 'another tailnet user' : null;
-    await this.respondToInvoke(request, response, invokeRequest.requestId, auth.client?.id ?? (login ? `login:${login}` : 'open'), () => this.commandRegistry.invokeRemote(
-      invokeRequest.channel,
-      this.getInvokeArgsForRequest(invokeRequest, auth, request),
-      { teammate, caller: invokeRequest.caller },
-    ));
+    await this.respondToInvoke(request, response, invokeRequest.requestId, auth.client?.id ?? (login ? `login:${login}` : 'open'), async () => {
+      const result = await this.commandRegistry.invokeRemote(
+        invokeRequest.channel,
+        this.getInvokeArgsForRequest(invokeRequest, auth, request),
+        { teammate, readOnly: access === 'read', caller: invokeRequest.caller },
+      );
+      return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(result ?? null, boundary.json)) : result;
+    });
   }
 
   /** Answers a write; one carrying a `requestId` runs once per client and id, and a repeat gets the first answer. */
@@ -1125,6 +1048,10 @@ export class PaneRemoteHttpApiServer {
     const auth = this.authenticateRequest(request);
     if (!auth.ok) {
       this.writeJson(response, auth.statusCode, auth);
+      return;
+    }
+    if (accessOf(auth) === 'read') {
+      this.writeJson(response, 403, { ok: false, error: readOnlyRefusal('file previews') } satisfies RemoteInvokeErrorPayload);
       return;
     }
     const abort = new AbortController();
@@ -1208,6 +1135,7 @@ export class PaneRemoteHttpApiServer {
       deduplicatesRequestIds: true,
       workspaceEntries: true,
     };
+    const access: CallerAccess = glassesClient ? 'glasses' : accessOf(auth);
     if (this.paneVersion) ready.paneVersion = this.paneVersion;
     const hostMachineId = this.configManager.getConfig().machineId;
     if (hostMachineId) ready.machineId = hostMachineId;
@@ -1226,11 +1154,12 @@ export class PaneRemoteHttpApiServer {
       stream,
       remoteClientId: auth.client?.id ?? null,
       remoteClientTokenHash: auth.client?.tokenHash ?? null,
+      access,
       label: auth.client?.label ?? getClientLabelFromRequest(request, url.searchParams.get('client_label')),
       deviceLabel: getClientDeviceLabelFromHeaders(request),
       remoteRuntimeId: getRemoteRuntimeIdFromRequest(request, url.searchParams.get('runtime_id')),
       readerMachineId: glassesClient ? null : this.readerMachineId(request, auth),
-      shown: !getSingleHeaderValue(request.headers['x-pane-machine-id'])?.trim(),
+      shown: access !== 'read' && !getSingleHeaderValue(request.headers['x-pane-machine-id'])?.trim(),
       remoteAddress: getRemoteAddress(request),
       connectedAt,
       heartbeatTimer,
@@ -1426,7 +1355,7 @@ export class PaneRemoteHttpApiServer {
     }
 
     if (channel === GLASSES_COMMANDS.pair) {
-      await this.pairGlasses(response, glasses, invokeRequest, admission);
+      await this.pairGlasses(request, response, glasses, invokeRequest, admission);
       return;
     }
     if (!admission.client) {
@@ -1434,7 +1363,7 @@ export class PaneRemoteHttpApiServer {
       refuse(401, 'ERR_GLASSES_TOKEN_REQUIRED', 'Glasses need their device token for this.', 'Pair again from the Pane app: Settings › Glasses › Pair glasses.');
       return;
     }
-    if (!GLASSES_CHANNELS.has(channel)) {
+    if (!mayInvoke('glasses', channel)) {
       this.glassesRefused(glasses, admission.source, 'channel', channel);
       refuse(403, 'ERR_GLASSES_CHANNEL_REFUSED', `Glasses can't run ${channel}; they can list Panes, read and type into terminals, dictate, answer Notify and start a Session.`);
       return;
@@ -1512,7 +1441,7 @@ export class PaneRemoteHttpApiServer {
   }
 
   /** Trades the glasses' pairing secret for their device token. */
-  private async pairGlasses(response: ServerResponse, glasses: GlassesAccess, invokeRequest: RemoteInvokeRequest, admission: GlassesAdmission): Promise<void> {
+  private async pairGlasses(request: IncomingMessage, response: ServerResponse, glasses: GlassesAccess, invokeRequest: RemoteInvokeRequest, admission: GlassesAdmission): Promise<void> {
     const refuse = (statusCode: number, code: string, message: string, next?: string) => {
       this.writeJson(response, statusCode, { ok: false, error: next ? { message, code, next } : { message, code } } satisfies RemoteInvokeErrorPayload);
     };
@@ -1529,6 +1458,7 @@ export class PaneRemoteHttpApiServer {
         'Make a new code in the Pane app: Settings › Glasses › Pair glasses, then paste it again.');
       return;
     }
+    trackPairingCompleted('glasses', this.pairingRoute(request));
     this.writeJson(response, 200, { ok: true, result: paired } satisfies RemoteInvokeSuccessPayload);
   }
 
@@ -1551,10 +1481,44 @@ export class PaneRemoteHttpApiServer {
   /** The caller's IP on the paired listener: the client behind the relay's TLS terminator, else the socket's own. */
   private sourceAddress(request: IncomingMessage): string {
     const { remoteAddress, remotePort } = request.socket;
-    return this.pairing?.clientAddress(remoteAddress, remotePort) ?? remoteAddress ?? 'unknown';
+    return this.pairing?.forwardedClient(remoteAddress, remotePort)?.address ?? remoteAddress ?? 'unknown';
+  }
+
+  /**
+   * How a pairing request reached this computer. The workspace listener is Tailscale's. Otherwise a
+   * request this computer's TLS server didn't forward came from Tailscale Serve (which names the
+   * caller in its headers), straight from the network when the listener is bound beyond loopback,
+   * or through a loopback tunnel such as SSH (`other`).
+   */
+  private pairingRoute(request: IncomingMessage): PairingRouteKind {
+    if (this.workspace) return 'tailscale';
+    const { remoteAddress, remotePort } = request.socket;
+    const forwarded = this.pairing?.forwardedClient(remoteAddress, remotePort);
+    if (forwarded) return forwarded.route;
+    const address = (remoteAddress ?? '').replace(/^::ffff:/u, '');
+    const forwardedFor = getSingleHeaderValue(request.headers['x-forwarded-for'])?.split(',')[0]?.trim() ?? '';
+    if (isTailscaleAddress(address) || isTailscaleAddress(forwardedFor) || getSingleHeaderValue(request.headers['tailscale-user-login'])) return 'tailscale';
+    return address === '127.0.0.1' || address === '::1' ? 'other' : 'lan';
   }
 
   private authenticateRequest(request: IncomingMessage, token?: string | null): RemoteRequestAuthResult {
+    const auth = this.identify(request, token);
+    const sharer = auth.ok && auth.client?.access === 'read' ? auth.client.grantedBy : undefined;
+    if (sharer === undefined || confirmedSharers.has(sharer)) return auth;
+    const name = (auth.ok ? auth.client?.linkedBy : undefined) ?? 'The computer that shared this one';
+    // 409, not 503: a client retries a 503 as an outage and never shows why.
+    return {
+      ok: false,
+      statusCode: 409,
+      error: {
+        message: `${name} hasn't said, since this computer started or woke, that it still shares with this device, so nothing was read. Next: wait until ${name} is online, then reconnect.`,
+        code: 'ERR_READ_ONLY_UNCONFIRMED',
+      },
+    };
+  }
+
+  /** Who a request is from, by its token or Tailscale login. */
+  private identify(request: IncomingMessage, token?: string | null): RemoteRequestAuthResult {
     if (this.workspace) {
       // A linked computer's or paired phone's token is accepted on every listener, Tailscale's too (D-51).
       const paired = authenticateRemoteDaemonBearerToken(
@@ -1672,6 +1636,10 @@ export class PaneRemoteHttpApiServer {
       return Boolean(glasses && remoteClientId && remoteClientTokenHash && !this.funnelRefusesGlasses(glasses)
         && glasses.isCurrent(remoteClientId, remoteClientTokenHash) && glasses.allowsOrigin(client.glassesOrigin));
     }
+    if (client.access === 'read' && this.workspace) {
+      // A read-only device is admitted by its token alone, whichever Tailscale login carried it.
+      return this.hasClient(remoteClientId, remoteClientTokenHash);
+    }
     if (this.workspace) {
       // Narrower visibility or a new password applies to clients that are already connected.
       return workspaceCredentials !== null && authenticateWorkspaceRequest(
@@ -1689,14 +1657,14 @@ export class PaneRemoteHttpApiServer {
       return true;
     }
 
-    if (!remoteClientId || !remoteClientTokenHash) {
-      return false;
-    }
+    return this.hasClient(remoteClientId, remoteClientTokenHash);
+  }
 
-    return remoteConfig.host.clients.some((client) => (
-      client.id === remoteClientId &&
-      client.tokenHash === remoteClientTokenHash
-    ));
+  /** Whether the device is still paired with this computer, by the token it signed in with. */
+  private hasClient(id: string | null, tokenHash: string | null): boolean {
+    if (!id || !tokenHash) return false;
+    return this.getRemoteConfig().host.clients.some((client) => client.id === id && client.tokenHash === tokenHash
+      && (client.access !== 'read' || client.grantedBy === undefined || confirmedSharers.has(client.grantedBy)));
   }
 
   private dropEventClient(clientConnectionId: string): void {
@@ -1787,6 +1755,7 @@ export class PaneRemoteHttpApiServer {
   private readerMachineId(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>): string | null {
     const machineId = getSingleHeaderValue(request.headers['x-pane-machine-id'])?.trim().slice(0, 128);
     if (!machineId) return null;
+    if (accessOf(auth) === 'read') return null;
     const trusted = this.workspace ? this.workspaceOwnerLogin(request) !== null : Boolean(auth.client);
     return trusted ? machineId : null;
   }
@@ -2087,22 +2056,6 @@ function getHttpStatusText(statusCode: number): string {
   }
 }
 
-function buildDeepgramListenUrl(endpoint: string): string {
-  const url = new URL(endpoint);
-  url.searchParams.set('model', 'nova-3');
-  url.searchParams.set('language', 'en-US');
-  url.searchParams.set('smart_format', 'true');
-  url.searchParams.set('punctuate', 'true');
-  url.searchParams.set('interim_results', 'true');
-  url.searchParams.set('endpointing', '300');
-  url.searchParams.set('vad_events', 'true');
-  url.searchParams.set('tag', 'pane-pwa-voice');
-  for (const term of DEEPGRAM_STREAMING_KEYTERMS) {
-    url.searchParams.append('keyterm', term);
-  }
-  return url.toString();
-}
-
 function getClientLabelFromHeaders(request: IncomingMessage): string | null {
   return getSingleHeaderValue(request.headers['x-pane-client-label']);
 }
@@ -2178,10 +2131,13 @@ function getSingleString(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function firstNonEmpty(...values: Array<string | undefined>): string | undefined {
-  return values.map(value => value?.trim()).find(Boolean);
-}
-
 function isTcpAddress(address: string | AddressInfo | null): address is AddressInfo {
   return address !== null && 'port' in Object(address);
+}
+
+/** Tailscale's addresses: 100.64.0.0/10 and fd7a:115c:a1e0::/48. */
+function isTailscaleAddress(address: string): boolean {
+  const ip = address.replace(/^::ffff:/u, '');
+  const [first, second] = ip.split('.').map(Number);
+  return (first === 100 && second >= 64 && second < 128) || ip.toLowerCase().startsWith('fd7a:115c:a1e0:');
 }

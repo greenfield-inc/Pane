@@ -6,7 +6,7 @@ import path from 'path';
 import { promisify } from 'util';
 import { app } from 'electron';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
-import { boundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import {
   SESSION_MOVE_FEATURE,
   SESSION_MOVE_MANIFEST_VERSION,
@@ -22,7 +22,6 @@ import type { OrchestrationSessionRecord } from '../../../../shared/types/orches
 import type { TerminalPausedMark, ToolPanel } from '../../../../shared/types/panels';
 import { configuredAgent, isConfiguredAgent } from '../../../../shared/agents';
 import { isFileStoreAgent } from '../../../../packages/runpane/src/nativeSession';
-import { fileDigest } from '../../../../packages/runpane/src/checkedCopy';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { AppServices } from '../../ipc/types';
 import { getAppDirectory } from '../../utils/appDirectory';
@@ -38,14 +37,18 @@ import { databaseService } from '../database';
 import { locateConversation } from './conversations';
 import { createBundle, createSnapshot, ignoredPaths, putBackRef } from './gitSnapshot';
 import { agentFarmProfiles, cliVersion, type TargetPreflight, type TargetStatus } from './importer';
-import { agentFarmProfileOf, heldBackChecks, sessionOpenApprovals } from './rules';
+import { heldBackChecks, sessionApprovals, tabAgentFarmLaunch, type SessionApprovals } from './rules';
+import { profilesOn } from '../agentFarm/profilesFeature';
+import { snapshotHoldsProfile } from '../agentFarm/sessionSnapshot';
+import type { MovedApproval } from '../notify/notifyService';
 import { keepIgnoredFiles } from './ignoredFiles';
 import { runpaneWaits } from '../agentStatus/midTurn';
-import { readTabFields, sessionMoveCheckSchema, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveTab, type PackageFile } from './manifest';
+import { movedApprovals, readTabFields, sessionMoveCheckSchema, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveTab, type PackageFile } from './manifest';
 import { resolvePeer, type MovePeer } from './peer';
 import { settleAfterFreeze, type FreezeOutcome, type FreezeWait } from './afterFreeze';
 import { listSessionFolder } from './sessionFolder';
-import { sendFile, writeResultSchema, type ChunkSender, type WriteRequest } from './transfer';
+import { packageFile, sendFile, writeResultSchema, type ChunkSender, type WriteRequest } from './transfer';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
 
 const run = promisify(execFile);
 const POLL_MS = 1_000;
@@ -74,6 +77,7 @@ const targetStatusSchema = boundary.object({
   approvals: boundary.optional(boundary.number),
   leftBehind: boundary.optional(boundary.array(boundary.string)),
   missingEnv: boundary.optional(boundary.array(boundary.string)),
+  previewsNotCarried: boundary.optional(boundary.array(boundary.string)),
   retryable: boundary.optional(boundary.boolean),
   rolledBack: boundary.optional(boundary.boolean),
   durable: boundary.optional(boundary.boolean),
@@ -119,6 +123,12 @@ interface SourceJob {
   settling?: Promise<void>;
   /** Ends the loop's current wait early (Check again). */
   wake?: () => void;
+  /** Waiting cards held from the moment the move stops tabs until it packs them (T-44). */
+  heldApprovals: string[];
+  /** The cards the pack took from this machine; put back if the move doesn't happen. */
+  carriedApprovals?: MovedApproval[];
+  /** Cards answered while the move stopped tabs: they stay here, each with a note for the summary. */
+  approvalsStayed: string[];
 }
 
 const STEP_TITLES = {
@@ -135,7 +145,7 @@ function steps(): SessionMoveStep[] {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
   return stdout.trim();
 }
 
@@ -188,11 +198,14 @@ export class MoveCoordinator {
   // ── The manifest ───────────────────────────────────────────────────────
 
   /** The manifest without package files (preflight), or with them (`pack`). */
-  private async manifest(record: OrchestrationSessionRecord, moveId: string, pack?: { outDir: string; tabs: MovedTab[]; snapshotRefs: SourceJob['snapshotRefs'] }): Promise<{ manifest: MoveManifest; sources: Map<string, string> }> {
+  private async manifest(record: OrchestrationSessionRecord, moveId: string, pack?: { outDir: string; tabs: MovedTab[]; snapshotRefs: SourceJob['snapshotRefs']; approvals: MovedApproval[] }): Promise<{ manifest: MoveManifest; sources: Map<string, string> }> {
     const sources = new Map<string, string>();
     const panes: MovePane[] = [];
     const agentVersions: Record<string, string | null> = {};
     const profileNames = new Set<string>();
+    // T-110: the snapshot each Agent Farm tab resolves from, for the profiles a move needs nothing installed for.
+    const profileSnapshots = new Map<string, Array<string | undefined>>();
+    const sessionFolder = sessionWorkspacePath(record.id);
     const envNames = new Set<string>();
     const tabState = new Map((pack?.tabs ?? []).map(tab => [tab.panel.id, tab]));
     const paneIds = [record.internalSessionId, ...this.memberPaneIds(record)];
@@ -238,10 +251,14 @@ export class MoveCoordinator {
         const custom = toJsonObject(panel.state.customState ?? {});
         delete custom.scrollbackBuffer; delete custom.serializedBuffer; delete custom.alternateScreenBuffer;
         const moved = tabState.get(panel.id);
-        const { agentId: agent, conversationId, launch } = readTabFields(custom);
+        const { agentId: agent, conversationId } = readTabFields(custom);
         if (agent && isConfiguredAgent(agent) && !(agent in agentVersions)) agentVersions[agent] = await cliVersion(configuredAgent(agent).executables[0]);
-        const profile = agentFarmProfileOf(launch);
-        if (profile) profileNames.add(profile);
+        // A terminal's command, and with Profiles on a profile chat's structured launch (#1762 F-8).
+        const farm = tabAgentFarmLaunch(custom, sessionFolder, record.agentFarmSnapshot, { chats: profilesOn() });
+        if (farm) {
+          profileNames.add(farm.profile);
+          profileSnapshots.set(farm.profile, [...profileSnapshots.get(farm.profile) ?? [], farm.folder]);
+        }
         const tab: MoveTab = {
           id: panel.id, type: panel.type, title: panel.title,
           metadata: toJsonObject(panel.metadata ?? {}),
@@ -276,19 +293,32 @@ export class MoveCoordinator {
         tabs, ignored,
       });
     }
-    const folderRoot = sessionWorkspacePath(record.id);
+    const folderRoot = sessionFolder;
     const folderFiles = listSessionFolder(folderRoot);
     if (pack) for (const relative of folderFiles) sources.set(`session/${relative}`, path.join(folderRoot, ...relative.split('/')));
     const here = profileNames.size ? await agentFarmProfiles() : {};
     const profiles = Object.fromEntries([...profileNames].map(name => [name, here[name] ?? null]));
-    const approvals = pack ? this.openApprovals(record, paneIds) : [];
+    const snapshotProfiles: string[] = [];
+    // Tabs sharing one snapshot check it once (#1762 F-8).
+    const holds = new Map<string, Promise<boolean>>();
+    const holdsProfile = (folder: string, name: string) => {
+      const key = `${folder}\0${name}`;
+      if (!holds.has(key)) holds.set(key, snapshotHoldsProfile(folder, name));
+      return holds.get(key) ?? Promise.resolve(false);
+    };
+    for (const [name, folders] of profileSnapshots) {
+      let held = true;
+      for (const folder of folders) held = held && !!folder && await holdsProfile(folder, name);
+      if (held) snapshotProfiles.push(name);
+    }
+    const approvals = (pack?.approvals ?? []).map(approval => toJsonObject(approval));
     const files: PackageFile[] = [];
-    if (pack) for (const [packagePath, source] of sources) files.push({ path: packagePath, ...(await fileDigest(source)) });
+    if (pack) for (const [packagePath, source] of sources) files.push(await packageFile(packagePath, source));
     const manifest: MoveManifest = {
       version: SESSION_MOVE_MANIFEST_VERSION, moveId,
       source: {
         machine: thisMachineName(), home: os.homedir(), paneDir: getAppDirectory(), platform: process.platform,
-        paneVersion: app?.getVersion?.() ?? '0.0.0', agentVersions, profiles, envNames: [...envNames].sort(),
+        paneVersion: app?.getVersion?.() ?? '0.0.0', agentVersions, profiles, snapshotProfiles, envNames: [...envNames].sort(),
       },
       session: toJsonObject(record),
       sessionFolder: { root: folderRoot, files: folderFiles },
@@ -297,10 +327,24 @@ export class MoveCoordinator {
     return { manifest, sources };
   }
 
-  private openApprovals(record: OrchestrationSessionRecord, paneIds: string[]): JsonObject[] {
+  /** The Session's approvals as the move sees them: those it carries, and those that hold it back. */
+  private approvalsOf(record: OrchestrationSessionRecord): SessionApprovals {
     const store = this.services.approvalStore;
-    if (!store) return [];
-    return sessionOpenApprovals(store.openItems(), [record.id, ...paneIds]).map(item => toJsonObject(item));
+    if (!store) return { carried: [], held: [] };
+    const paneIds = new Set([record.internalSessionId, ...this.memberPaneIds(record)]);
+    return sessionApprovals(store.openItems(), {
+      // Its asking tab, as this machine has it, is in one of the Session's Panes.
+      askedHere: item => {
+        const pane = item.source.panelId ? panelManager.getPanel(item.source.panelId)?.sessionId : undefined;
+        return pane !== undefined && paneIds.has(pane);
+      },
+      filedHere: item => item.source.session?.id === record.id || (item.connected?.kind === 'session' && item.connected.id === record.id),
+    });
+  }
+
+  /** Every tab of the Session's Panes: the move holds the cards they ask until it packs. */
+  private panelIdsOf(record: OrchestrationSessionRecord): string[] {
+    return [record.internalSessionId, ...this.memberPaneIds(record)].flatMap(paneId => panelManager.getPanelsForSession(paneId).map(panel => panel.id));
   }
 
   // ── Preflight ──────────────────────────────────────────────────────────
@@ -309,6 +353,10 @@ export class MoveCoordinator {
     const record = await this.manager().get({ sessionId });
     if (record.archived || record.move) {
       throw new PaneError('ERR_MOVE_SESSION_STATE', `Session “${record.name}” is ${record.archived ? 'archived' : record.move?.state ?? 'busy'}, so it can't move.`, record.archived ? 'Restore it first.' : 'Wait for the current move to finish.');
+    }
+    // T-51 (W11): a to-do's own Session stays with its to-do, whose number means a different to-do on another machine.
+    if (record.todoNumber !== undefined) {
+      return { target, ready: false, checks: [{ id: 'todo', level: 'block', title: `T-${record.todoNumber}'s Session stays on this machine`, detail: `It belongs to to-do T-${record.todoNumber}, which lives here; to-dos don't move between machines, and T-${record.todoNumber} on ${target} is a different to-do. Nothing was moved.` }], paneCount: 0, tabCount: 0, bytes: 0 };
     }
     const peer = resolvePeer(target, this.services.configManager);
     const checks: SessionMoveCheck[] = [];
@@ -343,9 +391,8 @@ export class MoveCoordinator {
   }
 
   private heldBackChecks(record: OrchestrationSessionRecord, stopped = false): SessionMoveCheck[] {
-    const approvals = this.openApprovals(record, [record.internalSessionId, ...this.memberPaneIds(record)]).length;
     const tabs = this.tabsOf(record).map(tab => ({ panelId: tab.panel.id, title: tab.panel.title, running: tab.running, queued: queuedMessages(tab.panel) }));
-    return heldBackChecks(approvals, tabs, stopped);
+    return heldBackChecks(this.approvalsOf(record), tabs, stopped);
   }
 
   private async estimate(manifest: MoveManifest): Promise<number> {
@@ -378,6 +425,7 @@ export class MoveCoordinator {
     const preflight = await this.check({ sessionId, target });
     if (!preflight.ready) {
       const block = preflight.checks.find(check => check.level === 'block');
+      if (block?.id === 'todo') throw new PaneError('ERR_MOVE_TODO_SESSION', `${block.title}: ${block.detail ?? 'it belongs to a to-do on this machine.'}`, `Work on it from this machine, or start a new to-do on ${target}.`);
       // Open approvals and waiting messages are this Session's, not the target's.
       const here = block?.id === 'approvals' || block?.id.startsWith('queue:');
       throw new PaneError('ERR_MOVE_NOT_READY', here ? `The Session can't move yet: ${block?.title}.` : `${target} isn't ready: ${block?.title ?? 'a check failed'}.`, here ? block?.detail ?? 'Check again.' : 'Fix what the dialog lists, then move again.');
@@ -391,7 +439,7 @@ export class MoveCoordinator {
     const tabs = this.tabsOf(record);
     const job: SourceJob = {
       record, peer: resolvePeer(target, this.services.configManager), paneIds: [record.internalSessionId, ...this.memberPaneIds(record)], tabs,
-      stopNow: false, cancelled: false, scripts: [], snapshotRefs: [], outDir: path.join(getAppDirectory(), 'moves-out', moveId), lastHeard: Date.now(),
+      stopNow: false, cancelled: false, scripts: [], snapshotRefs: [], heldApprovals: [], approvalsStayed: [], outDir: path.join(getAppDirectory(), 'moves-out', moveId), lastHeard: Date.now(),
       progress: {
         moveId, sessionId, sessionName: record.name, target, phase: 'waiting', waiting: [], stoppedTabs: 0, totalTabs: tabs.length,
         steps: steps(), frozen: false, updatedAt: new Date().toISOString(),
@@ -427,7 +475,7 @@ export class MoveCoordinator {
     }));
     const job: SourceJob = {
       record, peer: resolvePeer(record.move.machine, this.services.configManager), paneIds: [record.internalSessionId, ...this.memberPaneIds(record)],
-      tabs, stopNow: false, cancelled: false, scripts: [], snapshotRefs: [], outDir: path.join(getAppDirectory(), 'moves-out', record.move.moveId), lastHeard: Date.now(),
+      tabs, stopNow: false, cancelled: false, scripts: [], snapshotRefs: [], heldApprovals: [], approvalsStayed: [], outDir: path.join(getAppDirectory(), 'moves-out', record.move.moveId), lastHeard: Date.now(),
       progress: {
         moveId: record.move.moveId, sessionId, sessionName: record.name, target: record.move.machine, phase: 'confirming', waiting: [], stoppedTabs: tabs.length, totalTabs: tabs.length,
         steps: steps().map(step => ({ ...step, state: step.id === 'start' ? 'running' : 'done' })), frozen: true, updatedAt: new Date().toISOString(),
@@ -442,6 +490,7 @@ export class MoveCoordinator {
   /** On app start: every Session left frozen by a move carries on to its outcome without the dialog. */
   async resume(): Promise<void> {
     const sessions = (await this.services.orchestrationSessionManager?.list())?.sessions ?? [];
+    await this.recoverHandoffs(sessions).catch(error => console.warn('[SessionMove] Approvals left by an unfinished move weren\'t checked:', error));
     for (const session of sessions) {
       if (session.move?.state !== 'moving') continue;
       await this.recoverFrozen(session.id).catch(error => console.warn(`[SessionMove] The move of ${session.name} didn't resume:`, error));
@@ -479,6 +528,8 @@ export class MoveCoordinator {
   }
 
   private async run(job: SourceJob): Promise<void> {
+    // Held before any tab stops, with any card its tabs post meanwhile: a stopping tab would otherwise end them (T-44).
+    job.heldApprovals = this.services.notifyService?.holdMovingApprovals(job.progress.moveId, this.approvalsOf(job.record).carried.map(item => item.id), this.panelIdsOf(job.record)) ?? [];
     await this.stopTabs(job);
     this.checkCancelled(job);
     this.setStep(job, 'stop', 'done', this.stoppedSummary(job));
@@ -488,9 +539,19 @@ export class MoveCoordinator {
     await fs.promises.mkdir(job.outDir, { recursive: true });
     const record = await this.manager().get({ sessionId: job.record.id });
     // Asked again once every tab stopped: Stop now can leave a queue, and an approval can open while turns end.
-    const held = this.heldBackChecks(record, true)[0];
+    const held = this.heldBackChecks(record, true).find(check => check.level === 'block');
     if (held) throw new PaneError('ERR_MOVE_HELD_BACK', `${held.title}, so the Session didn't move.`, held.detail ?? 'Check again.');
-    const { manifest, sources } = await this.manifest(record, job.progress.moveId, { outDir: job.outDir, tabs: job.tabs, snapshotRefs: job.snapshotRefs });
+    // The held cards leave this machine now, those its tabs posted since the hold too; one answered
+    // meanwhile stays here, with its answer. What leaves is saved first, so a restart here can put it back.
+    const notify = this.services.notifyService;
+    const moving = [...new Set([...job.heldApprovals, ...this.approvalsOf(record).carried.map(item => item.id)])];
+    if (notify && moving.length) await this.saveHandoff(job, notify.movingApprovals(moving));
+    const taken = notify?.takeMovingApprovals(job.progress.moveId, moving, job.progress.target) ?? { carried: [], stayed: [] };
+    job.heldApprovals = [];
+    job.carriedApprovals = taken.carried;
+    if (notify && moving.length) await this.saveHandoff(job, taken.carried);
+    job.approvalsStayed = taken.stayed.map(card => `“${card.title}” was answered while the move stopped the Session's tabs${card.answer ? ` (${card.answer})` : ''}. The answer stays on ${thisMachineName()}; its tab moved before it heard it, so tell the agent on ${job.progress.target}.`);
+    const { manifest, sources } = await this.manifest(record, job.progress.moveId, { outDir: job.outDir, tabs: job.tabs, snapshotRefs: job.snapshotRefs, approvals: taken.carried });
     this.setStep(job, 'pack', 'done', `${manifest.panes.filter(pane => pane.role === 'member').length} Panes, ${manifest.panes.reduce((sum, pane) => sum + pane.tabs.filter(tab => tab.conversation).length, 0)} conversations, the Session folder`);
     this.checkCancelled(job);
 
@@ -595,7 +656,8 @@ export class MoveCoordinator {
       phase: 'done', error: undefined,
       summary: {
         panes: job.paneIds.length - 1, tabs: job.tabs.filter(tab => tab.kind === 'chat' || !!readTabFields(toJsonObject(tab.panel.state.customState ?? {})).agentId).length, resumed: status.resumed ?? 0, failedTabs: status.failedTabs ?? [],
-        approvals: status.approvals ?? built?.approvals ?? 0, leftBehind: status.leftBehind ?? built?.leftBehind ?? [], missingEnv: status.missingEnv ?? built?.missingEnv ?? [], stayedHere: kept,
+        approvals: status.approvals ?? built?.approvals ?? 0, leftBehind: status.leftBehind ?? built?.leftBehind ?? [], missingEnv: status.missingEnv ?? built?.missingEnv ?? [],
+        previewsNotCarried: status.previewsNotCarried ?? built?.previewsNotCarried ?? [], approvalsStayed: job.approvalsStayed, stayedHere: kept,
       },
     });
     await fs.promises.rm(job.outDir, { recursive: true, force: true }).catch(() => undefined);
@@ -760,12 +822,53 @@ export class MoveCoordinator {
       }
     }
     await restartRunScripts(this.registry, job.scripts);
+    // The move didn't happen: its approvals are this machine's again, waiting, their answers going to their tabs here.
+    this.services.notifyService?.releaseMovingApprovals(job.progress.moveId, job.heldApprovals);
+    const carried = await this.carriedApprovalsOf(job);
+    if (carried.length) this.services.notifyService?.adoptMovedApprovals(carried);
     // The move didn't happen: its snapshot refs go, and an earlier move's ref (kept for Restore) comes back.
     for (const { worktree, ref, previous } of job.snapshotRefs) {
       await putBackRef(worktree, ref, previous).catch(error => console.warn(`[SessionMove] ${ref} wasn't put back:`, error));
     }
     await fs.promises.rm(job.outDir, { recursive: true, force: true }).catch(() => undefined);
     return cleaned;
+  }
+
+  /** The cards the pack took: from memory, or after a restart here from the handoff it saved. */
+  private async carriedApprovalsOf(job: SourceJob): Promise<MovedApproval[]> {
+    return job.carriedApprovals ?? readHandoff(job.outDir);
+  }
+
+  /** Writes what leaves this machine, before it leaves: the only copy of a waiting card while it travels. */
+  private async saveHandoff(job: SourceJob, approvals: readonly MovedApproval[]): Promise<void> {
+    await fs.promises.mkdir(job.outDir, { recursive: true });
+    const file = path.join(job.outDir, HANDOFF_FILE);
+    await fs.promises.writeFile(`${file}.tmp`, JSON.stringify(approvals));
+    await fs.promises.rename(`${file}.tmp`, file);
+  }
+
+  /**
+   * On app start: a move that took cards and never froze (Pane quit between the pack and the freeze)
+   * gives them back here, waiting again. A frozen move settles them itself; a finished one keeps none.
+   */
+  private async recoverHandoffs(sessions: readonly OrchestrationSessionRecord[]): Promise<void> {
+    const root = path.join(getAppDirectory(), 'moves-out');
+    const moves: string[] = await fs.promises.readdir(root).catch(() => []);
+    for (const moveId of moves) {
+      const outDir = path.join(root, moveId);
+      if (!fs.existsSync(path.join(outDir, HANDOFF_FILE))) continue;
+      const mark = sessions.find(session => session.move?.moveId === moveId)?.move;
+      if (mark?.state === 'moving') continue;
+      try {
+        if (mark?.state !== 'moved') {
+          const approvals = await readHandoff(outDir);
+          if (approvals.length) this.services.notifyService?.adoptMovedApprovals(approvals);
+        }
+        await fs.promises.rm(path.join(outDir, HANDOFF_FILE), { force: true });
+      } catch (error) {
+        console.warn(`[SessionMove] The approvals of move ${moveId} weren't put back here:`, error);
+      }
+    }
   }
 
   private async fail(job: SourceJob, error: Error): Promise<void> {
@@ -787,6 +890,15 @@ export class MoveCoordinator {
       : { message: `${reasonOf(error)}. ${there} The Session is running here again, unchanged.`, next: 'Try again.' };
     this.touch(job, cancelled ? { phase: 'cancelled', error: undefined } : { phase: 'failed', error: failure });
   }
+}
+
+/** The approvals a move took from this machine, saved in its outbox before they left. */
+const HANDOFF_FILE = 'approvals.json';
+
+async function readHandoff(outDir: string): Promise<MovedApproval[]> {
+  const text = await fs.promises.readFile(path.join(outDir, HANDOFF_FILE), 'utf8').catch(() => null);
+  if (!text) return [];
+  return movedApprovals(decodeBoundary(JSON.parse(text), boundary.array(boundary.jsonObject)));
 }
 
 function formatBytes(bytes: number): string {

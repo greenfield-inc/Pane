@@ -6,6 +6,8 @@ import { DriverChip } from '../../device/DeviceToolViews';
 import { browserInputQueue, clickCounter, fitFrame, keyboardField, modifiersOf, movesFocus, pagePoint, PhoneControl } from '../../../../../../shared/utils/browserStreamInput';
 import type { BrowserStream, StreamStop } from './useBrowserStream';
 import type { BrowserStreamClient } from './streamClient';
+import { SignInLine } from '../TabNotices';
+import { browserLoginLine } from '../../../../../../shared/types/browser';
 
 /** How long the agent's cursor stays at a click before it fades (as on the host's own tab). */
 const CURSOR_SHOWN_MS = 1_200;
@@ -44,13 +46,17 @@ export function stopLine(stop: StreamStop, host: string, phone = false): string 
 interface BrowserStreamViewProps {
   client: BrowserStreamClient;
   panelId: string;
-  stream: BrowserStream & { wake(): void };
+  stream: BrowserStream & { wake(): void; hurry(): void };
   /** The host's name until its state arrives. */
   hostName: string;
   /** A phone: the first tap only takes control (the page gets the phone's size), and a tap into a field opens the keyboard. */
   phone?: boolean;
   /** Set by the view: focuses its text field, opening a phone's keyboard (the keyboard button). */
   keyboardRef?: { current: (() => void) | null };
+  /** Hears each click, key, scroll or chip press the person sends (not hover), which keeps the stream shown. */
+  onPersonInput?: () => void;
+  /** Opens a URL in this screen's own browser (Open in your browser). */
+  openOutside: (url: string) => void;
 }
 
 /**
@@ -59,7 +65,7 @@ interface BrowserStreamViewProps {
  * and goes to the host in order. Shows who drives, the agent's cursor, the page's dialogs and file
  * pickers, downloads and why the stream stopped.
  */
-export function BrowserStreamView({ client, panelId, stream, hostName, phone = false, keyboardRef }: BrowserStreamViewProps) {
+export function BrowserStreamView({ client, panelId, stream, hostName, phone = false, keyboardRef, onPersonInput, openOutside }: BrowserStreamViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const keysRef = useRef<HTMLInputElement>(null);
@@ -70,7 +76,7 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   }, [keyboardRef]);
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [field, setField] = useState<'text' | 'password' | null>(null);
-  const { frame, view, stop } = stream;
+  const { frame, view, stop, hurry } = stream;
   const host = view?.host ?? hostName;
   const page = useMemo(() => (frame ? { width: frame.width, height: frame.height } : undefined), [frame]);
 
@@ -90,12 +96,16 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   // Input made while the host can't be reached is dropped, never replayed late onto a page that may have changed.
   const stopRef = useRef(stop);
   useEffect(() => { stopRef.current = stop; }, [stop]);
+  const onPersonInputRef = useRef(onPersonInput);
+  useEffect(() => { onPersonInputRef.current = onPersonInput; }, [onPersonInput]);
   const send = useCallback((input: BrowserInput | null) => {
     if (stopRef.current && stopRef.current !== 'older') return;
+    onPersonInputRef.current?.();
+    hurry();
     // After Enter, Tab or a navigation the page may focus a password field by itself: type securely until the host says.
     if (movesFocus(input)) setField('password');
     queue(input);
-  }, [queue]);
+  }, [queue, hurry]);
 
   // Hover goes on its own read channel, at most every HOVER_MS, one on its way at a time: the host
   // keeps no answer for it, so pointing around never uses up this screen's write allowance.
@@ -350,6 +360,7 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   }, [driveFailed]);
   const drive = (who: 'person' | 'agent') => {
     if (stopRef.current) return;
+    onPersonInputRef.current?.();
     void client.driver(panelId, who).catch((cause: unknown) => setDriveFailed(`${who === 'person' ? 'Take over' : 'Hand back'} didn't reach ${host}: ${cause instanceof Error ? cause.message : String(cause)}`));
   };
 
@@ -372,6 +383,11 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   const cursorShown = cursor !== undefined && agentDriving && Date.now() - cursorSeenAt < CURSOR_SHOWN_MS && page !== undefined;
   const [lastAgent, setLastAgent] = useState<string | undefined>(undefined);
   useEffect(() => { if (view?.driver?.by === 'agent') setLastAgent(view.driver.agent); }, [view?.driver]);
+  const signIn = view?.signIn;
+  const [signInDismissed, setSignInDismissed] = useState<string | undefined>(undefined);
+  // The host drops the sign-in when the page loads again, so the next refusal shows its line.
+  if (!signIn && signInDismissed !== undefined) setSignInDismissed(undefined);
+  const login = view?.logins?.at(-1);
   const download = view?.downloads.at(-1);
   const [downloadSeenAt, setDownloadSeenAt] = useState(0);
   const firstDownload = useRef<number | undefined | null>(null);
@@ -380,12 +396,6 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
     if (firstDownload.current === null) { firstDownload.current = download?.at; return; }
     if (download && download.at !== firstDownload.current) setDownloadSeenAt(Date.now());
   }, [download?.at]);
-  const [dismissed, setDismissed] = useState<string | null>(null);
-  const noticeSeen = dismissed === host || readNoticeSeen(host);
-  const dismissNotice = () => {
-    setDismissed(host);
-    try { localStorage.setItem(noticeKey(host), 'seen'); } catch { /* storage blocked: the note shows again next time */ }
-  };
 
   return (
     <div
@@ -443,10 +453,9 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
           />
         )}
       </div>
-      {view && !noticeSeen && (
-        <div role="note" className="absolute left-3 top-12 z-10 flex max-w-[min(32rem,calc(100%-24px))] items-start gap-3 rounded-md bg-surface-primary px-3 py-2 text-xs text-text-secondary shadow-md" onPointerDown={event => event.stopPropagation()} data-testid="browser-sign-in-notice">
-          <span>This page runs on {host}, signed in as {host}. Sign in here once and every device sees it.</span>
-          <button type="button" className="flex-shrink-0 text-interactive hover:text-interactive-hover" onClick={dismissNotice}>Got it</button>
+      {signIn && signIn.url !== signInDismissed && (
+        <div role="status" className="absolute inset-x-0 top-0 flex items-center gap-1.5 border-b border-border-primary bg-bg-primary px-2 py-1 text-xs text-text-secondary" onPointerDown={event => event.stopPropagation()} data-testid="browser-stream-sign-in">
+          <SignInLine site={signIn.site} onOpen={() => { setSignInDismissed(signIn.url); openOutside(signIn.url); }} />
         </div>
       )}
       {stop && stop !== 'older' && (
@@ -465,6 +474,11 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
       {stream.reloadedAt !== undefined && Date.now() - stream.reloadedAt < RELOADED_SHOWN_MS && !stop && (
         <div role="status" className="absolute inset-x-0 bottom-0 flex justify-center p-3">
           <p className="rounded-md bg-surface-primary px-3 py-1.5 text-xs text-text-secondary shadow-md">The page reloaded on {host}.</p>
+        </div>
+      )}
+      {login && (
+        <div role="status" className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] truncate rounded-md bg-surface-primary px-3 py-1.5 text-xs text-text-secondary shadow-md" data-testid="browser-stream-login">
+          {browserLoginLine(login)}
         </div>
       )}
       {download && downloadSeenAt > 0 && Date.now() - downloadSeenAt < 60_000 && (
@@ -509,15 +523,6 @@ function jpegBlob(dataUrl: string): Blob {
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return new Blob([bytes], { type: dataUrl.slice(5, dataUrl.indexOf(';')) || 'image/jpeg' });
-}
-
-/** Each host's one-time note about whose sign-ins its tabs use is remembered per screen. */
-function noticeKey(host: string): string {
-  return `pane.browserSignInNotice.${host}`;
-}
-
-function readNoticeSeen(host: string): boolean {
-  try { return localStorage.getItem(noticeKey(host)) === 'seen'; } catch { return false; }
 }
 
 function toBase64(file: File): Promise<string> {

@@ -1,11 +1,12 @@
 import type { BrowserFrame, BrowserInput, BrowserTabView } from '@shared/types/browserStream';
-import type { ToolPanel } from '@shared/types/panels';
-import { normalizeUrl } from '@shared/utils/browserUrl';
+import { browserLoginLine } from '@shared/types/browser';
+import type { BrowserPanelState, ToolPanel } from '@shared/types/panels';
+import { isHostLocalUrl, normalizeUrl } from '@shared/utils/browserUrl';
 import { browserInputQueue, fitFrame, keyboardField, movesFocus, pagePoint, PhoneControl, type FrameBox } from '@shared/utils/browserStreamInput';
 import * as Clipboard from 'expo-clipboard';
 import { useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Image, Keyboard, Modal, PixelRatio, Platform, Pressable, StyleSheet, TextInput, View, type LayoutChangeEvent } from 'react-native';
+import { Alert, AppState, Image, Keyboard, Linking, Modal, PixelRatio, Platform, Pressable, StyleSheet, TextInput, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -18,10 +19,10 @@ import type { IconProps } from '@/ui/Icon';
 import { isDemoProfile } from '../demo/demoHost';
 import { pickFiles, type AttachSource } from '../upload/pickFiles';
 import { splitAddress } from './browserPage';
-import { driverChip, KEYBOARD_EMPTY, keyboardEdit, stopLine } from './browserStream';
+import { driverChip, KEYBOARD_EMPTY, keyboardEdit, liveLine, stopLine } from './browserStream';
 import { OwnCopyBrowserTab } from './OwnCopyBrowserTab';
-import { markSignInNoticeSeen, signInNotice, signInNoticeSeen } from './signInNotice';
 import { browserChannels, useBrowserStream } from './useBrowserStream';
+import { useStreamChoice } from './useStreamChoice';
 
 /** How long the agent's cursor stays at a click before it fades (as on the host's own tab). */
 const CURSOR_SHOWN_MS = 1_200;
@@ -32,22 +33,53 @@ const TAP_SLOP_PX = 8;
 const NOTICE_MS = 4_000;
 
 /**
- * A page tab: the page runs on the computer that owns the Pane, with its sign-ins, and the phone
- * shows its frames and sends touch and typing back (docs/BROWSER_AGENTS.md). The address field and
- * who drives sit on top, Back, Forward, Reload and the keyboard at the bottom. A computer on an
- * older Pane streams nothing: the phone then loads its own copy of the page.
+ * A page tab. It shows the phone's own copy of the page until an agent acts on it; then it streams
+ * the page from the computer that owns the Pane, where the agent works, and the phone sends touch
+ * and typing back, until 30 s after its driver clears or Back to my copy; a page the agent typed into,
+ * or one the person chose View live on, streams until Back to my copy (docs/BROWSER_AGENTS.md). Host files and dev servers always stay a copy. The address field and who
+ * drives sit on top, Back, Forward, Reload and the keyboard at the bottom. A computer on an older
+ * Pane streams nothing: the phone then keeps its own copy.
  */
 /** The most a page takes from the phone's file picker in one go (the host's limit). */
 const UPLOAD_LIMIT_BYTES = 10 * 1_048_576;
 
 export function BrowserTab({ panel }: { panel: ToolPanel }) {
   const { profile } = useDaemon();
+  const state = panel.state.customState as BrowserPanelState | undefined;
+  const choice = useStreamChoice(panel.id, state);
   // The demo's pages are sample files on the phone.
   if (isDemoProfile(profile)) return <OwnCopyBrowserTab panel={panel} />;
-  return <StreamedBrowserTab panel={panel} />;
+  const hostLocal = isHostLocalUrl(state?.currentUrl);
+  // A sign-in popup always streams, even on a localhost callback: a copy would lose its opener.
+  if (!state?.signInPopup && (hostLocal || !choice.stream)) {
+    const driver = state?.driver;
+    return (
+      <View style={styles.fill}>
+        {driver?.by === 'person' ? <HandBackRow panelId={panel.id} agent={driver.agentWaiting} /> : null}
+        <OwnCopyBrowserTab panel={panel} onViewLive={state?.agentUse && !hostLocal ? choice.live : undefined} />
+      </View>
+    );
+  }
+  // A sign-in popup's page exists only on the host: there is no copy to go back to.
+  return <StreamedBrowserTab panel={panel} onBack={state?.signInPopup ? undefined : choice.back} onInput={choice.input} />;
 }
 
-function StreamedBrowserTab({ panel }: { panel: ToolPanel }) {
+/** On the own copy while the person drives the tab (they took over): hand it back to the agent from here. */
+function HandBackRow({ panelId, agent }: { panelId: string; agent: string | undefined }) {
+  const { colors } = useTheme();
+  const { client } = useDaemon();
+  const [failed, setFailed] = useState(false);
+  return (
+    <View testID="browser-hand-back" style={[styles.live, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
+      <Text variant="footnote" tone={failed ? 'danger' : 'secondary'} numberOfLines={1} style={styles.shrink}>{failed ? "That didn't reach the computer. Try again." : agent ? `You're driving · ${agent} is waiting` : "You're driving"}</Text>
+      <Pressable accessibilityRole="button" hitSlop={6} onPress={() => { setFailed(false); void browserChannels(client).driver(panelId, 'agent').catch(() => setFailed(true)); }}>
+        <Text variant="footnote" style={{ color: colors.accentText }}>{`Hand to ${agent ?? 'agent'}`}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBack: (() => void) | undefined; onInput(): void }) {
   const theme = useTheme();
   const { colors } = theme;
   const { client, profile } = useDaemon();
@@ -69,11 +101,8 @@ function StreamedBrowserTab({ panel }: { panel: ToolPanel }) {
   const [space, setSpace] = useState(box);
   useEffect(() => { if (box && !keyboardOpen) setSpace(box); }, [box, keyboardOpen]);
   const stream = useBrowserStream(panel.id, focused && active, space && { ...space, scale: PixelRatio.get() });
-  const { frame, view, stop } = stream;
+  const { frame, view, stop, hurry } = stream;
   const host = view?.host || profile.label;
-  // The first streamed tab from each host says whose sign-ins it uses, once per phone.
-  const [dismissed, setDismissed] = useState<string | null>(null);
-  const noticeSeen = dismissed === host || signInNoticeSeen(host);
 
   // Input goes to the host in order through one queue for the tab's life.
   const clientRef = useRef(client);
@@ -106,15 +135,20 @@ function StreamedBrowserTab({ panel }: { panel: ToolPanel }) {
   // Input made while the host can't be reached is dropped, never replayed late onto a page that may have changed.
   const stopRef = useRef(stop);
   useEffect(() => { stopRef.current = stop; }, [stop]);
+  // The person's clicks, keys and scrolls keep the stream shown (useStreamChoice).
+  const onInputRef = useRef(onInput);
+  useEffect(() => { onInputRef.current = onInput; }, [onInput]);
   const send = useCallback((input: BrowserInput | null) => {
     if (stopRef.current && stopRef.current !== 'older') return;
+    onInputRef.current();
+    hurry();
     // After Enter, Tab or a navigation the page may focus a password field by itself: type securely until the host says.
     if (movesFocus(input)) {
       fieldRef.current = 'password';
       setField('password');
     }
     queue(input);
-  }, [queue]);
+  }, [queue, hurry]);
   const [control] = useState(() => new PhoneControl());
   useEffect(() => { if (view) control.view(view); }, [control, view]);
 
@@ -260,6 +294,9 @@ function StreamedBrowserTab({ panel }: { panel: ToolPanel }) {
     ], { cancelable: false });
   }, [fileChooser, host, send]);
 
+  const [signInOpened, setSignInOpened] = useState<string | null>(null);
+  // The host drops the sign-in when the page loads again, so the next refusal shows its line.
+  if (!view?.signIn && signInOpened !== null) setSignInOpened(null);
   const download = view?.downloads.at(-1);
   const seenDownload = useRef<number | null>(null);
   useEffect(() => {
@@ -270,6 +307,14 @@ function StreamedBrowserTab({ panel }: { panel: ToolPanel }) {
     seenDownload.current = download.at;
     setNotice(`Downloaded ${download.name} on ${host}`);
   }, [view, download, host]);
+  const login = view?.logins?.at(-1);
+  const seenLogin = useRef(0);
+  useEffect(() => {
+    // The host lists a fill for a minute, so each one shows once here, the one that started the stream too.
+    if (!login || login.at <= seenLogin.current) return;
+    seenLogin.current = login.at;
+    setNotice(browserLoginLine(login));
+  }, [login]);
   useEffect(() => {
     if (stream.reloadedAt !== undefined) setNotice(`The page reloaded on ${host}.`);
   }, [stream.reloadedAt, host]);
@@ -331,6 +376,7 @@ function StreamedBrowserTab({ panel }: { panel: ToolPanel }) {
               <Text variant="footnote" numberOfLines={1} style={styles.shrink}>{chip.label}</Text>
               <Pressable testID="browser-driver-action" accessibilityRole="button" hitSlop={6} onPress={() => {
                 if (stopRef.current && stopRef.current !== 'older') return;
+                onInput();
                 void browserChannels(client).driver(panel.id, chip.to).catch(() => setNotice(`That didn't reach ${host}. Try again.`));
               }}>
                 <Text variant="footnote" style={{ color: colors.accentText }}>{chip.action}</Text>
@@ -339,10 +385,21 @@ function StreamedBrowserTab({ panel }: { panel: ToolPanel }) {
           ) : null}
         </View>
       </View>
-      {view && !noticeSeen ? (
-        <Pressable testID="browser-sign-in-notice" accessibilityRole="button" accessibilityHint="Dismiss" onPress={() => { markSignInNoticeSeen(host); setDismissed(host); }} style={[styles.notice, { backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }]}>
-          <Text variant="footnote" tone="secondary">{signInNotice(host)} <Text variant="footnote" style={{ color: colors.accentText }}>Got it</Text></Text>
-        </Pressable>
+      <View testID="browser-live" style={[styles.live, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
+        <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.shrink}>{liveLine(host)}</Text>
+        {onBack ? (
+          <Pressable testID="browser-back-to-copy" accessibilityRole="button" hitSlop={6} onPress={onBack}>
+            <Text variant="footnote" style={{ color: colors.accentText }}>Back to my copy</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {view?.signIn && view.signIn.url !== signInOpened ? (
+        <View testID="browser-sign-in" style={[styles.live, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
+          <Text variant="footnote" tone="secondary" style={styles.shrink}>{`${view.signIn.site} won't sign in here.`}</Text>
+          <Pressable accessibilityRole="button" hitSlop={6} onPress={() => { const { url } = view.signIn ?? {}; if (!url) return; setSignInOpened(url); void Linking.openURL(url); }}>
+            <Text variant="footnote" style={{ color: colors.accentText }}>Open this page in your browser</Text>
+          </Pressable>
+        </View>
       ) : null}
       {addressError ? (
         <Pressable testID="browser-input-error" onPress={() => setAddressError(null)} accessibilityHint="Dismiss" style={styles.notice}>
@@ -392,7 +449,6 @@ function StreamedBrowserTab({ panel }: { panel: ToolPanel }) {
         <ToolButton testID="browser-forward" label="Forward" ios="chevron.right" android="arrow_forward" disabled={!view?.canGoForward} onPress={() => history('forward')} />
         <ToolButton testID="browser-reload" label="Reload" ios="arrow.clockwise" android="refresh" disabled={!view?.url} onPress={() => history('reload')} />
         <ToolButton testID="browser-keyboard" label="Keyboard" ios="keyboard" android="keyboard" onPress={() => (keysRef.current?.isFocused() ? keysRef.current.blur() : keysRef.current?.focus())} />
-        <Text variant="footnote" tone="muted" numberOfLines={1} style={styles.host}>{`on ${host}`}</Text>
       </View>
       <Modal visible={prompt !== null} transparent animationType="fade" onRequestClose={() => { setPrompt(null); send({ kind: 'dialog', accept: false }); }} statusBarTranslucent>
         <View style={[styles.scrim, { backgroundColor: colors.scrim }]}>
@@ -515,7 +571,7 @@ const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 6, borderTopWidth: 1 },
   tool: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.35 },
-  host: { flex: 1, textAlign: 'right' },
+  live: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth },
   olderLine: { paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: 1 },
   scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   card: { alignSelf: 'stretch', padding: 20, gap: 16 },

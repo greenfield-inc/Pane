@@ -130,8 +130,8 @@ test.describe('Approvals in the main window', () => {
     await column.getByRole('radio', { name: /Approve/ }).click();
     await column.getByTestId('approval-send').click();
     await expect.poll(() => commands(page)).toEqual([
-      { type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] } },
-      { type: 'answer', id: 'q-approve', answer: { picks: ['Approve'] } },
+      { type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 },
+      { type: 'answer', id: 'q-approve', answer: { picks: ['Approve'] }, version: 1 },
     ]);
 
     await queue.getByRole('tab', { name: /Done today/ }).click();
@@ -141,7 +141,7 @@ test.describe('Approvals in the main window', () => {
     await expect(rows.filter({ hasText: 'PR #812 checks passed' })).toContainText('Update');
   });
 
-  test('Dismiss closes the open approval without answering it, and it stays in the list', async ({ page }) => {
+  test('Dismiss opens the next approval without answering this one, which stays in the list (T-88)', async ({ page }, testInfo) => {
     await boot(page);
     await page.getByTestId('approvals-nav').click();
     const queue = page.getByTestId('approvals-queue');
@@ -152,9 +152,10 @@ test.describe('Approvals in the main window', () => {
     await expect(dismiss).toHaveText('Dismiss');
     await dismiss.click();
 
-    // Nothing answered: it only leaves the floating strip, and no other item takes its place.
-    await expect(column).toHaveCount(0);
+    // Nothing answered: it only leaves the floating strip, and the next approval down the list opens.
+    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
     await expect.poll(() => commands(page)).toEqual([{ type: 'dismiss', id: 'q-options' }]);
+    await page.screenshot({ path: testInfo.outputPath('t88-07-page-next-after-dismiss.png') });
     await expect(queue.getByRole('tab', { name: 'Waiting 3' })).toHaveAttribute('aria-selected', 'true');
     await expect(queue.getByTestId('approvals-row').filter({ hasText: 'Which session store' })).toHaveCount(1);
 
@@ -163,15 +164,15 @@ test.describe('Approvals in the main window', () => {
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
   });
 
-  test("Dismiss with the keyboard returns focus to the approval's row in the list", async ({ page }) => {
+  test('Dismiss with the keyboard opens the next approval with focus inside it (T-88)', async ({ page }) => {
     await boot(page);
     await page.getByTestId('approvals-nav').click();
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     await column.getByRole('button', { name: 'Dismiss' }).focus();
     await page.keyboard.press('Enter');
-    await expect(column).toHaveCount(0);
-    await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row').filter({ hasText: 'Which session store' })).toBeFocused();
+    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
+    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')))).toBe(true);
   });
 
   test("an Autopilot answer is overridden with a click on a choice, and its notes don't hide Send behind Details", async ({ page }) => {
@@ -225,6 +226,52 @@ test.describe('Approvals in the main window', () => {
     await expect(file).toContainText('Plan draft· on qa-mini');
     await expect(file.getByTestId('approvals-machine-page')).toHaveAttribute('srcdoc', /Served by qa-mini/);
     await expect(column).not.toContainText('open it there');
+  });
+
+  /** Q-1 in this card's own Session, in another Session, and on a saved machine (T-56). */
+  const sharedQ1 = (withOwn: boolean) => {
+    const fixture = notifyFixture();
+    const [options] = fixture.items;
+    const launch = options.source.session;
+    const grain = { id: 'session-grain', name: 'Firecracker Grain', paneId: 'session-grain-pane' };
+    const linking = { ...options, id: 'q-link', title: 'Q-2: Ship the refactor after the store change?', links: [{ label: 'Q-1', approval: 'Q-1' }] };
+    const otherSession = { ...options, id: 'q-grain', title: 'Q-1: Merge the Grain fix first?', source: { ...options.source, paneId: 'pane-sms', panelId: 'panel-sms', name: 'sms-retry', session: grain }, links: [] };
+    const otherMachine = { ...options, id: 'mini:q-1', machineId: 'mini', machine: 'qa-mini', title: 'Q-1: Turn on phone-number accounts?', source: { ...options.source, session: launch }, links: [] };
+    const own = { ...options, id: 'q-own', title: 'Q-1: Which database for the session store?', links: [] };
+    const machines: MachineState[] = [
+      { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+      { id: 'mini', label: 'qa-mini', kind: 'remote', status: 'online', offlineSince: null },
+    ];
+    const items = [linking, otherSession, otherMachine, ...(withOwn ? [own] : [])];
+    return { snapshot: { ...fixture, items }, machines };
+  };
+
+  for (const todosEnabled of [true, false]) {
+    test(`a Q-1 link opens the linking card's own Q-1, not another Session's or machine's (To-dos ${todosEnabled ? 'on' : 'off'})`, async ({ page }) => {
+      const { snapshot, machines } = sharedQ1(true);
+      await boot(page, snapshot, { todosEnabled }, undefined, [], null, { machines, reads: {} });
+      await page.getByTestId('approvals-nav').click();
+      const column = page.getByTestId('approval-column');
+      await page.getByTestId('approvals-queue').getByTestId('approvals-row').filter({ hasText: 'Q-2: Ship the refactor' }).click();
+      await expect(column.getByTestId('approval-title')).toHaveText('Q-2: Ship the refactor after the store change?');
+      await column.getByTestId('approval-tab').filter({ hasText: /^Q-1$/ }).click();
+      await column.getByRole('button', { name: 'Open it here' }).click();
+      await expect(column.getByTestId('approval-back')).toBeVisible();
+      await expect(column.getByTestId('approval-title')).toHaveText('Q-1: Which database for the session store?');
+      if (process.env.PANE_VERIFY_DIR) await column.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/qn-link-own-${todosEnabled ? 'on' : 'off'}.png` });
+    });
+  }
+
+  test("a Q-1 link says so when only another Session and another machine have a Q-1", async ({ page }) => {
+    const { snapshot, machines } = sharedQ1(false);
+    await boot(page, snapshot, {}, undefined, [], null, { machines, reads: {} });
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    await page.getByTestId('approvals-queue').getByTestId('approvals-row').filter({ hasText: 'Q-2: Ship the refactor' }).click();
+    await column.getByTestId('approval-tab').filter({ hasText: /^Q-1$/ }).click();
+    await expect(column.getByTestId('approval-link-missing')).toContainText("Q-1 isn't here any more. Pane looks for Q-1 only among this Session's approvals");
+    await expect(column.getByRole('button', { name: 'Open it here' })).toHaveCount(0);
+    if (process.env.PANE_VERIFY_DIR) await column.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/qn-link-missing.png` });
   });
 
   test('another machine\'s file says so with Retry when that machine doesn\'t answer, and Retry reads again', async ({ page }) => {
@@ -281,7 +328,7 @@ test.describe('Approvals in the main window', () => {
     await field.press('End');
     await field.pressSequentially(' in 2.5');
     await column.getByTestId('approval-send').click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-ask', answer: { picks: [], text: 'Notify is here in 2.5' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-ask', answer: { picks: [], text: 'Notify is here in 2.5' }, version: 1 }]);
   });
 
   test('says nothing waits in one line, and main can open it', async ({ page }) => {
@@ -344,8 +391,247 @@ test.describe('Approvals in the main window', () => {
     const reply = column.getByTestId('approval-reply-box');
     await reply.fill('Keep Redis, but only for now.');
     await column.getByTestId('approval-send').click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: [''], text: 'Keep Redis, but only for now.' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: [''], text: 'Keep Redis, but only for now.' }, version: 1 }]);
+    // Nothing else waits, so Approvals goes back to where you were (T-156); opened again, the box is empty.
+    await expect(page.getByTestId('approval-sent-toast')).toBeVisible();
+    await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+    await page.getByTestId('approvals-nav').click();
+    await page.getByTestId('approvals-queue').getByTestId('approvals-row').filter({ hasText: 'Which session store' }).click();
     await expect(reply).toHaveValue('');
+  });
+});
+
+test.describe('Approvals newest first, one after another (T-88)', () => {
+  // SAFETY: installElectronApiMock installs these test-only IPC controls on the page.
+  const emit = (page: Page, snapshot: NotifySnapshot) => page.evaluate((next) => (window as MockWindow).__paneTestElectronMock.emitNotifySnapshot(next), snapshot);
+  const focusInColumn = (page: Page) => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')));
+
+  test('lists the newest first, and the keyboard answers one approval after another, then goes back (T-156)', async ({ page }, testInfo) => {
+    const snapshot = notifyFixture();
+    snapshot.items = snapshot.items.filter(item => item.state === 'waiting');
+    snapshot.queue = snapshot.items.map(item => item.id);
+    await page.addInitScript(() => localStorage.setItem('pane-approvals-sort', 'recent'));
+    await boot(page, snapshot);
+    await page.getByTestId('approvals-nav').click();
+    const rows = page.getByTestId('approvals-queue').getByTestId('approvals-row');
+    await expect(rows).toHaveCount(3);
+    // Newest on top: asked 2, 6 and 11 minutes ago.
+    await expect(rows.nth(0)).toContainText('Which session store should the refactor use?');
+    await expect(rows.nth(1)).toContainText('Apply migration 0042 to staging?');
+    await expect(rows.nth(2)).toContainText('What should the 2.5 release headline say?');
+    const column = page.getByTestId('approval-column');
+    await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
+    await page.screenshot({ path: testInfo.outputPath('t88-01-page-newest-first.png') });
+
+    // 2 picks the second option; ⌘↩ sends.
+    await column.getByRole('radio', { name: /Postgres table/ }).focus();
+    await page.keyboard.press('2');
+    await expect(column.getByRole('radio', { name: /Keep Redis/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(column.getByRole('radio', { name: /Keep Redis/ })).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
+    const [options, approve, ask] = snapshot.items;
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }, approve, ask], queue: [approve.id, ask.id] });
+
+    // The next one opens by itself, focus inside it, saying what was sent and how many are left.
+    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
+    await expect(column.getByTestId('approval-sent-before')).toContainText('Sent “Keep Redis” to auth-refactor');
+    await expect(column.getByTestId('approval-sent-before')).toContainText('2 left');
+    await expect.poll(() => focusInColumn(page)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('t88-02-page-next-after-send.png') });
+
+    await page.keyboard.press('1');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(() => commands(page)).toHaveLength(2);
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'answered', answerSummary: 'Keep Redis' }, { ...approve, state: 'sent', answerSummary: 'Approved' }, ask], queue: [ask.id] });
+
+    // A free-text question: focus goes to the reply box, and digits typed there are text, not picks.
+    await expect(column.getByTestId('approval-title')).toHaveText('What should the 2.5 release headline say?');
+    await expect(column.getByTestId('approval-reply-box')).toBeFocused();
+    await page.keyboard.type('Pane 2.5: answer 1 approval after another');
+    await expect(column.getByTestId('approval-reply-box')).toHaveValue('Pane 2.5: answer 1 approval after another');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(() => commands(page)).toHaveLength(3);
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'answered' }, { ...approve, state: 'answered' }, { ...ask, state: 'sent', answerSummary: 'Pane 2.5: answer 1 approval after another' }], queue: [] });
+
+    // None left: straight back to where you were, and a toast says what was sent to whom (T-156).
+    await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+    await expect(page.getByTestId('approval-sent-toast')).toContainText('Sent “Pane 2.5: answer 1 approval after another” to docs-changelog');
+    await page.screenshot({ path: testInfo.outputPath('t156-03-page-back-with-toast.png') });
+  });
+
+  test('⇧↩ sends the recommended option and opens the next approval with focus kept (T-88)', async ({ page }, testInfo) => {
+    const snapshot = await bootWaiting(page);
+    const column = page.getByTestId('approval-column');
+    await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
+    await expect(column.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) sends$/);
+    await page.screenshot({ path: testInfo.outputPath('t88-shift-01-page-chip.png') });
+    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
+    await page.keyboard.press('Shift+Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
+    const [options, approve, ask] = snapshot.items;
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, approve, ask], queue: [approve.id, ask.id] });
+    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
+    await expect(column.getByTestId('approval-sent-before')).toContainText('Sent “Postgres table” to auth-refactor');
+    await expect.poll(() => focusInColumn(page)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('t88-shift-02-page-next.png') });
+    // Approve or Deny recommends neither, so ⇧↩ sends nothing and says so.
+    await page.keyboard.press('Shift+Enter');
+    await expect(column.getByTestId('approval-reply-hint')).toContainText('Nothing here is recommended');
+    expect(await commands(page)).toHaveLength(1);
+  });
+
+  test('a held ⇧↩ answers one card: its repeats never answer the next, a fresh press does (T-88)', async ({ page }) => {
+    const snapshot = notifyFixture();
+    const [options, approve, ask] = snapshot.items.filter(item => item.state === 'waiting');
+    // The second card has a recommendation too, so a repeat could answer it.
+    const second = { ...approve, ui: 'options' as const, choices: [{ label: 'Apply it', recommended: true }, { label: 'Wait for QA' }] };
+    snapshot.items = [options, second, ask];
+    snapshot.queue = snapshot.items.map(item => item.id);
+    await page.addInitScript(() => localStorage.setItem('pane-approvals-sort', 'recent'));
+    await boot(page, snapshot);
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
+    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, second, ask], queue: [second.id, ask.id] });
+    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
+    await expect.poll(() => focusInColumn(page)).toBe(true);
+    // Still held: the key repeats on the card it moved on to, and nothing is sent.
+    for (let at = 0; at < 3; at += 1) await page.keyboard.down('Enter');
+    await page.waitForTimeout(300);
+    expect(await commands(page)).toHaveLength(1);
+    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
+    // Let go, then a fresh press answers it.
+    await page.keyboard.up('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.up('Shift');
+    await expect.poll(() => commands(page)).toEqual([
+      { type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 },
+      { type: 'answer', id: 'q-approve', answer: { picks: ['Apply it'] }, version: 1 },
+    ]);
+  });
+
+  /** The fixture's three waiting cards, with Most recent: q-options (2m), q-approve (6m), q-ask (11m). */
+  async function bootWaiting(page: Page) {
+    const snapshot = notifyFixture();
+    snapshot.items = snapshot.items.filter(item => item.state === 'waiting');
+    snapshot.queue = snapshot.items.map(item => item.id);
+    await page.addInitScript(() => localStorage.setItem('pane-approvals-sort', 'recent'));
+    await boot(page, snapshot);
+    await page.getByTestId('approvals-nav').click();
+    return snapshot;
+  }
+
+  /** Main takes the next command and answers only when the test calls `acceptSend`. */
+  const holdNextCommand = (page: Page) => page.evaluate(() => {
+    // SAFETY: test-only fields this test sets on the page's window.
+    const held = window as typeof window & { acceptSend?: () => void };
+    const run = window.electronAPI.notify.run;
+    window.electronAPI.notify.run = async (command) => {
+      window.electronAPI.notify.run = run;
+      await new Promise<void>(resolve => { held.acceptSend = resolve; });
+      return run(command);
+    };
+  });
+  // SAFETY: acceptSend is set by holdNextCommand above.
+  const acceptSend = (page: Page) => page.evaluate(() => (window as typeof window & { acceptSend?: () => void }).acceptSend?.());
+
+  test('review M-1: two Dismisses in a row end all caught up, never back on the first card', async ({ page }) => {
+    const snapshot = notifyFixture();
+    snapshot.items = snapshot.items.filter(item => item.id === 'q-options' || item.id === 'q-approve');
+    snapshot.queue = snapshot.items.map(item => item.id);
+    await page.addInitScript(() => localStorage.setItem('pane-approvals-sort', 'recent'));
+    await boot(page, snapshot);
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    const [options, approve] = snapshot.items;
+    await expect(column.getByTestId('approval-title')).toHaveText(options.title);
+    await column.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(column.getByTestId('approval-title')).toHaveText(approve.title);
+    // Main stamps the dismissal; the card still waits in Approvals.
+    await emit(page, { ...snapshot, items: [{ ...options, dismissedAt: Date.now() }, approve] });
+    await column.getByRole('button', { name: 'Dismiss' }).click();
+    // Dismissing answers nothing: Approvals stays, with no card open.
+    await expect(column).toHaveCount(0);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'dismiss', id: 'q-options' }, { type: 'dismiss', id: 'q-approve' }]);
+    // Both still listed, to pick by hand.
+    await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(2);
+  });
+
+  test('review M-1: a refused Dismiss leaves the card open to try again', async ({ page }) => {
+    await bootWaiting(page);
+    const column = page.getByTestId('approval-column');
+    await page.evaluate(() => {
+      const run = window.electronAPI.notify.run;
+      window.electronAPI.notify.run = async (command) => {
+        if (command.type === 'dismiss') throw new Error('The machine went offline.');
+        return run(command);
+      };
+    });
+    await column.getByRole('button', { name: 'Dismiss' }).click();
+    await page.waitForTimeout(500);
+    await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
+  });
+
+  test('T-156: the last Send goes back; Undo on its toast opens the approval again in Approvals', async ({ page }, testInfo) => {
+    const snapshot = notifyFixture();
+    snapshot.items = snapshot.items.filter(item => item.id === 'q-options');
+    snapshot.queue = ['q-options'];
+    await page.setViewportSize({ width: 900, height: 800 });
+    await boot(page, snapshot);
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
+    await page.keyboard.press('2');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    const [options] = snapshot.items;
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }], queue: [] });
+    const toast = page.getByTestId('approval-sent-toast');
+    await expect(toast).toContainText('Sent “Keep Redis” to');
+    await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('t156-08-narrow-toast.png') });
+    await toast.getByTestId('approval-sent-toast-undo').click();
+    await expect.poll(() => commands(page)).toContainEqual({ type: 'undo', id: 'q-options' });
+    await emit(page, snapshot);
+    await expect(column.getByTestId('approval-title')).toHaveText(options.title);
+  });
+
+  test('review S-2: a Send that returns late moves on through the list as it is then', async ({ page }) => {
+    const snapshot = await bootWaiting(page);
+    const [options, approve, ask] = snapshot.items;
+    const column = page.getByTestId('approval-column');
+    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
+    await page.keyboard.press('2');
+    await holdNextCommand(page);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    // While it sends: the card below is answered on the phone, and a new one arrives on top.
+    const fresh = { ...approve, id: 'q-fresh', title: 'Q-14: Rename the export job?', createdAt: Date.now() };
+    await emit(page, { ...snapshot, items: [fresh, { ...options, state: 'sent', answerSummary: 'Keep Redis' }, { ...approve, state: 'answered', answerSummary: 'Approved' }, ask], queue: ['q-fresh', 'q-ask'] });
+    await acceptSend(page);
+    // Below the sent card, past the one answered elsewhere: the oldest still waiting.
+    await expect(column.getByTestId('approval-title')).toHaveText(ask.title);
+    await expect(column.getByTestId('approval-sent-before')).toContainText('2 left');
+  });
+
+  test('review S-3: a Send that returns after the person moved focus elsewhere leaves it there', async ({ page }) => {
+    await bootWaiting(page);
+    const column = page.getByTestId('approval-column');
+    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
+    await page.keyboard.press('2');
+    await holdNextCommand(page);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    // The person goes on to something else while it sends.
+    const elsewhere = page.getByTestId('approvals-sort');
+    await elsewhere.focus();
+    await acceptSend(page);
+    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
+    await page.waitForTimeout(300);
+    await expect(elsewhere).toBeFocused();
   });
 });
 
@@ -370,7 +656,7 @@ test.describe('Notify secret requests', () => {
     await expect(column.getByRole('button', { name: 'Save securely' })).toBeEnabled();
     expect(await commands(page)).toEqual([]);
     await column.getByRole('button', { name: 'Save securely' }).click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-secret', answer: { text: 'sk_test_123' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-secret', answer: { text: 'sk_test_123' }, version: 1 }]);
     await expect(field).toHaveValue('');
 
     // The host couldn't save it: the card keeps waiting and says why where the destination was.
@@ -384,7 +670,7 @@ test.describe('Notify secret requests', () => {
 
     await field.pressSequentially('typed then declined');
     await column.getByRole('button', { name: 'Decline' }).click();
-    await expect.poll(async () => (await commands(page)).at(-1)).toEqual({ type: 'answer', id: 'q-secret', answer: { approved: false } });
+    await expect.poll(async () => (await commands(page)).at(-1)).toEqual({ type: 'answer', id: 'q-secret', answer: { approved: false }, version: 1 });
     await expect(field).toHaveValue('');
   });
 
@@ -446,6 +732,53 @@ test.describe('Settings → Secrets', () => {
     ]);
   });
 
+  test('makes a login for exact sites only, edits them, and shows who filled it, where and when', async ({ page }) => {
+    const now = Date.now();
+    await boot(page, notifyFixture(), {}, {
+      secrets: [
+        { project: 'bank', name: 'PIN', updatedAt: new Date(now - 3_600_000).toISOString(), machine: 'mac-studio', sites: ['https://bank.example'] },
+        { project: 'bank', name: 'PASSWORD', updatedAt: new Date(now - 3_600_000).toISOString(), machine: 'mac-studio' },
+      ],
+      loginUses: [{ project: 'bank', name: 'PIN', site: 'https://bank.example', agent: 'Claude', pane: 'billing', at: new Date(now - 300_000).toISOString(), machine: 'parsa-devbox' }],
+    });
+    await openSecrets(page);
+    const row = (address: string) => page.locator(`[data-secret="${address}"]`);
+    await expect(row('bank/PIN').getByTestId('pane-secret-login')).toHaveText('Login for https://bank.exampleClaude in billing filled it on https://bank.example on parsa-devbox 5 minutes ago');
+    // A login is never written into 1Password from here, and never shown as a plain secret.
+    await expect(row('bank/PIN').getByRole('button', { name: 'Move to 1Password' })).toHaveCount(0);
+
+    await row('bank/PASSWORD').getByRole('button', { name: 'Use as a login' }).click();
+    const sites = page.getByLabel('Sign-in sites for bank/PASSWORD');
+    const save = row('bank/PASSWORD').getByRole('form').getByRole('button', { name: 'Use as a login' });
+    await sites.fill('http://bank.example');
+    await expect(row('bank/PASSWORD')).toContainText('"http://bank.example" can\'t be a login\'s site.');
+    await expect(save).toBeDisabled();
+    await sites.fill('b\u0430nk.example');
+    // A lookalike shows as the address it really is.
+    await expect(row('bank/PASSWORD')).toContainText('https://xn--bnk-6cd.example');
+    await sites.fill('bank.example/login https://bank.example:8443');
+    await expect(row('bank/PASSWORD')).toContainText('Agents can fill it on https://bank.example, https://bank.example:8443 and nowhere else');
+    await save.click();
+    await expect(row('bank/PASSWORD').getByTestId('pane-secret-login')).toContainText('No recent fills.');
+
+    await row('bank/PIN').getByRole('button', { name: 'Edit sites' }).click();
+    await page.getByLabel('Sign-in sites for bank/PIN').fill('https://login.bank.example');
+    await row('bank/PIN').getByRole('button', { name: 'Save sites' }).click();
+
+    await page.getByRole('button', { name: 'Add secret' }).click();
+    await page.getByLabel('Secret project').fill('shop');
+    await page.getByLabel('Secret name').fill('PIN');
+    await page.getByLabel('Secret value').fill('0000');
+    await page.getByLabel('Secret sign-in site').fill('shop.example');
+    await page.getByRole('button', { name: 'Save securely' }).click();
+    await expect(row('shop/PIN').getByTestId('pane-secret-login')).toContainText('Login for https://shop.example');
+    expect(await secretCalls(page)).toEqual([
+      { action: 'setSites', project: 'bank', name: 'PASSWORD', sites: ['https://bank.example', 'https://bank.example:8443'] },
+      { action: 'setSites', project: 'bank', name: 'PIN', sites: ['https://login.bank.example'] },
+      { action: 'set', project: 'shop', name: 'PIN', sites: ['https://shop.example'] },
+    ]);
+  });
+
   test('adds a 1Password reference over a typed secret, leases it to the machines picked, and ends the lease', async ({ page }) => {
     const now = new Date().toISOString();
     await boot(page, notifyFixture(), {}, {
@@ -498,7 +831,7 @@ test.describe('Settings → Secrets', () => {
     await expect(lease).toHaveCount(0);
     expect(await secretCalls(page)).toEqual([
       { action: 'setReference', project: 'stripe', name: 'STRIPE_SECRET_KEY', reference: 'op://Dev/Stripe/credential' },
-      { action: 'startLease', request: { project: 'stripe', names: ['STRIPE_SECRET_KEY'], machines: ['local', 'devbox'] } },
+      { action: 'startLease', request: { project: 'stripe', names: ['STRIPE_SECRET_KEY'], references: { STRIPE_SECRET_KEY: 'op://Dev/Stripe/credential', DATABASE_URL: 'op://Dev/Neon/url' }, machines: ['local', 'devbox'] } },
       { action: 'endLease', leaseId: 'lease-1' },
     ]);
   });
@@ -522,7 +855,7 @@ test.describe('Settings → Approvals', () => {
     await boot(page);
     await openApprovalsSettings(page);
     await expect(page.getByRole('switch', { name: 'Approvals' })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByRole('radio', { name: 'Bottom center' })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByRole('switch', { name: 'Sound' })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByRole('combobox', { name: 'Updates hide after' })).toContainText('6 seconds');
@@ -531,10 +864,10 @@ test.describe('Settings → Approvals', () => {
     await expect(instructionFiles.filter({ hasText: 'Codex' })).toContainText('Not found');
 
     await page.getByRole('switch', { name: 'Show outside Pane' }).click();
-    await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'true');
     await page.getByRole('radio', { name: 'Top right' }).click();
     await expect.poll(() => configUpdates(page)).toEqual([
-      { notify: { showOutsidePane: false } },
+      { notify: { showOutsidePane: true } },
       { notify: { position: 'top-right' } },
     ]);
   });
@@ -543,10 +876,10 @@ test.describe('Settings → Approvals', () => {
     await boot(page);
     await openApprovalsSettings(page);
     const fromTray = notifyFixture();
-    fromTray.settings.showOutsidePane = false;
+    fromTray.settings.showOutsidePane = true;
     // SAFETY: installElectronApiMock installs these test-only IPC controls on the page.
     await page.evaluate((snapshot) => (window as MockWindow).__paneTestElectronMock.emitNotifySnapshot(snapshot), fromTray);
-    await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'true');
 
     await page.getByRole('radio', { name: 'Top right' }).click();
     await expect.poll(() => configUpdates(page)).toEqual([{ notify: { position: 'top-right' } }]);

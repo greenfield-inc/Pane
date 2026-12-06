@@ -1,31 +1,46 @@
 import type { AllMachinesList, RecentRow } from '@/features/allMachines/allMachinesList';
-import { waitingCounts } from '@/features/approvals/approvals';
+import { sessionKey, waitingCounts } from '@/features/approvals/approvals';
 
-/** Home's four tiles: each counts something and, when selected, lists it below. */
-export type BoardTile = 'needs' | 'working' | 'ready' | 'all';
+/**
+ * Home's four tiles: each counts something and, when selected, lists it below. Ready is not one
+ * (D-17): a Pane that finished unseen is still listed under All panes, and widgets on builds from
+ * before still link to `tile=ready`, which opens All panes.
+ */
+export type BoardTile = 'all' | 'needs' | 'working' | 'pinned';
 
 export type PaneRecentRow = Extract<RecentRow, { type: 'pane' }>;
 
 /**
  * The tiles' counts. Needs you counts what waits on you: approvals (not answers held for Undo,
  * replies the agent is reading, stale items or machines that are offline) and Panes blocked at a
- * terminal prompt (D-81). Working and Ready count Panes whose agent works or finished unseen,
- * leaving paused ones out. All panes counts every open Pane.
+ * terminal prompt (D-81). Working counts Panes whose agent works, leaving paused ones out. Pinned
+ * counts the pinned Panes on machines the phone can reach. All panes counts every open Pane.
  */
 export function boardCounts(list: Pick<AllMachinesList, 'waiting' | 'recent'>, held: AllMachinesList['waiting'] = []): Record<BoardTile, number> {
   const panes = paneRows(list.recent);
   return {
+    all: panes.length,
     needs: waitingCounts(list.waiting).total + terminalWaiting(list, held).length,
     working: tilePanes(panes, 'working').length,
-    ready: tilePanes(panes, 'ready').length,
-    all: panes.length,
+    pinned: pinnedPanes(panes).length,
   };
 }
 
-/** The Panes a Working or Ready tile lists, newest activity first (the order `recent` comes in). */
+/**
+ * The Panes a Working list holds (or Ready, which only the widgets still draw), newest activity
+ * first (the order `recent` comes in).
+ */
 export function tilePanes(recent: readonly RecentRow[], tile: 'working' | 'ready'): PaneRecentRow[] {
   const status = tile === 'working' ? 'working' : 'done';
   return paneRows(recent).filter(row => row.pane.status === status && !row.pane.paused);
+}
+
+/**
+ * The Panes the Pinned tile lists: pinned, on a machine the phone can reach, newest activity
+ * first. Paused ones stay: a pin is the person's own mark, whatever the agent is doing.
+ */
+export function pinnedPanes(recent: readonly RecentRow[]): PaneRecentRow[] {
+  return paneRows(recent).filter(row => row.pane.pinned && !row.stale);
 }
 
 /**
@@ -40,6 +55,25 @@ export function terminalWaiting(list: Pick<AllMachinesList, 'waiting' | 'recent'
     return paneId ? [`${row.machineKey}:${paneId}`] : [];
   }));
   return paneRows(list.recent).filter(row => row.pane.status === 'blocked' && !row.pane.paused && !row.stale && !asked.has(`${row.machineKey}:${row.pane.id}`));
+}
+
+/**
+ * A Session row's amber count, by `sessionKey`: the approvals from it (D-38), the ones its Panes
+ * asked outside any Session, and its Panes waiting in their terminal, so a collapsed Session still
+ * says something in it needs you.
+ */
+export function sessionWaiting(list: Pick<AllMachinesList, 'waiting' | 'recent'>, held: AllMachinesList['waiting'] = []): ReadonlyMap<string, number> {
+  const counts = new Map(waitingCounts(list.waiting).bySession);
+  const sessionOf = new Map(paneRows(list.recent).map(({ machineKey, pane }) => [`${machineKey}:${pane.id}`, pane.session?.id]));
+  const add = (machineKey: string, paneId: string | undefined) => {
+    const sessionId = sessionOf.get(`${machineKey}:${paneId}`);
+    if (!sessionId) return;
+    const key = sessionKey(machineKey, sessionId);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  for (const row of list.waiting) if (row.waiting && !row.session && row.type === 'question') add(row.machineKey, row.item.source.paneId);
+  for (const row of terminalWaiting(list, held)) add(row.machineKey, row.pane.id);
+  return counts;
 }
 
 function paneRows(recent: readonly RecentRow[]): PaneRecentRow[] {

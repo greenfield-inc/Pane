@@ -15,6 +15,7 @@ import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
 import type { LoadSample, MemoryLevel } from './loadGate';
 import type { CreatedTodoSession, TodoCard, TodoHost, TodoPanelInfo, TodoSessionInfo } from './todoService';
+import { todosEnabled } from './todosFeature';
 
 const resumeResultSchema = boundary.object({ action: boundary.optional(boundary.string) });
 const screenSchema = boundary.object({ composer: boundary.object({ hasUndeliveredText: boundary.boolean }) });
@@ -66,6 +67,7 @@ export function createTodoHost(services: AppServices, commandRegistry: PaneComma
 
   return {
     machineName: () => thisMachineName(),
+    installId: () => services.configManager.getConfig().machineId,
 
     async createSession(input): Promise<CreatedTodoSession> {
       const manager = sessions();
@@ -157,10 +159,18 @@ export function createTodoHost(services: AppServices, commandRegistry: PaneComma
         ? { name: owner?.name ?? card.todo.ref, agent: owner?.agent ?? 'Agent', paneId: asker.sessionId, panelId: asker.id }
         : { name: card.todo.ref, agent: 'Pane' };
       if (!asker && owner) source.session = { id: owner.id, name: owner.name, paneId: owner.ownPaneId };
-      const question: NotifyQuestion = card.choices.length > 0
-        ? { ui: 'options', title: card.title, context: card.context, choices: card.choices.map((label, index) => ({ label, recommended: index === 0 })), links: card.links }
-        : { ui: 'ask', title: card.title, context: card.context, links: card.links };
+      const question: NotifyQuestion = card.questions?.length
+        ? { ui: 'options', title: card.title, context: card.context, questions: card.questions, links: card.links }
+        : card.options?.length
+          ? { ui: 'options', title: card.title, context: card.context, choices: card.options, links: card.links }
+          : card.choices.length > 0
+            ? { ui: 'options', title: card.title, context: card.context, choices: card.choices.map((label, index) => ({ label, recommended: index === 0 })), links: card.links }
+            : { ui: 'ask', title: card.title, context: card.context, links: card.links };
+      if (card.summarySections?.length) question.summarySections = card.summarySections;
       question.todo = { number: card.todo.number, title: card.todo.title, kind: card.kind };
+      if (card.moreAttachments) question.todo.moreAttachments = card.moreAttachments;
+      const installId = services.configManager.getConfig().machineId;
+      if (installId) question.todo.installId = installId;
       return queue.ask({ id: card.id, question, source });
     },
 
@@ -183,6 +193,7 @@ export function createTodoHost(services: AppServices, commandRegistry: PaneComma
     },
 
     loadGateEnabled: () => services.configManager.getConfig().machineHealth?.holdTodoAgents !== false,
+    todosOn: () => todosEnabled(services.configManager.getConfig()),
 
     prOf(paneIds: string[]): TodoListRow['pr'] | undefined {
       for (const paneId of paneIds) {

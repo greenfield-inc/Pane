@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import type { PaneNavigationView } from '../../../shared/types/hostNavigation';
+import { isProfilesEnabled, isTodosEnabled, shownHostId, useConfigStore } from './configStore';
+import { changeSidebarDock } from '../utils/sidebarDock';
 
 export type SidebarNavigationScope = 'repositories' | 'pinned' | 'orchestration';
 
@@ -79,7 +81,6 @@ interface NavigationState {
   navigateToMissionControl: () => void;
   navigateToSsh: () => void;
   navigateToLoops: () => void;
-  navigateToProfiles: () => void;
   /** Autopilot spans every Session, so it clears the project scope. */
   navigateToAutopilot: () => void;
   /**
@@ -98,8 +99,12 @@ interface NavigationState {
    * remembers the view and Pane you left (`returnPaneId`), which `leaveTodos` hands back.
    */
   navigateToTodos: (options?: TodosNavigationOptions) => void;
-  /** The to-do whose page To-dos shows; null shows the list. */
-  selectedTodoNumber: number | null;
+  /**
+   * The to-do whose page To-dos shows, on the machine it was opened on (T-51); null shows the list.
+   * Every machine has its own T-5, so a page opened on one is never shown as another's.
+   */
+  selectedTodo: SelectedTodo | null;
+  /** Opens to-do `number` of the computer this window shows; null shows the list. */
   selectTodo: (number: number | null) => void;
   todosReturn: ApprovalsReturn | null;
   /** Leaves To-dos for the view it was opened from, and says which Pane was active there. */
@@ -107,6 +112,24 @@ interface NavigationState {
   /** The to-do a Session was last opened from (round 8, T-4): that Session's breadcrumb returns to it. */
   todoSessionOrigin: TodoSessionOrigin | null;
   setTodoSessionOrigin: (origin: TodoSessionOrigin | null) => void;
+  /**
+   * Opens Profiles (T-63): this computer's Agent Farm profiles. Like To-dos, the first entry
+   * remembers the view and Pane you left (`returnPaneId`), which `leaveProfiles` hands back.
+   */
+  navigateToProfiles: (options?: { returnPaneId?: string | null }) => void;
+  profilesReturn: ApprovalsReturn | null;
+  leaveProfiles: () => ApprovalsReturn;
+}
+
+/** A to-do page: its number on machine `machineId` (`local`, or the saved machine the window was switched to). */
+export interface SelectedTodo {
+  machineId: string;
+  number: number;
+}
+
+/** To-do `number` of the computer this window shows now. */
+function shownTodo(number: number | null): SelectedTodo | null {
+  return number === null ? null : { machineId: shownHostId(useConfigStore.getState().config), number };
 }
 
 export interface TodosNavigationOptions {
@@ -122,6 +145,8 @@ export interface ApprovalsReturn {
 }
 
 export interface TodoSessionOrigin {
+  /** The machine the to-do is on, as the viewer names it (`local` or a saved machine's id). */
+  machineId: string;
   sessionId: string;
   number: number;
 }
@@ -134,16 +159,15 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   sidebarCollapsed: globalThis.localStorage?.getItem('pane-sidebar-collapsed') === 'true',
   setSidebarCollapsed: (collapsed) => {
     localStorage.setItem('pane-sidebar-collapsed', String(collapsed));
-    set((state) => ({
+    const apply = () => set((state) => ({
       sidebarCollapsed: collapsed,
       maximizedRegion: collapsed && state.maximizedRegion === 'sidebar' ? null : state.maximizedRegion,
     }));
+    // Reduce Motion crossfades the change instead of the dock's slide (utils/sidebarDock.ts).
+    if (get().sidebarCollapsed === collapsed) apply();
+    else changeSidebarDock(apply);
   },
-  toggleSidebarCollapsed: () => set((state) => {
-    const next = !state.sidebarCollapsed;
-    localStorage.setItem('pane-sidebar-collapsed', String(next));
-    return { sidebarCollapsed: next, maximizedRegion: next && state.maximizedRegion === 'sidebar' ? null : state.maximizedRegion };
-  }),
+  toggleSidebarCollapsed: () => get().setSidebarCollapsed(!get().sidebarCollapsed),
 
   maximizedRegion: null,
   setMaximizedRegion: (region) => set({ maximizedRegion: region }),
@@ -262,12 +286,6 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     activeProjectId: null
   }),
 
-  // Profiles span every project, like Loops.
-  navigateToProfiles: () => set({
-    activeView: 'profiles',
-    activeProjectId: null
-  }),
-
   navigateToAutopilot: () => set({
     activeView: 'autopilot',
     activeProjectId: null
@@ -297,6 +315,10 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   // To-dos lists every to-do on every machine, so it clears the project scope.
   navigateToTodos: (options) => {
+    // To-dos off (T-39): no link, search result or remembered view opens it. Before the settings
+    // load it opens, and SessionView leaves it once they say To-dos is off.
+    const config = useConfigStore.getState().config;
+    if (config && !isTodosEnabled(config)) return;
     const state = get();
     const todosReturn = state.activeView === 'todos'
       ? state.todosReturn
@@ -305,11 +327,11 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       activeView: 'todos',
       activeProjectId: null,
       todosReturn,
-      selectedTodoNumber: options?.number === undefined ? state.selectedTodoNumber : options.number,
+      selectedTodo: options?.number === undefined ? state.selectedTodo : shownTodo(options.number),
     });
   },
-  selectedTodoNumber: null,
-  selectTodo: (number) => set({ selectedTodoNumber: number }),
+  selectedTodo: null,
+  selectTodo: (number) => set({ selectedTodo: shownTodo(number) }),
   todosReturn: null,
   leaveTodos: () => {
     const back = get().todosReturn ?? { view: 'sessions', projectId: null, paneId: null };
@@ -318,4 +340,23 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   },
   todoSessionOrigin: null,
   setTodoSessionOrigin: (origin) => set({ todoSessionOrigin: origin }),
+
+  // Profiles are this computer's, so it clears the project scope.
+  navigateToProfiles: (options) => {
+    // Profiles off (D-474): nothing opens it. Before the settings load it opens, and SessionView
+    // leaves it once they say Profiles is off.
+    const config = useConfigStore.getState().config;
+    if (config && !isProfilesEnabled(config)) return;
+    const state = get();
+    const profilesReturn = state.activeView === 'profiles'
+      ? state.profilesReturn
+      : { view: state.activeView, projectId: state.activeProjectId, paneId: options?.returnPaneId ?? null };
+    set({ activeView: 'profiles', activeProjectId: null, profilesReturn });
+  },
+  profilesReturn: null,
+  leaveProfiles: () => {
+    const back = get().profilesReturn ?? { view: 'sessions', projectId: null, paneId: null };
+    set({ activeView: back.view === 'profiles' ? 'sessions' : back.view, activeProjectId: back.projectId, profilesReturn: null });
+    return back;
+  },
 }));

@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useState, type ReactNode } from 'react';
-import { ActionSheetIOS, Alert, Image, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useMarkdown } from 'react-native-marked';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -10,8 +10,10 @@ import { filePreviewKind } from '@shared/utils/filePreview';
 
 import { useDaemon } from '@/daemon';
 import { monoFontFamily, useTheme } from '@/theme';
-import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { Button, ErrorState, Icon, showActionMenu, Skeleton, SkeletonSwap, Text } from '@/ui';
 
+import { useLinkRenderer } from '../links/LinkMenu';
+import { shareText } from '../share/share';
 import { StateScreen } from '../tabs/StateScreen';
 import { TabFooter } from '../tabs/TabFooter';
 import { fileViewer, formatSize, highlightLines, languageOf, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, parentOf, posixPath, type Token } from './files';
@@ -49,13 +51,16 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   const language = languageOf(path);
 
   const copyPath = () => void Clipboard.setStringAsync(path);
-  const openMenu = () => {
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions({ title: path, options: ['Copy path', 'Cancel'], cancelButtonIndex: 1 }, index => { if (index === 0) copyPath(); });
-    } else {
-      Alert.alert(name, path, [{ text: 'Cancel', style: 'cancel' }, { text: 'Copy path', onPress: copyPath }]);
-    }
-  };
+  // A file the phone read as text can leave it as text: to Notes, Mail, a chat.
+  const contents = text.data?.kind === 'text' ? text.data.content : undefined;
+  const openMenu = () => showActionMenu({
+    title: name,
+    message: path,
+    actions: [
+      { label: 'Copy path', icon: { ios: 'doc.on.doc', android: 'content_copy' }, onPress: copyPath },
+      ...(contents ? [{ label: 'Share file', icon: { ios: 'square.and.arrow.up', android: 'share' } as const, onPress: () => shareText({ title: name, text: contents }) }] : []),
+    ],
+  });
 
   const loading = lookingUp || (viewer === 'image' ? image.isPending : (viewer === 'code' || viewer === 'markdown') && text.isPending);
   // Preview and Source show while a Markdown file loads too, so the header stays put when it lands.
@@ -258,7 +263,7 @@ function CodeView({ content, language }: { content: string; language: Parameters
       contentContainerStyle={styles.code}
       renderItem={({ item, index }) => (
         <View style={styles.line}>
-          <Text style={[styles.mono, styles.number, { width: gutter * 8.5 + 4, color: theme.colors.textMuted }]}>{index + 1}</Text>
+          <Text style={[styles.mono, styles.number, { width: (gutter * 8.5 + 4) * theme.uiScale, color: theme.colors.textMuted }]}>{index + 1}</Text>
           <Text selectable style={[styles.mono, styles.shrink, { color: theme.colors.text }]}>
             {item.map((token: Token, at: number) => (
               <Text key={at} style={token.scope && theme.syntax[token.scope] ? { color: theme.syntax[token.scope] } : undefined}>{token.text}</Text>
@@ -273,12 +278,13 @@ function CodeView({ content, language }: { content: string; language: Parameters
 function MarkdownView({ content }: { content: string }) {
   const theme = useTheme();
   const { colors } = theme;
-  const rendered = useMarkdown(content, { colorScheme: theme.scheme, styles: {
-    text: { color: colors.text, fontSize: 16, lineHeight: 26 },
+  const renderer = useLinkRenderer();
+  const rendered = useMarkdown(content, { colorScheme: theme.scheme, renderer, styles: {
+    text: { color: colors.text, fontSize: 16 * theme.uiScale, lineHeight: 26 * theme.uiScale },
     link: { color: colors.accentText },
     codespan: { color: colors.text, backgroundColor: colors.surfaceRaised, fontFamily: monoFontFamily, fontStyle: 'normal' },
     code: { backgroundColor: colors.surfaceRaised, borderRadius: 8, padding: 10 },
-    codeText: { color: colors.text, fontSize: 13, fontFamily: monoFontFamily },
+    codeText: { color: colors.text, fontSize: 13 * theme.uiScale, fontFamily: monoFontFamily },
     paragraph: { marginTop: 0, marginBottom: 12 },
     h1: { color: colors.text },
     h2: { color: colors.text },
