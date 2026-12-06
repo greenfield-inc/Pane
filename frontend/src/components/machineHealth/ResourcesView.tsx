@@ -555,6 +555,7 @@ const SIDES: ReadonlyArray<{ side: ResourcesSide; label: string }> = [
   { side: 'usage', label: 'Usage & Limits' },
 ];
 
+/** The page's Resources | Usage & Limits switch, large because it stands where the page title would. */
 function SideSwitch({ side, onSelect }: { side: ResourcesSide; onSelect: (side: ResourcesSide) => void }) {
   return (
     <div role="group" aria-label="Page view" className="inline-flex divide-x divide-border-primary overflow-hidden rounded-md border border-border-primary">
@@ -573,17 +574,10 @@ function SideSwitch({ side, onSelect }: { side: ResourcesSide; onSelect: (side: 
   );
 }
 
-/** Resources: what each Pane costs on a machine, and the cleanups that get it back. Its other side is Usage & Limits. */
-export function ResourcesView() {
-  const machineId = useNavigationStore(state => state.resourcesMachineId) ?? 'local';
-  const setMachine = useNavigationStore(state => state.navigateToResources);
-  const side = useNavigationStore(state => state.resourcesSide);
-  const setSide = useNavigationStore(state => state.setResourcesSide);
+/** What the Resources side knows about one machine: its reading, and why actions are off there. */
+function useResourcesReading(machineId: string) {
   const { state, machine, reload } = useMachineHealth(machineId);
   const [now, setNow] = useState(() => Date.now());
-  const [pausing, setPausing] = useState(false);
-  const [measuring, setMeasuring] = useState(false);
-  const pauseHours = useConfigStore(store => store.config?.machineHealth?.pauseIdleHours ?? 2);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -604,31 +598,102 @@ export function ResourcesView() {
     return null;
   }, [offline, data?.relief.housekeeping, remote, label]);
 
+  return { data, problem, offline, remote, label, runsOn, readOnlyReason, now, reload };
+}
+
+type ResourcesReading = ReturnType<typeof useResourcesReading>;
+
+/** The header controls that act on the Resources side's machine: pick it, measure it again, ask an agent. */
+function MachineControls({ machineId, reading }: { machineId: string; reading: ResourcesReading }) {
+  const { data, offline, remote, label, readOnlyReason, now, reload } = reading;
+  const setMachine = useNavigationStore(state => state.navigateToResources);
+  const [measuring, setMeasuring] = useState(false);
+
   const askAgent = async () => {
     if (!data) return;
     const name = remote ? label : data.snapshot.hostname;
     await askAgentToCleanUp({ machineId, machineName: name, prompt: `Help me free disk and memory on ${name}. Run \`runpane machine health --json\` to see what Pane can free, by tier. Clean up only through \`runpane machine cleanup --kind <kind>\`: run it without --yes first to see the list and total. For a tier 1 kind, then run it with --yes. For a tier 2 kind, show me that list and total and run --yes only after I agree. Never delete files with rm, and ask me before you stop a process or archive a Pane.` });
   };
 
+  return (
+    <>
+      <MachineSwitcher machineId={machineId} hostname={data?.snapshot.hostname} onSelect={setMachine} />
+      <span className="text-sm text-text-secondary">{data && !offline ? `Updated ${relativeTime(data.readAt, now)}` : ''}</span>
+      <button type="button" disabled={measuring || offline} onClick={async () => { setMeasuring(true); try { await reload(true); } finally { setMeasuring(false); } }}
+        aria-label="Measure storage again" title={offline ? readOnlyReason ?? undefined : 'Measure storage again'}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover disabled:opacity-50">
+        <RefreshCw className={cn('h-4 w-4', measuring && 'animate-spin')} aria-hidden="true" />
+      </button>
+      <button type="button" disabled={!data || offline} title={offline ? readOnlyReason ?? undefined : undefined} onClick={() => { void askAgent(); }}
+        className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-surface-secondary px-3 py-1.5 text-sm font-medium text-text-primary hover:bg-surface-hover disabled:opacity-50">
+        <Sparkles className="h-4 w-4" aria-hidden="true" />Ask an agent to clean up
+      </button>
+    </>
+  );
+}
+
+/** The Resources side under the header: what is wrong with the reading, then each health section. */
+function MachineSections({ machineId, reading }: { machineId: string; reading: ResourcesReading }) {
+  const { data, problem, offline, remote, runsOn, readOnlyReason, now, reload } = reading;
+  const [pausing, setPausing] = useState(false);
+  const pauseHours = useConfigStore(store => store.config?.machineHealth?.pauseIdleHours ?? 2);
+
+  return (
+    <>
+      {problem && (
+        <div className={cn('rounded-lg px-4 py-3 text-sm', problem.kind === 'error' ? 'bg-status-error/10 text-status-error' : 'bg-surface-secondary text-text-secondary')} role="status">
+          {offline ? (data ? `Offline. Showing what it reported ${relativeTime(data.readAt, now)}.` : 'Offline. Pane has not read this machine\'s health yet.') : problem.message}
+        </div>
+      )}
+      {(data || !problem) && (
+        <SkeletonSwap loading={!data} skeleton={
+          <>
+            <LoadingStatus label="Reading this machine's health" />
+            <MeterSectionSkeleton title="Disk" legend={6} />
+            <MeterSectionSkeleton title="Memory" legend={5} />
+          </>
+        }>
+          {data && (
+          // Keyed by machine: switching machines starts every section fresh for the new one.
+          <div key={machineId} className={cn('flex flex-col gap-5', offline && 'opacity-60')}>
+            <DiskSection data={data} />
+            <MemorySection data={data} machineId={machineId} reload={() => { void reload(); }} hours={data.relief.idle.hours ?? (remote ? null : pauseHours)} runsOn={runsOn} readOnlyReason={readOnlyReason} busy={pausing} onPause={async () => {
+              setPausing(true);
+              try {
+                await runHealthAction(machineId, 'pause-idle', { source: 'ui' });
+                await reload();
+              } catch (error) {
+                showActionError('Could not pause idle Panes', error);
+              } finally {
+                setPausing(false);
+              }
+            }} />
+            <Recommendations data={data} machineId={machineId} reload={() => reload()} readOnlyReason={readOnlyReason} runsOn={runsOn} />
+            <PerPane data={data} machineId={machineId} />
+            <NotManaged data={data} />
+            <History data={data} />
+            {!data.inventory && !data.pending && !offline && <p className="text-sm text-text-secondary">Pane has not measured storage on this machine yet. <button type="button" className="underline" onClick={() => { void reload(true); }}>Measure now</button></p>}
+          </div>
+          )}
+        </SkeletonSwap>
+      )}
+    </>
+  );
+}
+
+/** Resources: what each Pane costs on a machine, and the cleanups that get it back. Its other side is Usage & Limits. */
+export function ResourcesView() {
+  const machineId = useNavigationStore(state => state.resourcesMachineId) ?? 'local';
+  const side = useNavigationStore(state => state.resourcesSide);
+  const setSide = useNavigationStore(state => state.setResourcesSide);
+  // Read on both sides, so coming back from Usage shows the machine without loading it again.
+  const reading = useResourcesReading(machineId);
+
   const header = (
     <header className="flex flex-wrap items-center gap-3">
       <h1 className="sr-only">Resources</h1>
       <SideSwitch side={side} onSelect={setSide} />
-      {side === 'resources' && (
-        <>
-          <MachineSwitcher machineId={machineId} hostname={data?.snapshot.hostname} onSelect={setMachine} />
-          <span className="text-sm text-text-secondary">{data && !offline ? `Updated ${relativeTime(data.readAt, now)}` : ''}</span>
-          <button type="button" disabled={measuring || offline} onClick={async () => { setMeasuring(true); try { await reload(true); } finally { setMeasuring(false); } }}
-            aria-label="Measure storage again" title={offline ? readOnlyReason ?? undefined : 'Measure storage again'}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover disabled:opacity-50">
-            <RefreshCw className={cn('h-4 w-4', measuring && 'animate-spin')} aria-hidden="true" />
-          </button>
-          <button type="button" disabled={!data || offline} title={offline ? readOnlyReason ?? undefined : undefined} onClick={() => { void askAgent(); }}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-surface-secondary px-3 py-1.5 text-sm font-medium text-text-primary hover:bg-surface-hover disabled:opacity-50">
-            <Sparkles className="h-4 w-4" aria-hidden="true" />Ask an agent to clean up
-          </button>
-        </>
-      )}
+      {side === 'resources' && <MachineControls machineId={machineId} reading={reading} />}
     </header>
   );
 
@@ -648,43 +713,7 @@ export function ResourcesView() {
     <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface-primary" data-testid="resources-view">
       <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-5 px-8 py-6">
         {header}
-        {problem && (
-          <div className={cn('rounded-lg px-4 py-3 text-sm', problem.kind === 'error' ? 'bg-status-error/10 text-status-error' : 'bg-surface-secondary text-text-secondary')} role="status">
-            {offline ? (data ? `Offline. Showing what it reported ${relativeTime(data.readAt, now)}.` : 'Offline. Pane has not read this machine\'s health yet.') : problem.message}
-          </div>
-        )}
-        {(data || !problem) && (
-          <SkeletonSwap loading={!data} skeleton={
-            <>
-              <LoadingStatus label="Reading this machine's health" />
-              <MeterSectionSkeleton title="Disk" legend={6} />
-              <MeterSectionSkeleton title="Memory" legend={5} />
-            </>
-          }>
-            {data && (
-            // Keyed by machine: switching machines starts every section fresh for the new one.
-            <div key={machineId} className={cn('flex flex-col gap-5', offline && 'opacity-60')}>
-              <DiskSection data={data} />
-              <MemorySection data={data} machineId={machineId} reload={() => { void reload(); }} hours={data.relief.idle.hours ?? (remote ? null : pauseHours)} runsOn={runsOn} readOnlyReason={readOnlyReason} busy={pausing} onPause={async () => {
-                setPausing(true);
-                try {
-                  await runHealthAction(machineId, 'pause-idle', { source: 'ui' });
-                  await reload();
-                } catch (error) {
-                  showActionError('Could not pause idle Panes', error);
-                } finally {
-                  setPausing(false);
-                }
-              }} />
-              <Recommendations data={data} machineId={machineId} reload={() => reload()} readOnlyReason={readOnlyReason} runsOn={runsOn} />
-              <PerPane data={data} machineId={machineId} />
-              <NotManaged data={data} />
-              <History data={data} />
-              {!data.inventory && !data.pending && !offline && <p className="text-sm text-text-secondary">Pane has not measured storage on this machine yet. <button type="button" className="underline" onClick={() => { void reload(true); }}>Measure now</button></p>}
-            </div>
-            )}
-          </SkeletonSwap>
-        )}
+        <MachineSections machineId={machineId} reading={reading} />
       </div>
     </div>
   );
