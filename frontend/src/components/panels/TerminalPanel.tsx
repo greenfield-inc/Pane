@@ -12,7 +12,7 @@ import { renderLog, devLog } from '../../utils/console';
 import { getTerminalTheme, buildTerminalFontFamily, getMinimumContrastRatio, DEFAULT_TERMINAL_FONT_FAMILY } from '../../utils/terminalTheme';
 import { isAltGrAtSign } from '../../../../shared/terminal/terminalKeyPolicy';
 import { applyPaneTerminalKeyboard, createPaneTerminal } from '../../utils/paneTerminal';
-import { desktopTerminalHost } from '../../utils/paneTerminalDesktop';
+import { desktopTerminalHost, useDesktopTerminalKeyboard } from '../../utils/paneTerminalDesktop';
 import {
   canReadClipboard, clipboardContentFromEvent, pasteIntoTerminal, readClipboardContent, type TerminalPasteTarget,
 } from '../../utils/terminalPaste';
@@ -284,10 +284,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const terminalPowerMode = useConfigStore((state) => state.config?.terminalPowerMode ?? 'performance');
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
   const keyboardShortcutsEnabledRef = useRef(keyboardShortcutsEnabled);
-  // Opt-in per application: a program has to ask for it with CSI > flags u, so
-  // this only changes what reaches programs that requested enhanced reporting.
-  const kittyKeyboardEnabled = useConfigStore((state) => state.config?.kittyKeyboardEnabled !== false);
-  const kittyKeyboardEnabledRef = useRef(kittyKeyboardEnabled);
+  const terminalKeyboard = useDesktopTerminalKeyboard();
+  const terminalKeyboardRef = useRef(terminalKeyboard);
   const useBatterySaverTerminalVisibility = terminalPowerMode === 'batterySaver';
   const panelVisible = isActive;
   const effectiveVisible = useBatterySaverTerminalVisibility ? panelVisible && windowFocused : true;
@@ -362,14 +360,14 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     keyboardShortcutsEnabledRef.current = keyboardShortcutsEnabled;
   }, [keyboardShortcutsEnabled]);
 
-  // vtExtensions is not a constructor-only option and useKitty reads it per key
-  // event, so the toggle takes effect on the live terminal with no restart.
+  // xterm reads its keyboard options per key event, so a changed setting
+  // takes effect on the live terminal with no restart.
   useEffect(() => {
-    kittyKeyboardEnabledRef.current = kittyKeyboardEnabled;
+    terminalKeyboardRef.current = terminalKeyboard;
     const terminal = xtermRef.current;
     if (!terminal) return;
-    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: kittyKeyboardEnabled });
-  }, [kittyKeyboardEnabled]);
+    applyPaneTerminalKeyboard(terminal, terminalKeyboard);
+  }, [terminalKeyboard]);
 
   // A read-only host takes no input: keys, pastes and query answers stop here, and no cursor invites them.
   useEffect(() => {
@@ -1238,7 +1236,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             },
             leave: () => leaveLink(),
           },
-        }, { kittyKeyboard: kittyKeyboardEnabledRef.current }, {
+        }, terminalKeyboardRef.current, {
           ...desktopTerminalHost(),
           state: () => ({
             shortcutsEnabled: keyboardShortcutsEnabledRef.current,

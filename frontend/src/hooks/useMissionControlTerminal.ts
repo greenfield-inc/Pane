@@ -23,7 +23,7 @@ import {
 } from '../utils/terminalFit';
 import { loadTerminalCapabilities } from '../utils/terminalCapabilities';
 import { applyPaneTerminalKeyboard, createPaneTerminal } from '../utils/paneTerminal';
-import { desktopTerminalHost } from '../utils/paneTerminalDesktop';
+import { desktopTerminalHost, useDesktopTerminalKeyboard } from '../utils/paneTerminalDesktop';
 import {
   canReadClipboard, clipboardContentFromEvent, pasteIntoTerminal, readClipboardContent, type TerminalPasteTarget,
 } from '../utils/terminalPaste';
@@ -260,7 +260,7 @@ export function useMissionControlTerminal({
   const fontFamily = buildTerminalFontFamily(userFont);
   // The same setting `TerminalPanel` reads. A program that asked for enhanced
   // key reporting must get the same encoding whichever renderer it is typed in.
-  const kittyKeyboardEnabled = useConfigStore(state => state.config?.kittyKeyboardEnabled !== false);
+  const terminalKeyboard = useDesktopTerminalKeyboard();
   const { highContrast } = useTheme();
   // Read inside the persistent onData handler so toggling interactivity does
   // not tear the terminal down. Committed refs rather than writes during
@@ -277,7 +277,7 @@ export function useMissionControlTerminal({
   const highContrastRef = useCommittedRef(highContrast);
   const caretResting = useCaretResting();
   const caretRestingRef = useCommittedRef(caretResting);
-  const kittyKeyboardRef = useCommittedRef(kittyKeyboardEnabled);
+  const terminalKeyboardRef = useCommittedRef(terminalKeyboard);
   // Read inside the terminal's own overflow check, which outlives any single
   // render and must not rebuild the terminal when the budget changes.
   const fitHeightRef = useCommittedRef(fitHeightPx);
@@ -450,7 +450,7 @@ export function useMissionControlTerminal({
       // the TUI never paints showing the tile's surface colour instead of the
       // terminal's, which reads as a broken, patchy background.
       theme: getTerminalTheme(),
-    }, { kittyKeyboard: kittyKeyboardRef.current }, {
+    }, terminalKeyboardRef.current, {
       ...desktopTerminalHost(),
       state: () => ({
         shortcutsEnabled: areKeyboardShortcutsEnabled(useConfigStore.getState().config),
@@ -725,7 +725,7 @@ export function useMissionControlTerminal({
     // terminal — see the note on charWidthRatio.
   }, [
     panelId, geometry, measured, interactiveRef, sendEscapeRef, escapeExitRef, sessionIdRef, isCliPanelRef,
-    fontFamilyRef, highContrastRef, kittyKeyboardRef, fitHeightRef, matchPtyExactlyRef,
+    fontFamilyRef, highContrastRef, terminalKeyboardRef, fitHeightRef, matchPtyExactlyRef,
   ]);
 
   // A font or theme change is an option flip too: rebuilding every live tile
@@ -735,10 +735,10 @@ export function useMissionControlTerminal({
     if (!terminal) return;
     terminal.options.fontFamily = fontFamily;
     terminal.options.minimumContrastRatio = getMinimumContrastRatio(highContrast);
-    // vtExtensions is read per key event rather than at construction, so the
-    // setting takes effect on a live tile without a rebuild.
-    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: kittyKeyboardEnabled });
-  }, [fontFamily, highContrast, kittyKeyboardEnabled]);
+    // xterm reads its keyboard options per key event rather than at
+    // construction, so a setting takes effect on a live tile without a rebuild.
+    applyPaneTerminalKeyboard(terminal, terminalKeyboard);
+  }, [fontFamily, highContrast, terminalKeyboard]);
 
   // Collapsing back to preview size drops any growth the expanded view needed,
   // rather than leaving the tile tall until the rebuilt terminal measures again.

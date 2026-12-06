@@ -1,4 +1,5 @@
 import type { DeviceSettings } from '../../../shared/types/devices';
+import type { TerminalOptionAsMeta } from '../../../shared/terminal/terminalKeyPolicy';
 import type { BrowserSettings } from '../../../shared/types/browser';
 import type { MachineHealthSettings } from '../../../shared/types/machineHealth';
 import type { PaneLoginMeta, PaneSecretMeta, PaneSecretReferenceMeta } from '../services/paneSecrets';
@@ -259,6 +260,8 @@ export interface AppConfig {
   arrowKeysOpenSessions?: boolean;
   // Whether the terminal answers kitty keyboard protocol requests (CSI = | ? | > | < u)
   kittyKeyboardEnabled?: boolean;
+  // Which Option keys act as Meta in a terminal on macOS ('off' when absent; ignored on other platforms)
+  terminalOptionAsMeta?: TerminalOptionAsMeta;
   // Whether selecting terminal text copies it at once instead of offering the selection popover (off when absent)
   terminalCopyOnSelect?: boolean;
   // Whether typing @ in a terminal opens the picker for another terminal's scrollback (on when absent)
@@ -390,6 +393,7 @@ export interface UpdateConfigRequest {
   arrowKeysOpenSessions?: boolean;
   // Whether the terminal answers kitty keyboard protocol requests (CSI = | ? | > | < u)
   kittyKeyboardEnabled?: boolean;
+  terminalOptionAsMeta?: TerminalOptionAsMeta;
   terminalCopyOnSelect?: boolean;
   terminalReferencesEnabled?: boolean;
   // Worktree file sync — files/dirs to copy from main repo into new worktrees

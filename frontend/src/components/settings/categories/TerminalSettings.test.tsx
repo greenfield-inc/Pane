@@ -66,6 +66,38 @@ describe('TerminalSettings Copy on select', () => {
   });
 });
 
+describe('TerminalSettings Option as Meta', () => {
+  const renderOn = (platform: 'mac' | 'windows' | 'linux', config: AppConfig = {}) =>
+    renderToStaticMarkup(<TerminalSettings persistence={createPersistence(config)} systemMonoFonts={[]} platform={platform} />);
+  const checked = (markup: string) => {
+    const group = markup.match(/role="radiogroup" aria-label="Option as Meta"[^>]*>(.*?)<\/div>/)?.[1] ?? '';
+    return (group.match(/<button[^>]*aria-checked="true"[^>]*>([^<]*)</) ?? [])[1];
+  };
+
+  it('registers terminal-option-as-meta under Terminal', () => {
+    const terminal = SETTINGS_CATEGORIES.find((category) => category.id === 'terminal');
+    expect(terminal?.settingIds).toContain('terminal-option-as-meta');
+  });
+
+  it('is shown on macOS, off when absent', () => {
+    const markup = renderOn('mac');
+    expect(markup).toContain(`id="${settingDomId('terminal-option-as-meta')}"`);
+    expect(checked(markup)).toBe('Off');
+    for (const label of ['Off', 'Both', 'Left only', 'Right only']) expect(markup).toContain(`>${label}</button>`);
+  });
+
+  it('shows the saved choice', () => {
+    expect(checked(renderOn('mac', { terminalOptionAsMeta: 'left' }))).toBe('Left only');
+    expect(checked(renderOn('mac', { terminalOptionAsMeta: 'both' }))).toBe('Both');
+  });
+
+  it.each(['windows', 'linux'] as const)('is not shown on %s, even with a value carried from a Mac', (platform) => {
+    const markup = renderOn(platform, { terminalOptionAsMeta: 'both' });
+    expect(markup).not.toContain(settingDomId('terminal-option-as-meta'));
+    expect(markup).not.toContain('Option as Meta');
+  });
+});
+
 const REFERENCE_GROUPS = ['Default terminal reference paste mode', 'Default terminal reference line count'];
 
 function radios(markup: string, groupLabel: string) {

@@ -421,6 +421,23 @@ describe('terminal Copy on select', () => {
   });
 });
 
+describe('terminal Option as Meta', () => {
+  it('travels in Preferences', async () => {
+    const { file } = await exportSetup(sources({ config: { terminalOptionAsMeta: 'left' } }), ['preferences'], NOW);
+    expect(file.sections.preferences).toEqual({ terminalOptionAsMeta: 'left' });
+
+    const preview = await previewSetupImport(readSetupFile(JSON.stringify(file), 'f.json'), 'f.json', sources({}));
+    expect(preview.sections.find(section => section.id === 'preferences')?.apply)
+      .toEqual({ config: { terminalOptionAsMeta: 'left' } });
+  });
+
+  it('refuses a value that is not one of the four', async () => {
+    const { file } = await exportSetup(sources({ config: { terminalOptionAsMeta: 'left' } }), ['preferences'], NOW);
+    const text = JSON.stringify(file).replace('"left"', '"sideways"');
+    expect(() => readSetupFile(text, 'f.json')).toThrow();
+  });
+});
+
 describe('terminal references switch', () => {
   it('travels in Preferences', async () => {
     const { file } = await exportSetup(sources({ config: { terminalReferencesEnabled: false } }), ['preferences'], NOW);

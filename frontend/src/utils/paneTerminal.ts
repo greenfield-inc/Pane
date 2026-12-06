@@ -16,9 +16,13 @@ import { Terminal, type ITerminalInitOnlyOptions, type ITerminalOptions } from '
 import type { TerminalActionBindings } from '../../../shared/utils/keyboardBindings';
 import type { KeyboardEventLike } from '../../../shared/utils/keyboardChords';
 import {
+  NO_OPTION_KEYS,
   NO_PANE_CLAIMS,
   TERMINAL_NEWLINE_SEQUENCE,
+  optionActsAsMeta,
   resolveTerminalKey,
+  trackOptionKeys,
+  type OptionKeysHeld,
   type TerminalAction,
   type TerminalKeyDecision,
   type TerminalKeyboardSettings,
@@ -82,19 +86,51 @@ export type PaneTerminalKeyboard = TerminalKeyboardSettings;
 
 type KeyboardOptions = Pick<ITerminalOptions, 'allowProposedApi' | 'vtExtensions' | 'macOptionIsMeta'>;
 
-/** The xterm options the keyboard settings decide. Used at construction and to apply a changed setting live. */
+/**
+ * The xterm options the keyboard settings decide. xterm has one switch for
+ * Option as Meta, so "left only" and "right only" start with it off and
+ * `syncOptionAsMeta` sets it for each key.
+ */
 export function paneTerminalKeyboardOptions(keyboard: PaneTerminalKeyboard): KeyboardOptions {
   return {
     ...terminalCapabilityOptions(keyboard.kittyKeyboard),
-    macOptionIsMeta: false,
+    macOptionIsMeta: optionActsAsMeta(keyboard.optionAsMeta, NO_OPTION_KEYS),
   };
 }
 
-/** Applies changed keyboard settings to a terminal that is already open. */
-export function applyPaneTerminalKeyboard(terminal: Pick<Terminal, 'options'>, keyboard: PaneTerminalKeyboard): void {
-  const { vtExtensions, macOptionIsMeta } = paneTerminalKeyboardOptions(keyboard);
+/** What a terminal's key handler remembers between keys. */
+interface KeyboardState {
+  keyboard: PaneTerminalKeyboard;
+  optionKeys: OptionKeysHeld;
+}
+
+type KeyboardTarget = Pick<Terminal, 'options'>;
+
+const keyboardStates = new WeakMap<KeyboardTarget, KeyboardState>();
+
+/** Applies changed keyboard settings to a terminal that is already open; the next key uses them. */
+export function applyPaneTerminalKeyboard(terminal: KeyboardTarget, keyboard: PaneTerminalKeyboard): void {
+  const state = keyboardStates.get(terminal);
+  if (state) state.keyboard = keyboard;
+  const { vtExtensions } = paneTerminalKeyboardOptions(keyboard);
   terminal.options.vtExtensions = { ...terminal.options.vtExtensions, ...vtExtensions };
-  terminal.options.macOptionIsMeta = macOptionIsMeta;
+  setOptionIsMeta(terminal, optionActsAsMeta(keyboard.optionAsMeta, state?.optionKeys ?? NO_OPTION_KEYS));
+}
+
+function setOptionIsMeta(terminal: KeyboardTarget, value: boolean): void {
+  // Assigning an xterm option notifies its listeners: skip the keys that change nothing.
+  if (terminal.options.macOptionIsMeta !== value) terminal.options.macOptionIsMeta = value;
+}
+
+/**
+ * Runs before xterm encodes a key: notes which Option keys are held and sets
+ * xterm's switch to what the setting says for them. Exported for tests.
+ */
+export function syncOptionAsMeta(terminal: KeyboardTarget, event: Pick<TerminalKeyEvent, 'altKey' | 'code' | 'type'>): void {
+  const state = keyboardStates.get(terminal);
+  if (!state) return;
+  state.optionKeys = trackOptionKeys(state.optionKeys, event);
+  setOptionIsMeta(terminal, optionActsAsMeta(state.keyboard.optionAsMeta, state.optionKeys));
 }
 
 type SelectionSource = Pick<Terminal, 'hasSelection' | 'getSelection'>;
@@ -163,6 +199,11 @@ export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSo
   return false;
 }
 
+/** Starts following a terminal's keyboard settings and Option keys. `createPaneTerminal` calls it; exported for tests. */
+export function trackPaneTerminalKeyboard(terminal: KeyboardTarget, keyboard: PaneTerminalKeyboard): void {
+  keyboardStates.set(terminal, { keyboard, optionKeys: NO_OPTION_KEYS });
+}
+
 /**
  * Builds a terminal with Pane's keyboard options and key handler. `options`
  * are the view's own (font, theme, size); the keyboard options win over them.
@@ -173,6 +214,10 @@ export function createPaneTerminal(
   host: PaneTerminalHost,
 ): Terminal {
   const terminal = new Terminal({ ...options, ...paneTerminalKeyboardOptions(keyboard) });
-  terminal.attachCustomKeyEventHandler(event => handleTerminalKey(event, terminal, host));
+  trackPaneTerminalKeyboard(terminal, keyboard);
+  terminal.attachCustomKeyEventHandler(event => {
+    syncOptionAsMeta(terminal, event);
+    return handleTerminalKey(event, terminal, host);
+  });
   return terminal;
 }

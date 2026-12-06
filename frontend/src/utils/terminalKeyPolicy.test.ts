@@ -5,9 +5,12 @@ import {
   isAltGrAtSign,
   isFineSurfaceScrollKey,
   isPageSurfaceScrollKey,
+  optionActsAsMeta,
   resolveTerminalKey,
   terminalClaimsFineSurfaceScroll,
   terminalKeyPlatform,
+  terminalKeyboardSettings,
+  TERMINAL_OPTION_AS_META_VALUES,
   type TerminalKeyContext,
   type TerminalKeyDecision,
   type TerminalPlatform,
@@ -433,5 +436,38 @@ describe('find keys (D-9)', () => {
   it('Shift+Cmd+F and Alt combinations are not find keys', () => {
     expect(decide(cmd('KeyF', true), 'mac', { pane: { commandEnabled: false } })).toEqual(PROGRAM);
     expect(decide(press('KeyF', { ctrl: true, alt: true }), 'windows', { pane: { commandEnabled: false } })).toEqual(PROGRAM);
+  });
+});
+
+describe('keyboard settings by platform', () => {
+  it('uses the defaults when nothing is saved', () => {
+    for (const platform of PLATFORMS) {
+      expect(terminalKeyboardSettings(undefined, platform)).toEqual({ kittyKeyboard: true, optionAsMeta: 'off' });
+      expect(terminalKeyboardSettings({}, platform)).toEqual({ kittyKeyboard: true, optionAsMeta: 'off' });
+    }
+  });
+
+  it.each(TERMINAL_OPTION_AS_META_VALUES)('Option as Meta "%s" applies on macOS only', (terminalOptionAsMeta) => {
+    expect(terminalKeyboardSettings({ terminalOptionAsMeta }, 'mac').optionAsMeta).toBe(terminalOptionAsMeta);
+    expect(terminalKeyboardSettings({ terminalOptionAsMeta }, 'windows').optionAsMeta).toBe('off');
+    expect(terminalKeyboardSettings({ terminalOptionAsMeta }, 'linux').optionAsMeta).toBe('off');
+  });
+
+  it('the kitty keyboard setting applies everywhere', () => {
+    for (const platform of PLATFORMS) {
+      expect(terminalKeyboardSettings({ kittyKeyboardEnabled: false }, platform).kittyKeyboard).toBe(false);
+    }
+  });
+
+  it.each([
+    ['off', false, false, false, false],
+    ['both', true, true, true, true],
+    ['left', false, true, false, true],
+    ['right', false, false, true, true],
+  ] as const)('"%s": no Option key %s, left %s, right %s, both %s', (setting, none, left, right, both) => {
+    expect(optionActsAsMeta(setting, { left: false, right: false })).toBe(none);
+    expect(optionActsAsMeta(setting, { left: true, right: false })).toBe(left);
+    expect(optionActsAsMeta(setting, { left: false, right: true })).toBe(right);
+    expect(optionActsAsMeta(setting, { left: true, right: true })).toBe(both);
   });
 });

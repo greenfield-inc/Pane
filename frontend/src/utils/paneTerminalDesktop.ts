@@ -1,7 +1,11 @@
 /**
- * The desktop app's side of `paneTerminal.ts`: its hotkey registry and the
- * person's key bindings, for the terminal tab and Mission Control tiles.
+ * The desktop app's side of `paneTerminal.ts`: its hotkey registry, the
+ * person's key bindings and their keyboard settings, for the terminal tab and
+ * Mission Control tiles.
  */
+import { useMemo } from 'react';
+import { terminalKeyboardSettings } from '../../../shared/terminal/terminalKeyPolicy';
+import { useConfigStore } from '../stores/configStore';
 import {
   armKeySequence,
   chordForEvent,
@@ -11,7 +15,7 @@ import {
   startsKeySequence,
   terminalActionBindings,
 } from '../stores/hotkeyStore';
-import type { PaneKeyRegistry, PaneTerminalHost } from './paneTerminal';
+import type { PaneKeyRegistry, PaneTerminalHost, PaneTerminalKeyboard } from './paneTerminal';
 import { rendererTerminalPlatform } from './platformUtils';
 
 const desktopKeyRegistry: PaneKeyRegistry = {
@@ -24,6 +28,21 @@ const desktopKeyRegistry: PaneKeyRegistry = {
     armKeySequence(chordForEvent(event), { onUnmatched, cancelOnModifierRelease: true });
   },
 };
+
+/**
+ * The person's terminal keyboard settings on this computer. A program has to
+ * ask for the kitty protocol (CSI > flags u), so that setting only changes
+ * what reaches programs that requested enhanced reporting. Apply a change to
+ * an open terminal with `applyPaneTerminalKeyboard`.
+ */
+export function useDesktopTerminalKeyboard(): PaneTerminalKeyboard {
+  const kittyKeyboardEnabled = useConfigStore(state => state.config?.kittyKeyboardEnabled);
+  const terminalOptionAsMeta = useConfigStore(state => state.config?.terminalOptionAsMeta);
+  return useMemo(
+    () => terminalKeyboardSettings({ kittyKeyboardEnabled, terminalOptionAsMeta }, rendererTerminalPlatform()),
+    [kittyKeyboardEnabled, terminalOptionAsMeta],
+  );
+}
 
 /** The host fields every desktop terminal view shares. */
 export function desktopTerminalHost(): Pick<PaneTerminalHost, 'platform' | 'registry' | 'bindings'> {

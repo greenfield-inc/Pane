@@ -68,14 +68,78 @@ export interface TerminalKeyContext {
   pane: PaneKeyClaims;
 }
 
+/**
+ * Which Option keys act as Meta on macOS (Option+B sends Escape b, so word
+ * motion works in a shell). Off leaves Option typing the layout's characters.
+ */
+export const TERMINAL_OPTION_AS_META_VALUES = ['off', 'both', 'left', 'right'] as const;
+export type TerminalOptionAsMeta = typeof TERMINAL_OPTION_AS_META_VALUES[number];
+
 /** Keyboard settings every terminal view applies to xterm the same way. */
 export interface TerminalKeyboardSettings {
   /** Lets a program ask for the kitty keyboard protocol. */
   kittyKeyboard: boolean;
+  /** Always 'off' except on macOS: see `terminalKeyboardSettings`. */
+  optionAsMeta: TerminalOptionAsMeta;
 }
 
 /** What a view with no settings (the remote web terminal) uses. */
-export const TERMINAL_KEYBOARD_DEFAULTS: TerminalKeyboardSettings = { kittyKeyboard: true };
+export const TERMINAL_KEYBOARD_DEFAULTS: TerminalKeyboardSettings = { kittyKeyboard: true, optionAsMeta: 'off' };
+
+/** The saved settings a terminal's keyboard reads; each is absent until the person changes it. */
+export interface TerminalKeyboardConfig {
+  kittyKeyboardEnabled?: boolean;
+  terminalOptionAsMeta?: TerminalOptionAsMeta;
+}
+
+/**
+ * The keyboard settings in force on `platform`. Option as Meta is a macOS
+ * setting: a value saved on a Mac and carried to another computer does nothing there.
+ */
+export function terminalKeyboardSettings(
+  config: TerminalKeyboardConfig | null | undefined,
+  platform: TerminalPlatform,
+): TerminalKeyboardSettings {
+  return {
+    kittyKeyboard: config?.kittyKeyboardEnabled !== false,
+    optionAsMeta: platform === 'mac' ? config?.terminalOptionAsMeta ?? 'off' : 'off',
+  };
+}
+
+/** Which Option keys are held, as far as the terminal has seen. */
+export interface OptionKeysHeld {
+  left: boolean;
+  right: boolean;
+}
+
+export const NO_OPTION_KEYS: OptionKeysHeld = { left: false, right: false };
+
+/**
+ * Follows the Option keys through a terminal's key events. A key event says
+ * that Option is held but not which one, so the side comes from the Option
+ * key's own press (`code` AltLeft or AltRight). An Option key pressed before
+ * the terminal had focus is not seen: it counts as neither side.
+ */
+export function trackOptionKeys(
+  held: OptionKeysHeld,
+  event: Pick<KeyboardEventLike, 'altKey' | 'code'> & { type: string },
+): OptionKeysHeld {
+  const down = event.type !== 'keyup';
+  // After one Option key's release, `altKey` says whether the other is still held.
+  if (event.code === 'AltLeft') return { left: down, right: held.right && event.altKey };
+  if (event.code === 'AltRight') return { left: held.left && event.altKey, right: down };
+  return event.altKey ? held : NO_OPTION_KEYS;
+}
+
+/** Whether Option acts as Meta for the key being pressed now. */
+export function optionActsAsMeta(setting: TerminalOptionAsMeta, held: OptionKeysHeld): boolean {
+  switch (setting) {
+    case 'off': return false;
+    case 'both': return true;
+    case 'left': return held.left;
+    case 'right': return held.right;
+  }
+}
 
 export const NO_PANE_CLAIMS: PaneKeyClaims = { commandEnabled: false, releasableFromTui: false, sequencePending: false };
 

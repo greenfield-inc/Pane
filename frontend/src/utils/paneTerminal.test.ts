@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolveTerminalActionBindings } from '../../../shared/utils/keyboardBindings';
-import { TERMINAL_NEWLINE_SEQUENCE } from '../../../shared/terminal/terminalKeyPolicy';
+import { TERMINAL_KEYBOARD_DEFAULTS, TERMINAL_NEWLINE_SEQUENCE, type TerminalOptionAsMeta } from '../../../shared/terminal/terminalKeyPolicy';
 import {
   applyPaneTerminalKeyboard,
   handleTerminalKey,
   paneTerminalKeyboardOptions,
+  syncOptionAsMeta,
+  trackPaneTerminalKeyboard,
   type PaneKeyRegistry,
   type PaneTerminalHost,
   type TerminalKeyEvent,
@@ -171,7 +173,7 @@ describe('handleTerminalKey', () => {
 
 describe('keyboard options', () => {
   it('gives every view the same xterm keyboard options', () => {
-    expect(paneTerminalKeyboardOptions({ kittyKeyboard: true })).toEqual({
+    expect(paneTerminalKeyboardOptions(TERMINAL_KEYBOARD_DEFAULTS)).toEqual({
       allowProposedApi: true,
       vtExtensions: { kittyKeyboard: true, win32InputMode: true },
       macOptionIsMeta: false,
@@ -180,7 +182,83 @@ describe('keyboard options', () => {
 
   it('applies a changed setting to an open terminal, keeping its other extensions', () => {
     const terminal = { options: { vtExtensions: { kittyKeyboard: true, win32InputMode: true }, macOptionIsMeta: false } };
-    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: false });
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: false, optionAsMeta: 'off' });
     expect(terminal.options.vtExtensions).toEqual({ kittyKeyboard: false, win32InputMode: true });
+  });
+});
+
+describe('Option as Meta', () => {
+  function openTerminal(optionAsMeta: TerminalOptionAsMeta) {
+    const keyboard = { kittyKeyboard: true, optionAsMeta };
+    const terminal = { options: { ...paneTerminalKeyboardOptions(keyboard) } };
+    trackPaneTerminalKeyboard(terminal, keyboard);
+    return terminal;
+  }
+  const optionDown = (code: 'AltLeft' | 'AltRight') => ({ type: 'keydown', code, altKey: true });
+  const optionUp = (code: 'AltLeft' | 'AltRight', otherHeld = false) => ({ type: 'keyup', code, altKey: otherHeld });
+  const letter = (altKey: boolean) => ({ type: 'keydown', code: 'KeyB', altKey });
+
+  it('is off by default: Option types the layout\'s characters', () => {
+    const terminal = openTerminal(TERMINAL_KEYBOARD_DEFAULTS.optionAsMeta);
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+    syncOptionAsMeta(terminal, optionDown('AltLeft'));
+    syncOptionAsMeta(terminal, letter(true));
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+  });
+
+  it('"both" is on from the start, whichever Option key is held', () => {
+    const terminal = openTerminal('both');
+    expect(terminal.options.macOptionIsMeta).toBe(true);
+    syncOptionAsMeta(terminal, optionDown('AltRight'));
+    syncOptionAsMeta(terminal, letter(true));
+    expect(terminal.options.macOptionIsMeta).toBe(true);
+  });
+
+  it.each([
+    ['left', 'AltLeft', 'AltRight'],
+    ['right', 'AltRight', 'AltLeft'],
+  ] as const)('"%s only" makes %s Meta and leaves %s typing characters', (setting, metaKey, otherKey) => {
+    const terminal = openTerminal(setting);
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+
+    syncOptionAsMeta(terminal, optionDown(metaKey));
+    syncOptionAsMeta(terminal, letter(true));
+    expect(terminal.options.macOptionIsMeta).toBe(true);
+    syncOptionAsMeta(terminal, optionUp(metaKey));
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+
+    syncOptionAsMeta(terminal, optionDown(otherKey));
+    syncOptionAsMeta(terminal, letter(true));
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+  });
+
+  it('follows each Option key while both are held', () => {
+    const terminal = openTerminal('left');
+    syncOptionAsMeta(terminal, optionDown('AltLeft'));
+    syncOptionAsMeta(terminal, optionDown('AltRight'));
+    expect(terminal.options.macOptionIsMeta).toBe(true);
+    syncOptionAsMeta(terminal, optionUp('AltLeft', true));
+    syncOptionAsMeta(terminal, letter(true));
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+  });
+
+  it('forgets an Option key whose release it missed, once a key comes without Option', () => {
+    const terminal = openTerminal('left');
+    syncOptionAsMeta(terminal, optionDown('AltLeft'));
+    syncOptionAsMeta(terminal, letter(false));
+    syncOptionAsMeta(terminal, letter(true));
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+  });
+
+  it('a changed setting applies to the open terminal at once', () => {
+    const terminal = openTerminal('off');
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'both' });
+    expect(terminal.options.macOptionIsMeta).toBe(true);
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'right' });
+    expect(terminal.options.macOptionIsMeta).toBe(false);
+    syncOptionAsMeta(terminal, optionDown('AltRight'));
+    expect(terminal.options.macOptionIsMeta).toBe(true);
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'off' });
+    expect(terminal.options.macOptionIsMeta).toBe(false);
   });
 });
