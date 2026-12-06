@@ -545,6 +545,25 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     expect(existsSync(path.join(outside, 'keep.txt'))).toBe(true);
   });
 
+  it('shows a multi-batch worktree purge as one steady removal', async () => {
+    const f = fixture();
+    for (let i = 0; i < 1500; i++) writeFileSync(path.join(f.source, `file-${i}.txt`), 'x');
+    const snapshots: ArchiveProgressSnapshot[] = [];
+    f.progress.on('archive-progress', (snapshot: ArchiveProgressSnapshot) => snapshots.push(snapshot));
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    f.manager.enqueue(job, () => Promise.resolve());
+    await settled(f, 'completed');
+    const statuses = snapshots.map(s => s.tasks[0]?.status);
+    const removing = statuses.indexOf('removing-worktree');
+    expect(removing).toBeGreaterThanOrEqual(0);
+    // Between purge batches the job is requeued internally; the row must not flip back to "Queued".
+    expect(statuses.slice(removing)).not.toContain('queued');
+    // Repeating an unchanged snapshot only makes the renderer redraw.
+    const distinct = snapshots.filter((s, i) => i === 0 || JSON.stringify(s) !== JSON.stringify(snapshots[i - 1]));
+    expect(distinct).toHaveLength(snapshots.length);
+  });
+
   it('makes bounded deletion progress on large physical trees and treats .asar as a file', async () => {
     const f = fixture();
     const tree = path.join(f.root, 'purge');
@@ -558,4 +577,73 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     expect(batches).toBeGreaterThan(1);
     expect(existsSync(tree)).toBe(false);
   });
+
+  it('removes a worktree whose dependency paths pass 260 characters', async () => {
+    const f = fixture();
+    const deep = path.join(f.source, 'node_modules', '.pnpm', ...Array.from({ length: 6 }, (_, index) => `${'long-package-name-'.repeat(2)}${index}`), 'node_modules');
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(path.join(deep, 'index.js'), 'module.exports = 1;');
+    expect(path.join(deep, 'index.js').length).toBeGreaterThan(260);
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    f.manager.enqueue(job, () => Promise.resolve());
+    await settled(f, 'completed');
+    expect(existsSync(f.source)).toBe(false);
+    expect(existsSync(job.quarantine)).toBe(false);
+    expect(git(f.repo, 'worktree', 'list', '--porcelain')).not.toContain(f.source.replaceAll('\\', '/'));
+  });
+
+  it('says where the folder still is when something holds it open, and tries again by itself at the next start', async () => {
+    const f = fixture();
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    const rename = vi.spyOn(archiveFs, 'rename').mockRejectedValue(Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }));
+    f.manager.enqueue(job, () => Promise.resolve());
+    await settled(f, 'failed');
+    const failed = f.db.getArchiveCleanupJobs()[0];
+    expect(failed.errorCode).toBe('EPERM');
+    expect(failed.error).toContain(`Something still has a file open in ${f.source}, so the folder is still on disk`);
+    expect(f.progress.getActiveTasks()[0]).toMatchObject({ status: 'failed', remainingPath: f.source });
+    expect(existsSync(path.join(f.source, 'keep.txt'))).toBe(true);
+    // The handle is gone with the old process: a restart needs no click.
+    rename.mockRestore();
+    f.restart();
+    await settled(f, 'completed');
+    expect(existsSync(f.source)).toBe(false);
+    expect(f.db.getArchiveCleanupJobs()[0]).toMatchObject({ status: 'completed', attempts: 0 });
+    expect(f.db.getArchiveCleanupJobs()[0].errorCode).toBeUndefined();
+  }, 20000);
+
+  it('fails when the move reports success and the worktree folder is still at its path', async () => {
+    const f = fixture();
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    // A move that claims success and moves nothing.
+    vi.spyOn(archiveFs, 'rename').mockResolvedValue(undefined);
+    f.manager.enqueue(job, () => Promise.resolve());
+    await settled(f, 'failed');
+    expect(f.db.getArchiveCleanupJobs()[0].error).toBe(`The worktree folder is still at ${f.source} after it was moved`);
+    expect(f.progress.getActiveTasks()[0]).toMatchObject({ status: 'failed', remainingPath: f.source });
+    expect(existsSync(path.join(f.source, 'keep.txt'))).toBe(true);
+  });
+
+  it('does not blame the worktree folder for a file held open after the worktree was removed', async () => {
+    const f = fixture();
+    const images = path.join(f.root, 'data', 'images');
+    mkdirSync(images, { recursive: true });
+    writeFileSync(path.join(images, `${f.session.id}_pasted.png`), 'x');
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    const unlink = archiveFs.unlink.bind(archiveFs);
+    vi.spyOn(archiveFs, 'unlink').mockImplementation(async target => {
+      if (String(target).endsWith('_pasted.png')) throw Object.assign(new Error('EPERM: operation not permitted, unlink'), { code: 'EPERM' });
+      return unlink(target);
+    });
+    f.manager.enqueue(job, () => Promise.resolve());
+    await settled(f, 'failed');
+    expect(existsSync(f.source)).toBe(false);
+    const failed = f.db.getArchiveCleanupJobs()[0];
+    expect(failed).toMatchObject({ phase: 'artifacts', errorCode: 'EPERM', error: 'EPERM: operation not permitted, unlink' });
+    expect(f.progress.getActiveTasks()[0].remainingPath).toBeUndefined();
+  }, 20000);
 });

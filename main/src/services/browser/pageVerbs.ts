@@ -1,16 +1,13 @@
-import { boundary, type BoundarySchema, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
-import type { BrowserPageContents, FileChooser, PageDriver, PendingDialog } from './pageDriver';
+import { type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import type { BrowserPageContents, FileChooser, LoginToFill, PageDriver, PendingDialog } from './pageDriver';
 
-/**
- * One browser tool's work on a page, after the caller, tab and arguments are checked. The same
- * request runs on this computer's page or, over `runpane:machine:browser`, on the copy of the tab
- * a linked computer shows (docs/BROWSER_AGENTS.md), so it is plain JSON.
- */
+/** One browser tool's work on a tab's page, after the caller, tab and arguments are checked. */
 export type VerbRequest =
   | { verb: 'snapshot' }
   | { verb: 'screenshot'; fullPage: boolean }
   | { verb: 'click'; ref?: string; x?: number; y?: number; button: 'left' | 'right' | 'middle'; double: boolean }
   | { verb: 'type'; ref: string; text: string; clear: boolean; submit: boolean }
+  | { verb: 'fill'; ref: string; login: LoginToFill }
   | { verb: 'press'; key: string; ref?: string }
   | { verb: 'select'; ref: string; values: string[] }
   | { verb: 'scroll'; ref?: string; dx: number; dy: number }
@@ -23,22 +20,6 @@ export type VerbRequest =
 /** Reads never wait for the person and may run on any tab of the Pane. */
 export const READ_VERBS: ReadonlySet<VerbRequest['verb']> = new Set(['snapshot', 'screenshot', 'wait']);
 
-const optionalString = boundary.optional(boundary.string);
-export const verbRequestSchema: BoundarySchema<VerbRequest> = boundary.union(
-  boundary.object({ verb: boundary.literal('snapshot') }),
-  boundary.object({ verb: boundary.literal('screenshot'), fullPage: boundary.boolean }),
-  boundary.object({ verb: boundary.literal('click'), ref: optionalString, x: boundary.optional(boundary.number), y: boundary.optional(boundary.number), button: boundary.enumeration('left', 'right', 'middle'), double: boundary.boolean }),
-  boundary.object({ verb: boundary.literal('type'), ref: boundary.string, text: boundary.string, clear: boundary.boolean, submit: boundary.boolean }),
-  boundary.object({ verb: boundary.literal('press'), key: boundary.string, ref: optionalString }),
-  boundary.object({ verb: boundary.literal('select'), ref: boundary.string, values: boundary.array(boundary.string) }),
-  boundary.object({ verb: boundary.literal('scroll'), ref: optionalString, dx: boundary.number, dy: boundary.number }),
-  boundary.object({ verb: boundary.literal('navigate'), url: optionalString, history: boundary.optional(boundary.enumeration('back', 'forward', 'reload')) }),
-  boundary.object({ verb: boundary.literal('wait'), text: optionalString, url: optionalString, ref: optionalString, timeoutMs: boundary.number }),
-  boundary.object({ verb: boundary.literal('dialog'), accept: boundary.boolean, text: optionalString }),
-  boundary.object({ verb: boundary.literal('evaluate'), expression: boundary.string, ref: optionalString }),
-  boundary.object({ verb: boundary.literal('upload'), ref: optionalString, paths: boundary.array(boundary.string) }),
-);
-
 /** What a verb did, as plain JSON, plus a screenshot's PNG when it took one. */
 export interface VerbOutcome {
   url: string;
@@ -49,6 +30,8 @@ export interface VerbOutcome {
   snapshot?: string;
   truncated?: boolean;
   value?: JsonValue;
+  /** The site a saved login was filled on. */
+  filledSite?: string;
   /** Where a click landed, for the agent's cursor on the tab. */
   cursor?: { x: number; y: number };
   image?: { png: Buffer; width: number; height: number };
@@ -63,6 +46,8 @@ export async function runVerb(page: PageDriver, contents: BrowserPageContents, r
     const outcome: VerbOutcome = { url: contents.getURL(), title: contents.getTitle(), ...extra };
     if (extra.dialog) outcome.note = DIALOG_NOTE;
     if (extra.fileChooser) outcome.note = CHOOSER_NOTE;
+    const notice = page.takeNotice();
+    if (notice) outcome.note = [notice, outcome.note].filter(Boolean).join(' ');
     return outcome;
   };
   switch (request.verb) {
@@ -88,6 +73,14 @@ export async function runVerb(page: PageDriver, contents: BrowserPageContents, r
     }
     case 'type':
       return after(await page.type(request.ref, request.text, request.clear, request.submit));
+    case 'fill': {
+      const { site, sure, ...filled } = await page.fill(request.ref, request.login);
+      const outcome = after(filled);
+      outcome.filledSite = site;
+      const what = sure ? `Filled ${request.login.key}.` : `The page changed while Pane filled ${request.login.key}, so it may hold it, part of it or nothing: a page that submits by itself does this. Call browser_snapshot to see where it is.`;
+      outcome.note = [`${what} Its value shows as dots. Until the tab loads a new page, scripts don't run on it and snapshots show every field's value as dots.`, outcome.note].filter(Boolean).join(' ');
+      return outcome;
+    }
     case 'press':
       return after(await page.press(request.key, request.ref));
     case 'select': {

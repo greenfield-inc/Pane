@@ -308,17 +308,24 @@ export async function restoreHostNavigation(
     return;
   }
 
-  if (memory.view === 'profiles') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToProfiles();
-    return;
-  }
-
   if (memory.view === 'notify') {
     await setActiveSession(null);
     if (!ownsRuntime()) return;
     navigation.navigateToNotify();
+    return;
+  }
+
+  if (memory.view === 'todos') {
+    await setActiveSession(null);
+    if (!ownsRuntime()) return;
+    navigation.navigateToTodos({ number: memory.todoNumber ?? null });
+    return;
+  }
+
+  if (memory.view === 'profiles') {
+    await setActiveSession(null);
+    if (!ownsRuntime()) return;
+    navigation.navigateToProfiles();
     return;
   }
 

@@ -5,17 +5,21 @@ import type { UpdateConfigRequest } from '../types/config';
 import type { SessionCreationPreferences } from '../stores/sessionPreferencesStore';
 import type { PaneChatAgent, PaneChatState } from '../../../shared/types/paneChat';
 import type { LoopInput } from '../../../shared/types/loop';
-import type { ProfileLaunchInput } from '../../../shared/types/profiles';
 import { startOwnPaneCreation } from './ownPaneCreations';
 import type { MissionControlSnapshotRequest } from '../../../shared/types/missionControl';
 import type {
   OrchestrationAssociationInput,
   OrchestrationSessionCreateInput,
   OrchestrationSessionListResult,
+  OrchestrationSessionOpenOptions,
+  OrchestrationSessionOpenResult,
+  OrchestrationSessionSummary,
   OrchestrationSessionArchivePreview,
   OrchestrationSessionArchiveResult,
   OrchestrationSessionArchiveSelection,
   OrchestrationSessionOverview,
+  OrchestrationSessionProfileSwitch,
+  OrchestrationSessionProfileSwitchRequest,
   OrchestrationSessionRecord,
   OrchestrationSessionSelector,
   OrchestrationSessionUpdateInput,
@@ -77,6 +81,29 @@ const isElectron = () => {
 };
 
 // Wrapper class for API calls that provides error handling and consistent interface
+/** `orchestration-sessions:open` made of the calls it replaced, for a preload that lacks it (a test double, an older build). */
+async function openOneByOne(selector: OrchestrationSessionSelector, select: boolean): Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>> {
+  const api = window.electronAPI.orchestrationSessions;
+  let list: OrchestrationSessionListResult<OrchestrationSessionSummary> | undefined;
+  if (select) {
+    const selected = await api.select(selector);
+    if (!selected.success) return { success: false, error: selected.error };
+    list = selected.data;
+  }
+  const got = await api.get(selector);
+  if (!got.success || !got.data) return { success: false, error: got.error };
+  const view = got.data;
+  const panels = await window.electronAPI.panels.getSessionPanels(view.internalSession.id);
+  const layout = await window.electronAPI.invoke('panels:get-layout', view.internalSession.id);
+  const data: OrchestrationSessionOpenResult<Session> = {
+    view,
+    panels: panels.success && panels.data ? panels.data : [],
+    layout: layout.success ? layout.data ?? null : null,
+  };
+  if (list) data.list = list;
+  return { success: true, data };
+}
+
 export class API {
   static preferences = {
     async get(key: string): Promise<string | null> {
@@ -106,11 +133,11 @@ export class API {
   };
 
   static orchestrationSessions = {
-    async list(): Promise<IPCResponse<OrchestrationSessionListResult>> {
+    async list(): Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>> {
       if (!isElectron()) throw new Error('Electron API not available');
       return window.electronAPI.orchestrationSessions.list();
     },
-    async select(selector: OrchestrationSessionSelector): Promise<IPCResponse<OrchestrationSessionListResult>> {
+    async select(selector: OrchestrationSessionSelector): Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>> {
       if (!isElectron()) throw new Error('Electron API not available');
       return window.electronAPI.orchestrationSessions.select(selector);
     },
@@ -122,17 +149,37 @@ export class API {
       if (!isElectron()) throw new Error('Electron API not available');
       return window.electronAPI.orchestrationSessions.get(selector);
     },
+    /** Read-only (T-87). A preload without it reads the view the way `open` does. */
+    async peek(selector: OrchestrationSessionSelector): Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>> {
+      if (!isElectron()) throw new Error('Electron API not available');
+      const peek = window.electronAPI.orchestrationSessions.peek;
+      return peek ? peek(selector) : openOneByOne(selector, false);
+    },
+    /** One call for a Session's view, tabs, layout and chat (T-87). A preload without it makes the calls one by one. */
+    async open(selector: OrchestrationSessionSelector, options?: OrchestrationSessionOpenOptions): Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>> {
+      if (!isElectron()) throw new Error('Electron API not available');
+      const open = window.electronAPI.orchestrationSessions.open;
+      return open ? open(selector, options) : openOneByOne(selector, options?.select === true);
+    },
     async update(selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput): Promise<IPCResponse<OrchestrationSessionRecord>> {
       if (!isElectron()) throw new Error('Electron API not available');
       return window.electronAPI.orchestrationSessions.update(selector, input);
     },
-    async reorder(sessionIds: string[]): Promise<IPCResponse<OrchestrationSessionListResult>> {
+    async reorder(sessionIds: string[]): Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>> {
       if (!isElectron()) throw new Error('Electron API not available');
       return window.electronAPI.orchestrationSessions.reorder(sessionIds);
     },
     async setAgent(selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse<OrchestrationSessionView<Session>>> {
       if (!isElectron()) throw new Error('Electron API not available');
       return window.electronAPI.orchestrationSessions.setAgent(selector, agent);
+    },
+    async switchProfile(selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest): Promise<IPCResponse<OrchestrationSessionProfileSwitch>> {
+      if (!isElectron()) throw new Error('Electron API not available');
+      return window.electronAPI.orchestrationSessions.switchProfile(selector, request);
+    },
+    async reloadProfile(selector: OrchestrationSessionSelector): Promise<IPCResponse<OrchestrationSessionRecord>> {
+      if (!isElectron()) throw new Error('Electron API not available');
+      return window.electronAPI.orchestrationSessions.reloadProfile(selector);
     },
     async associate(selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput): Promise<IPCResponse<OrchestrationSessionRecord>> {
       if (!isElectron()) throw new Error('Electron API not available');
@@ -273,37 +320,6 @@ export class API {
     async preview(cron: string) {
       if (!isElectron()) throw new Error('Electron API not available');
       return window.electronAPI.loops.preview(cron);
-    },
-  };
-  // Profiles
-  static profiles = {
-    async list() {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.profiles.list();
-    },
-    async get(name: string) {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.profiles.get(name);
-    },
-    async setEnabled(name: string, enabled: boolean) {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.profiles.setEnabled(name, enabled);
-    },
-    async launch(input: ProfileLaunchInput) {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.profiles.launch(input);
-    },
-    async runs() {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.profiles.runs();
-    },
-    async setOutcome(runId: string, outcome: string) {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.profiles.setOutcome(runId, outcome);
-    },
-    async stop(runId: string) {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.profiles.stop(runId);
     },
   };
   // Mission Control
@@ -892,9 +908,9 @@ export class API {
       return window.electronAPI.remoteDaemon.runCheckFix(checkId, stage);
     },
 
-    async dismissCheck(checkId: number) {
+    async cancelSwitch(computerId: string) {
       if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.remoteDaemon.dismissCheck(checkId);
+      return window.electronAPI.remoteDaemon.cancelSwitch(computerId);
     },
 
     onSetupProgress(callback: (progress: RemoteHostSetupProgress) => void) {

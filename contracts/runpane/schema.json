@@ -399,6 +399,10 @@
           "description": "The command can reach services outside the local Pane app (MCP openWorldHint).",
           "type": "boolean"
         },
+        "otherMachines": {
+          "description": "The MCP tool takes a `machine` input and runs as `runpane workspace <machine> <command>`: a read that a computer with read-only access answers too.",
+          "type": "boolean"
+        },
         "cliOnlyFlags": {
           "description": "Flags the CLI accepts that the command's MCP tool leaves out, such as a mode that changes state on a command otherwise read-only.",
           "$ref": "#/$defs/stringList"
@@ -548,6 +552,14 @@
               "description": "The config key that takes a reasoning effort, passed as `-c <key>=<effort>`.",
               "type": "string",
               "minLength": 1
+            },
+            "efforts": {
+              "description": "The reasoning efforts the CLI accepts, when not all of runpane's (minimal, low, medium, high, xhigh, max).",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             },
             "aliases": {
               "description": "Model names the CLI accepts when it has no list command.",
@@ -736,6 +748,51 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "idFlags": {
+                  "description": "Other flags that open a conversation by id, such as aliases for `flag`.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "exitIdPattern": {
+                  "description": "Multiline regular expression whose first capture group reads the conversation id the CLI prints when its TUI exits.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "idLog": {
+                  "description": "A log the running CLI writes: Pane gives each direct launch its own log file when `flag` is set, else finds the tab's file in `dir` by its process id, and reads the open conversation's id.",
+                  "type": "object",
+                  "required": [
+                    "dir",
+                    "pidPattern",
+                    "idPattern"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "flag": {
+                      "description": "The flag that sets the log file path for one launch, as `<flag> <file>`.",
+                      "type": "string",
+                      "pattern": "^--"
+                    },
+                    "dir": {
+                      "description": "The log folder, relative to the home folder.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "pidPattern": {
+                      "description": "Multiline regular expression whose first capture group reads the process id that wrote the file.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "idPattern": {
+                      "description": "Multiline regular expression whose first capture group reads a conversation id; the last match wins.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
                 "paneChoosesId": {
                   "description": "The flag also creates the conversation when none has the id, so Pane picks the id and every launch runs the same command.",
                   "type": "boolean"
@@ -774,6 +831,14 @@
             "command": {
               "type": "string",
               "minLength": 1
+            },
+            "fallbackPaths": {
+              "description": "Shell-expanded executable paths checked by `agents doctor` outside Windows when the CLI's default install folder is off PATH.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },
@@ -880,6 +945,10 @@
             "minLength": 1
           }
         },
+        "skills": {
+          "description": "How the agent's command list marks a skill, and how a message runs one. meta: an _meta kind; Pane sends the skill as a `/name` message part of its own. dollar: a `$name` command name; the agent reads `$name` in the text. Absent: skills are not marked.",
+          "enum": ["meta", "dollar"]
+        },
         "legacyClients": {
           "description": "Pane apps from before the agent catalog can show this agent's chat tabs. The host hides every other agent's chat tabs from them.",
           "type": "boolean"
@@ -890,6 +959,15 @@
         },
         "paneMcpHttp": {
           "description": "Chat tabs pass Pane's MCP server to the agent over HTTP in session/new, and the agent uses it in place of a user-level server of the same name.",
+          "type": "boolean"
+        },
+        "profileModel": {
+          "description": "The model of Pane's plain Agent Farm profile for this agent (pane/<agent>), which a Session started without a profile runs. Only agents Agent Farm runs (claude, codex) have one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "profileSwitchKeepsConversation": {
+          "description": "A Session switched to another Agent Farm profile of this agent keeps its conversation: the agent finds it whatever the profile. Without it, Agent Farm keeps the agent's home per profile, so a switch starts a new conversation given the transcript (T-63).",
           "type": "boolean"
         },
         "registryIds": {
@@ -969,6 +1047,7 @@
         "browser screenshot",
         "browser click",
         "browser type",
+        "browser fill",
         "browser press",
         "browser select",
         "browser scroll",
@@ -1014,6 +1093,10 @@
         "panels input",
         "panels screen",
         "panels submit",
+        "reply",
+        "messages list",
+        "messages show",
+        "messages wait",
         "panels submit-composer",
         "panels wait",
         "panels resume",
@@ -1070,6 +1153,8 @@
         "sessions pause",
         "sessions resume",
         "sessions set-agent",
+        "sessions switch-profile",
+        "sessions reload-profile",
         "sessions associate",
         "sessions detach",
         "sessions overview",
@@ -1088,11 +1173,24 @@
         "loops pause",
         "loops resume",
         "loops delete",
-        "profiles",
-        "profiles list",
-        "profiles show",
-        "profiles launch",
-        "profiles runs"
+        "todos",
+        "todos create",
+        "todos update",
+        "todos attach",
+        "todos detach",
+        "todos show",
+        "todos list",
+        "todos assign",
+        "todos ask",
+        "todos comment",
+        "todos review",
+        "todos done",
+        "todos drop",
+        "todos archive",
+        "todos start",
+        "todos stop",
+        "todos snooze",
+        "todos wake"
       ],
       "properties": {
         "default": {
@@ -1207,6 +1305,9 @@
           "$ref": "#/$defs/helpLines"
         },
         "browser type": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "browser fill": {
           "$ref": "#/$defs/helpLines"
         },
         "browser press": {
@@ -1342,6 +1443,18 @@
           "$ref": "#/$defs/helpLines"
         },
         "panels submit": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "reply": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages show": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages wait": {
           "$ref": "#/$defs/helpLines"
         },
         "panels submit-composer": {
@@ -1497,6 +1610,12 @@
         "sessions set-agent": {
           "$ref": "#/$defs/helpLines"
         },
+        "sessions switch-profile": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions reload-profile": {
+          "$ref": "#/$defs/helpLines"
+        },
         "sessions associate": {
           "$ref": "#/$defs/helpLines"
         },
@@ -1551,19 +1670,58 @@
         "loops delete": {
           "$ref": "#/$defs/helpLines"
         },
-        "profiles": {
+        "todos": {
           "$ref": "#/$defs/helpLines"
         },
-        "profiles list": {
+        "todos create": {
           "$ref": "#/$defs/helpLines"
         },
-        "profiles show": {
+        "todos update": {
           "$ref": "#/$defs/helpLines"
         },
-        "profiles launch": {
+        "todos attach": {
           "$ref": "#/$defs/helpLines"
         },
-        "profiles runs": {
+        "todos detach": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos show": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos assign": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos ask": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos comment": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos review": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos done": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos drop": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos archive": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos start": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos stop": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos snooze": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "todos wake": {
           "$ref": "#/$defs/helpLines"
         },
         "sessions pin": {

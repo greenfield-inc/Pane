@@ -1,7 +1,7 @@
 import type { DeviceSettings } from '../../../shared/types/devices';
 import type { BrowserSettings } from '../../../shared/types/browser';
 import type { MachineHealthSettings } from '../../../shared/types/machineHealth';
-import type { PaneSecretMeta, PaneSecretReferenceMeta } from '../services/paneSecrets';
+import type { PaneLoginMeta, PaneSecretMeta, PaneSecretReferenceMeta } from '../services/paneSecrets';
 import type { NotifySettings } from '../../../shared/types/notify';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
 import type { CustomLink } from '../../../shared/types/customLinks';
@@ -10,7 +10,7 @@ import type { MachineMarkOverrides } from '../../../shared/utils/machineMarks';
 import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { WorkspaceAccessConfig } from '../../../shared/types/workspaceAccess';
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
-import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
+import type { VoiceDictationLanguage, VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import type { BackgroundActivityProfile } from '../../../shared/types/backgroundActivity';
 import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
 import type { ApnsCredentialConfig, SharedCredentialId, SharedCredentialMeta } from '../../../shared/types/sharedCredentials';
@@ -60,8 +60,6 @@ export interface AnalyticsIdentity {
 type HtmlFileOpenMode = 'preview' | 'source';
 
 export interface AppConfig {
-  /** Profiles (docs/PROFILES.md): the bundled profiles that are on, by name. Absent: greenfield only. */
-  profiles?: { enabled?: string[] };
   // Chat tabs (Claude and Codex over ACP, no terminal). On for a fresh install; see ConfigManager.
   chatTabsEnabled?: boolean;
   /** Settings > Devices (docs/DEVICES.md). */
@@ -83,11 +81,15 @@ export interface AppConfig {
   paneSecrets?: Record<string, PaneSecretMeta>;
   /** 1Password references by `<project>/<NAME>`. Addresses only: their values exist only in leases. */
   paneSecretReferences?: Record<string, PaneSecretReferenceMeta>;
+  /** Typed logins by `<project>/<NAME>` and their sites. The stored value holds the sites too, and a fill needs both to agree. */
+  paneLogins?: Record<string, PaneLoginMeta>;
   /** Lease length per secret project, in ms (default 24 h). */
   secretLeaseLengths?: Record<string, number>;
   /** The 1Password vault "Move to 1Password" writes into. */
   onePasswordMoveVault?: string;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  /** Live dictation's language; absent means Multilingual. */
+  voiceDictationLanguage?: VoiceDictationLanguage;
   // Legacy fields for backward compatibility
   gitRepoPath?: string;
   systemPromptAppend?: string;
@@ -121,6 +123,8 @@ export interface AppConfig {
   resumePausedOnOpen?: boolean;
   // Machine health thresholds and switches (defaults in MACHINE_HEALTH_DEFAULTS, shared/types/machineHealth.ts)
   machineHealth?: MachineHealthSettings;
+  /** Epoch ms `machineHealth.notifications` last changed, on the machine where the person changed it; shared with it. Absent: 0. */
+  machineHealthNotificationsChangedAt?: number;
   // Pause Panes nobody has used for autoPauseAfterHours (default on, 48 hours; whole hours 1 to 720)
   autoPauseEnabled?: boolean;
   autoPauseAfterHours?: number;
@@ -136,6 +140,9 @@ export interface AppConfig {
   // Opt-in high contrast mode: raises muted chrome text to AAA and the terminal's
   // minimumContrastRatio so dim CLI output stays legible
   highContrast?: boolean;
+  // Floating glass (palette, menus, dialogs, toasts) draws solid; the system's
+  // Reduce transparency setting does the same where Chromium reports it
+  reduceTransparency?: boolean;
   // UI scale factor (0.75 to 1.5, default 1.0)
   uiScale?: number;
   // Notification settings
@@ -203,10 +210,16 @@ export interface AppConfig {
   missionControlEnabled?: boolean;
   // Experimental: show Notes tabs and give agents their scoped notes (off by default).
   notesEnabled?: boolean;
-  // Profiles (docs/PROFILES.md): the Profiles page, its nav entry, + menu › Profile… and `runpane profiles` (off by default).
-  profilesEnabled?: boolean;
+  // Experimental: To-dos (docs/TODOS.md), every screen, `runpane todos`, the supervisor and the agents' To-dos instructions (off by default).
+  todosEnabled?: boolean;
+  // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch (off by default). Not the removed engine's profilesEnabled.
+  sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
+  agentFarmTelemetry?: boolean;
+  // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
+  pinnedProfiles?: string[];
   // Set once Notify has shown the one-time note about Claude prompts.
   claudePromptsNoteShown?: boolean;
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
@@ -242,6 +255,8 @@ export interface AppConfig {
   keymapNotice?: 'pending' | 'seen';
   // Whether the Search shortcut (open-command-palette) remains active when other shortcuts are disabled
   commandPaletteShortcutEnabled?: boolean;
+  // ↑/↓ on a chat Session row in the sidebar shows that Session at once (default on, T-87)
+  arrowKeysOpenSessions?: boolean;
   // Whether the terminal answers kitty keyboard protocol requests (CSI = | ? | > | < u)
   kittyKeyboardEnabled?: boolean;
   // Whether selecting terminal text copies it at once instead of offering the selection popover (off when absent)
@@ -276,6 +291,8 @@ export interface UpdateConfigRequest {
   deepgramApiKey?: string;
   apns?: ApnsCredentialConfig;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
+  /** Live dictation's language; absent means Multilingual. */
+  voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
   defaultPermissionMode?: 'approve' | 'ignore';
@@ -303,6 +320,7 @@ export interface UpdateConfigRequest {
   systemLightTheme?: ThemeChoice;
   systemDarkTheme?: ThemeChoice;
   highContrast?: boolean;
+  reduceTransparency?: boolean;
   uiScale?: number;
   notifications?: {
     playSound: boolean;
@@ -339,10 +357,16 @@ export interface UpdateConfigRequest {
   missionControlEnabled?: boolean;
   // Experimental: show Notes tabs and give agents their scoped notes (off by default).
   notesEnabled?: boolean;
-  // Profiles (docs/PROFILES.md): the Profiles page, its nav entry, + menu › Profile… and `runpane profiles` (off by default).
-  profilesEnabled?: boolean;
+  // Experimental: To-dos (docs/TODOS.md), every screen, `runpane todos`, the supervisor and the agents' To-dos instructions (off by default).
+  todosEnabled?: boolean;
+  // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch (off by default). Not the removed engine's profilesEnabled.
+  sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
+  agentFarmTelemetry?: boolean;
+  // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
+  pinnedProfiles?: string[];
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
   // PostHog analytics settings
@@ -362,6 +386,8 @@ export interface UpdateConfigRequest {
   keymapNotice?: 'pending' | 'seen';
   // Whether the Search shortcut (open-command-palette) remains active when other shortcuts are disabled
   commandPaletteShortcutEnabled?: boolean;
+  // ↑/↓ on a chat Session row in the sidebar shows that Session at once (default on, T-87)
+  arrowKeysOpenSessions?: boolean;
   // Whether the terminal answers kitty keyboard protocol requests (CSI = | ? | > | < u)
   kittyKeyboardEnabled?: boolean;
   terminalCopyOnSelect?: boolean;

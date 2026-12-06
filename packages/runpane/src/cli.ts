@@ -13,16 +13,18 @@ import { runHandoff } from './handoff';
 import { runAsk, runModels } from './ask';
 import { runLinksCreate } from './links';
 import { runNotify } from './notify';
+import { runTodos } from './todos';
+import { runMessages } from './messages';
+import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
 import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, runSecretsList, runSecretsRequest, runSecretsSet } from './secrets';
 import { BROWSER_VERBS, runBrowser } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
 import { runMachineCleanup, runMachineHealth } from './machine';
-import { runProfilesLaunch, runProfilesList, runProfilesRuns, runProfilesShow } from './profiles';
 import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
 import { helpText, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
-import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo } from './daemonClient';
+import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
 import { describeFailure, printFailure, RunpaneError } from './errors';
 import { boundary, decodeBoundary } from './boundaryDecoder';
@@ -79,6 +81,8 @@ import {
   runLoopsSave,
   runLoopsSetEnabled,
   runSessionsSetAgent,
+  runSessionsSwitchProfile,
+  runSessionsReloadProfile,
   runSessionsUpdate,
   runSessionsPin,
   runReposAdd,
@@ -167,7 +171,7 @@ export async function main(argv: string[]): Promise<number> {
 /** Commands that run on this machine only; everything else is a daemon call another machine can answer. */
 const THIS_MACHINE_ONLY = new Set<string>([
   'help', 'setup', 'install', 'update', 'version', 'doctor', 'daemon repair', 'agent-context', 'mcp',
-  'docs search', 'docs read', 'agents start', 'agents status', 'agents send', 'handoff', 'relay',
+  'docs search', 'docs read', 'agents start', 'handoff', 'relay',
   // These pick their own machine with --machine (or --all).
   'ask', 'models',
   // Workspace commands pick their own machine; `workspace state` is a daemon call and passes through.
@@ -188,9 +192,13 @@ async function runOnMachine(machineQuery: string, command: string[]): Promise<nu
   }
   const tailnet = await requireTailnet(parsed.paneDir);
   const machine = resolveMachine(machineQuery, [tailnet.self, ...tailnet.machines]);
-  routeDaemonCallsTo(workspaceTarget(machine), machine.self);
+  routeDaemonCallsTo(workspaceTarget(machine), machine.self, machineQuery);
   try {
     return await main(command);
+  } catch (error) {
+    if (!(error instanceof Error) || machine.self) throw error;
+    const failure = describeFailure(error);
+    throw new RunpaneError(failure.code, withRoutedMachine(failure.message), failure.next && withRoutedMachine(failure.next));
   } finally {
     routeDaemonCallsTo(null);
   }
@@ -212,7 +220,7 @@ type CommandHandler = (parsed: ParsedArgs, telemetryContext: WrapperTelemetryCon
 const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'help': async (parsed, _telemetryContext) => {
     if (!parsed.helpTopic) console.log(`${renderPaneIntro(paneIntro(resolvePaneDirectory(parsed.paneDir)))}\n`);
-    console.log(helpText(parsed.helpTopic));
+    console.log(helpText(parsed.helpTopic, todosOn(parsed.paneDir)));
     if (!parsed.helpTopic || parsed.helpTopic === 'workspace') {
       console.log(['', ...(await readWorkspaceSummary(parsed.paneDir)).lines].join('\n'));
     }
@@ -292,6 +300,7 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'browser screenshot': async (parsed) => runBrowser(parsed),
   'browser click': async (parsed) => runBrowser(parsed),
   'browser type': async (parsed) => runBrowser(parsed),
+  'browser fill': async (parsed) => runBrowser(parsed),
   'browser press': async (parsed) => runBrowser(parsed),
   'browser select': async (parsed) => runBrowser(parsed),
   'browser scroll': async (parsed) => runBrowser(parsed),
@@ -328,6 +337,8 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions set-agent': async (parsed, _telemetryContext) => {
     return runSessionsSetAgent(parsed);
   },
+  'sessions switch-profile': async (parsed) => runSessionsSwitchProfile(parsed),
+  'sessions reload-profile': async (parsed) => runSessionsReloadProfile(parsed),
   'sessions associate': async (parsed, _telemetryContext) => {
     return runSessionsAssociate(parsed);
   },
@@ -355,10 +366,23 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'loops pause': async (parsed) => runLoopsSetEnabled(parsed, false),
   'loops resume': async (parsed) => runLoopsSetEnabled(parsed, true),
   'loops delete': async (parsed) => runLoopsDelete(parsed),
-  'profiles list': async (parsed) => runProfilesList(parsed),
-  'profiles show': async (parsed) => runProfilesShow(parsed),
-  'profiles launch': async (parsed) => runProfilesLaunch(parsed),
-  'profiles runs': async (parsed) => runProfilesRuns(parsed),
+  'todos create': async (parsed) => runTodos(parsed),
+  'todos update': async (parsed) => runTodos(parsed),
+  'todos attach': async (parsed) => runTodos(parsed),
+  'todos detach': async (parsed) => runTodos(parsed),
+  'todos show': async (parsed) => runTodos(parsed),
+  'todos list': async (parsed) => runTodos(parsed),
+  'todos assign': async (parsed) => runTodos(parsed),
+  'todos ask': async (parsed) => runTodos(parsed),
+  'todos comment': async (parsed) => runTodos(parsed),
+  'todos review': async (parsed) => runTodos(parsed),
+  'todos done': async (parsed) => runTodos(parsed),
+  'todos drop': async (parsed) => runTodos(parsed),
+  'todos archive': async (parsed) => runTodos(parsed),
+  'todos start': async (parsed) => runTodos(parsed),
+  'todos stop': async (parsed) => runTodos(parsed),
+  'todos snooze': async (parsed) => runTodos(parsed),
+  'todos wake': async (parsed) => runTodos(parsed),
   'workspace state': async (parsed, _telemetryContext) => {
     return runWorkspaceState(parsed);
   },
@@ -426,6 +450,10 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'panels submit': async (parsed, _telemetryContext) => {
     return runPanelsSubmit(parsed);
   },
+  'reply': async (parsed) => runMessages(parsed),
+  'messages list': async (parsed) => runMessages(parsed),
+  'messages show': async (parsed) => runMessages(parsed),
+  'messages wait': async (parsed) => runMessages(parsed),
   'panels submit-composer': async (parsed, _telemetryContext) => {
     return runPanelsSubmitComposer(parsed);
   },
@@ -490,6 +518,12 @@ if (unexpectedHandlers.length) throw new Error('Unexpected command handlers: '+u
 async function dispatchParsedCommand(parsed: ParsedArgs, telemetryContext: WrapperTelemetryContext): Promise<number> {
   const handler = commandHandlers.get(parsed.command);
   if (!handler) throw new Error('Unsupported command: '+parsed.command);
+  // To-dos off (T-39): `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
+  if (!routedOtherMachine() && !todosOn(parsed.paneDir)) {
+    if (isTodoCommand(parsed.command)) throw todosDisabledError();
+    // An older prompt's `--todo` still lets the report, card or agent through, unlinked.
+    delete parsed.todo;
+  }
   return handler(parsed, telemetryContext);
 }
 
@@ -580,7 +614,7 @@ async function runNoArgsEntrypoint(telemetryContext: WrapperTelemetryContext): P
   if (!isInteractiveShell()) {
     telemetryContext.resolvedCommand = 'help';
     console.log(`${renderPaneIntro(paneIntro(resolvePaneDirectory()))}\n`);
-    console.log(helpText());
+    console.log(helpText(undefined, todosOn()));
     return 0;
   }
 

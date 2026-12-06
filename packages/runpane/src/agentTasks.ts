@@ -1,12 +1,15 @@
+import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { confirmMutation } from './daemonActions';
-import { invokeDaemon } from './daemonClient';
+import { invokeDaemon, routedOtherMachine } from './daemonClient';
 import { RunpaneError } from './errors';
 import { buildPaneLink } from './links';
 import { describeReport } from './watchLines';
+import { assignTodoToPanel } from './todos';
 import {
   type AgentReport,
   buildPaneCreateRequest,
+  assertHostAppliesChatSettings,
   buildPanelCreateRequest,
   buildPanelInputRequest,
   markSuggestionLine,
@@ -16,6 +19,7 @@ import {
   panelScreenResultSchema,
   panelSubmitResultSchema,
   printPromptNotes,
+  readNamedSession,
   workspaceStateResultSchema,
 } from './localControl';
 
@@ -29,7 +33,7 @@ interface AgentStatusResult {
   status: AgentStatus;
   screen: string;
   hasUndeliveredText: boolean;
-  link: string;
+  link?: string;
   report?: AgentReport;
 }
 
@@ -67,6 +71,7 @@ export async function runAgentsStart(parsed: ParsedArgs): Promise<number> {
   await confirmMutation(parsed);
   if (paneId) return startAgentInPane(parsed, paneId);
   const request = await buildPaneCreateRequest({ ...parsed, source: 'agent', noFocus: true, focus: false, waitReady: true, yes: true });
+  if (parsed.todo !== undefined) request.todo = parsed.todo;
   const created = await invokeDaemon('runpane:panes:create', [request], paneCreateResultSchema, {
     paneDir: parsed.paneDir,
     timeoutMs: (parsed.timeoutMs ?? 120_000) + (parsed.readyTimeoutMs ?? 30_000) + 10_000,
@@ -82,6 +87,9 @@ export async function runAgentsStart(parsed: ParsedArgs): Promise<number> {
       setupQueue: item.setupQueue,
       next: `Check on it after setup with \`runpane agents status --pane ${item.sessionId}\`.`,
     };
+    if (parsed.todo !== undefined) {
+      console.error(`Warning: ${parsed.todo} was not assigned yet: the agent's tab opens after setup. Assign it then with \`runpane todos assign ${parsed.todo} --panel <panel-id>\`.`);
+    }
     print(parsed, queued, `Created ${queued.name ?? queued.paneId}: ${queued.link}\n${item.setupQueue.message}\n${queued.next}`);
     return 0;
   }
@@ -92,6 +100,7 @@ export async function runAgentsStart(parsed: ParsedArgs): Promise<number> {
   }
   const newPaneId = item.sessionId;
   const ready = item.readiness?.ok ?? false;
+  await assignTodoToPanel(parsed, item.panelId);
   const promptDelivered = isPromptDelivered(item.initialInput);
   const result = {
     ok: ready && promptDelivered,
@@ -113,6 +122,8 @@ export async function runAgentsStart(parsed: ParsedArgs): Promise<number> {
 /** `agents start --pane`: a new agent tab in an existing Pane; it shares the Pane's worktree and branch. */
 async function startAgentInPane(parsed: ParsedArgs, paneId: string): Promise<number> {
   const request = await buildPanelCreateRequest({ ...parsed, source: 'agent', noFocus: true, focus: false, waitReady: true, yes: true });
+  if (parsed.todo !== undefined) request.todo = parsed.todo;
+  await assertHostAppliesChatSettings(parsed, request);
   let created: ReturnType<typeof panelCreateResultSchema.decode>;
   try {
     created = await invokeDaemon('runpane:panels:create', [request], panelCreateResultSchema, {
@@ -124,9 +135,11 @@ async function startAgentInPane(parsed: ParsedArgs, paneId: string): Promise<num
     throw new Error(`Could not open the agent as a tab in Pane ${paneId}: ${reason} Nothing else was changed. Check the Pane id with \`runpane panes list --json\`; if the work's branch has no Pane yet, start it with --repo and --name instead.`);
   }
   const ready = created.readiness?.ok ?? false;
+  await assignTodoToPanel(parsed, created.panelId);
   const promptDelivered = isPromptDelivered(created.initialInput);
   const result = {
-    ok: ready && promptDelivered,
+    // `chat` is there when composer settings were asked for; the tab's own ok says whether they were applied.
+    ok: ready && promptDelivered && (!created.chat || created.ok),
     paneId,
     panelId: created.panelId,
     name: created.title,
@@ -158,8 +171,9 @@ export async function runAgentsStatus(parsed: ParsedArgs): Promise<number> {
     status: (entry && STATUS_BY_KIND.get(entry.kind)) ?? 'unknown',
     screen: screen.text,
     hasUndeliveredText: screen.composer.hasUndeliveredText,
-    link: buildPaneLink({ kind: 'pane', id: paneId, panelId }),
   };
+  // A pane:// link opens on this machine.
+  if (!routedOtherMachine()) result.link = buildPaneLink({ kind: 'pane', id: paneId, panelId });
   if (report) result.report = report;
   const reportLine = report ? `\nReport: ${describeReport(report)} (${report.reportedAt})` : '';
   print(parsed, result, `${result.status}${reportLine}\n${markSuggestionLine(result.screen, screen.composer.ghostText)}`);
@@ -182,11 +196,14 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   if (parsed.attachments?.length) {
     throw new RunpaneError('ERR_ATTACH_UNSUPPORTED', '--attach is not supported by runpane agents send. Nothing was sent.', 'Use runpane panels submit --panel <panel-id> --as-file-pointer --attach <file>.');
   }
-  const { paneId, panelId } = await resolveAgentPanel(parsed);
+  const { paneId, panelId } = await identifyRecipient(parsed);
   await confirmMutation(parsed);
+  // A Session's orchestrator tab may have dropped back to its shell: never type a message there (review F-1).
   const request = buildPanelInputRequest({ ...parsed, panelId }, 'submit');
+  if (parsed.sessionId) request.agentOnly = true;
   const sent = await invokeDaemon('runpane:panels:submit', [request], panelSubmitResultSchema, { paneDir: parsed.paneDir });
   const delivered = sent.ok && sent.verifiedSubmitted;
+  const statusTarget = parsed.sessionId ? `--panel ${panelId}` : `--pane ${paneId}`;
   const result = {
     ok: delivered,
     paneId,
@@ -197,7 +214,7 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
     promptFile: sent.promptFile,
     warnings: sent.warnings,
     next: delivered
-      ? `Check on it with \`runpane agents status --pane ${paneId}\`.`
+      ? `Check on it with \`runpane agents status ${statusTarget}\`.`
       : sent.nextCommand
         ? `The message is still in the composer. Run \`${sent.nextCommand}\`, then \`runpane agents status --panel ${panelId}\` to verify delivery.`
         : `The message may still be in the composer. Run \`runpane agents status --panel ${panelId}\` to see the screen.`,
@@ -206,6 +223,23 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   print(parsed, result, delivered ? `Delivered to ${panelId}${how}.` : `Not confirmed${how}: ${result.blocked ?? result.next}`);
   if (!parsed.json) printPromptNotes(result);
   return delivered ? 0 : 1;
+}
+
+async function identifyRecipient(parsed: ParsedArgs): Promise<{ paneId: string; panelId: string }> {
+  if (parsed.sessionId === undefined) return resolveAgentPanel(parsed);
+  if (parsed.paneId || parsed.panelId) {
+    throw new RunpaneError('ERR_AGENT_RECIPIENT', 'agents send takes exactly one of --session, --pane, or --panel. Nothing was sent.', 'Choose one recipient and try again.');
+  }
+  const { session } = await readNamedSession(parsed);
+  if (session.archived || session.move) {
+    throw new RunpaneError('ERR_SESSION_UNAVAILABLE', `Session “${session.name}” is archived or is moving. Nothing was sent.`, 'Restore the Session or use its destination machine, then try again.');
+  }
+  try {
+    const panelId = decodeBoundary(session.panelIds[session.agent], boundary.nonEmptyString);
+    return { paneId: session.internalSessionId, panelId };
+  } catch {
+    throw new RunpaneError('ERR_SESSION_ORCHESTRATOR', `Session “${session.name}” has no orchestrator tab. Nothing was sent.`, 'Open the Session in Pane and try again.');
+  }
 }
 
 /** A panel id as given, or the agent panel of a Pane (its CLI agent tab, else its first tab). */

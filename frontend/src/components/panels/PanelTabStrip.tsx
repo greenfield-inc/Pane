@@ -5,10 +5,12 @@
  * (via PanelGroupView) so there is one tab-rendering implementation.
  */
 
-import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
-import { Pause, Pencil, Play, X } from 'lucide-react';
+import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
+import React, { useCallback, useEffect, useState, useRef, useMemo, useSyncExternalStore } from 'react';
+import { Pause, Pencil, Play, Radio, X } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { ToolPanel, LogsPanelState, pausedMarkOf } from '../../../../shared/types/panels';
+import { ToolPanel, LogsPanelState, pausedMarkOf, type BrowserPanelState } from '../../../../shared/types/panels';
+import { offersViewLive, streamChoices, streamingKey, viewLive } from '../../../../shared/utils/streamChoice';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
 import { runPauseAction } from '../../utils/pause';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
@@ -18,6 +20,7 @@ import { Kbd } from '../ui/Kbd';
 import { usePanelStore } from '../../stores/panelStore';
 import { showActionError } from '../../stores/errorStore';
 import { PanelTabStatusDot } from './PanelTabStatusDot';
+import { tabShowsPaused } from '../../utils/tabPaused';
 import type { PanelTabPresentationResolver } from '../../types/panelComponents';
 import { getPanelTabId, getPanelTabPanelId } from './panelTabIds';
 import { getPanelIcon } from './panelIcon';
@@ -27,6 +30,9 @@ import { isChatTabsEnabled, useConfigStore } from '../../stores/configStore';
 import { SwitchToChatDialog } from './SwitchToChat';
 import { switchToChatMenuItems } from './switchToChatMenu';
 import { useChatAgents } from '../../stores/chatAgentsStore';
+import { ChatTabIcon } from '../chatTab/chatPhoto';
+import { expandMenuItem } from '../expand/expandMenu';
+import { browserExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -104,6 +110,8 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
   getPanelTabPresentation,
   idNamespace,
 }) => {
+  // A browser tab's View live item follows which tabs this screen streams; input on a stream changes nothing here.
+  useSyncExternalStore(streamChoices.subscribe, streamingKey);
   const compact = variant === 'compact';
   const [editingPanelId, setEditingPanelId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
@@ -128,6 +136,9 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
   const chatTabsEnabled = useConfigStore(state => isChatTabsEnabled(state.config));
   // Read even with chat tabs off: an agent tab still offers Switch to chat, disabled, with Turn on.
   const chatAgents = useChatAgents(window.electronAPI.chatTab);
+  // The menus' Expand reads Collapse while one of these tabs is expanded.
+  useExpandedTabStore(state => state.expandedId);
+  const readOnly = useReadOnlyHost();
   const [switchingPanel, setSwitchingPanel] = useState<ToolPanel | null>(null);
   const hotkeys = useHotkeyStore(s => s.hotkeys);
   const hotkeyDisplay = useCallback((id: string) => {
@@ -137,7 +148,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
 
   // --- Rename handlers ---
   const startRename = useCallback((panel: ToolPanel) => {
-    if (panel.type === 'diff') return;
+    if (panel.type === 'diff' || isReadOnlyHost()) return;
     setEditingPanelId(panel.id);
     setEditingTitle(panel.title);
   }, []);
@@ -377,7 +388,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
             data-panel-type={panel.type}
             aria-disabled={isDisabled || undefined}
             aria-controls={tabPanelId}
-            aria-label={displayTitle}
+            aria-label={presentation?.badge ? `${displayTitle}, ${presentation.badge.label}` : displayTitle}
             tabIndex={panel.id === rovingPanelId ? 0 : -1}
             onFocus={() => setRovingPanelId(panel.id)}
             onClick={() => { if (!isDisabled) onPanelSelect(panel); }}
@@ -395,8 +406,17 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
         // The hover tooltip stays hidden while this tab's right-click menu is open, so it never covers the menu.
         const tooltipTab = tooltipContent && tabButton ? <Tooltip content={menuPanelId === panel.id ? null : tooltipContent} side="bottom">{tabButton}</Tooltip> : tabButton;
         const onMenuOpenChange = (open: boolean) => setMenuPanelId(open ? panel.id : current => (current === panel.id ? null : current));
-        // Right-click: rename, switch to chat, pause or resume, then close past a divider. A disabled tab offers none.
-        const menuItems: DropdownItem[] = isDisabled ? [] : [
+        // Right-click: View live (a page from another computer an agent used), Expand (a browser tab), rename, switch to chat, pause or resume,
+        // then close past a divider. A disabled tab offers none.
+        // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+        const page = panel.type === 'browser' ? panel.state.customState as BrowserPanelState | undefined : undefined;
+        // Only a tab this desktop streams from another computer has a choice (StreamedBrowserPanel).
+        const choice = streamChoices.all().get(panel.id);
+        const live = choice !== undefined && offersViewLive(choice, page);
+        const menuItems: DropdownItem[] = isDisabled || readOnly ? [] : [
+          ...(live ? [{ id: 'view-live', label: 'View live', icon: Radio, onClick: () => { viewLive(panel.id, page); onPanelSelect(panel); } }] : []),
+          // Fill the window with this tab, then back (T-161); it is shown first so it is the one that expands.
+          ...(panel.type === 'browser' ? [expandMenuItem(browserExpandId(panel.id), () => onPanelSelect(panel))] : []),
           ...(!isPermanent && !isDiffPanel ? [{ id: 'rename', label: 'Rename tab…', icon: Pencil, onClick: () => startRename(panel) }] : []),
           ...switchToChatMenuItems(panel, chatTabsEnabled, chatAgents, () => setSwitchingPanel(panel)),
           ...(panel.type === 'terminal' && !movePaused ? [isPaused
@@ -469,9 +489,11 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
                 isPaused && !isActive && "opacity-60",
               )}>
                 {(panel.type === 'terminal' || panel.type === 'chat') && (
-                  <PanelTabStatusDot panelId={panel.id} sessionId={panel.sessionId} paused={isPaused} />
+                  <PanelTabStatusDot panelId={panel.id} sessionId={panel.sessionId} paused={tabShowsPaused(panel)} />
                 )}
-                {getPanelIcon(panel.type, panel, compact ? 'w-3.5 h-3.5 flex-shrink-0' : 'w-4 h-4 flex-shrink-0')}
+                {presentation?.icon ?? (panel.type === 'chat'
+                  ? <ChatTabIcon panel={panel} size={compact ? 14 : 16} fallback={getPanelIcon(panel.type, panel, compact ? 'w-3.5 h-3.5 flex-shrink-0' : 'w-4 h-4 flex-shrink-0')} />
+                  : getPanelIcon(panel.type, panel, compact ? 'w-3.5 h-3.5 flex-shrink-0' : 'w-4 h-4 flex-shrink-0'))}
                 {/* Bold marks the primary group's strip: the group the top
                     bar's tool tabs and the un-split gesture belong to.
                     The title is the only shrinkable element in the tab, so
@@ -483,6 +505,11 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
                   isPreviewTab && "italic",
                   isPaused && (isActive ? "text-text-secondary" : "text-text-tertiary"),
                 )}>{displayTitle}</span>
+                {presentation?.badge && (
+                  <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning" title={presentation.badge.label} data-testid="panel-tab-badge">
+                    {presentation.badge.count}
+                  </span>
+                )}
               </span>
             )}
 
@@ -491,7 +518,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
                 type="button"
                 aria-label={`Close ${displayTitle}`}
                 className={cn(
-                  "absolute z-20 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded transition-opacity transition-colors text-text-muted hover:bg-surface-hover hover:text-status-error focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle",
+                  "needs-full-access absolute z-20 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded transition-opacity transition-colors text-text-muted hover:bg-surface-hover hover:text-status-error focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle",
                   alwaysShowClose ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
                   compact ? "right-1" : "right-1.5",
                 )}
