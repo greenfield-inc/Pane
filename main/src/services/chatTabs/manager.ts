@@ -198,7 +198,9 @@ export class ChatTabManager {
    */
   composerSettings(panelId: string): ChatComposerSettings {
     const state = this.required(panelId);
-    const { controls } = this.snapshot(panelId, state, this.tab(panelId), 0);
+    // Read by every `panels list`: a tab not opened this run is not loaded for it.
+    const tab = this.tabs.get(panelId) ?? { generation: 0, run: 0, loading: false, delivering: false };
+    const { controls } = this.snapshot(panelId, state, tab, 0);
     const { mode, model, effort } = arrangeComposerControls(controls);
     const saved = [state.launch.kind === 'agent' ? state.launch.mode : undefined, ...Object.values(state.settings ?? {})];
     const launched = state.launch.fullAccess === true || saved.some(value => value !== undefined && RISKY_AGENT_MODES.has(value));

@@ -451,7 +451,10 @@ describe('chat tab manager', () => {
     await manager.configure('p1', 'mode', 'bypassPermissions');
     expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: true, mode: 'bypassPermissions' });
     store.add('p2', { agent: 'opencode', launch: { kind: 'agent', fullAccess: true }, cwd: directory, status: 'stopped' });
+    // `panels list` reads this for every chat tab: one not opened this run is not loaded (its saved view is not looked up).
+    const stateReads = vi.spyOn(store, 'state');
     expect(manager.composerSettings('p2')).toEqual({ fullAccess: true });
+    expect(stateReads).toHaveBeenCalledTimes(1);
   });
 
   it('sends older clients the views of only the agents their decoder accepts (review F-1)', async () => {
