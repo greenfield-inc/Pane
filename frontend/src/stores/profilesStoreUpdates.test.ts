@@ -10,6 +10,7 @@ function stubProfiles(overrides: { update?: () => Promise<{ success: boolean; er
     updates: vi.fn(async () => ({ success: true, data: STATE })),
     checkUpdates: vi.fn(async () => ({ success: true, data: { ...STATE, checkedAt: 5 } })),
     update: vi.fn(async () => ({ success: true, data: { kind: 'update', at: 1, results: [] } })),
+    updateAll: vi.fn(async () => ({ success: true, data: { kind: 'update', at: 1, results: [] } })),
     onUpdatesChanged: vi.fn((callback: (state: PluginUpdatesState) => void) => { listener = callback; return () => { listener = undefined; }; }),
     ...overrides,
   };
@@ -41,9 +42,12 @@ describe('the profiles store’s updates (T-164 P-4..P-6)', () => {
     const { profiles } = stubProfiles();
     await useProfilesStore.getState().checkUpdates();
     expect(profiles.checkUpdates).toHaveBeenCalledTimes(1);
-    const run = await useProfilesStore.getState().update('orchestra');
+    const run = await useProfilesStore.getState().update('orchestra', 'e03b9a1');
     expect(run.kind).toBe('update');
-    expect(profiles.update).toHaveBeenCalledWith('orchestra');
+    // The commit the Update sheet showed goes with it, so only that version installs (review).
+    expect(profiles.update).toHaveBeenCalledWith('orchestra', 'e03b9a1');
+    await useProfilesStore.getState().updateAll([{ plugin: 'orchestra', commit: 'e03b9a1' }]);
+    expect(profiles.updateAll).toHaveBeenCalledWith([{ plugin: 'orchestra', commit: 'e03b9a1' }]);
     expect(profiles.updates).toHaveBeenCalled();
   });
 

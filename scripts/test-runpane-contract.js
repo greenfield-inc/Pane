@@ -5960,7 +5960,7 @@ async function checkProfilesUpdatesParity() {
     checkedAt: Date.now() - 12 * 60_000,
     checking: false,
     updates: [
-      { plugin: 'orchestra', from: { version: '0.1.10', commit: 'cd3d4680000000000000000000000000000000aa' }, to: { version: '0.1.12', commit: 'e03b9a10000000000000000000000000000000bb' }, changes: [{ commit: 'e03b9a1', message: 'overseer: page on two failed runs' }, { commit: '4c2d8f0', message: 'triage skill: group by repo' }], profiles: ['overseer'], bundled: false, skipped: false, failed: { commit: 'e03b9a10000000000000000000000000000000bb', reason: 'profiles/overseer.yaml: skill "page" is named but skills/page/SKILL.md is missing', file: 'profiles/overseer.yaml', at: 1 } },
+      { plugin: 'orchestra', from: { version: '0.1.10', commit: 'cd3d4680000000000000000000000000000000aa' }, to: { version: '0.1.12', commit: 'e03b9a10000000000000000000000000000000bb' }, changes: [{ commit: 'e03b9a1', message: 'overseer: page on two failed runs' }, { commit: '4c2d8f0', message: 'triage skill: group by repo' }], profiles: ['overseer'], bundled: false, source: 'dcouple/orchestra · plugins/orchestra', files: ['agents/overseer.md', 'profiles/overseer.yaml'], skipped: false, failed: { commit: 'e03b9a10000000000000000000000000000000bb', reason: 'profiles/overseer.yaml: skill "page" is named but skills/page/SKILL.md is missing', file: 'profiles/overseer.yaml', at: 1 } },
       { plugin: 'greenfield', from: { version: '0.1.1', commit: 'bundle-aaaaaaaaaaaa' }, to: { version: '0.1.2', commit: 'bundle-bbbbbbbbbbbb' }, changes: [], profiles: ['orchestrator', 'business'], bundled: true, skipped: false },
       { plugin: 'old', from: { commit: '1111111222222' }, to: { commit: '3333333444444' }, changes: [], profiles: [], bundled: false, skipped: true },
     ],
@@ -5988,13 +5988,18 @@ async function checkProfilesUpdatesParity() {
     ['profiles', 'update', 'orchestra', '--json'],
     ['profiles', 'update', '--yes'],
     ['profiles', 'update', 'orchestra', '--all', '--yes'],
+    // In a terminal, where other mutations take y/N: update still needs --yes (review).
+    ['profiles', 'update', 'orchestra'],
   ];
+  const interactive = new Set([scenarios.length - 1]);
   const originalInvokeDaemon = daemonClient.invokeDaemon;
   const originalConsoleLog = console.log;
   const node = [];
   try {
-    for (const args of scenarios) {
+    for (const [index, args] of scenarios.entries()) {
       const result = { calls: [], stdout: [], code: null, error: null };
+      const tty = { stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
+      if (interactive.has(index)) { process.stdin.isTTY = true; process.stdout.isTTY = true; }
       daemonClient.invokeDaemon = async (channel, callArgs, schema) => {
         result.calls.push({ channel, args: callArgs });
         return decodeBoundary(replies[channel], schema);
@@ -6005,6 +6010,9 @@ async function checkProfilesUpdatesParity() {
         result.code = await (parsed.command === 'profiles updates' ? runProfilesUpdates : runProfilesUpdate)(parsed);
       } catch (error) {
         result.error = { code: error.code, message: error.message, next: error.next };
+      } finally {
+        process.stdin.isTTY = tty.stdin;
+        process.stdout.isTTY = tty.stdout;
       }
       node.push(result);
     }
@@ -6023,8 +6031,11 @@ from runpane.cli import parse_args
 
 fixture = json.loads(sys.stdin.read())
 results = []
-for args in fixture["scenarios"]:
+for index, args in enumerate(fixture["scenarios"]):
     result = {"calls": [], "stdout": [], "code": None, "error": None}
+    tty = index in fixture["interactive"]
+    sys.stdin.isatty = (lambda: True) if tty else (lambda: False)
+    sys.stdout.isatty = (lambda: True) if tty else (lambda: False)
     def fake_invoke(channel, call_args, **kwargs):
         result["calls"].append({"channel": channel, "args": call_args})
         return fixture["replies"][channel]
@@ -6039,14 +6050,14 @@ for args in fixture["scenarios"]:
     result["stdout"] = stdout.getvalue().splitlines()
     results.append(result)
 print(json.dumps(results))
-`, JSON.stringify({ scenarios, replies })));
+`, JSON.stringify({ scenarios, replies, interactive: [...interactive] })));
 
   const comparable = (results) => results.map((result, index) => ({
     ...result,
     stdout: scenarios[index].includes('--json') && result.stdout.length > 0 ? JSON.parse(result.stdout.join('\n')) : result.stdout,
   }));
   assert.deepStrictEqual(comparable(python), comparable(node));
-  const [list, checkJson, one, all, allJson, noYes, neither, both] = comparable(node);
+  const [list, checkJson, one, all, allJson, noYes, neither, both, inTerminal] = comparable(node);
   assert.deepStrictEqual(list.calls, [{ channel: 'runpane:profiles:updates', args: [{}] }]);
   assert.deepStrictEqual(list.stdout, [
     'Updates for 3 profiles. Checked 12 min ago.',
@@ -6070,6 +6081,12 @@ print(json.dumps(results))
   // Without --yes (here with --json, so no prompt), nothing reaches Pane.
   assert.deepStrictEqual(noYes.calls, []);
   assert.strictEqual(noYes.error.code, 'ERR_RUNPANE_CONFIRMATION_REQUIRED');
+  // Nor in a terminal: no y/N prompt stands in for --yes.
+  assert.deepStrictEqual(inTerminal.calls, []);
+  assert.strictEqual(inTerminal.error.code, 'ERR_RUNPANE_CONFIRMATION_REQUIRED');
+  // npm keeps the update's source and files in its JSON, as Python and the contract do (review).
+  assert.deepStrictEqual(checkJson.stdout.updates[0].source, 'dcouple/orchestra · plugins/orchestra');
+  assert.deepStrictEqual(checkJson.stdout.updates[0].files, ['agents/overseer.md', 'profiles/overseer.yaml']);
   for (const refused of [neither, both]) {
     assert.deepStrictEqual(refused.calls, []);
     assert.strictEqual(refused.error.code, 'PROFILES_UPDATE_INVALID');

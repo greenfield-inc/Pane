@@ -271,8 +271,8 @@ export function ProfileUpdateSectionView({ profile, update, versions, busy, erro
             {others.length > 0 && <p className="mt-2 text-[12.5px] text-text-secondary" data-testid="profile-update-with">Updates with it: {others.join(', ')}</p>}
           </div>
           {update.skipped
-            ? <button type="button" className={TEXT_ACTION} data-testid="profile-update-anyway" disabled={busy} onClick={onUpdate}>Update to {versionLabel(update.to)} anyway</button>
-            : <Button size="sm" variant="primary" data-testid="profile-update" disabled={busy} onClick={onUpdate}>Update</Button>}
+            ? <button type="button" className={TEXT_ACTION} data-testid="profile-update-anyway" disabled={busy || !!update.failed} onClick={onUpdate}>Update to {versionLabel(update.to)} anyway</button>
+            : <Button size="sm" variant="primary" data-testid="profile-update" disabled={busy || !!update.failed} title={update.failed ? 'This version didn’t pass its checks; Pane tries again when its source changes' : undefined} onClick={onUpdate}>Update</Button>}
         </div>
       )}
       {versions && versions.length > 1 && (
@@ -392,7 +392,8 @@ function UpdateSheet({ plugins, all = false, onClose }: { plugins: string[]; all
   const confirm = () => {
     setError(null);
     setWorking(true);
-    (!all && updates.length === 1 ? update(updates[0].plugin) : updateAll())
+    // Exactly what the sheet shows: each plugin at the commit it lists (review).
+    (!all && updates.length === 1 ? update(updates[0].plugin, updates[0].to.commit) : updateAll(updates.map(entry => ({ plugin: entry.plugin, commit: entry.to.commit }))))
       .then(() => onClose())
       .catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : String(cause)); setWorking(false); });
   };

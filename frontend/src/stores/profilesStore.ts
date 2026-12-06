@@ -14,7 +14,7 @@ import {
 import { reconcileFromDisk, type FileCopy } from '../components/profiles/profileDiskSync';
 import { findNode } from '../components/profiles/profilePreview';
 import { profileSyncStatusSchema, type ProfileSyncStatus } from '../../../shared/types/profileSync';
-import { pluginUpdateRunSchema, pluginUpdatesStateSchema, type PluginUpdateRun, type PluginUpdatesState } from '../../../shared/types/pluginUpdates';
+import { pluginUpdateRunSchema, pluginUpdatesStateSchema, type PluginUpdateRun, type PluginUpdatesState, type PluginUpdateTarget } from '../../../shared/types/pluginUpdates';
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 /** Where the Profiles tab is: the list, or a profile's files with one file open. */
@@ -78,8 +78,10 @@ interface ProfilesState {
   loadUpdates: () => Promise<void>;
   /** The quiet "Checked N min ago" line's click: checks every source now. Never installs. */
   checkUpdates: () => Promise<void>;
-  update: (plugin: string) => Promise<PluginUpdateRun>;
-  updateAll: () => Promise<PluginUpdateRun>;
+  /** Updates one plugin to `commit`, the version the Update sheet showed (refused if it changed since). */
+  update: (plugin: string, commit?: string) => Promise<PluginUpdateRun>;
+  /** Updates exactly `targets`, the updates the sheet showed; without, every counted update. */
+  updateAll: (targets?: PluginUpdateTarget[]) => Promise<PluginUpdateRun>;
   rollback: (plugin: string) => Promise<PluginUpdateRun>;
   dismissUpdateNotice: () => Promise<void>;
   dismissUpdateResult: () => Promise<void>;
@@ -402,12 +404,12 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
       try { set({ updates: await answer(api().checkUpdates(), pluginUpdatesStateSchema) }); }
       finally { await get().loadUpdates(); }
     },
-    update: async (plugin) => {
-      try { return await answer(api().update(plugin), pluginUpdateRunSchema); }
+    update: async (plugin, commit) => {
+      try { return await answer(api().update(plugin, commit), pluginUpdateRunSchema); }
       finally { await get().loadUpdates(); }
     },
-    updateAll: async () => {
-      try { return await answer(api().updateAll(), pluginUpdateRunSchema); }
+    updateAll: async (targets) => {
+      try { return await answer(api().updateAll(targets), pluginUpdateRunSchema); }
       finally { await get().loadUpdates(); }
     },
     rollback: async (plugin) => {

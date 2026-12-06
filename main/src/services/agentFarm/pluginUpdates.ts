@@ -10,6 +10,8 @@ import {
   pluginReinstallNoticeSchema,
   pluginUpdateRunSchema,
   updateCounts,
+  versionLabel,
+  versionStaysLocal,
   type PluginKeptVersion,
   type PluginReinstallNotice,
   type PluginUpdate,
@@ -20,15 +22,16 @@ import {
   type PluginUpdateRun,
   type PluginUpdatesState,
   type PluginUpdateStep,
+  type PluginUpdateTarget,
   type PluginVersionRef,
 } from '../../../../shared/types/pluginUpdates';
-import { managementOf, type ProfileSyncRecord } from '../../../../shared/types/profileSync';
+import { PROFILE_SYNC_CHANNELS, managementOf, profileSyncApplyRequestSchema, sameSave, type ProfileSyncApplyResult, type ProfileSyncRecord, type ProfileSyncState } from '../../../../shared/types/profileSync';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import {
   BUNDLED_AGENT_FARM_PLUGINS,
   bundledAgentFarm,
   bundledAgentFarmProcess,
-  bundledInstallArgs,
+  holdBundledPlugin,
   receiptInventory,
   releaseHeldPlugin,
   REINSTALL_NOTICE_FILE,
@@ -39,7 +42,9 @@ import {
 import { runGit, type GitRunner } from './pluginManagement';
 import { defaultSourceReader, manifestVersionOf, type SourceReader } from './pluginSources';
 import { agentFarmReason, pluginFiles } from './profileEditor';
-import { readProfileSync } from './profileSyncFile';
+import { readProfileSync, writeProfileSync } from './profileSyncFile';
+import { runProfileSyncCommand, type ProfileSyncHost } from './profileSync';
+import type { PaneCommandValue } from '../../daemon/commandRegistry';
 
 /**
  * Profile plugin updates (T-164 rev 2 P-4, P-5, P-6, P-8). Behind the Profiles switch: the caller
@@ -64,11 +69,21 @@ const STATE_FILE = 'updates.json';
 const SECTIONS = ['profiles', 'agents', 'skills', 'instructions', 'references'];
 
 /** What an update or roll back needs of profile sync: its lock, and the plugin's record. */
-export interface PluginUpdatesHost {
+interface PluginUpdatesHost {
   /** Runs an install under sync's lock and records it before the lock goes (as the editor's saves do). */
   exclusive<T>(plugin: string, work: () => Promise<T>): Promise<T>;
   /** Sets a plugin's management fields (its source's commit, skipped versions) on its sync record. */
   setManagement(plugin: string, patch: Partial<PluginManagement>): Promise<boolean>;
+  /** Brings `plugins`' records up to date with their files (ProfileSyncHost.state); throws while the switch is off. */
+  state(from?: string, plugins?: readonly string[]): Promise<ProfileSyncState>;
+}
+
+/**
+ * Credentials in a repository URL (`https://user:token@host/…`) taken out of text Pane logs, stores
+ * or returns (review): the scheme and host stay, the userinfo reads `***`.
+ */
+export function redactCredentials(text: string): string {
+  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@');
 }
 
 export interface PluginUpdatesOptions {
@@ -335,14 +350,20 @@ export class PluginUpdates {
     return this.checking;
   }
 
+  /**
+   * Reads every source without holding anything, then merges what it learned into the state as it
+   * is by then, in turn with updates and roll backs (review): a result for a plugin that an update
+   * or roll back changed meanwhile is dropped, and failures, kept versions and the last run are
+   * never written by a check.
+   */
   private async checkUnlocked(): Promise<void> {
-    const stored = await this.readStored();
     const { plugins: records } = await readProfileSync(this.configRoot);
     const reader = this.options.reader ?? defaultSourceReader({ git: this.options.git });
     let reached = 0;
     let tried = 0;
     const installed = await this.installed();
-    for (const plugin of Object.keys(stored.heads)) if (!installed.includes(plugin)) delete stored.heads[plugin];
+    /** Per plugin: the installed key it was checked against, and its new head (null: none) or upstream count. */
+    const learned = new Map<string, { current: string | undefined; head?: StoredHead | null; upstream?: { commit: string; changes: number } | null }>();
     for (const plugin of installed) {
       const management = this.management(plugin, records);
       if (!management) continue;
@@ -350,15 +371,8 @@ export class PluginUpdates {
       const current = this.installedKey(plugin, receipt, management);
       if (management.managedBy === 'plugin' && BUNDLED.includes(plugin)) {
         // Q-2: greenfield's source is the copy in this Pane's bundle.
-        const bundle = this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle;
-        if (!bundle) continue;
-        const folder = path.join(bundle.root, 'plugins', plugin);
-        const key = bundleKey(await receiptInventory(folder));
-        if (key === current) delete stored.heads[plugin];
-        else {
-          const version = manifestVersionOf(await fs.readFile(path.join(folder, 'plugin.yaml'), 'utf8').catch(() => ''));
-          stored.heads[plugin] = { from: { version: receipt?.version, commit: current }, to: { version, commit: key }, changes: [], bundled: true };
-        }
+        const head = await this.bundleHead(plugin, receipt, current);
+        if (head !== undefined) learned.set(plugin, { current, head });
         continue;
       }
       const repository = sourceRepository(management.source);
@@ -372,25 +386,85 @@ export class PluginUpdates {
         reached++;
         if (management.managedBy === 'me') {
           // A fork: information for the opened fork only, never an update.
-          if (head.changes.length) stored.upstream[plugin] = { commit: head.commit, changes: head.changes.length };
-          else delete stored.upstream[plugin];
+          learned.set(plugin, { current, upstream: head.changes.length ? { commit: head.commit, changes: head.changes.length } : null });
           continue;
         }
-        if (!head.changes.length) delete stored.heads[plugin];
+        if (!head.changes.length) learned.set(plugin, { current, head: null });
         else {
           const next: StoredHead = { from: { version: receipt?.version, commit: current }, to: { version: head.version, commit: head.commit }, changes: head.changes, bundled: false };
           if (head.files?.length) next.files = head.files;
-          stored.heads[plugin] = next;
+          learned.set(plugin, { current, head: next });
         }
       } catch (error) {
-        this.log(`[Profiles] Pane couldn't check ${plugin} for updates at ${repository} (${reasonOf(error)}); it keeps what it knew and checks again later.`);
+        this.log(redactCredentials(`[Profiles] Pane couldn't check ${plugin} for updates at ${repository} (${reasonOf(error)}); it keeps what it knew and checks again later.`));
       }
     }
-    for (const plugin of Object.keys(stored.upstream)) {
-      if (this.management(plugin, records)?.managedBy !== 'me') delete stored.upstream[plugin];
-    }
-    if (reached > 0 || tried === 0) stored.checkedAt = this.now();
-    await this.writeStored(stored);
+    await this.serial(async () => {
+      const stored = await this.readStored();
+      const { plugins: now } = await readProfileSync(this.configRoot);
+      const still = await this.installed();
+      for (const plugin of Object.keys(stored.heads)) if (!still.includes(plugin)) delete stored.heads[plugin];
+      for (const [plugin, result] of learned) {
+        // An update or roll back since the read: what the check learned is about a version no longer here.
+        if (this.installedKey(plugin, await this.readReceipt(plugin), this.management(plugin, now)) !== result.current) continue;
+        if (result.head === null) delete stored.heads[plugin];
+        else if (result.head) stored.heads[plugin] = result.head;
+        if (result.upstream === null) delete stored.upstream[plugin];
+        else if (result.upstream) stored.upstream[plugin] = result.upstream;
+      }
+      for (const plugin of Object.keys(stored.upstream)) {
+        if (this.management(plugin, now)?.managedBy !== 'me') delete stored.upstream[plugin];
+      }
+      if (reached > 0 || tried === 0) stored.checkedAt = this.now();
+      await this.writeStored(stored);
+    });
+  }
+
+  /**
+   * Greenfield's update (Q-2): the copy in this Pane's bundle when it differs from the one installed,
+   * else null (none). Undefined when this build has no bundle to compare with.
+   */
+  private async bundleHead(plugin: string, receipt: Receipt | undefined, current: string | undefined): Promise<StoredHead | null | undefined> {
+    const bundle = this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle;
+    if (!bundle) return undefined;
+    const folder = path.join(bundle.root, 'plugins', plugin);
+    const key = bundleKey(await receiptInventory(folder));
+    if (key === current) return null;
+    const version = manifestVersionOf(await fs.readFile(path.join(folder, 'plugin.yaml'), 'utf8').catch(() => ''));
+    return { from: { version: receipt?.version, commit: current }, to: { version, commit: key }, changes: [], bundled: true };
+  }
+
+  /**
+   * P-8 with the switch later off: greenfield stays held while the copy installed isn't this Pane's
+   * bundle (after an update to an older kept version or a roll back), so a start with Profiles off
+   * installs the bundled one as before; it is released once they match.
+   */
+  private async holdIfNotBundle(plugin: string, installedKey: string, version: string): Promise<void> {
+    const bundle = this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle;
+    const key = bundle ? bundleKey(await receiptInventory(path.join(bundle.root, 'plugins', plugin))) : undefined;
+    if (key === installedKey) await releaseHeldPlugin(this.configRoot, plugin, version);
+    else await holdBundledPlugin(this.configRoot, plugin);
+  }
+
+  /**
+   * P-3, D-517: a source-managed plugin's version is each computer's own. Run under sync's lock
+   * right after an install: the record takes the new files' hash, so no later refresh takes it for a
+   * new save, but keeps the save it was (its time, computer and state). Profile sync, here or on an
+   * older Pane, matches saves by those, so every computer still has this save and nothing is sent or
+   * installed elsewhere, now or later. `patch` (the source's commit, skipped versions) goes on in
+   * the same write. False when there is nothing to keep: no record, not a plugin of files (Pane's
+   * own plugins' versions never travel), or the switch is off.
+   */
+  private async keepSaveLocal(plugin: string, before: ProfileSyncRecord | undefined, patch: Partial<PluginManagement>): Promise<boolean> {
+    if (!before || before.state !== 'saved') return false;
+    try { await this.options.host.state(undefined, [plugin]); }
+    catch { return false; }
+    const data = await readProfileSync(this.configRoot);
+    const after = data.plugins[plugin];
+    if (!after || after.state !== before.state) return false;
+    data.plugins[plugin] = { ...after, ...patch, savedAt: before.savedAt, machine: before.machine };
+    await writeProfileSync(this.configRoot, data);
+    return true;
   }
 
   private versionDir(plugin: string, commit: string): string {
@@ -411,12 +485,14 @@ export class PluginUpdates {
   /**
    * Installs a plugin's newer version (P-5): the person pressed Update (or asked an agent). Skipped
    * versions install too, as this is an explicit ask ("Update to 0.1.12 anyway"). Refused for a plugin
-   * you manage or one with nothing newer. A failed check installs nothing and is returned, not thrown.
+   * you manage, one with nothing newer, and a version that already failed its checks (until the
+   * source moves on). With `commit`, the version the person confirmed: refused if the update is now
+   * a different one. A failed check installs nothing and is returned, not thrown.
    */
-  update(plugin: string): Promise<PluginUpdateRun> {
+  update(plugin: string, commit?: string): Promise<PluginUpdateRun> {
     return this.serial(async () => {
       try {
-        const result = await this.updateOne(plugin, 1, 1);
+        const result = await this.updateOne(plugin, 1, 1, commit);
         return await this.finish('update', [result]);
       } finally {
         this.running = undefined;
@@ -426,18 +502,28 @@ export class PluginUpdates {
   }
 
   /**
-   * Update all (P-5): every counted update, one at a time; one that fails doesn't stop the rest.
-   * Skipped versions, and versions that already failed their checks, are left out until their
-   * source moves on.
+   * Update all (P-5): every counted update, one at a time; one that fails, or throws, doesn't stop
+   * the rest, and the run keeps every result. Skipped versions, and versions that already failed
+   * their checks, are left out until their source moves on. With `targets`, exactly the updates the
+   * person confirmed on the Update sheet: one that changed since, or appeared since, isn't installed.
    */
-  updateAll(): Promise<PluginUpdateRun> {
+  updateAll(targets?: readonly PluginUpdateTarget[]): Promise<PluginUpdateRun> {
     return this.serial(async () => {
       try {
         const state = await this.state();
-        const due = state.updates.filter(update => updateCounts(update) && !update.failed);
+        const counted = state.updates.filter(update => updateCounts(update) && !update.failed);
+        const due: Array<{ plugin: string; commit: string }> = targets ? [...targets] : counted.map(update => ({ plugin: update.plugin, commit: update.to.commit }));
         if (!due.length) throw new PaneError('PLUGIN_UP_TO_DATE', 'There is nothing to update: every installed profile is up to date, skipped, or waiting on a fix from its source.', 'Check for updates again later.');
         const results: PluginUpdateResult[] = [];
-        for (const [index, update] of due.entries()) results.push(await this.updateOne(update.plugin, index + 1, due.length));
+        for (const [index, target] of due.entries()) {
+          try { results.push(await this.updateOne(target.plugin, index + 1, due.length, target.commit)); }
+          catch (error) {
+            // Not a failed check (nothing is recorded against the version): this one stops, the rest go on.
+            const known = state.updates.find(update => update.plugin === target.plugin);
+            results.push({ plugin: target.plugin, ok: false, from: known?.from ?? {}, to: known?.to ?? { commit: target.commit }, profiles: known?.profiles ?? [], reason: redactCredentials(reasonOf(error)) });
+            this.log(redactCredentials(`[Profiles] ${target.plugin} wasn't updated: ${reasonOf(error)}. The other updates went on.`));
+          }
+        }
         return await this.finish('update', results);
       } finally {
         this.running = undefined;
@@ -454,7 +540,7 @@ export class PluginUpdates {
     return run;
   }
 
-  private async updateOne(plugin: string, index: number, total: number): Promise<PluginUpdateResult> {
+  private async updateOne(plugin: string, index: number, total: number, commit: string | undefined): Promise<PluginUpdateResult> {
     const state = await this.state();
     const update = state.updates.find(entry => entry.plugin === plugin);
     const { plugins: records } = await readProfileSync(this.configRoot);
@@ -464,6 +550,12 @@ export class PluginUpdates {
       if (!(await this.installed()).includes(plugin)) throw new PaneError('PLUGIN_NOT_INSTALLED', `No plugin named ${plugin} is installed in Pane's Agent Farm. Nothing was changed.`, 'Run runpane profiles updates to see the plugins with updates.');
       throw new PaneError('PLUGIN_UP_TO_DATE', `${plugin} is up to date as of the last check. Nothing was changed.`, 'Check for updates first if its source changed since.');
     }
+    if (commit !== undefined && update.to.commit !== commit) {
+      throw new PaneError('PLUGIN_UPDATE_CHANGED', `${plugin}'s update is now ${versionLabel(update.to)}, not the version you confirmed, so it wasn't installed. Nothing was changed.`, 'Open the Update sheet again to see the new version.');
+    }
+    if (update.failed) {
+      throw new PaneError('PLUGIN_UPDATE_FAILED_CHECKS', `${plugin} ${versionLabel(update.to)} didn't pass its checks (${update.failed.reason}), so Pane won't try it again until its source changes. Nothing was changed.`, 'Check for updates again after its source has a fix.');
+    }
     const result: PluginUpdateResult = { plugin, ok: false, from: update.from, to: update.to, profiles: update.profiles };
     const work = path.join(this.configRoot, 'drafts', `.update-${plugin}-${randomBytes(4).toString('hex')}`);
     const target = this.versionDir(plugin, update.to.commit);
@@ -471,7 +563,7 @@ export class PluginUpdates {
     const checkoutFolder = path.join(work, 'source', management?.source && 'repository' in management.source ? management.source.path ?? '' : '');
     const fail = async (reason: string, recordFailure: boolean): Promise<PluginUpdateResult> => {
       // Paths read from the plugin's folder, not from Pane's work folders (QA F-5: no "/source/…").
-      const cleaned = withoutFolders(reason, [checkoutFolder, path.join(work, 'source'), work, target]);
+      const cleaned = redactCredentials(withoutFolders(reason, [checkoutFolder, path.join(work, 'source'), work, target]));
       result.reason = cleaned;
       const file = failedFile(cleaned);
       if (file) result.file = file;
@@ -495,7 +587,7 @@ export class PluginUpdates {
       } else {
         if (!source || !('repository' in source)) throw new PaneError('PLUGIN_SOURCE_UNREADABLE', `${plugin} has no source repository to update from.`, 'Check for updates again.');
         try { folder = await this.fetchCommit(source.repository, update.to.commit, source.path, work); }
-        catch (error) { return await fail(`Pane couldn't fetch ${update.to.commit.slice(0, 7)} from ${source.repository} (${reasonOf(error)})`, false); }
+        catch (error) { return await fail(`Pane couldn't fetch ${update.to.commit.slice(0, 7)} from ${sourceLabel(source) ?? 'its source'} (${reasonOf(error)})`, false); }
         source = source.path ? { repository: source.repository, commit: update.to.commit, path: source.path } : { repository: source.repository, commit: update.to.commit };
       }
       await this.step(plugin, 'pack', index, total);
@@ -521,13 +613,16 @@ export class PluginUpdates {
       const installedSource = source;
       try {
         await this.options.host.exclusive(plugin, async () => {
-          await this.run()(bundledAgentFarmProcess(bundle, update.bundled ? bundledInstallArgs(plugin) : ['plugin', 'install', target], this.configRoot));
-          if (installedSource && 'repository' in installedSource) await this.options.host.setManagement(plugin, { source: installedSource });
+          const before = (await readProfileSync(this.configRoot)).plugins[plugin];
+          // Exactly the pack that passed its checks, greenfield's too (review).
+          await this.run()(bundledAgentFarmProcess(bundle, ['plugin', 'install', target], this.configRoot));
+          const patch: Partial<PluginManagement> = installedSource && 'repository' in installedSource ? { source: installedSource } : {};
+          if (!await this.keepSaveLocal(plugin, before, patch) && patch.source) await this.options.host.setManagement(plugin, patch);
         });
       } catch (error) {
         return await fail(`Agent Farm couldn't install it (${agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) })})`, false);
       }
-      if (update.bundled) await releaseHeldPlugin(this.configRoot, plugin, update.to.version ?? 'unknown').catch(() => undefined);
+      if (update.bundled) await this.holdIfNotBundle(plugin, update.to.commit, update.to.version ?? 'unknown').catch(() => undefined);
       const stored = await this.readStored();
       delete stored.heads[plugin];
       delete stored.failed[plugin];
@@ -615,10 +710,11 @@ export class PluginUpdates {
       const skipped = [...new Set([...this.skippedOf(plugin, records, await this.readStored()), current.commit])];
       try {
         await this.options.host.exclusive(plugin, async () => {
+          const before = (await readProfileSync(this.configRoot)).plugins[plugin];
           await this.run()(bundledAgentFarmProcess(bundle, ['plugin', 'install', this.versionDir(plugin, previous.commit)], this.configRoot));
           const patch: Partial<PluginManagement> = { skipped };
           if (source && 'repository' in source) patch.source = source.path ? { repository: source.repository, commit: previous.commit, path: source.path } : { repository: source.repository, commit: previous.commit };
-          if (!await this.options.host.setManagement(plugin, patch)) {
+          if (!await this.keepSaveLocal(plugin, before, patch) && !await this.options.host.setManagement(plugin, patch)) {
             const stored = await this.readStored();
             stored.skipped[plugin] = skipped;
             await this.writeStored(stored);
@@ -630,9 +726,14 @@ export class PluginUpdates {
       }
       const stored = await this.readStored();
       this.rememberVersion(stored, plugin, { version: previous.version, commit: previous.commit, installedAt: this.now() });
-      // The version rolled back from stays known, skipped, so "Update to it anyway" works without a check.
-      stored.heads[plugin] = { from: result.to, to: { version: current.version, commit: current.commit }, changes: stored.heads[plugin]?.changes ?? [], bundled: BUNDLED.includes(plugin) };
+      // The version rolled back from stays known, skipped, so "Update to it anyway" works without a
+      // check; for greenfield, a different copy in this Pane's bundle stays the update (review).
+      const bundled = BUNDLED.includes(plugin);
+      const bundleCandidate = bundled ? await this.bundleHead(plugin, { version: previous.version }, previous.commit) : undefined;
+      if (bundleCandidate && bundleCandidate.to.commit !== current.commit) stored.heads[plugin] = bundleCandidate;
+      else stored.heads[plugin] = { from: result.to, to: { version: current.version, commit: current.commit }, changes: stored.heads[plugin]?.changes ?? [], bundled };
       await this.writeStored(stored);
+      if (bundled) await this.holdIfNotBundle(plugin, previous.commit, previous.version).catch(() => undefined);
       result.ok = true;
       this.options.onInstalled?.(plugin);
       const run = await this.finish('rollback', [result]);
@@ -649,9 +750,11 @@ export class PluginUpdates {
 
   /** Clears the last run's result line. */
   async dismissResult(): Promise<void> {
-    const stored = await this.readStored();
-    delete stored.lastRun;
-    await this.writeStored(stored);
+    await this.serial(async () => {
+      const stored = await this.readStored();
+      delete stored.lastRun;
+      await this.writeStored(stored);
+    });
     await this.changed();
   }
 }
@@ -676,4 +779,24 @@ export function scheduleUpdateChecks(check: () => Promise<void>, intervalMs: num
   const timer = setInterval(runCheck, intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);
+}
+
+/**
+ * The profile sync calls another computer makes on this one (ipc/profiles.ts), with one rule of
+ * T-164 P-3 on top: Sync now from another computer doesn't replace a plugin managed by its source
+ * when both hold the same save, as its version here is this computer's own (an older Pane sends
+ * one; this Pane doesn't, see the coordinator). Everything else is runProfileSyncCommand's.
+ */
+export async function runProfileSyncCommandKeepingVersions(host: ProfileSyncHost, configRoot: string, channel: string, request: PaneCommandValue): Promise<PaneCommandValue> {
+  if (channel === PROFILE_SYNC_CHANNELS.apply) {
+    const asked = decodeOptionalBoundary(request, profileSyncApplyRequestSchema);
+    if (asked?.force) {
+      const current = (await readProfileSync(configRoot)).plugins[asked.plugin];
+      if (current && sameSave(asked.record, current) && versionStaysLocal(current)) {
+        const kept: ProfileSyncApplyResult = { applied: false, record: current };
+        return kept;
+      }
+    }
+  }
+  return runProfileSyncCommand(host, channel, request);
 }

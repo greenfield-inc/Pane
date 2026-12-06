@@ -1,11 +1,13 @@
 import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
+import type { ProfileSyncRecord } from './profileSync';
 
 /**
  * Profile plugin updates (T-164 rev 2 P-4, P-5, P-6, P-8; simplified concept C states 2–4). Pane
  * checks each plugin's source at start, every 6 hours and when asked, and never installs on its own:
  * an update installs when the person presses Update (or Update all, or asks an agent to run
- * `runpane profiles update`). Kept per computer in `<PANE_DIR>/agent-farm/updates.json`; updates
- * themselves never sync (P-3), only the versions you skipped do, on the plugin's sync record.
+ * `runpane profiles update`). Kept per computer in `<PANE_DIR>/agent-farm/updates.json`. Updates and
+ * Roll backs never sync (P-3, D-517): the plugin's sync record keeps its save, so the version, its
+ * source commit and the versions skipped are each computer's own (see `versionStaysLocal`).
  */
 
 /** One commit an update brings, newest first: what the opened profile's "what's new" lists. */
@@ -128,6 +130,14 @@ export interface PluginUpdatesState {
   notice?: PluginReinstallNotice;
 }
 
+/** One reviewed update (the Update sheet, review): the plugin and the commit (or bundle key) the person confirmed. */
+export interface PluginUpdateTarget {
+  plugin: string;
+  commit: string;
+}
+
+export const pluginUpdateTargetSchema: BoundarySchema<PluginUpdateTarget> = boundary.object({ plugin: boundary.nonEmptyString, commit: boundary.nonEmptyString });
+
 /** The renderer event main sends whenever the state changes. */
 export const PLUGIN_UPDATES_CHANGED_EVENT = 'profiles:updates-changed';
 
@@ -222,4 +232,13 @@ export function versionLabel(ref: PluginVersionRef | undefined): string {
   if (ref?.version) return ref.version;
   if (ref?.commit) return ref.commit.startsWith('bundle-') ? 'the bundled version' : ref.commit.slice(0, 7);
   return 'unknown';
+}
+
+/**
+ * P-3, D-517: a plugin managed by its source that isn't Pane's own (a `saved` record managed by its
+ * plugin) has each computer's own version, as an Update or Roll back there keeps its save. A same
+ * save of it is therefore never sent again to make another computer's files match it (Sync now).
+ */
+export function versionStaysLocal(record: Pick<ProfileSyncRecord, 'state' | 'managedBy'> | undefined): boolean {
+  return record?.state === 'saved' && record.managedBy === 'plugin';
 }

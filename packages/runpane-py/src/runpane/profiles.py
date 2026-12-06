@@ -10,7 +10,6 @@ import json
 import time
 from typing import Any, Dict, List
 
-from .daemon_actions import confirm_mutation
 from .daemon_client import invoke_daemon
 from .notify import RunpaneError
 
@@ -105,7 +104,9 @@ def run_profiles_update(parsed: Any) -> int:
         raise RunpaneError("PROFILES_UPDATE_INVALID", "Pass a plugin or --all, not both. Nothing was changed.", "Run runpane profiles update <plugin> --yes, or runpane profiles update --all --yes.")
     if not parsed.all and not plugin:
         raise RunpaneError("PROFILES_UPDATE_INVALID", "runpane profiles update needs a plugin name or --all. Nothing was changed.", "Run runpane profiles updates to see which plugins have updates.")
-    confirm_mutation(parsed)
+    # --yes always, a terminal's y/N included: an update installs only when the person asked for it (review).
+    if not parsed.yes:
+        raise RunpaneError("ERR_RUNPANE_CONFIRMATION_REQUIRED", "runpane profiles update installs a new version of a plugin, so it needs --yes, given when the person asked for the update. Nothing was changed.", "Rerun with --yes once the person has asked for it.")
     request = {"all": True, "yes": True} if parsed.all else {"plugin": plugin, "yes": True}
     result = invoke_daemon("runpane:profiles:update", [request], pane_dir=parsed.pane_dir)
     if parsed.json:

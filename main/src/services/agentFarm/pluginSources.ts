@@ -148,7 +148,12 @@ export function githubReader(options: { fetch?: HttpFetch; token?: () => Promise
     const head = changes[0].commit;
     let version: string | undefined;
     try { version = manifestVersionOf(await get(`${api}/contents/${joinPath(source.path, 'plugin.yaml').split('/').map(encodeURIComponent).join('/')}?ref=${head}`, 'application/vnd.github.raw')); }
-    catch { version = undefined; }
+    catch (error) {
+      // Only a plugin.yaml that isn't there reads as no version; a rate limit or a dropped connection
+      // fails the read, so the check keeps what it knew and "Checked" doesn't move on (review).
+      if (!(error instanceof PaneError) || !/answered 404/.test(error.message)) throw error;
+      version = undefined;
+    }
     return files?.length ? { commit: head, version, changes, files } : { commit: head, version, changes };
   };
 }

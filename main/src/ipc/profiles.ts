@@ -6,12 +6,12 @@ import { PROFILE_SYNC_CHANGED_EVENT, PROFILE_SYNC_CHANNELS } from '../../../shar
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getPaneEventSink } from '../core/runtime';
 import { ProfileEditor, parseYaml } from '../services/agentFarm/profileEditor';
-import { ProfileSyncHost, profilesOffError, runProfileSyncCommand } from '../services/agentFarm/profileSync';
+import { ProfileSyncHost, profilesOffError } from '../services/agentFarm/profileSync';
 import { ProfileSyncCoordinator, type ProfileSyncPeer } from '../services/agentFarm/profileSyncCoordinator';
 import { profilesOn } from '../services/agentFarm/profilesFeature';
-import { PluginUpdates, scheduleUpdateChecks } from '../services/agentFarm/pluginUpdates';
+import { PluginUpdates, runProfileSyncCommandKeepingVersions, scheduleUpdateChecks } from '../services/agentFarm/pluginUpdates';
 import { agentFarmConfigRoot } from '../services/agentFarm/bundledAgentFarm';
-import { PLUGIN_UPDATES_CHANGED_EVENT } from '../../../shared/types/pluginUpdates';
+import { PLUGIN_UPDATES_CHANGED_EVENT, pluginUpdateTargetSchema } from '../../../shared/types/pluginUpdates';
 import type { MachineConnections } from '../services/machineConnections';
 import { resolvePeer, testPeers } from '../services/sessionMove/peer';
 import { getAppDirectory } from '../utils/appDirectory';
@@ -259,8 +259,10 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   // Updates (T-164 P-4..P-6, simplified concept C states 2-4).
   ipcMain.handle('profiles:updates', () => respond(() => updates.state()));
   ipcMain.handle('profiles:check-updates', () => respond(() => updates.check()));
-  ipcMain.handle('profiles:update', (_event, plugin: PaneCommandValue) => respond(() => updates.update(decodeBoundary(plugin, text))));
-  ipcMain.handle('profiles:update-all', () => respond(() => updates.updateAll()));
+  // The Update sheet sends the commit (or each plugin and commit) it showed, so only that installs (review).
+  // Strict: a malformed list is refused, never read as "everything".
+  ipcMain.handle('profiles:update', (_event, plugin: PaneCommandValue, commit: PaneCommandValue) => respond(() => updates.update(decodeBoundary(plugin, text), commit === undefined || commit === null ? undefined : decodeBoundary(commit, text))));
+  ipcMain.handle('profiles:update-all', (_event, targets: PaneCommandValue) => respond(() => updates.updateAll(targets === undefined || targets === null ? undefined : decodeBoundary(targets, boundary.array(pluginUpdateTargetSchema)))));
   ipcMain.handle('profiles:rollback', (_event, plugin: PaneCommandValue) => respond(() => updates.rollback(decodeBoundary(plugin, text))));
   ipcMain.handle('profiles:dismiss-update-notice', () => respond(() => updates.dismissNotice()));
   ipcMain.handle('profiles:dismiss-update-result', () => respond(() => updates.dismissResult()));
@@ -290,7 +292,7 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
       if (!profilesOn()) throw profilesOffError();
       const teammate = teammatePaneCaller();
       if (teammate) throw new PaneError('ERR_PROFILE_SYNC_TEAMMATE', `${teammate} asked to sync profiles with this computer, and profiles sync only between one person's own computers. Nothing was changed.`, 'Share a profile by sending its files instead.');
-      return runProfileSyncCommand(host, channel, request ?? null);
+      return runProfileSyncCommandKeepingVersions(host, agentFarmConfigRoot(paneDir), channel, request ?? null);
     });
   }
 }

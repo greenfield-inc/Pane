@@ -123,6 +123,8 @@ describe('profile update signals (T-164 concept C)', () => {
       />,
     );
     expect(html).toContain('0.1.12 didn’t pass its checks (profiles/overseer.yaml): skill page is missing');
+    // A version that failed its checks can't be tried again from here until the source changes (review).
+    expect(html).toMatch(/data-testid="profile-update-anyway"[^>]*disabled=""/);
     expect(html).toContain('Update to 0.1.12 anyway');
     expect(html).toContain('0.1.10 · in use');
     expect(html).toContain('Roll back to 0.1.9');

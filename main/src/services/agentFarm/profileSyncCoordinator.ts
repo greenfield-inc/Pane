@@ -15,6 +15,7 @@ import {
   type ProfileSyncState,
   type ProfileSyncStatus,
 } from '../../../../shared/types/profileSync';
+import { versionStaysLocal } from '../../../../shared/types/pluginUpdates';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
 import { sendFile, writeResultSchema, type WriteRequest } from '../sessionMove/transfer';
@@ -233,7 +234,9 @@ export class ProfileSyncCoordinator {
           continue;
         }
       }
-      const behind = reached.filter(entry => entry !== source && deliver(entry) && (run.force || !sameSave(entry.state.plugins[plugin], newest)));
+      // Sync now sends a same save again so files match, except a plugin managed by its source,
+      // whose version is each computer's own (T-164 P-3, D-517).
+      const behind = reached.filter(entry => entry !== source && deliver(entry) && (!sameSave(entry.state.plugins[plugin], newest) || (run.force === true && !versionStaysLocal(newest))));
       if (!behind.length) continue;
       let exported: Awaited<ReturnType<ProfileSyncHost['export']>> | undefined;
       this.check();

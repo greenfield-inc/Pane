@@ -1,6 +1,5 @@
 import { boundary, type BoundarySchema } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
-import { confirmMutation } from './daemonActions';
 import { invokeDaemon } from './daemonClient';
 import { RunpaneError } from './errors';
 
@@ -16,6 +15,8 @@ interface PluginUpdate {
   changes: Array<{ commit: string; message: string; date?: string }>;
   profiles: string[];
   bundled: boolean;
+  source?: string;
+  files?: string[];
   skipped: boolean;
   failed?: { commit: string; reason: string; file?: string; at: number };
 }
@@ -47,6 +48,8 @@ const updateSchema: BoundarySchema<PluginUpdate> = boundary.object({
   changes: boundary.array(boundary.object({ commit: boundary.string, message: boundary.string, date: boundary.optional(boundary.string) })),
   profiles: boundary.array(boundary.string),
   bundled: boundary.boolean,
+  source: boundary.optional(boundary.string),
+  files: boundary.optional(boundary.array(boundary.string)),
   skipped: boundary.boolean,
   failed: boundary.optional(boundary.object({ commit: boundary.string, reason: boundary.string, file: boundary.optional(boundary.string), at: boundary.number })),
 });
@@ -141,7 +144,8 @@ export async function runProfilesUpdate(parsed: ParsedArgs): Promise<number> {
   const plugin = parsed.profilePlugin;
   if (parsed.all && plugin) throw new RunpaneError('PROFILES_UPDATE_INVALID', 'Pass a plugin or --all, not both. Nothing was changed.', 'Run runpane profiles update <plugin> --yes, or runpane profiles update --all --yes.');
   if (!parsed.all && !plugin) throw new RunpaneError('PROFILES_UPDATE_INVALID', 'runpane profiles update needs a plugin name or --all. Nothing was changed.', 'Run runpane profiles updates to see which plugins have updates.');
-  await confirmMutation(parsed);
+  // --yes always, a terminal's y/N included: an update installs only when the person asked for it (review).
+  if (!parsed.yes) throw new RunpaneError('ERR_RUNPANE_CONFIRMATION_REQUIRED', 'runpane profiles update installs a new version of a plugin, so it needs --yes, given when the person asked for the update. Nothing was changed.', 'Rerun with --yes once the person has asked for it.');
   const request = parsed.all ? { all: true, yes: true } : { plugin, yes: true };
   const result = await invokeDaemon('runpane:profiles:update', [request], updateResultSchema, { paneDir: parsed.paneDir });
   if (parsed.json) console.log(JSON.stringify(result, null, 2));

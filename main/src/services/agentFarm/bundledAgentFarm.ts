@@ -762,8 +762,22 @@ export async function releaseHeldPlugin(configRoot: string, name: string, versio
   await fs.rename(`${manifestPath}.tmp`, manifestPath);
 }
 
+/**
+ * After the person installed a version of a bundled plugin other than this Pane's (an older kept one,
+ * or a roll back, T-164 P-6): the manifest holds it, so a start with Profiles off installs the
+ * bundled one as before (P-8). With no manifest yet, the next start sets everything up anyway.
+ */
+export async function holdBundledPlugin(configRoot: string, name: string): Promise<void> {
+  const manifestPath = path.join(configRoot, MANIFEST_FILE);
+  const manifest = await fs.readFile(manifestPath, 'utf8').then((text) => decodeOptionalBoundary(JSON.parse(text), manifestSchema)).catch(() => undefined);
+  if (!manifest || manifest.held?.includes(name)) return;
+  const next: PaneManifest = { ...manifest, held: [...(manifest.held ?? []), name] };
+  await fs.writeFile(`${manifestPath}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
+  await fs.rename(`${manifestPath}.tmp`, manifestPath);
+}
+
 /** The `plugin install` arguments for a bundled plugin: no name installs the package's default, greenfield. */
-export function bundledInstallArgs(name: string): string[] {
+function bundledInstallArgs(name: string): string[] {
   return name === 'greenfield' ? ['plugin', 'install'] : ['plugin', 'install', name];
 }
 

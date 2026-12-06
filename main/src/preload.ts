@@ -464,8 +464,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     /** Update checks, Update, Update all and Roll back (T-164 P-4..P-6). */
     updates: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:updates'),
     checkUpdates: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:check-updates'),
-    update: (plugin: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:update', plugin),
-    updateAll: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:update-all'),
+    update: (plugin: string, commit?: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:update', plugin, commit),
+    updateAll: (targets?: Array<{ plugin: string; commit: string }>): Promise<IPCResponse> => ipcRenderer.invoke('profiles:update-all', targets),
     rollback: (plugin: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:rollback', plugin),
     dismissUpdateNotice: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-update-notice'),
     dismissUpdateResult: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-update-result'),
