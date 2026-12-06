@@ -31,6 +31,11 @@ const FETCH_TIMEOUT_MS = 30_000;
 const GIT_TIMEOUT_MS = 60_000;
 /** Who a fork's own commits are by: Pane, never the person's Git identity. */
 const COMMITTER = { name: 'Pane', email: 'profiles@pane.invalid' };
+/**
+ * No global Git config. Git skips a config file that doesn't exist, but Git for Windows can't open
+ * os.devNull (`\\.\nul`: "Invalid argument"), so on Windows this is a path that is never created.
+ */
+const NO_GLOBAL_CONFIG = process.platform === 'win32' ? path.join(os.tmpdir(), 'pane-no-git-config', 'none') : os.devNull;
 
 /** Runs git and returns its stdout; `isolated` leaves out the person's own Git config (hooks, signing, identity). */
 export type GitRunner = (args: string[], options: { cwd?: string; isolated: boolean; index?: string; timeoutMs?: number }) => Promise<string>;
@@ -41,7 +46,7 @@ export const runGit: GitRunner = async (args, { cwd, isolated, index, timeoutMs 
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR']) delete env[name];
   if (isolated) {
     env.GIT_CONFIG_NOSYSTEM = '1';
-    env.GIT_CONFIG_GLOBAL = os.devNull;
+    env.GIT_CONFIG_GLOBAL = NO_GLOBAL_CONFIG;
     env.GIT_AUTHOR_NAME = COMMITTER.name;
     env.GIT_AUTHOR_EMAIL = COMMITTER.email;
     env.GIT_COMMITTER_NAME = COMMITTER.name;
