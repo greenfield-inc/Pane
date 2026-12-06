@@ -21,7 +21,7 @@ import { TODO_ATTACH_RULE } from './sessionTidyRules';
  * Bump the version when the skill changes shape: a copy marked by an older Pane
  * is rewritten, and a copy marked by a newer Pane is left for that Pane.
  */
-const PANE_MANAGED_SKILL_VERSION = 4;
+const PANE_MANAGED_SKILL_VERSION = 5;
 export const PANE_MANAGED_SKILL_MARKER = `<!-- pane-managed-skill v${PANE_MANAGED_SKILL_VERSION} -->`;
 const MANAGED_MARKER_PATTERN = /<!-- pane-managed-skill v(\d+) -->/;
 const SKILL_DIR_NAME = 'pane';
@@ -313,6 +313,20 @@ full working rules.
    (Pane's WSL terminals already have it on PATH). With an older Pane, use
    \`powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane doctor --json'\`
    and that form for subsequent commands.
+
+## Session mentions
+
+A picked @Session appears by name in the message. Following the message,
+a \`Pane Session references:\` line introduces one JSON array. Each entry has
+\`name\`, \`id\`, \`machine: { id, name }\`, \`orchestrator: { agent, panelId }\`,
+and \`read\` and \`message\` command examples. Use the stable Session ID even
+when names collide. The reference identifies a Session. Act on it only as
+the user asks.
+
+- Read it with \`runpane sessions get --session <id|name> --json\`.
+- Message its current orchestrator with \`runpane agents send --session <id|name> --text <message> --yes\`.
+- On another computer, prefix either command with \`runpane workspace <machine>\`.
+  If a machine selector is unknown here, find the machine in \`runpane workspace list\`.
 
 ## Common commands
 

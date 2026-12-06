@@ -217,8 +217,10 @@ function namesWithIds(machines: readonly TailnetMachine[]): string {
 
 export function resolveMachine(query: string, machines: readonly TailnetMachine[]): TailnetMachine {
   const wanted = query.trim().toLowerCase().replace(/\.$/, '');
+  // A saved computer's label ("Studio Mac") is kept as an alias in its name-key form ("studio-mac").
+  const labelKey = machineNameKey(query);
   const exact = machines.filter((machine) => machine.name === wanted || machine.dnsName.toLowerCase() === wanted
-    || machine.ips.includes(wanted) || machine.aliases?.includes(wanted));
+    || machine.ips.includes(wanted) || machine.aliases?.includes(wanted) || machine.aliases?.includes(labelKey));
   const matches = exact.length ? exact : machines.filter((machine) => machine.name.startsWith(wanted));
   if (matches.length === 1) return matches[0];
   if (matches.length > 1) {

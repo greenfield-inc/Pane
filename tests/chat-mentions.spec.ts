@@ -221,3 +221,51 @@ if (shots) for (const theme of ['light', 'dark']) for (const width of [900, 360]
     await shot('sent', `sent=${encodeURIComponent('Why does @frontend/src/components/chatTab/ChatComposerControls.tsx wrap? Fix it, then $simplify.')}`);
   });
 }
+
+test('@ picks a Session on another machine and sends its reference only on submission', async ({ page }, info) => {
+  const input = await open(page, 'sessions=1');
+  await input.pressSequentially('@');
+  if (shots && info.project.name.includes('desktop')) await page.screenshot({ path: path.join(shots, 'composer-menu.png') });
+  await input.pressSequentially('omms');
+  const session = page.getByRole('option', { name: /Omni Chat \+ MMS.*Studio/ });
+  await expect(session).toBeVisible();
+  await input.press('Tab');
+  await expect(input).toHaveValue('@Omni Chat + MMS ');
+  await expect(page.locator('.chat-input-highlight mark')).toHaveText('@Omni Chat + MMS');
+  expect(await sent(page)).toEqual([]);
+  await page.evaluate(() => window.qaSwitchAway());
+  await expect(input).toHaveValue('@Omni Chat + MMS ');
+  await expect(page.locator('.chat-input-highlight mark')).toHaveText('@Omni Chat + MMS');
+  await input.press('End');
+  if (shots && info.project.name.includes('desktop')) await page.screenshot({ path: path.join(shots, 'composer-chip.png') });
+  await input.pressSequentially('please summarize');
+  await input.press('Enter');
+  await expect.poll(() => sent(page)).toEqual([expect.stringMatching(/^@Omni Chat \+ MMS please summarize\n\nPane Session references:\n\[/)]);
+  expect(JSON.parse((await sent(page))[0].split('Pane Session references:\n')[1])).toEqual([{
+    name: 'Omni Chat + MMS', id: 'omni', machine: { id: 'studio', name: 'Studio' },
+    orchestrator: { agent: 'claude', panelId: 'omni-chat' },
+    read: "runpane workspace 'studio' sessions get --session 'omni' --json",
+    message: "runpane workspace 'studio' agents send --session 'omni' --text '<message>' --yes",
+  }]);
+});
+
+test('New Session goal picks a Session and passes it to the new orchestrator', async ({ page }, info) => {
+  await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
+  await page.goto('/chat-tab-composer.html?sessions=1&newSession=1');
+  const goal = page.getByRole('textbox', { name: /What is this Session for/ });
+  await goal.pressSequentially('Review @Omni');
+  await expect(page.getByRole('option', { name: /Omni Chat \+ MMS/ })).toBeVisible();
+  await goal.press('Escape');
+  await expect(page.getByRole('option', { name: /Omni Chat \+ MMS/ })).toHaveCount(0);
+  await expect(goal).toBeVisible();
+  await goal.fill('');
+  await goal.pressSequentially('Review @Omni');
+  if (shots && info.project.name.includes('desktop')) await page.screenshot({ path: path.join(shots, 'new-session-menu.png') });
+  await expect(page.getByRole('option', { name: /Omni Chat \+ MMS/ })).toBeVisible();
+  await goal.press('Enter');
+  await expect(goal).toHaveValue('Review @Omni Chat + MMS ');
+  expect(await page.evaluate(() => window.qaCreatedSession)).toBeUndefined();
+  if (shots && info.project.name.includes('desktop')) await page.screenshot({ path: path.join(shots, 'new-session-chip.png') });
+  await page.getByRole('button', { name: 'Create Session', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.qaCreatedSession?.openingPrompt)).toContain('Pane Session references:\n[');
+});

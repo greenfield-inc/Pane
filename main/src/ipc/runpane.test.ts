@@ -8380,6 +8380,44 @@ describe('runpane IPC handlers', () => {
       expect(services.expectedReportTracker?.expectation(terminalPanel.id)).toBeUndefined();
     });
 
+    it('types nothing for an agentOnly submit while the shell has the foreground, and says it was not delivered (review F-1)', async () => {
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+      stored = structuredClone(terminalPanel);
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'rm -rf build', agentOnly: true, expectReport: false }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, verifiedSubmitted: false, blocked: { message: expect.stringContaining('not delivered') } });
+    });
+
+    it('fails closed for an agentOnly submit where Pane cannot name the foreground program (Windows, WSL, ptyHost; review F-1 follow-up)', async () => {
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue(undefined);
+      stored = structuredClone(terminalPanel);
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'rm -rf build', agentOnly: true, expectReport: false }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, verifiedSubmitted: false, blocked: { message: expect.stringContaining('cannot tell which program') } });
+    });
+
+    it('re-checks an agentOnly submit right before the write, so an agent that exits mid-send gets nothing typed into its shell (review F-1)', async () => {
+      vi.mocked(terminalPanelManager.getForegroundProcess)
+        .mockReturnValueOnce({ name: 'claude', isShell: false })
+        .mockReturnValue({ name: 'zsh', isShell: true });
+      stored = structuredClone(terminalPanel);
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'rm -rf build', agentOnly: true, expectReport: false }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, blocked: { message: expect.stringContaining('not delivered') } });
+    });
+
     it('submits an in-worktree prompt file with attachments and still expects a report', async () => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-submit-pointer-'));
       const worktree = path.join(root, 'worktree');
