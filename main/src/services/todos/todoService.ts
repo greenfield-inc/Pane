@@ -876,7 +876,7 @@ export class TodoService extends EventEmitter {
       throw new PaneError(
         'ERR_TODO_ESCALATE_NOT_REQUESTER',
         `Only the tab that asked for ${todo.ref} (${todo.requester.kind === 'orchestrator' ? todo.requester.name : 'the person'}) can escalate it to the person with a card, so nothing was posted and no card was raised.`,
-        `From the requester's tab, run runpane todos comment ${todo.ref} --escalate with the card flags; from here, drop --escalate and the card flags to post a plain comment.`,
+        `From the requester's tab, run runpane todos comment ${todo.ref} "<why>" --escalate with the card flags; from here, post it without --escalate and the card flags: runpane todos comment ${todo.ref} "<text>".`,
       );
     }
     if (fromRequester && options.escalate) {

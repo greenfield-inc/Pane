@@ -295,7 +295,7 @@ export function registerTodoHandlers(ipcMain: IpcMainHandleLike, services: TodoH
     checkCardFields(card);
     const todoNumber = requireRef(todo);
     const warnings: string[] = [];
-    const activity = await service().comment(todoNumber, body, agentActor(callerPanelId), { escalate, card, warnings });
+    const activity = await service().comment(todoNumber, body, agentActor(callerPanelId), { escalate, card: hasCard ? card : undefined, warnings });
     return withWarnings({ ok: true, todo: todoRef(todoNumber), activityId: activity.id }, warnings);
   });
 
