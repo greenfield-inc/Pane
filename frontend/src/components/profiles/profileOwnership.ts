@@ -36,7 +36,8 @@ export function profileOwnership(plugin: ProfilePlugin, profile: ProfileSummary)
   }
   const about = [{ label: 'Copied from', value: plugin.bundled ? `Pane (${plugin.name})` : from }];
   if (management.base) about.push({ label: 'Based on', value: management.base.commit ? `${management.base.version} · ${management.base.commit.slice(0, 7)}` : management.base.version });
-  const others = plugin.profiles.filter(entry => entry.ref !== profile.ref).map(profileTitle);
+  const others: string[] = [];
+  for (const entry of plugin.profiles) if (entry.ref !== profile.ref) others.push(profileTitle(entry));
   if (others.length) about.push({ label: 'Copied with it', value: others.join(', ') });
   return { kind: 'fork', line: `Your copy, from ${from}`, readOnly: false, about };
 }
