@@ -819,25 +819,37 @@ the opened profile, in place of Edit, and behind New) opens the Fork sheet,
 which names every profile that moves with the plugin and the Sessions that keep
 their version. Forking (`profiles:fork`, `services/agentFarm/pluginFork.ts`)
 records the installed files as a commit in `forks/<plugin>.git`, points
-`refs/pane/installed` at it, commits `plugin.yaml` without the pack's
+`refs/pane/installed` at it (and `refs/pane/installed-receipt` at the Agent Farm
+receipt's bytes), commits `plugin.yaml` without the pack's
 `checksums` (so edits validate), and records the plugin as `managedBy` `me` with
 its `base`, under a new save time, so the other computers take the fork at the
 next sync round. Edit details never forks: titles, descriptions and photos are
-Agent Farm overrides, not the plugin's files.
+Agent Farm overrides, not the plugin's files. A save or new file in a plugin
+with no management record yet (installed since the last refresh) classifies it
+first, by its receipt, as the management pass does.
 
 In a fork every save is its own commit ("Edit <files>"), holding only the files
-saved. A sync that brings a newer copy from another computer commits it as
-"Synced from <computer>"; a computer that receives a fork it doesn't have starts
+saved. A save whose commit fails isn't kept: its files go back and it refuses
+with `PROFILE_HISTORY_FAILED`, leaving nothing staged. A sync that brings a newer
+copy from another computer commits it as "Synced from <computer>" before it
+records the save as here, so a commit that fails fails that save and the next
+round applies it again; a computer that receives a fork it doesn't have starts
 the fork's history from its installed files first.
 
-**Go back to the original** (`profiles:return`) commits anything pending, then
-puts back the source's files byte for byte: Pane's bundle for greenfield, the
-`refs/pane/installed` commit when its files match the install receipt (else
-Pane reinstalls those files), or for a fork with no such commit, a fresh pack of
+**Go back to the original** (`profiles:return`) commits anything pending (and
+stops, your copy as it was, if it can't), then puts back the source's files byte
+for byte: Pane's bundle for greenfield, the `refs/pane/installed` commit and its
+kept receipt (a fork made before Pane kept receipts reinstalls those files when
+the receipt doesn't match), or for a fork with no such commit, a fresh pack of
 the source commit. Pane checks the result against the receipt, commits it as
 "Back to managed by <owner>", and records the plugin as managed by its source
-again; the fork's history keeps your edits. A plugin made in Pane has no source,
-so it can't go back (`PROFILE_NO_SOURCE`).
+again; the fork's history keeps your edits. A reinstall sets the plugin and its
+receipt aside first and puts them back on failure; if even that fails, the copy
+stays in `drafts/` and the error (`PROFILE_RETURN_ROLLBACK`) names it. A Go back
+that reaches another computer's fork puts back that computer's own installed
+commit and receipt the same way when they are the save's files, rather than
+installing the exported pack. A plugin made in Pane has no source, so it can't
+go back (`PROFILE_NO_SOURCE`).
 
 ### Profile sync across your computers
 
@@ -883,8 +895,10 @@ anything before the record is written fails. A save whose files already match
 the copy here (pack checksums and `source` aside: the first sync between two
 computers that installed the same plugin, or a Fork or Go back) changes only the
 record and overrides, so the installed files stay byte for byte as their source
-packed them and the plugin is never set aside. Profiles' list reads wait for
-sync's lock, so they never see a plugin halfway through being replaced. A
+packed them and the plugin is never set aside. Profiles' list reads wait only
+while a plugin is set aside and replaced (by sync or Go back), never behind a
+source fetch or the rest of sync's queue, so they never see a plugin halfway
+through being replaced. A
 deletion is recorded only when a plugin's receipt is certainly gone, never on a
 read that failed. greenfield syncs only once you change it: a title, description
 or photo alone keeps each computer's own Pane version (`pane` records), an edit travels as
