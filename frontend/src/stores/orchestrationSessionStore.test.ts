@@ -241,6 +241,16 @@ describe('the sidebar cursor (T-87)', () => {
     expect(store.getState().quietSessionId).toBeUndefined();
   });
 
+  it('a settle by itself leaves the chat to main: one main started is not quiet, one still paused there is (#1777 review F-2)', async () => {
+    const chatWith = (status: 'idle' | 'stopped') => ({ success: true, data: { view: null, panels: [], layout: null, chat: { status } } });
+    const open = vi.fn().mockResolvedValueOnce(chatWith('idle')).mockResolvedValueOnce(chatWith('stopped'));
+    const store = await setupWithOpen(open);
+    await store.getState().settle('b', null, { resume: false });
+    expect(store.getState().quietSessionId).toBeUndefined();
+    await store.getState().settle('a', null, { resume: false });
+    expect(store.getState().quietSessionId).toBe('a');
+  });
+
   it('settles a Session the list has not loaded with the record the cursor peeked, never through select (T-116)', async () => {
     const open = vi.fn().mockResolvedValue({ success: true, data: { view: null, panels: [], layout: null } });
     const store = await setupWithOpen(open);
