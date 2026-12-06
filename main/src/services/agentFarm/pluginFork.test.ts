@@ -5,6 +5,7 @@ import path from 'path';
 import { promisify } from 'util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PaneError } from '../../../../shared/paneError';
+import { sourceLabel } from '../../../../shared/types/pluginManagement';
 import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm } from './bundledAgentFarm';
 import { INSTALLED_REF, PROFILE_MANAGED_BY_PLUGIN } from './pluginFork';
 import { forkGitDir, runGit } from './pluginManagement';
@@ -168,7 +169,7 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     const history = fork(a.paneDir, 'orchestra');
     expect((await history(['log', '--format=%s'])).trim().split('\n')).toEqual([
       'Fork orchestra: plugin.yaml without the pack\'s checksums, so your edits validate',
-      `orchestra 0.1.10 as installed from ${origin} (${commit.slice(0, 7)})`,
+      `orchestra 0.1.10 as installed from ${sourceLabel({ repository: origin, commit })} (${commit.slice(0, 7)})`,
     ]);
     expect(readFileSync(path.join(root, 'plugin.yaml'), 'utf8')).not.toContain('checksums');
     expect(await history(['show', `${INSTALLED_REF}:plugin.yaml`])).toContain('checksums');

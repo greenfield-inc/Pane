@@ -377,10 +377,10 @@ test('search matches title, description, plugin, skills and agents, across Mine 
 
 test('an opened profile says who it belongs to: From its source and read-only, Made by you, or Your copy (T-164 states 4, 6, 7)', async ({ page }) => {
   await openProfilesTab(page, { adjust: managedFixture });
-  // Managed by its source: read-only, no Edit or New, and About names it.
+  // Managed by its source: read-only, Fork to edit in place of Edit (New opens the Fork sheet, T-164 P-14), and About names it.
   await page.getByTestId('profile-row-orchestra-overseer').click();
   await expect(page.getByTestId('profiles-ownership')).toHaveText('From dcouple · read-only');
-  await expect(page.getByTestId('profiles-add')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-fork')).toBeVisible();
   await expect(page.getByTestId('profiles-cover-main-agent')).toHaveText('Main agent · Claude · claude-opus-5-5');
   await expect(page.getByTestId('profiles-about-from')).toHaveText('dcouple/orchestra');
   await expect(page.getByTestId('profiles-about-version')).toHaveText('0.1.10');
@@ -397,6 +397,7 @@ test('an opened profile says who it belongs to: From its source and read-only, M
   await expect(page.getByTestId('profiles-about')).toHaveCount(0);
   await expect(page.getByTestId('profiles-path')).toHaveText('agents/overseer.md');
   await expect(page.getByTestId('profiles-edit')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-fork-to-edit')).toBeVisible();
   await shot(page, 'profiles-state-4-light');
   // Greenfield's own cover file has About beside it too, with its Session.
   await openProfile(page, 'greenfield', 'orchestrator');
