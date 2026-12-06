@@ -81,3 +81,15 @@ describe('navigationStore project expansion', () => {
     expect(useNavigationStore.getState().registerProjectIds([5, 6, 7, 8])).toEqual([7, 8]);
   });
 });
+
+describe('navigationStore navigateToResources', () => {
+  it('starts on the Resources side after the Usage side was showing', async () => {
+    const { useNavigationStore } = await loadNavigationStore();
+    useNavigationStore.getState().navigateToResources();
+    useNavigationStore.getState().setResourcesSide('usage');
+
+    useNavigationStore.getState().navigateToResources();
+
+    expect(useNavigationStore.getState().resourcesSide).toBe('resources');
+  });
+});

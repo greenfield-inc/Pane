@@ -223,7 +223,10 @@ function PaneUsageRow({ pane }: { pane: UsageByPane }) {
  */
 export type UsageTab = 'usage' | 'leaderboard';
 
-/** `embedded` is the Resources page, which has its own heading and background. */
+/**
+ * `embedded` is the Resources page, which has its own heading and background. Settings can open over it
+ * while it stays mounted, so the embedded copy also leaves the setting's DOM id to Settings.
+ */
 export function UsageView({ initialTab = 'usage', embedded = false }: { initialTab?: UsageTab; embedded?: boolean }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState<UsageTab>(initialTab);
