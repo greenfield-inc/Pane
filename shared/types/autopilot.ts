@@ -180,7 +180,7 @@ export interface AutopilotStackPushRequest {
   next?: boolean;
 }
 
-/** A document tab's content: an HTML page loads from its file, audio and video play, anything else shows as text. */
+/** A document tab's content: an HTML page loads from its file, audio and video play, a PDF opens in a viewer, text shows as text, and any other file gets a card. */
 export type AutopilotDocument =
   /** `html` is the page itself, only when asked for inline (the phone, which can't load the computer's file URL). */
   | { kind: 'html'; url: string; path: string; html?: string }
@@ -193,6 +193,16 @@ export type AutopilotDocument =
    * screen can't reach this computer's stream.
    */
   | { kind: 'media'; path: string; mediaKind: 'audio' | 'video'; size: number; url?: string }
+  /**
+   * A PDF, never read as text. `url` streams it (`pane-media://doc/…`) to this computer's desktop only. Asked for
+   * inline, `data` is the file in base64 when it is 8 MiB or less (`DOCUMENT_BYTES_LIMIT`); a larger one has neither.
+   */
+  | { kind: 'pdf'; path: string; size: number; url?: string; data?: string }
+  /**
+   * Any other file that isn't text (an archive, a Word document, an unknown type): a card, never its bytes as text.
+   * `data` is the file in base64, only when asked for inline with `bytes` and only when it is 8 MiB or less.
+   */
+  | { kind: 'file'; path: string; size: number; data?: string }
   | { kind: 'missing'; path: string; message: string };
 
 /** The stack controls the person uses: ‹ › and ← →, a chip, or dismissing an entry. */

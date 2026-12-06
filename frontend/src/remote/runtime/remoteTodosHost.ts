@@ -91,7 +91,7 @@ function remoteTodosApi(adapter: RemoteRuntimeAdapter): TodosApi {
       return () => { stopEvents(); stopStatus(); };
     },
     // Inline: an HTML page comes as its text, since the computer's file URL means nothing here.
-    readDoc: (path) => adapter.invoke<AutopilotDocument>('autopilot:read-doc', [path, { inline: true }]),
+    readDoc: (path, options) => adapter.invoke<AutopilotDocument>('autopilot:read-doc', [path, options?.bytes ? { inline: true, bytes: true } : { inline: true }]),
     openUrl: (url) => { window.open(url, '_blank', 'noopener,noreferrer'); },
     hostIsHere: false,
   };
