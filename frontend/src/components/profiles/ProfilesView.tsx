@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, GitFork, ImageIcon, MessageSquarePlus, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, Compass, FileText, FolderOpen, GitFork, ImageIcon, MessageSquarePlus, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import { DEFAULT_AGENT_ID, agentLabel, configuredAgent } from '../../../../shared/agents';
 import { plainProfileAgents } from '../../../../shared/agentProfiles';
 import { MAX_PROFILE_PHOTO_BYTES, PROFILE_NAME_PATTERN, type ProfileNewFileKind, type ProfilePlugin, type ProfileRecovery, type ProfileSubagentNode, type ProfileSummary } from '../../../../shared/types/profileEditor';
@@ -19,6 +19,8 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { isTypingTarget, overlayOpen } from '../todos/todosNavigation';
 import { TODOS_HEADER_BUTTON } from '../todos/todoStyles';
 import { ProfileAvatar } from './ProfileAvatar';
+import { BrowseProfilesView } from './browse/BrowseProfilesView';
+import { useProfileCatalogStore } from '../../stores/profileCatalogStore';
 import { PROFILES_FIND_ID, ProfileFilePane } from './ProfileFilePane';
 import { useSurfaceFind } from '../find/surfaceFind';
 import { ProfileTree } from './ProfileTree';
@@ -205,6 +207,9 @@ export function ProfilesView() {
   const syncOn = useSyncOn();
   // Search stays while a profile is open, so back returns to the same list.
   const [query, setQuery] = useState('');
+  const browsing = useProfileCatalogStore(state => state.browsing);
+  const openBrowse = useProfileCatalogStore(state => state.open);
+  const closeBrowse = useProfileCatalogStore(state => state.close);
 
   useEffect(() => { void load(); }, [load]);
   // Saves sync to your other computers: the footer follows each sync, and saves that arrive show here.
@@ -242,15 +247,18 @@ export function ProfilesView() {
       if (isTypingTarget(event.target)) return;
       event.preventDefault();
       if (useProfilesStore.getState().place.level === 'profile') back();
+      else if (useProfileCatalogStore.getState().browsing) closeBrowse();
       else leaveProfiles();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [back]);
+  }, [back, closeBrowse]);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary text-[14px] text-text-primary" data-testid="profiles-view">
-      {plugin && profile && place.level === 'profile'
+      {browsing && place.level === 'list'
+        ? <BrowseProfilesView notify={notify} />
+        : plugin && profile && place.level === 'profile'
         ? <ProfileDetail key={profile.ref} plugin={plugin} profile={profile} file={place.file} notify={notify} />
         : (
           <>
@@ -282,6 +290,10 @@ export function ProfilesView() {
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />Sync
                 </button>
               )}
+              {/* Browse profiles (T-164 simplified design, state 5): its own view, with Profiles to go back. */}
+              <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-browse-open" onClick={openBrowse}>
+                <Compass className="h-3.5 w-3.5" aria-hidden="true" />Browse profiles
+              </button>
               <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-new" onClick={() => setCreating(true)}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />New profile
               </button>

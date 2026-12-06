@@ -9,17 +9,17 @@
 export const PHOTO_LIMIT_BYTES = 64 * 1024;
 
 const ELEMENTS = new Set(['svg', 'g', 'defs', 'title', 'desc', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'linearGradient', 'radialGradient', 'stop', 'style', 'use']);
-const NAMED: Record<string, string> = { script: 'a <script> element', foreignObject: 'a <foreignObject> element', image: 'an <image> element', iframe: 'an <iframe> element', a: 'an <a> link' };
+const NAMED = new Map([['script', 'a <script> element'], ['foreignObject', 'a <foreignObject> element'], ['image', 'an <image> element'], ['iframe', 'an <iframe> element'], ['a', 'an <a> link']]);
 const ENTITIES = /&(?:amp|lt|gt|quot|apos|#\d{1,7}|#x[0-9a-fA-F]{1,6});/g;
 const EXTERNAL_URL = /url\(\s*(?!['"]?#)/i;
-const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const XML_ENTITIES = new Map([['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"]]);
 
 /** Text as a consumer reads it: the five XML entities and character references decoded, so `&#x75;rl(` is `url(`. */
 function decoded(text: string): string {
   return text
     .replace(/&#x([0-9a-fA-F]{1,6});/g, (_, hex: string) => String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)))
     .replace(/&#(\d{1,7});/g, (_, digits: string) => String.fromCodePoint(Math.min(Number(digits), 0x10ffff)))
-    .replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => XML_ENTITIES[name] ?? '');
+    .replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => XML_ENTITIES.get(name) ?? '');
 }
 
 /** Why a style (a <style> body or a style attribute, decoded) is refused, or undefined. */
@@ -94,7 +94,8 @@ function checkSvg(bytes: Buffer): void {
       if (name === 'style') inStyle = false;
       continue;
     }
-    if (NAMED[name]) fail(`it has ${NAMED[name]}`);
+    const named = NAMED.get(name);
+    if (named) fail(`it has ${named}`);
     if (!ELEMENTS.has(name)) fail(`it has a <${name}> element; photos allow only shapes, paths, text, groups, gradients, <title>, <defs>, <style> and internal <use>`);
     if (!root) {
       root = name;

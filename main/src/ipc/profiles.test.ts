@@ -63,6 +63,13 @@ const CALLS: Array<[string, unknown[]]> = [
   // Sync (PR 6).
   ['profiles:sync-status', []],
   ['profiles:sync-now', []],
+  // Browse profiles (T-164 P-11, P-12, P-13): nothing is listed, fetched or installed while off.
+  ['profiles:catalog', [true]],
+  ['profiles:source-lookup', ['acme/agent-plugins']],
+  ['profiles:source-add', ['acme/agent-plugins']],
+  ['profiles:source-remove', ['github.com/acme/agent-plugins']],
+  ['profiles:install', ['acme-support/billing', {}]],
+  ['profiles:uninstall', ['acme-support/billing']],
 ];
 
 describe('the Profiles channels', () => {

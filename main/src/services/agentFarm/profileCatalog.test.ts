@@ -38,6 +38,7 @@ function tempDir(): string {
 /** Counts git fetches and clones, so a test can say no network was used. */
 function countingGit(inner: GitRunner): GitRunner & { network: string[][] } {
   const network: string[][] = [];
+  // SAFETY: the function gets its `network` list on the next line, before anything reads it.
   const runner = ((args, options) => {
     if (args.includes('fetch') || args.includes('clone') || args.includes('ls-remote')) network.push(args);
     return inner(args, options);

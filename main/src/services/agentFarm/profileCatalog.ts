@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
-import { sourceRepository, type PluginManagement } from '../../../../shared/types/pluginManagement';
+import { sourceRepository, type PluginManagement, type PluginSource } from '../../../../shared/types/pluginManagement';
 import {
   PROFILE_REF_PATTERN,
   githubRepository,
@@ -26,7 +26,7 @@ import { BUNDLED_AGENT_FARM_PLUGINS, agentFarmConfigRoot, bundledAgentFarm, bund
 import { readSourcesRecord, shippedSources, uniqueSources, type KnownSource } from './catalog/catalogSources';
 import { GitCatalog } from './catalog/gitCatalog';
 import { GitHubCatalog, type SourceListing } from './catalog/githubCatalog';
-import { installPluginFromSource } from './pluginInstall';
+import { installPluginFromSource, type PluginFetchSpec } from './pluginInstall';
 import { ensureFork, forkGitDir, runGit, type GitRunner } from './pluginManagement';
 import { agentFarmReason, pluginFiles, writeAtomic } from './profileEditor';
 import type { ProfileSyncHost } from './profileSync';
@@ -343,7 +343,10 @@ export class ProfileCatalogService {
     const removed = options.restore ? await this.readRemoved(plugin) : undefined;
     if (options.restore && !removed) throw new PaneError('PROFILE_NO_KEPT_EDITS', `Pane keeps no edits of ${plugin} to bring back.`, 'Install it without bringing edits back.');
     const folder = [source.path, listedPlugin.path].filter(Boolean).join('/');
-    const fetch = { repository: source.repository, ...(source.branch || source.ref ? { ref: source.ref ?? source.branch } : {}), ...(folder ? { path: folder } : {}) };
+    const fetch: PluginFetchSpec = { repository: source.repository };
+    const commitish = source.ref ?? source.branch;
+    if (commitish) fetch.ref = commitish;
+    if (folder) fetch.path = folder;
     const context = { configRoot: this.configRoot, bundle: this.bundle(), run: this.options.run, git: this.options.git };
     const installed = await this.options.host.manage(plugin, async () => {
       const result = await installPluginFromSource(context, fetch, packed => {
@@ -353,7 +356,7 @@ export class ProfileCatalogService {
       if (removed) await this.restoreFork(plugin);
       return result;
     }, (_record, result): PluginManagement => {
-      const repository: { repository: string; commit: string; path?: string } = { repository: source.repository, commit: result.commit };
+      const repository: PluginSource = { repository: source.repository, commit: result.commit };
       if (folder) repository.path = folder;
       if (removed) {
         const profiles = [...new Set([...(removed.profiles ?? []), profile])].filter(name => result.profiles.includes(name));

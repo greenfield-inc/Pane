@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { runGit, type GitRunner } from '../services/agentFarm/pluginManagement';
 import type { GitHubFetch } from '../services/agentFarm/catalog/githubCatalog';
+import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 /**
  * A GitHub repository for Browse profiles tests (T-164 Phase 4), with no network: a real Git
@@ -73,7 +74,7 @@ export async function githubCatalogFixture(options: { owner: string; repo: strin
       const route = address.replace('https://api.github.com', '');
       const authorized = !!init.headers.authorization;
       const conditional = !!init.headers['if-none-match'];
-      const answer = (status: number, body?: unknown, etag?: string) => {
+      const answer = (status: number, body?: JsonValue, etag?: string) => {
         requests.push({ route, conditional, authorized, status });
         const headers = new Headers({
           'x-ratelimit-limit': authorized ? '5000' : '60',
@@ -84,7 +85,7 @@ export async function githubCatalogFixture(options: { owner: string; repo: strin
         return { status, headers, json: async () => body };
       };
       if (fixture.remaining <= 0) return answer(403, { message: 'API rate limit exceeded' });
-      const respond = (body: unknown) => {
+      const respond = (body: JsonValue) => {
         const etag = etagOf(JSON.stringify(body));
         if (init.headers['if-none-match'] === etag) return answer(304, undefined, etag);
         fixture.remaining -= 1;

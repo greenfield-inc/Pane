@@ -74,7 +74,13 @@ const text = (value: JsonValue | undefined): string | undefined => {
 };
 
 /** The default variant's agent of a profile (or variant set): `variants[default].agent`, else its own `agent`. */
-function defaultAgent(data: JsonObject): { agent?: string; variants?: string[] } {
+/** A profile's main agent, and its variants' names when it has a variant set. */
+interface DefaultAgent {
+  agent?: string;
+  variants?: string[];
+}
+
+function defaultAgent(data: JsonObject): DefaultAgent {
   const variants = decodeOptionalBoundary(data.variants ?? null, boundary.record(boundary.jsonObject));
   if (variants && Object.keys(variants).length) {
     const names = Object.keys(variants);

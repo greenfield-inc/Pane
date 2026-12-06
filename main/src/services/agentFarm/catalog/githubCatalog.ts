@@ -30,7 +30,18 @@ const RESERVE = 2;
 /** Files larger than this aren't kept in the blob cache (they are read again when the tree changes). */
 const CACHED_BLOB_BYTES = 128 * 1024;
 
-export type GitHubFetch = (url: string, init: { headers: Record<string, string>; signal?: AbortSignal }) => Promise<Pick<Response, 'status' | 'headers' | 'json'>>;
+/** The headers Pane sends GitHub's REST API. */
+// A type, not an interface, so it is a fetch HeadersInit as it stands.
+// oxlint-disable-next-line typescript/consistent-type-definitions
+export type GitHubRequestHeaders = {
+  accept: string;
+  'x-github-api-version': string;
+  'user-agent': string;
+  authorization?: string;
+  'if-none-match'?: string;
+};
+
+export type GitHubFetch = (url: string, init: { headers: GitHubRequestHeaders; signal?: AbortSignal }) => Promise<Pick<Response, 'status' | 'headers' | 'json'>>;
 
 export interface GitHubCatalogOptions {
   /** `<PANE_DIR>/agent-farm/catalog`. */
@@ -181,7 +192,7 @@ export class GitHubCatalog {
   }
 
   private async get(route: string, etag?: string): Promise<Answer> {
-    const headers: Record<string, string> = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'Pane' };
+    const headers: GitHubRequestHeaders = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'Pane' };
     const token = await this.bearer();
     if (token) headers.authorization = `Bearer ${token}`;
     if (etag) headers['if-none-match'] = etag;
