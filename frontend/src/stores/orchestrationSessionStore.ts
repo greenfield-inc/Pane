@@ -60,7 +60,7 @@ interface OrchestrationSessionState {
    * All machines read), so a Session the list has not loaded yet still settles with one open call
    * and keeps `resume: false` instead of falling back to `select`.
    */
-  settle: (sessionId: string, hostId: string | null | undefined, options?: { resume?: boolean; record?: OrchestrationSessionRecord }) => Promise<void>;
+  settle: (sessionId: string, hostId: string | null | undefined, options?: { resume?: boolean; record?: OrchestrationSessionSummary }) => Promise<void>;
   invalidateHost: () => void;
   load: () => Promise<void>;
   refresh: (options?: { adoptServerSelection?: boolean; throwOnError?: boolean }) => Promise<void>;

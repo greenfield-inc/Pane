@@ -1460,7 +1460,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * and a move mark only the chat tab's state (T-134 QA F-1), so a chat-only Pane is paused when its
    * chat is; with terminal tabs beside it, those must be paused too, and the later mark is the Pane's.
    */
-  private ownPanePausedMark(record: OrchestrationSessionRecord): TerminalPausedMark | undefined {
+  private ownPanePausedMark(record: OrchestrationSessionSummary): TerminalPausedMark | undefined {
     const paneMark = this.sessionManager.getSession(record.internalSessionId)?.paused;
     const agent = panelManager.getPanel(record.panelIds[record.agent]);
     if (agent?.type !== 'chat') return paneMark;
