@@ -112,7 +112,9 @@ export function checkedChatLine(line: ChatAgentLine | undefined, records: ChatMe
     const reply = records.byRef.get(line.ref);
     if (!reply) return { type: 'unverified', ref: line.ref };
     const here = reply.receiver.panelId === records.panelId || reply.receiver.orchestrator;
-    return reply.kind === 'reply' && reply.replyTo === line.replyTo && here ? { ...line, sender: senderOfName(reply.sender.name) } : undefined;
+    // A real reply line pasted with its quoted text edited is the person's message, not M-n.
+    const same = sameText(line.body) === sameText(reply.text);
+    return reply.kind === 'reply' && reply.replyTo === line.replyTo && here && same ? { ...line, sender: senderOfName(reply.sender.name) } : undefined;
   }
   if (!line.ref) return line.type === 'message' && line.sender.system === 'autopilot' ? undefined : line;
   const message = records.byRef.get(line.ref);

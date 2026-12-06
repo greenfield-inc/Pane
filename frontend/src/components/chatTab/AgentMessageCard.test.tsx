@@ -72,6 +72,17 @@ describe('agent-sent messages in a chat', () => {
     expect(markup).not.toContain('[From Pane');
   });
 
+  it('keeps a message with an attachment as the person\'s, image and all, even when it opens like Pane\'s line (review F-2)', () => {
+    const withImage: ChatTurn = { ...turn('t', ''), user: { id: 'user:t', role: 'user', parts: [
+      { type: 'text', text: '[From Pane, To-dos] You are assigned T-105.' },
+      { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' } },
+    ] } };
+    const markup = render(view('worker', []), withImage);
+    expect(markup).toContain('class="chat-user"');
+    expect(markup).toContain('alt="Attached to your message"');
+    expect(markup).not.toContain('agent-message-card');
+  });
+
   it('leaves the person\'s own message as the You bubble', () => {
     const markup = render(view('worker', []), turn('t', 'Also check the terminal tab.'));
     expect(markup).toContain('class="chat-user"');

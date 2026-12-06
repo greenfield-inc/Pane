@@ -199,11 +199,14 @@ const renderAgentText = (text: string) => <Markdown text={text} live={false} />;
 
 const messageText = (message: AgentChatMessage) => message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
 
+/** Pane and other agents type text only: a message with an attachment is the person's, drawn with its parts (review F-2). */
+const textOnly = (message: AgentChatMessage) => message.parts.every(part => part.type === 'text');
+
 /** A message sent into a running turn (Send now): drawn like any other, an agent's as its sender's card (T-105). */
 function SteeredMessage({ id, message }: { id: string; message: AgentChatMessage }) {
   const text = messageText(message);
   const line = useChatLine(text);
-  if (line) return <AgentLineView line={line} anchorId={id} text={text} renderText={renderAgentText} />;
+  if (line && textOnly(message)) return <AgentLineView line={line} anchorId={id} text={text} renderText={renderAgentText} />;
   return <div className="chat-user-row"><div className="chat-user" data-pane-part="chat-message" data-anchor-id={id}><UserParts message={message} /></div></div>;
 }
 
@@ -215,7 +218,7 @@ function UserMessage({ turn }: { turn: ChatTurn }) {
   if (!turn.user) return null;
   const custom = userMessage?.(text);
   if (custom !== undefined) return <>{custom}</>;
-  if (line) return <AgentLineView line={line} anchorId={turn.user.id} startedAt={turn.startedAt} text={text} renderText={renderAgentText} />;
+  if (line && textOnly(turn.user)) return <AgentLineView line={line} anchorId={turn.user.id} startedAt={turn.startedAt} text={text} renderText={renderAgentText} />;
   return <div className="chat-user-row" title={messageTime(turn.startedAt)?.full}>
     <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} /></div>
     {userMarkdown(turn) && <div className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => userMarkdown(turn)} /></div>}

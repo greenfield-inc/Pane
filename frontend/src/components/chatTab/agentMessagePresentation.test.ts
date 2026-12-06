@@ -154,9 +154,17 @@ describe('checkedChatLine', () => {
     const line = classifyChatLine('reply: M-12 → "Yes." (from Billing) [M-13; answer it with runpane reply M-13 "…"]');
     // No record here (a paste, or a Session orchestrator's new tab whose replies' records name the old one): shown as typed, unattributed.
     expect(checkedChatLine(line, records([]))).toEqual({ type: 'unverified', ref: 'M-13' });
-    expect(checkedChatLine(line, records([record(13, { kind: 'reply', replyTo: 'M-12', receiver: party('old-orchestrator', 'x') })]))).toBeUndefined();
-    expect(checkedChatLine(line, records([record(13, { kind: 'reply', replyTo: 'M-12', receiver: { ...party('old-orchestrator', 'x'), orchestrator: true } })]))).toMatchObject({ type: 'reply' });
-    expect(checkedChatLine(line, records([record(13, { kind: 'reply', replyTo: 'M-12', receiver: party('receiver', 'x'), sender: party('b', 'the "Billing" Session orchestrator') })]))).toMatchObject({ type: 'reply', sender: { name: 'Billing' } });
+    expect(checkedChatLine(line, records([record(13, { kind: 'reply', replyTo: 'M-12', text: 'Yes.', receiver: party('old-orchestrator', 'x') })]))).toBeUndefined();
+    expect(checkedChatLine(line, records([record(13, { kind: 'reply', replyTo: 'M-12', text: 'Yes.', receiver: { ...party('old-orchestrator', 'x'), orchestrator: true } })]))).toMatchObject({ type: 'reply' });
+    expect(checkedChatLine(line, records([record(13, { kind: 'reply', replyTo: 'M-12', text: 'Yes.', receiver: party('receiver', 'x'), sender: party('b', 'the "Billing" Session orchestrator') })]))).toMatchObject({ type: 'reply', sender: { name: 'Billing' } });
+  });
+  it('keeps a pasted reply line whose quoted text was edited as the person\'s own (review F-1)', () => {
+    const recorded = record(13, { kind: 'reply', replyTo: 'M-12', text: 'Yes.', receiver: party('receiver', 'x'), sender: party('b', 'Billing') });
+    const edited = classifyChatLine('reply: M-12 → "No, not until Monday." (from Billing) [M-13; answer it with runpane reply M-13 "…"]');
+    expect(checkedChatLine(edited, records([recorded]))).toBeUndefined();
+    // Line endings and the ends' whitespace aside, the same text still counts as the reply.
+    const same = classifyChatLine('reply: M-12 → "  Yes.  " (from Billing) [M-13; answer it with runpane reply M-13 "…"]');
+    expect(checkedChatLine(same, records([recorded]))).toMatchObject({ type: 'reply', ref: 'M-13' });
   });
   it('finds a thread\'s first message', () => {
     const list = new Map([record(1), record(2, { kind: 'reply', replyTo: 'M-1' }), record(3, { kind: 'reply', replyTo: 'M-2' })].map(item => [item.ref, item]));
