@@ -84,6 +84,12 @@ export function refreshedLine(sources: ProfileCatalogSource[], now: number = Dat
   return `Listed from your sources, not downloaded · refreshed ${ago(Math.min(...times), now)}`;
 }
 
+/** Why sources couldn't be listed this time, for `all` or one source's key: each problem once, however many sources share it. */
+export function sourceProblems(catalog: ProfileCatalog | null, source: string): string[] {
+  const problems = (catalog?.sources ?? []).filter(entry => source === 'all' || entry.key === source).map(entry => entry.error).filter((error): error is string => !!error);
+  return [...new Set(problems)];
+}
+
 /** What Add source says about its look-up (R17), and whether Add is on. */
 export interface LookupText {
   tone: 'found' | 'problem';

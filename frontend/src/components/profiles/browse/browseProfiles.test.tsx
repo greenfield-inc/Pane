@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ProfileCatalog, ProfileCatalogProfile } from '../../../../../shared/types/profileCatalog';
-import { catalogFooter, catalogPicture, lookupText, refreshedLine, runsAs, visibleProfiles } from './browseProfiles';
+import { catalogFooter, catalogPicture, lookupText, refreshedLine, runsAs, sourceProblems, visibleProfiles } from './browseProfiles';
 import { CatalogCard } from './BrowseProfilesView';
 import { useProfileCatalogStore } from '../../../stores/profileCatalogStore';
 
@@ -81,6 +81,16 @@ describe('Browse profiles footer', () => {
   it('says when it refreshes while the rate limit is used up', () => {
     const limited = { ...CATALOG, sources: CATALOG.sources.map(source => ({ ...source, refreshesAt: NOW + 30 * 60_000 })) };
     expect(catalogFooter(limited, NOW).github).toMatch(/^GitHub: signed in, limit used up · refreshes at /);
+  });
+});
+
+describe('Browse profiles source problems', () => {
+  it('shows GitHub\'s rate limit once however many GitHub sources it stopped (QA F-4)', () => {
+    const limit = 'GitHub\'s hourly limit is used up, so Pane shows what it listed before; it refreshes at 08:29 PM.';
+    const limited = { ...CATALOG, sources: CATALOG.sources.map(source => ({ ...source, error: limit })) };
+    expect(sourceProblems(limited, 'all')).toEqual([limit]);
+    expect(sourceProblems(limited, 'github.com/acme/agent-plugins')).toEqual([limit]);
+    expect(sourceProblems(CATALOG, 'all')).toEqual([]);
   });
 });
 

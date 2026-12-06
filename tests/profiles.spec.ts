@@ -327,6 +327,8 @@ test('Browse profiles: cards from your sources, search, a preview with Install, 
   await expect(billing).toContainText('acme');
   await expect(billing).toContainText('Recommended');
   await expect(page.getByTestId('profiles-browse-footer')).toContainText('2 profiles in 1 plugin from 1 source');
+  // One footer: Browse's replaces the Profiles list's.
+  await expect(page.getByTestId('profiles-footer')).toHaveCount(0);
   // Search reaches skills, across sources.
   await page.getByTestId('profiles-browse-search').fill('refunds');
   await expect(page.getByTestId('profiles-browse-card-acme-support/disputes')).toHaveCount(0);
@@ -341,7 +343,9 @@ test('Browse profiles: cards from your sources, search, a preview with Install, 
   await expect(page.getByTestId('profiles-browse-uninstall')).toBeVisible();
   // Add source: a repository with no plugins keeps Add off; a private one names the account.
   await page.getByTestId('profiles-browse-sources').click();
-  await page.getByText('Add source…').click();
+  // Add source is an action below the source choices, not one of them (QA F-2).
+  await expect(page.getByRole('menuitemradio', { name: /Add source/ })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: /Add source/ }).click();
   await page.getByTestId('profiles-add-source-input').fill('acme/website');
   await page.getByTestId('profiles-add-source-look').click();
   await expect(page.getByTestId('profiles-add-source-result')).toContainText('No plugins in acme/website');

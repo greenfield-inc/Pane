@@ -7,10 +7,10 @@ import { cn } from '../../../utils/cn';
 import { openLink } from '../../../utils/openLink';
 import { Modal } from '../../ui/Modal';
 import { Button } from '../../ui/Button';
-import { Dropdown, type DropdownItem } from '../../ui/Dropdown';
+import { Dropdown, DropdownMenuItem, type DropdownItem } from '../../ui/Dropdown';
 import { TODOS_HEADER_BUTTON } from '../../todos/todoStyles';
 import { ProfileAvatar } from '../ProfileAvatar';
-import { catalogFooter, catalogPicture, catalogTitle, lookupText, refreshedLine, runsAs, uninstallTargetFor, visibleProfiles, type UninstallTarget } from './browseProfiles';
+import { catalogFooter, catalogPicture, catalogTitle, lookupText, refreshedLine, runsAs, sourceProblems, uninstallTargetFor, visibleProfiles, type UninstallTarget } from './browseProfiles';
 import { UninstallProfileDialog } from './UninstallProfileDialog';
 
 /**
@@ -71,8 +71,9 @@ export function BrowseProfilesView({ notify }: { notify: (text: string) => void 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[1040px] px-6 py-5">
             {error && <p role="alert" className="mb-4 text-[13px] text-status-error">{error}</p>}
-            {catalog?.sources.filter(entry => entry.error && (source === 'all' || entry.key === source)).map(entry => (
-              <p key={entry.key} className="mb-2 text-[12px] text-status-warning" data-testid="profiles-browse-source-error">{entry.error}</p>
+            {/* One line per problem: GitHub's rate limit reads the same for every GitHub source (QA F-4). */}
+            {sourceProblems(catalog, source).map(problem => (
+              <p key={problem} className="mb-2 text-[12px] text-status-warning" data-testid="profiles-browse-source-error">{problem}</p>
             ))}
             {!catalog && loading && <p className="text-[13px] text-text-tertiary">Listing your sources…</p>}
             {catalog && !cards.length && (
@@ -134,7 +135,6 @@ function SourcesMenu({ catalog, onAdd, notify }: { catalog: ProfileCatalog | nul
         </button>
       ) : undefined,
     })),
-    { id: 'add', label: 'Add source…', icon: Plus, separatorBefore: true, onClick: onAdd },
   ];
   return (
     <Dropdown
@@ -144,6 +144,10 @@ function SourcesMenu({ catalog, onAdd, notify }: { catalog: ProfileCatalog | nul
         </button>
       )}
       items={items}
+      // Add source is an action, not a source to pick, so it sits below the choices as a plain item (QA F-2).
+      footer={({ close }) => (
+        <DropdownMenuItem role="menuitem" icon={Plus} label="Add source…" data-testid="profiles-browse-add-source" onClick={() => { close(); onAdd(); }} />
+      )}
       selectedId={source}
       selectedMark="check"
       position="bottom-right"

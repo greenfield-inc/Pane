@@ -308,7 +308,8 @@ export function ProfilesView() {
             </div>
           </>
         )}
-      <ProfilesFooter />
+      {/* Browse has its own footer; one shows at a time. */}
+      {!(browsing && place.level === 'list') && <ProfilesFooter />}
       {creating && <NewProfileDialog onClose={() => setCreating(false)} notify={notify} />}
       {syncing && syncOn && <SyncSheet onClose={() => setSyncing(false)} notify={notify} />}
       {notice && <Notice key={notice.key} text={notice.text} onDismiss={() => setNotice(null)} />}
