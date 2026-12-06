@@ -48,7 +48,7 @@ const BUNDLED: readonly string[] = BUNDLED_AGENT_FARM_PLUGINS;
 /** How long a source's listing is kept before Browse lists it again: the 6-hourly check (P-4). */
 const LISTING_MAX_AGE_MS = 6 * 60 * 60_000;
 /** How long Pane keeps an uninstalled fork's history. */
-export const REMOVED_FORK_DAYS = 30;
+const REMOVED_FORK_DAYS = 30;
 const REMOVED_FORK_MS = REMOVED_FORK_DAYS * 24 * 60 * 60_000;
 
 /** What `forks/.removed/<plugin>.json` keeps beside an uninstalled fork's history, so it can come back. */
@@ -92,7 +92,7 @@ interface Listed {
 }
 
 /** Splits `plugin/profile` (or a plugin's name alone), refusing anything else. */
-export function parseProfileRef(ref: string): { plugin: string; profile?: string } {
+function parseProfileRef(ref: string): { plugin: string; profile?: string } {
   if (!PROFILE_REF_PATTERN.test(ref)) throw new PaneError('PROFILE_REF_INVALID', `"${ref}" isn't a profile or plugin name.`, 'Pass plugin/profile (for one profile) or a plugin\'s name, as `runpane profiles sources list --json` lists them.');
   const [plugin, profile] = ref.split('/');
   return profile ? { plugin, profile } : { plugin };

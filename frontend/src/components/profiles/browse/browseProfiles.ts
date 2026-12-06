@@ -48,7 +48,7 @@ function clock(at: number): string {
 }
 
 /** How long ago, in the words the Profiles screen uses ("just now", "12 min ago", "3 h ago", "2 days ago"). */
-export function ago(at: number, now: number = Date.now()): string {
+function ago(at: number, now: number = Date.now()): string {
   const minutes = Math.max(0, Math.round((now - at) / 60_000));
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} min ago`;

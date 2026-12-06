@@ -17,7 +17,7 @@ export interface CatalogFiles {
   read: (file: string) => Promise<Buffer>;
 }
 
-export interface ListedProfile {
+interface ListedProfile {
   name: string;
   title?: string;
   description?: string;
@@ -44,7 +44,7 @@ const NAME = /^[a-z][a-z0-9_-]*$/;
 const SKIPPED = /(^|\/)(node_modules|\.[^/]+)\//;
 
 /** The folders that hold a plugin: plugin.yaml beside a profiles/ folder with at least one profile. */
-export function pluginFolders(paths: readonly string[]): string[] {
+function pluginFolders(paths: readonly string[]): string[] {
   const all = new Set(paths);
   const folders: string[] = [];
   for (const file of paths) {

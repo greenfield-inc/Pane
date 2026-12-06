@@ -193,7 +193,7 @@ export async function runProfilesUninstall(parsed: ParsedArgs): Promise<number> 
 }
 
 /** One line per source, then its profiles indented, with installed ones marked. Photos stay out of it. */
-export function formatCatalog(catalog: ProfileCatalog): string[] {
+function formatCatalog(catalog: ProfileCatalog): string[] {
   const lines: string[] = [];
   for (const source of catalog.sources) {
     const parts = [source.label, source.kind];
@@ -243,7 +243,7 @@ function lookupFailure(lookup: Extract<ProfileSourceLookup, { kind: 'not-found' 
 }
 
 /** What a look-up found, as lines: the source and branch, then each plugin with its profiles. */
-export function formatFound(lookup: Extract<ProfileSourceLookup, { kind: 'found' }>, saved: boolean, input: string): string[] {
+function formatFound(lookup: Extract<ProfileSourceLookup, { kind: 'found' }>, saved: boolean, input: string): string[] {
   const count = `${lookup.plugins.length} plugin${lookup.plugins.length === 1 ? '' : 's'}`;
   const lines = [saved ? `Added ${lookup.label} (${lookup.branch}): ${count}.` : `Found ${lookup.label} on ${lookup.branch}: ${count}.`];
   for (const plugin of lookup.plugins) lines.push(`  ${plugin.name}: ${plugin.profiles.join(', ') || '(no profiles)'}`);

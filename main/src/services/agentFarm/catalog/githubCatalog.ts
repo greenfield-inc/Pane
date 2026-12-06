@@ -33,7 +33,7 @@ const CACHED_BLOB_BYTES = 128 * 1024;
 /** The headers Pane sends GitHub's REST API. */
 // A type, not an interface, so it is a fetch HeadersInit as it stands.
 // oxlint-disable-next-line typescript/consistent-type-definitions
-export type GitHubRequestHeaders = {
+type GitHubRequestHeaders = {
   accept: string;
   'x-github-api-version': string;
   'user-agent': string;

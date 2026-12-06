@@ -41,7 +41,7 @@ export interface PluginFetchSpec {
   path?: string;
 }
 
-export interface FetchedPlugin {
+interface FetchedPlugin {
   /** The plugin's folder, checked out. */
   folder: string;
   /** The commit fetched. */
@@ -65,7 +65,7 @@ function draftFolder(configRoot: string, kind: string): string {
 }
 
 /** Step 1: a shallow fetch of the plugin's commit and a checkout of its folder. */
-export async function fetchPlugin(context: PluginInstallContext, spec: PluginFetchSpec): Promise<FetchedPlugin> {
+async function fetchPlugin(context: PluginInstallContext, spec: PluginFetchSpec): Promise<FetchedPlugin> {
   const git = context.git ?? runGit;
   const root = draftFolder(context.configRoot, 'fetch');
   const repo = path.join(root, 'repo.git');
@@ -108,7 +108,7 @@ async function readManifest(folder: string): Promise<JsonObject> {
  * with `source` (repository, commit and folder) and per-file SHA-256 checksums, which Agent Farm
  * checks at install and keeps in the receipt.
  */
-export async function packPlugin(context: Pick<PluginInstallContext, 'configRoot'>, fetched: Pick<FetchedPlugin, 'folder' | 'commit'>, spec: PluginFetchSpec): Promise<PackedPlugin> {
+async function packPlugin(context: Pick<PluginInstallContext, 'configRoot'>, fetched: Pick<FetchedPlugin, 'folder' | 'commit'>, spec: PluginFetchSpec): Promise<PackedPlugin> {
   const manifest = await readManifest(fetched.folder);
   const name = decodeOptionalBoundary(manifest.name, boundary.string) ?? '';
   const version = decodeOptionalBoundary(manifest.version, boundary.string) ?? '';
@@ -146,7 +146,7 @@ async function agentFarm(context: PluginInstallContext, args: string[], packed: 
 }
 
 /** Steps 3 and 4: validates the pack, then installs it. */
-export async function validateAndInstall(context: PluginInstallContext, packed: PackedPlugin): Promise<void> {
+async function validateAndInstall(context: PluginInstallContext, packed: PackedPlugin): Promise<void> {
   await agentFarm(context, ['plugin', 'validate', packed.folder], packed, 'validate');
   await agentFarm(context, ['plugin', 'install', packed.folder], packed, 'install');
 }

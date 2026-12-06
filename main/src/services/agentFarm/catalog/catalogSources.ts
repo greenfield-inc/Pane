@@ -27,7 +27,7 @@ export function shippedSources(): KnownSource[] {
   });
 }
 
-export function sourcesFile(configRoot: string): string {
+function sourcesFile(configRoot: string): string {
   return path.join(configRoot, 'catalog', 'sources.json');
 }
 
