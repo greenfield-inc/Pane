@@ -697,6 +697,27 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
   return status;
 }
 
+/** The unfinished-install marker: while it names a plugin, the next start removes that plugin's live folder. */
+export function installMarkerPath(configRoot: string): string {
+  return path.join(configRoot, INSTALLING_FILE);
+}
+
+/**
+ * Removes the unfinished-install marker when it names `name`, so the next start doesn't take that
+ * plugin's live folder for Pane's half-install and remove it. Throws when the marker can't be read
+ * or removed: a caller about to put an edited folder back then keeps it aside (T-185 round 4 MF-1).
+ */
+export async function clearInstallMarker(configRoot: string, name: string): Promise<void> {
+  const marker = installMarkerPath(configRoot);
+  let text: string;
+  try { text = await fs.readFile(marker, 'utf8'); }
+  catch (error) {
+    if (decodeOptionalBoundary(error, boundary.object({ code: boundary.string }))?.code === 'ENOENT') return;
+    throw error;
+  }
+  if (text.includes(`"${name}"`)) await fs.rm(marker);
+}
+
 /** The `plugin install` arguments for a bundled plugin: no name installs the package's default, greenfield. */
 function bundledInstallArgs(name: string): string[] {
   return name === 'greenfield' ? ['plugin', 'install'] : ['plugin', 'install', name];
@@ -705,31 +726,44 @@ function bundledInstallArgs(name: string): string[] {
 /**
  * Restore Pane's version (T-63, A-3): replaces a bundled plugin someone edited with the copy this
  * Pane ships, and records in the manifest that Pane updates replace it again. The edited copy and
- * its receipt are moved aside first and put back when the install fails, so a timeout or a full
- * disk leaves your edits as they were (review F-1); the error is then thrown. Only a crash between
- * the two leaves the plugin to the next start, which reinstalls it as you asked, and the moved
- * copy stays in pane-restore/ until the next Restore.
+ * its receipt are moved aside first, inside the rollback, and put back when either move or the
+ * install fails, so a timeout, a full disk or a receipt held open leaves your edits as they were
+ * (review F-1, T-185 round 2 SF-4); the error is then thrown. If even putting them back fails, the
+ * copy stays in its own pane-restore/ folder (never removed by a later Restore) and the error
+ * names it. Only a crash between the two leaves the plugin to the next start, which reinstalls it
+ * as you asked, and the moved copy stays in pane-restore/.
  */
 export async function reinstallBundledPlugin(paneDir: string, name: string, bundle: BundledAgentFarm, run: AgentFarmRunner = runAgentFarm): Promise<string> {
   const configRoot = agentFarmConfigRoot(paneDir);
   const live = { plugin: path.join(configRoot, 'plugins', name), receipt: path.join(configRoot, '.plugins', `${name}.json`) };
-  const aside = path.join(configRoot, RESTORE_DIR, name);
+  const aside = path.join(configRoot, RESTORE_DIR, `${name}-${randomBytes(4).toString('hex')}`);
   const moved = { plugin: path.join(aside, 'plugin'), receipt: path.join(aside, 'receipt.json') };
-  await fs.rm(aside, { recursive: true, force: true });
   await fs.mkdir(aside, { recursive: true });
   const installingPath = path.join(configRoot, INSTALLING_FILE);
-  await fs.writeFile(installingPath, `${JSON.stringify([name])}\n`);
-  const hadPlugin = await moveIfPresent(live.plugin, moved.plugin);
-  const hadReceipt = await moveIfPresent(live.receipt, moved.receipt);
+  const had = { plugin: false, receipt: false };
+  let setAside = false;
   let version: string;
   try {
+    await fs.writeFile(installingPath, `${JSON.stringify([name])}\n`);
+    had.plugin = await moveIfPresent(live.plugin, moved.plugin);
+    had.receipt = await moveIfPresent(live.receipt, moved.receipt);
+    setAside = true;
     await clearUnfinishedInstall(configRoot, [name]);
     version = installedVersion(await run(bundledAgentFarmProcess(bundle, bundledInstallArgs(name), configRoot))) ?? 'unknown';
   } catch (error) {
-    // Put your copy back over whatever the failed install left; the marker stays if that fails too.
-    await clearUnfinishedInstall(configRoot, [name]);
-    if (hadPlugin) await fs.rename(moved.plugin, live.plugin);
-    if (hadReceipt) await fs.rename(moved.receipt, live.receipt);
+    try {
+      // Put your copy back over whatever the failed install left. Before both moves finished,
+      // nothing live is removed: only what moved goes back. The receipt goes first and the folder
+      // last, so until the folder is live again it is in the backup the error names: the marker
+      // that stays makes the next start treat the live plugin as Pane's half-install and remove it
+      // (T-185 round 3 MF-2), which is then never your edited folder.
+      if (setAside) await clearUnfinishedInstall(configRoot, [name]);
+      if (had.receipt) await fs.rename(moved.receipt, live.receipt);
+      if (had.plugin) await fs.rename(moved.plugin, live.plugin);
+    } catch (rollback) {
+      // The marker stays, so the next start reinstalls the plugin; your folder stays in the backup.
+      throw new PaneError('AGENT_FARM_RESTORE_ROLLBACK', `Pane couldn't reinstall its version of ${name} (${reasonOf(error)}), and putting your copy back failed too (${reasonOf(rollback)}). Your copy is kept in ${aside}.`, `Move ${moved.plugin} back to ${live.plugin}, then restart Pane.`);
+    }
     await fs.rm(installingPath, { force: true });
     await fs.rm(aside, { recursive: true, force: true });
     throw error;

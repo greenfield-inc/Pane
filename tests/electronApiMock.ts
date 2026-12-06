@@ -1440,6 +1440,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       const ok = <T,>(data: T) => Promise.resolve({ success: true, data: clone(data) });
       const pluginOf = (name: string) => state.overview.plugins.find(plugin => plugin.name === name);
       const result = (name: string, path: string) => ok({ plugin: pluginOf(name), path });
+      const hidden = new Set<string>();
+      // Someone else's plugin (T-164 P-14), as pluginManagementOf reads it: read-only until forked.
+      const readOnly = (plugin: ProfilePlugin) => (plugin.management?.managedBy ?? (plugin.bundled && !plugin.edited ? 'plugin' : 'me')) === 'plugin';
       type TreeNode = ProfileTreeNode;
       /** Drops file rows whose file is gone (as main leaves out a skill or reference that isn't there). */
       const prune = (nodes: TreeNode[], files: string[]): TreeNode[] => nodes
@@ -1502,7 +1505,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return { data: lines.length ? block(lines[0].length - lines[0].trimStart().length) : null };
       };
       return {
-        list: () => ok(state.overview),
+        // A plugin a spec hides (as sync does while it installs a save) is missing from the list.
+        list: () => ok({ ...state.overview, plugins: state.overview.plugins.filter(plugin => !hidden.has(plugin.name)) }),
         read: (plugin: string, file: string) => {
           const content = state.files[`${plugin}/${file}`];
           return content === undefined ? Promise.resolve({ success: false, error: `${plugin}/${file} doesn't exist. Open the profile again to see its files.` }) : ok(content);
@@ -1510,6 +1514,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         save: (plugin: string, changes: Array<{ path: string; content: string }>) => {
           if (state.saveError) return Promise.resolve({ success: false, error: state.saveError });
           const entry = pluginOf(plugin);
+          if (entry && readOnly(entry)) return Promise.resolve({ success: false, error: `${plugin} is managed by its source, so its files aren't edited here. Nothing was saved. Fork it to edit.` });
           for (const change of changes) {
             state.files[`${plugin}/${change.path}`] = change.content;
             if (entry && !entry.files.includes(change.path)) entry.files = [...entry.files, change.path].sort();
@@ -1555,6 +1560,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           const entry = pluginOf(plugin);
           const summary = entry?.profiles.find(item => item.name === profile);
           if (!entry || !summary) return Promise.resolve({ success: false, error: `${plugin} has no profile named ${profile}.` });
+          if (readOnly(entry)) return Promise.resolve({ success: false, error: `${plugin} is managed by its source, so its files aren't edited here. Nothing was saved. Fork it to edit.` });
           const path = kind === 'skill' ? `skills/${name}/SKILL.md` : kind === 'subagent' ? `agents/${name}.md` : `references/${profile}/${name}.md`;
           state.files[`${plugin}/${path}`] = `# ${name}\n`;
           entry.files = [...entry.files, path].sort();
@@ -1582,7 +1588,40 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           entry.edited = false;
           return result(plugin, entry.profiles[0]?.entry ?? 'plugin.yaml');
         },
+        // Fork to edit (T-164 P-14): the whole plugin becomes yours; its files don't change.
+        fork: (plugin: string) => {
+          const entry = pluginOf(plugin);
+          if (!entry) return Promise.resolve({ success: false, error: `There's no profile plugin named ${plugin} on this computer.` });
+          if (readOnly(entry)) {
+            entry.management = { ...entry.management, managedBy: 'me', base: { version: entry.version } };
+            if (entry.bundled) entry.edited = true;
+          }
+          return result(plugin, entry.profiles[0]?.entry ?? 'plugin.yaml');
+        },
+        // Go back to the original: the files as shipped, managed by the source again.
+        returnToSource: (plugin: string) => {
+          const entry = pluginOf(plugin);
+          const shipped = pristinePlugins.find(item => item.name === plugin);
+          if (!entry || !shipped) return Promise.resolve({ success: false, error: `${plugin} has no source to go back to.` });
+          for (const key of Object.keys(state.files)) if (key.startsWith(`${plugin}/`)) delete state.files[key];
+          for (const [key, value] of Object.entries(pristine)) if (key.startsWith(`${plugin}/`)) state.files[key] = value;
+          const details = new Map(entry.profiles.map(item => [item.name, { title: item.title, description: item.description }]));
+          Object.assign(entry, clone(shipped));
+          for (const item of entry.profiles) {
+            const kept = details.get(item.name);
+            if (kept?.title) item.title = kept.title;
+            if (kept?.description) item.description = kept.description;
+          }
+          const { base: _base, ...management } = entry.management ?? { managedBy: 'plugin' };
+          entry.management = { ...management, managedBy: 'plugin' };
+          entry.edited = false;
+          return result(plugin, entry.profiles[0]?.entry ?? 'plugin.yaml');
+        },
         photos: () => ok(photos),
+        /** Not part of Pane's API: a spec hides a plugin from the list, as sync's install does for a second (QA F-1). */
+        hidePlugin: (plugin: string, hide: boolean) => {
+          if (hide) hidden.add(plugin); else hidden.delete(plugin);
+        },
         /** Not part of Pane's API: a spec changes a file "on disk", as an agent or sync would. Null removes it. */
         writeOnDisk: (plugin: string, path: string, content: string | null) => {
           const entry = pluginOf(plugin);
@@ -1657,6 +1696,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       newProfile: record('newProfile', profilesApi.newProfile),
       newFile: record('newFile', profilesApi.newFile),
       restore: record('restore', profilesApi.restore),
+      fork: record('fork', profilesApi.fork),
+      returnToSource: record('returnToSource', profilesApi.returnToSource),
       photos: record('photos', profilesApi.photos),
       setPhoto: record('setPhoto', profilesApi.setPhoto),
       removePhoto: record('removePhoto', profilesApi.removePhoto),
@@ -2635,6 +2676,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         writeProfileFile(plugin: string, path: string, content: string | null) {
           profilesApi?.writeOnDisk(plugin, path, content);
+        },
+        hideProfilePlugin(plugin: string, hide: boolean) {
+          profilesApi?.hidePlugin(plugin, hide);
         },
         setTodoReplyRefusal(on: boolean) {
           todoRepliesRefused = on;

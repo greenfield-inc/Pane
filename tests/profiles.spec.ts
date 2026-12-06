@@ -236,6 +236,13 @@ const editorText = (page: Page) => page.evaluate(() => {
   return api?.editor.getEditors()[0]?.getValue() ?? null;
 });
 
+/** Hides a plugin from the list for a moment, as sync does while it installs a save from another computer (QA F-1). */
+const hidePlugin = (page: Page, plugin: string, hide: boolean) => page.evaluate(({ plugin, hide }) => {
+  // SAFETY: installElectronApiMock adds this control before the app loads.
+  const mockWindow = window as typeof window & { __paneTestElectronMock: { hideProfilePlugin: (plugin: string, hide: boolean) => void } };
+  mockWindow.__paneTestElectronMock.hideProfilePlugin(plugin, hide);
+}, { plugin, hide });
+
 /** Changes a profile file "on disk" behind the tab's back, as an agent, the CLI or sync would. Null removes it. */
 const writeOnDisk = (page: Page, plugin: string, path: string, content: string | null) => page.evaluate(({ plugin, path, content }) => {
   // SAFETY: installElectronApiMock adds this control before the app loads.
@@ -377,10 +384,10 @@ test('search matches title, description, plugin, skills and agents, across Mine 
 
 test('an opened profile says who it belongs to: From its source and read-only, Made by you, or Your copy (T-164 states 4, 6, 7)', async ({ page }) => {
   await openProfilesTab(page, { adjust: managedFixture });
-  // Managed by its source: read-only, no Edit or New, and About names it.
+  // Managed by its source: read-only, Fork to edit in place of Edit (New opens the Fork sheet, T-164 P-14), and About names it.
   await page.getByTestId('profile-row-orchestra-overseer').click();
   await expect(page.getByTestId('profiles-ownership')).toHaveText('From dcouple · read-only');
-  await expect(page.getByTestId('profiles-add')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-fork')).toBeVisible();
   await expect(page.getByTestId('profiles-cover-main-agent')).toHaveText('Main agent · Claude · claude-opus-5-5');
   await expect(page.getByTestId('profiles-about-from')).toHaveText('dcouple/orchestra');
   await expect(page.getByTestId('profiles-about-version')).toHaveText('0.1.10');
@@ -397,6 +404,7 @@ test('an opened profile says who it belongs to: From its source and read-only, M
   await expect(page.getByTestId('profiles-about')).toHaveCount(0);
   await expect(page.getByTestId('profiles-path')).toHaveText('agents/overseer.md');
   await expect(page.getByTestId('profiles-edit')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-fork-to-edit')).toBeVisible();
   await shot(page, 'profiles-state-4-light');
   // Greenfield's own cover file has About beside it too, with its Session.
   await openProfile(page, 'greenfield', 'orchestrator');
@@ -581,8 +589,9 @@ test('the tree says how each agent runs, and implementer ↔ reviewer stops at a
   await expect(tree.getByTestId(`profiles-tree-${cycleId}/sub:reviewer`)).toHaveCount(0);
 });
 
-test('files preview first: Markdown under a metadata header, YAML as key/value; Edit, ⌘S and Cancel', async ({ page }) => {
-  await openProfilesTab(page);
+test('files preview first: Markdown under a metadata header, YAML as key/value; Fork to edit, ⌘S, Cancel and Go back', async ({ page }) => {
+  // greenfield as Pane ships it: managed by Greenfield, so read-only until forked (T-164 P-14).
+  await openProfilesTab(page, { adjust: data => { data.overview.plugins[0].management = { managedBy: 'plugin' }; } });
   await page.getByTestId('profile-row-greenfield-orchestrator').click();
   await page.getByTestId('profiles-tree-orchestrator/sub:designer').click();
   await page.getByTestId('profiles-file-agents/designer.md').click();
@@ -597,8 +606,17 @@ test('files preview first: Markdown under a metadata header, YAML as key/value; 
   await expect(yaml).toContainText('agent: orchestrator-codex');
   await expect(yaml).toContainText('default');
   await expect(page.getByTestId('profiles-editor')).toHaveCount(0);
-  // Edit, then ⌘S saves and returns to the preview; Pane's own plugin becomes Edited.
-  await page.getByTestId('profiles-edit').click();
+  // Someone else's plugin has no Edit, only Fork to edit, whose sheet names every profile that moves.
+  await expect(page.getByTestId('profiles-edit')).toHaveCount(0);
+  await page.getByTestId('profiles-fork-to-edit').click();
+  const sheet = page.getByTestId('profiles-fork-sheet');
+  await expect(sheet).toContainText('Fork greenfield to edit it?');
+  await expect(sheet.getByTestId('profiles-fork-moves')).toContainText('greenfield moves from Managed by Greenfield to Mine. The whole plugin moves, so Orchestrator, Business and SEO come with it.');
+  await expect(sheet.getByTestId('profiles-fork-sessions')).toContainText('2 Sessions use');
+  await shot(page, 'fork-sheet');
+  // Fork, and the file opens in Edit; ⌘S saves and returns to the preview.
+  await sheet.getByTestId('profiles-fork-confirm').click();
+  await expect(page.getByTestId('profiles-notice')).toContainText('greenfield is yours now. It moved to Mine.');
   const editor = page.getByTestId('profiles-editor');
   await page.keyboard.press('End');
   await (await editorInput(page)).pressSequentially('\nmarker: KUMQUAT');
@@ -606,7 +624,8 @@ test('files preview first: Markdown under a metadata header, YAML as key/value; 
   await page.keyboard.press(`${await editorMod(page)}+s`);
   await expect(page.getByTestId('profiles-notice')).toContainText('Saved greenfield/profiles/orchestrator.yaml. 2 Sessions can reload it.');
   await expect(editor).toHaveCount(0);
-  await expect(page.getByTestId('profiles-restore')).toBeVisible();
+  await expect(page.getByTestId('profiles-go-back')).toBeVisible();
+  await expect(page.getByTestId('profiles-fork')).toHaveCount(0);
   // Cancel with edits asks first; Esc in the editor does the same.
   await page.getByTestId('profiles-edit').click();
   await setEditorText(page, 'changed: yes\n');
@@ -615,10 +634,50 @@ test('files preview first: Markdown under a metadata header, YAML as key/value; 
   await page.getByRole('button', { name: 'Discard', exact: true }).click();
   await expect(page.getByTestId('profiles-editor')).toHaveCount(0);
   await expect(yaml).toContainText('KUMQUAT');
-  // Restore brings Pane's version back.
-  await page.getByTestId('profiles-restore').click();
-  await page.getByRole('button', { name: 'Restore', exact: true }).click();
-  await expect(page.getByTestId('profiles-restore')).toHaveCount(0);
+  // Go back to the original brings Pane's version back, read-only again.
+  await page.getByTestId('profiles-go-back').click();
+  await page.getByTestId('profiles-return-confirm').click();
+  await expect(page.getByTestId('profiles-go-back')).toHaveCount(0);
+  await expect(page.getByTestId('profiles-fork')).toBeVisible();
+  await expect(yaml).not.toContainText('KUMQUAT');
+});
+
+test('a plugin missing from one read, as while sync installs a save, keeps the opened profile and its Fork sheet (QA F-1)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: data => { data.overview.plugins[0].management = { managedBy: 'plugin' }; } });
+  await page.getByTestId('profile-row-greenfield-seo').click();
+  await page.getByTestId('profiles-fork').click();
+  await expect(page.getByTestId('profiles-fork-sheet')).toBeVisible();
+  // Gone from the next read (the window's focus reads the list at once), back a moment later.
+  await hidePlugin(page, 'greenfield', true);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => profilesCalls(page).then(calls => calls.filter(call => call === 'list').length)).toBeGreaterThan(1);
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('profiles-fork-sheet')).toBeVisible();
+  await hidePlugin(page, 'greenfield', false);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(7_000);
+  await expect(page.getByTestId('profiles-fork-sheet')).toBeVisible();
+  await expect(page.getByTestId('profiles-title')).toBeVisible();
+  // A plugin that stays gone still goes back to the list, after the grace.
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await hidePlugin(page, 'greenfield', true);
+  await expect(page.getByTestId('profiles-title')).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('New subagent on someone else\'s plugin opens the Fork sheet first; Edit details doesn\'t fork (T-164 P-14)', async ({ page }) => {
+  await openProfilesTab(page, { adjust: data => { data.overview.plugins[0].management = { managedBy: 'plugin' }; } });
+  await page.getByTestId('profile-row-greenfield-seo').click();
+  await page.getByTestId('profiles-add').click();
+  await page.getByRole('menuitem', { name: /New subagent/ }).click();
+  await expect(page.getByTestId('profiles-fork-sheet')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByTestId('profiles-fork-sheet')).toHaveCount(0);
+  await page.getByTestId('profiles-edit-details').click();
+  await page.locator('#profiles-details-title').fill('Blog');
+  await page.getByTestId('profiles-details-save').click();
+  await expect(page.getByTestId('profiles-title')).toHaveText('Blog');
+  await expect(page.getByTestId('profiles-fork')).toBeVisible();
+  expect(await profilesCalls(page)).not.toContain('fork');
 });
 
 test('undo in one file never brings back another file\'s text after switching between drafts (#1762 F-3)', async ({ page }) => {

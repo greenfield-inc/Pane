@@ -36,8 +36,11 @@ import {
   withoutPackChecksums,
 } from './bundledAgentFarm';
 import { listedDefault, parseProfileListJson, type AgentFarmListedLink, type AgentFarmListedProfile } from './agentFarmProfiles';
-import { forgetSyncedEdit, readProfileSync, type ProfileSyncFileData } from './profileSyncFile';
+import { forgetSyncedEdit, readProfileSync, writeManagement, type ProfileSyncFileData } from './profileSyncFile';
 import { managementOf } from '../../../../shared/types/profileSync';
+import { pluginOwner, type PluginManagement } from '../../../../shared/types/pluginManagement';
+import { classifyPlugin, forkGitDir, stripManifestChecksums, type GitRunner } from './pluginManagement';
+import { PROFILE_MANAGED_BY_PLUGIN, commitSave, forkPlugin, returnToSource as returnPluginToSource, type PluginForkContext } from './pluginFork';
 import { dismissMigrationNotice, pendingMigrationNotice } from './pluginMigrationState';
 import { dismissRecovery, pendingRecoveries, recoveryFolder } from './agentFarmRecovery';
 
@@ -61,6 +64,30 @@ export interface ProfileEditorOptions {
    * here never interleaves with one arriving from another computer (T-63 PR 6, review F-2).
    */
   exclusive?: <T>(plugin: string, work: () => Promise<T>) => Promise<T>;
+  /**
+   * Runs a read of the plugins when no plugin is set aside (QA F-1, review SF-5): a save arriving
+   * from another computer, or Go back, sets its plugin aside while it installs, and a list read then
+   * would miss it. ProfileSyncHost.steady.
+   */
+  steady?: <T>(work: () => Promise<T>) => Promise<T>;
+  /**
+   * Classifies every plugin with no management record yet, with the receipt-based classifier the
+   * management pass uses, and records them (ProfileSyncHost.migrate, under sync's lock). A save or new
+   * file runs it first for a plugin installed since the last refresh (review MF-1). Absent, the
+   * classifier answers without recording.
+   */
+  classify?: () => Promise<void>;
+  /** Runs work that sets a plugin aside and installs a new copy (Go back), with list reads held off meanwhile (ProfileSyncHost.replacing). */
+  replacing?: <T>(work: () => Promise<T>) => Promise<T>;
+  /**
+   * Records who manages a plugin after Fork or Return, as a new save profile sync sends on (T-164
+   * P-3); ProfileSyncHost.setManagement. Absent: written to sync.json without a hash.
+   */
+  setManagement?: (plugin: string, management: PluginManagement) => Promise<void>;
+  /** Runs git for forks' histories (T-164 P-2); tests pass one that counts or fails. */
+  git?: GitRunner;
+  log?: (message: string) => void;
+  now?: () => number;
 }
 
 const receiptSchema = boundary.object({ name: boundary.string, layout: boundary.optional(boundary.number) });
@@ -123,6 +150,12 @@ export function agentFarmReason(failure: { stderr: string; fallback: string }, f
 }
 
 const stderrSchema = boundary.object({ stderr: boundary.string });
+
+/** A save refused because someone else's plugin manages the files (T-164 P-14): Fork to edit, or Edit details. */
+function managedByPluginError(plugin: string, management: PluginManagement, bundled: boolean): PaneError {
+  const owner = pluginOwner(management, bundled) ?? 'its source';
+  return new PaneError(PROFILE_MANAGED_BY_PLUGIN, `${plugin} is managed by ${owner}, so its files aren't edited here. Nothing was saved.`, `Fork it to edit (Fork to edit in the opened profile), or use Edit details for a profile's title, description and photo.`);
+}
 
 function nameError(name: string, what: string): PaneError {
   return new PaneError('PROFILE_NAME_INVALID', `"${name}" isn't a ${what} name Pane can use.`, 'Use lowercase letters, digits, - and _, starting with a letter.');
@@ -196,9 +229,10 @@ export async function writeAtomic(file: string, content: string | Buffer): Promi
 /**
  * Writes every file, or none (review F-6): when one write fails, the files already written go
  * back to what they held, and a file that was new is removed, so a retry isn't refused as a
- * duplicate. Folders it created under `root` for a new file are removed when empty.
+ * duplicate. Folders it created under `root` for a new file are removed when empty. `then` runs
+ * once every file is written (a save's commit, review MF-2); when it fails, the files go back too.
  */
-async function writeAllOrNone(root: string, writes: { file: string; content: string }[]): Promise<void> {
+async function writeAllOrNone(root: string, writes: { file: string; content: string }[], then?: () => Promise<void>): Promise<void> {
   const done: { file: string; before: string | undefined }[] = [];
   try {
     for (const write of writes) {
@@ -206,6 +240,7 @@ async function writeAllOrNone(root: string, writes: { file: string; content: str
       await writeAtomic(write.file, write.content);
       done.push({ file: write.file, before });
     }
+    await then?.();
   } catch (error) {
     for (const { file, before } of done.reverse()) {
       if (before !== undefined) await writeAtomic(file, before).catch(() => undefined);
@@ -504,6 +539,10 @@ export class ProfileEditor {
 
   /** Every plugin and profile in this computer's Pane, greenfield first. */
   async list(): Promise<ProfilesOverview> {
+    return this.options.steady ? this.options.steady(() => this.listNow()) : this.listNow();
+  }
+
+  private async listNow(): Promise<ProfilesOverview> {
     const machine = (this.options.machine ?? (() => os.hostname().replace(/\.local$/i, '')))();
     const names = await this.pluginNames();
     names.sort((a, b) => comparePlugins({ name: a, bundled: BUNDLED.includes(a) }, { name: b, bundled: BUNDLED.includes(b) }));
@@ -560,6 +599,9 @@ export class ProfileEditor {
 
   private async saveNow(plugin: string, changes: ProfileFileChange[]): Promise<ProfileSaveResult> {
     const root = await this.requirePlugin(plugin);
+    // Someone else's plugin is read-only: Fork to edit makes it yours (T-164 P-14).
+    const { management, bundled } = await this.managementHere(plugin);
+    if (management.managedBy === 'plugin') throw managedByPluginError(plugin, management, bundled);
     if (!changes.length) return { plugin: await this.readPlugin(plugin), path: '' };
     const checked = changes.map(change => ({ ...change, parts: checkRelative(change.path) }));
     for (const change of checked) await checkNoLinks(root, change.parts);
@@ -572,11 +614,22 @@ export class ProfileEditor {
       for (const change of checked) await writeAtomic(path.join(staging, ...change.parts), change.content);
       await withoutPackChecksums(path.join(staging, 'plugin.yaml'));
       await this.validate(staging, plugin);
+      // A fork's plugin.yaml goes without the pack's checksums (P-2), which a save that arrived from
+      // another computer brings back: this save drops them again, so the fork itself validates.
+      if (management.managedBy === 'me' && !checked.some(change => change.path === 'plugin.yaml') && await fs.stat(forkGitDir(this.configRoot, plugin)).then(() => true, () => false)) {
+        // The same bytes the fork's clean filter reads, so the commit holds only what you changed.
+        const live = await fs.readFile(path.join(root, 'plugin.yaml'), 'utf8').catch(() => undefined);
+        const manifest = live === undefined ? undefined : stripManifestChecksums(live);
+        if (manifest !== undefined && manifest !== live) checked.push({ path: 'plugin.yaml', content: manifest, parts: ['plugin.yaml'] });
+      }
     } finally {
       await fs.rm(staging, { recursive: true, force: true });
       await fs.rmdir(path.join(this.configRoot, 'drafts')).catch(() => undefined);
     }
-    await writeAllOrNone(root, checked.map(change => ({ file: path.join(root, ...change.parts), content: change.content })));
+    // Every save in a plugin you manage is a commit in its fork's history (P-2): a save whose commit
+    // fails isn't kept, so no save is live without its history (review MF-2).
+    await writeAllOrNone(root, checked.map(change => ({ file: path.join(root, ...change.parts), content: change.content })),
+      () => commitSave(this.forkContext(), plugin, [...new Set(checked.map(change => change.path))]));
     this.options.onChanged?.(plugin);
     return { plugin: await this.readPlugin(plugin), path: changes[0].path };
   }
@@ -712,6 +765,103 @@ export class ProfileEditor {
     this.options.onChanged?.(ref.split('/')[0]);
   }
 
+  /** Work that sets a plugin aside and installs a new copy, with list reads held off meanwhile (review round 2 SF-5). */
+  private replacing<T>(work: () => Promise<T>): Promise<T> {
+    return this.options.replacing ? this.options.replacing(work) : work();
+  }
+
+  private forkContext(): PluginForkContext {
+    return { configRoot: this.configRoot, git: this.options.git, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, run: this.options.run, log: this.options.log, replacing: this.options.replacing };
+  }
+
+  /**
+   * Who manages a plugin here (T-164): its record's management state. A plugin with none yet (installed
+   * since the last refresh) is classified first, by its receipt and source as the management pass
+   * does, never assumed yours (review MF-1). With its version from plugin.yaml.
+   */
+  private async managementHere(plugin: string): Promise<{ management: PluginManagement; bundled: boolean; version: string }> {
+    const bundled = BUNDLED.includes(plugin);
+    const recorded = async () => {
+      const record = (await readProfileSync(this.configRoot)).plugins[plugin];
+      return record && record.state !== 'deleted' && record.managedBy !== undefined ? managementOf(record) : undefined;
+    };
+    let management = await recorded();
+    if (!management && this.options.classify) {
+      await this.options.classify();
+      management = await recorded();
+    }
+    if (!management) {
+      const record = (await readProfileSync(this.configRoot)).plugins[plugin];
+      management = (await classifyPlugin({ configRoot: this.configRoot, git: this.options.git, log: this.options.log }, plugin, record)).management;
+    }
+    const manifest = decodeOptionalBoundary(yaml.load(await fs.readFile(path.join(this.pluginRoot(plugin), 'plugin.yaml'), 'utf8').catch(() => '')), boundary.jsonObject) ?? {};
+    return { management, bundled, version: text(manifest.version) ?? '' };
+  }
+
+  private async recordManagement(plugin: string, management: PluginManagement, bundled: boolean): Promise<void> {
+    if (this.options.setManagement) await this.options.setManagement(plugin, management);
+    else await writeManagement(this.configRoot, plugin, management, management.managedBy === 'plugin' && bundled ? 'pane' : 'saved', 'local', (this.options.now ?? Date.now)());
+  }
+
+  /**
+   * Fork to edit (T-164 P-14): someone else's plugin becomes yours, the whole plugin with every
+   * profile in it. Its files as installed are the first commit of its fork's history (P-2), its
+   * plugin.yaml loses the pack's checksums, and it moves to Mine, here and, at the next sync, on your
+   * other computers (P-3). No update is installed first; Update, then fork is Update's own step.
+   */
+  fork(plugin: string): Promise<ProfileSaveResult> {
+    return this.guard(plugin, () => this.forkNow(plugin));
+  }
+
+  private async forkNow(plugin: string): Promise<ProfileSaveResult> {
+    await this.requirePlugin(plugin);
+    const { management, bundled, version } = await this.managementHere(plugin);
+    if (management.managedBy === 'plugin') {
+      try { await forkPlugin(this.forkContext(), plugin, management, version, bundled); }
+      catch (error) {
+        throw new PaneError('PROFILE_FORK_FAILED', `Pane couldn't fork ${plugin}: ${reasonOf(error)}. It's still managed by ${pluginOwner(management, bundled) ?? 'its source'}.`, 'Try again; if it keeps failing, restart Pane.');
+      }
+      const forked: PluginManagement = { ...management, managedBy: 'me' };
+      forked.base = management.source && 'commit' in management.source ? { version, commit: management.source.commit } : { version };
+      await this.recordManagement(plugin, forked, bundled);
+      this.options.onChanged?.(plugin);
+    }
+    const result = await this.readPlugin(plugin);
+    return { plugin: result, path: result.profiles[0]?.entry ?? 'plugin.yaml' };
+  }
+
+  /**
+   * Go back to the original (T-164 P-14, Return to managed by <owner>): a fork's files become exactly
+   * what its source installed, and it is managed by its source again, here and on your other
+   * computers. Your edits stay in the fork's history. A plugin with no source can't go back.
+   */
+  returnToSource(plugin: string): Promise<ProfileSaveResult> {
+    return this.guard(plugin, () => this.returnNow(plugin));
+  }
+
+  private async returnNow(plugin: string): Promise<ProfileSaveResult> {
+    await this.requirePlugin(plugin);
+    const { management, bundled } = await this.managementHere(plugin);
+    if (management.managedBy === 'me') {
+      if (!bundled && !(management.source && 'repository' in management.source)) {
+        throw new PaneError('PROFILE_NO_SOURCE', `${plugin} has no source to go back to: it was made in Pane or installed from a folder, so it's yours.`, 'Keep editing it, or uninstall it from Profiles.');
+      }
+      await returnPluginToSource(this.forkContext(), plugin, management, bundled, async () => {
+        try { await this.replacing(() => reinstallBundledPlugin(this.options.paneDir, plugin, this.bundle(), this.options.run)); }
+        catch (error) {
+          if (error instanceof PaneError) throw error;
+          const reason = agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) });
+          throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back its version of ${plugin}: ${reason}. Your copy is as it was.`, 'Restart Pane, then try again.');
+        }
+      });
+      const { base: _base, ...rest } = management;
+      await this.recordManagement(plugin, { ...rest, managedBy: 'plugin' }, bundled);
+      this.options.onChanged?.(plugin);
+    }
+    const result = await this.readPlugin(plugin);
+    return { plugin: result, path: result.profiles[0]?.entry ?? 'plugin.yaml' };
+  }
+
   /** Restore Pane's version (A-3): the bundled copy replaces your edits to greenfield. Your titles, descriptions and photos stay. */
   restore(plugin: string): Promise<ProfileSaveResult> {
     return this.guard(plugin, () => this.restoreNow(plugin));
@@ -721,7 +871,7 @@ export class ProfileEditor {
     checkName(plugin);
     if (!BUNDLED.includes(plugin)) throw new PaneError('PROFILE_NOT_BUNDLED', `${plugin} doesn't ship with Pane, so there's no Pane version to restore.`, 'Edit it and save instead.');
     try {
-      await reinstallBundledPlugin(this.options.paneDir, plugin, this.bundle(), this.options.run);
+      await this.replacing(() => reinstallBundledPlugin(this.options.paneDir, plugin, this.bundle(), this.options.run));
     } catch (error) {
       if (error instanceof PaneError) throw error;
       const reason = agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) });

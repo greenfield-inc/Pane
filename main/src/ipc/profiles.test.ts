@@ -50,6 +50,8 @@ const CALLS: Array<[string, unknown[]]> = [
   ['profiles:new-profile', ['researcher', 'claude']],
   ['profiles:new-file', ['labtest', 'writer', 'skill', 'recap']],
   ['profiles:restore', ['greenfield']],
+  ['profiles:fork', ['labtest']],
+  ['profiles:return', ['labtest']],
   ['profiles:photos', []],
   ['profiles:set-photo', ['labtest/writer', 'iVBORw0KGgo=']],
   ['profiles:remove-photo', ['labtest/writer']],
@@ -74,7 +76,7 @@ describe('the Profiles channels', () => {
     expect([...handlers.keys()].sort()).toEqual(CALLS.map(([channel]) => channel).sort());
     for (const [channel, args] of CALLS) {
       const answer = await handlers.get(channel)!(event, ...args);
-      expect(answer, channel).toMatchObject({ success: false, error: expect.stringContaining('Profiles is off on this computer') });
+      expect(answer, channel).toMatchObject({ success: false, code: 'PROFILES_OFF', error: expect.stringContaining('Profiles is off on this computer') });
     }
     expect(existsSync(path.join(paneDir, 'agent-farm')) ? readdirSync(path.join(paneDir, 'agent-farm')) : []).toEqual([]);
   });

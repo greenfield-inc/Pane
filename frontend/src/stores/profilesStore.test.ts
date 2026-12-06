@@ -132,3 +132,16 @@ describe('profilesStore refresh', () => {
     expect(useProfilesStore.getState().photos).toBe(shown);
   });
 });
+
+describe('a refused Profiles call (QA F-3)', () => {
+  it('keeps main\'s PaneError code beside its text', async () => {
+    vi.stubGlobal('window', { electronAPI: { profiles: {
+      fork: () => Promise.resolve({ success: false, error: 'Pane couldn\'t fork orchestra: its folder is missing.', code: 'PROFILE_FORK_FAILED' }),
+    } } });
+    await expect(useProfilesStore.getState().fork('orchestra')).rejects.toMatchObject({
+      name: 'ProfilesCallError',
+      code: 'PROFILE_FORK_FAILED',
+      message: expect.stringContaining('couldn\'t fork orchestra'),
+    });
+  });
+});

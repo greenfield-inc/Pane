@@ -706,16 +706,18 @@ The tab edits the plugins in
 place: a save is first checked with `agent-farm plugin validate` on a staged copy
 (without a pack's stale `checksums`, which launches don't read), so nothing changes
 unless Agent Farm accepts it, and Sessions using the plugin then show the changed
-dot. Saving greenfield makes it your copy this way, and **Restore
-Pane's version** reinstalls the bundled copy and makes it managed by Pane again.
+dot. Only your own plugins save this way: a plugin managed by its source
+(greenfield as Pane ships it included) is read-only, and `profiles:save` refuses
+it with `PROFILE_MANAGED_BY_PLUGIN` (see [Fork to edit](#fork-to-edit-and-go-back)).
 An opened profile says whose it is under its name: "Made by you", "Your copy,
 from <source>" (with a fork mark beside the name), or "From <owner> · read-only".
 A source on this computer reads "a folder on this computer (<last two folders>)",
 and a GitHub one `owner/repo`. Beside its cover page, an **About** column lists
 where it came from, its version and the Sessions using it. **Start a Session**
 opens Create New with the profile in To, without changing the To it remembers. A
-read-only profile shows no Edit or New; **Edit details** stays, since it changes
-only Pane's own title, description and photo. A new
+read-only profile shows **Fork to edit** in place of Edit, and New opens the Fork
+sheet first; **Edit details** stays, since it changes only Pane's own title,
+description and photo. A new
 profile is a plugin installed with `agent-farm plugin install`, since Agent Farm
 finds plugins by their receipts. `run` writes its launch bundle to
 `<worktree>/.agent-farm/generated`, which Pane hides from git through
@@ -810,6 +812,55 @@ installed, and the change is written without a new save time, so it doesn't
 sync by itself. The Profiles tab shows one notice listing the plugins that
 moved to Mine until you dismiss it.
 
+### Fork to edit and Go back
+
+A plugin managed by its source is read-only (T-164 P-14). **Fork to edit** (in
+the opened profile, in place of Edit, and behind New) opens the Fork sheet,
+which names every profile that moves with the plugin and the Sessions that keep
+their version. Forking (`profiles:fork`, `services/agentFarm/pluginFork.ts`)
+records the installed files as a commit in `forks/<plugin>.git`, points
+`refs/pane/installed` at it (and `refs/pane/installed-receipt` at the Agent Farm
+receipt's bytes), commits `plugin.yaml` without the pack's
+`checksums` (so edits validate), and records the plugin as `managedBy` `me` with
+its `base`, under a new save time, so the other computers take the fork at the
+next sync round. Edit details never forks: titles, descriptions and photos are
+Agent Farm overrides, not the plugin's files. A save or new file in a plugin
+with no management record yet (installed since the last refresh) classifies it
+first, by its receipt, as the management pass does.
+
+In a fork every save is its own commit ("Edit <files>"), holding only the files
+saved, staged in a private index so a failed commit's files never reach the
+next one. A save whose commit fails isn't kept: its files go back and it refuses
+with `PROFILE_HISTORY_FAILED`. A sync that brings a newer
+copy from another computer commits it as "Synced from <computer>" before it
+records the save as here, so a commit that fails fails that save and the next
+round applies it again; a computer that receives a fork it doesn't have starts
+the fork's history from its installed files first.
+
+**Go back to the original** (`profiles:return`) commits anything pending (and
+stops, your copy as it was, if it can't), then puts back the source's files byte
+for byte: Pane's bundle for greenfield, the `refs/pane/installed` commit and its
+kept receipt (a fork made before Pane kept receipts reinstalls those files when
+the receipt doesn't match), or for a fork with no such commit, a fresh pack of
+the source commit. Pane checks the result against the receipt, commits it as
+"Back to managed by <owner>", and records the plugin as managed by its source
+again; the fork's history keeps your edits. Go back is one transaction: the
+source is fetched and packed first, then, with list reads held off, Pane reads
+the fork's HEAD and refs (each ref file read itself, not through Git, which can
+print nothing for one it can't read) and reads the plugin and receipt (a read
+that fails for any reason but "not found" stops it with nothing changed), moves the
+plugin and its receipt aside into `drafts/`, and keeps them there until the
+receipt check and the history are written. A failure puts back the history,
+removes an install marker naming the plugin (so the next start can't take your
+folder for Pane's half-install), then the receipt, then the folder last; if any of that fails, the folder is
+still in `drafts/` and the error (`PROFILE_RETURN_ROLLBACK`) names it.
+Restore's reinstall of greenfield does the same with `pane-restore/`
+(`AGENT_FARM_RESTORE_ROLLBACK`), and the next start never removes that copy. A Go back
+that reaches another computer's fork puts back that computer's own installed
+commit and receipt the same way when they are the save's files, rather than
+installing the exported pack. A plugin made in Pane has no source, so it can't
+go back (`PROFILE_NO_SOURCE`).
+
 ### Profile sync across your computers
 
 Sync runs only with [Profiles](#profiles-switch) on. Off, nothing is recorded or
@@ -820,7 +871,7 @@ stops it: an install already under way finishes, and nothing more is fetched,
 sent, installed or remembered. Turning the switch on starts syncing without a
 restart.
 
-Every change to a plugin here (a save, a new profile or file, Restore, a photo,
+Every change to a plugin here (a save, a new profile or file, a fork, Go back, a photo,
 a plugin installed or removed with `agent-farm plugin install` or `uninstall`,
 or a plugin's files edited outside Pane) is recorded in
 `<PANE_DIR>/agent-farm/sync.json`: the plugin's sync hash (its files, ignoring a
@@ -850,7 +901,14 @@ too and is written after the install: the Profiles tab's `covers/` pages, and th
 plugin's display overrides (your titles, descriptions and SVG photos, from
 `profile-overrides/<plugin>/`). The plugin, its receipt and its overrides there are set
 aside first (nothing there is removed until both have been) and put back if
-anything before the record is written fails; a
+anything before the record is written fails. A save whose files already match
+the copy here (pack checksums and `source` aside: the first sync between two
+computers that installed the same plugin, or a Fork or Go back) changes only the
+record and overrides, so the installed files stay byte for byte as their source
+packed them and the plugin is never set aside. Profiles' list reads wait only
+while a plugin is set aside and replaced (by sync, Go back or Restore), never behind a
+source fetch or the rest of sync's queue, so they never see a plugin halfway
+through being replaced. A
 deletion is recorded only when a plugin's receipt is certainly gone, never on a
 read that failed. greenfield syncs only once you change it: a title, description
 or photo alone keeps each computer's own Pane version (`pane` records), an edit travels as

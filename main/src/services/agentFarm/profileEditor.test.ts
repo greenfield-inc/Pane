@@ -284,6 +284,8 @@ describe('ProfileEditor: Pane\'s own plugins (A-3)', () => {
     expect((await profiles.list()).plugins.find(plugin => plugin.name === 'greenfield')?.edited).toBe(false);
     const entry = before!.profiles[0].entry;
     const original = await profiles.read('greenfield', entry);
+    // Pane's own plugin is read-only until you fork it (T-164 P-14).
+    await profiles.fork('greenfield');
     await profiles.save('greenfield', [{ path: entry, content: `${original}\nMarker: LYCHEE\n` }]);
     expect((await profiles.list()).plugins.find(plugin => plugin.name === 'greenfield')?.edited).toBe(true);
     // Launches still find it: Agent Farm lists it with its pack checksums now stale.

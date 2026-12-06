@@ -223,7 +223,7 @@ export class ProfileSyncCoordinator {
       if (source) {
         this.check();
         try {
-          await this.pull(source.peer, plugin);
+          await this.pull(source.peer, plugin, source.state.name || source.peer.name);
           local.plugins[plugin] = newest;
         } catch (error) {
           if (error instanceof SyncStopped) throw error;
@@ -307,10 +307,10 @@ export class ProfileSyncCoordinator {
   }
 
   /** Reads a computer's newest save of a plugin in checked chunks, and installs it here. */
-  private async pull(peer: ProfileSyncPeer, plugin: string): Promise<void> {
+  private async pull(peer: ProfileSyncPeer, plugin: string, from: string): Promise<void> {
     const exported = await call(peer, PROFILE_SYNC_CHANNELS.export, [{ plugin }], profileSyncExportSchema);
     if (!exported.transferId || !exported.pack) {
-      await this.options.local.apply({ plugin, record: exported.record });
+      await this.options.local.apply({ plugin, record: exported.record, from });
       return;
     }
     let offset = 0;
@@ -322,12 +322,12 @@ export class ProfileSyncCoordinator {
       offset += Buffer.byteLength(chunk.content, 'base64');
       if (chunk.last) break;
     }
-    await this.options.local.apply({ plugin, record: exported.record, transferId: exported.transferId, pack: exported.pack });
+    await this.options.local.apply({ plugin, record: exported.record, transferId: exported.transferId, pack: exported.pack, from });
   }
 
   /** Sends this computer's save of a plugin to a computer in checked chunks, and has it installed there. */
   private async push(peer: ProfileSyncPeer, plugin: string, exported: Awaited<ReturnType<ProfileSyncHost['export']>>, force: boolean): Promise<ProfileSyncApplyResult> {
-    const request: ProfileSyncApplyRequest = { plugin, record: exported.record };
+    const request: ProfileSyncApplyRequest = { plugin, record: exported.record, from: this.options.local.name() };
     if (force) request.force = true;
     if (exported.transferId && exported.pack) {
       const transferId = exported.transferId;

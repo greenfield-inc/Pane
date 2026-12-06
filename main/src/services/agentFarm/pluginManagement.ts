@@ -37,13 +37,20 @@ const COMMITTER = { name: 'Pane', email: 'profiles@pane.invalid' };
  */
 const NO_GLOBAL_CONFIG = process.platform === 'win32' ? path.join(os.tmpdir(), 'pane-no-git-config', 'none') : os.devNull;
 
+/**
+ * The ref storage every fork uses: loose files and packed-refs, never reftable (review round 5).
+ * Given as `init.defaultRefFormat`, which a Git older than 2.45 ignores (its only format is files).
+ */
+export const FORK_REF_FORMAT = 'files';
+
 /** Runs git and returns its stdout; `isolated` leaves out the person's own Git config (hooks, signing, identity). */
 export type GitRunner = (args: string[], options: { cwd?: string; isolated: boolean; index?: string; timeoutMs?: number }) => Promise<string>;
 
 export const runGit: GitRunner = async (args, { cwd, isolated, index, timeoutMs }) => {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-  // A Pane terminal's own repository must never leak in.
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR']) delete env[name];
+  // A Pane terminal's own repository must never leak in, nor a default ref format: forks keep
+  // their refs as files (review round 5), which Go back reads directly.
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_DEFAULT_REF_FORMAT']) delete env[name];
   if (isolated) {
     env.GIT_CONFIG_NOSYSTEM = '1';
     env.GIT_CONFIG_GLOBAL = NO_GLOBAL_CONFIG;
@@ -295,6 +302,38 @@ function forkManifest(content: string, source?: JsonObject[string]): string | un
  */
 const CHECKSUMS_FILTER = "sed -e '/^checksums:/,/^[^[:space:]]/{' -e '/^checksums:/d' -e '/^[[:space:]]/d' -e '}'";
 
+/** Gives a fork's repository that filter on `/plugin.yaml`; safe to run again on one that has it. */
+export async function setChecksumsFilter(gitDir: string, git: GitRunner): Promise<void> {
+  await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER], { isolated: true });
+  // Required: a Git that can't run the filter fails, never reports the checksums as your edit. A
+  // required filter needs a smudge too, or checking out plugin.yaml fails: it writes the bytes as kept.
+  await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.smudge', 'cat'], { isolated: true });
+  await git(['--git-dir', gitDir, 'config', 'filter.pane-checksums.required', 'true'], { isolated: true });
+  await fs.mkdir(path.join(gitDir, 'info'), { recursive: true });
+  await fs.writeFile(path.join(gitDir, 'info', 'attributes'), '/plugin.yaml filter=pane-checksums\n');
+}
+
+/**
+ * Git options that commit and check out `plugin.yaml` byte for byte, checksums and all, past that
+ * filter: for the copies Go back restores (`refs/pane/installed` and the commit Go back makes),
+ * which must equal the source's pack exactly. The smudge also serves a fork made before its config
+ * had one.
+ */
+export const EXACT_BYTES = ['-c', 'filter.pane-checksums.clean=cat', '-c', 'filter.pane-checksums.smudge=cat'];
+
+export function stripManifestChecksums(text: string): string {
+  const lines = text.split('\n');
+  const kept: string[] = [];
+  let inBlock = false;
+  for (const [index, line] of lines.entries()) {
+    if (inBlock && index > 0 && /^\S/.test(line)) inBlock = false;
+    if (!inBlock && line.startsWith('checksums:')) { inBlock = true; continue; }
+    if (inBlock && /^\s/.test(line)) continue;
+    kept.push(line);
+  }
+  return kept.join('\n');
+}
+
 /** Whether two plugin.yaml texts say the same, ignoring checksums, formatting and key order. */
 function sameManifest(a: string | undefined, b: string | undefined): boolean {
   if (a === undefined || b === undefined) return false;
@@ -359,14 +398,15 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
   const building = path.join(build, 'repo.git');
   const index = path.join(build, 'index');
   const run = (args: string[], cwd?: string) => git(['--git-dir', building, ...args], { cwd, isolated: true, index });
-  // Run inside the folder committed, so paths are read against it.
+  // Run beside it, never inside: on Windows a folder that is a running process's working directory can't be
+  // moved or removed, and --work-tree reads paths against the folder anyway.
   const commit = async (folder: string, message: string) => {
-    await run(['--work-tree', folder, 'add', '-A'], folder);
-    await run(['--work-tree', folder, '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '--allow-empty', '-m', message], folder);
+    await run(['--work-tree', folder, 'add', '-A'], build);
+    await run(['--work-tree', folder, '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '--allow-empty', '-m', message], build);
   };
   try {
     await fs.mkdir(build, { recursive: true });
-    await git(['init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
+    await git(['-c', `init.defaultRefFormat=${FORK_REF_FORMAT}`, 'init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
     await run(['config', 'core.bare', 'false']);
     await run(['config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER]);
     // Required: a Git that can't run the filter fails, never reports the checksums as your edit. A

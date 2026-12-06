@@ -16,7 +16,8 @@ import { computerName } from '../utils/computerName';
 import type { AppServices } from './types';
 import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 
-type ProfilesResponse<Data> = { success: true; data: Data } | { success: false; error: string };
+/** A failure carries its PaneError code too (PROFILE_MANAGED_BY_PLUGIN, say), so the screen can tell refusals apart. */
+type ProfilesResponse<Data> = { success: true; data: Data } | { success: false; error: string; code?: string };
 
 async function respond<Data>(work: () => Promise<Data> | Data): Promise<ProfilesResponse<Data>> {
   try {
@@ -24,7 +25,8 @@ async function respond<Data>(work: () => Promise<Data> | Data): Promise<Profiles
     if (!profilesOn()) throw new PaneError('PROFILES_OFF', 'Profiles is off on this computer.', 'Turn it on in Settings > Advanced > Experimental > Profiles.');
     return { success: true, data: await work() };
   } catch (error) {
-    return { success: false, error: error instanceof PaneError ? paneErrorText(error) : `Pane couldn't change its profiles: ${reasonOf(error)}.` };
+    if (error instanceof PaneError) return { success: false, error: paneErrorText(error), code: error.code };
+    return { success: false, error: `Pane couldn't change its profiles: ${reasonOf(error)}.` };
   }
 }
 
@@ -190,6 +192,12 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     machine: name,
     // Each change runs under sync's lock and is recorded before it lets go (review F-2).
     exclusive: (plugin, work) => host.exclusive(plugin, work),
+    // Lists wait out a save being installed, so a plugin never drops out mid-replace (QA F-1).
+    steady: work => host.steady(work),
+    // A plugin installed since the last refresh is classified before it can be saved (review MF-1).
+    classify: () => host.migrate(),
+    replacing: work => host.replacing(work),
+    setManagement: (plugin, management) => host.setManagement(plugin, management),
     onChanged: () => {
       recheckSessions();
       // Every save here is sent to your other computers once it is recorded.
@@ -204,6 +212,9 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   ipcMain.handle('profiles:new-file', (_event, plugin: PaneCommandValue, profile: PaneCommandValue, kind: PaneCommandValue, name: PaneCommandValue) =>
     respond(() => editor.newFile(decodeBoundary(plugin, text), decodeBoundary(profile, text), decodeBoundary(kind, kindSchema), decodeBoundary(name, text))));
   ipcMain.handle('profiles:restore', (_event, plugin: PaneCommandValue) => respond(() => editor.restore(decodeBoundary(plugin, text))));
+  // Fork to edit, and Go back to the original (T-164 P-14): who manages the plugin, synced as a save.
+  ipcMain.handle('profiles:fork', (_event, plugin: PaneCommandValue) => respond(() => editor.fork(decodeBoundary(plugin, text))));
+  ipcMain.handle('profiles:return', (_event, plugin: PaneCommandValue) => respond(() => editor.returnToSource(decodeBoundary(plugin, text))));
   ipcMain.handle('profiles:photos', () => respond(() => editor.photos()));
   // The photo is an SVG's text (T-83); Agent Farm checks it and keeps it as its own display override.
   ipcMain.handle('profiles:set-photo', (_event, ref: PaneCommandValue, svg: PaneCommandValue) => respond(() => editor.setPhoto(decodeBoundary(ref, text), decodeBoundary(svg, text))));

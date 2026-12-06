@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, GitFork, ImageIcon, MessageSquarePlus, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, GitFork, ImageIcon, MessageSquarePlus, Pencil, Pin, Plus, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { DEFAULT_AGENT_ID, agentLabel, configuredAgent } from '../../../../shared/agents';
 import { plainProfileAgents } from '../../../../shared/agentProfiles';
 import { MAX_PROFILE_PHOTO_BYTES, PROFILE_NAME_PATTERN, type ProfileNewFileKind, type ProfilePlugin, type ProfileRecovery, type ProfileSubagentNode, type ProfileSummary } from '../../../../shared/types/profileEditor';
@@ -15,11 +15,12 @@ import { profileDisplayName } from '../../utils/profileAvatar';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Dropdown } from '../ui/Dropdown';
-import { ConfirmDialog } from '../ConfirmDialog';
 import { isTypingTarget, overlayOpen } from '../todos/todosNavigation';
 import { TODOS_HEADER_BUTTON } from '../todos/todoStyles';
 import { ProfileAvatar } from './ProfileAvatar';
 import { PROFILES_FIND_ID, ProfileFilePane } from './ProfileFilePane';
+import { ForkSheet, ReturnSheet } from './ProfileForkSheet';
+import { QUIET_TEXT_CONTROL, canGoBack } from './profileFork';
 import { useSurfaceFind } from '../find/surfaceFind';
 import { ProfileTree } from './ProfileTree';
 import { isPinned, togglePinnedProfile, usePinnedProfiles } from './profilePins';
@@ -35,6 +36,12 @@ import { machineLetter } from '../../../../shared/utils/machineMarks';
 
 /** How often the open tab looks for changes made outside it. */
 const PROFILES_REFRESH_MS = 3000;
+/**
+ * How long an opened profile outlasts its plugin missing from the list (QA F-1): sync sets a plugin
+ * aside for a second or two while it installs a save from another computer, so the profile, and a
+ * Fork or Go back sheet on it, stay until the plugin has been gone this long.
+ */
+const PROFILE_GONE_GRACE_MS = 2 * PROFILES_REFRESH_MS;
 
 /** Sync (PR 6) follows the Profiles switch (D-474): off, no Sync button, sync line or sync wording. */
 function useSyncOn(): boolean {
@@ -228,10 +235,27 @@ export function ProfilesView() {
     };
   }, []);
 
-  const plugin = place.level === 'profile' ? overview?.plugins.find(entry => entry.name === place.plugin) : undefined;
-  const profile = place.level === 'profile' ? plugin?.profiles.find(entry => entry.name === place.profile) : undefined;
-  // A profile that went away (restored without it, or removed on disk) returns to the list.
-  useEffect(() => { if (place.level === 'profile' && overview && !profile) back(); }, [back, overview, place.level, profile]);
+  const listedPlugin = place.level === 'profile' ? overview?.plugins.find(entry => entry.name === place.plugin) : undefined;
+  const listedProfile = place.level === 'profile' ? listedPlugin?.profiles.find(entry => entry.name === place.profile) : undefined;
+  // The opened profile as last listed, shown while its plugin is briefly missing (QA F-1).
+  const [lastShown, setLastShown] = useState<{ plugin: ProfilePlugin; profile: ProfileSummary } | null>(null);
+  useEffect(() => { if (listedPlugin && listedProfile) setLastShown({ plugin: listedPlugin, profile: listedProfile }); }, [listedPlugin, listedProfile]);
+  const held = place.level === 'profile' && !listedProfile && lastShown?.plugin.name === place.plugin && lastShown.profile.name === place.profile ? lastShown : null;
+  const plugin = listedPlugin && listedProfile ? listedPlugin : held?.plugin;
+  const profile = listedProfile ?? held?.profile;
+  // A profile that went away (restored without it, or removed on disk) returns to the list, once it
+  // has been gone longer than a sync replacing its plugin takes.
+  const goneSince = useRef<number | null>(null);
+  useEffect(() => {
+    if (place.level !== 'profile' || !overview) return undefined;
+    if (listedProfile) { goneSince.current = null; return undefined; }
+    if (!held) { back(); return undefined; }
+    goneSince.current ??= Date.now();
+    const left = PROFILE_GONE_GRACE_MS - (Date.now() - goneSince.current);
+    if (left <= 0) { back(); return undefined; }
+    const timer = window.setTimeout(back, left);
+    return () => window.clearTimeout(timer);
+  }, [back, held, listedProfile, overview, place.level]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -424,13 +448,15 @@ function ProfileAbout({ plugin, profile }: { plugin: ProfilePlugin; profile: Pro
 
 function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugin; profile: ProfileSummary; file: string; notify: (text: string) => void }) {
   const ownership = profileOwnership(plugin, profile);
-  const restore = useProfilesStore(state => state.restore);
   const back = useProfilesStore(state => state.back);
   const openFile = useProfilesStore(state => state.openFile);
   const pins = usePinnedProfiles();
   const [newKind, setNewKind] = useState<ProfileNewFileKind | null>(null);
-  const [restoring, setRestoring] = useState(false);
+  const [forking, setForking] = useState(false);
+  const [returning, setReturning] = useState(false);
   const [details, setDetails] = useState(false);
+  // Someone else's plugin is read-only (T-164 P-14): Fork to edit, and every New opens the Fork sheet.
+  const readOnly = ownership.readOnly;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // ⌘F from the tree or the file searches the file (build 8 feedback 3).
   const findRoot = useRef<HTMLDivElement>(null);
@@ -445,15 +471,6 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
   // Opens a launch or process agent in a tab of the Pane you came from (T-83 P4); a reason it didn't shows as a notice.
   const openTab = (node: ProfileSubagentNode) => {
     void openSubagentTab(node).then(reason => { if (reason) notify(reason); });
-  };
-
-  const runRestore = async () => {
-    try {
-      await restore(plugin.name);
-      notify(`Restored Pane's ${plugin.name}${isProfilesEnabled(useConfigStore.getState().config) ? ', here and on your other computers' : ''}. Sessions using it can reload it.`);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : String(error));
-    }
   };
 
   return (
@@ -490,25 +507,27 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit details
         </button>
         {/* A profile managed by its source is read-only: Fork to edit (T-164 Phase 2) is how it becomes editable. */}
-        {!ownership.readOnly && <Dropdown
+        <Dropdown
           trigger={(
             <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-add">
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />New<ChevronDown className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
             </button>
           )}
           items={[
-            { id: 'subagent', label: 'New subagent', icon: Bot, description: 'agents/', onClick: () => setNewKind('subagent') },
-            { id: 'skill', label: 'New skill', icon: Sparkles, description: 'skills/', onClick: () => setNewKind('skill') },
-            { id: 'reference', label: 'New reference', icon: FileText, description: 'references/', onClick: () => setNewKind('reference') },
+            // On someone else's plugin each one opens the Fork sheet first (T-164 P-14).
+            { id: 'subagent', label: 'New subagent', icon: Bot, description: 'agents/', onClick: () => (readOnly ? setForking(true) : setNewKind('subagent')) },
+            { id: 'skill', label: 'New skill', icon: Sparkles, description: 'skills/', onClick: () => (readOnly ? setForking(true) : setNewKind('skill')) },
+            { id: 'reference', label: 'New reference', icon: FileText, description: 'references/', onClick: () => (readOnly ? setForking(true) : setNewKind('reference')) },
           ]}
           position="bottom-right"
           width="md"
           menuLabel="New"
-        />}
-        {plugin.bundled && plugin.edited && (
-          <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-restore" onClick={() => setRestoring(true)}>
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />Restore Pane’s version
-          </button>
+        />
+        {readOnly && (
+          <button type="button" className={QUIET_TEXT_CONTROL} data-testid="profiles-fork" onClick={() => setForking(true)}>Fork to edit</button>
+        )}
+        {canGoBack(plugin) && (
+          <button type="button" className={QUIET_TEXT_CONTROL} data-testid="profiles-go-back" onClick={() => setReturning(true)}>Go back to the original</button>
         )}
       </div>
       <div ref={findRoot} className="flex min-h-0 flex-1">
@@ -528,15 +547,8 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
       </div>
       {newKind && <NewFileDialog kind={newKind} plugin={plugin} profile={profile} onClose={() => setNewKind(null)} notify={notify} onCreated={path => show(null, path)} />}
       {details && <EditDetailsDialog plugin={plugin} profile={profile} onClose={() => setDetails(false)} notify={notify} />}
-      <ConfirmDialog
-        isOpen={restoring}
-        onClose={() => setRestoring(false)}
-        onConfirm={() => { void runRestore(); }}
-        title={`Restore Pane’s ${plugin.name}?`}
-        message={`Your edits to ${plugin.name} are replaced by the version that ships with this Pane (${plugin.version}). Your photos, titles and descriptions stay.`}
-        confirmText="Restore"
-        variant="danger"
-      />
+      {forking && <ForkSheet plugin={plugin} notify={notify} onClose={() => setForking(false)} />}
+      {returning && <ReturnSheet plugin={plugin} notify={notify} onClose={() => setReturning(false)} />}
     </>
   );
 }
