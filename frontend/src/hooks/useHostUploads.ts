@@ -50,10 +50,18 @@ function setItems(panelId: string, update: (items: HostUploadItem[]) => HostUplo
   for (const listener of listeners) listener();
 }
 
+/** The newest mounted terminal of the panel that takes input now. */
+function pasteTarget(entry: PanelUploads): TerminalPaste | undefined {
+  for (let index = entry.pastes.length - 1; index >= 0; index -= 1) {
+    if (entry.pastes[index].canPaste()) return entry.pastes[index];
+  }
+  return undefined;
+}
+
 function deliver(panelId: string, text: string): void {
   const entry = panels.get(panelId);
   if (!entry) return;
-  const target = entry.pastes.findLast(candidate => candidate.canPaste());
+  const target = pasteTarget(entry);
   if (target) target.paste(text);
   else entry.waiting.push(text);
 }
@@ -125,7 +133,7 @@ export function attachTerminalPaste(panelId: string, paste: (text: string) => vo
 /** Pastes what is waiting for the panel, if one of its terminals can take input now. */
 export function flushTerminalPaste(panelId: string): void {
   const entry = panels.get(panelId);
-  const target = entry?.pastes.findLast(candidate => candidate.canPaste());
+  const target = entry && pasteTarget(entry);
   if (!entry || !target) return;
   for (const text of entry.waiting.splice(0)) target.paste(text);
 }
