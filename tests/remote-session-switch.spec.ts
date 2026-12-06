@@ -15,7 +15,7 @@ import { windowsProgramToStart } from '../main/src/utils/windowsProgram';
  * Reported, not asserted: Enter on another machine's Session → the window on that machine, on
  * that Session, its chat visible, and back; bytes over the link per open and per idle minute;
  * arrow-key cursor moves at 30 key repeats a second (D-6), with nothing loading and while a switch
- * is in flight; how long until a cut link shows the machine offline.
+ * is in flight; how long until a cut link shows the machine reconnecting.
  *
  * Hard checks, none of them timing: Tailscale is off in both Panes (remoteRig.ts), the desktop
  * reaches the host only through the proxy, each Enter moves the window to the row's machine, and
@@ -122,7 +122,7 @@ declare global {
   var __paneCursorProbe: CursorProbe | undefined;
   /** In the desktop's main process: stops its event-loop check and returns the longest stall, ms (measureCursor below). */
   var __paneMainStall: (() => number) | undefined;
-  /** When the offline banner first showed, as epoch ms (the offline step below). */
+  /** When the host's rows first said reconnecting, as epoch ms (the offline step below). */
   var __paneOfflineAt: number | undefined;
 }
 
@@ -440,7 +440,7 @@ function markdown(): string {
     lines.push('', `Arrow keys ${cursor.label}: ${cursor.presses} presses (${cursor.repeats} key repeats) at **${cursor.rateHz ?? '–'} a second** (interval p95 ${ms(cursor.intervalP95)} ms, longest ${ms(Math.max(...cursor.intervals))} ms); the cursor reached the next row before the next press on **${cursor.moved} of ${cursor.presses - cursor.edge}**, ${cursor.lost} lost${cursor.offRows ? ` (${cursor.offRows} found focus off the sidebar's rows, on ${cursor.focusOffRows.join('; ')})` : ''}${cursor.edge ? `, ${cursor.edge} at the end of the list` : ''}; keydown → row p50 **${ms(cursor.p50)} ms**, p95 **${ms(cursor.p95)} ms**, max ${ms(cursor.max)} ms; key sent → row p95 **${ms(cursor.sentToRowP95)} ms**, max ${ms(cursor.sentToRowMax)} ms (key sent → keydown p95 ${ms(cursor.lagP95)} ms, max ${ms(cursor.lagMax)} ms; the main process's longest stall ${ms(cursor.mainStallMax)} ms); focus off the rows for ${cursor.strayedFrames} frames; ${tasks}.`);
   }
   if (report.idle) lines.push('', `Idle link, window on this computer: **${report.idle.perMinute} bytes per minute** (${report.idle.toHost} bytes to the host, ${report.idle.toDesktop} back, over ${Math.round(report.idle.ms / 1000)} s).`);
-  if (report.offline) lines.push('', `Link cut: the sidebar said the host went offline **${ms(report.offline.sinceCutMs)} ms** after the cut, ${ms(report.offline.sinceLastByteMs)} ms after the host's last bytes reached the desktop.`);
+  if (report.offline) lines.push('', `Link cut: the sidebar marked the host reconnecting **${ms(report.offline.sinceCutMs)} ms** after the cut, ${ms(report.offline.sinceLastByteMs)} ms after the host's last bytes reached the desktop.`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -519,20 +519,22 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
     const idle = rig.proxy.bytes();
     report.idle = { ms: IDLE_MS, toHost: idle.toTarget, toDesktop: idle.toClient, perMinute: Math.round(((idle.toTarget + idle.toClient) / IDLE_MS) * 60_000) };
 
-    // Offline: the link goes quiet, as a sleeping laptop's does. The banner is timed in the page, each frame.
-    const bannerText = `${HOST_LABEL} went offline`;
-    await page.evaluate(text => {
+    // Offline: the link goes quiet, as a sleeping laptop's does. The sidebar's first sign is the host's rows
+    // marked reconnecting (#1812: the "went offline" banner waits 5 minutes), timed in the page, each frame.
+    const reconnecting = `[data-testid="all-machines-sidebar"] [aria-label$=" on ${HOST_LABEL}, reconnecting"]`;
+    await expect(page.locator(reconnecting), 'the host answers before the cut').toHaveCount(0);
+    await page.evaluate(selector => {
       globalThis.__paneOfflineAt = undefined;
       const tick = () => {
-        if (document.querySelector('[data-testid="all-machines-sidebar"]')?.textContent?.includes(text)) return void (globalThis.__paneOfflineAt = performance.timeOrigin + performance.now());
+        if (document.querySelector(selector)) return void (globalThis.__paneOfflineAt = performance.timeOrigin + performance.now());
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
-    }, bannerText);
+    }, reconnecting);
     const cut = Date.now();
     rig.proxy.forceDown();
     const lastByte = rig.proxy.lastDelivered().toClient;
-    await expect(page.getByTestId('all-machines-sidebar').getByText(bannerText), 'the sidebar notices the cut link').toBeVisible({ timeout: 120_000 });
+    await expect(page.locator(reconnecting).first(), 'the sidebar notices the cut link').toBeVisible({ timeout: 120_000 });
     await page.waitForFunction(() => globalThis.__paneOfflineAt !== undefined, undefined, { timeout: 5_000 });
     const noticed = await page.evaluate(() => globalThis.__paneOfflineAt ?? null);
     report.offline = {
