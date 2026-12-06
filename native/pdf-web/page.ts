@@ -1,4 +1,4 @@
-// The PDF page that runs inside the document WebView. `pnpm build:pdf-web` bundles it, with
+// The PDF page that runs inside the document WebView. `node scripts/build-pdf-web.mjs` bundles it, with
 // pdf.js, into src/features/pages/pdfHtml.generated.ts, so the WebView needs no network.
 import { AnnotationMode, getDocument, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs';
 // pdf.js parses in a worker it loads from a URL; a page with no address has none to load. Bundled

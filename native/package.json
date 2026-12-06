@@ -10,9 +10,8 @@
     "android": "expo run:android --port ${RCT_METRO_PORT:-8137}",
     "prebuild": "expo prebuild --clean",
     "test": "vitest run",
-    "typecheck": "node ../node_modules/@typescript/native/bin/tsc --noEmit && node ../node_modules/@typescript/native/bin/tsc --noEmit -p terminal-web && node ../node_modules/@typescript/native/bin/tsc --noEmit -p pdf-web",
-    "build:terminal-web": "node scripts/build-terminal-web.mjs",
-    "build:pdf-web": "node scripts/build-pdf-web.mjs"
+    "typecheck": "node ../node_modules/@typescript/native/bin/tsc --noEmit && node ../node_modules/@typescript/native/bin/tsc --noEmit -p terminal-web",
+    "build:terminal-web": "node scripts/build-terminal-web.mjs"
   },
   "dependencies": {
     "@assistant-ui/react-native": "0.1.50",

@@ -1,6 +1,6 @@
 // Bundles pdf-web/page.ts (pdf.js and its parser) into one HTML string that the
 // document WebView loads with no network access. Run after changing the page or
-// upgrading pdfjs-dist: `pnpm build:pdf-web`.
+// upgrading pdfjs-dist: `node scripts/build-pdf-web.mjs`.
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 

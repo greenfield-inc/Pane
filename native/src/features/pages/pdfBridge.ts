@@ -1,6 +1,6 @@
 /**
  * Messages between the native screen and the PDF page inside the document WebView. The page lives
- * in `native/pdf-web/` and is bundled into `pdfHtml.generated.ts` by `pnpm build:pdf-web`.
+ * in `native/pdf-web/` and is bundled into `pdfHtml.generated.ts` by `node scripts/build-pdf-web.mjs`.
  */
 
 /** Native → page. */
