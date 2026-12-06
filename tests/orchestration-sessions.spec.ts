@@ -3899,7 +3899,7 @@ test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves
   await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')))).toBe(true);
 });
 
-test('T-88: a Session\'s approvals open newest first, and the column moves on to the next after each Send until all caught up', async ({ page }, testInfo) => {
+test('T-88: a Session\'s approvals open newest first, and the column moves on to the next after each Send, then closes with a toast (T-156)', async ({ page }, testInfo) => {
   const approvals = sessionApprovalsSnapshot();
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
@@ -3950,17 +3950,16 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   await expect.poll(answers).toHaveLength(3);
   await emit({ ...waiting, items: [{ ...realUse, state: 'sent', answerSummary: 'Copy to dev' }, { ...q20, state: 'answered' }, { ...q21, state: 'answered' }], queue: [] });
 
-  // None left: all caught up, with Undo and the way back focused.
-  const caughtUp = page.getByTestId('approval-caught-up');
-  await expect(caughtUp).toContainText('All caught up');
-  await expect(caughtUp).toContainText('Sent “Copy to dev” to Plan demo');
-  await expect(caughtUp.getByTestId('approval-caught-up-close')).toBeFocused();
-  await page.screenshot({ path: testInfo.outputPath('t88-06-session-all-caught-up.png') });
+  // None left: the column closes, back to what it covered, and a toast says what was sent (T-156).
+  await expect(split).toHaveCount(0);
+  await expect(page.getByTestId('approval-caught-up')).toHaveCount(0);
+  await expect(page.getByTestId('approval-sent-toast')).toContainText('Sent “Copy to dev” to Plan demo');
+  await page.screenshot({ path: testInfo.outputPath('t156-06-session-back-with-toast.png') });
 
-  // A new approval for the Session takes the caught-up column's place.
+  // A new approval for the Session opens its column again.
   const q22: NotifyItem = { ...q21, id: 'q22', title: 'Q-22: Ship the docs today?', createdAt: Date.now() };
   await emit({ ...waiting, items: [{ ...realUse, state: 'answered' }, q22], queue: ['q22'] });
-  await expect(split.getByTestId('approval-title')).toHaveText(q22.title);
+  await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toHaveText(q22.title);
 });
 
 /**
