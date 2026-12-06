@@ -34,7 +34,7 @@ describe('an approval from another machine opens its files here', () => {
     const read = stubRead(async (machineId) => ({ machineId, data: { kind: 'html', html: '<h1>Plan</h1>', path: '/work/bundle/plan.html' } }));
     expect(await readMachineDoc(remote, '/work/bundle/plan.html')).toEqual({ kind: 'html', html: '<h1>Plan</h1>' });
     // Only the linked path, read-only, through the read the machine already serves for its own approvals' links.
-    expect(read).toHaveBeenCalledWith('mini', 'autopilot:read-doc', ['/work/bundle/plan.html', { inline: true }]);
+    expect(read).toHaveBeenCalledWith('mini', 'autopilot:read-doc', ['/work/bundle/plan.html', { inline: true, approval: 'q7' }]);
   });
 
   it('remote reference: shows like a local file, with "on <machine>" in the header', () => {

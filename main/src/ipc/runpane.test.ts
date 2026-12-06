@@ -1,4 +1,5 @@
 import type { ProjectEnvVar } from '../../../shared/types/projectEnvVars';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import net from 'net';
 import { once } from 'events';
 import { PaneDaemonServer } from '../daemon/server';
@@ -8131,6 +8132,26 @@ describe('runpane IPC handlers', () => {
       expect(result.report).not.toHaveProperty('installId');
       expect(result.warnings ?? []).not.toContainEqual(expect.stringContaining('was not checked on this machine'));
       expect(stored.state.customState).not.toHaveProperty('agentReport.todo');
+    });
+
+    // T-181 review 2: the report's page check uses the scope of the approval the report becomes.
+    it('checks a blocked report\'s Summary page with the scope of its Session: a sibling folder there is fine, outside it is named', async () => {
+      const session = sessionWorkspacePath('sess-pages');
+      fs.mkdirSync(path.join(session, 'pages', 'q1'), { recursive: true });
+      fs.mkdirSync(path.join(session, 'pages', 'shots'), { recursive: true });
+      fs.writeFileSync(path.join(session, 'pages', 'shots', 'a.png'), 'A');
+      const page = path.join(session, 'pages', 'q1', 'summary.html');
+      fs.writeFileSync(page, '<img src="../shots/a.png">');
+      const report = async (inSession: boolean) => {
+        // SAFETY: Only recordAgentReport and approvalSession are reached by the report handler, and both are stubbed below.
+        const orchestrationSessionManager = Object.create(OrchestrationSessionManager.prototype) as OrchestrationSessionManager;
+        vi.spyOn(orchestrationSessionManager, 'recordAgentReport').mockResolvedValue([]);
+        vi.spyOn(orchestrationSessionManager, 'approvalSession').mockReturnValue(inSession ? { id: 'sess-pages', name: 'Pages', paneId: 'owner' } : undefined);
+        const registry = createRegistry(createServices({ orchestrationSessionManager }));
+        return registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Q-1: which direction?', summaryPath: page, choices: [{ label: 'A', detail: 'Builds A.', recommended: true }, { label: 'B', detail: 'Builds B.' }] }]);
+      };
+      expect(((await report(true)).warnings ?? []).join('\n')).not.toContain('shots/a.png');
+      expect((await report(false)).warnings).toContainEqual(expect.stringMatching(/^summary\.html references \.\.\/shots\/a\.png: outside/));
     });
 
     describe('--todo on the worker\'s machine (T-51, D-4)', () => {
