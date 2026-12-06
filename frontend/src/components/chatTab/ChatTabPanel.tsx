@@ -10,6 +10,7 @@ import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTa
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
 import { rejectOption } from '../../../../shared/chatTabPermissions';
 import { chatTabViewer, type ChatTabViewer } from '../../../../shared/chatTabViewer';
+import { switchMark } from '../../../../shared/switchMarks';
 import { toAssistantMessage } from '../agentChat/convertMessage';
 import type { ActiveMachine } from '../../stores/activeMachineStore';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
@@ -25,6 +26,7 @@ import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
 import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
+import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
 import { ChatQueue } from './ChatQueue';
@@ -94,6 +96,28 @@ function ScrollToLatest({ viewer, hasNewer, follow }: { viewer: ChatTabViewer; h
     requestAnimationFrame(() => viewport.getState().scrollToBottom({ behavior: 'instant' }));
   };
   return <button type="button" disabled={isAtBottom && !hasNewer} onClick={() => void jump()} className="chat-latest" aria-label="Scroll to latest message"><ArrowDown className="h-4 w-4" /></button>;
+}
+
+/**
+ * The dock (cards, status row, input) floats over the conversation, which shows through the
+ * gaps around it (T-137). The conversation pads its end by the dock's height so its last line
+ * scrolls fully above it, and the input may grow to 40% of the chat's height.
+ */
+function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const footer = footerRef.current;
+    if (!root || !footer) return;
+    const measure = () => {
+      root.style.setProperty('--chat-dock-height', `${footer.offsetHeight}px`);
+      root.style.setProperty('--chat-height', `${root.clientHeight}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    observer.observe(footer);
+    return () => observer.disconnect();
+  }, [rootRef, footerRef]);
 }
 
 interface ScrollAnchor {
@@ -239,6 +263,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const loadConversations = useCallback(() => client.conversations(panelId), [client, panelId]);
   const resumeConversation = useCallback((sessionId: string) => client.resume(panelId, sessionId), [client, panelId]);
   const messages = useMemo(() => snapshot.transcript?.messages ?? [], [snapshot.transcript?.messages]);
+  useEffect(() => { switchMark('chat:mount', { panelId }); }, [panelId]);
+  useLayoutEffect(() => { switchMark('chat:commit', { panelId, n: messages.length }); }, [panelId, messages.length]);
   const followLiveEnd = useRef<(() => void) | undefined>(undefined);
   /** The sent message's transcript ID: when the host's copy of it renders, the chat follows the live end once more. */
   const followSent = useRef<string | undefined>(undefined);
@@ -317,6 +343,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const actionsRef = useRef<HTMLDivElement>(null);
   const phone = usePhoneWidth(actionsRef);
   const footerRef = useRef<HTMLDivElement>(null);
+  useDockSize(findRootRef, footerRef);
   /** The bar's "2 queued": brings the queue into view and puts focus on its first row. */
   const showQueue = () => {
     const queue = footerRef.current?.querySelector<HTMLElement>('.chat-queue');
@@ -698,8 +725,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             onChange={event => { composerMenu.changed(event.target, PASTE_INPUTS.has('inputType' in event.nativeEvent ? String(event.nativeEvent.inputType) : '')); viewer.setDraft(event.target.value); }}
             onSelect={event => composerMenu.caretMoved(event.currentTarget)}
             onKeyDown={event => {
-              // Keys that pick an IME candidate are the input method's.
-              if (event.nativeEvent.isComposing) return;
+              // Keys that pick an IME candidate are the input method's. Safari reports the commit
+              // Enter with isComposing false and keyCode 229, as assistant-ui's own guard knows.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               // Esc ends a recording before it means anything else; the words heard go into the box.
               if (event.key === 'Escape' && dictation.phase === 'listening') {
                 event.preventDefault();
@@ -730,7 +758,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
                 void runtime.thread.composer.send();
                 return;
               }
-              composerMenu.keyDown(event);
+              if (composerMenu.keyDown(event)) return;
+              // Bullet lists: Enter continues one and Tab indents it; off a bullet, both keep their usual meaning.
+              const box = event.currentTarget;
+              const bullet = !event.altKey && !event.metaKey && !event.ctrlKey && !box.readOnly
+                ? bulletKey(box.value, box.selectionStart, box.selectionEnd, event.key, event.shiftKey) : undefined;
+              if (bullet) {
+                event.preventDefault();
+                typeBulletEdit(box, bullet);
+              }
             }}
             className="chat-input" />
           </div>
