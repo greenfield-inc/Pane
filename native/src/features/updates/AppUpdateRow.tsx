@@ -1,9 +1,8 @@
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
-import { Alert } from 'react-native';
 
 import { useTheme } from '@/theme';
-import { Icon, ListRow } from '@/ui';
+import { Icon, ListRow, toastFailure } from '@/ui';
 
 import { describeUpdateRow } from './updateRow';
 
@@ -42,8 +41,8 @@ export function AppUpdateRow() {
         title={row.title}
         subtitle={row.subtitle}
         leading={<Icon ios="arrow.clockwise.circle.fill" android="refresh" size={20} color={theme.colors.accentText} />}
-        onPress={() => void Updates.reloadAsync().catch(() => Alert.alert(
-          'Couldn\'t restart into the update',
+        onPress={() => void Updates.reloadAsync().catch(() => toastFailure(
+          'Couldn’t restart into the update',
           'Pane kept running the current version. Close Pane and open it again to use the update.',
         ))}
       />

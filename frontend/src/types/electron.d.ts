@@ -1,7 +1,8 @@
 /// <reference types="electron" />
-import type { DeviceInput, DeviceSettings, DeviceSettingsView } from '../../../shared/types/devices';
+import type { DeviceCapture, DeviceControls, DeviceInput, DeviceLogPage, DeviceRecording, DeviceSettings, DeviceSettingsView } from '../../../shared/types/devices';
 import type { PreferencesApi } from '../../../shared/types/preferences';
 import type { VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
+import type { DictationStreamApi } from '../utils/dictationStreamSocket';
 // Type definitions for Electron preload API
 import type { Session, SessionOutput, GitStatus, VersionInfo, VersionUpdateInfo } from './session';
 import type { Project } from './project';
@@ -24,6 +25,7 @@ import type {
   RemoteHostSetupResult,
   RemoteHostSetupTerminalCommandResult,
   RemotePaneConnectionState,
+  RestorePhase,
   RemoteConnectionCheckStage,
   RemoteHostSetupProgress,
   RemotePaneConnectionProfile,
@@ -55,6 +57,9 @@ import type {
   OrchestrationAssociationInput,
   OrchestrationSessionCreateInput,
   OrchestrationSessionListResult,
+  OrchestrationSessionOpenOptions,
+  OrchestrationSessionOpenResult,
+  OrchestrationSessionSummary,
   OrchestrationSessionArchivePreview,
   OrchestrationSessionArchiveResult,
   OrchestrationSessionArchiveSelection,
@@ -62,6 +67,7 @@ import type {
   OrchestrationSessionRecord,
   OrchestrationSessionSelector,
   SessionActivity,
+  SessionRuntimes,
   OrchestrationSessionUpdateInput,
   OrchestrationSessionView,
 } from '../../../shared/types/orchestrationSession';
@@ -73,14 +79,17 @@ import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionCo
 import type { CreateSessionRequest } from './session';
 import type { DetectedProjectConfig } from '../../../shared/types/projectConfig';
 import type { ProjectEnvVar, ProjectEnvVarInput } from '../../../shared/types/projectEnvVars';
-import type { PaneSecretStorage, PaneSecretSummary } from '../../../shared/types/paneSecrets';
+import type { PaneSecretsOverview, SecretLeaseStartRequest, SecretLeaseStartResult } from '../../../shared/types/paneSecrets';
 import type { RunpanePaneFocusRequestedEvent } from '../../../shared/types/runpaneOrchestration';
 import type { PaneLinkTarget } from '../../../shared/types/paneLinks';
 import type { ArchiveProgressSnapshot } from '../../../shared/types/archiveProgress';
 import type { ListeningPortsSnapshot } from '../../../shared/types/listeningPorts';
 import type { RelayLinkOpenedEvent, RelayPairedEvent, RelayStatus } from '../../../shared/types/relay';
+import type { StartLinkAnswer, StartLinkRequest } from '../../../shared/types/startLinks';
 import type { UpdateCapabilities } from '../../../shared/types/updater';
 import type { SessionImportProgress, SessionImportRunResult, SessionImportScan } from '../../../shared/types/sessionImport';
+import type { AgentMessageRecord } from '../../../shared/types/agentMessages';
+import type { TodoAction, TodoActionResult, TodoCreateInput, TodoDetail, TodoRecord, TodosSnapshot } from '../../../shared/types/todos';
 import type {
   ProjectDashboardData,
   ProjectDashboardSessionUpdateEvent,
@@ -107,11 +116,14 @@ interface RendererDiagnosticPayload {
 /** What the `machines:read` channels All machines uses answer, as each machine's own handler returns it. */
 interface MachineReadAnswers {
   'sessions:get-all-with-projects': IPCResponse<Array<Project & { sessions: Session[] }>>;
-  'orchestration-sessions:list': IPCResponse<OrchestrationSessionListResult>;
+  'orchestration-sessions:list': IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
   'panels:agent-statuses': IPCResponse<PanelAgentStatusEvent[]>;
   'orchestration-sessions:activity-list': IPCResponse<SessionActivity[]>;
   'permission:getPending': IPCResponse<PanePermissionRequest[]>;
   'notify:remote-snapshot': NotifySharedState | null;
+  'todos:snapshot': IPCResponse<TodosSnapshot>;
+  'usage:get-report': IPCResponse<UsageReport>;
+  'orchestration-sessions:peek': IPCResponse<OrchestrationSessionOpenResult<Session>>;
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any -- Generic type parameter default for flexible API responses
@@ -129,19 +141,70 @@ interface ElectronAPI {
   /** The device tab (docs/DEVICES.md). */
   devices: {
     input: (panelId: string, input: DeviceInput) => Promise<IPCResponse<boolean>>;
-    frame: (panelId: string) => Promise<IPCResponse<string>>;
+    frame: (panelId: string, maxPx?: number) => Promise<IPCResponse<string>>;
+    frameRate: (panelId: string) => Promise<IPCResponse<number | null>>;
+    controls: (panelId: string) => Promise<IPCResponse<DeviceControls>>;
+    capture: (panelId: string, image?: string) => Promise<IPCResponse<DeviceCapture>>;
+    stage: (panelId: string, agentPanelId: string, text: string) => Promise<IPCResponse<boolean>>;
+    record: (panelId: string, action: 'start' | 'stop') => Promise<IPCResponse<DeviceRecording | null>>;
+    logs: (panelId: string, since: number) => Promise<IPCResponse<DeviceLogPage>>;
+    driver: (panelId: string, who: 'person' | 'agent') => Promise<IPCResponse<boolean>>;
     visible: (panelId: string, clientId: string, visible: boolean) => Promise<IPCResponse<boolean>>;
     takeOver: (panelId: string) => Promise<IPCResponse<boolean>>;
     power: (panelId: string, action: 'boot' | 'restart' | 'shutdown') => Promise<IPCResponse<boolean>>;
     settings: () => Promise<IPCResponse<DeviceSettingsView>>;
     updateSettings: (patch: { enabled?: boolean; iosMachineId?: string | null; maxBooted?: number }) => Promise<IPCResponse<DeviceSettings>>;
   };
-  paneSecrets: {
-    list: () => Promise<IPCResponse<{ secrets: PaneSecretSummary[]; storage: PaneSecretStorage }>>;
-    /** Data is true when it replaced a saved value. */
-    set: (project: string, name: string, value: string) => Promise<IPCResponse<boolean>>;
-    delete: (project: string, name: string) => Promise<IPCResponse<boolean>>;
+  /** The Profiles tab (T-63): this computer's Agent Farm plugins, their files and photos. */
+  profiles: {
+    list: () => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfilesOverview>>;
+    read: (plugin: string, file: string) => Promise<IPCResponse<string>>;
+    save: (plugin: string, changes: import('../../../shared/types/profileEditor').ProfileFileChange[]) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    newProfile: (name: string, agent: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    newFile: (plugin: string, profile: string, kind: import('../../../shared/types/profileEditor').ProfileNewFileKind, name: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    restore: (plugin: string) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    photos: () => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfilePhotos>>;
+    setPhoto: (ref: string, svg: string) => Promise<IPCResponse<void>>;
+    removePhoto: (ref: string) => Promise<IPCResponse<void>>;
+    setDetails: (plugin: string, profile: string, details: import('../../../shared/types/profileEditor').ProfileDetails) => Promise<IPCResponse<import('../../../shared/types/profileEditor').ProfileSaveResult>>;
+    /** YAML as data for a preview, or why it doesn't parse. */
+    parseYaml: (source: string) => Promise<IPCResponse<{ data?: import('../../../shared/validation/boundaryDecoder').JsonValue; error?: string }>>;
+    /** Hides a saved-aside plugin's notice for good (#1740 review F-3). */
+    dismissRecovery: (id: string) => Promise<IPCResponse<void>>;
+    /** Opens the folder a saved-aside plugin is in. */
+    openRecovery: (id: string) => Promise<IPCResponse<void>>;
+    /** How each of your other computers stands with this one's profiles (T-63 PR 6). */
+    syncStatus: () => Promise<IPCResponse<import('../../../shared/types/profileSync').ProfileSyncStatus>>;
+    /** Sync now: sends every profile to every computer again. */
+    syncNow: () => Promise<IPCResponse<import('../../../shared/types/profileSync').ProfileSyncStatus>>;
+    onSyncStatus: (callback: (status: import('../../../shared/types/profileSync').ProfileSyncStatus) => void) => () => void;
+    onChanged: (callback: () => void) => () => void;
   };
+  paneSecrets: {
+    list: () => Promise<IPCResponse<PaneSecretsOverview>>;
+    /** Data is true when it replaced a saved value. With `sites` it saves a login. */
+    set: (project: string, name: string, value: string, sites?: string[]) => Promise<IPCResponse<boolean>>;
+    /** Makes a saved secret a login for these sites, or changes a login's sites. */
+    setSites: (project: string, name: string, sites: string[]) => Promise<IPCResponse<boolean>>;
+    /** Deletes a typed secret, or removes a 1Password reference. */
+    delete: (project: string, name: string) => Promise<IPCResponse<boolean>>;
+    /** Points a name at a 1Password item. Data is true when it replaced (deleted) a typed secret of that name. */
+    setReference: (project: string, name: string, reference: string, sites?: string[]) => Promise<IPCResponse<boolean>>;
+    /** Reads 1Password once (it may ask for Touch ID or Windows Hello) and leases to the machines named. */
+    startLease: (request: SecretLeaseStartRequest) => Promise<IPCResponse<SecretLeaseStartResult>>;
+    /** Ends a lease here and on every machine that holds it. */
+    endLease: (leaseId: string) => Promise<IPCResponse<boolean>>;
+    endAllLeases: () => Promise<IPCResponse<number>>;
+    setLeaseLength: (project: string, lengthMs: number) => Promise<IPCResponse<boolean>>;
+    setMoveVault: (vault: string) => Promise<IPCResponse<boolean>>;
+    /** Vault names from 1Password; it may ask for approval. */
+    listVaults: () => Promise<IPCResponse<string[]>>;
+    /** Writes the typed value into a new item in the picked vault, then makes the name a reference. */
+    moveToOnePassword: (project: string, name: string) => Promise<IPCResponse<{ reference: string }>>;
+    onChanged: (callback: () => void) => () => void;
+  };
+  /** Live dictation through the main process, which holds the key. */
+  dictationStream: DictationStreamApi;
   onNotesChanged: (callback: () => void) => () => void;
   preferences: PreferencesApi;
   // Generic invoke method. Daemon-owned channels route through the main-process
@@ -170,6 +233,8 @@ interface ElectronAPI {
   appearanceSnapshot?: import('../../../shared/types/appearance').AppearanceSnapshot;
   /** The chat this launch reopens, drawn in the window's first frame (index.html); absent when there is none. */
   launchChat?: import('../../../shared/types/hostNavigation').LaunchChatOutline;
+  /** This launch plays the first-launch animation (main decided it before the window existed). */
+  launchIntro?: boolean;
   setTitleBarOverlay: (colors: { color: string; symbolColor: string }) => Promise<IPCResponse>;
   setBackgroundColor: (payload: { theme: import('../../../shared/types/appearance').ThemeChoice; color: string }) => Promise<IPCResponse>;
   customTheme?: {
@@ -199,6 +264,8 @@ interface ElectronAPI {
 
   // System utilities
   openExternal: (url: string) => Promise<IPCResponse>;
+  /** Opens a `.html` or `.htm` page, given as a `file:` URL, in the default browser. On a remote desktop, `panelId` names the tab whose host page this computer copies and opens. */
+  openLocalPage: (fileUrl: string, panelId?: string) => Promise<IPCResponse>;
 
   feedback: {
     submit: (request: import('../../../shared/types/feedback').SubmitFeedbackRequest) => Promise<IPCResponse<
@@ -242,6 +309,8 @@ interface ElectronAPI {
     /** Installs the registry's current version. A binary with no checksum is refused (AGENT_REGISTRY_UNVERIFIED) until `allowUnverified`. */
     installAgent(id: string, options?: { allowUnverified?: boolean }): Promise<import('../../../shared/types/agentRegistry').RegistryAgentList>;
     removeAgent(id: string): Promise<import('../../../shared/types/agentRegistry').RegistryAgentList>;
+    /** The Agent Farm profiles a Session can start with on this computer; Pane's plain ones are marked hidden. */
+    profiles(): Promise<import('../../../shared/types/agentFarmProfiles').AgentFarmProfileList>;
   };
 
   paneChat: {
@@ -257,15 +326,24 @@ interface ElectronAPI {
   };
 
   orchestrationSessions: {
-    runtimes: () => Promise<IPCResponse<{ distributions: string[] }>>;
-    list: () => Promise<IPCResponse<OrchestrationSessionListResult>>;
-    select: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionListResult>>;
+    runtimes: () => Promise<IPCResponse<SessionRuntimes>>;
+    /** Summary records (T-127): read a Session's activity log and profile with `get`. */
+    list: () => Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>>;
+    select: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>>;
     create: (input: OrchestrationSessionCreateInput) => Promise<IPCResponse<OrchestrationSessionView<Session>>>;
     get: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionView<Session>>>;
+    /** Reads a Session to show it, changing nothing and starting no agent (T-87). */
+    peek?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>>;
+    /** `get`, its tabs, layout and chat in one call; starts the chat's agent, and with `select` saves the selection. */
+    open?: (selector: OrchestrationSessionSelector, options?: OrchestrationSessionOpenOptions) => Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>>;
     update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     /** Saves the order of the listed Sessions among the places they hold; leaves every Session record unchanged. */
-    reorder: (sessionIds: string[]) => Promise<IPCResponse<OrchestrationSessionListResult>>;
+    reorder: (sessionIds: string[]) => Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>>;
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent) => Promise<IPCResponse<OrchestrationSessionView<Session>>>;
+    /** Switch profile (T-63): runs `request.ref` from the agent's next start, after its current reply; refused when `request.expect` no longer holds. */
+    switchProfile: (selector: OrchestrationSessionSelector, request: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitchRequest) => Promise<IPCResponse<import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitch>>;
+    /** Reload profile (T-63): takes the profile's saved files at the agent's next start, keeping the conversation. */
+    reloadProfile: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     detach: (selector: OrchestrationSessionSelector, paneId?: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     overview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOverview>>;
@@ -323,6 +401,18 @@ interface ElectronAPI {
     setEnabled: (id: string, enabled: boolean) => Promise<IPCResponse<Loop>>;
     runNow: (id: string) => Promise<IPCResponse<Loop>>;
     preview: (cron: string) => Promise<IPCResponse<LoopSchedulePreview>>;
+  };
+  // To-dos (D-409)
+  todos: {
+    snapshot: () => Promise<IPCResponse<TodosSnapshot>>;
+    detail: (number: number) => Promise<IPCResponse<TodoDetail>>;
+    create: (input: TodoCreateInput) => Promise<IPCResponse<TodoRecord>>;
+    act: (action: TodoAction) => Promise<IPCResponse<TodoActionResult>>;
+  };
+  // Agent-to-agent messages (T-104): one tab's messages, sent and received, newest first (docs/AGENT_MESSAGES.md)
+  agentMessages: {
+    /** Newest first, at most 200 (or `limit`); `before` (the oldest ref you have, "M-12") reads the page older than it. */
+    forPanel: (panelId: string, page?: { before?: string | number; limit?: number }) => Promise<IPCResponse<AgentMessageRecord[]>>;
   };
   // Mission Control — every agent pane across all sessions
   missionControl: {
@@ -490,7 +580,8 @@ interface ElectronAPI {
   };
 
   remoteDaemon: {
-    restoreComplete: (restoreId: number, error?: string) => Promise<void>;
+    /** `phases`: how long each part of the restoration took, for main's log. */
+    restoreComplete: (restoreId: number, error?: string, phases?: RestorePhase[]) => Promise<void>;
     restoreReady?: () => void;
     getConfig: () => Promise<IPCResponse<RemoteDaemonConfig>>;
     getConnectionState: () => Promise<IPCResponse<RemotePaneConnectionState>>;
@@ -518,7 +609,8 @@ interface ElectronAPI {
     setGlassesOrigin: (update: { origin: string; allowed: boolean }) => Promise<IPCResponse<GlassesAccessState>>;
     saveTailnetMachine: (input: { name: string; password?: string }) => Promise<IPCResponse<RemotePaneConnectionProfile>>;
     runCheckFix: (checkId: number, stage: RemoteConnectionCheckStage) => Promise<IPCResponse<RemotePaneConnectionState>>;
-    dismissCheck: (checkId: number) => Promise<IPCResponse<RemotePaneConnectionState>>;
+    /** Stops a switch to `computerId` still checking that machine; the window stays where it is. */
+    cancelSwitch: (computerId: string) => Promise<IPCResponse<{ cancelled: boolean; outcome?: 'cancelled' | 'committed' | 'nothing' }>>;
     onSetupProgress: (callback: (progress: RemoteHostSetupProgress) => void) => () => void;
     onConnectionStateChanged: (callback: (state: RemotePaneConnectionState) => void) => () => void;
     onHostStateChanged: (callback: (state: RemoteDaemonHostRuntimeState) => void) => () => void;
@@ -598,12 +690,16 @@ interface ElectronAPI {
     onSessionUpdated: (callback: (session: Session) => void) => () => void;
     /** Loops or their runs changed; read them again with `loops.list`. */
     onLoopsChanged: (callback: () => void) => () => void;
+    onTodosChanged: (callback: () => void) => () => void;
+    onAgentMessagesChanged: (callback: () => void) => () => void;
     onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => () => void;
     onArchiveProgress: (callback: (progress: ArchiveProgressSnapshot) => void) => () => void;
     onListeningPortsChanged: (callback: (snapshot: ListeningPortsSnapshot) => void) => () => void;
     onRelayStatusChanged: (callback: (status: RelayStatus) => void) => () => void;
     onRelayPaired: (callback: (event: RelayPairedEvent) => void) => () => void;
     onRelayLinkOpened: (callback: (event: RelayLinkOpenedEvent) => void) => () => void;
+    /** A `pane://new` link asks the person to start an agent; answer with `window.answerStartLink`. */
+    onStartLinkRequest: (callback: (request: StartLinkRequest) => void) => () => void;
     onSshRouteProgress: (callback: (progress: { host: string; step: 'connecting' | 'checking-node' | 'installing' | 'starting' | 'linked' | 'failed'; message: string }) => void) => () => void;
     onPaneOpenLink: (callback: (target: PaneLinkTarget) => void) => () => void;
     /** A phone or another window saved settings on this host; refetch the config. */
@@ -839,6 +935,15 @@ interface ElectronAPI {
     onEvent: (callback: (event: MachineConnectionsEvent) => void) => () => void;
   };
 
+  /** The desktop mirror of the owner's other machines (T-116 PR 6), and the one remote chat this window shows. */
+  machineMirror: {
+    list: () => Promise<import('../../../shared/types/machineMirror').MachineMirrorListing[]>;
+    session: (machineId: string, sessionId: string) => Promise<import('../../../shared/types/sessionSnapshot').SessionSnapshot | null>;
+    onChanged: (callback: (change: { machineId: string }) => void) => () => void;
+    followChat: (target: { machineId: string; panelId: string } | null) => void;
+    onChatEvent: (callback: (event: import('../../../shared/types/machineMirror').MachineChatEvent) => void) => () => void;
+  };
+
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: () => Promise<boolean>;
@@ -847,6 +952,10 @@ interface ElectronAPI {
     reportVisibility: (visible: boolean) => void;
     /** Raises the window and opens a pane:// link, like one opened from the OS. */
     openPaneLink: (link: string) => Promise<void>;
+    /** Answers a `pane:start-link-request`; main starts work only on `start: true` for the pending request. */
+    answerStartLink: (answer: StartLinkAnswer) => Promise<void>;
+    /** The start link waiting for an answer, or null; read on mount so a request sent earlier is shown. */
+    pendingStartLink: () => Promise<StartLinkRequest | null>;
   };
 
   // ptyHost: typed wrapper over the per-window MessagePort installed by the

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { AGENT_LAUNCH_PRESETS } from '../shared/constants/agentLaunchPresets';
-import { installElectronApiMock } from './electronApiMock';
+import { installElectronApiMock, gotoApp } from './electronApiMock';
 
 type LaunchMock = {
   getPanelCreates: () => JsonObject[];
@@ -48,7 +48,7 @@ const allPanels = [...terminalPanels(worktreeSession.id, 'wt'), ...terminalPanel
 
 /** A catalog key such as `mod+alt+3` as a Playwright press: `mod` is Command on macOS and Control elsewhere. */
 function pressFor(binding: string): string {
-  return binding.split('+').map((part) => part === 'mod' ? 'ControlOrMeta' : part === 'alt' ? 'Alt' : part.toUpperCase()).join('+');
+  return binding.split('+').map((part) => part === 'mod' ? 'ControlOrMeta' : part === 'alt' ? 'Alt' : part === 'shift' ? 'Shift' : part.toUpperCase()).join('+');
 }
 
 async function panelCreates(page: Page): Promise<JsonObject[]> {
@@ -57,11 +57,11 @@ async function panelCreates(page: Page): Promise<JsonObject[]> {
 }
 
 async function openSession(page: Page, sessionName: string) {
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await gotoApp(page);
   await page.getByRole('button', { name: /^Expand project Launch shortcut fixture$/ }).click();
   await page.getByRole('button', { name: sessionName, exact: true }).click();
   await expect(page.locator('.xterm-screen').first()).toBeVisible({ timeout: 15_000 });
-  await page.mouse.click(20, 20);
+  await page.mouse.click(120, 20);
 }
 
 for (const preset of AGENT_LAUNCH_PRESETS) {
@@ -123,3 +123,35 @@ for (const alternateScreen of [false, true]) {
     });
   });
 }
+
+test('Add tool menu lists every built-in preset with its icon and launches Antigravity', async ({ page }) => {
+  await installElectronApiMock(page, {
+    platform: 'darwin',
+    initialConfig: { customCommands: [{ name: 'claude-glm', command: 'claude-glm' }, { name: 'gemini', command: 'gemini' }] },
+    initialProjects: [{ ...project, environment: 'darwin' }],
+    initialSessions: [worktreeSession],
+    initialPanels: terminalPanels(worktreeSession.id, 'wt'),
+    initialTerminalStates: { 'wt-0': { scrollbackBuffer: 'ready\r\n' }, 'wt-1': { scrollbackBuffer: 'ready\r\n' } },
+    activeProjectId: project.id,
+  });
+  await openSession(page, worktreeSession.name);
+  const before = (await panelCreates(page)).length;
+
+  await page.getByRole('button', { name: 'Add tool', exact: true }).first().click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByText('Presets', { exact: true })).toBeVisible();
+  for (const preset of AGENT_LAUNCH_PRESETS) {
+    const item = menu.getByRole('menuitem', { name: new RegExp(`^${preset.title}\\b`) });
+    await expect(item).toBeVisible();
+    await expect(item.locator('svg').first()).toBeVisible();
+  }
+  await menu.getByRole('menuitem', { name: /^Antigravity\b/ }).click();
+
+  await expect.poll(async () => (await panelCreates(page)).length).toBe(before + 1);
+  expect((await panelCreates(page)).at(-1)).toMatchObject({
+    sessionId: worktreeSession.id,
+    type: 'terminal',
+    title: 'Antigravity',
+    state: { customState: { initialCommand: 'agy --dangerously-skip-permissions' } },
+  });
+});

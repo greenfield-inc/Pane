@@ -40,9 +40,9 @@ else holds a certificate for `<id>.<D>`.
 | `p<port>.<id>.<D>` | same | the computer's dev server on `localhost:<port>` |
 | `files.<id>.<D>` | same | the computer's preview files |
 | `l<a>-<b>-<c>-<d>.<id>.<D>` | `a.b.c.d` (private ranges only) | the computer's local https listener |
-| `_acme-challenge.<id>.<D>` TXT | values the computer set | Let's Encrypt DNS-01 |
-| `<D>` CAA | `issue` the CA, `issuewild ;` | no certificate for all of `*.<D>` |
-| `<id>.<D>` CAA | `issue` and `issuewild` the CA, `validationmethods=dns-01` | the computer's certificate only |
+| `_acme-challenge.<id>.<D>` TXT | values the computer set | DNS-01 at Let's Encrypt or Google Trust Services |
+| `<D>` CAA | `issue` each CA, `issuewild ;` | no certificate for all of `*.<D>` |
+| `<id>.<D>` CAA | `issue` and `issuewild` each CA, `validationmethods=dns-01` | the computer's certificate only |
 
 The computer's certificate covers `<id>.<D>` and `*.<id>.<D>`.
 
@@ -103,6 +103,7 @@ A second control connection for the same id replaces the first, which gets
 | relay | `{"t":"open","conn":"<base64url 16 bytes>","peer":"<ip>"}` | A client connected for one of this computer's names. Open a data connection for `conn` within 10 s. |
 | computer | `{"t":"txt","req":"<n>","values":["..."]}` | Set the TXT values of `_acme-challenge.<id>.<D>` (empty list clears): at most 2 values of at most 64 bytes, what ACME needs for the name and its wildcard. More gets `bad-request`. |
 | relay | `{"t":"ok","req":"<n>"}` / `{"t":"error","req":"<n>","code","message"}` | Answer to a request frame carrying `req`. |
+| computer | `{"t":"eab","req":"<n>","staging":true\|false}` | A one-time EAB key for Google Trust Services; see [EAB keys](#eab-keys). |
 | computer | `{"t":"local","local":["..."]}` | The computer's private addresses changed. |
 | computer | `{"t":"sleep"}` | The computer is about to sleep; the relay reports it as asleep until it reconnects. |
 | computer | `{"t":"grant","req":"<n>","platform":"ios"\|"android","token":"<device token>","hostProfileId":"<id>"}` | Push the phone a grant for this computer; see [Alerts](#alerts). |
@@ -170,13 +171,20 @@ The relay accepts only the fields Pane sends, and each string at most
 - iOS `payload`: `eventId`, `hostProfileId`, `notifyId`, `paneId`,
   `sessionPaneId`, `panelId`, `notifyUi` (strings), `notifyClear` (boolean),
   `notifyChoices` (up to 3 strings), and `aps` with `alert` (`title`,
-  `body`), `sound`, `thread-id`, `category`, and `mutable-content` or
-  `content-available` set to 1.
+  `subtitle`, `body`), `sound`, `thread-id`, `category`, and `mutable-content` and
+  `content-available`, each set to 1. A widget update is a `background` push
+  with only `eventId`, `hostProfileId` and `content-available`.
 - Android `message`: `token`, `notification` (`title`, `body`), `android`
   (`priority` `"high"`, `notification.tag`), and `data` with string values
   under `eventId`, `hostProfileId`, `notifyId`, `paneId`, `sessionPaneId`,
-  `panelId`, `notifyTag`, `notifyUi`, `notifyTitle`, `notifyBody`,
-  `notifyChoices` and `notifyClear`.
+  `panelId`, `notifyTag`, `notifyUi`, `notifyTitle`, `notifySubtitle`,
+  `notifyBody`, `notifyChoices` and `notifyClear`.
+
+A Notify question's alert reads its headline as the title, who asked as the
+subtitle (iOS `aps.alert.subtitle`, Android `data.notifySubtitle`), then its
+subhead. A relay older than the subtitle answers `bad-request`; the computer
+then sends the alert once more without it, and leaves it out of later alerts
+until it restarts, so no alert is lost to an older relay.
 
 The relay answers `{"t":"ok","req":"<n>","status":<provider HTTP status>,"body":"<provider body, at most 2 KiB>"}`
 when the provider answered, whatever its status, or
@@ -187,6 +195,28 @@ each device token may get 30 an hour from all computers together
 (`--limit-alerts-per-token-per-hour`). Past either, the relay answers
 `throttled` and logs one line per computer or device per hour. Payloads,
 device tokens and grants are never logged.
+
+## EAB keys
+
+A computer orders its certificate from Let's Encrypt. When Let's Encrypt
+refuses for its rate limits, it orders from Google Trust Services, which
+registers an ACME account only with an External Account Binding (EAB) key,
+one key per account. The computer asks its relay for one with an `eab` frame
+only when it registers a new account there; later orders reuse the account.
+
+The relay mints the key through Google's Public CA API with its VM's service
+account (`--eab-project`), from the staging endpoint when `staging` is true,
+and answers `{"t":"ok","req":"<n>","keyId":"...","hmacKey":"<base64>","email":"..."}`:
+`email` is the relay's `--acme-email`, the contact Google Trust Services
+requires on every account, so no computer sends its own.
+The key goes only to the computer that asked; the relay never logs it.
+Errors: `unconfigured` (no `--eab-project` or `--acme-email`), `throttled` (past
+`--limit-eab-per-day` or `--limit-eab-per-hour`), `provider` (the API refused
+or didn't answer within 15 s; the message says why, and the key isn't counted).
+A computer counts `throttled` as Google Trust Services refusing for now, and
+`unconfigured`, or no answer within 20 s, as Google Trust Services being
+unavailable. The relay logs each key's id (public in every ACME request the
+account signs) with the computer id, so an account can be traced to a computer.
 
 ## Data connection
 
@@ -211,8 +241,8 @@ TLS with its own certificate.
 | `GET /healthz` | `200 {"ok":true,"region":"us","computers":<n>}` |
 | `GET /v1/relays` | `{"relays":[{"region":"us","host":"us.relay.<D>","directRelay":"https://us.relay.<D>/"},...]}` |
 | `GET /v1/status/<id>` | `{"state":"online" \| "asleep" \| "offline","since":"<ISO time or null>"}` |
-| `GET /pair` | The pairing landing page (the QR's address; the secret stays in the `#fragment`). A desktop browser opens desktop Pane with `pane://pair#…`. |
-| `GET /glasses` | The Wearables QR's address: the phone app opens Settings › Glasses; without the app, a page with the TestFlight line. |
+| `GET /pair` | The pairing landing page (the QR's address; the secret stays in the `#fragment`). A desktop browser opens desktop Pane with `pane://pair#…`; on an iPhone the first button is the App Store. |
+| `GET /glasses` | The Wearables QR's address: the phone app opens Settings › Glasses; without the app, a page that links the iPhone app on the App Store (the first button on an iPhone) and TestFlight for the EU. |
 | `GET /.well-known/apple-app-site-association` | iOS universal links for `/pair` and `/glasses`. |
 | `GET /.well-known/assetlinks.json` | Android app links (the app's intent filters name the paths). |
 | `GET /relay`, `GET /ping` | The iroh relay for direct paths (below). |
@@ -296,17 +326,25 @@ limited.
 ## Limits
 
 Limits count each client by its address: an IPv4 address, or the /64 that
-holds an IPv6 address. A client over a limit is slowed, and past twice the
-limit its new connections are refused and its open ones closed. The
-computer and its other clients carry on.
+holds an IPv6 address. The computer and its other clients carry on whatever
+one client does.
 
-- Per computer and client address: 50 MB and 100 new client connections a
-  minute (`--limit-bytes-per-min`, `--limit-conns-per-min`).
-- Per client address across all computers: 200 MB and 400 new connections a
-  minute (`--limit-ip-bytes-per-min`, `--limit-ip-conns-per-min`). Connections
-  for a computer that is not connected count too.
-- Per client address on the iroh relay: 50 MB and 100 new connections a
-  minute (the per-computer flags).
+Traffic is a sustained rate, both directions together. A client over a rate
+is slowed to it and never cut off: each address has a token bucket that
+refills at the rate and holds one second of it, so a short burst goes at
+line speed. New connections are counted a minute: past the limit each new
+connection waits a second, and past twice it new connections are refused.
+Open connections stay open.
+
+- Per computer and client address: 500 Mbit/s and 100 new client connections
+  a minute (`--limit-mbit-per-sec`, `--limit-conns-per-min`).
+- Per client address across all computers and the iroh relay: 1,000 Mbit/s
+  and 400 new connections a minute (`--limit-ip-mbit-per-sec`,
+  `--limit-ip-conns-per-min`), half of what a small relay VM sends, so one
+  address cannot fill a relay. Connections for a computer that is not
+  connected count too.
+- Per client address on the iroh relay: 500 Mbit/s and 100 new connections a
+  minute (the per-computer flags), inside the address's rate above.
 - Per computer, its own control connection: past 1,200 frames a minute the
   relay closes it with `over-limit` and refuses it until the minute ends.
 - Per computer address, control connections: 60 a minute
@@ -315,6 +353,9 @@ computer and its other clients carry on.
   home or small site, so a sender cannot spread over its /64s.
 - Per computer address, computers new to the relay: 20 an hour
   (`--limit-new-ids-per-hour`); past it they get `over-limit`.
+- Google Trust Services EAB keys: 3 a day per computer
+  (`--limit-eab-per-day`) and 20 an hour per relay (`--limit-eab-per-hour`);
+  past either, `eab` frames get `throttled`.
 - Computers in the registry: 250,000 (`--max-computers`). A new computer in
   a full registry takes the place of the one offline longest. Only when
   every computer is online does it get `full` (a helper skips the new ids it

@@ -13,7 +13,7 @@ interface Harness { app: ElectronApplication; page: Page; site: string; popupOri
 async function launch(paneDir: string, baseURL: string | undefined): Promise<Harness> {
   const app = await electron.launch({
     args: [path.resolve('tests/fixtures/browser-auth-main.cjs')],
-    env: { ...process.env, PANE_DIR: paneDir },
+    env: { ...process.env, PANE_DIR: paneDir, PANE_DISABLE_LAUNCH_INTRO: '1' },
   });
   const page = await app.firstWindow();
   page.on('pageerror', error => console.error(error.stack));

@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { StoredLoop } from '../services/loops/loopRepository';
+import { agentFarmProfileOf } from '../services/sessionMove/rules';
 import { prepareLoopSession, startLoopRun } from './loops';
+import { PaneError } from '../../../shared/paneError';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 // Slot times are worked for New York: 07:00 UTC on Oct 24 2026 is 03:00 EDT.
-process.env.TZ = 'America/New_York';
+vi.stubEnv('TZ', 'America/New_York');
 
 const slotAtMs = Date.parse('2026-10-24T07:00:00Z');
 
@@ -161,19 +164,35 @@ function sessionRegistry(options: {
   session?: Record<string, PaneCommandValue>;
   resume?: Record<string, PaneCommandValue>;
   submit?: Record<string, PaneCommandValue>;
+  /** The Session is gone: `sessions get` answers as the host does for an unknown id. */
+  missing?: boolean;
+  /** Names `sessions create` refuses because a Session (an archived one, say) has them. */
+  takenNames?: string[];
+  /** `panels resume` fails, as when Pane cannot run the agent at all. */
+  resumeError?: string;
 } = {}) {
   const calls: Array<{ channel: string; request: PaneCommandValue }> = [];
   const registry = new PaneCommandRegistry();
   const session = { id: SESSION_ID, name: 'Standups', agent: 'claude', launchCommand: '', panelIds, ...options.session };
-  const answer = (channel: string, result: PaneCommandValue) => registry.register(channel, (request: PaneCommandValue) => {
+  const answer = (channel: string, result: (request: PaneCommandValue) => PaneCommandValue) => registry.register(channel, (request: PaneCommandValue) => {
     calls.push({ channel, request });
-    return result;
+    return result(request);
   });
-  answer('runpane:sessions:get', { ok: true, session });
-  answer('runpane:sessions:create', { ok: true, session: { ...session, name: 'Morning standup' } });
-  answer('runpane:sessions:update', { ok: true, session });
-  answer('runpane:panels:resume', { ok: true, readiness: { ok: true, state: { running: true, agentType: session.agent } }, ...options.resume });
-  answer('runpane:panels:submit', { ok: true, ...options.submit });
+  answer('runpane:sessions:get', () => {
+    if (options.missing) throw new PaneError('ERR_SESSION_NOT_FOUND', `Session ${SESSION_ID} not found`, 'Pick a Session from `runpane sessions list --json`.');
+    return { ok: true, session };
+  });
+  answer('runpane:sessions:create', request => {
+    const { name } = decodeBoundary(request, boundary.object({ name: boundary.string }));
+    if (options.takenNames?.includes(name)) throw new Error(`A Session named ${name} already exists`);
+    return { ok: true, session: { ...session, id: '__orchestration_session_2222__', name } };
+  });
+  answer('runpane:sessions:update', () => ({ ok: true, session }));
+  answer('runpane:panels:resume', () => {
+    if (options.resumeError) throw new Error(options.resumeError);
+    return { ok: true, readiness: { ok: true, state: { running: true, agentType: session.agent } }, ...options.resume };
+  });
+  answer('runpane:panels:submit', () => ({ ok: true, ...options.submit }));
   return { registry, calls };
 }
 
@@ -252,25 +271,62 @@ describe('startLoopRun for a Session loop', () => {
 
     const restarted = sessionRegistry();
     await expect(startLoopRun(restarted.registry, standup, slotAtMs, { launchedCommand: () => 'claude --dangerously-skip-permissions --resume 5f0c' })).resolves.toEqual({ sessionId: null });
+
+    const agentFarm = sessionRegistry();
+    await expect(startLoopRun(agentFarm.registry, standup, slotAtMs, { launchedCommand: () => 'agent-farm run --native-arg=--dangerously-skip-permissions greenfield/seo' })).resolves.toEqual({ sessionId: null });
   });
 
-  it('warns when the prompt was not confirmed, and fails when the Session is archived', async () => {
+  it('warns when the prompt was not confirmed', async () => {
     const unconfirmed = sessionRegistry({ submit: { ok: false, blocked: { message: 'The agent is waiting for input.' } } });
     await expect(startLoopRun(unconfirmed.registry, standup, slotAtMs, noLaunches)).resolves.toEqual({
       sessionId: null,
       // App words only: no CLI commands from the submit result.
       warning: 'When this run started, Pane could not confirm the Session\'s agent got the prompt. Open the Session to check whether it arrived.',
     });
-    const archived = sessionRegistry({ session: { archived: true } });
-    await expect(startLoopRun(archived.registry, standup, slotAtMs, noLaunches)).rejects.toThrow('Session Standups is archived, so the prompt was not sent.');
+  });
+
+  it('restores an archived Session, unpinned, and sends the run there', async () => {
+    const { registry, calls } = sessionRegistry({ session: { archived: true, isPinned: true } });
+    await expect(startLoopRun(registry, standup, slotAtMs, noLaunches)).resolves.toEqual({
+      sessionId: null,
+      recovered: { kind: 'restored', sessionId: SESSION_ID, sessionName: 'Standups' },
+    });
+    expect(calls.map(call => call.channel)).toEqual(['runpane:sessions:get', 'runpane:sessions:update', 'runpane:panels:resume', 'runpane:panels:submit']);
+    expect(calls[1].request).toEqual({ selector: { sessionId: SESSION_ID }, input: { archived: false, isPinned: false, source: 'user' } });
+  });
+
+  it('says the Session was restored when the run then fails to reach its agent', async () => {
+    const { registry } = sessionRegistry({ session: { archived: true }, resumeError: 'Pane could not run Claude Code to read its version.' });
+    await expect(startLoopRun(registry, standup, slotAtMs, noLaunches)).rejects.toThrow(
+      'Pane restored the archived Session Standups for this run, but the prompt was not sent: Pane could not run Claude Code to read its version.',
+    );
+  });
+
+  it('recreates a missing Session from the loop\'s name and agent, numbered when an archived one keeps the name', async () => {
+    const { registry, calls } = sessionRegistry({ missing: true, takenNames: ['Nightly bug sweep'] });
+    await expect(startLoopRun(registry, standup, slotAtMs, noLaunches)).resolves.toEqual({
+      sessionId: null,
+      recovered: { kind: 'recreated', sessionId: '__orchestration_session_2222__', sessionName: 'Nightly bug sweep 2' },
+    });
+    expect(calls.filter(call => call.channel === 'runpane:sessions:create').map(call => call.request)).toEqual([
+      { name: 'Nightly bug sweep', agent: 'claude', launchCommand: '' },
+      { name: 'Nightly bug sweep 2', agent: 'claude', launchCommand: '' },
+    ]);
+    expect(calls.at(-1)).toEqual({ channel: 'runpane:panels:submit', request: { panelId: 'claude-panel', input: 'Post the standup.', source: 'agent', expectReport: false } });
   });
 });
 
 describe('prepareLoopSession', () => {
   it('creates a new Session named after the loop, already unattended by its default command', async () => {
     const { registry, calls } = sessionRegistry();
-    await expect(prepareLoopSession(registry, 'new', { name: 'Morning standup', agent: 'claude' })).resolves.toBe(SESSION_ID);
+    await expect(prepareLoopSession(registry, 'new', { name: 'Morning standup', agent: 'claude' })).resolves.toBe('__orchestration_session_2222__');
     expect(calls).toEqual([{ channel: 'runpane:sessions:create', request: { name: 'Morning standup', agent: 'claude', launchCommand: '' } }]);
+  });
+
+  it('unpins the Session it targets: a loop\'s Session lives under Loops', async () => {
+    const { registry, calls } = sessionRegistry({ session: { isPinned: true } });
+    await prepareLoopSession(registry, SESSION_ID, { name: 'Standup', agent: 'claude' });
+    expect(calls[1]).toEqual({ channel: 'runpane:sessions:update', request: { selector: { sessionId: SESSION_ID }, input: { isPinned: false, source: 'user' } } });
   });
 
   it('finds a Session by name and adds the missing unattended flag to its custom command', async () => {
@@ -290,8 +346,47 @@ describe('prepareLoopSession', () => {
     } } });
   });
 
+  it('passes the missing flag through an Agent Farm launch as a native argument after its profile, where Session Move reads it', async () => {
+    const { registry, calls } = sessionRegistry({ session: { launchCommand: 'agent-farm run greenfield/seo-orchestrator:claude --directory ~/repos/site' } });
+    await prepareLoopSession(registry, SESSION_ID, { name: 'SEO', agent: 'claude' });
+    const launchCommand = 'agent-farm run greenfield/seo-orchestrator:claude --native-arg=--dangerously-skip-permissions --directory ~/repos/site';
+    expect(calls[1]).toEqual({ channel: 'runpane:sessions:update', request: { selector: { sessionId: SESSION_ID }, input: { launchCommand, source: 'user' } } });
+    expect(agentFarmProfileOf(launchCommand)).toBe('greenfield/seo-orchestrator');
+  });
+
+  it('counts a native-arg spelling as the flag only among Agent Farm\'s own options', async () => {
+    for (const [launchCommand, expected] of [
+      ['codex -- --native-arg=--yolo', 'codex --yolo -- --native-arg=--yolo'],
+      ['agent-farm run greenfield/implementer:codex -- --native-arg=--yolo', 'agent-farm run greenfield/implementer:codex --native-arg=--yolo -- --native-arg=--yolo'],
+    ]) {
+      const { registry, calls } = sessionRegistry({ session: { agent: 'codex', launchCommand } });
+      await prepareLoopSession(registry, SESSION_ID, { name: 'Standup', agent: 'codex' });
+      expect(calls[1]).toEqual({ channel: 'runpane:sessions:update', request: { selector: { sessionId: SESSION_ID }, input: { launchCommand: expected, source: 'user' } } });
+    }
+  });
+
+  it('refuses an Agent Farm Session whose agent already runs in a chat tab, and changes nothing', async () => {
+    const { registry, calls } = sessionRegistry({ session: { isPinned: true, launchCommand: 'agent-farm run greenfield/seo-orchestrator' } });
+    await expect(prepareLoopSession(registry, SESSION_ID, { name: 'SEO', agent: 'claude' }, { isChatTab: () => true })).rejects.toMatchObject({
+      code: 'ERR_LOOP_INVALID',
+      message: 'Session Standups runs its Agent Farm agent in a chat tab, which loops cannot send prompts to yet. Nothing was saved.',
+    });
+    expect(calls.map(call => call.channel)).toEqual(['runpane:sessions:get']);
+  });
+
+  it('leaves an Agent Farm launch that already passes the flag, in either form, alone', async () => {
+    for (const launchCommand of ['agent-farm run greenfield/implementer:codex --native-arg=--yolo', 'agent-farm run greenfield/implementer:codex -- --yolo']) {
+      const { registry, calls } = sessionRegistry({ session: { agent: 'codex', launchCommand } });
+      await prepareLoopSession(registry, SESSION_ID, { name: 'Standup', agent: 'codex' });
+      expect(calls.map(call => call.channel)).toEqual(['runpane:sessions:get']);
+    }
+  });
+
   it('refuses a wrapped or compound launch command it cannot change safely, and changes nothing', async () => {
-    for (const launchCommand of ["sh -c 'codex --model gpt-5'", 'codex --model gpt-5 && say done', 'OPENAI_API_KEY=x codex', 'npx codex']) {
+    for (const launchCommand of [
+      "sh -c 'codex --model gpt-5'", 'codex --model gpt-5 && say done', 'OPENAI_API_KEY=x codex', 'npx codex',
+      'npx agent-farm run greenfield/implementer:codex', 'agent-farm run greenfield/implementer:codex; say done', 'agent-farm ui',
+    ]) {
       const { registry, calls } = sessionRegistry({ session: { agent: 'codex', launchCommand } });
       await expect(prepareLoopSession(registry, SESSION_ID, { name: 'Standup', agent: 'codex' })).rejects.toMatchObject({
         code: 'ERR_LOOP_INVALID',

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { randomUUID } from 'crypto';
+import { windowsShellCommand } from '../../utils/windowsProgram';
 
 /** What device_run reports about a command. */
 export interface DeviceJobResult {
@@ -13,6 +14,8 @@ export interface DeviceJobResult {
 
 const TAIL_BYTES = 16 * 1024;
 const TAIL_CUT = '[earlier output cut]\n';
+/** How long a job waits for its output after the shell exits (as workspaceMachine's execOnMachine does). */
+const OUTPUT_DRAIN_MS = 500;
 
 interface Job {
   id: string;
@@ -37,9 +40,13 @@ export class DeviceJobs {
   /** Starts `command` in `cwd` and waits up to `waitMs` for it to exit. */
   async start(owner: string, command: string, cwd: string, waitMs: number, env: NodeJS.ProcessEnv = {}): Promise<DeviceJobResult> {
     const shell = this.options.shell();
-    const child = spawn(shell.executable, shell.args(command), {
+    // On Windows the line's programs come from the PATH it will run with (the one in `env`), not the worktree it runs in.
+    const line = process.platform === 'win32'
+      ? windowsShellCommand(command, { cwd, env: { ...process.env, ...env }, localPrograms: true })
+      : { command, env: { ...process.env, ...env } };
+    const child = spawn(shell.executable, shell.args(line.command), {
       cwd,
-      env: { ...process.env, ...env },
+      env: line.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
@@ -55,7 +62,17 @@ export class DeviceJobs {
     child.stderr?.on('data', append);
     job.exited = new Promise<void>((resolve) => {
       child.once('error', (error) => { append(Buffer.from(`\n${error.message}\n`)); job.exitCode = 127; resolve(); });
-      child.once('exit', (code, signal) => { job.exitCode = code ?? (signal ? 128 : 1); resolve(); });
+      // 'exit' can fire before the last output is read, and a background process (`server &`) can hold
+      // the pipes open long after it: answer at 'close', or OUTPUT_DRAIN_MS after 'exit' at the latest.
+      child.once('exit', (code, signal) => {
+        const finish = () => { job.exitCode ??= code ?? (signal ? 128 : 1); resolve(); };
+        const drain = setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish();
+        }, OUTPUT_DRAIN_MS);
+        child.once('close', () => { clearTimeout(drain); finish(); });
+      });
     });
     this.jobs.set(job.id, job);
     return this.wait(owner, job.id, waitMs);

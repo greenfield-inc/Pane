@@ -4,6 +4,8 @@ import type { DiffScope } from './gitDiff';
 import { boundary, decodeOptionalBoundary } from '../validation/boundaryDecoder';
 import type { BoundaryCursor, BoundarySchema } from '../validation/boundaryDecoder';
 import type { ConfiguredAgentId } from '../agents';
+import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
+import type { DeviceDriver } from './devices';
 
 /**
  * Panel and session types for Pane.
@@ -56,7 +58,64 @@ export interface TerminalAgentReport {
   summaryPath?: string;
   /** What the worker needs answered; present when `state` is `blocked`. */
   question?: string;
+  /** A blocked report's buttons (`--choices`), as notify takes them. */
+  choices?: NotifyChoice[];
+  /** A blocked report's several questions (`--questions`), each with its own buttons. */
+  questions?: NotifySubQuestion[];
+  /** A blocked report's small text (`--headline`, `--subhead`, or needs_you.compact), as notify takes it. */
+  compact?: NotifyCompact;
+  /** To-dos (D-408): `--todo T-14`, the to-do the report (and its question) is about. */
+  todo?: string;
+  /**
+   * T-51: the install id of the machine the report was made on, sent with `todo`. The Session's machine
+   * resolves `todo` against its own to-dos (D-1 C); this says which machine sent the number. Absent from older machines.
+   */
+  installId?: string;
   reportedAt: string;
+}
+
+/**
+ * What a Session puts back when its terminal lead's restart fails (T-171, D4-A). The terminal only
+ * carries it, so a restart applied after a quit can still be undone.
+ */
+export interface TerminalRelaunchRollback {
+  agentProfile?: { ref: string; hash: string };
+  agentFarmSnapshot?: string;
+  launchCommand?: string;
+  /** What failed, for the activity line: "Switch to Tyler sales", "Reload of Greenfield orchestrator". */
+  failed: string;
+  /** What the lead runs again: "Greenfield orchestrator". */
+  backOn: string;
+}
+
+/**
+ * A restart of a Session's terminal lead on a new launch command, at the end of its turn (T-171): a
+ * profile switch or Reload. The first restart adds `resumeFlag` to the resume; later ones don't.
+ */
+export interface TerminalRelaunch {
+  /** The tab's command from now on. */
+  initialCommand: string;
+  /** `--switch-profile` or `--reload`, added to the first resume only (Agent Farm 0.3.2). */
+  resumeFlag?: 'switch-profile' | 'reload';
+  /** The snapshot the tab exports as AGENT_FARM_SNAPSHOT from now on. */
+  agentFarmSnapshot?: string;
+  /** The activity line that says what changed. */
+  divider: string;
+  /** What the tab ran before, restored when the restart fails. */
+  previous: { initialCommand?: string; agentFarmSnapshot?: string };
+  rollback?: TerminalRelaunchRollback;
+  requestedAt: string;
+}
+
+/** What a Session asks of a terminal relaunch; the terminal adds what the tab ran before and when. */
+export type TerminalRelaunchRequest = Omit<TerminalRelaunch, 'previous' | 'requestedAt'>;
+
+/** A terminal relaunch whose restarted agent exited before Agent Farm printed its ID line (D4-A). */
+export interface TerminalRelaunchFailure {
+  panelId: string;
+  relaunch: TerminalRelaunch;
+  /** Agent Farm's own words when it printed an `error:` line, else what the terminal saw. */
+  reason: string;
 }
 
 /** A SessionStart hook's report of the conversation a terminal tab's Claude is on. */
@@ -72,11 +131,17 @@ export interface TerminalConversationReport {
 /** Why and when a tab was paused. */
 export interface TerminalPausedMark {
   at: string;
-  by: 'manual' | 'auto';
+  /** `move`: the Session is moving to (or arriving from) another machine; only the move starts it again. */
+  by: 'manual' | 'auto' | 'move';
   /** The auto-pause threshold in hours when `by` is `auto`. */
   idleHours?: number;
   /** Pause stopped the Pane's run script too; Resume runs it again. */
   runScript?: boolean;
+  /** `move` only: the other machine, and whether this copy is the one arriving there. */
+  machine?: string;
+  arriving?: boolean;
+  /** `move` only: the agent was mid-turn when Stop now interrupted it. */
+  interrupted?: boolean;
 }
 
 /** The pause mark of a terminal tab, if Pause stopped it. */
@@ -84,6 +149,13 @@ export function pausedMarkOf(panel: Pick<ToolPanel, 'type' | 'state'>): Terminal
   if (panel.type !== 'terminal') return undefined;
   // SAFETY: a terminal panel's custom state is the TerminalPanelState contract.
   return (panel.state.customState as TerminalPanelState | undefined)?.paused;
+}
+
+/** A chat tab's paused mark: set by a pause (by hand, idle auto-pause or a move) until its agent starts again. */
+export function chatPausedMarkOf(panel: Pick<ToolPanel, 'type' | 'state'>): TerminalPausedMark | undefined {
+  if (panel.type !== 'chat') return undefined;
+  // SAFETY: a chat panel's custom state is the ChatPanelState contract, whose `paused` is a TerminalPausedMark.
+  return (panel.state.customState as { paused?: TerminalPausedMark } | undefined)?.paused;
 }
 
 /**
@@ -154,6 +226,12 @@ export interface TerminalPanelState {
   /** The command the panel was launched (or staged) with, as the user gave it. */
   launchCommand?: string;
   /**
+   * The `initialCommand` Pane started an agent with in this tab. While it
+   * matches, the tab counts as one Pane starts an agent in, whatever was
+   * detected in it later (Windows: main/src/ptyHost/bundledConpty.ts).
+   */
+  agentLaunch?: string;
+  /**
    * `wrapped`: the launch command is a wrapper (or unknown command) that runs the agent.
    * Pane runs it unchanged — no `--session-id`, resume, or prompt-argument rewrites.
    */
@@ -180,10 +258,27 @@ export interface TerminalPanelState {
   orchestrationProfile?: string;
   /** Folder of the Session this worker's Pane belongs to, as the agent sees it; exported as PANE_SESSION_DIR. */
   sessionFolder?: string;
+  /**
+   * The Session's Agent Farm snapshot folder when the tab opened (T-110, Profiles on), exported as
+   * AGENT_FARM_SNAPSHOT so an `agent-farm run` in it reads the Session's files. Kept after a Reload
+   * profile: a tab already open keeps the version it started with (D-2).
+   */
+  agentFarmSnapshot?: string;
+  /**
+   * A restart of a Session's terminal lead that waits for the end of its turn (T-171): a profile switch
+   * or Reload. Saved here, so a quit before it applies applies it at the next start.
+   */
+  pendingRelaunch?: TerminalRelaunch;
   /** Wrapper/custom commands own their flags and resume behavior. */
   preserveLaunchCommand?: boolean;
   customResume?: CustomCommandResume | null;
   customResumeStarted?: boolean;
+  /**
+   * The command this tab's program asked to be resumed with (OSC 7577), and
+   * the account that accepted it. Kept until the program clears it or exits,
+   * the tab is closed, or Pane has tried it once.
+   */
+  programResume?: { argv: string[]; cwd?: string; pid: number; time: number; user: string };
   /** The SSH config alias this terminal connects to, for tabs opened from the SSH view. */
   sshHost?: string;
 
@@ -322,6 +417,38 @@ export interface BrowserPanelState {
   /** Set when an agent reopens this page (runpane panels open); the tab reloads to show the latest file. */
   reopenedAt?: string;
   reopenedWithFocus?: boolean;
+  /**
+   * Who drives the tab now: an agent while its browser_* call runs, or the person after they touch
+   * the page or press Take over. Only main writes it (main/src/ipc/browser.ts).
+   */
+  driver?: DeviceDriver;
+  /**
+   * The page's size while a person viewing from another device controls it (their screen's size),
+   * so the page keeps it through a sleep. Unset while the page fills its own tab. Only main writes it.
+   */
+  pageSize?: BrowserPageSize;
+  /**
+   * What agents did on the tab, so other screens offer View live and know when to keep streaming:
+   * `used` once an agent acted on it; `typed` while its page holds input an agent typed, selected,
+   * uploaded or pressed into, back to `used` when the page loads a new document. Only main writes it.
+   */
+  agentUse?: 'used' | 'typed';
+  /**
+   * The tab is a sign-in popup another tab opened while nobody saw it on this computer (another
+   * screen streamed the opener, or the host has no window). Its page lives only on the host, still
+   * linked to its opener, so every screen streams it, the host's own window included, and the tab
+   * closes when the popup does. Only main writes it.
+   */
+  signInPopup?: true;
+}
+
+/** A browser tab page's size in CSS pixels; `mobile` gives it a phone's layout and touch. */
+export interface BrowserPageSize {
+  width: number;
+  height: number;
+  mobile: boolean;
+  /** The controlling screen's device pixels per CSS pixel, so the page renders sharp there (a phone's 3). */
+  scale?: number;
 }
 
 export interface ToolPanelMetadata {
