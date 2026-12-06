@@ -1537,6 +1537,8 @@ export interface RunpanePanelSubmitRequest {
   source?: 'user' | 'agent';
   /** The sender waits for a `runpane report`: journal `agent.report.missing` if the agent goes ready or exits without one. */
   expectReport?: boolean;
+  /** Write only while an agent, not the tab's shell, has the foreground; otherwise type nothing and return blocked (`agents send --session`). */
+  agentOnly?: boolean;
   /** Pane's own line (an owed answer, a to-do message, a reply): never an agent-to-agent message, so it gets no M-n reply line. */
   fromPane?: boolean;
   /** `--for-person`: the person's own words an agent passes on (Autopilot's relay); sent as the person's, with no reply line. */

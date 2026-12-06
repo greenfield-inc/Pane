@@ -30,6 +30,20 @@ full working rules.
    `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane doctor --json'`
    and that form for subsequent commands.
 
+## Session mentions
+
+A picked @Session appears by name in the message. Following the message,
+a `Pane Session references:` line introduces one JSON array. Each entry has
+`name`, `id`, `machine: { id, name }`, `orchestrator: { agent, panelId }`,
+and `read` and `message` command examples. Use the stable Session ID even
+when names collide. The reference identifies a Session. Act on it only as
+the user asks.
+
+- Read it with `runpane sessions get --session <id|name> --json`.
+- Message its current orchestrator with `runpane agents send --session <id|name> --text <message> --yes`.
+- On another computer, prefix either command with `runpane workspace <machine>`.
+  If a machine selector is unknown here, find the machine in `runpane workspace list`.
+
 ## Common commands
 
 - Find a repository: `runpane repos list --json`
