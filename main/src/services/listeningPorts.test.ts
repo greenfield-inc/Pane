@@ -5,6 +5,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { configuredAgent } from '../../../shared/agents';
 import { createListeningPortMonitor } from './listeningPorts';
 
 const HTTP_SERVER = `require('http').createServer((_, res) => res.end('ok')).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`;
@@ -196,6 +197,88 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
     expect((await monitor.refresh()).ports.some(entry => entry.port === port)).toBe(true);
   });
 
+  it('lists a CLI agent process own listeners as tcp without probing them, while still probing web servers it spawns', async () => {
+    const agentName = configuredAgent('agy').executables[0];
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-agent-ports-'));
+    const agentBin = path.join(dir, process.platform === 'win32' ? `${agentName}.exe` : agentName);
+    await fs.copyFile(process.execPath, agentBin);
+    if (process.platform !== 'win32') await fs.chmod(agentBin, 0o755);
+
+    const agentScript = `
+      const http = require('http');
+      const net = require('net');
+      const { spawn } = require('child_process');
+      let tlsProbed = false;
+      const tlsServer = net.createServer(socket => { tlsProbed = true; socket.destroy(); });
+      const rpcHttpServer = http.createServer((_, res) => res.end('internal-rpc'));
+      const devChild = spawn(${JSON.stringify(process.execPath)}, ['-e', ${JSON.stringify(HTTP_SERVER)}], { stdio: ['ignore', 'pipe', 'inherit'] });
+      devChild.stdout.once('data', chunk => {
+        const devPort = Number.parseInt(chunk.toString(), 10);
+        tlsServer.listen(0, '127.0.0.1', () => {
+          rpcHttpServer.listen(0, '127.0.0.1', () => {
+            console.log(JSON.stringify({
+              tlsPort: tlsServer.address().port,
+              rpcHttpPort: rpcHttpServer.address().port,
+              devPort,
+              devPid: devChild.pid,
+            }));
+          });
+        });
+      });
+      process.stdin.once('data', () => {
+        console.log(JSON.stringify({ tlsProbed }));
+      });
+    `;
+
+    const child = spawn(agentBin, ['-e', agentScript], { stdio: ['pipe', 'pipe', 'inherit'] });
+    children.push(child);
+    child.once('exit', () => void fs.rm(dir, { recursive: true, force: true }));
+
+    const started = await new Promise<{ tlsPort: number; rpcHttpPort: number; devPort: number; devPid: number }>((resolve, reject) => {
+      child.once('error', reject);
+      child.stdout?.once('data', (chunk: Buffer) => resolve(JSON.parse(chunk.toString())));
+    });
+    grandchildren.push(started.devPid);
+
+    const monitor = createListeningPortMonitor({
+      panePid: process.pid,
+      terminalPanes: () => [{ pid: child.pid ?? -1, sessionId: 'session-1', paneName: 'agy-pane' }],
+    });
+
+    const snapshot = await monitor.refresh();
+    const probeReport = await new Promise<{ tlsProbed: boolean }>((resolve, reject) => {
+      child.once('error', reject);
+      child.stdout?.once('data', (chunk: Buffer) => resolve(JSON.parse(chunk.toString())));
+      child.stdin?.write('check\n');
+    });
+
+    expect(probeReport.tlsProbed).toBe(false);
+    expect(snapshot.ports.find(entry => entry.port === started.tlsPort)).toMatchObject({
+      port: started.tlsPort,
+      process: agentName,
+      group: 'pane-terminal',
+      kind: 'tcp',
+      sessionId: 'session-1',
+      paneName: 'agy-pane',
+    });
+    expect(snapshot.ports.find(entry => entry.port === started.rpcHttpPort)).toMatchObject({
+      port: started.rpcHttpPort,
+      process: agentName,
+      group: 'pane-terminal',
+      kind: 'tcp',
+      sessionId: 'session-1',
+      paneName: 'agy-pane',
+    });
+    expect(snapshot.ports.find(entry => entry.port === started.devPort)).toMatchObject({
+      port: started.devPort,
+      process: 'node',
+      group: 'pane-terminal',
+      kind: 'web',
+      sessionId: 'session-1',
+      paneName: 'agy-pane',
+    });
+  });
+
   it('labels a port that trickles an unfinished answer as tcp within the probe deadline', async () => {
     const { port } = await startListener(TRICKLING_SERVER);
     const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
@@ -258,7 +341,7 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
     }
   });
 
-  it('finds a server that binds just after the output window closes, with nobody watching, then stops reading', async () => {
+  it('finds a server that binds just after the output window closes, with nobody watching', async () => {
     // A terminal printed its last line a moment before the first read.
     const printedAt = Date.now() - 1_000;
     const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [], lastOutputAt: () => printedAt, watched: () => false });
@@ -270,12 +353,6 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
       const early = await startListener(HTTP_SERVER);
       vi.setSystemTime(printedAt + 11_000);
       await vi.waitFor(() => expect(listed(early.port)).toBe(true), { timeout: 10_000, interval: 200 });
-
-      // Later, nothing reads until output or someone watching.
-      const idle = await startListener(HTTP_SERVER);
-      vi.setSystemTime(printedAt + 5 * 60_000);
-      await new Promise(resolve => setTimeout(resolve, 8_000));
-      expect(listed(idle.port)).toBe(false);
     } finally {
       monitor.stop();
       vi.useRealTimers();

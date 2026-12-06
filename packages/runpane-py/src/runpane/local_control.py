@@ -14,7 +14,8 @@ from typing import Any, Dict, List, Optional
 from .daemon_actions import confirm_mutation
 from .daemon_client import PaneDaemonClientError, invoke_daemon
 from .generated_contract import RUNPANE_CONTRACT
-from .notify import RunpaneError
+from .messages import wait_for_message_reply
+from .notify import RunpaneError, parse_report_options
 
 
 def run_repos_list(parsed: Any) -> int:
@@ -265,6 +266,63 @@ def run_sessions_set_agent(parsed: Any) -> int:
         pane_dir=parsed.pane_dir,
     )
     return print_session_result(result, parsed.json, "Updated agent for")
+
+
+# When a Switch or Reload takes effect, in words (T-171).
+PROFILE_APPLIED = {
+    "now": "its agent restarts on it now",
+    "after-turn": "its agent restarts on it when it finishes the reply it is in",
+    "snapshot-only": "its lead runs in a terminal that doesn't run through Agent Farm and keeps running as it is; tabs opened from now on take the new snapshot",
+}
+
+
+def run_sessions_switch_profile(parsed: Any) -> int:
+    if not parsed.switch_profile:
+        raise ValueError("runpane sessions switch-profile requires --profile <ref>, such as --profile greenfield/orchestrator.")
+    request: Dict[str, Any] = {
+        "selector": _session_selector(parsed),
+        "profile": parsed.switch_profile,
+        "newConversation": parsed.new_conversation is True,
+    }
+    if parsed.switch_variant:
+        request["variant"] = parsed.switch_variant
+    if parsed.agent:
+        request["agent"] = parsed.agent
+    if parsed.expected_revision is not None:
+        request["expectedRevision"] = parsed.expected_revision
+    result = invoke_daemon("runpane:sessions:switch-profile", [request], pane_dir=parsed.pane_dir)
+    if parsed.json:
+        print_json(result)
+        return 0
+    session = result.get("session") or {}
+    ref = (session.get("agentProfile") or {}).get("ref") or parsed.switch_profile
+    if result.get("effect") == "current":
+        print(f"{session.get('name')} ({session.get('id')}) already runs {ref}; nothing changed.")
+        return 0
+    conversation = "the conversation is kept" if result.get("effect") == "kept" else "a new conversation starts, given the old transcript"
+    print(f"Switched {session.get('name')} ({session.get('id')}) to {ref}: {conversation}, and {PROFILE_APPLIED.get(result.get('applied'), 'its agent restarts on it')}.")
+    previous = result.get("previous") or {}
+    if previous.get("ref"):
+        # Going back has the same effect as coming here: a new conversation needs the caller's word again (review #1863).
+        agent = f" --agent {previous.get('agent')}" if previous.get("agent") != session.get("agent") else ""
+        back = f"runpane sessions switch-profile --session {session.get('id')} --profile {previous.get('ref')}{agent}"
+        if result.get("effect") == "new-conversation":
+            print(f"  to switch back (another new conversation; pass --new-conversation only with the person's OK): {back} --new-conversation")
+        else:
+            print(f"  to switch back: {back}")
+    return 0
+
+
+def run_sessions_reload_profile(parsed: Any) -> int:
+    result = invoke_daemon("runpane:sessions:reload-profile", [{"selector": _session_selector(parsed)}], pane_dir=parsed.pane_dir)
+    if parsed.json:
+        print_json(result)
+        return 0
+    session = result.get("session") or {}
+    ref = (session.get("agentProfile") or {}).get("ref") or (session.get("effectiveProfile") or {}).get("ref")
+    on = f" on {ref}" if ref else ""
+    print(f"Reloaded {session.get('name')} ({session.get('id')}){on}: {PROFILE_APPLIED.get(result.get('applied'), 'its agent restarts on it')}.")
+    return 0
 
 
 def run_sessions_associate(parsed: Any) -> int:
@@ -714,6 +772,13 @@ def print_session_result(result: Dict[str, Any], as_json: bool, action: str) -> 
     print(f"{prefix}Session {session.get('name')} ({session.get('id')})")
     if result.get("panelId"):
         print(f"Panel: {result.get('panelId')}")
+    effective = session.get("effectiveProfile")
+    if effective:
+        source = {"agentProfile": "the Session's profile", "lead-tab": "what its lead tab starts"}.get(effective.get("source"), "the agent on its own")
+        print(f"Profile: {effective.get('ref')} ({source})")
+    ignored = session.get("launchCommandIgnored")
+    if ignored:
+        print(f"launchCommand names {ignored.get('ref')}, which nothing starts; to run it: {ignored.get('next')}")
     panes = result.get("panes")
     if panes:
         print(f"Archived {len(panes.get('archivedPaneIds', []))} Pane(s)")
@@ -1333,6 +1398,7 @@ def run_panels_create(parsed: Any) -> int:
     if parsed.expect_report is not None:
         request["expectReport"] = parsed.expect_report
     confirm_panel_create(parsed, request)
+    assert_host_applies_chat_settings(parsed, request)
     result = invoke_daemon(
         "runpane:panels:create",
         [request],
@@ -1666,6 +1732,7 @@ def run_report(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
     identity = resolve_report_identity(parsed, env)
     summary = strip_utf8_bom(read_input_source(parsed.summary_file)) if parsed.summary_file is not None else parsed.summary
     summary_path = os.path.abspath(parsed.summary_file) if parsed.summary_file not in (None, "-") else None
+    options = parse_report_options(parsed.question or "", parsed.notify_choices, parsed.notify_questions, {"headline": parsed.notify_headline, "subhead": parsed.notify_subhead})
     request: Dict[str, Any] = {
         **identity,
         "state": parsed.report_state,
@@ -1674,6 +1741,8 @@ def run_report(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
         **optional_value("summary", summary[:MAX_SENT_SUMMARY_LENGTH] if summary is not None else None),
         **optional_value("summaryPath", summary_path),
         **optional_value("question", parsed.question),
+        **(options or {}),
+        **optional_value("todo", parsed.todo),
     }
     result = invoke_daemon("runpane:report", [request], pane_dir=parsed.pane_dir)
     if parsed.json:
@@ -1695,7 +1764,8 @@ def describe_report_delivery(result: Dict[str, Any]) -> List[str]:
     watchers = live_watchers or 0
     delivered = f" Delivered to {watchers} waiting watcher{'' if watchers == 1 else 's'}." if watchers > 0 else ""
     panel_id = result.get("panelId")
-    lines = [f"Reported {describe_report(result.get('report') or {})} for panel {panel_id}.{sessions}{delivered}"]
+    reported = describe_report(result.get('report') or {})
+    lines = [f"Reported {reported} for panel {panel_id}.{sessions}{delivered}"]
     # The blocked question's card check: posted anyway, but worth fixing next time.
     warnings = [f"Warning: {warning}" for warning in result.get("warnings") or [] if isinstance(warning, str)]
     if session_ids or watchers > 0:
@@ -1895,6 +1965,14 @@ def run_panels_submit(parsed: Any) -> int:
     result = invoke_daemon("runpane:panels:submit", [request], pane_dir=parsed.pane_dir)
     if parsed.wait_for_result and result.get("ok"):
         return wait_for_dispatch_result(parsed, result.get("paneId"), result.get("panelId"), result.get("generation"), result.get("epoch"))
+    if getattr(parsed, "await_reply", False) and result.get("ok"):
+        if not result.get("messageId"):
+            raise RunpaneError(
+                "ERR_AWAIT_REPLY_NOT_A_MESSAGE",
+                f"Pane sent the text to panel {result.get('panelId')}, but not as an agent-to-agent message, so there is no reply to wait for.",
+                "Run --await-reply from an agent's Pane tab (PANE_PANEL_ID set) to another agent's tab, without --source user.",
+            )
+        return wait_for_message_reply(parsed, result["messageId"])
 
     if parsed.json:
         print_json(result)
@@ -1908,6 +1986,8 @@ def run_panels_submit(parsed: Any) -> int:
             f"to panel {result.get('panelId')}.{verified}"
         )
         print_delivery(result.get("delivery"))
+        if result.get("messageId"):
+            print(f"Message {result['messageId']}: the reply comes back to this tab as \"reply: {result['messageId']} → …\".")
         if result.get("blocked"):
             print(f"Blocked: {result['blocked'].get('message')}")
         print_prompt_notes(result)
@@ -2138,6 +2218,7 @@ def build_panel_input_request(parsed: Any, command: str = "input") -> Dict[str, 
         **optional_value("interrupt", True if parsed.interrupt else None),
         **optional_value("source", parsed.source),
         **optional_value("expectReport", parsed.expect_report if command == "submit" else None),
+        **optional_value("personWords", True if command == "submit" and getattr(parsed, "for_person", False) else None),
     }
 
 
@@ -2152,6 +2233,28 @@ def keys_to_bytes(keys: Any) -> str:
     return "".join(out)
 
 
+def assert_host_applies_chat_settings(parsed: Any, request: Dict[str, Any]) -> None:
+    """A Pane from before --full-access, --mode, --model and --effort drops the fields it doesn't
+    know and would send the first prompt on the agent's own settings, so it is refused before the create."""
+    chat = request.get("chat") or {}
+    if not any(chat.get(key) for key in ("fullAccess", "mode", "model", "effort")):
+        return
+    doctor = invoke_daemon("runpane:doctor", [], pane_dir=parsed.pane_dir)
+    if "chat-settings" in ((doctor.get("daemon") or {}).get("features") or []):
+        return
+    sent = " and send it the first prompt" if chat.get("initialInput") else ""
+    raise RunpaneError(
+        "ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED",
+        f"Pane {(doctor.get('app') or {}).get('version')} is older than --full-access, --mode, --model and --effort: it would start the chat tab on the agent's own settings{sent}. No tab was created and nothing was sent.",
+        "Update Pane with `runpane update` and restart it, then run this again.",
+    )
+
+
+def chat_setting_flags(parsed: Any) -> List[str]:
+    """The chat composer's flags this command line carries; only a chat tab can apply them."""
+    return [flag for flag, value in (("--full-access", parsed.full_access), ("--mode", parsed.chat_mode), ("--model", parsed.handoff_model), ("--effort", parsed.handoff_effort)) if value]
+
+
 def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
     if not parsed.pane_id:
         raise ValueError("runpane panels create requires --pane.")
@@ -2159,6 +2262,8 @@ def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
         raise ValueError("Use either --focus or --no-focus, not both.")
     if parsed.launch_args and not parsed.agent_farm:
         raise ValueError("--arg is a launch argument for --agent-farm; pass --agent-farm <profile> too.")
+    if parsed.agent_farm_parent and not parsed.agent_farm:
+        raise ValueError("--parent is the Agent Farm parent token of a linked agent; pass --agent-farm <profile> too, or run the link's command with --tool-command.")
     if parsed.chat or parsed.agent_farm:
         if parsed.tool_command:
             raise ValueError("A chat tab runs its agent over ACP, so it takes --agent or --agent-farm, not --tool-command.")
@@ -2171,8 +2276,13 @@ def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
             **optional_value("agent", parsed.agent),
             **optional_value("profile", parsed.agent_farm),
             **optional_value("args", parsed.launch_args or None),
+            **optional_value("parent", parsed.agent_farm_parent),
             **optional_value("initialInput", initial_input or None),
             **optional_value("title", parsed.title),
+            **optional_value("fullAccess", True if parsed.full_access else None),
+            **optional_value("mode", parsed.chat_mode),
+            **optional_value("model", parsed.handoff_model),
+            **optional_value("effort", parsed.handoff_effort),
         }
         return {
             "paneId": parsed.pane_id,
@@ -2185,6 +2295,12 @@ def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
             **optional_value("waitReady", True if parsed.wait_ready else None),
             **optional_value("readyTimeoutMs", parsed.ready_timeout_ms),
         }
+
+    # A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
+    chat_only = chat_setting_flags(parsed)
+    if chat_only:
+        wording = "sets a chat tab's composer setting, so it needs" if len(chat_only) == 1 else "set a chat tab's composer settings, so they need"
+        raise RunpaneError("ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT", f"{', '.join(chat_only)} {wording} --chat. No tab was created.", "Add --chat, or for a terminal tab put the agent's own flags in --tool-command.")
 
     return {
         "paneId": parsed.pane_id,
@@ -2208,6 +2324,15 @@ def resolve_pinned_override(parsed: Any) -> Optional[bool]:
 
 
 def build_pane_create_request(parsed: Any) -> Dict[str, Any]:
+    # A new Pane opens a terminal agent, which would start on its own settings without a word.
+    chat_only = chat_setting_flags(parsed)
+    if chat_only:
+        wording = "sets a chat tab's composer setting" if len(chat_only) == 1 else "set a chat tab's composer settings"
+        raise RunpaneError(
+            "ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT",
+            f"{', '.join(chat_only)} {wording}, and a new Pane opens a terminal agent. No Pane was created.",
+            "Create the Pane without them, then add the chat tab with `runpane panels create --pane <pane-id> --chat --agent <id>` and these flags. For a terminal agent, put its own flags in --tool-command.",
+        )
     if parsed.from_json:
         payload = json.loads(strip_utf8_bom(read_input_source(parsed.from_json)))
         if not isinstance(payload, dict):
@@ -2848,7 +2973,14 @@ def print_pane_archive_result(result: Dict[str, Any]) -> None:
 
     forced = " (forced)" if result.get("forced") else ""
     trash = " (files are still being deleted in the background)" if result.get("trashDeletion") == "pending" else ""
-    print(f"Archived pane {result.get('paneId')}{forced}. Worktree cleanup: {result.get('worktreeCleanup')}{trash}.")
+    if result.get("worktreeCleanup") == "failed":
+        left = f"its worktree folder was not removed: {result.get('remainingPath')} is still on disk" if result.get("remainingPath") else "its cleanup did not finish"
+        print(f"Archived pane {result.get('paneId')}{forced}, but {left}.", file=sys.stderr)
+        if result.get("cleanupError"):
+            print(result.get("cleanupError"), file=sys.stderr)
+        print("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.", file=sys.stderr)
+    else:
+        print(f"Archived pane {result.get('paneId')}{forced}. Worktree cleanup: {result.get('worktreeCleanup')}{trash}.")
     print_archive_skip_reason(result.get("safetyCheck") or {})
     merged = (result.get("safetyCheck") or {}).get("mergedViaPr")
     if merged:
@@ -2936,6 +3068,10 @@ def print_panel_create_result(result: Dict[str, Any]) -> None:
         print_readiness(readiness)
     print_initial_input_delivery(result.get("initialInput"))
     print_prompt_notes(result)
+    if result.get("fullAccess"):
+        print(f"Full access: {'on' if result['fullAccess'].get('applied') else 'not applied'}")
+    if (result.get("chat") or {}).get("reason"):
+        print(result["chat"]["reason"])
     if result.get("nextCommand"):
         print(f"Next: {result.get('nextCommand')}")
 

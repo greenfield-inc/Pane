@@ -43,6 +43,16 @@ const APPROVALS_SCHEMA_SQL = [
   )`,
 ] as const;
 
+interface ColumnInfo { name: string }
+
 export function ensureApprovalsSchema(db: Database.Database): void {
   for (const sql of [...APPROVALS_SCHEMA_SQL, IMPORT_MARKERS_TABLE_SQL]) db.prepare(sql).run();
+  // To-dos (D-408): the to-do a question is about. Added, never required, so an older Pane still writes rows.
+  // SAFETY: PRAGMA table_info always returns rows with a `name` column.
+  const columns = db.prepare('PRAGMA table_info(approvals)').all() as ColumnInfo[];
+  if (!columns.some(column => column.name === 'todo_id')) db.prepare('ALTER TABLE approvals ADD COLUMN todo_id INTEGER').run();
+  // T-51: the install id (AppConfig.machineId) of the machine that wrote the row, beside `machine`, its hostname-style name,
+  // which drifts with the network and is never a key. Optional: older rows keep none, and an older Pane's writes leave it alone.
+  if (!columns.some(column => column.name === 'install_id')) db.prepare('ALTER TABLE approvals ADD COLUMN install_id TEXT').run();
+  db.prepare('CREATE INDEX IF NOT EXISTS idx_approvals_todo ON approvals(todo_id, state)').run();
 }

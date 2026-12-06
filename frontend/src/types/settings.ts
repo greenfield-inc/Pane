@@ -13,6 +13,7 @@ export type SettingsCategoryId =
   | 'notifications'
   | 'remote-access'
   | 'devices'
+  | 'browser'
   | 'integrations'
   | 'secrets'
   | 'shortcuts'
@@ -23,6 +24,7 @@ export type SettingsCategoryId =
 export type RemoteAccessSubviewId = 'host-setup' | 'advanced-host';
 
 export type SettingsSettingId =
+  | 'machine-health-notifications'
   | 'machine-health-disk'
   | 'machine-health-memory'
   | 'machine-health-finished'
@@ -32,6 +34,7 @@ export type SettingsSettingId =
   | 'machine-health-auto-paused-scratch'
   | 'machine-health-auto-archived-folders'
   | 'machine-health-auto-pause'
+  | 'machine-health-hold-todo-agents'
   | 'machine-health-run-now'
   | 'automatic-updates'
   | 'check-updates-now'
@@ -52,6 +55,7 @@ export type SettingsSettingId =
   | 'system-light-theme'
   | 'system-dark-theme'
   | 'high-contrast'
+  | 'reduce-transparency'
   | 'custom-theme'
   | 'ui-scale'
   | 'sidebar-pane-rows'
@@ -64,6 +68,7 @@ export type SettingsSettingId =
   | 'terminal-reference-paste-mode'
   | 'terminal-reference-line-count'
   | 'terminal-shell'
+  | 'links-open-in'
   | 'custom-links'
   | 'default-pane-chat-agent'
   | 'chat-tab-keys'
@@ -71,6 +76,7 @@ export type SettingsSettingId =
   | 'mcp-registration'
   | 'mcp-toolsets'
   | 'answer-prompts-from-pane'
+  | 'agent-farm-telemetry'
   | 'agent-skill'
   | 'agent-context'
   | 'session-defaults'
@@ -111,12 +117,15 @@ export type SettingsSettingId =
   | 'apns-credentials'
   | 'pane-secrets'
   | 'devices-enabled'
+  | 'browser-agent-tools'
   | 'devices-max-booted'
   | 'devices-ios-machine'
   | 'keyboard-shortcuts'
+  | 'arrow-keys-open-sessions'
   | 'keyboard-shortcut-map'
   | 'command-palette-shortcut'
   | 'kitty-keyboard'
+  | 'controller'
   | 'terminal-shortcuts'
   | 'analytics'
   | 'browser-data'
@@ -131,6 +140,8 @@ export type SettingsSettingId =
   | 'autopilot'
   | 'autopilot-instructions'
   | 'notes'
+  | 'todos'
+  | 'profiles'
   | 'usage-leaderboard';
 
 export interface SettingsTarget {

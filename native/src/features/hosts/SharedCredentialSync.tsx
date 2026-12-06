@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 
 import { syncSharedCredentials, type SharedCredentialHost, type SharedCredentials } from '@shared/types/sharedCredentials';
 
+import { isReadOnlyProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
 import { createDaemonClient } from '@/daemon/createClient';
 import { requestPushRegistration } from '@/features/notifications/usePushSetup';
@@ -11,6 +12,9 @@ const SYNC_DEBOUNCE_MS = 500;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 let pending = false;
+
+/** How long after a return to the app the sync waits, so the screen's reads go first. */
+const AFTER_RETURN_MS = 3_000;
 
 /**
  * Copies the newest integration keys between every host this phone has saved.
@@ -32,8 +36,9 @@ async function run(): Promise<void> {
   }
   running = true;
   try {
-    // A computer reached over Tailscale shares keys only with its owner and refuses everyone else.
-    const profiles = useHostsStore.getState().profiles;
+    // A computer reached over Tailscale shares keys only with its owner and refuses everyone else;
+    // one this phone is paired Read only with neither gives nor takes any.
+    const profiles = useHostsStore.getState().profiles.filter(profile => !isReadOnlyProfile(profile));
     if (profiles.length < 2) return;
     const hosts = profiles.map((profile): SharedCredentialHost => {
       const client = createDaemonClient(profile);
@@ -63,10 +68,16 @@ export function SharedCredentialSync() {
   }, [profiles]);
 
   useEffect(() => {
+    // After a return, the screen's own reads go first.
+    let later: ReturnType<typeof setTimeout> | undefined;
     const subscription = AppState.addEventListener('change', status => {
-      if (status === 'active') requestSharedCredentialSync();
+      if (status === 'active') later = setTimeout(requestSharedCredentialSync, AFTER_RETURN_MS);
+      else clearTimeout(later);
     });
-    return () => subscription.remove();
+    return () => {
+      clearTimeout(later);
+      subscription.remove();
+    };
   }, []);
 
   return null;

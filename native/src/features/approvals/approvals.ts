@@ -1,7 +1,6 @@
 import { decisionLine, receiptLine } from '@shared/approvalReceipts';
 import { approvalHolder } from '@shared/approvalStatus';
-import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
-import type { NotifyItem, NotifyLink, NotifyRemoteOpenLink, NotifySharedState } from '@shared/types/notify';
+import type { NotifyItem, NotifyLink, NotifySharedState } from '@shared/types/notify';
 
 import { NOTIFY_KIND_LABEL } from '@/features/notify/notifyQuestions';
 
@@ -20,8 +19,11 @@ export const APPROVAL_SORTS: ReadonlyArray<{ id: ApprovalSort; label: string; de
   { id: 'project', label: 'By project', description: 'One card per repository' },
 ];
 
+/** The sort until the person picks one. */
+export const DEFAULT_APPROVAL_SORT: ApprovalSort = 'session';
+
 export function parseApprovalSort(value: string | null): ApprovalSort {
-  return APPROVAL_SORTS.find(sort => sort.id === value)?.id ?? 'recent';
+  return APPROVAL_SORTS.find(sort => sort.id === value)?.id ?? DEFAULT_APPROVAL_SORT;
 }
 
 /** What Approvals groups: a Notify item or a permission request, on one machine. */
@@ -200,11 +202,60 @@ export function approvalPosition(order: readonly string[], id: string): string |
   return index < 0 ? null : `${index + 1} of ${order.length}`;
 }
 
-/** The item after `id`, wrapping to the first; null when `id` is the only one. */
-export function nextApproval(order: readonly string[], id: string): string | null {
+/** The cards Previous and Next step to from `id`. Null at either end: the pager never wraps around. */
+export interface ApprovalNeighbours {
+  previous: string | null;
+  next: string | null;
+}
+
+export function approvalNeighbours(order: readonly string[], id: string): ApprovalNeighbours {
   const index = order.indexOf(id);
-  const next = order[(index + 1) % order.length];
-  return next !== undefined && next !== id ? next : null;
+  if (index < 0) return { previous: null, next: null };
+  return { previous: order[index - 1] ?? null, next: order[index + 1] ?? null };
+}
+
+/** What the pager bar calls each of Approvals' lists, under its count. */
+const LIST_NAMES: Record<ApprovalList, string> = { waiting: 'waiting', agent: 'with the agent', stale: 'stale', answered: 'answered' };
+
+/**
+ * The pager bar's count: "3 of 36" over the name of the list it steps through. Tapping it goes
+ * back (D-38), most often to the Approvals list but to wherever the approval was opened from, so
+ * `spoken` says "Back" to a screen reader. Null when `id` isn't listed. Opened from a Session
+ * (`scope`), it steps through that Session's approvals alone and says so.
+ */
+export function approvalPager(order: readonly string[], id: string, list: ApprovalList, scope?: 'session'): { count: string; list: string; spoken: string } | null {
+  const count = approvalPosition(order, id);
+  if (!count) return null;
+  const name = scope === 'session' ? 'in this Session' : LIST_NAMES[list];
+  return { count, list: name, spoken: `Approvals, ${count} ${name}. Back` };
+}
+
+/**
+ * Whether a sideways drag may flip the card. Not while the keyboard is up: the person is typing a
+ * reply, and a drag in the box moves its caret.
+ */
+export function flickAllowed({ keyboardVisible }: { keyboardVisible: boolean }): boolean {
+  return !keyboardVisible;
+}
+
+/** A flick must be at least this far sideways to count, however fast. */
+const FLICK_MIN_DISTANCE = 24;
+/** Points a second: a drag released faster than this flips without reaching the distance. */
+const FLICK_VELOCITY = 600;
+
+/**
+ * What a sideways drag on the card does when the finger lifts. Left flips to the next card and
+ * right to the one before, once it travelled a quarter of the card (at most 96 points) or was
+ * flicked that way. `refused`: it would have flipped past the first or last card.
+ */
+export function flickOutcome({ dx, vx, width }: { dx: number; vx: number; width: number }, { previous, next }: ApprovalNeighbours): 'next' | 'previous' | 'refused' | 'stay' {
+  'worklet';
+  const distance = Math.abs(dx);
+  const far = distance >= Math.min(96, width / 4);
+  const fast = distance >= FLICK_MIN_DISTANCE && Math.abs(vx) >= FLICK_VELOCITY && Math.sign(vx) === Math.sign(dx);
+  if (!far && !fast) return 'stay';
+  if (dx < 0) return next ? 'next' : 'refused';
+  return previous ? 'previous' : 'refused';
 }
 
 /**
@@ -229,29 +280,22 @@ export function resolveSelection(order: readonly string[], selected: string, sho
   return next !== undefined ? { kind: 'move', id: next } : { kind: 'home' };
 }
 
-/**
- * The workspace under a card: a Session's (with its orchestrator chat), or one Pane's tabs.
- * `panelId` is the tab that asked, which a Pane's workspace opens on until you pick another.
- */
+/** The tabs after an approval's own: a Session's (with its orchestrator chat), or one Pane's. */
 export type ApprovalWorkspace =
   | { kind: 'session'; sessionId: string; paneId: string }
-  | { kind: 'pane'; paneId: string; panelId?: string }
+  | { kind: 'pane'; paneId: string }
   | { kind: 'none' };
 
 /**
  * An orchestrator's item, or a fallback item (which asks you to talk to the orchestrator), opens
- * above its Session's workspace, where typing reaches the orchestrator. Any other item opens above
- * the Pane that asked. `hint` is the Pane a push alert named, for an item the phone can't read.
+ * beside its Session's workspace tabs, where typing reaches the orchestrator. Any other item opens
+ * beside the tabs of the Pane that asked. `hint` is the Pane a push alert named, for an item the phone can't read.
  */
 export function approvalWorkspace(item: NotifyItem | undefined, hint?: string): ApprovalWorkspace {
   const session = item?.source.session;
   if (session && (session.orchestrator || item?.relay)) return { kind: 'session', sessionId: session.id, paneId: session.paneId };
   const paneId = item ? item.source.paneId : hint;
-  if (!paneId) return { kind: 'none' };
-  const workspace: ApprovalWorkspace = { kind: 'pane', paneId };
-  // The asking tab, not whichever tab the desktop has in front.
-  if (item?.source.panelId) workspace.panelId = item.source.panelId;
-  return workspace;
+  return paneId ? { kind: 'pane', paneId } : { kind: 'none' };
 }
 
 /**
@@ -260,61 +304,6 @@ export function approvalWorkspace(item: NotifyItem | undefined, hint?: string): 
  */
 export function approvalParams(notifyId: string): { notifyId: string; panelId: undefined } {
   return { notifyId, panelId: undefined };
-}
-
-/**
- * The host's command to open `item`'s link `index` beside its card. The host tries the shown
- * Pane, then a file page there, then the asking Pane. A saved machine's card carries the id
- * `<machineId>:<id>`; the host knows it by the part after the prefix.
- */
-export function openLinkCommand(item: NotifyItem, index: number, shownPaneId: string | undefined): NotifyRemoteOpenLink {
-  const prefix = item.machineId && item.machineId !== 'local' ? `${item.machineId}:` : null;
-  const id = prefix && item.id.startsWith(prefix) ? item.id.slice(prefix.length) : item.id;
-  const command: NotifyRemoteOpenLink = { type: 'open-link', id, index };
-  if (shownPaneId) command.paneId = shownPaneId;
-  return command;
-}
-
-/** What tapping a related link did. `panelId` is a new tab in the shown Pane, to bring forward. */
-export type LinkOpenOutcome =
-  | { kind: 'opened'; panelId?: string }
-  | { kind: 'unknown'; message: string }
-  | { kind: 'failed'; message: string };
-
-export interface LinkOpener {
-  /** Sends one `notify:remote-command`. Never retried here: the host does the fallbacks. */
-  send: (command: NotifyRemoteOpenLink) => Promise<unknown>;
-  /** The shown Pane's tab ids, read again from the host (and refreshed on screen). */
-  readPanels: () => Promise<readonly string[]>;
-}
-
-/**
- * Opens a related link with one command. A lost reply is final: the host may have opened it,
- * so the tabs are read again and the person is told to look, never that nothing opened.
- * A definite rejection shows the host's own message. `before` is the shown Pane's tab ids
- * before the tap, to find the tab that opened.
- */
-export async function openApprovalLink(
-  item: NotifyItem,
-  index: number,
-  shownPaneId: string | undefined,
-  before: readonly string[] | undefined,
-  opener: LinkOpener,
-): Promise<LinkOpenOutcome> {
-  const label = item.links?.[index]?.label ?? 'the link';
-  try {
-    await opener.send(openLinkCommand(item, index, shownPaneId));
-  } catch (error) {
-    if (error instanceof RemoteUnconfirmedResultError) {
-      await opener.readPanels().catch(() => undefined);
-      return { kind: 'unknown', message: `The connection dropped before Pane confirmed it, so Pane may have opened ${label}. Check the tabs before tapping it again.` };
-    }
-    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
-  }
-  if (!shownPaneId || !before) return { kind: 'opened' };
-  const after = await opener.readPanels().catch(() => undefined);
-  const added = after?.find(id => !before.includes(id));
-  return added ? { kind: 'opened', panelId: added } : { kind: 'opened' };
 }
 
 /**
@@ -421,12 +410,4 @@ export function questionSubtitle(item: NotifyItem): string | undefined {
  */
 export function summaryItemId(item: NotifyItem): string | null {
   return !item.machineId || item.machineId === 'local' ? item.id : null;
-}
-
-/**
- * The Summary's WebView loads only the page it was handed (`about:blank`, how a WebView names
- * inline html); every link and redirect is refused, so a Summary never navigates anywhere.
- */
-export function summaryLoadAllowed(url: string): boolean {
-  return url === 'about:blank';
 }

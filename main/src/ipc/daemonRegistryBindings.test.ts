@@ -94,15 +94,20 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:select',
   'orchestration-sessions:create',
   'orchestration-sessions:get',
+  'orchestration-sessions:peek',
+  'orchestration-sessions:open',
   'orchestration-sessions:update',
   'orchestration-sessions:archive-preview',
   'orchestration-sessions:archive',
   'orchestration-sessions:reorder',
   'orchestration-sessions:set-agent',
+  'orchestration-sessions:switch-profile',
+  'orchestration-sessions:reload-profile',
   'orchestration-sessions:associate',
   'orchestration-sessions:detach',
   'orchestration-sessions:activity-list',
   'orchestration-sessions:overview',
+  'orchestration-sessions:snapshots',
 ] as const;
 
 const PERMISSION_CHANNELS = [
@@ -655,7 +660,7 @@ describe('daemon registry IPC bindings', () => {
     expect(
       ipcMain.boundChannels.filter(
         channel => channel !== 'terminal:clipboard-paste-image' && channel !== 'browser-panel:register-webview'
-          && channel !== 'browser-panel:prepare-file' && channel !== 'browser-data:clear',
+          && channel !== 'browser-panel:prepare-file' && channel !== 'browser-panel:offer-live' && channel !== 'browser-data:clear',
       ).sort(),
     ).toEqual([...PANEL_CHANNELS].sort());
     expect(registry.has('terminal:clipboard-paste-image')).toBe(false);

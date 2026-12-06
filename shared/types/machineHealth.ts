@@ -101,6 +101,16 @@ export interface MachineHealthSettings {
   /** Under memory pressure, pause Panes idle this many hours (default 2). */
   pauseIdleHours?: number;
   autoPauseUnderPressure?: boolean;
+  /**
+   * To-dos (D-408): "Hold to-do agents when this machine is busy". On unless set to false: the load
+   * gate queues to-do starts and pauses to-dos under heavy sustained load.
+   */
+  holdTodoAgents?: boolean;
+  /**
+   * Settings › Machine health › Cards and notifications. Off unless set to true; off quiets every card and
+   * notification except critical disk. Shared with the person's other computers.
+   */
+  notifications?: boolean;
 }
 
 /** The value of every machine health setting nobody has overridden. */
@@ -175,8 +185,8 @@ export interface DiskBuckets {
 /** Where a cleanup came from: a person in Resources or a card, the schedule, or an agent through runpane. */
 export type CleanupSource = 'ui' | 'card' | 'schedule' | 'cli';
 
-/** What a cleanup acted on: a storage item, or a finished Pane it archived, a process it stopped, a Pane it paused. */
-export type CleanupKind = ReclaimKind | 'finished-pane' | 'leftover-process' | 'idle-pane';
+/** What a cleanup acted on: a storage item, or a finished Pane it archived, a process it stopped, a Pane it paused, an app the person stopped. */
+export type CleanupKind = ReclaimKind | 'finished-pane' | 'leftover-process' | 'idle-pane' | 'app';
 
 export interface CleanupEntry {
   id: string;
@@ -221,11 +231,37 @@ export const MACHINE_HEALTH_RELIEF_CHANNEL = 'resource-monitor:machine-relief';
 export const MACHINE_HEALTH_PAUSE_IDLE_CHANNEL = 'resource-monitor:machine-pause-idle';
 /** Stops processes the latest sample attributes to a Pane, by pid and start time: `{ processes: [{ pid, started }], source }`. */
 export const MACHINE_HEALTH_STOP_PROCESSES_CHANNEL = 'resource-monitor:machine-stop-processes';
+/**
+ * The apps running outside Pane on this machine, biggest memory first: `OtherApp[]`. Read when Resources expands "Other apps".
+ * `{ knownIcons }` lists the keys whose icons the screen already has; only the others carry one.
+ */
+export const MACHINE_HEALTH_APPS_CHANNEL = 'resource-monitor:machine-apps';
+/** Stops every process of one app from that list, when the person asks: `{ key, source }`; protected apps are refused. */
+export const MACHINE_HEALTH_STOP_APP_CHANNEL = 'resource-monitor:machine-stop-app';
+
+/** One app outside Pane: a macOS app bundle with its helpers, or every process of one executable elsewhere. */
+export interface OtherApp {
+  /** What stop names it by: the bundle path on macOS, the executable name elsewhere. */
+  key: string;
+  name: string;
+  /** Summed resident memory of its processes; shared pages count once per process. */
+  rssMB: number;
+  /** Summed CPU of its processes, in percent of one core. */
+  cpuPercent: number;
+  processCount: number;
+  /** Grouped by executable name, not an app bundle: it takes in every process of that name outside Pane, other terminals' too. */
+  byName: boolean;
+  /** A PNG data URL of the app's icon, when the OS gives one. */
+  icon?: string;
+  /** Why Pane will not stop it (system, Pane itself, or an app Pane runs inside); null when it can. */
+  protectedReason: string | null;
+}
+
 /** Restarts the run script a leaking process belongs to: `{ pid, started }`. */
 export const MACHINE_HEALTH_RESTART_PROCESS_CHANNEL = 'resource-monitor:machine-restart-process';
 /** No leak warning for this process until it exits: `{ pid, started }`. */
 export const MACHINE_HEALTH_IGNORE_LEAK_CHANNEL = 'resource-monitor:machine-ignore-leak';
-/** Opens Pane Chat on this machine and sends it `{ prompt }`; the card's "Ask an agent". */
+/** Hands `{ prompt }` to the agent of the open Session named `{ name }`, starting one if none is open; every machine health "Ask an agent". Returns `{ sessionId, panelId }`. */
 export const MACHINE_HEALTH_ASK_AGENT_CHANNEL = 'resource-monitor:machine-ask-agent';
 /** Recent cleanup runs on this machine, newest first; held in memory since the last start. */
 export const MACHINE_HEALTH_HISTORY_CHANNEL = 'resource-monitor:machine-cleanup-history';

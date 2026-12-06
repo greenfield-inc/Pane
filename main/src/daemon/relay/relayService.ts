@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHash, randomInt } from 'crypto';
 import { existsSync, mkdirSync, promises as fs, readFileSync, writeFileSync } from 'fs';
 import https from 'https';
 import net from 'net';
@@ -9,13 +9,18 @@ import type { RemoteDaemonClientRecord, RemoteRelaySettings } from '../../../../
 import type { RelayComputer, RelayDirectEndpoint, RelayLinkLifetime, RelayPairingInfo, RelayStatus } from '../../../../shared/types/relay';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { loadComputerKey, type ComputerKey, type KeyStore } from './computerKey';
-import { ComputerCertificate, LETS_ENCRYPT_DIRECTORY } from './computerCertificate';
-import { createComputerTlsServer, type ComputerTlsServer } from './computerTlsServer';
+import {
+  CertificateAuthorityUnavailable, CertificateRateLimited, ComputerCertificate, GOOGLE_TRUST_SERVICES_DIRECTORY, GOOGLE_TRUST_SERVICES_STAGING_DIRECTORY,
+  LETS_ENCRYPT_DIRECTORY, LETS_ENCRYPT_STAGING_DIRECTORY, type CertificateAuthority, type ExternalAccountKey,
+} from './computerCertificate';
+import { createComputerTlsServer, type ComputerTlsServer, type ForwardedClient } from './computerTlsServer';
+import { trackCertificateIssued } from '../../services/pairingAnalytics';
 import { computerHost, localAddressHost } from './computerNames';
-import { PairingExchange, type PairingExchangeRequest, type PairingExchangeResult, type PairingRefusal } from './pairingExchange';
-import { RelayAgent, type RelayAgentState, type RelayAlert, type RelayGrantRequest } from './relayAgent';
+import { PairingExchange, type PairingCheck, type PairingExchangeRequest, type PairingExchangeResult } from './pairingExchange';
+import { RelayAgent, RelayRequestError, type RelayAgentState, type RelayAlert, type RelayGrantRequest } from './relayAgent';
 import { findPaneDirect, PaneDirectProcess } from './paneDirect';
 import { DEFAULT_RELAY_DOMAIN } from '../../../../shared/remoteClient/relay';
+import type { ReadOnlyMark } from '../../../../shared/types/accessLevel';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 
 const PANE_RELAYS = ['us', 'eu', 'asia', 'west'].map((region) => `${region}.relay.${DEFAULT_RELAY_DOMAIN}`);
@@ -25,6 +30,8 @@ const RENEW_CHECK_MS = 12 * 60 * 60_000;
 /** Without a valid certificate every connection is refused, so a failed order retries from 1 minute, doubling up to 30. */
 const CERTIFICATE_RETRY_FIRST_MS = 60_000;
 const CERTIFICATE_RETRY_MAX_MS = 30 * 60_000;
+/** Computers a CA turned away all ask again when it said to; up to this much later spreads them out. */
+const RATE_LIMIT_SPREAD_MS = 5 * 60_000;
 /** A failed start (a locked keychain at launch) retries from 5 seconds, doubling up to 5 minutes. */
 const START_RETRY_FIRST_MS = 5_000;
 const START_RETRY_MAX_MS = 5 * 60_000;
@@ -48,6 +55,8 @@ export interface RelayServiceDeps {
   addClient(record: RemoteDaemonClientRecord): Promise<void>;
   /** Environment overrides for development and self-tests; `process.env` by default. */
   env?: NodeJS.ProcessEnv;
+  /** A development build orders from Let's Encrypt's and Google Trust Services' staging CAs, so test computers never spend the real ones' limits. */
+  developmentBuild?: boolean;
   log?(line: string): void;
 }
 
@@ -59,6 +68,8 @@ export class RelayService {
   private key: ComputerKey | null = null;
   private agent: RelayAgent | null = null;
   private certificate: ComputerCertificate | null = null;
+  /** The domain `certificate` was made for. */
+  private certificateDomain: string | null = null;
   private terminator: ComputerTlsServer | null = null;
   private localPort: number | null = null;
   private domain: string | null = null;
@@ -67,6 +78,8 @@ export class RelayService {
   private relayTarget: string | null = null;
   private agentState: RelayAgentState = { status: 'stopped' };
   private lastError: string | null = null;
+  /** When the CA takes new computers again, while it turns this one away for its rate limits. */
+  private certificateLimitUntil: number | null = null;
   private renewTimer: NodeJS.Timeout | null = null;
   private certificateRetry: NodeJS.Timeout | null = null;
   private certificateFailures = 0;
@@ -154,6 +167,18 @@ export class RelayService {
     void this.renewIfDue();
   }
 
+  /** Try again: asks for a missing certificate now instead of at the next scheduled retry. */
+  retryNow(): void {
+    if (!this.certificateRetry) return;
+    clearTimeout(this.certificateRetry);
+    this.certificateRetry = null;
+    // The old reason clears at once, so Add a device shows the order running.
+    this.lastError = null;
+    this.certificateLimitUntil = null;
+    this.emit();
+    void this.renewIfDue();
+  }
+
   getStatus(): RelayStatus {
     const enabled = this.deps.settings()?.enabled === true;
     const listenerError = enabled ? this.listenerError() : null;
@@ -179,6 +204,7 @@ export class RelayService {
       localAddresses: this.localUrls(),
       certificate,
       lastError,
+      certificateLimit: enabled && this.certificateLimitUntil !== null ? { until: new Date(this.certificateLimitUntil).toISOString() } : null,
     };
   }
 
@@ -190,7 +216,7 @@ export class RelayService {
   }
 
   /** A one-time QR code or link, 10 minutes unless the link asks for longer. Throws while the relay is not ready. */
-  createPairingCode(lifetime: RelayLinkLifetime = '10m'): RelayPairingInfo {
+  createPairingCode(lifetime: RelayLinkLifetime = '10m', access?: ReadOnlyMark): RelayPairingInfo {
     const status = this.getStatus();
     if (status.phase !== 'ready' || !status.id || !status.domain) {
       throw new PaneError(
@@ -199,13 +225,13 @@ export class RelayService {
         'Try again in a moment; Settings › Remote Access shows when phone access is ready.',
       );
     }
-    const { secret, expiresAt } = this.exchange.createSecret(lifetime);
+    const { secret, expiresAt } = this.exchange.createSecret(lifetime, access);
     const fragment = new URLSearchParams({ s: secret, c: status.id, n: this.deps.displayName().slice(0, 60) });
     return { url: `https://${status.domain}/pair#${fragment.toString()}`, expiresAt };
   }
 
   /** The pairing listener's `POST /pair/preview`: whether a secret would trade, without spending it. */
-  checkSecret(secret: string, source: string): { ok: true; expiresAt: string } | PairingRefusal {
+  checkSecret(secret: string, source: string): PairingCheck {
     return this.exchange.check(secret, source);
   }
 
@@ -217,8 +243,8 @@ export class RelayService {
   }
 
   /** The client IP behind a connection the TLS terminator forwarded to a loopback listener; null for any other. */
-  clientAddress(remoteAddress: string | undefined, remotePort: number | undefined): string | null {
-    return this.terminator?.clientAddress(remoteAddress, remotePort) ?? null;
+  forwardedClient(remoteAddress: string | undefined, remotePort: number | undefined): ForwardedClient | null {
+    return this.terminator?.forwardedClient(remoteAddress, remotePort) ?? null;
   }
 
   /** What a paired phone stores about this computer. */
@@ -255,7 +281,7 @@ export class RelayService {
       this.startFailures = 0;
       this.emit();
     }).catch((cause: unknown) => {
-      this.lastError = cause instanceof Error ? cause.message : String(cause);
+      this.lastError = `${reasonOf(cause)}. Pane tries again by itself; choose Try again to try now.`;
       this.deps.log?.(`[relay] ${this.lastError}`);
       this.emit();
       this.retryStart();
@@ -280,11 +306,7 @@ export class RelayService {
 
   private async startup(target: string): Promise<void> {
     this.lastError = null;
-    const store = (name: string): KeyStore => ({
-      read: () => this.deps.secrets.read(name),
-      write: (value) => this.deps.secrets.write(name, value),
-    });
-    this.key ??= await loadComputerKey(store('relay/computer-key'));
+    this.key ??= await loadComputerKey(this.secretStore('relay/computer-key'));
     const key = this.key;
     const { host, port } = target ? parseHostPort(target) : { host: await nearestRelay(PANE_RELAYS), port: 443 };
     this.relayHost = target || host;
@@ -313,13 +335,13 @@ export class RelayService {
           if (this.domain !== state.domain) this.domain = state.domain;
           if (cameOnline) {
             this.onOnline().catch((cause: unknown) => {
-              this.lastError = `Could not set up this computer's certificate: ${reasonOf(cause)}`;
+              this.lastError = `Could not set up this computer's certificate: ${reasonOf(cause)}. Quit and reopen Pane to try again.`;
               this.deps.log?.(`[relay] ${this.lastError}`);
               this.emit();
             });
           }
         } else if (state.status === 'connecting' && state.lastError) {
-          this.lastError = `Can't reach ${host}: ${state.lastError}`;
+          this.lastError = `Can't reach ${host}: ${reasonOf(state.lastError)}. Check this computer's internet connection; Pane keeps trying.`;
         }
         this.emit();
       },
@@ -333,18 +355,21 @@ export class RelayService {
     const key = this.key;
     const domain = this.domain;
     if (!key || !domain) return;
-    if (!this.certificate || this.certificate.getStatus() === null) {
+    // One certificate per domain: a reconnect while the first order is in flight shares that order.
+    if (!this.certificate || this.certificateDomain !== domain) {
+      this.certificateDomain = domain;
+      const authorities = this.certificateAuthorities();
+      // A staging certificate is kept apart, so switching to a trusted CA orders a new one instead of loading it.
+      const stagingDirectories = [LETS_ENCRYPT_STAGING_DIRECTORY, GOOGLE_TRUST_SERVICES_STAGING_DIRECTORY];
+      const staging = authorities.some((authority) => stagingDirectories.includes(authority.directoryUrl)) ? '.staging' : '';
       this.certificate = new ComputerCertificate({
         key,
         domain,
-        certificateStore: fileStore(path.join(this.deps.dataDir, 'relay', `${domain}.certificate.pem`)),
-        accountStore: {
-          read: () => this.deps.secrets.read('relay/acme-account'),
-          write: (value) => this.deps.secrets.write('relay/acme-account', value),
-        },
+        certificateStore: fileStore(path.join(this.deps.dataDir, 'relay', `${domain}${staging}.certificate.pem`)),
+        authorities,
         setTxt: (values) => this.agent?.setAcmeTxt(values) ?? Promise.reject(new Error('The relay is not connected.')),
-        directoryUrl: this.env.PANE_ACME_DIRECTORY ?? LETS_ENCRYPT_DIRECTORY,
         acmeCa: readOptionalFile(this.env.PANE_ACME_CA)?.toString(),
+        onIssued: ({ issuer, renewal }) => trackCertificateIssued(issuer, renewal),
         log: this.deps.log,
       });
       await this.certificate.load();
@@ -375,30 +400,94 @@ export class RelayService {
     }
   }
 
+  /**
+   * Let's Encrypt, then Google Trust Services when Let's Encrypt refuses for its rate limits, with a
+   * one-time EAB key from the relay. Development builds use both staging CAs. `PANE_ACME_DIRECTORY`
+   * pins one CA (tests, self-tests); `PANE_ACME_FALLBACK_DIRECTORY` adds a fallback to it.
+   */
+  private certificateAuthorities(): CertificateAuthority[] {
+    const pinned = this.env.PANE_ACME_DIRECTORY;
+    const development = this.deps.developmentBuild === true;
+    const primary: CertificateAuthority = {
+      name: "Let's Encrypt",
+      directoryUrl: pinned ?? (development ? LETS_ENCRYPT_STAGING_DIRECTORY : LETS_ENCRYPT_DIRECTORY),
+      accountStore: this.secretStore('relay/acme-account'),
+    };
+    const fallbackUrl = this.env.PANE_ACME_FALLBACK_DIRECTORY
+      ?? (pinned ? undefined : development ? GOOGLE_TRUST_SERVICES_STAGING_DIRECTORY : GOOGLE_TRUST_SERVICES_DIRECTORY);
+    if (!fallbackUrl) return [primary];
+    return [primary, {
+      name: 'Google Trust Services',
+      directoryUrl: fallbackUrl,
+      accountStore: this.secretStore('relay/acme-account-gts'),
+      // Anything but the trusted CA gets a staging key, so a test never spends a production one.
+      externalAccountKey: () => this.externalAccountKey(fallbackUrl !== GOOGLE_TRUST_SERVICES_DIRECTORY),
+    }];
+  }
+
+  private secretStore(name: string): KeyStore {
+    return {
+      read: () => this.deps.secrets.read(name),
+      write: (value) => this.deps.secrets.write(name, value),
+    };
+  }
+
+  /**
+   * A relay with no keys left for now counts as Google Trust Services refusing; one that has none to
+   * give, or doesn't answer (a relay from before EAB keys), makes it unavailable.
+   */
+  private async externalAccountKey(staging: boolean): Promise<ExternalAccountKey> {
+    const agent = this.agent;
+    if (!agent) throw new Error('The relay is not connected.');
+    try {
+      return await agent.externalAccountKey(staging);
+    } catch (error) {
+      if (!(error instanceof RelayRequestError)) throw error;
+      if (error.code === 'throttled') throw new CertificateRateLimited(error.message, null);
+      if (error.code === 'unconfigured' || error.code === 'timeout') throw new CertificateAuthorityUnavailable(error.message);
+      throw error;
+    }
+  }
+
   private async renewIfDue(): Promise<void> {
-    if (!this.certificate || this.agentState.status !== 'online') return;
+    // A scheduled retry waits for the CA's time; a reconnect or wake doesn't order early.
+    if (!this.certificate || this.agentState.status !== 'online' || this.certificateRetry) return;
     try {
       await this.certificate.ensure();
       this.lastError = null;
+      this.certificateLimitUntil = null;
       this.certificateFailures = 0;
     } catch (error) {
       // A valid certificate keeps serving; Remote Access shows the reason days before it matters.
-      this.lastError = `Could not renew this computer's certificate: ${error instanceof Error ? error.message : String(error)}`;
+      if (this.certificate.isValid()) {
+        this.lastError = `Could not renew this computer's certificate: ${reasonOf(error)}`;
+      } else {
+        const caTime = error instanceof CertificateRateLimited ? error.retryAt : null;
+        const retryAt = this.retryCertificate(caTime);
+        this.certificateLimitUntil = error instanceof CertificateRateLimited ? caTime ?? retryAt : null;
+        this.lastError = error instanceof CertificateRateLimited && this.certificateLimitUntil !== null
+          ? certificateRefused(this.certificateLimitUntil, error.refusedBy)
+          : certificateFailed(reasonOf(error), retryAt);
+      }
       this.deps.log?.(`[relay] ${this.lastError}`);
-      if (!this.certificate.isValid()) this.retryCertificate();
     }
     this.emit();
   }
 
-  private retryCertificate(): void {
-    if (this.certificateRetry) return;
-    const delay = Math.min(CERTIFICATE_RETRY_MAX_MS, CERTIFICATE_RETRY_FIRST_MS * 2 ** this.certificateFailures);
+  /** Schedules the next order for a missing certificate, at `at` when the CA named a time; returns when it runs. */
+  private retryCertificate(at: number | null): number {
+    if (this.certificateRetry) clearTimeout(this.certificateRetry);
+    const backoff = Math.min(CERTIFICATE_RETRY_MAX_MS, CERTIFICATE_RETRY_FIRST_MS * 2 ** this.certificateFailures);
     this.certificateFailures += 1;
+    const delay = at === null
+      ? backoff / 2 + randomInt(Math.ceil(backoff / 2))
+      : Math.max(CERTIFICATE_RETRY_FIRST_MS, at - Date.now()) + randomInt(RATE_LIMIT_SPREAD_MS);
     this.certificateRetry = setTimeout(() => {
       this.certificateRetry = null;
       void this.renewIfDue();
-    }, delay * (0.5 + Math.random() * 0.5));
+    }, delay);
     this.certificateRetry.unref();
+    return Date.now() + delay;
   }
 
   private localUrls(): string[] {
@@ -483,6 +572,7 @@ export class RelayService {
     if (this.certificateRetry) clearTimeout(this.certificateRetry);
     this.certificateRetry = null;
     this.certificateFailures = 0;
+    this.certificateLimitUntil = null;
     this.agent?.stop();
     this.agent = null;
     this.agentState = { status: 'stopped' };
@@ -499,6 +589,22 @@ export class RelayService {
 const relayListSchema = boundary.object({
   relays: boundary.array(boundary.object({ region: boundary.string, directRelay: boundary.optional(boundary.string) })),
 });
+
+/** A clock time in this computer's locale, such as 2:16 PM. */
+function clockTime(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/** The CA turned this computer away for its rate limits until `at`. */
+function certificateRefused(at: number, authorities: string[]): string {
+  const issuers = authorities.length > 1 ? `${authorities.join(' and ')}, which issue them, are` : `${authorities[0] ?? 'the service'}, which issues them, is`;
+  return `Phones can't reach this computer yet: it needs a security certificate, and ${issuers} turning away new computers until ${clockTime(at)}. Keep Add a device open and Pane asks again then, or open it again after that time.`;
+}
+
+/** The order failed for another reason; Pane asks again at `at`. */
+function certificateFailed(reason: string, at: number): string {
+  return `Phones can't reach this computer yet: it could not get its security certificate (${reason}). Pane asks again at ${clockTime(at)} while Add a device is open, or choose Try again.`;
+}
 
 function parseHostPort(value: string) {
   const match = /^(.+?)(?::(\d+))?$/u.exec(value.trim());

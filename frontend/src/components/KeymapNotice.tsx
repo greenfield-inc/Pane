@@ -31,7 +31,7 @@ export function KeymapNotice({ onOpenKeyboardShortcuts }: KeymapNoticeProps) {
     <section
       aria-labelledby="keymap-notice-title"
       data-testid="keymap-notice"
-      className="fixed bottom-4 left-1/2 z-fixed w-[380px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg border border-border-primary bg-surface-primary p-3 text-text-primary shadow-dropdown"
+      className="fixed bottom-4 left-1/2 z-fixed w-[380px] max-w-[calc(100vw-2rem)] -translate-x-1/2 pane-glass p-3 text-text-primary"
     >
       <div className="flex items-start justify-between gap-2">
         <h2 id="keymap-notice-title" className="text-sm font-semibold">Some keys moved to match VS Code</h2>
@@ -44,7 +44,7 @@ export function KeymapNotice({ onOpenKeyboardShortcuts }: KeymapNoticeProps) {
             <li key={moved.label} className="flex items-center justify-between gap-2">
               <span>{moved.label}</span>
               <span className="flex items-center gap-1 whitespace-nowrap">
-                <span className="text-text-tertiary line-through">{moved.before.map(formatKeyDisplay).join(' ')}</span>
+                <span className="text-text-tertiary line-through">{moved.before.map(keys => formatKeyDisplay(keys)).join(' ')}</span>
                 <span aria-hidden="true">→</span>
                 <span className="sr-only">now</span>
                 {now.map((chord) => <Kbd key={chord} size="xs">{formatKeyDisplay(chord)}</Kbd>)}

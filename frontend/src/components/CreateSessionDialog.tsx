@@ -8,11 +8,12 @@ import { Toggle } from './ui/Toggle';
 import { Modal, ModalHeader, ModalBody, ModalFooter } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
+import { Bone, Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
 import { useSessionPreferencesStore, type SessionCreationPreferences } from '../stores/sessionPreferencesStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
-import { areKeyboardShortcutsEnabled, useConfigStore } from '../stores/configStore';
+import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
 import { generatePaneName, sanitizePaneName } from '../utils/paneName';
 
 // Interface for branch information
@@ -47,6 +48,21 @@ interface CreateSessionDialogProps {
     listBranches: (projectId: number) => Promise<{ success: boolean; data?: BranchInfo[] }>;
     create: (request: CreateSessionRequest) => Promise<{ success: boolean; error?: string; details?: string; command?: string }>;
   };
+  /**
+   * Create New (T-63, Profiles on): the form is split over two screens and has no Advanced toggle.
+   * false shows the repository, branch and name; true shows only the advanced options.
+   */
+  optionsScreen?: boolean;
+  /** Create New's footer in place of Cancel and Create; its submit button targets `formId`. */
+  renderFooter?: (state: CreatePaneFooterState) => React.ReactNode;
+}
+
+/** What Create New's footer needs to submit the Pane form. */
+export interface CreatePaneFooterState {
+  formId: string;
+  submitting: boolean;
+  /** Why Create can't run yet, or undefined when it can. */
+  blocked?: string;
 }
 
 export function CreateSessionDialog(props: CreateSessionDialogProps) {
@@ -71,7 +87,14 @@ export function CreatePaneForm({
   onSessionCreated,
   machineName,
   otherMachine,
+  optionsScreen,
+  renderFooter,
 }: CreateSessionDialogProps) {
+  // Create New splits the form over two screens; the classic form shows everything at once.
+  const split = optionsScreen !== undefined;
+  const showMain = !split || !optionsScreen;
+  // Create New's screens drop the classic form's dividers between sections.
+  const sectionClass = split ? 'px-6 pt-4 last:pb-5' : 'pane-glass-divider px-6 pt-6 pb-5 border-b border-border-primary';
   const branchListboxId = useId();
   const advancedOptionsId = useId();
   const [sessionName, setSessionName] = useState<string>(initialSessionName || '');
@@ -112,6 +135,8 @@ export function CreatePaneForm({
   const { preferences, loadPreferences, updatePreferences } = useSessionPreferencesStore();
   const existingSessions = useSessionStore(state => state.sessions);
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
+  // With Profiles on (T-63), New Pane shows no hotkey hint, like Create New.
+  const profiles = useConfigStore((state) => isProfilesEnabled(state.config));
 
   // Load session creation preferences when dialog opens
   useEffect(() => {
@@ -429,190 +454,198 @@ export function CreatePaneForm({
       <ModalBody className="p-0">
         <div className="flex-1 overflow-y-auto">
           <form id="create-session-form" onSubmit={handleSubmit}>
-            {repositoryPicker}
+            {showMain && repositoryPicker}
             {/* 1. Base Branch (select first, auto-populates session name) */}
-            {isLoadingBranches && branches.length === 0 ? (
-              <div className="px-6 pt-6 pb-5 border-b border-border-primary animate-pulse">
-                <div className="flex items-center gap-2 mb-2">
-                  <div className="w-4 h-4 bg-surface-tertiary rounded" />
-                  <div className="w-24 h-4 bg-surface-tertiary rounded" />
-                </div>
-                <div className="w-full h-9 bg-surface-tertiary rounded-md" />
-                <div className="w-64 h-3 bg-surface-tertiary rounded mt-2" />
-              </div>
-            ) : branches.length > 0 ? (
-              <div className="px-6 pt-6 pb-5 border-b border-border-primary">
-                <div className="flex items-center gap-2 mb-2">
-                  <GitBranch className="w-4 h-4 text-text-tertiary" />
-                  <label htmlFor="baseBranch" className="text-sm font-medium text-text-primary">
-                    Base Branch
-                  </label>
-                </div>
-                <div ref={branchDropdownRef} className="relative">
-                  <div
-                    className={`flex items-center w-full border rounded-md bg-bg-primary ${
-                      isBranchDropdownOpen
-                        ? 'border-interactive ring-2 ring-interactive'
-                        : 'border-border-primary'
-                    } ${isLoadingBranches ? 'opacity-50 pointer-events-none' : ''}`}
-                  >
-                    <Search className="w-4 h-4 text-text-tertiary ml-3 shrink-0" />
-                    <input
-                      ref={branchInputRef}
-                      id="baseBranch"
-                      type="text"
-                      role="combobox"
-                      aria-autocomplete="list"
-                      aria-expanded={isBranchDropdownOpen}
-                      aria-controls={branchListboxId}
-                      aria-activedescendant={isBranchDropdownOpen && flatFilteredBranches[highlightedBranchIndex]
-                        ? `${branchListboxId}-option-${highlightedBranchIndex}`
-                        : undefined}
-                      value={isBranchDropdownOpen ? branchSearch : (formData.baseBranch || '')}
-                      onChange={(e) => {
-                        setBranchSearch(e.target.value);
-                        setHighlightedBranchIndex(0);
-                        if (!isBranchDropdownOpen) {
+            {showMain && <SkeletonSwap loading={isLoadingBranches && branches.length === 0} skeleton={
+              <>
+                <LoadingStatus label="Loading branches" />
+                <Skeleton className={sectionClass}>
+                  <div className="flex items-center gap-2 mb-2 text-sm font-medium leading-5">
+                    <Bone className="w-4 h-4" />
+                    <TextBone text="Base Branch" />
+                  </div>
+                  <div className="flex h-[38px] items-center gap-2 rounded-md border border-border-primary px-3">
+                    <Bone className="w-4 h-4 shrink-0" />
+                    <Bone className="h-3.5 w-28" />
+                  </div>
+                  <p className="mt-2 text-xs"><TextBone text="Remote branches will automatically track the remote for git pull/push." /></p>
+                </Skeleton>
+              </>
+            }>
+              {branches.length > 0 && (
+                <div className={sectionClass}>
+                  <div className="flex items-center gap-2 mb-2">
+                    <GitBranch className="w-4 h-4 text-text-tertiary" />
+                    <label htmlFor="baseBranch" className="text-sm font-medium text-text-primary">
+                      Base Branch
+                    </label>
+                  </div>
+                  <div ref={branchDropdownRef} className="relative">
+                    <div
+                      className={`flex items-center w-full border rounded-md bg-bg-primary ${
+                        isBranchDropdownOpen
+                          ? 'border-interactive ring-2 ring-interactive'
+                          : 'border-border-primary'
+                      } ${isLoadingBranches ? 'opacity-50 pointer-events-none' : ''}`}
+                    >
+                      <Search className="w-4 h-4 text-text-tertiary ml-3 shrink-0" />
+                      <input
+                        ref={branchInputRef}
+                        id="baseBranch"
+                        type="text"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={isBranchDropdownOpen}
+                        aria-controls={branchListboxId}
+                        aria-activedescendant={isBranchDropdownOpen && flatFilteredBranches[highlightedBranchIndex]
+                          ? `${branchListboxId}-option-${highlightedBranchIndex}`
+                          : undefined}
+                        value={isBranchDropdownOpen ? branchSearch : (formData.baseBranch || '')}
+                        onChange={(e) => {
+                          setBranchSearch(e.target.value);
+                          setHighlightedBranchIndex(0);
+                          if (!isBranchDropdownOpen) {
+                            setBranchDropdownOpen(true);
+                          }
+                        }}
+                        onFocus={() => {
                           setBranchDropdownOpen(true);
-                        }
-                      }}
-                      onFocus={() => {
-                        setBranchDropdownOpen(true);
-                        setBranchSearch('');
-                        setHighlightedBranchIndex(0);
-                      }}
-                      onKeyDown={handleBranchKeyDown}
-                      placeholder={isBranchDropdownOpen ? 'Search branches...' : 'Select a branch'}
-                      className="w-full px-2 py-2 bg-transparent text-text-primary text-sm focus:outline-none"
-                      autoComplete="off"
-                      disabled={isLoadingBranches}
-                    />
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={isBranchDropdownOpen ? 'Close branch options' : 'Open branch options'}
-                      onClick={() => {
-                        setBranchDropdownOpen(!isBranchDropdownOpen);
-                        if (!isBranchDropdownOpen) {
                           setBranchSearch('');
                           setHighlightedBranchIndex(0);
-                          branchInputRef.current?.focus();
-                        }
-                      }}
-                      className="px-2 py-2 text-text-tertiary hover:text-text-primary shrink-0"
-                    >
-                      <ChevronDown className={`w-4 h-4 transition-transform ${isBranchDropdownOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                  </div>
-
-                  {isBranchDropdownOpen && (
-                    <div
-                      id={branchListboxId}
-                      ref={branchListRef}
-                      role="listbox"
-                      aria-label="Branches"
-                      className="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-md border border-border-primary bg-surface-secondary shadow-lg"
-                    >
-                      {flatFilteredBranches.length === 0 ? (
-                        <div className="px-3 py-2 text-sm text-text-tertiary">
-                          No branches match &ldquo;{branchSearch}&rdquo;
-                        </div>
-                      ) : (
-                        <>
-                          {/* Remote branches group */}
-                          {filteredBranches.some(b => b.isRemote) && (
-                            <>
-                              <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
-                                Remote Branches
-                              </div>
-                              {filteredBranches.filter(b => b.isRemote).map(branch => {
-                                const flatIndex = flatFilteredBranches.indexOf(branch);
-                                return (
-                                  <div
-                                    id={`${branchListboxId}-option-${flatIndex}`}
-                                    key={branch.name}
-                                    data-branch-item
-                                    role="option"
-                                    aria-selected={formData.baseBranch === branch.name}
-                                    className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-default ${
-                                      flatIndex === highlightedBranchIndex
-                                        ? 'bg-interactive/10 text-text-primary'
-                                        : 'text-text-secondary hover:bg-surface-hover'
-                                    }`}
-                                    onMouseEnter={() => setHighlightedBranchIndex(flatIndex)}
-                                    onMouseDown={(e) => {
-                                      e.preventDefault();
-                                      selectBranch(branch.name);
-                                    }}
-                                  >
-                                    <GitBranch className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
-                                    <span className="truncate flex-1">{branch.name}</span>
-                                    {formData.baseBranch === branch.name && (
-                                      <Check className="w-3.5 h-3.5 shrink-0 text-interactive" />
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </>
-                          )}
-
-                          {/* Local branches group */}
-                          {filteredBranches.some(b => !b.isRemote) && (
-                            <>
-                              <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
-                                Local Branches
-                              </div>
-                              {filteredBranches.filter(b => !b.isRemote).map(branch => {
-                                const flatIndex = flatFilteredBranches.indexOf(branch);
-                                return (
-                                  <div
-                                    id={`${branchListboxId}-option-${flatIndex}`}
-                                    key={branch.name}
-                                    data-branch-item
-                                    role="option"
-                                    aria-selected={formData.baseBranch === branch.name}
-                                    className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-default ${
-                                      flatIndex === highlightedBranchIndex
-                                        ? 'bg-interactive/10 text-text-primary'
-                                        : 'text-text-secondary hover:bg-surface-hover'
-                                    }`}
-                                    onMouseEnter={() => setHighlightedBranchIndex(flatIndex)}
-                                    onMouseDown={(e) => {
-                                      e.preventDefault();
-                                      selectBranch(branch.name);
-                                    }}
-                                  >
-                                    <GitBranch className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
-                                    <span className="truncate flex-1">
-                                      {branch.name}
-                                      {branch.isCurrent && (
-                                        <span className="ml-1.5 text-xs text-text-tertiary">(current)</span>
-                                      )}
-                                      {branch.hasWorktree && (
-                                        <span className="ml-1.5 text-xs text-text-tertiary">(has worktree)</span>
-                                      )}
-                                    </span>
-                                    {formData.baseBranch === branch.name && (
-                                      <Check className="w-3.5 h-3.5 shrink-0 text-interactive" />
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </>
-                          )}
-                        </>
-                      )}
+                        }}
+                        onKeyDown={handleBranchKeyDown}
+                        placeholder={isBranchDropdownOpen ? 'Search branches...' : 'Select a branch'}
+                        className="w-full px-2 py-2 bg-transparent text-text-primary text-sm focus:outline-none"
+                        autoComplete="off"
+                        disabled={isLoadingBranches}
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={isBranchDropdownOpen ? 'Close branch options' : 'Open branch options'}
+                        onClick={() => {
+                          setBranchDropdownOpen(!isBranchDropdownOpen);
+                          if (!isBranchDropdownOpen) {
+                            setBranchSearch('');
+                            setHighlightedBranchIndex(0);
+                            branchInputRef.current?.focus();
+                          }
+                        }}
+                        className="px-2 py-2 text-text-tertiary hover:text-text-primary shrink-0"
+                      >
+                        <ChevronDown className={`w-4 h-4 transition-transform ${isBranchDropdownOpen ? 'rotate-180' : ''}`} />
+                      </button>
                     </div>
-                  )}
+
+                    {isBranchDropdownOpen && (
+                      <div
+                        id={branchListboxId}
+                        ref={branchListRef}
+                        role="listbox"
+                        aria-label="Branches"
+                        className="pane-glass absolute z-50 mt-1 w-full max-h-60 overflow-y-auto"
+                      >
+                        {flatFilteredBranches.length === 0 ? (
+                          <div className="px-3 py-2 text-sm text-text-tertiary">
+                            No branches match &ldquo;{branchSearch}&rdquo;
+                          </div>
+                        ) : (
+                          <>
+                            {/* Remote branches group */}
+                            {filteredBranches.some(b => b.isRemote) && (
+                              <>
+                                <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
+                                  Remote Branches
+                                </div>
+                                {filteredBranches.filter(b => b.isRemote).map(branch => {
+                                  const flatIndex = flatFilteredBranches.indexOf(branch);
+                                  return (
+                                    <div
+                                      id={`${branchListboxId}-option-${flatIndex}`}
+                                      key={branch.name}
+                                      data-branch-item
+                                      role="option"
+                                      aria-selected={formData.baseBranch === branch.name}
+                                      className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-default ${
+                                        flatIndex === highlightedBranchIndex
+                                          ? 'bg-interactive/10 text-text-primary'
+                                          : 'text-text-secondary hover:bg-surface-hover'
+                                      }`}
+                                      onMouseEnter={() => setHighlightedBranchIndex(flatIndex)}
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        selectBranch(branch.name);
+                                      }}
+                                    >
+                                      <GitBranch className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
+                                      <span className="truncate flex-1">{branch.name}</span>
+                                      {formData.baseBranch === branch.name && (
+                                        <Check className="w-3.5 h-3.5 shrink-0 text-interactive" />
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </>
+                            )}
+
+                            {/* Local branches group */}
+                            {filteredBranches.some(b => !b.isRemote) && (
+                              <>
+                                <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
+                                  Local Branches
+                                </div>
+                                {filteredBranches.filter(b => !b.isRemote).map(branch => {
+                                  const flatIndex = flatFilteredBranches.indexOf(branch);
+                                  return (
+                                    <div
+                                      id={`${branchListboxId}-option-${flatIndex}`}
+                                      key={branch.name}
+                                      data-branch-item
+                                      role="option"
+                                      aria-selected={formData.baseBranch === branch.name}
+                                      className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-default ${
+                                        flatIndex === highlightedBranchIndex
+                                          ? 'bg-interactive/10 text-text-primary'
+                                          : 'text-text-secondary hover:bg-surface-hover'
+                                      }`}
+                                      onMouseEnter={() => setHighlightedBranchIndex(flatIndex)}
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        selectBranch(branch.name);
+                                      }}
+                                    >
+                                      <GitBranch className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
+                                      <span className="truncate flex-1">
+                                        {branch.name}
+                                        {branch.isCurrent && (
+                                          <span className="ml-1.5 text-xs text-text-tertiary">(current)</span>
+                                        )}
+                                        {branch.hasWorktree && (
+                                          <span className="ml-1.5 text-xs text-text-tertiary">(has worktree)</span>
+                                        )}
+                                      </span>
+                                      {formData.baseBranch === branch.name && (
+                                        <Check className="w-3.5 h-3.5 shrink-0 text-interactive" />
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-xs text-text-tertiary mt-2">
+                    Remote branches will automatically track the remote for git pull/push.
+                  </p>
                 </div>
-                <p className="text-xs text-text-tertiary mt-2">
-                  Remote branches will automatically track the remote for git pull/push.
-                </p>
-              </div>
-            ) : null}
+              )}
+            </SkeletonSwap>}
 
             {/* 2. Pane Name (empty uses the name suggested from the branch) */}
-            <div className="px-6 pt-6 pb-5 border-b border-border-primary">
+            {showMain && <div className={sectionClass}>
               <label htmlFor="worktreeTemplate" className="block text-sm font-medium text-text-primary mb-2">
                 Pane Name
               </label>
@@ -648,10 +681,10 @@ export function CreatePaneForm({
                   />
                 </div>
               )}
-            </div>
+            </div>}
 
             {/* 3. Advanced Options Toggle */}
-            <div className="px-6 py-4">
+            {!split && <div className="px-6 py-4">
               <Button
                 type="button"
                 onClick={() => {
@@ -668,11 +701,11 @@ export function CreatePaneForm({
                 {showAdvanced ? <ChevronDown className="w-4 h-4 mr-1" /> : <ChevronRight className="w-4 h-4 mr-1" />}
                 Advanced
               </Button>
-            </div>
+            </div>}
 
-            {/* Advanced Options - Collapsible */}
-            {showAdvanced && (
-              <div id={advancedOptionsId} className="px-6 pb-6 border-t border-border-primary pt-5">
+            {/* Advanced Options - Collapsible; Create New shows them as their own screen */}
+            {(split ? optionsScreen : showAdvanced) && (
+              <div id={advancedOptionsId} className={split ? 'px-6 py-5' : 'px-6 pb-6 border-t border-border-primary pt-5'}>
                 <div className="rounded-lg border border-border-primary overflow-hidden divide-y divide-border-primary">
                   {/* Start Pinned Toggle */}
                   <div className="flex items-center gap-4 px-5 py-4">
@@ -780,7 +813,11 @@ export function CreatePaneForm({
         </div>
       </ModalBody>
 
-      <ModalFooter>
+      {renderFooter ? renderFooter({
+        formId: 'create-session-form',
+        submitting: isSubmitting,
+        blocked: isLoadingBranches ? 'Loading branches' : !nameToSubmit ? 'Please enter a pane name' : undefined,
+      }) : <ModalFooter>
         <Button
           type="button"
           onClick={onClose}
@@ -800,9 +837,9 @@ export function CreatePaneForm({
             undefined
           }
         >
-          {isSubmitting ? 'Creating...' : <>{`Create${sessionCount > 1 ? ` ${sessionCount} Panes` : machineName ? ' Pane' : ''}${machineName ? ` on ${machineName}` : ''}`}<span className="ml-1.5 opacity-60">↵</span></>}
+          {isSubmitting ? 'Creating...' : <>{`Create${sessionCount > 1 ? ` ${sessionCount} Panes` : machineName ? ' Pane' : ''}${machineName ? ` on ${machineName}` : ''}`}{!profiles && <span className="ml-1.5 opacity-60">↵</span>}</>}
         </Button>
-      </ModalFooter>
+      </ModalFooter>}
     </>
   );
 }

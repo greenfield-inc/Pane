@@ -1,7 +1,10 @@
 import { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import { revealInFileManager } from '../utils/revealInFileManager';
-import { openExternalUrl } from '../utils/openExternalUrl';
+import { pathToFileURL } from 'url';
+import { openExternalUrl, openLocalPage } from '../utils/openExternalUrl';
+import { copyHostPage } from '../daemon/client/hostPageCopy';
+import { readHostBrowserFile } from '../daemon/client/remoteBrowserFiles';
 import { showContextMenu } from '../services/nativeMenus';
 import { contextMenuEntriesSchema } from '../../../shared/types/contextMenu';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
@@ -14,6 +17,7 @@ import {
   WINDOW_CONTROLS_OVERLAY_HEIGHT,
   type WindowControlsOverlayColors,
 } from '../utils/windowControlsOverlay';
+import { LAUNCH_COLORS } from '../../../shared/constants/launchIntro';
 import {
   parseStoredBackgroundColors,
   windowBackgroundColorSchema,
@@ -49,10 +53,14 @@ export function registerAppHandlers(ipcMain: IpcMain, services: AppServices): vo
     }
 
     try {
-      services.databaseService.setUserPreference(
-        WINDOW_CONTROLS_OVERLAY_COLORS_KEY,
-        JSON.stringify(normalized)
-      );
+      // The launch animation's dark plate is never the theme's: a window closed mid-animation
+      // must not open the next one wearing it.
+      if (normalized.color !== LAUNCH_COLORS.background) {
+        services.databaseService.setUserPreference(
+          WINDOW_CONTROLS_OVERLAY_COLORS_KEY,
+          JSON.stringify(normalized)
+        );
+      }
     } catch (error) {
       // Losing the cache only costs a themed plate on the next cold start.
       console.error('Failed to persist window controls overlay colors:', error);
@@ -128,6 +136,24 @@ export function registerAppHandlers(ipcMain: IpcMain, services: AppServices): vo
       console.error('Failed to open external URL:', error);
       if (error instanceof PaneError) return { success: false, error: paneErrorText(error) };
       return { success: false, error: error instanceof Error ? error.message : 'Failed to open URL' };
+    }
+  });
+
+  // A browser tab's file page. On a remote desktop the file is on the host, so this computer
+  // opens a private copy of it, read through the tab like the tab's own file loads.
+  ipcMain.handle('openLocalPage', async (_event, fileUrl: string, panelId?: string) => {
+    try {
+      let page = fileUrl;
+      if (remotePaneClientController.getConnectionState().mode === 'remote') {
+        if (!panelId) throw new PaneError('ERR_LOCAL_PAGE_ON_HOST', 'Pane did not open this file in your browser: it is on the host, and no tab named it. Nothing was opened.', 'Open the page from its browser tab.');
+        page = pathToFileURL(await copyHostPage(fileUrl, url => readHostBrowserFile(panelId, url))).href;
+      }
+      await openLocalPage(page);
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to open local page:', error);
+      if (error instanceof PaneError) return { success: false, error: paneErrorText(error) };
+      return { success: false, error: error instanceof Error ? error.message : 'Failed to open the file' };
     }
   });
 
