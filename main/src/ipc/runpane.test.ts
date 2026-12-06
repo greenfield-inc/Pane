@@ -1508,6 +1508,8 @@ describe('runpane IPC handlers', () => {
     const daemon = (result as { daemon: { channels: string[]; features: string[] } }).daemon;
     // runpane handoff carries a session only to a Pane that says create honours resume.
     expect(daemon.features).toContain('resume-on-create');
+    // #1828: runpane refuses --full-access, --mode, --model and --effort for a Pane without this.
+    expect(daemon.features).toContain('chat-settings');
     expect(daemon.channels).toContain('runpane:doctor');
     expect(daemon.channels).toContain('runpane:panes:rename');
     expect(daemon.channels).toContain('runpane:panes:focus');

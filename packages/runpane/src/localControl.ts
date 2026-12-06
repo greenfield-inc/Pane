@@ -3781,16 +3781,12 @@ export async function runPanelsCreate(parsed: ParsedArgs): Promise<number> {
   const request = await buildPanelCreateRequest(parsed);
   if (parsed.expectReport !== undefined) request.expectReport = parsed.expectReport;
   await confirmPanelCreate(parsed, request);
+  await assertHostAppliesChatSettings(parsed, request);
 
   const result = await invokeDaemon('runpane:panels:create', [request], panelCreateResultSchema, {
     paneDir: parsed.paneDir,
     timeoutMs: (parsed.readyTimeoutMs ?? 30_000) + 10_000,
   });
-  // A Pane from before these flags ignores them and starts the tab on its own settings.
-  const asked = request.chat && (request.chat.fullAccess || request.chat.mode || request.chat.model || request.chat.effort);
-  if (asked && !result.chat) {
-    throw new RunpaneError('ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED', `This Pane is older than --full-access, --mode, --model and --effort, so it created chat tab ${result.panelId} on the agent's own settings, without full access${request.chat?.initialInput ? ', and sent it the first prompt' : ''}.`, `Update Pane, then create the tab again. Close this one with: runpane panels close --panel ${result.panelId} --yes`);
-  }
   if (parsed.waitForResult && result.ok) {
     return waitForDispatchResult(parsed, { paneId: result.paneId, panelId: result.panelId, since: result.generation, epoch: result.epoch });
   }
@@ -4750,7 +4746,37 @@ function keysToBytes(keys: string[]): string {
   }).join('');
 }
 
+/** What `runpane:doctor` says about the daemon's features; a Pane from before the list has none. */
+const chatSettingsDoctorSchema = boundary.object({
+  app: boundary.object({ version: boundary.string }),
+  daemon: boundary.object({ features: boundary.optional(boundary.array(boundary.string)) }),
+});
+
+/**
+ * A Pane from before --full-access, --mode, --model and --effort drops the fields it doesn't know
+ * and would send the first prompt on the agent's own settings, so it is refused before the create.
+ */
+export async function assertHostAppliesChatSettings(parsed: ParsedArgs, request: PanelCreateRequest): Promise<void> {
+  const chat = request.chat;
+  if (!chat || !(chat.fullAccess || chat.mode || chat.model || chat.effort)) return;
+  const doctor = await invokeDaemon('runpane:doctor', [], chatSettingsDoctorSchema, { paneDir: parsed.paneDir });
+  if (doctor.daemon.features?.includes('chat-settings')) return;
+  throw new RunpaneError(
+    'ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED',
+    `Pane ${doctor.app.version} is older than --full-access, --mode, --model and --effort: it would start the chat tab on the agent's own settings${chat.initialInput ? ' and send it the first prompt' : ''}. No tab was created and nothing was sent.`,
+    'Update Pane with `runpane update` and restart it, then run this again.',
+  );
+}
+
+/** The chat composer's flags this command line carries; only a chat tab can apply them. */
+function chatSettingFlags(parsed: ParsedArgs): string[] {
+  return [parsed.fullAccess && '--full-access', parsed.chatMode && '--mode', parsed.handoffModel && '--model', parsed.handoffEffort && '--effort']
+    .filter((flag): flag is string => Boolean(flag));
+}
+
 export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<PanelCreateRequest> {
+  // --model and --effort name a handoff's receiver; on these two commands they are the chat tab's own.
+  const ownsChatSettings = parsed.command === 'panels create' || parsed.command === 'agents start';
   if (!parsed.paneId) {
     throw new Error('runpane panels create requires --pane.');
   }
@@ -4775,9 +4801,8 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
     if (parsed.title) chat.title = parsed.title;
     if (parsed.fullAccess) chat.fullAccess = true;
     if (parsed.chatMode) chat.mode = parsed.chatMode;
-    // --model and --effort name a handoff's receiver elsewhere; here they are the chat tab's own.
-    if (parsed.command === 'panels create' && parsed.handoffModel) chat.model = parsed.handoffModel;
-    if (parsed.command === 'panels create' && parsed.handoffEffort) chat.effort = parsed.handoffEffort;
+    if (ownsChatSettings && parsed.handoffModel) chat.model = parsed.handoffModel;
+    if (ownsChatSettings && parsed.handoffEffort) chat.effort = parsed.handoffEffort;
     return {
       paneId: parsed.paneId,
       type: 'chat',
@@ -4792,7 +4817,7 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
   }
 
   // A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
-  const chatOnly = parsed.command === 'panels create' ? [parsed.fullAccess && '--full-access', parsed.chatMode && '--mode', parsed.handoffModel && '--model', parsed.handoffEffort && '--effort'].filter(Boolean) : [];
+  const chatOnly = ownsChatSettings ? chatSettingFlags(parsed) : [];
   const chatOnlyWording = chatOnly.length === 1 ? 'sets a chat tab\'s composer setting, so it needs' : 'set a chat tab\'s composer settings, so they need';
   if (chatOnly.length) throw new RunpaneError('ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT', `${chatOnly.join(', ')} ${chatOnlyWording} --chat. No tab was created.`, 'Add --chat, or for a terminal tab put the agent\'s own flags in --tool-command.');
 
@@ -4820,6 +4845,15 @@ function resolvePinnedOverride(parsed: ParsedArgs): boolean | undefined {
 }
 
 export async function buildPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCreateRequest> {
+  // A new Pane opens a terminal agent, which would start on its own settings without a word.
+  const chatOnly = parsed.command === 'panes create' || parsed.command === 'agents start' ? chatSettingFlags(parsed) : [];
+  if (chatOnly.length) {
+    throw new RunpaneError(
+      'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT',
+      `${chatOnly.join(', ')} ${chatOnly.length === 1 ? 'sets a chat tab\'s composer setting' : 'set a chat tab\'s composer settings'}, and a new Pane opens a terminal agent. No Pane was created.`,
+      'Create the Pane without them, then add the chat tab with `runpane panels create --pane <pane-id> --chat --agent <id>` and these flags. For a terminal agent, put its own flags in --tool-command.',
+    );
+  }
   if (parsed.fromJson) {
     const payload = JSON.parse(stripUtf8Bom(readInputSource(parsed.fromJson)));
     const request = parsePaneCreateRequestPayload(payload);

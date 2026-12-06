@@ -1398,21 +1398,13 @@ def run_panels_create(parsed: Any) -> int:
     if parsed.expect_report is not None:
         request["expectReport"] = parsed.expect_report
     confirm_panel_create(parsed, request)
+    assert_host_applies_chat_settings(parsed, request)
     result = invoke_daemon(
         "runpane:panels:create",
         [request],
         pane_dir=parsed.pane_dir,
         timeout_ms=(parsed.ready_timeout_ms or 30_000) + 10_000,
     )
-    # A Pane from before these flags ignores them and starts the tab on its own settings.
-    chat = request.get("chat") or {}
-    if any(chat.get(key) for key in ("fullAccess", "mode", "model", "effort")) and not result.get("chat"):
-        sent = ", and sent it the first prompt" if chat.get("initialInput") else ""
-        raise RunpaneError(
-            "ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED",
-            f"This Pane is older than --full-access, --mode, --model and --effort, so it created chat tab {result.get('panelId')} on the agent's own settings, without full access{sent}.",
-            f"Update Pane, then create the tab again. Close this one with: runpane panels close --panel {result.get('panelId')} --yes",
-        )
     if parsed.wait_for_result and result.get("ok"):
         return wait_for_dispatch_result(parsed, result.get("paneId"), result.get("panelId"), result.get("generation"), result.get("epoch"))
 
@@ -2241,6 +2233,28 @@ def keys_to_bytes(keys: Any) -> str:
     return "".join(out)
 
 
+def assert_host_applies_chat_settings(parsed: Any, request: Dict[str, Any]) -> None:
+    """A Pane from before --full-access, --mode, --model and --effort drops the fields it doesn't
+    know and would send the first prompt on the agent's own settings, so it is refused before the create."""
+    chat = request.get("chat") or {}
+    if not any(chat.get(key) for key in ("fullAccess", "mode", "model", "effort")):
+        return
+    doctor = invoke_daemon("runpane:doctor", [], pane_dir=parsed.pane_dir)
+    if "chat-settings" in ((doctor.get("daemon") or {}).get("features") or []):
+        return
+    sent = " and send it the first prompt" if chat.get("initialInput") else ""
+    raise RunpaneError(
+        "ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED",
+        f"Pane {(doctor.get('app') or {}).get('version')} is older than --full-access, --mode, --model and --effort: it would start the chat tab on the agent's own settings{sent}. No tab was created and nothing was sent.",
+        "Update Pane with `runpane update` and restart it, then run this again.",
+    )
+
+
+def chat_setting_flags(parsed: Any) -> List[str]:
+    """The chat composer's flags this command line carries; only a chat tab can apply them."""
+    return [flag for flag, value in (("--full-access", parsed.full_access), ("--mode", parsed.chat_mode), ("--model", parsed.handoff_model), ("--effort", parsed.handoff_effort)) if value]
+
+
 def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
     if not parsed.pane_id:
         raise ValueError("runpane panels create requires --pane.")
@@ -2283,7 +2297,7 @@ def build_panel_create_request(parsed: Any) -> Dict[str, Any]:
         }
 
     # A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
-    chat_only = [flag for flag, value in (("--full-access", parsed.full_access), ("--mode", parsed.chat_mode), ("--model", parsed.handoff_model), ("--effort", parsed.handoff_effort)) if value]
+    chat_only = chat_setting_flags(parsed)
     if chat_only:
         wording = "sets a chat tab's composer setting, so it needs" if len(chat_only) == 1 else "set a chat tab's composer settings, so they need"
         raise RunpaneError("ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT", f"{', '.join(chat_only)} {wording} --chat. No tab was created.", "Add --chat, or for a terminal tab put the agent's own flags in --tool-command.")
@@ -2310,6 +2324,15 @@ def resolve_pinned_override(parsed: Any) -> Optional[bool]:
 
 
 def build_pane_create_request(parsed: Any) -> Dict[str, Any]:
+    # A new Pane opens a terminal agent, which would start on its own settings without a word.
+    chat_only = chat_setting_flags(parsed)
+    if chat_only:
+        wording = "sets a chat tab's composer setting" if len(chat_only) == 1 else "set a chat tab's composer settings"
+        raise RunpaneError(
+            "ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT",
+            f"{', '.join(chat_only)} {wording}, and a new Pane opens a terminal agent. No Pane was created.",
+            "Create the Pane without them, then add the chat tab with `runpane panels create --pane <pane-id> --chat --agent <id>` and these flags. For a terminal agent, put its own flags in --tool-command.",
+        )
     if parsed.from_json:
         payload = json.loads(strip_utf8_bom(read_input_source(parsed.from_json)))
         if not isinstance(payload, dict):

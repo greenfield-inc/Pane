@@ -9,6 +9,7 @@ import { assignTodoToPanel } from './todos';
 import {
   type AgentReport,
   buildPaneCreateRequest,
+  assertHostAppliesChatSettings,
   buildPanelCreateRequest,
   buildPanelInputRequest,
   markSuggestionLine,
@@ -122,6 +123,7 @@ export async function runAgentsStart(parsed: ParsedArgs): Promise<number> {
 async function startAgentInPane(parsed: ParsedArgs, paneId: string): Promise<number> {
   const request = await buildPanelCreateRequest({ ...parsed, source: 'agent', noFocus: true, focus: false, waitReady: true, yes: true });
   if (parsed.todo !== undefined) request.todo = parsed.todo;
+  await assertHostAppliesChatSettings(parsed, request);
   let created: ReturnType<typeof panelCreateResultSchema.decode>;
   try {
     created = await invokeDaemon('runpane:panels:create', [request], panelCreateResultSchema, {
@@ -136,7 +138,8 @@ async function startAgentInPane(parsed: ParsedArgs, paneId: string): Promise<num
   await assignTodoToPanel(parsed, created.panelId);
   const promptDelivered = isPromptDelivered(created.initialInput);
   const result = {
-    ok: ready && promptDelivered,
+    // `chat` is there when composer settings were asked for; the tab's own ok says whether they were applied.
+    ok: ready && promptDelivered && (!created.chat || created.ok),
     paneId,
     panelId: created.panelId,
     name: created.title,
