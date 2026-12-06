@@ -9,7 +9,7 @@ import { pluginOwner, repositoryName, sourceLabel } from '../../../../shared/typ
 import { pluginManagementOf } from '../../../../shared/types/profileEditor';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm } from './bundledAgentFarm';
-import { forkGitDir, runGit, stripManifestChecksums, type GitRunner } from './pluginManagement';
+import { ensureFork, forkGitDir, repairFork, runGit, type GitRunner } from './pluginManagement';
 import { ProfileEditor } from './profileEditor';
 import { ProfileSyncHost } from './profileSync';
 import { forgetSyncedEdit, readProfileSync } from './profileSyncFile';
@@ -190,24 +190,51 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
     expect(diff.split('\n').filter(line => /^[-+][^-+]/.test(line))).toEqual(['-version: 0.1.10', '+version: 0.2.0']);
   }, 60_000);
 
-  it('strips a checksums block exactly as the fork\'s sed filter does', async () => {
+  it('a fork of any valid plugin.yaml starts clean: empty lines in or after the checksums, no final newline (review)', async () => {
     const samples = [
       'name: x\nversion: 0.1.0\nchecksums:\n  a.md: 1\n  b/c.md: 2\nsource:\n  repository: r\n',
-      'name: x\nchecksums:\n  a.md: 1\n',
-      'checksums: {a: 1}\nname: x\n',
-      'name: x\nversion: 0.1.0\n',
       'name: x\nchecksums:\n  a.md: 1\n\n  b.md: 2\nother: y\n',
+      'name: x\nchecksums:\n  a.md: 1\n\nother: y\n',
+      'name: x\nchecksums:\n  a.md: 1\n\n',
+      'name: x\nchecksums:\n  a.md: 1',
+      'checksums: {a: 1}\nname: x',
     ];
-    const dir = tempDir();
-    await git(dir, ['init', '-q', '--initial-branch=main']);
-    await git(dir, ['config', 'filter.pane-checksums.clean', "sed -e '/^checksums:/,/^[^[:space:]]/{' -e '/^checksums:/d' -e '/^[[:space:]]/d' -e '}'"]);
-    writeFileSync(path.join(dir, '.gitattributes'), '/plugin.yaml filter=pane-checksums\n');
-    for (const sample of samples) {
-      writeFileSync(path.join(dir, 'plugin.yaml'), sample);
-      const blob = (await git(dir, ['hash-object', '-w', '--path', 'plugin.yaml', 'plugin.yaml'])).trim();
-      expect(await git(dir, ['cat-file', '-p', blob])).toBe(stripManifestChecksums(sample));
+    for (const [at, sample] of samples.entries()) {
+      const configRoot = tempDir();
+      const plugin = `x${at}`;
+      writeFiles(path.join(configRoot, 'plugins', plugin), { 'plugin.yaml': sample, 'profiles/x.yaml': 'agent: x\n' });
+      expect(await ensureFork({ configRoot, log: () => undefined }, plugin, { managedBy: 'me' })).toBe(true);
+      const fork = forkGitDir(configRoot, plugin);
+      expect(await runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).toBe('');
+      expect(await runGit(['--git-dir', fork, 'show', 'HEAD:plugin.yaml'], { isolated: true })).not.toContain('a.md');
+      expect(readFileSync(path.join(configRoot, 'plugins', plugin, 'plugin.yaml'), 'utf8')).toBe(sample);
     }
   });
+
+  it('a fork from a checkout that converts line endings keeps the bytes that matched the receipt (review)', async () => {
+    const paneDir = tempDir();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    const checkout = path.join(tempDir(), 'crlf');
+    writeFiles(checkout, pluginFiles('crlf', 'APPLE'));
+    await git(checkout, ['init', '-q', '--initial-branch=main']);
+    await git(checkout, ['config', 'core.autocrlf', 'true']);
+    await git(checkout, ['remote', 'add', 'origin', 'https://github.com/someone/crlf.git']);
+    await git(checkout, ['add', '-A']);
+    await git(checkout, ['commit', '-q', '--no-verify', '-m', 'A']);
+    // Checked out again, so the checkout's files have CRLF while the commit has LF.
+    for (const file of Object.keys(pluginFiles('crlf', 'APPLE'))) rmSync(path.join(checkout, file));
+    await git(checkout, ['checkout', '--', '.']);
+    expect(readFileSync(path.join(checkout, 'profiles', 'overseer.yaml'), 'utf8')).toContain('\r\n');
+    await agentFarm(paneDir, ['plugin', 'install', checkout]);
+    const writer = path.join(configRoot, 'plugins', 'crlf', 'agents', 'overseer.md');
+    writeFileSync(writer, readFileSync(writer, 'utf8').replace('Marker: APPLE', 'Marker: MINE'));
+    await host(paneDir).migrate();
+    const fork = forkGitDir(configRoot, 'crlf');
+    expect(await commitCount(fork)).toBe(2);
+    // The untouched files, CRLF and all, aren't your edit.
+    expect((await runGit(['--git-dir', fork, 'diff', '--name-only', 'HEAD~1', 'HEAD'], { isolated: true })).trim()).toBe('agents/overseer.md');
+    expect(await runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).toBe('');
+  }, 90_000);
 
   it('changes nothing on a second pass, and shows no second notice once the first is dismissed', async () => {
     const { paneDir, configRoot } = await fixture();
@@ -339,6 +366,25 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
     rmSync(path.join(fork, 'index'));
     await host(paneDir).migrate();
     expect(await runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).toBe('');
+  }, 90_000);
+
+  it('a fork an older pass published without its index or its record is repaired on the first refresh, and not while Profiles is off (review)', async () => {
+    const { paneDir, configRoot } = await fixture();
+    await host(paneDir).migrate();
+    const fork = forkGitDir(configRoot, 'support');
+    // The older order: fork renamed into place, then the pass stopped before the index and sync.json.
+    rmSync(path.join(fork, 'index'));
+    const file = path.join(configRoot, 'sync.json');
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    data.plugins.support = { state: data.plugins.support.state, hash: data.plugins.support.hash, savedAt: data.plugins.support.savedAt, machine: data.plugins.support.machine };
+    writeFileSync(file, JSON.stringify(data));
+    // Profiles went off just before the repair: the fork isn't written to.
+    await repairFork({ configRoot, stillOn: () => false }, 'support');
+    expect(existsSync(path.join(fork, 'index'))).toBe(false);
+    await host(paneDir).migrate();
+    expect(existsSync(path.join(fork, 'index'))).toBe(true);
+    expect(await runGit(['--git-dir', fork, 'status', '--porcelain'], { isolated: true })).toBe('');
+    expect((await readProfileSync(configRoot)).plugins.support).toMatchObject({ managedBy: 'me' });
   }, 90_000);
 
   it('a fork from a checkout that moved on takes the installed commit as its base, or none when no commit matches (review)', async () => {

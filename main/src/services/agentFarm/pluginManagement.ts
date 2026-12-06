@@ -87,7 +87,11 @@ async function readReceipt(configRoot: string, plugin: string): Promise<Receipt 
 }
 
 /** What a pristine copy of the plugin is read from, when the source has one. */
-type Pristine = { from: 'bundle'; folder: string } | { from: 'git'; fetch: string; commit: string; path?: string };
+type Pristine =
+  | { from: 'bundle'; folder: string }
+  | { from: 'git'; fetch: string; commit: string; path?: string }
+  /** A checkout's commit, each file read with the `git cat-file` arguments whose bytes matched the receipt. */
+  | { from: 'checkout'; top: string; commit: string; files: Record<string, string[]> };
 
 interface Classified {
   management: PluginManagement;
@@ -131,7 +135,7 @@ const CHECKOUT_HISTORY = 50;
  * each with the receipt's SHA-256 in its checked-out form. HEAD is tried first, then the most
  * recent commits that changed the folder. Undefined when none matches: the base is then unknown.
  */
-async function installedCommit(git: GitRunner, checkout: { top: string; commit: string; inside: string }, checksums: Record<string, string> | undefined): Promise<string | undefined> {
+async function installedCommit(git: GitRunner, checkout: { top: string; commit: string; inside: string }, checksums: Record<string, string> | undefined): Promise<{ commit: string; files: Record<string, string[]> } | undefined> {
   if (!checksums || !Object.keys(checksums).length) return undefined;
   const { top, inside } = checkout;
   const prefix = inside ? `${inside}/` : '';
@@ -148,20 +152,20 @@ async function installedCommit(git: GitRunner, checkout: { top: string; commit: 
     }
     if (blobs.size !== Object.keys(checksums).length) continue;
     let same = true;
+    const files: Record<string, string[]> = {};
     for (const [file, blob] of blobs) {
       if (checksums[file] === undefined) { same = false; break; }
       // As committed, or checked out as the checkout does (line endings, filters): a checkout's files
-      // can be in either form, and Agent Farm copied them as they were.
-      for (const form of ['blob', '--filters']) {
-        const key = `${form} ${blob} ${file}`;
-        const hash = hashes.get(key) ?? createHash('sha256').update(await run(['cat-file', form, form === 'blob' ? blob : `${commit}:${prefix}${file}`])).digest('hex');
+      // can be in either form, and Agent Farm copied them as they were. The fork's base keeps the form that matched.
+      for (const args of [['cat-file', 'blob', blob], ['cat-file', '--filters', `${commit}:${prefix}${file}`]]) {
+        const key = `${args.join(' ')} ${file}`;
+        const hash = hashes.get(key) ?? createHash('sha256').update(await run(args)).digest('hex');
         hashes.set(key, hash);
-        if (hash === checksums[file]) break;
-        if (form === '--filters') same = false;
+        if (hash === checksums[file]) { files[file] = args; break; }
       }
-      if (!same) break;
+      if (!files[file]) { same = false; break; }
     }
-    if (same) return commit;
+    if (same) return { commit, files };
   }
   return undefined;
 }
@@ -210,11 +214,12 @@ async function provenance(context: PluginManagementContext, plugin: string): Pro
       const { inside } = checkout;
       // A path-only receipt names the folder, not the commit: the checkout's commit is the base only
       // when it holds what was installed. Otherwise the origin still says whose it is, and the base is unknown.
-      baseCommit = await installedCommit(git, checkout, receipt?.checksums).catch(() => undefined);
+      const installed = await installedCommit(git, checkout, receipt?.checksums).catch(() => undefined);
+      baseCommit = installed?.commit;
       const commit = baseCommit ?? checkout.commit;
       source = inside ? { repository: checkout.origin, commit, path: inside } : { repository: checkout.origin, commit };
-      // Read from the checkout itself, so no network is needed.
-      if (baseCommit) pristine = { from: 'git', fetch: checkout.top, commit: baseCommit, path: inside || undefined };
+      // Read from the checkout itself, so no network is needed, byte for byte as it matched the receipt.
+      if (installed) pristine = { from: 'checkout', top: checkout.top, commit: installed.commit, files: installed.files };
     } else if (bundled) {
       source = { path: recorded.path };
     }
@@ -237,7 +242,7 @@ export async function forkPristine(context: PluginManagementContext, plugin: str
   const { base } = management;
   if (!base) return undefined;
   const { version, pristine } = await provenance(context, plugin);
-  if (pristine?.from === 'git') return pristine.commit === base.commit ? pristine : undefined;
+  if (pristine?.from === 'git' || pristine?.from === 'checkout') return pristine.commit === base.commit ? pristine : undefined;
   if (pristine?.from === 'bundle') return base.version === version ? pristine : undefined;
   return undefined;
 }
@@ -278,26 +283,12 @@ function forkManifest(content: string, source?: JsonObject[string]): string | un
 /**
  * A fork's `plugin.yaml` reads without the pack's `checksums` (P-2), while the installed file keeps
  * them (P-15: the pass never changes an installed file). The fork's own config gives `/plugin.yaml` a
- * Git clean filter that drops the `checksums:` block, so `git status` and `git diff` in a fork show
- * only what changed after it was made, for any Git, with no helper to remember. This is that filter's
- * sed program, and `stripManifestChecksums` is the same edit in TypeScript, which writes the
- * committed copy so both agree byte for byte: the `checksums:` line and the indented lines under
- * it, up to the next top-level key, are removed; every other byte stays.
+ * Git clean filter that drops the `checksums:` block (its line and the indented lines under it, up to
+ * the next top-level key), so `git status` and `git diff` in a fork show only what changed after it
+ * was made, for any Git, with no helper to remember. The fork's commits store what this filter makes
+ * of the installed file, so the two agree byte for byte whatever the sed (review).
  */
 const CHECKSUMS_FILTER = "sed -e '/^checksums:/,/^[^[:space:]]/{' -e '/^checksums:/d' -e '/^[[:space:]]/d' -e '}'";
-
-export function stripManifestChecksums(text: string): string {
-  const lines = text.split('\n');
-  const kept: string[] = [];
-  let inBlock = false;
-  for (const [index, line] of lines.entries()) {
-    if (inBlock && index > 0 && /^\S/.test(line)) inBlock = false;
-    if (!inBlock && line.startsWith('checksums:')) { inBlock = true; continue; }
-    if (inBlock && /^\s/.test(line)) continue;
-    kept.push(line);
-  }
-  return kept.join('\n');
-}
 
 /** Whether two plugin.yaml texts say the same, ignoring checksums, formatting and key order. */
 function sameManifest(a: string | undefined, b: string | undefined): boolean {
@@ -306,6 +297,8 @@ function sameManifest(a: string | undefined, b: string | undefined): boolean {
     let value: JsonValue | undefined;
     try { value = decodeOptionalBoundary(yaml.load(text), boundary.json); }
     catch { return undefined; }
+    const object = decodeOptionalBoundary(value, boundary.jsonObject);
+    if (object) { const { checksums: _checksums, ...rest } = object; value = rest; }
     return value === undefined ? undefined : JSON.stringify(sortKeys(value));
   };
   const left = read(a);
@@ -370,11 +363,26 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
     await fs.mkdir(build, { recursive: true });
     await git(['init', '-q', '--initial-branch=main', '--bare', building], { isolated: true });
     await run(['config', 'core.bare', 'false']);
+    await run(['config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER]);
+    // Required: a Git that can't run the filter fails, never reports the checksums as your edit. A
+    // required filter needs a smudge too, or every checkout fails: files check out as committed.
+    await run(['config', 'filter.pane-checksums.smudge', 'cat']);
+    await run(['config', 'filter.pane-checksums.required', 'true']);
+    await fs.mkdir(path.join(building, 'info'), { recursive: true });
+    await fs.writeFile(path.join(building, 'info', 'attributes'), '/plugin.yaml filter=pane-checksums\n');
     const version = management.base?.version ?? '';
     const source = await installedManifestSource(pluginRoot);
     let base: string | undefined;
     if (pristine?.from === 'bundle') {
       base = pristine.folder;
+    } else if (pristine?.from === 'checkout') {
+      const fetched = path.join(build, 'fetched');
+      for (const [file, args] of Object.entries(pristine.files)) {
+        const target = path.join(fetched, ...file.split('/'));
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, await git(args, { cwd: pristine.top, isolated: false }));
+      }
+      base = fetched;
     } else if (pristine?.from === 'git') {
       try {
         // Your Git config stays in (credentials, proxies) for the fetch only; a prompt never waits.
@@ -387,10 +395,11 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
         log(`[Profiles] Pane couldn't fetch ${plugin}'s base ${pristine.commit.slice(0, 7)} from ${pristine.fetch} (${reasonOf(error)}), so its fork starts from your files alone.`);
       }
     }
-    // Your plugin.yaml as the fork keeps it: the installed bytes less the checksums block, exactly what
-    // the clean filter reads from the work tree.
-    const installedManifest = await fs.readFile(path.join(pluginRoot, 'plugin.yaml'), 'utf8').catch(() => undefined);
-    const yourManifest = installedManifest === undefined ? undefined : stripManifestChecksums(installedManifest);
+    // Your plugin.yaml as the fork keeps it: what the clean filter makes of the installed file.
+    const hasManifest = await fs.stat(path.join(pluginRoot, 'plugin.yaml')).then(() => true, () => false);
+    const yourManifest = hasManifest
+      ? await run(['cat-file', 'blob', (await run(['hash-object', '-w', '--path', 'plugin.yaml', path.join(pluginRoot, 'plugin.yaml')], build)).trim()])
+      : undefined;
     if (base) {
       const pristineFolder = path.join(build, 'base');
       // The base's plugin.yaml with the installed `source` added; when it says what yours says (you
@@ -403,11 +412,6 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
     await copyPluginFiles(pluginRoot, yours, await pluginFiles(pluginRoot), yourManifest);
     await commit(yours, base ? `Your edits to ${plugin}, kept when Profiles moved it to Mine` : `${plugin} as it was when Profiles moved it to Mine`);
     await run(['config', 'core.worktree', pluginRoot]);
-    await run(['config', 'filter.pane-checksums.clean', CHECKSUMS_FILTER]);
-    // Required: a Git that can't run the filter fails, never reports the checksums as your edit.
-    await run(['config', 'filter.pane-checksums.required', 'true']);
-    await fs.mkdir(path.join(building, 'info'), { recursive: true });
-    await fs.writeFile(path.join(building, 'info', 'attributes'), '/plugin.yaml filter=pane-checksums\n');
     if (yourManifest !== undefined) {
       // The filter must read the installed plugin.yaml as the commit has it, or the fork isn't published.
       const filtered = (await git(['--git-dir', building, 'hash-object', '--path', 'plugin.yaml', path.join(pluginRoot, 'plugin.yaml')], { cwd: pluginRoot, isolated: true })).trim();
@@ -439,7 +443,10 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
  */
 export async function repairFork(context: PluginManagementContext, plugin: string): Promise<void> {
   const gitDir = forkGitDir(context.configRoot, plugin);
+  if (!await fs.stat(gitDir).then(() => true, () => false)) return;
   if (await fs.stat(path.join(gitDir, 'index')).then(() => true, () => false)) return;
+  // The switch can go off while the folders are looked at: then the fork isn't written to (review).
+  if (context.stillOn && !context.stillOn()) return;
   try {
     await (context.git ?? runGit)(['--git-dir', gitDir, 'read-tree', 'HEAD'], { isolated: true });
   } catch (error) {

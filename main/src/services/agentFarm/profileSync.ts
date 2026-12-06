@@ -493,7 +493,11 @@ export class ProfileSyncHost {
         data.plugins[name] = { ...record, ...management };
         changed = true;
         if (move && firstPass) moved.push(move);
-        if (management.managedBy === 'me') await ensureFork(context, name, management, pristine);
+        if (management.managedBy === 'me') {
+          await ensureFork(context, name, management, pristine);
+          // A fork published by an older pass that stopped before its index and its record were written.
+          await repairFork(context, name);
+        }
       } else if (record.managedBy === 'me' && !await present(forkGitDir(this.configRoot, name))) {
         // A fork an earlier pass failed to make, or a plugin that became yours elsewhere (it arrived
         // from another computer), starts its history here, from the base its record names when that
