@@ -879,7 +879,12 @@ too and is written after the install: the Profiles tab's `covers/` pages, and th
 plugin's display overrides (your titles, descriptions and SVG photos, from
 `profile-overrides/<plugin>/`). The plugin, its receipt and its overrides there are set
 aside first (nothing there is removed until both have been) and put back if
-anything before the record is written fails; a
+anything before the record is written fails. A save whose files already match
+the copy here (pack checksums and `source` aside: the first sync between two
+computers that installed the same plugin, or a Fork or Go back) changes only the
+record and overrides, so the installed files stay byte for byte as their source
+packed them and the plugin is never set aside. Profiles' list reads wait for
+sync's lock, so they never see a plugin halfway through being replaced. A
 deletion is recorded only when a plugin's receipt is certainly gone, never on a
 read that failed. greenfield syncs only once you change it: a title, description
 or photo alone keeps each computer's own Pane version (`pane` records), an edit travels as

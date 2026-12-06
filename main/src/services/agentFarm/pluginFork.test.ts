@@ -303,10 +303,14 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     const b = computer('laptop', 'b-id');
     await installOrchestra(a.paneDir, checkout);
     await installOrchestra(b.paneDir, checkout);
+    // The source's pack, byte for byte, as A installed it: what Go back on A must put back (QA F-2).
+    const pack = snapshot(path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra'));
     await a.host.migrate();
     await b.host.migrate();
     await syncRound(a, [b]);
     expect((await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.orchestra.managedBy).toBe('plugin');
+    // Both had the same files, so the first round changed only records: A's copy is still the pack.
+    expect(snapshot(path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra'))).toEqual(pack);
 
     await a.editor.fork('orchestra');
     await syncRound(a, [b]);
@@ -324,8 +328,10 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     expect((await fork(a.paneDir, 'orchestra')(['log', '-1', '--format=%s'])).trim()).toBe('Synced from laptop');
     expect(await fork(a.paneDir, 'orchestra')(['show', `HEAD:${OVERSEER}`])).toContain('Marker: FROM-B');
 
-    // Going back on A reaches B too.
+    // Going back on A puts back the source's pack byte for byte, B's synced save notwithstanding,
+    // and reaches B too.
     await a.editor.returnToSource('orchestra');
+    expect(snapshot(path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra'))).toEqual(pack);
     await syncRound(a, [b]);
     expect((await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.orchestra.managedBy).toBe('plugin');
     expect(readFileSync(path.join(bRoot, OVERSEER), 'utf8')).toContain('Marker: APPLE');

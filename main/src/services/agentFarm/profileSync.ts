@@ -801,6 +801,20 @@ export class ProfileSyncHost {
       const here = await this.contents(plugin).catch(() => undefined);
       if (here && packHash(record.state, here.files, here.overrides) === record.hash) return { applied: false, record: current };
     }
+    // The files here already are the save's, the pack's checksums and source aside (the first sync
+    // between two computers that both installed a plugin, or a Fork or Go back that changed only who
+    // manages it): only the record and display overrides change. Installing the pack again would
+    // rewrite plugin.yaml (source dropped, checksums reordered), so the files would no longer be the
+    // source's byte for byte (QA F-2), and set the plugin aside meanwhile (QA F-1).
+    if (record.state === 'saved' && current && current.state !== 'deleted') {
+      const here = await this.contents(plugin).catch(() => undefined);
+      if (here && packHash('saved', here.files, {}) === packHash('saved', files, {})) {
+        await this.startForkHere(plugin, record, current);
+        const kept = await this.replaceLive(plugin, record, { movePlugin: false, overrides }, async () => undefined);
+        await this.keepInHistory(plugin, record, from);
+        return kept;
+      }
+    }
     let result: ProfileSyncApplyResult;
     if (record.state === 'saved') {
       const source = await this.stagePack(plugin, files, transferId);
