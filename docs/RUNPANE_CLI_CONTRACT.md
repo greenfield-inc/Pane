@@ -460,6 +460,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `lock list`: List held named locks, optionally only one Session's.
 - `machine health`: Show this machine's disk and memory levels, the Panes using the most memory, leak warnings, and the disk space Pane can free, by tier.
 - `machine cleanup`: Free disk space that Pane made: list one kind of tier 1 or 2 item with its size (a dry run), or delete them with --yes.
+- `profiles updates`: List the profile plugins with a newer version on their source, with what each brings and which profiles update with it; --check checks the sources first. Nothing installs.
+- `profiles update`: Install a profile plugin's newer version, or every update with --all, one at a time: fetch, pack, validate, then install. A version that fails its checks installs nothing.
 - `sessions unpin`: Declaratively unpin a named Session using the UI pin state; repeated requests keep the requested state.
 - `sessions pin`: Declaratively pin a named Session using the UI pin state; repeated requests keep the requested state.
 - `sessions pause`: Pause a Session: stop the terminal tabs of its chat and every Pane in it, keeping their conversations. Chat tabs keep running.
@@ -650,6 +652,9 @@ runpane lock release --name <name> [--force] [--session <id|name>] [--note <text
 runpane lock list [--session <id|name>] [--json] [--pane-dir <path>]
 runpane machine health [--json] [--pane-dir <path>]
 runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]
+runpane profiles updates [--check] [--json] [--pane-dir <path>]
+runpane profiles update <plugin> --yes [--json] [--pane-dir <path>]
+runpane profiles update --all --yes [--json] [--pane-dir <path>]
 runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions pause --session <id|name> [--json] [--pane-dir <path>]

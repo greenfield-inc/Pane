@@ -6,7 +6,8 @@ import path from 'path';
 import { promisify } from 'util';
 import yaml from 'js-yaml';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
-import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import type { PluginReinstallNotice } from '../../../../shared/types/pluginUpdates';
 import { hashDirectory } from '../skillCacheManager';
 import { syncedPluginEdits } from './profileSyncFile';
 import { writeRecoveryNote } from './agentFarmRecovery';
@@ -183,16 +184,37 @@ export interface BundledAgentFarmStatus {
    * `folder` and replaced with the copy this Pane ships, so the profile list keeps working.
    */
   recovered?: Array<{ plugin: string; folder: string; reason: string }>;
+  /**
+   * Bundled plugins left at the version installed here although this Pane ships another (T-164 P-8,
+   * Profiles on): their newer version shows as an update and installs when the person presses Update.
+   */
+  held?: string[];
   /** Why the last install failed, and what to do. */
   error?: string;
 }
 
-const manifestSchema = boundary.object({
+/** `pane-manifest.json`: what the last start installed from which bundle. */
+interface PaneManifest {
+  hash: string;
+  agentFarmVersion: string;
+  plugins: Record<string, string>;
+  edited?: string[];
+  held?: string[];
+}
+
+const manifestSchema: BoundarySchema<PaneManifest> = boundary.object({
   hash: boundary.string,
   agentFarmVersion: boundary.string,
   plugins: boundary.record(boundary.string),
   edited: boundary.optional(boundary.array(boundary.string)),
+  held: boundary.optional(boundary.array(boundary.string)),
 });
+
+/**
+ * The notice a start leaves when, with Profiles on, it reinstalled a bundled plugin because the copy
+ * here no longer passed this Agent Farm's checks (T-164 P-8). The Profiles screen shows it once.
+ */
+export const REINSTALL_NOTICE_FILE = 'pane-reinstalled.json';
 
 const receiptSchema = boundary.object({ version: boundary.string, checksums: boundary.record(boundary.string) });
 
@@ -388,7 +410,7 @@ export function agentFarmTelemetrySync(paneDir: string, wanted: () => boolean | 
 }
 
 /** Every file a receipt covers in an installed plugin, relative with `/`, and its SHA-256 (Agent Farm's hash). */
-async function receiptInventory(pluginRoot: string): Promise<Record<string, string>> {
+export async function receiptInventory(pluginRoot: string): Promise<Record<string, string>> {
   const entries: Record<string, string> = {};
   const visit = async (folder: string): Promise<void> => {
     const children = await fs.readdir(folder, { withFileTypes: true }).catch(() => []);
@@ -598,7 +620,9 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
   // An install that never finished may have recreated the plugin's folder, so its marker wins over the fast path (review F-1).
   const installingPath = path.join(configRoot, INSTALLING_FILE);
   const unfinished: string[] = await fs.readFile(installingPath, 'utf8').then((text) => decodeOptionalBoundary(JSON.parse(text), boundary.array(boundary.string)) ?? []).catch(() => []);
-  if (previous && installed && previous.hash === hash && unfinished.length === 0 && BUNDLED_AGENT_FARM_PLUGINS.every((name) => name in previous.plugins)) {
+  // A plugin held back with Profiles on (T-164 P-8) is installed as before once Profiles is off.
+  const heldOk = options.profiles === true || !(previous?.held?.length);
+  if (previous && installed && heldOk && previous.hash === hash && unfinished.length === 0 && BUNDLED_AGENT_FARM_PLUGINS.every((name) => name in previous.plugins)) {
     const retired: readonly string[] = RETIRED_AGENT_FARM_PLUGINS;
     const dropped = Object.keys(previous.plugins).filter((name) => retired.includes(name));
     const plugins = Object.fromEntries(Object.entries(previous.plugins).filter(([name]) => !dropped.includes(name)));
@@ -614,6 +638,7 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
       }
     }
     status = { state: 'ready', configRoot, version: bundle.version, plugins, edited };
+    if (options.profiles === true && previous.held?.length) status.held = previous.held;
     log(`[AgentFarm] Bundled Agent Farm ${bundle.version} is already set up in ${configRoot} (manifest hash unchanged); nothing reinstalled.`);
     return status;
   }
@@ -621,6 +646,7 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
   const plugins: Record<string, string> = {};
   const edited: string[] = [];
   const recovered: NonNullable<BundledAgentFarmStatus['recovered']> = [];
+  const held: string[] = [];
   try {
     await fs.mkdir(configRoot, { recursive: true });
     const install: string[] = [];
@@ -658,6 +684,23 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
         unreadable.push(`${receiptPath(configRoot, name)} (${state.unreadable})`);
         continue;
       }
+      if (options.profiles === true && state && 'version' in state && existsSync(path.join(configRoot, 'plugins', name))) {
+        // Profiles on (T-164 P-8, Q-2): never a silent reinstall. The copy here stays while it still
+        // passes this Agent Farm's checks, and the bundled one shows as an update; one that no longer
+        // passes is replaced with the shipped one (else New Session has no orchestrator), with a notice.
+        const reason = await rejectedBy(bundle, configRoot, name, run);
+        if (reason === undefined) {
+          held.push(name);
+          plugins[name] = state.version;
+          continue;
+        }
+        const shipped = await fs.readFile(path.join(bundle.root, 'plugins', name, 'plugin.yaml'), 'utf8').then((text) => decodeOptionalBoundary(yaml.load(text), boundary.object({ version: boundary.string }))?.version).catch(() => undefined);
+        const notice: PluginReinstallNotice = { plugin: name, reason: reason.replace(/^Error:\s*/, ''), from: state.version, at: Date.now() };
+        if (shipped) notice.to = shipped;
+        await fs.writeFile(path.join(configRoot, REINSTALL_NOTICE_FILE), `${JSON.stringify(notice, null, 2)}\n`)
+          .catch((error) => log(`[AgentFarm] Pane couldn't leave the notice for reinstalling ${name}: ${reasonOf(error)}.`));
+        log(`[AgentFarm] Agent Farm ${bundle.version} rejects the installed ${name} ${state.version} (${reason}), so Pane is installing the ${name} that ships with it.`);
+      }
       install.push(name);
       if (!state) clear.push(name);
     }
@@ -682,7 +725,9 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
     await writePanePluginSource(source);
     await clearUnfinishedInstall(configRoot, [PANE_PROFILE_PLUGIN]);
     plugins[PANE_PROFILE_PLUGIN] = installedVersion(await run(bundledAgentFarmProcess(bundle, ['plugin', 'install', source], configRoot))) ?? 'unknown';
-    await fs.writeFile(manifestPath, `${JSON.stringify({ hash, agentFarmVersion: bundle.version, plugins, edited }, null, 2)}\n`);
+    const manifest: PaneManifest = { hash, agentFarmVersion: bundle.version, plugins, edited };
+    if (held.length) manifest.held = held;
+    await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   } catch (error) {
     const reason = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim().split('\n').at(-1) || reasonOf(error);
     status = { state: 'failed', configRoot, version: bundle.version, plugins, edited, error: `Pane couldn't set up its bundled Agent Farm in ${configRoot}: ${reason}. Its Agent Farm profiles may be out of date; restart Pane to try again.` };
@@ -693,12 +738,32 @@ export async function installBundledAgentFarm(options: InstallBundledAgentFarmOp
   if (edited.length) log(`[AgentFarm] Bundled Agent Farm ${bundle.version}: kept ${edited.join(', ')} because it was changed here since Pane installed it; Pane updates no longer replace it.`);
   status = { state: 'ready', configRoot, version: bundle.version, plugins, edited };
   if (recovered.length) status.recovered = recovered;
+  if (held.length) {
+    status.held = held;
+    log(`[AgentFarm] Profiles is on, so ${held.join(', ')} stays at the version installed here; the bundled one shows as an update in Profiles.`);
+  }
   log(`[AgentFarm] Bundled Agent Farm ${bundle.version} set up: ${Object.entries(plugins).map(([name, version]) => `${name} ${version}`).join(', ')}.`);
   return status;
 }
 
+/**
+ * After the person updated a held bundled plugin (T-164 P-8): the manifest stops holding it, so a
+ * start with Profiles off doesn't install it again for nothing.
+ */
+export async function releaseHeldPlugin(configRoot: string, name: string, version: string): Promise<void> {
+  const manifestPath = path.join(configRoot, MANIFEST_FILE);
+  const manifest = await fs.readFile(manifestPath, 'utf8').then((text) => decodeOptionalBoundary(JSON.parse(text), manifestSchema)).catch(() => undefined);
+  if (!manifest?.held?.includes(name)) return;
+  const held = manifest.held.filter((entry) => entry !== name);
+  const { held: _held, ...rest } = manifest;
+  const next: PaneManifest = { ...rest, plugins: { ...manifest.plugins, [name]: version } };
+  if (held.length) next.held = held;
+  await fs.writeFile(`${manifestPath}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
+  await fs.rename(`${manifestPath}.tmp`, manifestPath);
+}
+
 /** The `plugin install` arguments for a bundled plugin: no name installs the package's default, greenfield. */
-function bundledInstallArgs(name: string): string[] {
+export function bundledInstallArgs(name: string): string[] {
   return name === 'greenfield' ? ['plugin', 'install'] : ['plugin', 'install', name];
 }
 

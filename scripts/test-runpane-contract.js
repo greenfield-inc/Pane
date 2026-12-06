@@ -5950,6 +5950,132 @@ print(json.dumps(results))
   assert.match(unknown.error.message, /^Unknown --kind "bogus"\. Valid kinds: update-snapshot, .*other-tool-data\./);
 }
 
+async function checkProfilesUpdatesParity() {
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const { runProfilesUpdates, runProfilesUpdate } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'profiles.js'));
+  const { decodeBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
+  const state = {
+    ok: true,
+    checkedAt: Date.now() - 12 * 60_000,
+    checking: false,
+    updates: [
+      { plugin: 'orchestra', from: { version: '0.1.10', commit: 'cd3d4680000000000000000000000000000000aa' }, to: { version: '0.1.12', commit: 'e03b9a10000000000000000000000000000000bb' }, changes: [{ commit: 'e03b9a1', message: 'overseer: page on two failed runs' }, { commit: '4c2d8f0', message: 'triage skill: group by repo' }], profiles: ['overseer'], bundled: false, skipped: false, failed: { commit: 'e03b9a10000000000000000000000000000000bb', reason: 'profiles/overseer.yaml: skill "page" is named but skills/page/SKILL.md is missing', file: 'profiles/overseer.yaml', at: 1 } },
+      { plugin: 'greenfield', from: { version: '0.1.1', commit: 'bundle-aaaaaaaaaaaa' }, to: { version: '0.1.2', commit: 'bundle-bbbbbbbbbbbb' }, changes: [], profiles: ['orchestrator', 'business'], bundled: true, skipped: false },
+      { plugin: 'old', from: { commit: '1111111222222' }, to: { commit: '3333333444444' }, changes: [], profiles: [], bundled: false, skipped: true },
+    ],
+    pending: ['orchestra', 'greenfield'],
+    profiles: 3,
+    versions: {},
+    upstream: {},
+  };
+  const run = {
+    ok: true,
+    kind: 'update',
+    at: 2,
+    results: [
+      { plugin: 'greenfield', ok: true, from: { version: '0.1.1' }, to: { version: '0.1.2' }, profiles: ['orchestrator', 'business'] },
+      { plugin: 'orchestra', ok: false, from: { version: '0.1.10' }, to: { version: '0.1.12' }, profiles: ['overseer'], reason: 'profiles/overseer.yaml: skill "page" is named but skills/page/SKILL.md is missing', file: 'profiles/overseer.yaml' },
+    ],
+  };
+  const replies = { 'runpane:profiles:updates': state, 'runpane:profiles:update': run };
+  const scenarios = [
+    ['profiles', 'updates'],
+    ['profiles', 'updates', '--check', '--json'],
+    ['profiles', 'update', 'orchestra', '--yes'],
+    ['profiles', 'update', '--all', '--yes'],
+    ['profiles', 'update', '--all', '--yes', '--json'],
+    ['profiles', 'update', 'orchestra', '--json'],
+    ['profiles', 'update', '--yes'],
+    ['profiles', 'update', 'orchestra', '--all', '--yes'],
+  ];
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  const node = [];
+  try {
+    for (const args of scenarios) {
+      const result = { calls: [], stdout: [], code: null, error: null };
+      daemonClient.invokeDaemon = async (channel, callArgs, schema) => {
+        result.calls.push({ channel, args: callArgs });
+        return decodeBoundary(replies[channel], schema);
+      };
+      console.log = (line) => result.stdout.push(...String(line).split('\n'));
+      const parsed = parseRunpaneArgs(args);
+      try {
+        result.code = await (parsed.command === 'profiles updates' ? runProfilesUpdates : runProfilesUpdate)(parsed);
+      } catch (error) {
+        result.error = { code: error.code, message: error.message, next: error.next };
+      }
+      node.push(result);
+    }
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+  }
+
+  const python = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import sys
+import runpane.profiles as profiles
+from runpane.cli import parse_args
+
+fixture = json.loads(sys.stdin.read())
+results = []
+for args in fixture["scenarios"]:
+    result = {"calls": [], "stdout": [], "code": None, "error": None}
+    def fake_invoke(channel, call_args, **kwargs):
+        result["calls"].append({"channel": channel, "args": call_args})
+        return fixture["replies"][channel]
+    profiles.invoke_daemon = fake_invoke
+    parsed = parse_args(args)
+    stdout = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(stdout):
+            result["code"] = (profiles.run_profiles_updates if parsed.command == "profiles updates" else profiles.run_profiles_update)(parsed)
+    except profiles.RunpaneError as error:
+        result["error"] = {"code": error.code, "message": str(error), "next": error.next}
+    result["stdout"] = stdout.getvalue().splitlines()
+    results.append(result)
+print(json.dumps(results))
+`, JSON.stringify({ scenarios, replies })));
+
+  const comparable = (results) => results.map((result, index) => ({
+    ...result,
+    stdout: scenarios[index].includes('--json') && result.stdout.length > 0 ? JSON.parse(result.stdout.join('\n')) : result.stdout,
+  }));
+  assert.deepStrictEqual(comparable(python), comparable(node));
+  const [list, checkJson, one, all, allJson, noYes, neither, both] = comparable(node);
+  assert.deepStrictEqual(list.calls, [{ channel: 'runpane:profiles:updates', args: [{}] }]);
+  assert.deepStrictEqual(list.stdout, [
+    'Updates for 3 profiles. Checked 12 min ago.',
+    '  orchestra  0.1.10 → 0.1.12  (2 changes · updates overseer)',
+    '    didn\'t pass its checks: profiles/overseer.yaml: skill "page" is named but skills/page/SKILL.md is missing',
+    '  greenfield  0.1.1 → 0.1.2  (comes with this Pane · updates orchestrator, business)',
+    '  old  1111111 → 3333333  (skipped after a roll back)',
+    'Install one when the person asks: runpane profiles update <plugin> --yes, or --all --yes.',
+  ]);
+  assert.deepStrictEqual(checkJson.calls, [{ channel: 'runpane:profiles:updates', args: [{ check: true }] }]);
+  assert.deepStrictEqual(checkJson.stdout, state);
+  assert.deepStrictEqual(one.calls, [{ channel: 'runpane:profiles:update', args: [{ plugin: 'orchestra', yes: true }] }]);
+  assert.deepStrictEqual(all.calls, [{ channel: 'runpane:profiles:update', args: [{ all: true, yes: true }] }]);
+  assert.deepStrictEqual(all.stdout, [
+    'Updated 1 of 2. Running Sessions keep their version until they reload their profile.',
+    '  greenfield  0.1.1 → 0.1.2',
+    '  orchestra  didn\'t install 0.1.12: profiles/overseer.yaml: skill "page" is named but skills/page/SKILL.md is missing',
+  ]);
+  assert.strictEqual(all.code, 1, 'a plugin that failed its checks makes the exit code 1');
+  assert.deepStrictEqual(allJson.stdout, run);
+  // Without --yes (here with --json, so no prompt), nothing reaches Pane.
+  assert.deepStrictEqual(noYes.calls, []);
+  assert.strictEqual(noYes.error.code, 'ERR_RUNPANE_CONFIRMATION_REQUIRED');
+  for (const refused of [neither, both]) {
+    assert.deepStrictEqual(refused.calls, []);
+    assert.strictEqual(refused.error.code, 'PROFILES_UPDATE_INVALID');
+  }
+}
+
 function checkHelpOutput() {
   const python = findPython();
   const pythonEnv = {
@@ -7887,6 +8013,7 @@ const checks = [
   checkPaneRenameParity,
   checkRepoSettingsParity,
   checkMachineParity,
+  checkProfilesUpdatesParity,
   checkLoopsParity,
   checkTodosParity,
   function checkTodoSnoozeTimes() { require('./test-runpane-todo-times.js').checkTodoSnoozeTimes(); },

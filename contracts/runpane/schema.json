@@ -1159,6 +1159,8 @@
         "machine",
         "machine health",
         "machine cleanup",
+        "profiles updates",
+        "profiles update",
         "loops",
         "loops list",
         "loops create",
@@ -1620,6 +1622,12 @@
           "$ref": "#/$defs/helpLines"
         },
         "machine cleanup": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "profiles updates": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "profiles update": {
           "$ref": "#/$defs/helpLines"
         },
         "loops": {

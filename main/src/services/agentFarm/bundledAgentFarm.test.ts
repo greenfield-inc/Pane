@@ -797,3 +797,60 @@ describe('createPaneSessionSnapshot', () => {
     await expect(createPaneSessionSnapshot(paneDir, path.join(paneDir, 's'), async () => '', null)).rejects.toMatchObject({ code: 'AGENT_FARM_SNAPSHOT_FAILED', next: expect.stringContaining('Reinstall Pane') });
   });
 });
+
+describe('installBundledAgentFarm with Profiles on: greenfield tracks the bundle without silent reinstalls (T-164 P-8)', () => {
+  /** Runs Agent Farm for real and records each call; `rejectValidate` fails `plugin validate` as a newer Agent Farm would. */
+  const recording = (calls: string[][], rejectValidate?: string) => async (agentFarm: AgentFarmProcess) => {
+    calls.push(agentFarm.args.slice(1));
+    if (rejectValidate && agentFarm.args.includes('validate')) throw Object.assign(new Error('Command failed'), { stderr: `Error: ${rejectValidate}\n` });
+    return (await promisify(execFile)(agentFarm.executable, agentFarm.args, { env: agentFarm.env })).stdout;
+  };
+  const installsGreenfield = (calls: string[][]) => calls.some(args => args[0] === 'plugin' && args[1] === 'install' && args[2] === '--config-root');
+
+  it('keeps the installed greenfield when the bundle changes, holds it, and installs it as before once Profiles is off', async () => {
+    const paneDir = tempDir();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    const bundle = bundledAgentFarm()!;
+    await installBundledAgentFarm({ paneDir, profiles: true, log: () => undefined });
+    const receipt = readFileSync(path.join(configRoot, '.plugins', 'greenfield.json'), 'utf8');
+    const calls: string[][] = [];
+    const status = await installBundledAgentFarm({ paneDir, profiles: true, bundle: { ...bundle, version: '9.9.6' }, run: recording(calls), log: () => undefined });
+    expect(status).toMatchObject({ state: 'ready', held: ['greenfield'] });
+    expect(installsGreenfield(calls)).toBe(false);
+    expect(readFileSync(path.join(configRoot, '.plugins', 'greenfield.json'), 'utf8')).toBe(receipt);
+    expect(JSON.parse(readFileSync(path.join(configRoot, 'pane-manifest.json'), 'utf8')).held).toEqual(['greenfield']);
+    // A second start with the same bundle takes the fast path and still installs nothing.
+    const again: string[][] = [];
+    expect(await installBundledAgentFarm({ paneDir, profiles: true, bundle: { ...bundle, version: '9.9.6' }, run: recording(again), log: () => undefined })).toMatchObject({ held: ['greenfield'] });
+    expect(installsGreenfield(again)).toBe(false);
+    // Profiles off: today's behaviour, the bundled greenfield installs.
+    const off: string[][] = [];
+    const offStatus = await installBundledAgentFarm({ paneDir, profiles: false, bundle: { ...bundle, version: '9.9.6' }, run: recording(off), log: () => undefined });
+    expect(offStatus.held).toBeUndefined();
+    expect(installsGreenfield(off)).toBe(true);
+    expect(JSON.parse(readFileSync(path.join(configRoot, 'pane-manifest.json'), 'utf8')).held).toBeUndefined();
+  }, 180_000);
+
+  it('installs the shipped greenfield, with a notice, when the copy here no longer passes the new Agent Farm\'s checks', async () => {
+    const paneDir = tempDir();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    const bundle = bundledAgentFarm()!;
+    await installBundledAgentFarm({ paneDir, profiles: true, log: () => undefined });
+    const calls: string[][] = [];
+    const status = await installBundledAgentFarm({ paneDir, profiles: true, bundle: { ...bundle, version: '9.9.5' }, run: recording(calls, 'profiles/seo.yaml: variant opus is not allowed'), log: () => undefined });
+    expect(status.state).toBe('ready');
+    expect(status.held).toBeUndefined();
+    expect(installsGreenfield(calls)).toBe(true);
+    const notice = JSON.parse(readFileSync(path.join(configRoot, 'pane-reinstalled.json'), 'utf8'));
+    expect(notice).toMatchObject({ plugin: 'greenfield', reason: 'profiles/seo.yaml: variant opus is not allowed' });
+  }, 180_000);
+
+  it('installs greenfield when it is missing, with Profiles on', async () => {
+    const paneDir = tempDir();
+    const calls: string[][] = [];
+    const status = await installBundledAgentFarm({ paneDir, profiles: true, run: recording(calls), log: () => undefined });
+    expect(status.state).toBe('ready');
+    expect(installsGreenfield(calls)).toBe(true);
+    expect(existsSync(path.join(agentFarmConfigRoot(paneDir), 'pane-reinstalled.json'))).toBe(false);
+  }, 180_000);
+});

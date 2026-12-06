@@ -94,6 +94,7 @@ from .local_control import (
     run_workspace_state,
 )
 from .machine import run_machine_cleanup, run_machine_health
+from .profiles import run_profiles_update, run_profiles_updates
 from .notify import RunpaneError, run_notify
 from .todos_feature import is_todo_command, todos_disabled_error, todos_on, without_todo_lines
 from .pairing_link import run_link
@@ -206,7 +207,7 @@ FLAG_OWNERS = {
     "--kind": ("machine cleanup", "todos attach"),
     "--done-when": ("todos create", "todos update"),
     "--parent": ("todos create", "panels create"),
-    "--check": ("todos update", "notify"),
+    "--check": ("todos update", "notify", "profiles updates"),
     "--uncheck": ("todos update",),
     "--label": ("todos attach",),
     "--no-start": ("todos create",),
@@ -397,6 +398,10 @@ class ParsedArgs:
     notify_links: Optional[str] = None
     # `notify --check`: check the card and print it as Pane would post it, posting nothing.
     notify_check: Optional[bool] = None
+    # `profiles updates --check`: check the sources first.
+    profiles_check: Optional[bool] = None
+    # `profiles update <plugin>`: the plugin to update.
+    profile_plugin: Optional[str] = None
     notify_relays: Optional[str] = None
     notify_about_session: Optional[str] = None
     notify_questions: Optional[str] = None
@@ -720,6 +725,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
             parsed.inbox_ids.append(args.pop(0))
     if parsed.command in AUTOPILOT_ITEM_COMMANDS and args and not args[0].startswith("-"):
         parsed.item = args.pop(0)
+    if parsed.command == "profiles update" and args and not args[0].startswith("-"):
+        parsed.profile_plugin = args.pop(0)
     if parsed.command == "install" and args and not args[0].startswith("-"):
         target = args.pop(0)
         if target not in TARGETS:
@@ -1068,6 +1075,8 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
         elif parsed.command == "notify" and arg == "--check":
             # `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
             parsed.notify_check = True
+        elif parsed.command == "profiles updates" and arg == "--check":
+            parsed.profiles_check = True
         elif parsed.command == "notify" and arg == "--took":
             # `notify --took <id|Q-n> answer|question`: the word after the id says how the reply was taken.
             index += 1
@@ -1964,6 +1973,8 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "lock list": lambda parsed, context: run_lock_list(parsed),
     "machine health": lambda parsed, context: run_machine_health(parsed),
     "machine cleanup": lambda parsed, context: run_machine_cleanup(parsed),
+    "profiles updates": lambda parsed, context: run_profiles_updates(parsed),
+    "profiles update": lambda parsed, context: run_profiles_update(parsed),
     "loops list": lambda parsed, context: run_loops_list(parsed),
     "loops create": lambda parsed, context: run_loops_save(parsed),
     "loops update": lambda parsed, context: run_loops_save(parsed),

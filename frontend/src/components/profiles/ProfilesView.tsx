@@ -25,6 +25,7 @@ import { ProfileTree } from './ProfileTree';
 import { isPinned, togglePinnedProfile, usePinnedProfiles } from './profilePins';
 import { groupProfiles, isFork, profileTitle, type ProfileItem } from './profileGroups';
 import { profileOwnership } from './profileOwnership';
+import { ProfileUpdateSection, UpdateDot, UpdatesBanner } from './ProfileUpdates';
 import { PHOTO_ACCEPT, PHOTO_SAMPLES, readSvgPhoto } from './profilePhotos';
 import { leaveProfiles } from './profilesNavigation';
 import { openSubagentTab } from './subagentTab';
@@ -324,6 +325,7 @@ function ProfileRow({ plugin, profile, pinned, first }: { plugin: ProfilePlugin;
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[13.5px] font-medium text-text-primary">{titleOf(profile)}</span>
             {fork && <GitFork className="h-3 w-3 shrink-0 text-text-tertiary" aria-label="Your copy" data-testid={`profile-fork-${profile.ref}`} />}
+            <UpdateDot plugin={plugin.name} />
           </span>
           <span className="truncate text-[12px] text-text-secondary">{profile.description || runsOn(profile)}</span>
         </span>
@@ -367,8 +369,8 @@ function ProfileList({ plugins, query }: { plugins: ProfilePlugin[]; query: stri
       )}
       {installed.length > 0 && (
         <>
-          {/* "Checked N min ago" (T-164 Phase 3, update checks) sits at this heading's right once checks exist. */}
           <div role="presentation" className={SECTION_HEADING} data-testid="profiles-installed-heading">Installed</div>
+          <UpdatesBanner />
           {installed.map(group => (
             <div key={group.owner} role="presentation" data-testid={`profiles-group-${group.owner}`}>
               <div role="presentation" className="mb-0.5 mt-2.5 px-2 text-[11.5px] text-text-tertiary" data-testid="profiles-group-label">{group.owner}</div>
@@ -511,6 +513,7 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
           </button>
         )}
       </div>
+      <ProfileUpdateSection plugin={plugin.name} profile={profile.name} />
       <div ref={findRoot} className="flex min-h-0 flex-1">
         {/* Round 5, layout (a): the file in the middle, the profile's files and subagents in a right sidebar. */}
         <ProfileFilePane

@@ -7,6 +7,9 @@ import { ProfileAvatar } from './profiles/ProfileAvatar';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from './ui/Modal';
 import { Button } from './ui/Button';
 import { cn } from '../utils/cn';
+import { isProfilesEnabled, useConfigStore } from '../stores/configStore';
+import { useProfilesStore } from '../stores/profilesStore';
+import { reloadLabel } from './profiles/profileUpdatesText';
 import { filterProfileSwitchChoices, profileSwitchChoices, profileSwitchText, type ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 
 /** This computer's Agent Farm profiles, read while a Session's menu is open. */
@@ -56,6 +59,9 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
   const reloadable = !!session?.agentProfile || !!session?.agentFarmSnapshot;
   const canReload = reloadable && !gone;
   const reloadNote = !reloadable ? 'no profile' : gone ? 'profile gone' : session?.agentProfileChanged ? null : 'up to date';
+  // R18: after an Update, Reload names the version it takes ("Reload profile orchestra 0.1.12").
+  const profilesOn = useConfigStore(state => isProfilesEnabled(state.config));
+  const updates = useProfilesStore(state => state.updates);
   return (<>
     <div role="separator" className="my-1 border-t border-border-primary" />
     <PopoverButton
@@ -88,7 +94,7 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
     >
       <span className={cn('flex items-center gap-2', !canReload && 'opacity-50')}>
         <RotateCw className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="flex-1">Reload profile</span>
+        <span className="flex-1" data-testid="session-reload-profile-label">{reloadLabel(session, updates, profilesOn)}</span>
         {session?.agentProfileChanged
           ? <span className="flex h-3 w-3 items-center justify-center" title="The profile changed since this Session took it"><span className="h-1.5 w-1.5 rounded-full bg-status-warning" /><span className="sr-only">changed</span></span>
           : <span className="text-[11px] text-text-tertiary">{reloadNote}</span>}

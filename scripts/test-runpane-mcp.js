@@ -610,6 +610,42 @@ test('a mutating call without yes is refused before reaching the daemon', async 
   }
 });
 
+test('profiles_update needs yes: without it nothing reaches Pane, with it Pane gets yes: true', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
+  const run = { ok: true, kind: 'update', at: 1, results: [{ plugin: 'orchestra', ok: true, from: { version: '0.1.10' }, to: { version: '0.1.12' }, profiles: ['overseer'] }] };
+  const state = { ok: true, checking: false, updates: [], pending: [], profiles: 0, versions: {}, upstream: {} };
+  try {
+    await withStubDaemon(paneDir, { 'runpane:profiles:update': run, 'runpane:profiles:updates': state }, async (requests) => {
+      await withMcpClient(async (client) => {
+        const tools = (await client.listTools()).tools;
+        const update = tools.find((tool) => tool.name === 'profiles_update');
+        const updates = tools.find((tool) => tool.name === 'profiles_updates');
+        assert.equal(update.annotations.readOnlyHint, false);
+        assert.equal(updates.annotations.readOnlyHint, true);
+        assert.ok('yes' in update.inputSchema.properties && !(update.inputSchema.required ?? []).includes('yes'));
+        assert.equal(update.inputSchema.properties.all.type, 'boolean');
+        assert.equal(updates.inputSchema.properties.check.type, 'boolean');
+
+        const refused = await client.callTool({ name: 'profiles_update', arguments: { plugin: 'orchestra', paneDir } });
+        assert.equal(refused.isError, true);
+        assert.match(refused.content[0].text, /--yes/);
+        assert.deepEqual(requests, []);
+
+        const listed = await client.callTool({ name: 'profiles_updates', arguments: { check: true, paneDir } });
+        assert.notEqual(listed.isError, true);
+        const updated = await client.callTool({ name: 'profiles_update', arguments: { plugin: 'orchestra', yes: true, paneDir } });
+        assert.notEqual(updated.isError, true);
+        assert.deepEqual(requests.map(({ channel, args }) => ({ channel, args })), [
+          { channel: 'runpane:profiles:updates', args: [{ check: true }] },
+          { channel: 'runpane:profiles:update', args: [{ plugin: 'orchestra', yes: true }] },
+        ]);
+      });
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
 test('repos_get and repos_update read and change Project Settings, and an update needs yes', async () => {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
   const script = (value, fallback) => ({
@@ -929,6 +965,7 @@ test('serves the core toolset by default, and named toolsets or read-only on req
     'docs_read', 'docs_search', 'doctor', 'links_create',
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
+    'profiles_update', 'profiles_updates',
     'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
     'theme_read', 'theme_set',
     'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
