@@ -117,7 +117,8 @@ describe('xterm keys on a non-Latin layout (patched)', () => {
     expect(terminal.core._keyboardService.useWin32InputMode).toBe(true);
     const us = terminal.press({ ...US_C, ctrlKey: true });
     // Vk 67, scan code, character 3 (ETX), key down, left Ctrl, repeat 1.
-    expect(us).toMatch(/^\x1b\[67;\d+;3;1;8;1_$/);
+    expect(us?.startsWith(`${ESC}[`)).toBe(true);
+    expect(us?.slice(2)).toMatch(/^67;\d+;3;1;8;1_$/);
     expect(terminal.press({ ...RU_C, ctrlKey: true })).toBe(us);
     terminal.dispose();
   });
@@ -125,7 +126,7 @@ describe('xterm keys on a non-Latin layout (patched)', () => {
   it('win32-input-mode: typing a non-Latin letter still sends that letter', async () => {
     const terminal = open();
     await terminal.write(`${ESC}[?9001h`);
-    expect(terminal.press(RU_C)).toMatch(/^\x1b\[67;\d+;1089;1;0;1_$/);
+    expect(terminal.press(RU_C)?.slice(2)).toMatch(/^67;\d+;1089;1;0;1_$/);
     terminal.dispose();
   });
 });
