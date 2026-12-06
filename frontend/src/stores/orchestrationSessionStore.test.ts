@@ -241,6 +241,48 @@ describe('the sidebar cursor (T-87)', () => {
     expect(store.getState().quietSessionId).toBeUndefined();
   });
 
+  it('a settle by itself stays quiet unless main says it started the chat, even when a paused chat reads as idle (#1777 review F-2, F-5)', async () => {
+    const opened = (chatStarted: boolean) => ({ success: true, data: { view: null, panels: [], layout: null, chat: { status: 'idle' }, chatStarted } });
+    const open = vi.fn().mockResolvedValueOnce(opened(true)).mockResolvedValueOnce(opened(false));
+    const store = await setupWithOpen(open);
+    await store.getState().settle('b', null, { resume: false });
+    expect(store.getState().quietSessionId).toBeUndefined();
+    // Auto-paused while idle: main kept it paused and its view still says idle. Enter or a click must still resume it.
+    await store.getState().settle('a', null, { resume: false });
+    expect(store.getState().quietSessionId).toBe('a');
+  });
+
+  it('an older settle that main started does not clear a newer settle\'s quiet (A, B, A overlapping, #1777 review F-5)', async () => {
+    const firstA = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; chat: { status: string }; chatStarted: boolean } }>();
+    const lastA = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; chat: { status: string }; chatStarted: boolean } }>();
+    const open = vi.fn()
+      .mockReturnValueOnce(firstA.promise)
+      .mockResolvedValueOnce({ success: true, data: { view: null, panels: [], layout: null } })
+      .mockReturnValueOnce(lastA.promise);
+    const store = await setupWithOpen(open);
+    const first = store.getState().settle('a', null, { resume: false });
+    await store.getState().settle('b', null);
+    const last = store.getState().settle('a', null, { resume: false });
+    firstA.resolve({ success: true, data: { view: null, panels: [], layout: null, chat: { status: 'idle' }, chatStarted: true } });
+    await first;
+    expect(store.getState().quietSessionId).toBe('a');
+    lastA.resolve({ success: true, data: { view: null, panels: [], layout: null, chat: { status: 'idle' }, chatStarted: false } });
+    await last;
+    expect(store.getState().quietSessionId).toBe('a');
+  });
+
+  it('settles a Session the list has not loaded with the record the cursor peeked, never through select (T-116)', async () => {
+    const open = vi.fn().mockResolvedValue({ success: true, data: { view: null, panels: [], layout: null } });
+    const store = await setupWithOpen(open);
+    store.setState({ sessions: [] });
+    // SAFETY: settle reads only the id, name, internal Session id and paused mark of a record.
+    const record = { id: 'b', name: 'B', internalSessionId: 'internal-b', paused: { at: '2026-11-25T00:00:00.000Z', by: 'manual' } } as OrchestrationSessionRecord;
+    await store.getState().settle('b', null, { resume: false, record });
+    expect(open).toHaveBeenCalledWith({ sessionId: 'b' }, { select: true, resume: false });
+    expect(select).not.toHaveBeenCalled();
+    expect(store.getState()).toMatchObject({ selectedSessionId: 'b', quietSessionId: 'b' });
+  });
+
   it('keeps a list that landed while the settle read, instead of the settle\'s own', async () => {
     const reply = deferred<{ success: true; data: { view: null; panels: never[]; layout: null; list: { sessions: OrchestrationSessionSummary[]; selectedSessionId: string } } }>();
     const open = vi.fn().mockReturnValue(reply.promise);

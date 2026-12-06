@@ -37,6 +37,7 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { commandOnMachine, openOnMachine, runOnMachine } from '../../utils/machineRowActions';
+import { SESSION_CURSOR_ATTRIBUTE, useRowShowsInstantly } from '../../services/sessionCursor';
 import { confirmMachineArchive } from '../archiveConfirm';
 import { ReadOnlyPill } from './ReadOnlyPill';
 import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
@@ -361,6 +362,8 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
   const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
   const arriving = session.move?.state === 'arriving';
   const dimmed = Boolean(session.paused || moveLabel);
+  // The sidebar cursor shows this Session as it passes when it can show it here (T-116); other rows keep Enter.
+  const instant = useRowShowsInstantly(machine.id) && !arriving;
   const open = () => { if (!arriving) void openOnMachine(machine.id, { kind: 'session', id: session.id, name: session.name }); };
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
   const spinning = profiles && !dimmed && row.activity === 'working';
@@ -394,6 +397,7 @@ function SessionRow({ row, active, expanded, run, onToggle, onMenu, renderPane, 
           data-row-open
           data-sidebar-item
           data-sidebar-key={`machine-session-${row.key}`}
+          {...{ [SESSION_CURSOR_ATTRIBUTE]: instant ? session.id : undefined }}
           onClick={open}
           aria-current={active ? 'page' : undefined}
           aria-disabled={arriving || undefined}

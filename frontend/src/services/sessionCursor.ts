@@ -8,9 +8,10 @@
  * with one `open` call. Passing over a Session starts nothing and saves nothing, and
  * the cursor never resumes a paused chat (Enter or a click does, as before).
  *
- * Only this machine's Sessions follow the cursor: the All machines view, worktree Pane
- * and project rows keep Enter, and so does a window showing another machine. A Session
- * whose agent runs in a terminal is shown only by Enter or a click, as before.
+ * Only this machine's Sessions follow the cursor (`rowShowsInstantly`), in its own sidebar
+ * and in the All machines view; another machine's rows, worktree Pane and project rows keep
+ * Enter, and so does every row in a window showing another machine. A Session whose agent
+ * runs in a terminal is shown only by Enter or a click, as before.
  */
 import { useConfigStore } from '../stores/configStore';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -18,9 +19,11 @@ import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStor
 import { useSessionStore } from '../stores/sessionStore';
 import { cachedSessionView, peekSessionView } from '../stores/sessionViewCache';
 import { usePanelStore } from '../stores/panelStore';
+import { useAllMachinesStore } from '../stores/allMachinesStore';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
-import { panePausedMark } from '../../../shared/types/panels';
 import type { AppConfig } from '../types/config';
+import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 
 /** How long the cursor rests on a row before its Session is selected and its agent starts. */
 const SETTLE_MS = 1000;
@@ -41,6 +44,24 @@ export function cursorFollowEnabled(config: AppConfig | null | undefined = useCo
 /** The same, for a component that should re-render when it changes. */
 export function useCursorFollowEnabled(): boolean {
   return useConfigStore(state => cursorFollowEnabled(state.config));
+}
+
+/**
+ * Whether a Session row on `machineId` shows its Session as the cursor passes, rather than
+ * waiting for Enter (T-116). Both sidebars' Session rows ask it before they carry
+ * `SESSION_CURSOR_ATTRIBUTE`. Today only this computer's rows, in a window on this computer:
+ * a Session on another machine has nothing here to show until the window switches to it.
+ * Mirrored machines (T-116 PR 6) widen this predicate, and a remote row will then also need
+ * its machine in the row attribute and in the Session view cache's key, both of which name
+ * a Session by its id alone today.
+ */
+export function rowShowsInstantly(machineId: string, config: AppConfig | null | undefined = useConfigStore.getState().config): boolean {
+  return cursorFollowEnabled(config) && machineId === LOCAL_MACHINE_ID;
+}
+
+/** The same, for a row that should re-render when it changes. */
+export function useRowShowsInstantly(machineId: string): boolean {
+  return useConfigStore(state => rowShowsInstantly(machineId, state.config));
 }
 
 let pending: string | undefined;
@@ -81,11 +102,24 @@ function listen(): void {
   });
 }
 
-/** A Session whose agent runs in a terminal keeps Enter (known once it was read). */
+/**
+ * This machine's record of a Session: from the Sessions list, or from the All machines
+ * view's read of this machine while the list is still loading at startup or failed to load.
+ */
+function sessionRecord(sessionId: string): OrchestrationSessionSummary | undefined {
+  return useOrchestrationSessionStore.getState().sessions.find(session => session.id === sessionId)
+    ?? useAllMachinesStore.getState().snapshots[LOCAL_MACHINE_ID]?.sessions.find(session => session.id === sessionId);
+}
+
+/**
+ * A Session whose agent runs in a terminal keeps Enter: known from a read of it, else from its
+ * summary's `terminalLead`, which a Session not read yet carries too (#1777 review F-1).
+ */
 function isTerminalSession(sessionId: string): boolean {
   const entry = cachedSessionView(sessionId);
   if (entry) return entry.view.panel.type !== 'chat';
-  const record = useOrchestrationSessionStore.getState().sessions.find(session => session.id === sessionId);
+  const record = sessionRecord(sessionId);
+  if (record?.terminalLead) return true;
   const agentPanel = record && usePanelStore.getState().panels[record.internalSessionId]?.find(panel => panel.id === record.panelIds[record.agent]);
   return agentPanel !== undefined && agentPanel.type !== 'chat';
 }
@@ -110,7 +144,7 @@ export function showSessionAtCursor(sessionId: string): void {
   pending = sessionId;
   sessions.showAtCursor(sessionId);
   timer = setTimeout(settleSessionCursor, SETTLE_MS);
-  const record = sessions.sessions.find(session => session.id === sessionId);
+  const record = sessionRecord(sessionId);
   if (!record || cachedSessionView(sessionId)) return;
   // One read-only peek per Session not held; a Session that turns out to be a terminal one goes back.
   void peekSessionView({ sessionId, internalSessionId: record.internalSessionId, hostId: hostIdOf(useConfigStore.getState().config) })
@@ -127,8 +161,10 @@ export function pauseSessionCursor(): void {
 
 /**
  * Settle now on what the cursor shows, by itself (the rest, typing, focus leaving the
- * sidebar): it is selected and its agent started, but a paused chat stays paused (the open
- * says `resume: false`, and main also checks, so a tab paused since it was read stays paused too).
+ * sidebar): it is selected and its agent started, but a paused chat stays paused. The open
+ * always says `resume: false`, so main decides from the tab itself (`isPaused`) as it opens:
+ * this window's copy can miss an idle auto-pause that lands while the settle is on its way
+ * (#1777 review F-2). Enter or a click still resumes a paused chat.
  */
 export function settleSessionCursor(): void {
   clearTimer();
@@ -137,15 +173,7 @@ export function settleSessionCursor(): void {
   const sessions = useOrchestrationSessionStore.getState();
   // Only what the cursor still shows, with the setting on and the window on this machine.
   if (!sessionId || sessions.cursorSessionId !== sessionId || !cursorFollowEnabled()) return;
-  void sessions.settle(sessionId, hostIdOf(useConfigStore.getState().config), { resume: !chatPaused(sessionId) }).catch(() => undefined);
-}
-
-/** Whether the Session's chat is paused, from its record or the tabs this window holds for it. */
-function chatPaused(sessionId: string): boolean {
-  const record = useOrchestrationSessionStore.getState().sessions.find(session => session.id === sessionId);
-  if (record?.paused) return true;
-  const panels = cachedSessionView(sessionId)?.panels ?? (record ? usePanelStore.getState().panels[record.internalSessionId] : undefined);
-  return panels !== undefined && panePausedMark(panels) !== undefined;
+  void sessions.settle(sessionId, hostIdOf(useConfigStore.getState().config), { resume: false, record: sessionRecord(sessionId) }).catch(() => undefined);
 }
 
 /** Forget what the cursor shows without selecting it. */
@@ -169,5 +197,5 @@ export function settleOnSession(sessionId: string): Promise<void> {
   // unless it settled by itself and a paused chat waits for this Enter or click to resume.
   if (sessionId === sessions.selectedSessionId && !sessions.cursorSessionId && sessions.quietSessionId !== sessionId
     && sessions.availability === 'ready' && !sessions.selectionError) return Promise.resolve();
-  return sessions.settle(sessionId, hostIdOf(useConfigStore.getState().config));
+  return sessions.settle(sessionId, hostIdOf(useConfigStore.getState().config), { record: sessionRecord(sessionId) });
 }

@@ -13,9 +13,9 @@ import { randomUUID } from 'crypto';
 import { withLock } from '../utils/mutex';
 import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
+import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
-import { decodeChatPanelState } from './chatTabs/state';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
 import { retiredProfileError } from './agentFarm/retiredProfiles';
@@ -1711,7 +1711,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead };
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
-      const mark = this.sessionManager.getSession(paneId)?.paused;
+      const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;
       if (!mark) return { ...record, paused: undefined, ...computed };
       if (!latest || mark.at > latest.at) latest = mark;
     }
@@ -1735,6 +1735,24 @@ export class OrchestrationSessionManager extends EventEmitter {
     if (fromLead) return { ref: fromLead, source: 'lead-tab' };
     const plain = plainProfileRef(record.agent);
     return plain ? { ref: plain, source: 'agent' } : undefined;
+  }
+
+  /**
+   * The Session's own Pane's paused mark. Its terminal tabs' mark counts as before, even while the
+   * chat runs (`sessions pause` leaves chats running). Its agent's chat tab counts too: auto-pause
+   * and a move mark only the chat tab's state (T-134 QA F-1), so a chat-only Pane is paused when its
+   * chat is; with terminal tabs beside it, those must be paused too, and the later mark is the Pane's.
+   */
+  private ownPanePausedMark(record: OrchestrationSessionSummary): TerminalPausedMark | undefined {
+    const paneMark = this.sessionManager.getSession(record.internalSessionId)?.paused;
+    const agent = panelManager.getPanel(record.panelIds[record.agent]);
+    if (agent?.type !== 'chat') return paneMark;
+    const chatMark = decodeChatPanelState(agent.state.customState)?.paused;
+    if (!chatMark) return paneMark;
+    const hasTerminals = databaseService.getPanelTypesForSession(record.internalSessionId).some(panel => panel.type === 'terminal');
+    if (!hasTerminals) return chatMark;
+    if (!paneMark) return undefined;
+    return paneMark.at > chatMark.at ? paneMark : chatMark;
   }
 
   /**

@@ -55,7 +55,12 @@ interface OrchestrationSessionState {
    * The cursor rested, or Enter, a click or typing: select the Session with one `open`
    * call, which also starts its chat's agent (T-87). `select` without the extra reads.
    */
-  settle: (sessionId: string, hostId: string | null | undefined, options?: { resume?: boolean }) => Promise<void>;
+  /**
+   * `record`: the Session's record when the caller already holds it (the cursor's peek, from the
+   * All machines read), so a Session the list has not loaded yet still settles with one open call
+   * and keeps `resume: false` instead of falling back to `select`.
+   */
+  settle: (sessionId: string, hostId: string | null | undefined, options?: { resume?: boolean; record?: OrchestrationSessionSummary }) => Promise<void>;
   invalidateHost: () => void;
   load: () => Promise<void>;
   refresh: (options?: { adoptServerSelection?: boolean; throwOnError?: boolean }) => Promise<void>;
@@ -237,7 +242,8 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
   },
 
   settle: async (sessionId, hostId, options) => {
-    const intended = get().sessions.find(session => session.id === sessionId);
+    const intended = get().sessions.find(session => session.id === sessionId)
+      ?? (options?.record?.id === sessionId ? options.record : undefined);
     if (!intended || isArchivedOrchestrationSession(intended)) {
       set({ cursorSessionId: undefined });
       return get().select({ sessionId });
@@ -250,6 +256,10 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     set(state => ({ selectedSessionId: intended.id, cursorSessionId: undefined, quietSessionId: resume ? undefined : intended.id, selectionRevision: state.selectionRevision + 1, availability: 'ready', error: null, selectionError: null }));
     try {
       const result = await openSessionView({ sessionId: intended.id, internalSessionId: intended.internalSessionId, hostId }, { select: true, resume });
+      // `resume: false` leaves it to main (#1777 review F-2). The chat stops being quiet only when main
+      // says this open started it (an auto-paused chat can still read as idle, so its status says
+      // nothing), and only while this settle is still the newest operation (#1777 review F-5).
+      if (!resume && result.chatStarted === true && generation === operationGeneration && get().quietSessionId === intended.id) set({ quietSessionId: undefined });
       // A list that landed meanwhile (a rename, an archive) is newer than this one: keep it.
       if (generation === operationGeneration && result.list && listsApplied === listsBefore) {
         refreshSequence += 1;
