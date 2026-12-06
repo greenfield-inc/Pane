@@ -5,6 +5,7 @@ import path from 'node:path';
 import { HOST_LABEL, startRig, type Rig } from './remoteRig';
 import { endMark, type SeededChat } from './scriptedChats';
 import { armVisibleProbe, readVisibleProbe } from './switchProbe';
+import { windowsProgramToStart } from '../main/src/utils/windowsProgram';
 
 /**
  * Another machine's Sessions over a slow link (T-116 PR 1): the two-instance rig (remoteRig.ts),
@@ -466,7 +467,8 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
     throw new Error('The rig serves the production renderer, and frontend/dist has none, so nothing was launched. Run `pnpm build:frontend`, then run it again.');
   }
   const rig = await startRig(baseURL, { latencyMs: LATENCY_MS, hostChats: HOST_CHATS, desktopChats: DESKTOP_CHATS });
-  const git = (args: string[]) => { try { return execFileSync('git', args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
+  // Named through windowsProgram (AGENTS.md): on Windows a bare `git` could run a git.exe from the repository.
+  const git = (args: string[]) => { try { return execFileSync(windowsProgramToStart('git'), args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
   report.meta = { commit: git(['rev-parse', 'HEAD']), platform: `${process.platform}-${process.arch}`, latencyMs: LATENCY_MS, at: new Date().toISOString() };
   const { page } = rig.desktop;
   const pressed = rig.host.sessions.filter(session => session.name !== PARKED);
