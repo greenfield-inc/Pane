@@ -70,7 +70,9 @@ that will be served (the card an `--update` changes keeps its own). Links are
 followed, and the file read is the one that was checked: opened without
 following a final link and bound to the checked file (same identity, size and
 modification time) before a byte is read, a regular file, read no further than
-its size. `http(s)`,
+its size. A stylesheet is read only from a `.css` file: a `<link>` or
+`@import` that lands on any other file is left out unread. A `srcset` is parsed
+only up to the page's reference limit, and the rest stays as written. `http(s)`,
 `data:` and `#` references and `<script src>` are left alone. A page that would
 pass 16 MiB first leaves out a stylesheet too large for it alone, then
 downscales images wider than 1600 px to at most 1600 px (macOS's thumbnailer,

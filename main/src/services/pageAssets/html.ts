@@ -170,12 +170,17 @@ export interface SrcsetCandidate {
 }
 
 /** A srcset's candidates, by the HTML standard's parsing rules: a URL runs to whitespace, a trailing comma ends it, descriptors run to a comma outside brackets. */
-export function srcsetCandidates(value: string): SrcsetCandidate[] {
-  const candidates: SrcsetCandidate[] = [];
+export function srcsetCandidates(value: string, limit = Number.POSITIVE_INFINITY): SrcsetCandidate[] & { restAt?: number } {
+  const candidates: SrcsetCandidate[] & { restAt?: number } = [];
   let index = 0;
   while (index < value.length) {
     while (index < value.length && (isSpace(value[index]) || value[index] === ',')) index++;
     if (index >= value.length) break;
+    // At the limit the rest is never parsed (#1905 review F-2): `restAt` is where it starts.
+    if (candidates.length >= limit) {
+      candidates.restAt = index;
+      break;
+    }
     const start = index;
     while (index < value.length && !isSpace(value[index])) index++;
     let url = value.slice(start, index);

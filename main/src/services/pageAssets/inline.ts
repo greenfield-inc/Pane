@@ -569,7 +569,9 @@ async function tagParts(html: string, tag: { name: string; start: number; end: n
       const part = await assetPart(entry.value, base, pass, false);
       if (part) value = [part];
     } else if (entry.name === 'srcset') {
-      const candidates = srcsetCandidates(entry.value);
+      // Parsed only as far as the page's reference budget reaches (#1905 review F-2): a huge list
+      // is never built in memory, and what's past the cap stays as written.
+      const candidates = srcsetCandidates(entry.value, Math.max(0, MAX_REFERENCES - pass.references) + 1);
       const parts: Part[] = [];
       let changed = false;
       for (const [index, candidate] of candidates.entries()) {
@@ -579,6 +581,10 @@ async function tagParts(html: string, tag: { name: string; start: number; end: n
         if (part) changed = true;
         parts.push(part ?? text(attributeText(candidate.url)));
         if (candidate.descriptors) parts.push(text(` ${attributeText(candidate.descriptors)}`));
+      }
+      if (candidates.restAt !== undefined) {
+        omit(pass, `references past the first ${MAX_REFERENCES}`, 'cap');
+        parts.push(text(`, ${attributeText(entry.value.slice(candidates.restAt))}`));
       }
       if (changed) value = parts;
     } else {
@@ -663,6 +669,12 @@ async function sheetFor(ref: string, base: string, chain: string[], depth: numbe
   }
   if (found.state !== 'file' || !found.canonical) {
     omit(pass, ref, found.state === 'file' ? 'missing' : found.state);
+    return undefined;
+  }
+  // Only a stylesheet is read as one (#1905 review F-1): a reference that lands on any other file
+  // (a config file, a key) is never read into the page.
+  if (path.extname(found.canonical).toLowerCase() !== '.css') {
+    omit(pass, ref, 'unknown-type');
     return undefined;
   }
   if (chain.includes(found.canonical)) {

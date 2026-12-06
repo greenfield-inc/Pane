@@ -108,6 +108,35 @@ describe('inlinePageAssets', () => {
     ]);
   });
 
+  it('reads a stylesheet reference only when it lands on a .css file, never a config file it points at (#1905 review F-1)', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, '.env'), 'API_TOKEN=secret-value');
+    write(path.join(mock, 'config.json'), '{"password":"hunter2"}');
+    write(path.join(mock, 'Site.CSS'), 'body{color:red}');
+    const html = '<link rel=stylesheet href=.env><style>@import "config.json";</style><link rel=stylesheet href=Site.CSS>';
+    const result = await inline(html, page);
+    expect(result.html).not.toContain('secret-value');
+    expect(result.html).not.toContain('hunter2');
+    expect(result.html).toContain('<style>body{color:red}</style>');
+    expect(result.omitted).toContainEqual({ ref: '.env', reason: 'unknown-type' });
+    expect(result.omitted).toContainEqual({ ref: 'config.json', reason: 'unknown-type' });
+  });
+
+  it('parses a srcset only as far as the reference cap, leaving the rest as written (#1905 review F-2)', async () => {
+    const { mock, page } = workspace();
+    write(path.join(mock, 'shots/a.png'), 'A-PNG');
+    const rest = Array.from({ length: 6_000 }, (_, at) => `shots/n${at}.png ${at + 2}x`).join(', ');
+    const html = `<img srcset="shots/a.png 1x, ${rest}">`;
+    const result = await inline(html, page);
+    expect(result.html).toContain(`<img srcset="data:image/png;base64,${b64('A-PNG')} 1x, `);
+    // Everything past the cap is the page's own text, unparsed.
+    expect(result.html).toContain('shots/n5999.png 6001x">');
+    expect(result.omitted).toContainEqual({ ref: 'references past the first 5000', reason: 'cap' });
+    const limited = srcsetCandidates('a.png 1x, b.png 2x, c.png 3x', 2);
+    expect(limited.map(candidate => candidate.url)).toEqual(['a.png', 'b.png']);
+    expect('a.png 1x, b.png 2x, c.png 3x'.slice(limited.restAt)).toBe('c.png 3x');
+  });
+
   it('serializes safely: a closing style tag in a stylesheet cannot end the element, and rewritten attributes are quoted and escaped', async () => {
     const { mock, page } = workspace();
     write(path.join(mock, 'x.css'), 'a::after{content:"</style><script>alert(1)</script>"}');
