@@ -90,8 +90,8 @@ async function readReceipt(configRoot: string, plugin: string): Promise<Receipt 
 type Pristine =
   | { from: 'bundle'; folder: string }
   | { from: 'git'; fetch: string; commit: string; path?: string }
-  /** A checkout's commit, each file read with the `git cat-file` arguments whose bytes matched the receipt. */
-  | { from: 'checkout'; top: string; commit: string; files: Record<string, string[]> };
+  /** A checkout's commit, with each file's contents exactly as read when they matched the receipt. */
+  | { from: 'checkout'; commit: string; files: Record<string, string> };
 
 interface Classified {
   management: PluginManagement;
@@ -135,13 +135,13 @@ const CHECKOUT_HISTORY = 50;
  * each with the receipt's SHA-256 in its checked-out form. HEAD is tried first, then the most
  * recent commits that changed the folder. Undefined when none matches: the base is then unknown.
  */
-async function installedCommit(git: GitRunner, checkout: { top: string; commit: string; inside: string }, checksums: Record<string, string> | undefined): Promise<{ commit: string; files: Record<string, string[]> } | undefined> {
+async function installedCommit(git: GitRunner, checkout: { top: string; commit: string; inside: string }, checksums: Record<string, string> | undefined): Promise<{ commit: string; files: Record<string, string> } | undefined> {
   if (!checksums || !Object.keys(checksums).length) return undefined;
   const { top, inside } = checkout;
   const prefix = inside ? `${inside}/` : '';
   const run = (args: string[]) => git(args, { cwd: top, isolated: false });
   const changed = (await run(['log', '--format=%H', '-n', String(CHECKOUT_HISTORY), checkout.commit, '--', inside || '.'])).split('\n').map(line => line.trim()).filter(Boolean);
-  const hashes = new Map<string, string>();
+  const reads = new Map<string, { content: string; hash: string }>();
   for (const commit of new Set([checkout.commit, ...changed])) {
     const blobs = new Map<string, string>();
     for (const entry of (await run(['ls-tree', '-r', '-z', commit, '--', inside || '.'])).split('\0')) {
@@ -152,18 +152,23 @@ async function installedCommit(git: GitRunner, checkout: { top: string; commit: 
     }
     if (blobs.size !== Object.keys(checksums).length) continue;
     let same = true;
-    const files: Record<string, string[]> = {};
+    const files: Record<string, string> = {};
     for (const [file, blob] of blobs) {
       if (checksums[file] === undefined) { same = false; break; }
       // As committed, or checked out as the checkout does (line endings, filters): a checkout's files
-      // can be in either form, and Agent Farm copied them as they were. The fork's base keeps the form that matched.
+      // can be in either form, and Agent Farm copied them as they were. The fork's base is written from
+      // these very bytes, never a second read: a checkout's filter can give different ones (review).
       for (const args of [['cat-file', 'blob', blob], ['cat-file', '--filters', `${commit}:${prefix}${file}`]]) {
         const key = `${args.join(' ')} ${file}`;
-        const hash = hashes.get(key) ?? createHash('sha256').update(await run(args)).digest('hex');
-        hashes.set(key, hash);
-        if (hash === checksums[file]) { files[file] = args; break; }
+        let read = reads.get(key);
+        if (!read) {
+          const content = await run(args);
+          read = { content, hash: createHash('sha256').update(content).digest('hex') };
+          reads.set(key, read);
+        }
+        if (read.hash === checksums[file]) { files[file] = read.content; break; }
       }
-      if (!files[file]) { same = false; break; }
+      if (files[file] === undefined) { same = false; break; }
     }
     if (same) return { commit, files };
   }
@@ -219,7 +224,7 @@ async function provenance(context: PluginManagementContext, plugin: string): Pro
       const commit = baseCommit ?? checkout.commit;
       source = inside ? { repository: checkout.origin, commit, path: inside } : { repository: checkout.origin, commit };
       // Read from the checkout itself, so no network is needed, byte for byte as it matched the receipt.
-      if (installed) pristine = { from: 'checkout', top: checkout.top, commit: installed.commit, files: installed.files };
+      if (installed) pristine = { from: 'checkout', commit: installed.commit, files: installed.files };
     } else if (bundled) {
       source = { path: recorded.path };
     }
@@ -377,10 +382,10 @@ export async function ensureFork(context: PluginManagementContext, plugin: strin
       base = pristine.folder;
     } else if (pristine?.from === 'checkout') {
       const fetched = path.join(build, 'fetched');
-      for (const [file, args] of Object.entries(pristine.files)) {
+      for (const [file, content] of Object.entries(pristine.files)) {
         const target = path.join(fetched, ...file.split('/'));
         await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.writeFile(target, await git(args, { cwd: pristine.top, isolated: false }));
+        await fs.writeFile(target, content);
       }
       base = fetched;
     } else if (pristine?.from === 'git') {

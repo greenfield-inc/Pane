@@ -211,6 +211,35 @@ describe('plugin management (T-164 P-15): the migration pass', () => {
     }
   }, 60_000);
 
+  it('a fork\'s checkout base is the bytes that matched the receipt, even when the checkout\'s filter changes its output later (review 3)', async () => {
+    const paneDir = tempDir();
+    const configRoot = agentFarmConfigRoot(paneDir);
+    const checkout = path.join(tempDir(), 'stateful');
+    writeFiles(checkout, { ...pluginFiles('stateful', 'APPLE'), '.gitattributes': 'profiles/*.yaml filter=state\n' });
+    // A smudge filter whose output changes after its second run: the install's checkout, then Pane's check.
+    const tools = tempDir();
+    const counter = path.join(tools, 'count').split(path.sep).join('/');
+    writeFileSync(counter, '0\n');
+    const smudge = path.join(tools, 'smudge.sh').split(path.sep).join('/');
+    writeFileSync(smudge, 'cat\nn=$(cat "$1")\necho $((n+1)) > "$1"\nif [ "$n" -lt 2 ]; then echo "# smudged"; else echo "# smudged again"; fi\n');
+    await git(checkout, ['init', '-q', '--initial-branch=main']);
+    await git(checkout, ['config', 'filter.state.smudge', `sh ${smudge} ${counter}`]);
+    await git(checkout, ['remote', 'add', 'origin', 'https://github.com/someone/stateful.git']);
+    await git(checkout, ['add', '-A']);
+    await git(checkout, ['commit', '-q', '--no-verify', '-m', 'A']);
+    rmSync(path.join(checkout, 'profiles', 'overseer.yaml'));
+    await git(checkout, ['checkout', '--', 'profiles/overseer.yaml']);
+    expect(readFileSync(path.join(checkout, 'profiles', 'overseer.yaml'), 'utf8')).toBe('agent: overseer\n# smudged\n');
+    await agentFarm(paneDir, ['plugin', 'install', checkout]);
+    const writer = path.join(configRoot, 'plugins', 'stateful', 'agents', 'overseer.md');
+    writeFileSync(writer, readFileSync(writer, 'utf8').replace('Marker: APPLE', 'Marker: MINE'));
+    await host(paneDir).migrate();
+    const fork = forkGitDir(configRoot, 'stateful');
+    expect(await commitCount(fork)).toBe(2);
+    expect((await runGit(['--git-dir', fork, 'diff', '--name-only', 'HEAD~1', 'HEAD'], { isolated: true })).trim()).toBe('agents/overseer.md');
+    expect(await runGit(['--git-dir', fork, 'show', 'HEAD~1:profiles/overseer.yaml'], { isolated: true })).toBe('agent: overseer\n# smudged\n');
+  }, 90_000);
+
   it('a fork from a checkout that converts line endings keeps the bytes that matched the receipt (review)', async () => {
     const paneDir = tempDir();
     const configRoot = agentFarmConfigRoot(paneDir);
