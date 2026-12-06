@@ -470,6 +470,166 @@ describe('Fork to edit, saves as commits, and going back (T-164 Phase 2)', { tim
     expect((await a.editor.list()).plugins.find(plugin => plugin.name === 'orchestra')?.management?.managedBy).toBe('plugin');
   });
 
+  it('a save refused after Git staged it and couldn\'t clear the index never reaches the next save\'s commit (review round 2 MF-1)', async () => {
+    const { checkout } = await publishOrchestra();
+    const broken = { on: false };
+    // Git that, while broken, fails both the commit and any attempt to clear what it staged.
+    const git: GitRunner = (args, options) => broken.on && ((args.includes('commit') && !args.includes('--allow-empty')) || args.includes('reset'))
+      ? Promise.reject(new Error('fatal: Unable to create index.lock: File exists'))
+      : runGit(args, options);
+    const a = computer('studio', 'a-id', tempDir(), undefined, git);
+    await installOrchestra(a.paneDir, checkout);
+    await a.host.migrate();
+    await a.editor.fork('orchestra');
+    const root = path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra');
+    const history = fork(a.paneDir, 'orchestra');
+    const original = readFileSync(path.join(root, OVERSEER), 'utf8');
+
+    broken.on = true;
+    await expect(a.editor.save('orchestra', [{ path: OVERSEER, content: original.replace('Marker: APPLE', 'Marker: REFUSED') }]))
+      .rejects.toMatchObject({ code: 'PROFILE_HISTORY_FAILED' });
+    broken.on = false;
+    const skill = 'skills/triage/SKILL.md';
+    await a.editor.save('orchestra', [{ path: skill, content: readFileSync(path.join(root, skill), 'utf8').replace('Triage.', 'Triage, kept.') }]);
+    expect((await history(['show', '--name-only', '--format=', 'HEAD'])).trim()).toBe(skill);
+    expect(await history(['show', `HEAD:${OVERSEER}`])).toBe(original);
+    expect((await history(['status', '--porcelain'])).trim()).toBe('');
+  });
+
+  it('Go back that fails writing the receipt, or a ref after its last commit, puts back your files, commit, refs and receipt (review round 2 SF-3)', async () => {
+    const { checkout } = await publishOrchestra();
+    const broken = { ref: false };
+    // Git that, while broken, can't move refs/pane/installed (after Go back's own commit landed).
+    const git: GitRunner = (args, options) => broken.ref && args.includes('update-ref') && args.includes(INSTALLED_REF) && !args.includes('-d')
+      ? Promise.reject(new Error('fatal: cannot lock ref'))
+      : runGit(args, options);
+    const a = computer('studio', 'a-id', tempDir(), undefined, git);
+    await installOrchestra(a.paneDir, checkout);
+    await a.host.migrate();
+    await a.editor.fork('orchestra');
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    const root = path.join(configRoot, 'plugins', 'orchestra');
+    const receipt = path.join(configRoot, '.plugins', 'orchestra.json');
+    await a.editor.save('orchestra', [{ path: OVERSEER, content: readFileSync(path.join(root, OVERSEER), 'utf8').replace('Marker: APPLE', 'Marker: MINE') }]);
+    const history = fork(a.paneDir, 'orchestra');
+    const yours = snapshot(root);
+    const receiptBytes = readFileSync(receipt, 'utf8');
+    const head = (await history(['rev-parse', 'HEAD'])).trim();
+    const installed = (await history(['rev-parse', INSTALLED_REF])).trim();
+    const unchanged = async () => {
+      expect(snapshot(root)).toEqual(yours);
+      expect(readFileSync(receipt, 'utf8')).toBe(receiptBytes);
+      expect((await history(['rev-parse', 'HEAD'])).trim()).toBe(head);
+      expect((await history(['rev-parse', INSTALLED_REF])).trim()).toBe(installed);
+      expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('me');
+    };
+
+    // The receipt can't be written once the installed files are back.
+    const writeFile = fsPromises.writeFile.bind(fsPromises);
+    let failOnce = true;
+    const spy = vi.spyOn(fsPromises, 'writeFile').mockImplementation(async (file, data, options) => {
+      if (failOnce && String(file) === receipt) { failOnce = false; throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); }
+      return writeFile(file, data, options);
+    });
+    try {
+      await expect(a.editor.returnToSource('orchestra')).rejects.toMatchObject({ code: 'PROFILE_RETURN_FAILED' });
+    } finally {
+      spy.mockRestore();
+    }
+    await unchanged();
+
+    broken.ref = true;
+    await expect(a.editor.returnToSource('orchestra')).rejects.toMatchObject({ code: 'PROFILE_HISTORY_FAILED' });
+    await unchanged();
+
+    broken.ref = false;
+    await a.editor.returnToSource('orchestra');
+    expect((await readProfileSync(configRoot)).plugins.orchestra.managedBy).toBe('plugin');
+  });
+
+  it('greenfield\'s Go back keeps your copy when its receipt can\'t be moved aside, keeps the copy set aside when putting it back fails, and holds list reads off while it reinstalls (review round 2 SF-4, SF-5)', async () => {
+    const a = computer('studio', 'a-id');
+    expect((await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined })).state).toBe('ready');
+    await a.host.migrate();
+    const configRoot = agentFarmConfigRoot(a.paneDir);
+    const root = path.join(configRoot, 'plugins', 'greenfield');
+    const receipt = path.join(configRoot, '.plugins', 'greenfield.json');
+    await a.editor.fork('greenfield');
+    const profile = (await a.editor.list()).plugins.find(plugin => plugin.name === 'greenfield')?.profiles[0];
+    if (!profile) throw new Error('Expected a greenfield profile');
+    await a.editor.save('greenfield', [{ path: profile.entry, content: `${readFileSync(path.join(root, profile.entry), 'utf8')}\nYours now.\n` }]);
+    const yours = snapshot(root);
+    const receiptBytes = readFileSync(receipt, 'utf8');
+    const replacing = vi.spyOn(a.host, 'replacing');
+
+    const rename = fsPromises.rename.bind(fsPromises);
+    const failing = { into: false };
+    const spy = vi.spyOn(fsPromises, 'rename').mockImplementation(async (from, to) => {
+      if (String(from) === receipt || (failing.into && String(to) === root)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return rename(from, to);
+    });
+    try {
+      await expect(a.editor.returnToSource('greenfield')).rejects.toMatchObject({ code: 'PROFILE_RETURN_FAILED' });
+      expect(snapshot(root)).toEqual(yours);
+      expect(readFileSync(receipt, 'utf8')).toBe(receiptBytes);
+      expect((await readProfileSync(configRoot)).plugins.greenfield.managedBy).toBe('me');
+      expect(replacing).toHaveBeenCalled();
+
+      failing.into = true;
+      const refused = await a.editor.returnToSource('greenfield').catch((error: PaneError) => error);
+      expect(refused).toMatchObject({ code: 'AGENT_FARM_RESTORE_ROLLBACK' });
+      const kept = /kept in (\S+)\./.exec(refused instanceof PaneError ? refused.message : '')?.[1] ?? '';
+      expect(snapshot(path.join(kept, 'plugin'))).toEqual(yours);
+    } finally {
+      spy.mockRestore();
+      replacing.mockRestore();
+    }
+  });
+
+  it('a list read and a replacement started together never both run (review round 2 SF-5)', async () => {
+    const a = computer('studio', 'a-id');
+    const order: string[] = [];
+    let finishRead: () => void = () => undefined;
+    const reading = new Promise<void>(resolve => { finishRead = resolve; });
+    const read = a.host.steady(async () => { order.push('read'); await reading; order.push('read done'); });
+    const replace = a.host.replacing(async () => { order.push('replace'); });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(order).toEqual(['read']);
+    finishRead();
+    await Promise.all([read, replace]);
+    expect(order).toEqual(['read', 'read done', 'replace']);
+  });
+
+  it('Go back pressed on the computer that received the fork, with no edit, puts back the source\'s bytes on the one that forked (review round 2 SF-2)', async () => {
+    const { checkout } = await publishOrchestra();
+    const a = computer('studio', 'a-id');
+    const b = computer('laptop', 'b-id');
+    await installOrchestra(a.paneDir, checkout);
+    await installOrchestra(b.paneDir, checkout);
+    const aRoot = path.join(agentFarmConfigRoot(a.paneDir), 'plugins', 'orchestra');
+    const bRoot = path.join(agentFarmConfigRoot(b.paneDir), 'plugins', 'orchestra');
+    const pack = snapshot(aRoot);
+    const packOnB = snapshot(bRoot);
+    const receipt = (computer: Computer) => readFileSync(path.join(agentFarmConfigRoot(computer.paneDir), '.plugins', 'orchestra.json'), 'utf8');
+    const receipts = { a: receipt(a), b: receipt(b) };
+    await a.host.migrate();
+    await b.host.migrate();
+    await syncRound(a, [b]);
+
+    await a.editor.fork('orchestra');
+    expect(readFileSync(path.join(aRoot, 'plugin.yaml'), 'utf8')).not.toContain('checksums');
+    await syncRound(a, [b]);
+    expect((await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.orchestra.managedBy).toBe('me');
+
+    await b.editor.returnToSource('orchestra');
+    expect(snapshot(bRoot)).toEqual(packOnB);
+    await syncRound(a, [b]);
+    expect((await readProfileSync(agentFarmConfigRoot(a.paneDir))).plugins.orchestra.managedBy).toBe('plugin');
+    expect(snapshot(aRoot)).toEqual(pack);
+    expect(receipt(a)).toBe(receipts.a);
+    expect(receipt(b)).toBe(receipts.b);
+  });
+
   it('two linked computers: a fork on A is managed by you on B after one round, and B\'s edit lands in A\'s history as Synced from B', async () => {
     const { checkout } = await publishOrchestra();
     const a = computer('studio', 'a-id');

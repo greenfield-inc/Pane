@@ -185,7 +185,9 @@ class Lock {
  * Reads of the installed plugins against the moments a plugin's files are set aside and replaced
  * (review SF-5): a read waits only while a replacement is in progress, never behind the fetches and
  * Agent Farm runs the lock queues, and a replacement waits for reads in progress. Work already
- * inside a replacement reads at once.
+ * inside a replacement reads at once. Each side checks and takes its slot in one synchronous step,
+ * awaiting only while blocked, so a read and a replacement started together never both enter
+ * (review round 2 SF-5).
  */
 class LiveFiles {
   private readers = 0;
@@ -193,8 +195,8 @@ class LiveFiles {
   private waiting: (() => void)[] = [];
   private readonly inside = new AsyncLocalStorage<true>();
 
-  private async until(ready: () => boolean): Promise<void> {
-    while (!ready()) await new Promise<void>(resolve => this.waiting.push(resolve));
+  private blocked(): Promise<void> {
+    return new Promise<void>(resolve => this.waiting.push(resolve));
   }
 
   private wake(): void {
@@ -203,7 +205,7 @@ class LiveFiles {
 
   async read<T>(work: () => Promise<T>): Promise<T> {
     if (this.inside.getStore()) return work();
-    await this.until(() => !this.replacing);
+    while (this.replacing) await this.blocked();
     this.readers += 1;
     try { return await work(); }
     finally { this.readers -= 1; this.wake(); }
@@ -211,7 +213,7 @@ class LiveFiles {
 
   async replace<T>(work: () => Promise<T>): Promise<T> {
     if (this.inside.getStore()) return work();
-    await this.until(() => !this.replacing && this.readers === 0);
+    while (this.replacing || this.readers > 0) await this.blocked();
     this.replacing = true;
     try { return await this.inside.run(true, work); }
     finally { this.replacing = false; this.wake(); }
@@ -845,6 +847,16 @@ export class ProfileSyncHost {
       const here = await this.contents(plugin).catch(() => undefined);
       if (here && packHash(record.state, here.files, here.overrides) === record.hash) return { applied: false, record: current };
     }
+    // A Go back from another computer reaching a fork here: put back this computer's own installed
+    // commit and receipt, byte for byte, when they are the save's files, as Go back does where it
+    // was pressed. The pack's plugin.yaml was rebuilt for export (source dropped, checksums
+    // regenerated), so installing it would leave a copy that isn't the source's (review SF-4). It
+    // comes before the equal-content shortcut below, which ignores checksums and would keep a
+    // fork's plugin.yaml without them after a Go back with no edit (review round 2 SF-2).
+    if (record.state === 'saved' && record.managedBy === 'plugin' && current && current.state !== 'deleted' && managedByOf(current) === 'me') {
+      const restored = await this.restoreReturned(plugin, record, files, overrides, from);
+      if (restored) return restored;
+    }
     // The files here already are the save's, the pack's checksums and source aside (the first sync
     // between two computers that both installed a plugin, or a Fork or Go back that changed only who
     // manages it): only the record and display overrides change. Installing the pack again would
@@ -858,14 +870,6 @@ export class ProfileSyncHost {
         await this.forkIfMissing(plugin, record);
         return kept;
       }
-    }
-    // A Go back from another computer reaching a fork here: put back this computer's own installed
-    // commit and receipt, byte for byte, when they are the save's files, as Go back does where it
-    // was pressed. The pack's plugin.yaml was rebuilt for export (source dropped, checksums
-    // regenerated), so installing it would leave a copy that isn't the source's (review SF-4).
-    if (record.state === 'saved' && record.managedBy === 'plugin' && current && current.state !== 'deleted' && managedByOf(current) === 'me') {
-      const restored = await this.restoreReturned(plugin, record, files, overrides, from);
-      if (restored) return restored;
     }
     let result: ProfileSyncApplyResult;
     if (record.state === 'saved') {

@@ -69,10 +69,10 @@ async function present(file: string): Promise<boolean> {
  * It runs from the config root, never inside the plugin folder: on Windows a running process's working
  * directory can't be moved or removed, which would block sync replacing the plugin (EBUSY).
  */
-function forkGit(context: PluginForkContext, gitDir: string, plugin: string) {
+function forkGit(context: PluginForkContext, gitDir: string, plugin: string, index?: string) {
   const git = context.git ?? runGit;
   const root = pluginRoot(context.configRoot, plugin);
-  return (args: string[]) => git(['--git-dir', gitDir, '--work-tree', root, '-c', 'commit.gpgsign=false', ...args], { cwd: context.configRoot, isolated: true });
+  return (args: string[]) => git(['--git-dir', gitDir, '--work-tree', root, '-c', 'commit.gpgsign=false', ...args], { cwd: context.configRoot, isolated: true, index });
 }
 
 /** The paths to stage: the plugin's files now, and the ones the fork tracks (so a removed file is staged as removed). */
@@ -83,25 +83,29 @@ async function stagedPaths(run: (args: string[]) => Promise<string>, root: strin
 
 /**
  * Commits what changed among `paths` (all the plugin's files when absent); returns whether it made a
- * commit. Throws when Git fails, with nothing left staged: the next commit holds only its own
- * changes, never a failed one's (review MF-2).
+ * commit, and throws when Git fails. Each commit is staged in a private index read from the last
+ * commit and removed after, so whatever a failed commit staged never reaches the next one, even
+ * when Git couldn't clear it (review MF-2, round 2 MF-1). The fork's own index then follows the
+ * commit, for `git status`; no commit reads it.
  */
 async function commitChanges(context: PluginForkContext, plugin: string, message: string, paths?: string[]): Promise<boolean> {
   const gitDir = forkGitDir(context.configRoot, plugin);
   if (!await present(gitDir)) return false;
-  const run = forkGit(context, gitDir, plugin);
+  const index = path.join(gitDir, `pane-index-${randomBytes(4).toString('hex')}`);
+  const staging = forkGit(context, gitDir, plugin, index);
   const root = pluginRoot(context.configRoot, plugin);
-  const staged = paths ?? await stagedPaths(run, root);
-  if (!staged.length) return false;
   try {
-    await run(['add', '-A', '--', ...staged]);
+    await staging(['read-tree', 'HEAD']);
+    const staged = paths ?? await stagedPaths(staging, root);
+    if (!staged.length) return false;
+    await staging(['add', '-A', '--', ...staged]);
     // Nothing staged: nothing to keep.
-    if (!(await run(['diff', '--cached', '--name-only'])).trim()) return false;
-    await run(['commit', '-q', '--no-verify', '-m', message]);
+    if (!(await staging(['diff', '--cached', '--name-only'])).trim()) return false;
+    await staging(['commit', '-q', '--no-verify', '-m', message]);
+    await forkGit(context, gitDir, plugin)(['read-tree', 'HEAD']).catch(() => undefined);
     return true;
-  } catch (error) {
-    await run(['reset', '-q', '--', ...staged]).catch(() => undefined);
-    throw error;
+  } finally {
+    await fs.rm(index, { force: true }).catch(() => undefined);
   }
 }
 
@@ -252,49 +256,65 @@ export async function returnToSource(context: PluginForkContext, plugin: string,
   catch (error) {
     throw historyFailed(plugin, context, reasonOf(error), `${plugin} didn't go back: your latest changes would have been lost`, 'Check that the folder can be written, then try again. Your copy is as it was.');
   }
-  const run = forkGit(context, gitDir, plugin);
-  // Your copy, for an undo: the fork's last commit, and the receipt as it is now.
-  const receipt = receiptPath(context.configRoot, plugin);
-  const receiptBefore = await fs.readFile(receipt).catch(() => undefined);
-  const undo = async () => {
-    if (await present(gitDir)) await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', 'HEAD']).catch(() => undefined);
-    if (receiptBefore !== undefined) await fs.writeFile(receipt, receiptBefore).catch(() => undefined);
-  };
-  if (bundled) {
-    // Pane's own plugin follows Pane's bundle (Q-2), and its reinstall keeps Pane's own record of it right.
-    await reinstallBundled();
-  } else if (await hasInstalledCommit(context, plugin)) {
-    // The installed commit's files, and the receipt kept with them (review SF-4).
-    await restoreInstalled(context, plugin);
-    // A fork made before Pane kept the receipt, after a save from another computer was installed
-    // with its own: install the source's files again, so the receipt is the source's.
-    if (!await matchesReceipt(context.configRoot, plugin)) {
-      try { await reinstallInPlace(context, plugin); }
-      catch (error) {
-        await undo();
-        throw error;
-      }
-    }
-  } else if (management.source && 'repository' in management.source) {
-    await installFromSource(context, plugin, management.source);
-  } else {
+  const installed = await hasInstalledCommit(context, plugin);
+  const source = management.source && 'repository' in management.source ? management.source : undefined;
+  if (!bundled && !installed && !source) {
     throw new PaneError('PROFILE_NO_SOURCE', `${plugin} has no source to go back to: it was made in Pane or installed from a folder, so it's yours.`, 'Keep editing it, or uninstall it from Profiles.');
   }
-  if (!await matchesReceipt(context.configRoot, plugin)) {
-    await undo();
-    throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back ${plugin} as ${owner} installed it: its files don't match the install receipt. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
-  }
-  if (await present(gitDir)) {
-    try {
-      await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, pluginRoot(context.configRoot, plugin))]);
-      await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
-      await run(['update-ref', INSTALLED_REF, 'HEAD']);
-      await keepReceipt(run, context.configRoot, plugin);
-    } catch (error) {
-      // Undo, as above: going back never outruns its history.
-      await undo();
-      throw historyFailed(plugin, context, reasonOf(error), `${plugin} didn't go back`, 'Check that the folder can be written, then try again. Your copy is as it was.');
+  const run = forkGit(context, gitDir, plugin);
+  // Your copy as it is now, kept until Go back is finished (review round 2 SF-3): the fork's commit
+  // and refs, and the receipt's bytes. Any failure puts all of them back, never against a HEAD or
+  // ref Go back itself moved.
+  const ref = (name: string) => run(['rev-parse', '--verify', '-q', name]).then(out => out.trim(), () => undefined);
+  const before = await present(gitDir) ? { head: await ref('HEAD'), installed: await ref(INSTALLED_REF), receipt: await ref(INSTALLED_RECEIPT_REF) } : undefined;
+  const receipt = receiptPath(context.configRoot, plugin);
+  const receiptBefore = await fs.readFile(receipt).catch(() => undefined);
+  // The fork keeps plugin.yaml through its checksums filter, so its commit may lack the checksums
+  // the live file has: the live bytes are kept too.
+  const manifest = path.join(pluginRoot(context.configRoot, plugin), 'plugin.yaml');
+  const manifestBefore = await fs.readFile(manifest).catch(() => undefined);
+  const undo = async () => {
+    if (before?.head) {
+      await run(['update-ref', 'HEAD', before.head]).catch(() => undefined);
+      await run([...EXACT_BYTES, 'read-tree', '-u', '--reset', before.head]).catch(() => undefined);
+      if (manifestBefore !== undefined) await fs.writeFile(manifest, manifestBefore).catch(() => undefined);
+      for (const [name, value] of [[INSTALLED_REF, before.installed], [INSTALLED_RECEIPT_REF, before.receipt]] as const) {
+        await run(value ? ['update-ref', name, value] : ['update-ref', '-d', name]).catch(() => undefined);
+      }
     }
+    if (receiptBefore !== undefined) await fs.writeFile(receipt, receiptBefore).catch(() => undefined);
+    else await fs.rm(receipt, { force: true }).catch(() => undefined);
+  };
+  try {
+    if (bundled) {
+      // Pane's own plugin follows Pane's bundle (Q-2), and its reinstall keeps Pane's own record of it right.
+      await reinstallBundled();
+    } else if (installed) {
+      // The installed commit's files, and the receipt kept with them (review SF-4).
+      await restoreInstalled(context, plugin);
+      // A fork made before Pane kept the receipt, after a save from another computer was installed
+      // with its own: install the source's files again, so the receipt is the source's.
+      if (!await matchesReceipt(context.configRoot, plugin)) await reinstallInPlace(context, plugin);
+    } else if (source) {
+      await installFromSource(context, plugin, source);
+    }
+    if (!await matchesReceipt(context.configRoot, plugin)) {
+      throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back ${plugin} as ${owner} installed it: its files don't match the install receipt. Your copy is as it was.`, 'Reinstall the plugin from its source, then try again.');
+    }
+    if (before) {
+      try {
+        await run([...EXACT_BYTES, 'add', '-A', '--', ...await stagedPaths(run, pluginRoot(context.configRoot, plugin))]);
+        await run(['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
+        await run(['update-ref', INSTALLED_REF, 'HEAD']);
+        await keepReceipt(run, context.configRoot, plugin);
+      } catch (error) {
+        throw historyFailed(plugin, context, reasonOf(error), `${plugin} didn't go back`, 'Check that the folder can be written, then try again. Your copy is as it was.');
+      }
+    }
+  } catch (error) {
+    await undo();
+    if (error instanceof PaneError) throw error;
+    throw new PaneError('PROFILE_RETURN_FAILED', `Pane couldn't put back ${plugin} as ${owner} installed it: ${reasonOf(error)}. Your copy is as it was.`, 'Try again; if it keeps failing, restart Pane.');
   }
 }
 

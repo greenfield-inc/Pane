@@ -829,8 +829,9 @@ with no management record yet (installed since the last refresh) classifies it
 first, by its receipt, as the management pass does.
 
 In a fork every save is its own commit ("Edit <files>"), holding only the files
-saved. A save whose commit fails isn't kept: its files go back and it refuses
-with `PROFILE_HISTORY_FAILED`, leaving nothing staged. A sync that brings a newer
+saved, staged in a private index so a failed commit's files never reach the
+next one. A save whose commit fails isn't kept: its files go back and it refuses
+with `PROFILE_HISTORY_FAILED`. A sync that brings a newer
 copy from another computer commits it as "Synced from <computer>" before it
 records the save as here, so a commit that fails fails that save and the next
 round applies it again; a computer that receives a fork it doesn't have starts
@@ -843,9 +844,12 @@ kept receipt (a fork made before Pane kept receipts reinstalls those files when
 the receipt doesn't match), or for a fork with no such commit, a fresh pack of
 the source commit. Pane checks the result against the receipt, commits it as
 "Back to managed by <owner>", and records the plugin as managed by its source
-again; the fork's history keeps your edits. A reinstall sets the plugin and its
-receipt aside first and puts them back on failure; if even that fails, the copy
-stays in `drafts/` and the error (`PROFILE_RETURN_ROLLBACK`) names it. A Go back
+again; the fork's history keeps your edits. Until that last commit and its refs
+are written, any failure puts back your files, the fork's commit and refs, and
+the receipt. A reinstall (greenfield's included) sets the plugin and its receipt
+aside first and puts them back on failure; if even that fails, the copy stays
+in `drafts/` or `pane-restore/` and the error (`PROFILE_RETURN_ROLLBACK`,
+`AGENT_FARM_RESTORE_ROLLBACK`) names it. A Go back
 that reaches another computer's fork puts back that computer's own installed
 commit and receipt the same way when they are the save's files, rather than
 installing the exported pack. A plugin made in Pane has no source, so it can't
@@ -896,7 +900,7 @@ the copy here (pack checksums and `source` aside: the first sync between two
 computers that installed the same plugin, or a Fork or Go back) changes only the
 record and overrides, so the installed files stay byte for byte as their source
 packed them and the plugin is never set aside. Profiles' list reads wait only
-while a plugin is set aside and replaced (by sync or Go back), never behind a
+while a plugin is set aside and replaced (by sync, Go back or Restore), never behind a
 source fetch or the rest of sync's queue, so they never see a plugin halfway
 through being replaced. A
 deletion is recorded only when a plugin's receipt is certainly gone, never on a

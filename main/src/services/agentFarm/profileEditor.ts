@@ -765,6 +765,11 @@ export class ProfileEditor {
     this.options.onChanged?.(ref.split('/')[0]);
   }
 
+  /** Work that sets a plugin aside and installs a new copy, with list reads held off meanwhile (review round 2 SF-5). */
+  private replacing<T>(work: () => Promise<T>): Promise<T> {
+    return this.options.replacing ? this.options.replacing(work) : work();
+  }
+
   private forkContext(): PluginForkContext {
     return { configRoot: this.configRoot, git: this.options.git, bundle: this.options.bundle === undefined ? bundledAgentFarm() : this.options.bundle, run: this.options.run, log: this.options.log, replacing: this.options.replacing };
   }
@@ -842,7 +847,7 @@ export class ProfileEditor {
         throw new PaneError('PROFILE_NO_SOURCE', `${plugin} has no source to go back to: it was made in Pane or installed from a folder, so it's yours.`, 'Keep editing it, or uninstall it from Profiles.');
       }
       await returnPluginToSource(this.forkContext(), plugin, management, bundled, async () => {
-        try { await reinstallBundledPlugin(this.options.paneDir, plugin, this.bundle(), this.options.run); }
+        try { await this.replacing(() => reinstallBundledPlugin(this.options.paneDir, plugin, this.bundle(), this.options.run)); }
         catch (error) {
           if (error instanceof PaneError) throw error;
           const reason = agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) });
@@ -866,7 +871,7 @@ export class ProfileEditor {
     checkName(plugin);
     if (!BUNDLED.includes(plugin)) throw new PaneError('PROFILE_NOT_BUNDLED', `${plugin} doesn't ship with Pane, so there's no Pane version to restore.`, 'Edit it and save instead.');
     try {
-      await reinstallBundledPlugin(this.options.paneDir, plugin, this.bundle(), this.options.run);
+      await this.replacing(() => reinstallBundledPlugin(this.options.paneDir, plugin, this.bundle(), this.options.run));
     } catch (error) {
       if (error instanceof PaneError) throw error;
       const reason = agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) });
