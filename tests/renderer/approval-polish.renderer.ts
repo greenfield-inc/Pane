@@ -44,7 +44,7 @@ test.describe('the approval reply box is the chat composer (T-152)', () => {
     const start = (await invokes(page)).find((call) => call.channel === 'terminal:upload-start');
     expect(start?.args[0]).toMatchObject({ sessionId: 'pane-approvals', fileName: 'shot.png', keepName: true });
     await page.getByTestId('approval-send').click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'Use this screenshot\n/Users/you/repos/app/worktrees/approvals/.pane/uploads/shot.png' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'Use this screenshot\n/Users/you/repos/app/worktrees/approvals/.pane/uploads/shot.png' }, version: 1 }]);
   });
 
   test('a dropped file attaches; the + button opens the file picker', async ({ page }) => {
@@ -74,7 +74,7 @@ test.describe('the approval reply box is the chat composer (T-152)', () => {
     await expect(page.getByTestId('approval-attachment')).toHaveCount(0);
     await box(page).fill('no files');
     await page.getByTestId('approval-send').click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'no files' } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'no files' }, version: 1 }]);
   });
 });
 
