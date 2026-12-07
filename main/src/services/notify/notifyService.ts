@@ -382,7 +382,7 @@ export class NotifyService {
     const reports = new Map((this.deps.inbox?.all() ?? []).map(report => [report.id, report]));
     return this.queue.snapshot().items.filter(item => wanted.has(item.id) && item.state === 'waiting' && (item.machineId ?? 'local') === 'local').map(item => {
       const approval: MovedApproval = { item: JSON.parse(JSON.stringify(item)) };
-      const report = item.originKind === 'worker' ? reports.get(item.id) : undefined;
+      const report = item.originKind === 'worker' ? reports.get(workerReportId(item)) : undefined;
       if (report) approval.report = report;
       return approval;
     });
@@ -394,10 +394,10 @@ export class NotifyService {
    */
   takeMovingApprovals(moveId: string, ids: readonly string[], target: string): MovedApprovalsTaken {
     const { carried, stayed } = this.queue.takeForMove(moveId, ids, target);
-    const reports = new Map((this.deps.inbox?.release?.(carried.filter(item => item.originKind === 'worker').map(item => item.id)) ?? []).map(report => [report.id, report]));
+    const reports = new Map((this.deps.inbox?.release?.(carried.filter(item => item.originKind === 'worker').map(workerReportId)) ?? []).map(report => [report.id, report]));
     const approvals = carried.map(item => {
       const approval: MovedApproval = { item };
-      const report = reports.get(item.id);
+      const report = item.originKind === 'worker' ? reports.get(workerReportId(item)) : undefined;
       if (report) approval.report = report;
       return approval;
     });
@@ -1114,6 +1114,11 @@ function besideStatusFile(statusFile: string, page: string): string {
   const folderName = path.basename(path.dirname(statusFile));
   const first = page.split(/[\\/]/u)[0];
   return path.resolve(first === folderName ? path.dirname(path.dirname(statusFile)) : path.dirname(statusFile), page);
+}
+
+/** The inbox item a worker's card answers now: the newer report it carried over to (#1353), or the one it was made from. */
+function workerReportId(item: NotifyItem): string {
+  return item.reportId ?? item.id;
 }
 
 /** A worker re-asking its question: the same Q-n, or the same words. */

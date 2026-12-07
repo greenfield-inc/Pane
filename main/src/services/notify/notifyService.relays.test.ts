@@ -23,8 +23,8 @@ describe('NotifyService relayed worker questions', () => {
   let typed: Array<[string, string]>;
   const services: NotifyService[] = [];
 
-  const start = () => {
-    const config: AppConfig = { machineId: 'mini' };
+  const start = (on: { inbox: SessionInbox; store: ApprovalStore; machine: string } = { inbox, store, machine: 'mini' }) => {
+    const config: AppConfig = { machineId: on.machine };
     class FakeConfigManager extends EventEmitter {
       getConfig(): AppConfig { return config; }
     }
@@ -35,12 +35,12 @@ describe('NotifyService relayed worker questions', () => {
       findPane: () => undefined,
       rendererArguments: () => [],
       headless: true,
-      machine: 'mini',
+      machine: on.machine,
       publish: () => {},
       sendToMachine: async () => {},
       refreshMachine: async () => {},
-      inbox,
-      store,
+      inbox: on.inbox,
+      store: on.store,
       typeIntoTab: async (panelId, text) => {
         typed.push([panelId, text]);
         return 'delivered';
@@ -131,6 +131,46 @@ describe('NotifyService relayed worker questions', () => {
     expect(service.queue.snapshot().items.find(card => card.id === first.id)?.closed?.reason).toBe('the worker asked a new question');
     const cards = waiting(service);
     expect(cards.map(card => [card.id, card.title, card.reportId])).toEqual([[second.id, 'Q-4: Which currency?', undefined]]);
+  });
+
+  it('moves a carried card with its newer report when its Session moves, once on each machine', async () => {
+    const source = start();
+    const first = report({ state: 'blocked', question: 'Q-3: Which invoice field?' });
+    void source.queue.ask({ question: { ui: 'ask', title: 'Q-3: Invoice id or number?' }, relays: first.id, source: orchestrator });
+    expect(source.holdMovingApprovals('move-1', [first.id], ['w1'])).toEqual([first.id]);
+
+    // The worker re-asks while the move holds its card: the held card carries over to the newer report.
+    const second = report({ state: 'blocked', question: 'Q-3: Which invoice field? (still blocked)' });
+    expect(waiting(source).map(card => [card.id, card.reportId])).toEqual([[first.id, second.id]]);
+    expect(source.movingApprovals([first.id]).map(approval => [approval.item.id, approval.report?.id])).toEqual([[first.id, second.id]]);
+
+    const { carried, stayed } = source.takeMovingApprovals('move-1', [first.id], 'studio');
+    expect(stayed).toEqual([]);
+    expect(carried.map(approval => [approval.item.id, approval.item.reportId, approval.report?.id])).toEqual([[first.id, second.id, second.id]]);
+    // Nothing of it is left here to card again: neither the card nor the newer report.
+    expect(inbox.all().map(item => item.id)).not.toContain(second.id);
+    expect(waiting(source)).toEqual([]);
+
+    const targetDb = new Database(':memory:');
+    const targetStore = new ApprovalStore(targetDb, 'studio');
+    const targetInbox = new SessionInbox(targetStore, { sessionIdsFor: () => ['session-a'], itemsPerSession: () => 10 });
+    const target = start({ inbox: targetInbox, store: targetStore, machine: 'studio' });
+    try {
+      target.adoptMovedApprovals(carried);
+      expect(targetInbox.all().map(item => item.id)).toEqual([second.id]);
+      expect(waiting(target).map(card => [card.id, card.reportId, card.title])).toEqual([[first.id, second.id, 'Q-3: Invoice id or number?']]);
+      // The orchestrator there acks the newer report's id, and the card carries its D-n.
+      target.queue.run({ type: 'answer', id: first.id, answer: { text: 'number' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(typed).toEqual([['w1', 'answer: Q-3 → number (by you)']]);
+      targetInbox.ack([second.id], 'session-a', 'D-5');
+      expect(target.queue.snapshot().items.find(card => card.id === first.id)?.decision).toBe('D-5');
+    } finally {
+      target.dispose();
+      services.splice(services.indexOf(target), 1);
+      targetInbox.dispose();
+      targetDb.close();
+    }
   });
 });
 
