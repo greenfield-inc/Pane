@@ -16,7 +16,7 @@ import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { PaneCommandRegistry } from './commandRegistry';
 import { buildRoutesReport } from './computerCommands';
 import type { ComputerRoutesReport } from '../../../shared/types/remoteComputers';
-import { authenticateRemoteDaemonBearerToken, authenticateWorkspaceRequest, type WorkspaceAccessPolicy } from './auth';
+import { authenticateRemoteDaemonBearerToken, authenticateWorkspaceRequest, isWorkspaceRequestAdmitted, type WorkspaceAccessPolicy } from './auth';
 
 export type { WorkspaceAccessPolicy } from './auth';
 import { isPaneDaemonEventChannel } from './server';
@@ -202,6 +202,8 @@ const MAX_PAIRING_PREVIEW_BODY_BYTES = 4 * 1024;
 const MAX_AUTHENTICATED_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_REMOTE_DAEMON_HEARTBEAT_INTERVAL_MS = 5_000;
+/** How long stop() lets requests already running answer before it closes their connections. */
+const DEFAULT_STOP_GRACE_MS = 1_000;
 const REMOTE_VISIBILITY_VIEWER_STALE_MS = 15 * 60 * 1000;
 const MIN_GZIP_BODY_BYTES = 1024;
 const GZIP_HEADERS = { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } as const;
@@ -224,6 +226,8 @@ const REMOTE_DAEMON_CORS_HEADERS = {
 
 interface PaneRemoteHttpApiServerOptions {
   heartbeatIntervalMs?: number;
+  /** How long stop() waits for running requests before closing their connections; 1 s by default. */
+  stopGraceMs?: number;
   analyticsSink?: RemotePaneAnalyticsSink;
   /** Serve workspaces on loopback behind Tailscale Serve, trusting the Tailscale logins `access` allows. */
   workspace?: WorkspaceIdentityOptions;
@@ -352,12 +356,15 @@ export class PaneRemoteHttpApiServer {
   private readonly admittedSockets = new Map<WebSocket, AdmittedIdentity>();
   private admittedSocketCheckTimer: NodeJS.Timeout | null = null;
   private readonly eventClients = new Map<string, ConnectedRemoteEventClient>();
+  /** Responses not yet closed, so stop() can close each connection once its response ends. */
+  private readonly openResponses = new Set<ServerResponse>();
   private readonly deviceLabelsByRuntime = new Map<string, string>();
   private readonly recentWrites = new RecentWrites();
   private readonly daemonEventSink: PaneEventSink;
   private address: RemoteHttpAddress | null = null;
   private nextClientConnectionId = 1;
   private readonly heartbeatIntervalMs: number;
+  private readonly stopGraceMs: number;
   private readonly analyticsSink?: RemotePaneAnalyticsSink;
   private readonly workspace?: WorkspaceIdentityOptions;
   private readonly isForwardedPort: (port: number) => boolean | Promise<boolean>;
@@ -374,6 +381,7 @@ export class PaneRemoteHttpApiServer {
     options: PaneRemoteHttpApiServerOptions = {},
   ) {
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_REMOTE_DAEMON_HEARTBEAT_INTERVAL_MS;
+    this.stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
     this.analyticsSink = options.analyticsSink;
     this.workspace = options.workspace;
     this.isForwardedPort = options.isForwardedPort ?? (() => false);
@@ -475,6 +483,8 @@ export class PaneRemoteHttpApiServer {
       : this.getValidatedPairingListenAddress();
 
     const server = http.createServer((request, response) => {
+      this.openResponses.add(response);
+      response.once('close', () => this.openResponses.delete(response));
       void this.handleRequest(request, response).catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
         if (!response.headersSent) {
@@ -579,9 +589,23 @@ export class PaneRemoteHttpApiServer {
     }
 
     if (server) {
-      await new Promise<void>((resolve) => {
+      const closed = new Promise<void>((resolve) => {
         server.close(() => resolve());
       });
+      // close() only refuses new connections; a kept-alive one would stay open until its client drops
+      // it, about 4 s for Node's global agent. One still answering (a file being streamed, an event stream
+      // ended above) is closed as soon as its response ends, and any still open after the grace period
+      // (a stuck command, a slow upload) is closed then.
+      server.closeIdleConnections();
+      for (const response of this.openResponses) {
+        response.once('close', () => server.closeIdleConnections());
+      }
+      const grace = setTimeout(() => server.closeAllConnections(), this.stopGraceMs);
+      try {
+        await closed;
+      } finally {
+        clearTimeout(grace);
+      }
     }
   }
 
@@ -610,7 +634,8 @@ export class PaneRemoteHttpApiServer {
       return;
     }
 
-    const auth = glasses ? null : this.authenticateRequest(request, url.searchParams.get('access_token'));
+    const auth = glasses ? null : await this.authenticateUpgrade(request, socket, url);
+    if (socket.destroyed) return;
     if (auth && !auth.ok) {
       writeRawHttpError(socket, auth.statusCode, auth.error.message);
       return;
@@ -642,11 +667,26 @@ export class PaneRemoteHttpApiServer {
   }
 
   /**
+   * The upgrade request's auth check, which can wait on a password hash. Node drops its own error
+   * listener on upgrade, so a client that resets meanwhile would otherwise throw in main.
+   */
+  private async authenticateUpgrade(request: IncomingMessage, socket: Duplex, url: URL): Promise<RemoteRequestAuthResult> {
+    const ignoreReset = () => socket.destroy();
+    socket.on('error', ignoreReset);
+    try {
+      return await this.authenticateRequest(request, url.searchParams.get('access_token'));
+    } finally {
+      socket.removeListener('error', ignoreReset);
+    }
+  }
+
+  /**
    * Connects an authenticated client to a host loopback port in the forwarded list and copies raw
    * bytes both ways, one WebSocket per TCP connection the client accepted.
    */
   private async handlePortStreamUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, port: number, url: URL): Promise<void> {
-    const auth = this.authenticateRequest(request, url.searchParams.get('access_token'));
+    const auth = await this.authenticateUpgrade(request, socket, url);
+    if (socket.destroyed) return;
     if (!auth.ok) {
       writeRawHttpError(socket, auth.statusCode, auth.error.message, auth.error.code);
       return;
@@ -781,7 +821,7 @@ export class PaneRemoteHttpApiServer {
     }
 
     if (url.pathname === '/events') {
-      this.handleEventStreamRequest(request, response, url);
+      await this.handleEventStreamRequest(request, response, url);
       return;
     }
 
@@ -871,7 +911,7 @@ export class PaneRemoteHttpApiServer {
       return;
     }
 
-    const headerAuth = this.authenticateRequest(request);
+    const headerAuth = await this.authenticateRequest(request);
     const maxBodyBytes = headerAuth.ok
       ? MAX_AUTHENTICATED_REQUEST_BODY_BYTES
       : MAX_UNAUTHENTICATED_REQUEST_BODY_BYTES;
@@ -894,7 +934,7 @@ export class PaneRemoteHttpApiServer {
     }
 
     // The header check only sizes the upload; access can change while the body arrives.
-    const auth = this.authenticateRequest(request, headerAuth.ok ? undefined : invokeRequest.token);
+    const auth = await this.authenticateRequest(request, headerAuth.ok ? undefined : invokeRequest.token);
     const access = accessOf(auth);
     if (auth.ok && access === 'read') {
       const answer = readOnlyAnswer(invokeRequest.channel);
@@ -1021,7 +1061,7 @@ export class PaneRemoteHttpApiServer {
       this.writeMethodNotAllowed(response, 'GET');
       return;
     }
-    const auth = this.authenticateRequest(request);
+    const auth = await this.authenticateRequest(request);
     if (!auth.ok) {
       this.writeJson(response, auth.statusCode, auth);
       return;
@@ -1062,12 +1102,12 @@ export class PaneRemoteHttpApiServer {
     } satisfies RemoteHealthPayload);
   }
 
-  private handleEventStreamRequest(
+  private async handleEventStreamRequest(
     request: IncomingMessage,
     response: ServerResponse,
     url: URL,
     glassesClient?: NonNullable<GlassesAdmission['client']>,
-  ): void {
+  ): Promise<void> {
     if (request.method !== 'GET') {
       this.writeMethodNotAllowed(response, 'GET');
       return;
@@ -1075,11 +1115,13 @@ export class PaneRemoteHttpApiServer {
 
     const auth: RemoteRequestAuthResult = glassesClient
       ? { ok: true, client: glassesClient }
-      : this.authenticateRequest(request, url.searchParams.get('access_token'));
+      : await this.authenticateRequest(request, url.searchParams.get('access_token'));
     if (!auth.ok) {
       this.writeJson(response, auth.statusCode, auth);
       return;
     }
+    // The password check can wait on a hash; a client that left meanwhile would never fire 'close' below.
+    if (response.destroyed || request.socket.destroyed) return;
 
     if (url.searchParams.get('auth_check') === '1') {
       response.writeHead(204, withCorsHeaders({
@@ -1294,7 +1336,7 @@ export class PaneRemoteHttpApiServer {
       return;
     }
     if (url.pathname === '/events' && admission.client) {
-      this.handleEventStreamRequest(request, response, url, admission.client);
+      await this.handleEventStreamRequest(request, response, url, admission.client);
       return;
     }
     if (url.pathname !== '/invoke' || !glasses) {
@@ -1477,8 +1519,8 @@ export class PaneRemoteHttpApiServer {
     return address === '127.0.0.1' || address === '::1' ? 'other' : 'lan';
   }
 
-  private authenticateRequest(request: IncomingMessage, token?: string | null): RemoteRequestAuthResult {
-    const auth = this.identify(request, token);
+  private async authenticateRequest(request: IncomingMessage, token?: string | null): Promise<RemoteRequestAuthResult> {
+    const auth = await this.identify(request, token);
     const sharer = auth.ok && auth.client?.access === 'read' ? auth.client.grantedBy : undefined;
     if (sharer === undefined || confirmedSharers.has(sharer)) return auth;
     const name = (auth.ok ? auth.client?.linkedBy : undefined) ?? 'The computer that shared this one';
@@ -1494,7 +1536,7 @@ export class PaneRemoteHttpApiServer {
   }
 
   /** Who a request is from, by its token or Tailscale login. */
-  private identify(request: IncomingMessage, token?: string | null): RemoteRequestAuthResult {
+  private async identify(request: IncomingMessage, token?: string | null): Promise<RemoteRequestAuthResult> {
     if (this.workspace) {
       // A linked computer's or paired phone's token is accepted on every listener, Tailscale's too (D-51).
       const paired = authenticateRemoteDaemonBearerToken(
@@ -1618,11 +1660,12 @@ export class PaneRemoteHttpApiServer {
     }
     if (this.workspace) {
       // Narrower visibility or a new password applies to clients that are already connected.
-      return workspaceCredentials !== null && authenticateWorkspaceRequest(
+      // Runs on every event and heartbeat, so it never hashes: a password counts once a check proved it.
+      return workspaceCredentials !== null && isWorkspaceRequestAdmitted(
         workspaceCredentials.login,
         workspaceCredentials.authorization,
         this.workspace.access(),
-      ).ok;
+      );
     }
     const remoteConfig = this.getRemoteConfig();
     if (!remoteConfig.host.config.enabled) {

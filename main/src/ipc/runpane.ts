@@ -10,7 +10,7 @@ import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
 import { paneCommandCaller, paneCommandSignal, readOnlyPaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
-import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, WorkspaceWatchCancelledError, WorkspaceWatchLeases } from '../services/workspaceWatchLeases';
+import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases } from '../services/workspaceWatchLeases';
 import { failureDetails, FailureLimiter } from '../utils/failureTelemetry';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
 import { resolveProjectRegistration, projectRegistrationKey, validateProjectRepository } from '../services/projectRegistration';
@@ -48,7 +48,7 @@ import { getPaneEventSink } from '../core/runtime';
 import { syncPaneHomeSkill } from '../services/paneHomeSkill';
 import { fastCheckWorkingDirectory, hasUntrackedWork, listCommitsAhead } from '../services/gitPlumbingCommands';
 import { assertNewBranchName } from '../services/worktreeManager';
-import { queuedSetupMessage } from '../services/taskQueue';
+import { queuedSetupMessage, type TaskQueue } from '../services/taskQueue';
 import { assessComposerEvidence, hasConfiguredCodexScreen, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
 import { presentStoppedPanel, projectWorkspaceEntry } from '../services/workspaceJournal';
 import { importSessionInboxFile, SessionInbox } from '../services/sessionInbox';
@@ -1868,14 +1868,21 @@ export function registerRunpaneHandlers(
       throw new Error(`Terminal panel ${panel.id} is not initialized`);
     }
     if (normalized.source === 'user') getMobilePushSender(configManager).arm(panel.id);
+    await releaseReportOfExitedAgent(services, panel);
     const since = new Date().toISOString();
     let expectedReport: TerminalExpectedReport | undefined;
+    let reportDelivered = false;
     try {
       const result = await submitToPanel(normalized, panel, screen => {
         const toAgent = screen.state.agentType !== undefined || panelLaunchCommand(panel) !== undefined;
         if (shouldExpectReport(normalized, toAgent)) expectedReport = services.expectedReportTracker?.arm(panel.id, since, true);
-      }, () => { if (expectedReport) services.expectedReportTracker?.delivered(panel.id); });
-      if (result.inputBytes === 0 && expectedReport) services.expectedReportTracker?.cancelPending(panel.id, expectedReport);
+      }, () => {
+        if (expectedReport) {
+          services.expectedReportTracker?.delivered(panel.id);
+          reportDelivered = true;
+        }
+      });
+      if (!reportDelivered && expectedReport) services.expectedReportTracker?.cancelPending(panel.id, expectedReport);
       else if (expectedReport) result.expectedReport = { since: expectedReport.since };
       return result;
     } catch (error) {
@@ -2044,8 +2051,59 @@ export function registerRunpaneHandlers(
       };
     }
 
+    if (stagedInput.length > 0 && typesStartingMessage(agentType) && isLongPrompt(stagedInput)
+      && terminalPanelManager.isBracketedPasteEnabled(panel.id)) {
+      if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
+      if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
+      const pastePayload = bracketedPaste(stagedInput);
+      const pasteBytes = Buffer.byteLength(pastePayload, 'utf8');
+      terminalPanelManager.writeToTerminal(panel.id, pastePayload);
+      await sleep(300);
+      await waitForPanelOutputQuiet(panel.id);
+      if (shellTookOver()) beforeDelivery();
+      const afterStageScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
+      if (isComposerUnknown(panel, afterStageScreen, agentType)) {
+        const suggestedCommand = panelScreenCommand(panel.id);
+        return {
+          ok: false,
+          panelId: panel.id,
+          paneId: panel.sessionId,
+          inputBytes: pasteBytes,
+          enter: 'cr',
+          sequenceName: 'enter-cr',
+          verifiedSubmitted: false,
+          sentAt: new Date().toISOString(),
+          blocked: {
+            kind: 'composer-unknown',
+            message: `Pane pasted the text, then could not find the ${agentLabel(agentType ?? '')} composer in this panel, so it did not press Enter. A prompt, selector or dialog may have opened, where Enter would pick an option. Check the screen, then use \`panels submit-composer\` or \`panels input\`.`,
+            suggestedCommand,
+          },
+          ...promptFields,
+          warnings,
+          nextCommand: suggestedCommand,
+        };
+      }
+      if (!beforeDelivery()) {
+        return { ...blocked('Pane pasted the text, then could no longer confirm an agent in the foreground of this tab, so it did not press Enter. Check the screen before retrying.'), inputBytes: pasteBytes };
+      }
+      terminalPanelManager.writeToTerminal(panel.id, '\r');
+      return {
+        ok: true,
+        panelId: panel.id,
+        paneId: panel.sessionId,
+        inputBytes: pasteBytes + 1,
+        enter: 'cr',
+        sequenceName: 'enter-cr',
+        verifiedSubmitted: false,
+        sentAt: new Date().toISOString(),
+        ...promptFields,
+        warnings,
+        nextCommand: panelWaitCommand(panel.id),
+      };
+    }
+
     // An agent's CRs inside the text would each be an Enter; a shell keeps its bytes.
-    const input = ensureSubmitEnter(agentType === 'claude' || agentType === 'codex' ? stagedInput : submittedText);
+    const input = ensureSubmitEnter(agentType ? stagedInput : submittedText);
     // A busy Codex takes text and Enter in one write and holds the message
     // for its next turn; its transcript or queue hint says where it went.
     const probeBase = agentType === 'codex' && beforeScreen.composer.isPresent && stagedInput.length > 0
@@ -2278,7 +2336,7 @@ export function registerRunpaneHandlers(
       const sessionRecord = normalized.session
         ? await requireOrchestrationSessionManager(services).get({ sessionId: normalized.session })
         : undefined;
-      const lease = watchLeases.acquire(normalized.as, paneCommandSignal());
+      const lease = watchLeases.acquire(normalized.as, paneCommandSignal(), normalized.owner);
       try {
         const session = sessionRecord ? { id: sessionRecord.id, name: sessionRecord.name } : undefined;
         const filter: WorkspaceJournalFilter = {
@@ -2389,15 +2447,20 @@ export function registerRunpaneHandlers(
               nextIdleDeadline(idleCandidates, idleSchedule, now) ?? Number.POSITIVE_INFINITY,
               cadence?.nextDeadline(now) ?? Number.POSITIVE_INFINITY,
             );
-            waited = await workspaceJournal.waitAfter(
-              cursor,
-              readFilter,
-              Math.max(0, parkUntil - now),
-              limit,
-              normalized.as ?? 'anonymous',
-              lease.signal,
+            const parkCursor = cursor;
+            waited = await parkUnderLease(
+              lease,
+              deadlineAt,
+              signal => workspaceJournal.waitAfter(
+                parkCursor,
+                readFilter,
+                Math.max(0, parkUntil - now),
+                limit,
+                normalized.as ?? 'anonymous',
+                signal,
+              ),
+              () => ({ ...workspaceJournal.readAfter(parkCursor, readFilter, limit), timedOut: true }),
             );
-            lease.signal.throwIfAborted();
             idleEntries = currentIdleEntries(workspaceIdleCandidates(workspaceStateReader, workspaceJournal, project?.id));
           }
           if (waited.dropped) {
@@ -2831,6 +2894,21 @@ async function readPanelLastOutput(panelId: string, sessionManager: AppServices[
   if (!screenText) return undefined;
   const lines = screenText.split('\n').map(line => line.trimEnd()).filter(line => line.trim().length > 0);
   return { text: lines.slice(-LAST_OUTPUT_SCREEN_LINES).join('\n'), source: 'screen' };
+}
+
+/**
+ * An agent that exited back to its tab's shell (a failed launch, a crash) can no longer report, and
+ * no panel exit says so. Settle what it owed before new work arrives, so the tab can be reused.
+ */
+async function releaseReportOfExitedAgent(services: AppServices, panel: ToolPanel): Promise<void> {
+  const tracker = services.expectedReportTracker;
+  if (!tracker?.expectation(panel.id) || !await terminalPanelManager.hasLaunchCommandExited(panel.id)) return;
+  const customState = isRecord(panel.state.customState) ? panel.state.customState : {};
+  await tracker.releaseExited(panel.id, {
+    paneId: panel.sessionId,
+    panelTitle: panel.title,
+    agentType: terminalPanelManager.getTerminalSnapshot(panel.id)?.agentType ?? optionalString(customState.agentType),
+  });
 }
 
 /**
@@ -3555,15 +3633,14 @@ async function createPaneItem(
     // A queued setup can wait longer than any caller should block, so report the
     // Pane now and launch its agent once setup finishes.
     const setupPosition = taskQueue.setupQueuePosition(session.id);
-    if (setupPosition !== undefined) {
-      void taskQueue.waitForSetup(session.id)
-        .then(async () => {
-          await createTerminalPanelForSession(services, session, tool, {
-            activate: options.activate, agentSessionId: item.resume, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
-            openedBy: panelOpener(options.source, options.callerPanelId),
-          });
-        })
-        .catch(error => console.error(`[Runpane] Pane ${session.id} did not launch after queued setup:`, error));
+    const setupState = setupPosition === undefined
+      ? await taskQueue.waitForSetupWithin(session.id, Math.max(0, createDeadline - Date.now()))
+      : 'running';
+    if (setupState === 'running') {
+      launchAgentAfterSetup(services, session, tool, item, options, taskQueue);
+      const pending = setupPosition === undefined
+        ? { setupPending: { message: `Setup is still running after the ${Math.round((options.timeoutMs ?? DEFAULT_PANE_CREATE_TIMEOUT_MS) / 1000)}s create timeout. Its agent starts after setup.` } }
+        : { setupQueue: { position: setupPosition, message: `${queuedSetupMessage(setupPosition)}. Its agent starts after setup.` } };
       return {
         ok: true,
         index,
@@ -3574,15 +3651,11 @@ async function createPaneItem(
         worktreePath: session.worktreePath,
         nextCommand: `runpane panels list --pane ${session.id} --json`,
         tool: describeTool(tool),
-        setupQueue: {
-          position: setupPosition,
-          message: `${queuedSetupMessage(setupPosition)}. Its agent starts after setup.`,
-        },
+        ...pending,
         association,
         base: sessionResult.base,
       };
     }
-    await taskQueue.waitForSetup(session.id, Math.max(0, createDeadline - Date.now()));
 
     const { panel, readiness, initialInput, promptFile, attachments, warnings } = await createTerminalPanelForSession(services, session, tool, {
       expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
@@ -3624,6 +3697,25 @@ async function createPaneItem(
       : undefined;
     return createFailureItem(index, item, ownerError ?? error, createdSessionId, createdWorktreePath);
   }
+}
+
+/** Starts the Pane's agent, with its prompt or initial input, once setup finishes; a failed setup starts nothing. */
+function launchAgentAfterSetup(
+  services: AppServices,
+  session: Session,
+  tool: RunpaneResolvedTool,
+  item: RunpanePaneCreateItem,
+  options: PaneCreateItemOptions,
+  taskQueue: Pick<TaskQueue, 'waitForSetup'>,
+): void {
+  void taskQueue.waitForSetup(session.id)
+    .then(async () => {
+      await createTerminalPanelForSession(services, session, tool, {
+        activate: options.activate, agentSessionId: item.resume, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
+        openedBy: panelOpener(options.source, options.callerPanelId),
+      });
+    })
+    .catch(error => console.error(`[Runpane] Pane ${session.id} did not launch after setup:`, error));
 }
 
 async function branchOwnerError(services: AppServices, repo: Project, branch: string): Promise<RunpaneCodedError | undefined> {
@@ -5257,6 +5349,11 @@ function parseWorkspaceWaitRequest(value: PaneCommandValue): RunpaneWorkspaceWai
     throw new Error('Workspace wait epoch requires since and cannot be combined with as');
   }
   if (consumer && since !== undefined) throw new Error('Workspace wait request cannot include both as and since');
+  const owner = optionalString(value.owner)?.trim() || undefined;
+  if (owner && !WORKSPACE_CONSUMER_PATTERN.test(owner)) {
+    throw new Error('Workspace wait owner must contain 1-128 letters, numbers, dots, underscores, or hyphens');
+  }
+  if (owner && !consumer) throw new Error('Workspace wait owner requires as: only a named cursor has an owner');
   const session = optionalString(value.session)?.trim() || undefined;
   const paneIds = parseStringArray(value.paneIds, 'paneIds');
   if (session && paneIds?.length) {
@@ -5270,6 +5367,7 @@ function parseWorkspaceWaitRequest(value: PaneCommandValue): RunpaneWorkspaceWai
     since,
     epoch,
     as: consumer,
+    owner,
     from: value.from === 'earliest' ? 'earliest' : value.from === 'now' ? 'now' : undefined,
     timeoutMs: parseNonNegativeInteger(value.timeoutMs, 'timeoutMs'),
     limit: parsePositiveInteger(value.limit, 'limit'),

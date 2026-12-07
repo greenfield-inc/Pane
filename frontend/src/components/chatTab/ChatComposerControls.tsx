@@ -92,6 +92,19 @@ export function usePhoneWidth(ref: RefObject<HTMLElement | null>): boolean {
   return phone;
 }
 
+/** The element's width, following its size; undefined until it is measured. */
+export function useElementWidth(ref: RefObject<HTMLElement | null>): number | undefined {
+  const [width, setWidth] = useState<number>();
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
+
 /**
  * On a phone the mode leaves the row, and an agent may have no mode at all: a setting that lets the
  * agent act without asking (riskySetting) keeps a small marker so it is never forgotten.
