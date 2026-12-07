@@ -47,7 +47,9 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   (`frontend/src/launchIntro/`, `main/src/services/launchIntro.ts`).
 - **Daemon** (`main/src/daemon`) serves the command registry over a local
   socket (a `pane-daemon-*` directory under the system temp directory, or a
-  named pipe on Windows). The `runpane` CLI talks to it. For Remote Pane it also
+  named pipe on Windows). The `runpane` CLI talks to it. If something deletes
+  the socket or its directory while Pane runs, Pane re-creates both within
+  5 s (`PANE_DAEMON_SOCKET_CHECK_INTERVAL_MS` in `server.ts`). For Remote Pane it also
   serves HTTP and SSE (`httpApiServer.ts`), and the same server, behind
   `tailscale serve` on port 8443, gives your other machines `runpane workspace`
   and codeless desktop remote mode (`workspaceHost.ts`,
@@ -165,7 +167,9 @@ Preview components never enter the editable auto-save path, even on errors.
   Electron's `original-fs` and job-level busy retries. There are no detached
   deletion helpers or timed-out deletions left running. Failed jobs remain
   visible through ArchiveProgress; interrupted scripts require explicit skip
-  on retry. Create/remove and pool background mutations share FIFO repository
+  on retry. Completed rows can be dismissed one by one or cleared together
+  (`archive:dismiss-completed`); that deletes only finished job rows, never
+  failed or unfinished ones, and leaves the archived Pane and its branch alone. Create/remove and pool background mutations share FIFO repository
   admission with no waiter timeout; archive scripts and purge run outside it.
   Known process trees are captured before committing intent. Teardown preserves
   PTY retirement cleanup, escalates freshly matched process identities, and
@@ -174,6 +178,8 @@ Preview components never enter the editable auto-save path, even on errors.
   Process-table reads are confined to archive preparation/teardown/retry, each
   subprocess bounded to five seconds. Windows uses kernel start times and
   pinned process handles; POSIX revalidates start times before individual signals.
+  On Linux a start time is the boot id and start ticks from `/proc/<pid>/stat`,
+  since `ps` lstart moves when the clock is stepped; macOS compares lstart.
   Create/remove also check the cleanup path guard;
   Restore is blocked until cleanup completes. Quarantine lives under
   `<git-common-dir>/pane-archive-cleanup`, separate from legacy trash sweeps.
@@ -279,6 +285,7 @@ Notes tab.
 | Analytics | `analyticsManager.ts`, `frontend/src/services/posthog.ts` | [ANALYTICS_INVARIANTS.md](ANALYTICS_INVARIANTS.md) |
 | Themes | `frontend/src/styles/tokens/colors.css` (authored); `shared/theme/themeCatalog.ts` (the list, labels, families, corners); `shared/theme/generatedThemePalettes.ts` (resolved colours, generated) | [APPEARANCE.md](APPEARANCE.md), [scripts/README.md](../scripts/README.md) |
 | Background checks (pause while nobody looks) | `main/src/services/backgroundActivity.ts` decides when Pane is away: nobody looking (no phone, remote desktop or glasses stream open, which a saved machine's Notify stream does not count as, and the screen locked or the window off screen) while the Settings › General › Power profile's condition holds (Balanced: locked, asleep or Low Power Mode; Battery saver: also on battery; Performance: never). While away, port reads (`listeningPorts.ts`) and usage indexing (`main/src/services/usage/`) pause and catch up on return; nothing an agent, Approvals or a phone push needs depends on it | |
+| Ports list (listening ports and what they serve) | `main/src/services/listeningPorts.ts` reads the socket table (`ss`, `lsof`, `netstat`) and sends `HEAD /` to each new listener to label it `web` or `tcp`, skipping one-shot relays such as `nc`. Settings › General › Ports turns that probe off (`portProbesEnabled`) or keeps it off ports and ranges such as `5173, 9000-9100` (`portProbeExcludedPorts`, parsed by `shared/types/portProbes.ts`); an unprobed listener is still listed, as `tcp` with `unprobed`, and nothing connects to it. A list in config.json that does not parse turns every probe off and logs why | |
 | Usage and cost | `main/src/services/usage/` | [usage/README.md](../main/src/services/usage/README.md) |
 | Mobile companion | `mobile/` | [NATIVE_MOBILE.md](NATIVE_MOBILE.md) |
 

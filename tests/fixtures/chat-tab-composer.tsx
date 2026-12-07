@@ -10,6 +10,7 @@ import { useDictationStore } from '../../frontend/src/stores/dictationStore';
 import type { AgentChatConfigOption, AgentChatMessage } from '../../shared/types/agentChat';
 import { SessionApprovalCards } from '../../frontend/src/components/approvals/SessionApprovalCards';
 import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
+import { setHostAccess } from '../../frontend/src/stores/readOnlyHostStore';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
 import '../../frontend/src/index.css';
@@ -307,13 +308,18 @@ if (params.has('sessions')) {
     snapshots: { studio: { sessions: [omni], projects: [], statuses: [], activity: [], notify: null, permissions: [] } },
   });
 }
+// ?host=read: this window has read-only access to the chat's computer, so the composer is hidden.
+if (params.get('host') === 'read') setHostAccess('read');
+// ?watch=note|placeholder: a chat you only watch, with a note in place of the composer, or a composer that takes no text.
+const watchParam = params.get('watch');
+const watchOnly = watchParam === 'note' ? { note: 'Build box is offline. This is what it last sent.' } : watchParam === 'placeholder' ? { placeholder: 'Watching Build box' } : undefined;
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
 const render = (mounted: boolean) => root.render(<StrictMode>
   <div className="bg-bg-secondary" style={{ height: '100vh', display: 'flex' }}>
     <div data-testid="column" className="bg-bg-primary" style={{ width, height: '100%', borderRight: '1px solid var(--color-border-primary)' }}>
-      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} />}
+      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} watchOnly={watchOnly} />}
     </div>
   </div>
   <LinkPopoverHost />

@@ -67,6 +67,7 @@ jobs:
             - 'scripts/test-runpane-managed-cli.js'
             - 'scripts/test-runpane-submit.js'
             - 'scripts/runpane-test-shard.js'
+            - 'scripts/test-runpane-release-cache.js'
             - 'scripts/fixtures/**'
             - '.github/workflows/quality.yml'
             - '.github/actions/setup-pnpm/**'
@@ -670,6 +671,7 @@ jobs:
         scripts/test-runpane-managed-cli.js
         scripts/test-runpane-telemetry.js
         scripts/test-runpane-submit.js
+        scripts/test-runpane-release-cache.js
 
     - name: Finish wrapper contract tests
       if: ${{ !cancelled() && matrix.lane != 'package' }}

@@ -1916,7 +1916,8 @@ what to do on each wake, timeout, reset and error).
 Never sleep-poll your own background task output. WATCH ERROR/nonzero exit
 means failure: re-read every worker's status, then re-arm once; a second
 failure goes to `runpane doctor --report`. A superseded cursor means keep the
-replacement. A normal expiry means re-arm with the next dispatch.
+replacement; a watch's own retries and reconnects never supersede it. A normal
+expiry means re-arm with the next dispatch.
 
 
 ## Worker reports
@@ -2042,6 +2043,16 @@ panel <panel-id> ready|exited`) and clears the expectation. The entry's
 `lastOutput` is the agent's last reply from its transcript, or else the last
 20 lines on its screen (`lastOutputSource: transcript|screen`), cut to 2,000
 characters with the end kept. A report clears the expectation.
+
+An agent tab runs its agent inside a shell, so an agent that exits back to
+that shell (a launch that failed, a crash) ends no panel and journals no
+`panel.exited`. Its expectation would then refuse every later dispatch with
+`ERR_RUNPANE_REPORT_OUTSTANDING`. Instead, a `panels submit` to a tab whose
+launch command has exited settles it first (`releaseExited()` in
+`expectedReports.ts`): Pane journals the `agent.report.missing` the agent owed
+(`reason: exited`), or drops a reservation whose work was never sent, then
+delivers the new work. A live agent that owes a report still refuses new
+report-expected work.
 
 An agent can end its turn while work it started keeps running. Pane reads
 that from the screen: Claude Code counts running background shells in its
