@@ -4,7 +4,7 @@ import type { ChatTurn } from '../../../../shared/chatTabPresentation';
 import type { AgentMessageParty, AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import { ChatTurnView } from './ChatTurns';
 import { AgentMessagesContext, type AgentMessagesView } from './agentMessagesContext';
-import { resetAgentMessageOpenForTests, setAgentMessageOpen } from './agentMessageOpenState';
+import { resetAgentMessageOpenForTests, setAgentMessageGroupOpen, setAgentMessageOpen } from './agentMessageOpenState';
 import type { NotifyItem } from '../../../../shared/types/notify';
 
 const party = (panelId: string, name: string): AgentMessageParty => ({ panelId, paneId: 'pane', sessionId: null, name, orchestrator: false });
@@ -242,6 +242,8 @@ describe('own workers\' messages, retries and Pane\'s lines (T-133)', () => {
     const markup = render(view('orch', [sent], new Map([['t1', [sent]]])), sentTurn);
     expect(text(markup)).toMatch(/M-123 Not delivered$/);
     expect(markup).toMatch(/title="Sent to T-104 worker · M-123 · [^"]+ · Not delivered: its tab closed"/);
+    // One tooltip: the state inside the row has none of its own.
+    expect(markup).not.toContain('title="its tab closed"');
   });
 
   it('collapses a worker\'s message to its orchestrator as "From"', () => {
@@ -280,6 +282,82 @@ describe('own workers\' messages, retries and Pane\'s lines (T-133)', () => {
     expect(text(markup)).toContain(`Pane ${line}`);
     // Typed by the person with no approval behind it: their own bubble.
     expect(render(view('orch', []), turn('t', line))).toContain('class="chat-user"');
+  });
+});
+
+describe('a run of messages to own workers under one header (D-92)', () => {
+  afterEach(() => resetAgentMessageOpenForTests());
+  const OWN_ORCH: AgentMessageParty = { panelId: 'orch', paneId: 'workspace', sessionId: 'S1', name: 'the "Omni Chat" Session orchestrator', orchestrator: true };
+  const worker = (id: string, name: string): AgentMessageParty => ({ panelId: id, paneId: id, sessionId: 'S1', name: `${name} (in the "Omni Chat" Session)`, orchestrator: false });
+  const KEYBOARD = worker('k', 'keyboard-research');
+  const DOCS = worker('d', 'docs-sweep');
+  const OTHER_ORCH: AgentMessageParty = { panelId: 'other', paneId: 'o', sessionId: 'S2', name: 'the "Billing" Session orchestrator', orchestrator: true };
+  const own = (number: number, receiver: AgentMessageParty, overrides: Partial<AgentMessageRecord> = {}) => record(number, { sender: OWN_ORCH, receiver, ...overrides });
+  const reply = record(2, { kind: 'reply', replyTo: 'M-1', sender: KEYBOARD, receiver: OWN_ORCH, text: 'Done.' });
+  const four = [own(1, KEYBOARD, { state: 'answered', replies: ['M-2'] }), own(7, KEYBOARD), own(9, DOCS, { state: 'undelivered', undeliveredReason: 'its tab closed' }), own(10, DOCS, { state: 'sending' })];
+  const sentTurn = turn('t1', 'Brief the workers.');
+  const drawn = (records: AgentMessageRecord[], sent = new Map([['t1', records]])) => render(view('orch', [...records, reply], sent), sentTurn);
+  const header = (markup: string) => text(/<button[^>]*chat-agent-group-head.*?<\/button>/su.exec(markup)?.[0] ?? '');
+
+  it('puts two or more in a row under one header that counts them, their agents, and what still needs attention', () => {
+    const markup = drawn(four);
+    expect(markup.match(/data-testid="agent-message-group"/g)).toHaveLength(1);
+    expect(header(markup)).toBe('4 messages to 2 agents 1 not delivered 1 waiting');
+    expect(markup).toContain('title="4 messages to keyboard-research and docs-sweep · 1 not delivered · 1 waiting"');
+    // Open by default the first time: every message's own row, in the order sent.
+    expect(markup).toContain('data-open="true"');
+    expect([...markup.matchAll(/data-testid="agent-message-card" data-ref="(M-\d+)"/g)].map(match => match[1])).toEqual(['M-1', 'M-7', 'M-9', 'M-10']);
+  });
+
+  it('names the agent when they all went to one, and says so when all are answered', () => {
+    const markup = drawn([own(1, KEYBOARD, { state: 'answered', replies: ['M-2'] }), own(3, KEYBOARD, { state: 'answered' })]);
+    expect(header(markup)).toBe('2 messages to keyboard-research All answered');
+  });
+
+  it('keeps one message as its own row, with no header', () => {
+    const markup = drawn([own(7, KEYBOARD)]);
+    expect(markup).not.toContain('agent-message-group');
+    expect(markup).toContain('data-collapsed="true"');
+  });
+
+  it('leaves a card to another Session out of the group, and groups only neighbours', () => {
+    const outside = record(8, { sender: OWN_ORCH, receiver: OTHER_ORCH });
+    const markup = drawn([own(1, KEYBOARD), own(7, DOCS), outside, own(9, DOCS)]);
+    expect(markup.match(/data-testid="agent-message-group"/g)).toHaveLength(1);
+    expect(header(markup)).toMatch(/^2 messages to 2 agents/);
+    // The lone message after the card stays a row by itself.
+    expect(markup.indexOf('data-ref="M-8"')).toBeGreaterThan(markup.indexOf('chat-agent-group-body'));
+    expect(markup.match(/data-collapsed="true"/g)).toHaveLength(3);
+  });
+
+  it('closed, shows only the header, still saying what was not delivered and what waits', () => {
+    setAgentMessageGroupOpen('orch', 'M-1', false);
+    const markup = drawn(four);
+    expect(markup).toContain('data-open="false"');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).not.toContain('data-testid="agent-message-card"');
+    expect(header(markup)).toBe('4 messages to 2 agents 1 not delivered 1 waiting');
+  });
+
+  // Across a reload: tests/renderer/agent-message-rows.renderer.ts, where there is storage to read back.
+  it('keeps each group\'s own choice, and starts a newer group the way the last one was left', () => {
+    const newer = [own(20, KEYBOARD), own(21, DOCS)];
+    const both = () => render(view('orch', [...four, ...newer], new Map([['t1', four], ['t2', newer]])), sentTurn) + render(view('orch', [...four, ...newer], new Map([['t1', four], ['t2', newer]])), turn('t2', 'And again.'));
+    const openOf = (markup: string, ref: string) => new RegExp(`data-testid="agent-message-group" data-ref="${ref}" data-open="(true|false)"`).exec(markup)?.[1];
+    expect([openOf(both(), 'M-1'), openOf(both(), 'M-20')]).toEqual(['true', 'true']);
+    setAgentMessageGroupOpen('orch', 'M-1', false);
+    expect([openOf(both(), 'M-1'), openOf(both(), 'M-20')]).toEqual(['false', 'false']);
+    // The newer group's own choice wins for it; the older one keeps its own.
+    setAgentMessageGroupOpen('orch', 'M-20', true);
+    expect([openOf(both(), 'M-1'), openOf(both(), 'M-20')]).toEqual(['false', 'true']);
+    // Another tab's groups are untouched by this tab's choices.
+    expect(openOf(render(view('orch2', four, new Map([['t1', four.map(item => ({ ...item, sender: { ...OWN_ORCH, panelId: 'orch2' } }))]])), sentTurn), 'M-1')).toBe('true');
+  });
+
+  it('leaves an older untouched group open when a newer one is closed', () => {
+    const newer = [own(20, KEYBOARD), own(21, DOCS)];
+    setAgentMessageGroupOpen('orch', 'M-20', false);
+    expect(render(view('orch', [...four, ...newer], new Map([['t1', four], ['t2', newer]])), sentTurn)).toContain('data-open="true"');
   });
 });
 

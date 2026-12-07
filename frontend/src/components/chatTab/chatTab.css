@@ -456,8 +456,18 @@ a.chat-status-item:hover,button.chat-status-item:hover:not(:disabled),.chat-stat
 /* Who it is: the icon, the words and the name on one line; only the name gives way, and its tooltip has all of it. */
 .chat-agent-who { flex:0 1 auto; display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; height:28px; }
 .chat-agent-who .chat-agent-kind { flex-shrink:0; }
-/* Rows one after another sit as close as tool rows do, whatever gap their parent sets. */
+/* Rows one after another sit 2px apart, as tool rows do: a turn's gap is 10px, an opened "Worked for" fold's 8px. */
 .chat-agent-row:has(.chat-agent-card[data-collapsed=true]) + .chat-agent-row:has(.chat-agent-card[data-collapsed=true]) { margin-top:-8px; }
+.chat-fold-body > .chat-agent-row:has(.chat-agent-card[data-collapsed=true]) + .chat-agent-row:has(.chat-agent-card[data-collapsed=true]) { margin-top:-6px; }
+/* D-92: a run of messages to this Session's own workers under one header, a row of the same family; open, its rows are indented under a rule. */
+.chat-agent-group { align-self:stretch; display:flex; flex-direction:column; gap:2px; min-width:0; }
+/* The header ends where its rows' chevrons do: they keep 28px beside them for Copy. */
+.chat-agent-group-head { flex:none; margin:0 22px 0 -6px; }
+@media (hover:none) { .chat-agent-group-head { margin-right:-6px; } }
+.chat-agent-count { font-weight:600; white-space:nowrap; flex-shrink:0; }
+.chat-agent-group-body { display:flex; flex-direction:column; gap:2px; min-width:0; margin-left:7px; padding-left:16px; border-left:1px solid var(--chat-border); }
+.chat-agent-group-body > .chat-agent-row:has(.chat-agent-card[data-collapsed=true]) + .chat-agent-row:has(.chat-agent-card[data-collapsed=true]) { margin-top:0; }
+.chat-agent-group-body > .chat-agent-row:not(:has(.chat-agent-card[data-collapsed=true])) { margin:4px 0; }
 .chat-agent-compact-end { display:inline-flex; align-items:center; gap:8px; flex-shrink:0; min-height:28px; margin-left:auto; }
 /* The first words show where at least 8rem is left beside the name: with less they wrap out of the one-line row, out of sight,
    instead of showing a few cut letters. */

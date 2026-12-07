@@ -377,7 +377,8 @@ composer marks it in amber like a mode that never asks.
   name is shortened last. The time, the full name and a failed send's reason
   are in the row's tooltip, and Copy shows beside the row on hover. A turn's
   sent messages come after the reply's own Copy and time. Clicking the row (or
-  Enter or Space) opens the card, a chevron collapses it again, and the tab remembers each card's choice
+  Enter or Space) opens the card and moves focus to its chevron, which
+  collapses it again and returns focus to the row, and the tab remembers each card's choice
   across reloads. A jump up to a collapsed card opens it. The Session comes
   from the message's record (each end's Session and whether it was the
   orchestrator), never from the text. Messages from other Sessions, Autopilot,
@@ -386,6 +387,17 @@ composer marks it in amber like a mode that never asks.
   text to the same tab shows no card of its own: the retry's card notes
   *1 failed attempt (M-17), sent again*, with the reason on hover. A failed
   send nobody retried keeps its card.
+- **Groups of sent messages** (D-92): two or more messages in a row that a
+  turn sent to its own Session's workers sit under one header, *N messages to
+  M agents* (the agent's name when they all went to one). The header says in
+  words how many were *not delivered* and how many are *waiting*, or *All
+  answered*, open or closed, so closing a group never hides a failure. Open,
+  it shows each message's row, indented, in the order sent; one message alone
+  has no header, and a card to another Session is never in a group. Each
+  group's choice is kept per tab with the cards' choices, across reloads. A
+  group the person never touched starts open, unless they have opened or
+  closed an older group in that tab: then it starts the way they left the
+  last one. A reply's jump up to a message in a closed group opens the group.
 - **Collapsing any card** (T-139): every agent-message card has a chevron
   (a button with `aria-expanded`) at the end of its header. Collapsed, the
   card keeps its header rows (sender or *Sent to*, `M-n`, time, and each

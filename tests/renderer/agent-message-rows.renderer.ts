@@ -1,36 +1,96 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-// A Session orchestrator's one-line message rows (frontend/renderer-tests/agent-message-rows.tsx):
-// at any width the state is whole, nothing spills out of the chat, and a reply's row jumps to its message.
+// A Session orchestrator's one-line message rows and their groups (frontend/renderer-tests/agent-message-rows.tsx):
+// at any width the state is whole and nothing spills out of the chat; a group's header counts what needs
+// attention, remembers being closed, and a newer group follows it; the keyboard never loses its place.
+const group = (page: Page, ref = 'M-1') => page.locator(`[data-testid="agent-message-group"][data-ref="${ref}"]`);
+const head = (page: Page, ref = 'M-1') => group(page, ref).locator('.chat-agent-group-head');
+const rows = (page: Page) => page.locator('[data-testid="agent-message-card"][data-collapsed="true"]');
+const cut = (page: Page) => page.evaluate(() => {
+  const column = document.querySelector('[data-testid=rows]')!.getBoundingClientRect();
+  return [...document.querySelectorAll<HTMLElement>('.chat-agent-compact .chat-agent-pill, .chat-agent-compact .chat-agent-ref, .chat-agent-count, .chat-agent-jump')].flatMap(element => {
+    const box = element.getBoundingClientRect();
+    const clipped = element.scrollWidth > element.clientWidth + 1 && !element.classList.contains('chat-agent-jump');
+    return clipped || box.left < column.left - 1 || box.right > column.right + 1 ? [`${element.className}: ${element.textContent}`] : [];
+  });
+});
+
 for (const width of [760, 380, 300]) {
-  test(`every row shows its whole state in a ${width}px chat`, async ({ page }) => {
+  test(`every row and header shows its whole state in a ${width}px chat, open and closed`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/renderer-tests/agent-message-rows.html');
-    const rows = page.locator('[data-testid="agent-message-card"][data-collapsed="true"]');
-    await expect(rows).toHaveCount(6);
-    const clipped = await page.evaluate(() => {
-      const column = document.querySelector('[data-testid=rows]')!.getBoundingClientRect();
-      return [...document.querySelectorAll<HTMLElement>('.chat-agent-compact .chat-agent-pill, .chat-agent-compact .chat-agent-ref, .chat-agent-jump')].flatMap(element => {
-        const box = element.getBoundingClientRect();
-        const cut = element.scrollWidth > element.clientWidth + 1 && !element.classList.contains('chat-agent-jump');
-        return cut || box.left < column.left - 1 || box.right > column.right + 1 ? [`${element.className}: ${element.textContent}`] : [];
-      });
-    });
-    expect(clipped).toEqual([]);
+    // Five in the first group, two in the newer one, and a worker's message outside any group.
+    await expect(rows(page)).toHaveCount(8);
+    expect(await cut(page)).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await expect(page.getByText('Waiting for reply').first()).toBeVisible();
-    await expect(page.getByText('Not delivered')).toBeVisible();
+    await expect(page.getByText('Not delivered', { exact: true })).toBeVisible();
+    await head(page).click();
+    await expect(head(page)).toContainText('5 messages');
+    await expect(head(page).getByText('1 not delivered')).toBeVisible();
+    await expect(head(page).getByText('2 waiting')).toBeVisible();
+    expect(await cut(page)).toEqual([]);
   });
 }
 
-test('a row opens its card, and the reply\'s row jumps to the message it answers', async ({ page }) => {
+test('a closed group is remembered across a reload, and the newer group starts the same way', async ({ page }) => {
   await page.goto('/renderer-tests/agent-message-rows.html');
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'true');
+  await head(page).click();
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(group(page).locator('[data-testid="agent-message-card"]')).toHaveCount(0);
+  // The newer group, never touched, follows the last choice.
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'false');
+  await page.reload();
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'false');
+  // Opening the newer one is its own choice; the first stays closed.
+  await head(page, 'M-20').click();
+  await page.reload();
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('the keyboard keeps its place: on the header, into an opened card, and back on its row', async ({ page }) => {
+  await page.goto('/renderer-tests/agent-message-rows.html');
+  await head(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(head(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  const row = page.getByRole('button', { name: 'Show message M-7' });
+  await row.focus();
+  await page.keyboard.press('Enter');
+  const collapse = page.getByRole('button', { name: 'Collapse message M-7' });
+  await expect(collapse).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Show message M-7' })).toBeFocused();
+});
+
+test('Copy shows beside a row on hover and on focus, and not otherwise', async ({ page }) => {
+  await page.goto('/renderer-tests/agent-message-rows.html');
+  const card = page.locator('[data-testid="agent-message-card"][data-ref="M-7"]');
+  const copy = card.getByRole('button', { name: 'Copy message' });
+  await page.mouse.move(0, 0);
+  await expect(copy).toHaveCSS('opacity', '0');
+  await card.hover();
+  await expect(copy).toHaveCSS('opacity', '1');
+  await page.mouse.move(0, 0);
+  await copy.focus();
+  await expect(copy).toHaveCSS('opacity', '1');
+});
+
+test('the reply\'s row opens a closed group and the message it answers, and brings it into view', async ({ page }) => {
+  await page.goto('/renderer-tests/agent-message-rows.html');
+  await head(page).click();
+  const card = page.locator('[data-testid="agent-message-card"][data-ref="M-1"]');
+  await expect(card).toHaveCount(0);
   const jump = page.getByRole('button', { name: /keyboard-input-research replied to M-1 above/ });
   await expect(jump).toContainText('Three findings so far');
   await jump.click();
-  const card = page.locator('[data-testid="agent-message-card"][data-ref="M-1"]');
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'true');
   await expect(card).not.toHaveAttribute('data-collapsed', 'true');
+  await expect(card).toBeInViewport();
   await expect(card).toBeFocused();
-  await page.getByRole('button', { name: 'Show message M-7' }).click();
-  await expect(page.getByRole('button', { name: 'Collapse message M-7' })).toHaveAttribute('aria-expanded', 'true');
 });

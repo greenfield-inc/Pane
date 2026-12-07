@@ -9,6 +9,7 @@ import '../src/components/chatTab/chatTab.css';
 
 // A Session orchestrator's chat with its own workers' messages as one-line rows, in every state:
 // answered, waiting, sending, not delivered, a long name, a worker's message, and a reply's jump.
+// The first turn sent five, so they are one group (D-92); a later turn sent two more, a newer group.
 // ?theme=dark for the dark theme; the test sets the width.
 const dark = new URLSearchParams(location.search).get('theme') === 'dark';
 document.documentElement.classList.add(dark ? 'dark' : 'light');
@@ -29,11 +30,12 @@ const waiting = message(7, KEYBOARD, 'Also check dead keys on the German layout 
 const sending = message(8, KEYBOARD, 'One more: compare with the bundled ConPTY.', { state: 'sending', deliveredVia: null });
 const failed = message(9, KEYBOARD, 'Send me the findings file.', { state: 'undelivered', undeliveredReason: 'its tab was closed before Pane could type it', deliveredVia: null });
 const long = message(10, LONG, 'Start with the resize repro.');
+const later = [message(20, KEYBOARD, 'Thanks. Write the three findings up.'), message(21, LONG, 'Hold the resize work until the findings land.')];
 const incoming = message(11, ORCH, 'The German layout repro is ready: dead keys are swallowed after a resize.', { sender: KEYBOARD });
 
 const view: AgentMessagesView = {
-  panelId: 'orch', available: true, byRef: new Map([answered, reply, waiting, sending, failed, long, incoming].map(record => [record.ref, record])),
-  sentByTurn: new Map([['t1', [answered, waiting, sending, failed, long]]]), shownHere: new Set(), attempts: new Map(), approvals: [],
+  panelId: 'orch', available: true, byRef: new Map([answered, reply, waiting, sending, failed, long, incoming, ...later].map(record => [record.ref, record])),
+  sentByTurn: new Map([['t1', [answered, waiting, sending, failed, long]], ['t3', later]]), shownHere: new Set(), attempts: new Map(), approvals: [],
 };
 const user = (id: string, text: string) => ({ id: `user:${id}`, role: 'user' as const, parts: [{ type: 'text' as const, text }] });
 const turns: ChatTurn[] = [

@@ -51,6 +51,44 @@ export function setAgentMessageOpen(panelId: string, ref: string, open: boolean)
   listeners.forEach(listener => listener());
 }
 
+/**
+ * Groups of sent messages (D-92) keep their choice here too, under `group:<first M-n>`. A group the
+ * person never touched starts the way they left the last group they opened or closed in this tab,
+ * when it is newer than that one; an older untouched group stays as it was, open. The choices are
+ * kept oldest first, so the last one a tab's groups made is the last such key.
+ */
+const GROUP = 'group:';
+const numberOf = (ref: string) => Number(/^M-(\d+)$/u.exec(ref)?.[1] ?? Number.NaN);
+
+function lastGroupChoice(panelId: string): { number: number; open: boolean } | undefined {
+  const prefix = `${panelId}:${GROUP}`;
+  let last: { number: number; open: boolean } | undefined;
+  for (const [key, open] of current()) if (key.startsWith(prefix)) last = { number: numberOf(key.slice(prefix.length)), open };
+  return last;
+}
+
+export function setAgentMessageGroupOpen(panelId: string, firstRef: string, open: boolean): void {
+  setAgentMessageOpen(panelId, `${GROUP}${firstRef}`, open);
+}
+
+/** A group's open state and its setter: the person's choice for it, else the last choice for an older group, else open. */
+export function useAgentMessageGroupOpen(panelId: string | undefined, firstRef: string): [boolean, (open: boolean) => void] {
+  const read = () => {
+    if (!panelId) return undefined;
+    const own = current().get(keyOf(panelId, `${GROUP}${firstRef}`));
+    if (own !== undefined) return own;
+    const last = lastGroupChoice(panelId);
+    return last && numberOf(firstRef) > last.number ? last.open : undefined;
+  };
+  const chosen = useSyncExternalStore(subscribe, read, read);
+  const [local, setLocal] = useState<boolean>();
+  const set = useCallback((open: boolean) => {
+    if (panelId) setAgentMessageGroupOpen(panelId, firstRef, open);
+    else setLocal(open);
+  }, [panelId, firstRef]);
+  return [chosen ?? local ?? true, set];
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

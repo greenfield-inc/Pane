@@ -266,6 +266,67 @@ export function ownWorkerExchange(record: AgentMessageRecord, panelId: string | 
   return here.orchestrator && !there.orchestrator;
 }
 
+/** A stretch of the messages a turn sent: one message drawn by itself, or a group under one header. */
+export interface SentRun {
+  /** The first message's M-n when this is a group; the group is known by it. */
+  group?: string;
+  records: AgentMessageRecord[];
+}
+
+/**
+ * A turn's sent messages, split for drawing (D-92): two or more messages in a row to this Session's own
+ * workers are one group, with one header; anything else (one such message, or a card to another
+ * Session) is drawn by itself, in the order sent.
+ */
+export function sentRuns(records: readonly AgentMessageRecord[], panelId: string | undefined): SentRun[] {
+  const runs: SentRun[] = [];
+  let own: AgentMessageRecord[] = [];
+  const close = () => {
+    if (own.length > 1) runs.push({ group: own[0].ref, records: own });
+    else runs.push(...own.map(record => ({ records: [record] })));
+    own = [];
+  };
+  for (const record of records) {
+    if (ownWorkerExchange(record, panelId)) own.push(record);
+    else { close(); runs.push({ records: [record] }); }
+  }
+  close();
+  return runs;
+}
+
+/** The group a sent message is drawn in, if any: its first message's M-n. */
+export function sentGroupOf(sentByTurn: ReadonlyMap<string, readonly AgentMessageRecord[]>, panelId: string | undefined, ref: string): string | undefined {
+  for (const sent of sentByTurn.values()) {
+    if (!sent.some(record => record.ref === ref)) continue;
+    return sentRuns(sent, panelId).find(run => run.group && run.records.some(record => record.ref === ref))?.group;
+  }
+  return undefined;
+}
+
+/** What a group's header says: how many messages, to whom, and how many still need attention. */
+export interface SentGroupSummary {
+  messages: number;
+  /** The receivers' short names, each once, in the order first written to. */
+  agents: string[];
+  undelivered: number;
+  waiting: number;
+  answered: number;
+}
+
+export function sentGroupSummary(records: readonly AgentMessageRecord[], byRef: ReadonlyMap<string, AgentMessageRecord>): SentGroupSummary {
+  const agents = new Map<string, string>();
+  const summary: SentGroupSummary = { messages: records.length, agents: [], undelivered: 0, waiting: 0, answered: 0 };
+  for (const record of records) {
+    agents.set(record.receiver.panelId ?? record.receiver.name, senderOfName(record.receiver.name).name);
+    const state = messageStatus(record, byRef)?.state;
+    if (state === 'undelivered') summary.undelivered += 1;
+    else if (state === 'waiting') summary.waiting += 1;
+    else if (state === 'answered') summary.answered += 1;
+  }
+  summary.agents = [...agents.values()];
+  return summary;
+}
+
 export interface RetriedAttempts {
   folded: ReadonlySet<string>;
   attempts: ReadonlyMap<string, AgentMessageRecord[]>;
