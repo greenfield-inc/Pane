@@ -15,7 +15,8 @@ const cut = (page: Page) => page.evaluate(() => {
   });
 });
 
-for (const width of [760, 380, 300]) {
+// 240 px is narrower than any real chat: there a header's three counts can't share a line in any font, so they must wrap.
+for (const width of [760, 380, 300, 240]) {
   test(`every row and header shows its whole state in a ${width}px chat, open and closed`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/renderer-tests/agent-message-rows.html');
