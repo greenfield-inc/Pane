@@ -165,9 +165,10 @@ describe('TerminalSettings keys Pane takes from the terminal', () => {
     expect(row).toContain('Give back');
   });
 
-  it('leaves out the terminal\'s own keys and commands that never leave a terminal', () => {
+  it('lists the terminal\'s own keys, and leaves out commands that never leave a terminal', () => {
     const markup = renderOn('windows');
-    expect(takenRow(markup, 'terminal-copy')).toBeUndefined();
+    expect(takenRow(markup, 'terminal-copy')).toContain('Give back');
+    expect(takenRow(markup, 'terminal-paste')).toContain('also in full-screen programs');
     expect(takenRow(markup, 'toggle-expand-tab')).toBeUndefined();
   });
 
@@ -180,14 +181,17 @@ describe('TerminalSettings keys Pane takes from the terminal', () => {
     expect(row).toContain('Restore');
   });
 
-  it('with Pane shortcuts off, lists only the Search key if that was left on', () => {
-    const searchOnly = renderOn('windows', { keyboardShortcutsEnabled: false });
-    expect(takenRow(searchOnly, 'toggle-sidebar')).toBeUndefined();
-    expect(takenRow(searchOnly, 'open-command-palette')).toBeDefined();
-    expect(searchOnly).toContain('Pane keyboard shortcuts are off');
+  it('with Pane shortcuts off, lists copy and paste, and the Search key if that was left on', () => {
+    const searchOn = renderOn('windows', { keyboardShortcutsEnabled: false });
+    expect(takenRow(searchOn, 'toggle-sidebar')).toBeUndefined();
+    expect(takenRow(searchOn, 'terminal-clear')).toBeUndefined();
+    expect(takenRow(searchOn, 'open-command-palette')).toBeDefined();
+    expect(takenRow(searchOn, 'terminal-paste')).toBeDefined();
+    expect(searchOn).toContain('Pane keyboard shortcuts are off');
 
-    const none = renderOn('windows', { keyboardShortcutsEnabled: false, commandPaletteShortcutEnabled: false });
-    expect(none).toContain('Pane takes no keys from the terminal.');
+    const searchOff = renderOn('windows', { keyboardShortcutsEnabled: false, commandPaletteShortcutEnabled: false });
+    expect(takenRow(searchOff, 'open-command-palette')).toBeUndefined();
+    expect(takenRow(searchOff, 'terminal-copy')).toBeDefined();
   });
 });
 
