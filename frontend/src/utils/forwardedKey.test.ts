@@ -65,9 +65,21 @@ describe('a key the main process forwards to a terminal', () => {
     expect(press(keydown(forwardedKeydownInit(CTRL_W)))).toBe('\x17');
   });
 
-  it('Ctrl+W on a Russian layout does too: the key is read by its position', () => {
+  // #1928 re-check S5: main matches the press by the letter the layout types, so the key code follows it too.
+  it.each([
+    ['QWERTY', 'w', 'KeyW'],
+    ['AZERTY, which types "w" at the Z position', 'w', 'KeyZ'],
+    ['Dvorak, which types "w" at the comma position', 'w', 'Comma'],
+    ['Russian, which types "ц" there: read by its position', 'ц', 'KeyW'],
+  ])('Ctrl+W on %s reaches the program as ^W', (_layout, key, code) => {
     const press = open(false);
-    expect(press(keydown(forwardedKeydownInit({ ...CTRL_W, key: 'ц' })))).toBe('\x17');
+    const init = forwardedKeydownInit({ ...CTRL_W, key, code });
+    expect(init.keyCode).toBe(87);
+    expect(press(keydown(init))).toBe('\x17');
+  });
+
+  it('a shifted letter keeps its letter\'s key code', () => {
+    expect(forwardedKeydownInit({ ...CTRL_W, key: 'W', code: 'KeyZ', shiftKey: true }).keyCode).toBe(87);
   });
 
   it('Ctrl+W still closes the tab while Close Tab has the key: xterm does not get it', () => {
@@ -84,6 +96,7 @@ describe('a key the main process forwards to a terminal', () => {
     expect(forwardedKeydownInit(CTRL_W)).toMatchObject({ keyCode: 87, which: 87, bubbles: true, cancelable: true });
     expect(forwardedKeydownInit({ ...CTRL_W, key: '1', code: 'Digit1' }).keyCode).toBe(49);
     expect(forwardedKeydownInit({ ...CTRL_W, key: 'Escape', code: 'Escape' }).keyCode).toBe(0);
-    expect(forwardedKeydownInit({ ...CTRL_W, code: undefined }).keyCode).toBe(0);
+    expect(forwardedKeydownInit({ ...CTRL_W, code: undefined }).keyCode).toBe(87);
+    expect(forwardedKeydownInit({ ...CTRL_W, key: 'ц', code: undefined }).keyCode).toBe(0);
   });
 });

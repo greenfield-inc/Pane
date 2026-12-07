@@ -34,6 +34,7 @@ export function useTerminalShortcuts(): void {
         enabled: () => focusedTerminalPanelId(document.activeElement) !== undefined,
         action: () => {
           const panelId = focusedTerminalPanelId(document.activeElement);
+          // False (a tile that drops input for now) is left alone: nothing is pasted, as nothing typed there would arrive.
           if (panelId) pasteTextIntoTerminalPanel(panelId, shortcut.text);
         },
       });
