@@ -597,6 +597,8 @@ test.describe('compact sidebar', () => {
     await lastPinned.scrollIntoViewIfNeeded();
     const lastBox = await lastPinned.boundingBox();
     const shortRailBox = await rail.boundingBox();
+    // The rail's fixed controls leave the list less than a row here, so the list keeps one row of room.
+    expect(shortRailBox?.height).toBeGreaterThanOrEqual(36);
     expect(lastBox && shortRailBox && lastBox.y + lastBox.height <= shortRailBox.y + shortRailBox.height).toBe(true);
     await lastPinned.click();
   });
