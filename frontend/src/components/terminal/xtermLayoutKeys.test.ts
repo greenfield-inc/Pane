@@ -5,10 +5,12 @@ import { Terminal } from '@xterm/xterm';
  * Checks Pane's @xterm/xterm patch (patches/README.md) against the installed
  * bundle:
  *
- * - A Ctrl, Alt or Meta shortcut pressed on a layout that types a non-ASCII
- *   character (Russian, Greek, Hebrew) is described to the program by the
- *   key's US position, in the Kitty and win32-input-mode encoders. Unpatched,
- *   Ctrl+C on a Russian layout was sent as "Ctrl plus с" and did not interrupt.
+ * - A Ctrl, Alt or Meta shortcut pressed on a layout that types a character
+ *   outside the Latin script (Russian, Greek, Hebrew) is described to the
+ *   program by the key's US position, in the Kitty and win32-input-mode
+ *   encoders. Unpatched, Ctrl+C on a Russian layout was sent as "Ctrl plus с"
+ *   and did not interrupt. A Latin-script key (German ü, French é, Spanish ñ,
+ *   Turkish ı) is left as xterm sends it.
  * - A mouse report whose position is not a number is not sent. Unpatched, a
  *   touch scroll that kept gliding typed "NaN;NaNM" into the program.
  */
@@ -57,6 +59,16 @@ const ESC = '\x1b';
 const RU_C = { key: 'с', code: 'KeyC', keyCode: 67 };
 const US_C = { key: 'c', code: 'KeyC', keyCode: 67 };
 
+/** Keys that type a Latin-script character outside ASCII, with the code point xterm reports for each. */
+const LATIN_KEYS = [
+  ['German ü', { key: 'ü', code: 'BracketLeft', keyCode: 186 }, 252],
+  ['German ö', { key: 'ö', code: 'Semicolon', keyCode: 192 }, 246],
+  ['French é', { key: 'é', code: 'Digit2', keyCode: 50 }, 233],
+  ['Spanish ñ', { key: 'ñ', code: 'Semicolon', keyCode: 192 }, 241],
+  ['Turkish ı', { key: 'ı', code: 'KeyI', keyCode: 73 }, 305],
+  ['Danish å', { key: 'å', code: 'BracketLeft', keyCode: 221 }, 229],
+] as const;
+
 describe('xterm keys on a non-Latin layout (patched)', () => {
   it('classic encoding already sends the control character by position', () => {
     const terminal = open();
@@ -73,6 +85,39 @@ describe('xterm keys on a non-Latin layout (patched)', () => {
     expect(terminal.press({ ...RU_C, altKey: true })).toBe(`${ESC}[99;3u`);
     expect(terminal.press({ key: 'ж', code: 'Semicolon', keyCode: 186, ctrlKey: true })).toBe(`${ESC}[59;5u`);
     expect(terminal.press({ key: 'ψ', code: 'KeyC', keyCode: 67, ctrlKey: true })).toBe(`${ESC}[99;5u`);
+    terminal.dispose();
+  });
+
+  // #1929 review S1: only a character outside the Latin script is replaced.
+  it.each(LATIN_KEYS)('Kitty: Ctrl and Alt with %s keep the layout\'s key', async (_name, key, codePoint) => {
+    const terminal = open();
+    await terminal.write(`${ESC}[>1u`);
+    expect(terminal.press({ ...key, ctrlKey: true })).toBe(`${ESC}[${codePoint};5u`);
+    expect(terminal.press({ ...key, altKey: true })).toBe(`${ESC}[${codePoint};3u`);
+    terminal.dispose();
+  });
+
+  it.each(LATIN_KEYS)('Kitty with alternate keys: %s gets no base-layout key', async (_name, key, codePoint) => {
+    const terminal = open();
+    await terminal.write(`${ESC}[>5u`);
+    expect(terminal.press({ ...key, ctrlKey: true })).toBe(`${ESC}[${codePoint};5u`);
+    terminal.dispose();
+  });
+
+  it.each(LATIN_KEYS)('win32-input-mode: Ctrl with %s still sends that character', async (_name, key, codePoint) => {
+    const terminal = open();
+    await terminal.write(`${ESC}[?9001h`);
+    const sent = terminal.press({ ...key, ctrlKey: true })?.slice(2).split(';');
+    expect(sent?.[2]).toBe(String(codePoint));
+    terminal.dispose();
+  });
+
+  it('Kitty: Hebrew and Greek shortcuts are reported by US position too', async () => {
+    const terminal = open();
+    await terminal.write(`${ESC}[>1u`);
+    // Hebrew types "ב" at the C position; Greek types "ω" at the V position.
+    expect(terminal.press({ key: 'ב', code: 'KeyC', keyCode: 67, ctrlKey: true })).toBe(`${ESC}[99;5u`);
+    expect(terminal.press({ key: 'ω', code: 'KeyV', keyCode: 86, ctrlKey: true })).toBe(`${ESC}[118;5u`);
     terminal.dispose();
   });
 
@@ -120,6 +165,17 @@ describe('xterm keys on a non-Latin layout (patched)', () => {
     expect(us?.startsWith(`${ESC}[`)).toBe(true);
     expect(us?.slice(2)).toMatch(/^67;\d+;3;1;8;1_$/);
     expect(terminal.press({ ...RU_C, ctrlKey: true })).toBe(us);
+    terminal.dispose();
+  });
+
+  it('win32-input-mode: Ctrl with a non-Latin letter on a bracket key sends what a US layout sends', async () => {
+    const terminal = open();
+    await terminal.write(`${ESC}[?9001h`);
+    // Russian types "х" at the "[" position, and Hebrew "ב" at the C position.
+    const us = terminal.press({ key: '[', code: 'BracketLeft', keyCode: 219, ctrlKey: true });
+    expect(us?.slice(2).split(';')[2]).toBe('91');
+    expect(terminal.press({ key: 'х', code: 'BracketLeft', keyCode: 219, ctrlKey: true })).toBe(us);
+    expect(terminal.press({ key: 'ב', code: 'KeyC', keyCode: 67, ctrlKey: true })).toBe(terminal.press({ ...US_C, ctrlKey: true }));
     terminal.dispose();
   });
 
