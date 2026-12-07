@@ -2053,6 +2053,7 @@ export function registerRunpaneHandlers(
     if (stagedInput.length > 0 && typesStartingMessage(agentType) && isLongPrompt(stagedInput)
       && terminalPanelManager.isBracketedPasteEnabled(panel.id)) {
       if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
+      if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
       const pastePayload = bracketedPaste(stagedInput);
       const pasteBytes = Buffer.byteLength(pastePayload, 'utf8');
       terminalPanelManager.writeToTerminal(panel.id, pastePayload);
@@ -2081,7 +2082,9 @@ export function registerRunpaneHandlers(
           nextCommand: suggestedCommand,
         };
       }
-      beforeDelivery();
+      if (!beforeDelivery()) {
+        return { ...blocked('Pane pasted the text, then could no longer confirm an agent in the foreground of this tab, so it did not press Enter. Check the screen before retrying.'), inputBytes: pasteBytes };
+      }
       terminalPanelManager.writeToTerminal(panel.id, '\r');
       return {
         ok: true,
