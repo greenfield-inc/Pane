@@ -34,7 +34,7 @@ import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
 import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, usePhoneWidth } from './ChatComposerControls';
-import { ChatStatusBar, type ChatStatusPullRequest } from './ChatStatusBar';
+import { ChatStatusBar, ChatStatusMenu, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
 import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile } from './chatAttachments';
@@ -842,7 +842,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />
         {view && <ChatStatusBar context={view.context} tasks={view.tasks}
-          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} onClear={clearable && !disabled ? requestClear : undefined}
+          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} menu={watchOnly !== undefined} onClear={clearable && !disabled ? requestClear : undefined}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
@@ -923,6 +923,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
               ? <ChatRiskyModeMarker setting={riskySetting(composerRow)} />
               : <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />}
             {!readOnly && !stopped && <ChatDictationMic dictation={dictation} />}
+            {/* "…" for the status bar: here, so the bar takes no row when it has nothing to say. */}
+            {view && <ChatStatusMenu />}
             <div className="chat-composer-end">
               {phone
                 ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />

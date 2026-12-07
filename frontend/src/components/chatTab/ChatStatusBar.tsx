@@ -44,6 +44,29 @@ function useNow(active: boolean): number {
   return now;
 }
 
+/**
+ * "…": picks which status items show, remembered on this device. It sits on the composer's row
+ * after the mic, an icon button like its neighbours; `row` draws it as a status item instead, for
+ * a chat with no composer.
+ */
+export function ChatStatusMenu({ row }: { row?: boolean }) {
+  const shown = useStatusItems();
+  return <Dropdown className={row ? 'chat-status-anchor chat-status-more' : 'chat-anchor chat-anchor-status'} position="top-left" width="lg" items={[]} formLabel="Status bar items"
+    trigger={<button type="button" className={row ? 'chat-status-item' : 'chat-icon'} data-testid="chat-status-menu" aria-label="Choose what the status bar shows" title="Choose what the status bar shows"><MoreHorizontal className="h-4 w-4" aria-hidden /></button>}
+    footer={<div className="chat-status-panel">
+      <p className="chat-status-panel-heading">Show above the chat box</p>
+      {STATUS_ITEMS.map(id => <label key={id} className="chat-status-check">
+        <input type="checkbox" checked={shown.includes(id)} data-autofocus={id === STATUS_ITEMS[0] ? '' : undefined}
+          onChange={event => setStatusItems(event.target.checked ? [...shown, id] : shown.filter(item => item !== id))} />
+        <span>{STATUS_ITEM_NAMES[id]}</span>
+      </label>)}
+      <div className="chat-status-panel-foot">
+        <span className="chat-status-panel-muted">Remembered on this device</span>
+        <button type="button" className="chat-status-link" onClick={() => setStatusItems(DEFAULT_STATUS_ITEMS)}>Reset to default</button>
+      </div>
+    </div>} />;
+}
+
 export interface ChatStatusBarProps {
   context?: ChatTabContextUsage;
   tasks?: readonly ChatTabTask[];
@@ -57,6 +80,8 @@ export interface ChatStatusBarProps {
   /** Send now delivers into the running turn instead of stopping it. */
   sendNowSteers?: boolean;
   phone: boolean;
+  /** The chat has no composer row to hold "…" (a watch-only chat), so the bar keeps it. */
+  menu?: boolean;
   /** Offered beside the context left, when the tab can /clear. */
   onClear?: () => void;
   onStopTask: (taskId: string) => void;
@@ -67,9 +92,10 @@ export interface ChatStatusBarProps {
  * The line above the composer (D-222, D-253, D-267, D-276): context left, the agents working in
  * the Session, the Pane's pull request, background tasks and queued messages, each opening what it names. Model and mode stay on the
  * composer row.
- * "…" picks which items show, remembered on this device. Items with nothing to say stay out.
+ * Items with nothing to say stay out, and so does the line when none has. "…" (ChatStatusMenu), on
+ * the composer's row after the mic, picks which items show.
  */
-export function ChatStatusBar({ context, tasks = [], queued, pr, agents = [], onOpenAgent, working, sendNowSteers, phone, onClear, onStopTask, onShowQueue }: ChatStatusBarProps) {
+export function ChatStatusBar({ context, tasks = [], queued, pr, agents = [], onOpenAgent, working, sendNowSteers, phone, menu, onClear, onStopTask, onShowQueue }: ChatStatusBarProps) {
   const shown = useStatusItems();
   const now = useNow(tasks.length > 0);
   const left = contextLeft(context);
@@ -138,26 +164,13 @@ export function ChatStatusBar({ context, tasks = [], queued, pr, agents = [], on
     }
   }
 
-  const customize = <Dropdown className="chat-status-anchor chat-status-more" position="top-left" width="lg" items={[]} formLabel="Status bar items"
-    trigger={<button type="button" className="chat-status-item" aria-label="Choose what the status bar shows" title="Customize"><MoreHorizontal className="h-4 w-4" aria-hidden /></button>}
-    footer={<div className="chat-status-panel">
-      <p className="chat-status-panel-heading">Show above the chat box</p>
-      {STATUS_ITEMS.map(id => <label key={id} className="chat-status-check">
-        <input type="checkbox" checked={shown.includes(id)} data-autofocus={id === STATUS_ITEMS[0] ? '' : undefined}
-          onChange={event => setStatusItems(event.target.checked ? [...shown, id] : shown.filter(item => item !== id))} />
-        <span>{STATUS_ITEM_NAMES[id]}</span>
-      </label>)}
-      <div className="chat-status-panel-foot">
-        <span className="chat-status-panel-muted">Remembered on this device</span>
-        <button type="button" className="chat-status-link" onClick={() => setStatusItems(DEFAULT_STATUS_ITEMS)}>Reset to default</button>
-      </div>
-    </div>} />;
-
+  // A row with nothing to say takes no room: its "…" lives on the composer's row (ChatStatusMenu).
+  if (!items.length) return null;
   return <div className="chat-statusline" role="toolbar" aria-label="Chat status" data-layout={phone ? 'phone' : 'desktop'}>
     <div className="chat-status-items">
       {items.map(item => <div key={item.id} className="chat-status-cell" data-item={item.id}>{item.node}</div>)}
     </div>
-    {customize}
+    {menu && <ChatStatusMenu row />}
     {working && !phone && <span className="chat-status-hint" title={`Send now: ${sendNowEffect(sendNowSteers)}`}><kbd>{sendNowKeys()}</kbd><span className="chat-status-hint-text"> send now</span></span>}
   </div>;
 }

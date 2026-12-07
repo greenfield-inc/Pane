@@ -126,6 +126,12 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
    truncate; attach and send never shrink. */
 .chat-anchor { display:flex; min-width:0; flex:0 1 auto; }
 .chat-anchor-mode { flex-shrink:100; }
+/* "…" (the status bar's items) follows the mic: an icon button that never shrinks, and the first to go in a
+   narrow row, before the model's name is cut short. A mic and a working agent's Queue each take its room sooner. */
+.chat-anchor-status { flex:0 0 auto; }
+@container chat-composer (max-width:270px) { .chat-composer-actions .chat-anchor-status { display:none; } }
+@container chat-composer (max-width:330px) { .chat-composer-actions:is([data-working],:has(.chat-dictation-mic,.chat-dictation-setup)) .chat-anchor-status { display:none; } }
+@container chat-composer (max-width:380px) { .chat-composer-actions[data-working]:has(.chat-dictation-mic,.chat-dictation-setup) .chat-anchor-status { display:none; } }
 .chat-composer-actions .chat-icon,.chat-composer-actions .chat-send,.chat-risk { flex-shrink:0; }
 /* A window dragged very narrow (QA of D-120): the row keeps send and drops the rest rather than
    squeezing controls on top of each other. Settings come back once the column is wider. */
@@ -208,8 +214,8 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-dictation-spinner { width:14px; height:14px; border-radius:999px; border:2px solid color-mix(in oklab,currentColor 25%,transparent); border-top-color:currentColor; animation:chat-spin 1s linear infinite; }
 @media (prefers-reduced-motion:reduce) { .chat-dictation-spinner { animation:none; } }
 .chat-dictation-timer { flex-shrink:0; margin:0 4px 0 2px; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--color-status-error); }
-/* A recording adds the stop key and the time to the row: in a narrow column the model menu gives way to them until it ends. */
-@container chat-composer (max-width:380px) { .chat-composer-actions[data-dictating] .chat-composer-end .chat-anchor { display:none; } }
+/* A recording adds the stop key and the time to the row: in a narrow column the model menu and "…" give way to them until it ends. */
+@container chat-composer (max-width:380px) { .chat-composer-actions[data-dictating] :is(.chat-composer-end .chat-anchor,.chat-anchor-status) { display:none; } }
 /* No voice key: "Set up dictation" in words, a dashed chip; narrow rows keep the mic and its amber dot. */
 .chat-anchor-dictation { display:flex; flex:0 0 auto; }
 .chat-dictation-setup { color:var(--chat-foreground); border:1px dashed color-mix(in oklab,var(--chat-foreground) 30%,transparent); }

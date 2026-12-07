@@ -469,7 +469,10 @@ composer marks it in amber like a mode that never asks.
     allows it;
   - **Queued messages** ("2 queued") moves focus to the queue.
 
-  Items with nothing to say stay out. **…** picks which items show; the choice
+  Items with nothing to say stay out, and with none to show the bar takes no
+  row. **…** picks which items show: it sits on the composer's row, right of
+  the mic, and is the first control a narrow row drops, before the model's name is cut short (a chat you only watch
+  has no composer, so its bar keeps the **…**). The choice
   is remembered on this device (`pane-chat-status-items:v1` in local storage),
   and **Reset to default** brings all five back. While a turn runs the bar ends
   with the send-now keys. At phone width it is compact (the percentage and PR

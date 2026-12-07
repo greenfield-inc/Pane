@@ -347,8 +347,8 @@ export function AutopilotView() {
         <WalkBar snapshot={snapshot} />
         <AutopilotReach snapshot={snapshot} />
         {/* The Start card sits on the chat's surface, not in a band of its own. Before the first
-            Start the status line has nothing to show but its "…", so it stays out until then. */}
-        <div className={cn('agent-chat flex min-h-0 flex-1 flex-col', fresh && '[&_.chat-statusline]:hidden')}>
+            Start the status line has nothing to show, so it and its "…" stay out until then. */}
+        <div className={cn('agent-chat flex min-h-0 flex-1 flex-col', fresh && '[&_.chat-statusline]:hidden [&_.chat-anchor-status]:hidden')}>
           {/* Start follows Autopilot's state, not the chat's: after a restart the agent reloads its conversation but waits for Start. */}
           {snapshot.panelId && snapshot.state === 'stopped' && <StartCard snapshot={snapshot} pending={pending} />}
           <div className="min-h-0 flex-1">

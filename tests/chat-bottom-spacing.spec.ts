@@ -9,7 +9,7 @@ const shots = process.env.PANE_VERIFY_DIR;
 async function open(page: Page, query: string) {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
   await page.goto(`/chat-tab-composer.html?${query}`);
-  await expect(page.getByRole('toolbar', { name: 'Chat status' })).toBeVisible();
+  await expect(page.locator('.chat-composer')).toBeVisible();
 }
 const width = () => test.info().project.name === 'phone' ? 360 : 960;
 type Box = { top: number; bottom: number };
