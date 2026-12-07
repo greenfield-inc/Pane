@@ -190,7 +190,7 @@ import {
   withSessionIdLog,
 } from './agents/chosenSessionLaunch';
 import { agentConfig, agentLabel } from '../../../shared/agents';
-import { isPosixShell, quoteNativeArgument, quoteShellWord } from './agents/shellWord';
+import { agentIdWord, isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
 import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withPaneMcpConfig } from './paneMcpEndpoint';
@@ -616,27 +616,6 @@ export class TerminalPanelManager extends EventEmitter {
     this.setMaxListeners(100);
   }
 
-  private quoteCommandArgument(value: string): string {
-    return `"${value.replace(/([\\"$`])/g, '\\$1')}"`;
-  }
-
-  /**
-   * A saved conversation id (or Claude transcript path) as one literal word for the shell that
-   * reads the launch command: PowerShell expands `$(...)` inside double quotes, so POSIX quoting
-   * is not enough. cmd has no quoting that keeps `%`, `!` or `"` literal, and PowerShell drops `"`
-   * on its way to the agent. An id the shell would rewrite could reopen a different conversation
-   * or run code, so the launch is refused instead.
-   */
-  private resumeIdWord(panelId: string, value: string, shellType: string | undefined): string {
-    const word = quoteNativeArgument(value, shellType);
-    if (word !== undefined) return word;
-    throw new PaneError(
-      'ERR_RESUME_ID_UNQUOTABLE',
-      `Panel ${panelId} could not reopen its conversation: ${shellType ?? 'this shell'} can't pass the saved id ${JSON.stringify(value)} to the agent as one literal argument. No command was sent.`,
-      'Pick a POSIX shell such as Git Bash under Settings > Terminal > Default shell and reopen the tab, or start a new conversation in it.',
-    );
-  }
-
   /**
    * An argument-mode prompt as one literal shell word: its prompt file read by the shell, or the
    * single-quoted text, inside which no POSIX shell expands `!`, `$` or backticks. Only POSIX shells pass a quoted word to the agent unchanged: Windows PowerShell
@@ -696,7 +675,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (customState.updateResumeId) {
       const id = customState.updateResumeId;
       const custom = effectiveCustomResume(customState);
-      const expectedCustom = custom?.config.resumeTemplate.replace(/\{command\}|\{sessionId\}/g, token => token === '{command}' ? initialCommand : this.resumeIdWord(panelId, id, isWSL ? 'bash' : shellType));
+      const expectedCustom = custom?.config.resumeTemplate.replace(/\{command\}|\{sessionId\}/g, token => token === '{command}' ? initialCommand : agentIdWord(id, isWSL ? 'bash' : shellType, panelId));
       const exact = expectedCustom
         ? resolution.commandToRun === expectedCustom
         : resolution.commandToRun.includes(id) && reopensConversation(resolution.commandToRun, resolution.customState.agentType);
@@ -768,7 +747,7 @@ export class TerminalPanelManager extends EventEmitter {
       const command = relaunchRefused ? relaunch?.previous.initialCommand ?? initialCommand : initialCommand;
       const resumeFlag = shouldResume ? relaunch?.resumeFlag : undefined;
       const commandToRun = template.replace(/\{command\}|\{sessionId\}/g, token =>
-        token === '{command}' ? command : this.resumeIdWord(panelId, sessionId!, isWSL ? 'bash' : shellType)) + (resumeFlag ? ` --${resumeFlag}` : '');
+        token === '{command}' ? command : agentIdWord(sessionId!, isWSL ? 'bash' : shellType, panelId)) + (resumeFlag ? ` --${resumeFlag}` : '');
       const agentType = customResumeAgentType(config) ?? customState.agentType;
       const launchState: TerminalPanelState = {
         ...customState, agentType, customResumeStarted: true,
@@ -825,7 +804,7 @@ export class TerminalPanelManager extends EventEmitter {
           ? this.resolveCursorLaunch(panelId, initialCommand, customState, nextState, shellType)
           : agentType === 'opencode'
             ? this.resolveOpenCodeLaunch(initialCommand, customState, nextState, isWSL ? 'bash' : shellType)
-          : this.resolveSessionFlag(panelId, agentType, initialCommand, customState, nextState, isWSL);
+          : this.resolveSessionFlag(panelId, agentType, initialCommand, customState, nextState, isWSL, isWSL ? 'bash' : shellType);
 
     return resolution ?? { commandToRun: initialCommand, customState: nextState, isCliCommand: true };
   }
@@ -873,6 +852,7 @@ export class TerminalPanelManager extends EventEmitter {
     customState: TerminalPanelState,
     nextState: TerminalPanelState,
     isWSL: boolean,
+    shellType?: string,
   ): CliLaunchResolution | undefined {
     const platform = isWSL ? 'linux' : process.platform;
     const direct = !isWSL && !customState.sshHost && customState.launchMode !== 'wrapped' && !customState.preserveLaunchCommand;
@@ -885,6 +865,8 @@ export class TerminalPanelManager extends EventEmitter {
       persistedSessionId: loggedSessionId ?? customState.agentSessionId,
       allocate: randomUUID,
       platform,
+      panelId,
+      shellType,
     });
     if (!launch) return undefined;
     nextState.wasInterrupted = undefined;
@@ -941,8 +923,8 @@ export class TerminalPanelManager extends EventEmitter {
 
       return {
         commandToRun: canResumeClaudeSession
-          ? `${claudeResumeBase(initialCommand)} --resume ${this.resumeIdWord(panelId, transcript ?? claudeSessionId, shellType)}`
-          : `${initialCommand} --session-id ${this.resumeIdWord(panelId, claudeSessionId, shellType)}${initialPromptArg}`,
+          ? `${claudeResumeBase(initialCommand)} --resume ${agentIdWord(transcript ?? claudeSessionId, shellType, panelId)}`
+          : `${initialCommand} --session-id ${agentIdWord(claudeSessionId, shellType, panelId)}${initialPromptArg}`,
         customState: nextState,
         isCliCommand: true,
       };
@@ -974,7 +956,7 @@ export class TerminalPanelManager extends EventEmitter {
         : undefined;
       const directoryArg = directoryWord ? ` --cd ${directoryWord}` : '';
       const commandToRun = customState.agentSessionId
-        ? `${resumeBase} resume ${this.resumeIdWord(panelId, customState.agentSessionId, shellType)}${directoryArg}`
+        ? `${resumeBase} resume ${agentIdWord(customState.agentSessionId, shellType, panelId)}${directoryArg}`
         : `${resumeBase} resume${directoryArg}`;
 
       if (customState.agentSessionId) {

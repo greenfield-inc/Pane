@@ -828,7 +828,7 @@ describe('runpane IPC handlers', () => {
         initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: '019a0000-0000-7000-8000-000000000001', initialCommand: launch ? 'codex --yolo' : undefined, resumeDirectory: worktreePath }),
       }));
       if (!launch) {
-        expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, "codex --yolo resume '019a0000-0000-7000-8000-000000000001'");
+        expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, "codex --yolo resume 019a0000-0000-7000-8000-000000000001");
       }
       expect(services.sessionManager.emitSessionCreated).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'stopped' }),
