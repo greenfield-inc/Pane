@@ -33,7 +33,8 @@ import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../..
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
-import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, usePhoneWidth } from './ChatComposerControls';
+import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, useElementWidth, usePhoneWidth } from './ChatComposerControls';
+import { statusMenuFitsRow } from '../../../../shared/chatStatusBar';
 import { ChatStatusBar, ChatStatusMenu, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
@@ -422,6 +423,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const settingsLocked = disabled || view?.status !== 'idle';
   const actionsRef = useRef<HTMLDivElement>(null);
   const phone = usePhoneWidth(actionsRef);
+  const rowWidth = useElementWidth(actionsRef);
   const footerRef = useRef<HTMLDivElement>(null);
   useDockSize(findRootRef, footerRef);
   /** The bar's "2 queued": brings the queue into view and puts focus on its first row. */
@@ -748,6 +750,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // The mic: its words show dimmed in the box while listening, then join the draft (the controller target above).
   const dictation = usePanelDictation(panelId, disabled || readOnly || !!snapshot.pendingDelivery);
   const dictatedWords = hasDictationWords(dictation);
+  // "…" (the status bar's menu) is on the composer's row when this window can use that row and it has room; otherwise on the status line.
+  const menuOnRow = !readOnly && statusMenuFitsRow(rowWidth, { working, mic: !stopped && dictation.ready, dictating: dictation.phase !== 'idle' });
   const composerMenu = useComposerMenu({
     client, panelId, view, draft: snapshot.draft, commands, skills, input: inputRef,
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
@@ -842,7 +846,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />
         {view && <ChatStatusBar context={view.context} tasks={view.tasks}
-          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} menu={watchOnly !== undefined} onClear={clearable && !disabled ? requestClear : undefined}
+          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} menu={!menuOnRow} onClear={clearable && !disabled ? requestClear : undefined}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
@@ -924,7 +928,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
               : <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />}
             {!readOnly && !stopped && <ChatDictationMic dictation={dictation} />}
             {/* "…" for the status bar: here, so the bar takes no row when it has nothing to say. */}
-            {view && <ChatStatusMenu />}
+            {view && menuOnRow && <ChatStatusMenu />}
             <div className="chat-composer-end">
               {phone
                 ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />

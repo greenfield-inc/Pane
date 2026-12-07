@@ -47,7 +47,7 @@ function useNow(active: boolean): number {
 /**
  * "…": picks which status items show, remembered on this device. It sits on the composer's row
  * after the mic, an icon button like its neighbours; `row` draws it as a status item instead, for
- * a chat with no composer.
+ * a chat whose composer row can't hold it (statusMenuFitsRow), so it is always somewhere.
  */
 export function ChatStatusMenu({ row }: { row?: boolean }) {
   const shown = useStatusItems();
@@ -80,7 +80,7 @@ export interface ChatStatusBarProps {
   /** Send now delivers into the running turn instead of stopping it. */
   sendNowSteers?: boolean;
   phone: boolean;
-  /** The chat has no composer row to hold "…" (a watch-only chat), so the bar keeps it. */
+  /** The composer's row is not holding "…" (no composer, a read-only one, or no room on it), so the bar does. */
   menu?: boolean;
   /** Offered beside the context left, when the tab can /clear. */
   onClear?: () => void;
@@ -92,8 +92,8 @@ export interface ChatStatusBarProps {
  * The line above the composer (D-222, D-253, D-267, D-276): context left, the agents working in
  * the Session, the Pane's pull request, background tasks and queued messages, each opening what it names. Model and mode stay on the
  * composer row.
- * Items with nothing to say stay out, and so does the line when none has. "…" (ChatStatusMenu), on
- * the composer's row after the mic, picks which items show.
+ * Items with nothing to say stay out, and so does the line when none has. "…" (ChatStatusMenu)
+ * picks which items show: on the composer's row after the mic, or here when that row can't hold it.
  */
 export function ChatStatusBar({ context, tasks = [], queued, pr, agents = [], onOpenAgent, working, sendNowSteers, phone, menu, onClear, onStopTask, onShowQueue }: ChatStatusBarProps) {
   const shown = useStatusItems();
@@ -164,8 +164,8 @@ export function ChatStatusBar({ context, tasks = [], queued, pr, agents = [], on
     }
   }
 
-  // A row with nothing to say takes no room: its "…" lives on the composer's row (ChatStatusMenu).
-  if (!items.length) return null;
+  // A row with nothing to say takes no room while its "…" is on the composer's row (ChatStatusMenu).
+  if (!items.length && !menu) return null;
   return <div className="chat-statusline" role="toolbar" aria-label="Chat status" data-layout={phone ? 'phone' : 'desktop'}>
     <div className="chat-status-items">
       {items.map(item => <div key={item.id} className="chat-status-cell" data-item={item.id}>{item.node}</div>)}

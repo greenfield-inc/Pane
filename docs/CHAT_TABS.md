@@ -471,11 +471,13 @@ composer marks it in amber like a mode that never asks.
 
   Items with nothing to say stay out, and with none to show the bar takes no
   row. **…** picks which items show: it sits on the composer's row, right of
-  the mic, and is the first control a narrow row drops, before the model's name is cut short (a chat you only watch
-  has no composer, so its bar keeps the **…**). The choice
+  the mic. Where that row can't hold it, it is on the bar instead, which then
+  shows even with no items: a row too narrow to fit it without cutting the
+  model's name short, a chat you only watch, and a read-only connection (which
+  hides the composer). The choice
   is remembered on this device (`pane-chat-status-items:v1` in local storage),
-  and **Reset to default** brings all five back. While a turn runs the bar ends
-  with the send-now keys. At phone width it is compact (the percentage and PR
+  and **Reset to default** brings all five back. While a turn runs a bar that is
+  showing ends with the send-now keys. At phone width it is compact (the percentage and PR
   number alone) and scrolls sideways instead of wrapping. The phone app has no
   status bar yet.
 - **Enter goes to the chat** (D-328): with a chat tab on screen and focus on
