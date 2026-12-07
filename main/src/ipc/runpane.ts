@@ -1870,12 +1870,18 @@ export function registerRunpaneHandlers(
     if (normalized.source === 'user') getMobilePushSender(configManager).arm(panel.id);
     const since = new Date().toISOString();
     let expectedReport: TerminalExpectedReport | undefined;
+    let reportDelivered = false;
     try {
       const result = await submitToPanel(normalized, panel, screen => {
         const toAgent = screen.state.agentType !== undefined || panelLaunchCommand(panel) !== undefined;
         if (shouldExpectReport(normalized, toAgent)) expectedReport = services.expectedReportTracker?.arm(panel.id, since, true);
-      }, () => { if (expectedReport) services.expectedReportTracker?.delivered(panel.id); });
-      if (result.inputBytes === 0 && expectedReport) services.expectedReportTracker?.cancelPending(panel.id, expectedReport);
+      }, () => {
+        if (expectedReport) {
+          services.expectedReportTracker?.delivered(panel.id);
+          reportDelivered = true;
+        }
+      });
+      if (!reportDelivered && expectedReport) services.expectedReportTracker?.cancelPending(panel.id, expectedReport);
       else if (expectedReport) result.expectedReport = { since: expectedReport.since };
       return result;
     } catch (error) {
@@ -2044,8 +2050,59 @@ export function registerRunpaneHandlers(
       };
     }
 
+    if (stagedInput.length > 0 && typesStartingMessage(agentType) && isLongPrompt(stagedInput)
+      && terminalPanelManager.isBracketedPasteEnabled(panel.id)) {
+      if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
+      if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
+      const pastePayload = bracketedPaste(stagedInput);
+      const pasteBytes = Buffer.byteLength(pastePayload, 'utf8');
+      terminalPanelManager.writeToTerminal(panel.id, pastePayload);
+      await sleep(300);
+      await waitForPanelOutputQuiet(panel.id);
+      if (shellTookOver()) beforeDelivery();
+      const afterStageScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
+      if (isComposerUnknown(panel, afterStageScreen, agentType)) {
+        const suggestedCommand = panelScreenCommand(panel.id);
+        return {
+          ok: false,
+          panelId: panel.id,
+          paneId: panel.sessionId,
+          inputBytes: pasteBytes,
+          enter: 'cr',
+          sequenceName: 'enter-cr',
+          verifiedSubmitted: false,
+          sentAt: new Date().toISOString(),
+          blocked: {
+            kind: 'composer-unknown',
+            message: `Pane pasted the text, then could not find the ${agentLabel(agentType ?? '')} composer in this panel, so it did not press Enter. A prompt, selector or dialog may have opened, where Enter would pick an option. Check the screen, then use \`panels submit-composer\` or \`panels input\`.`,
+            suggestedCommand,
+          },
+          ...promptFields,
+          warnings,
+          nextCommand: suggestedCommand,
+        };
+      }
+      if (!beforeDelivery()) {
+        return { ...blocked('Pane pasted the text, then could no longer confirm an agent in the foreground of this tab, so it did not press Enter. Check the screen before retrying.'), inputBytes: pasteBytes };
+      }
+      terminalPanelManager.writeToTerminal(panel.id, '\r');
+      return {
+        ok: true,
+        panelId: panel.id,
+        paneId: panel.sessionId,
+        inputBytes: pasteBytes + 1,
+        enter: 'cr',
+        sequenceName: 'enter-cr',
+        verifiedSubmitted: false,
+        sentAt: new Date().toISOString(),
+        ...promptFields,
+        warnings,
+        nextCommand: panelWaitCommand(panel.id),
+      };
+    }
+
     // An agent's CRs inside the text would each be an Enter; a shell keeps its bytes.
-    const input = ensureSubmitEnter(agentType === 'claude' || agentType === 'codex' ? stagedInput : submittedText);
+    const input = ensureSubmitEnter(agentType ? stagedInput : submittedText);
     // A busy Codex takes text and Enter in one write and holds the message
     // for its next turn; its transcript or queue hint says where it went.
     const probeBase = agentType === 'codex' && beforeScreen.composer.isPresent && stagedInput.length > 0
