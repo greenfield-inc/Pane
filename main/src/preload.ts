@@ -11,6 +11,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { createPreferencesApi } from '../../shared/types/preferences';
 import { isDaemonOwnedChannel } from '../../shared/types/daemon';
 import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
+import { forwardedKeydownInit, type ForwardedKey } from '../../shared/utils/forwardedKey';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
 import type { ProfileSyncStatus } from '../../shared/types/profileSync';
 import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
@@ -274,19 +275,10 @@ try {
   // Bridge synthetic keydown events from main process (used for Ctrl+W interception
   // and forwarding app hotkeys from webview panels whose keyboard events don't reach
   // the renderer's window listener).
-  ipcRenderer.on('synthetic-keydown', (_event: Electron.IpcRendererEvent, data: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) => {
+  ipcRenderer.on('synthetic-keydown', (_event: Electron.IpcRendererEvent, data: ForwardedKey) => {
     try {
       const target = document.activeElement || document.body;
-      target.dispatchEvent(new KeyboardEvent('keydown', {
-        key: data.key,
-        code: data.code,
-        ctrlKey: data.ctrlKey,
-        metaKey: data.metaKey,
-        shiftKey: data.shiftKey,
-        altKey: data.altKey,
-        bubbles: true,
-        cancelable: true,
-      }));
+      target.dispatchEvent(new KeyboardEvent('keydown', forwardedKeydownInit(data)));
     } catch (e) {
       console.error('Failed to dispatch synthetic-keydown to window:', e);
     }

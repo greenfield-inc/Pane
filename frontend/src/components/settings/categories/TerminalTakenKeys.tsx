@@ -1,14 +1,13 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { Button } from '../../ui/Button';
 import { Kbd } from '../../ui/Kbd';
 import { SettingRow } from '../SettingRow';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { useActiveProjectEnvironment } from '../../../hooks/useActiveProjectEnvironment';
-import { areKeyboardShortcutsEnabled, isCommandPaletteShortcutEnabled } from '../../../stores/configStore';
+import { areKeyboardShortcutsEnabled, isCommandPaletteShortcutEnabled, useConfigStore } from '../../../stores/configStore';
 import { formatKeyDisplay } from '../../../utils/hotkeyUtils';
 import { resolveShortcutEnvironment } from '../../../utils/shortcutMap';
-import { giveKeyBack, restoreKey, terminalTakenKeys } from '../../../utils/terminalTakenKeys';
-import { normalizeKeyboardShortcutOverrides } from '../../../../../shared/utils/keyboardBindings';
+import { createKeyChangeQueue, giveKeyBack, restoreKey, terminalTakenKeys } from '../../../utils/terminalTakenKeys';
 import { terminalKeyPlatform, type TerminalPlatform } from '../../../../../shared/terminal/terminalKeyPolicy';
 
 const HOST_PLATFORM = { mac: 'darwin', windows: 'win32', linux: 'linux' } satisfies Record<TerminalPlatform, string>;
@@ -34,17 +33,23 @@ export function TerminalTakenKeys({ persistence, platform }: TerminalTakenKeysPr
     searchShortcutEnabled: isCommandPaletteShortcutEnabled(config),
   }), [config, projectEnvironment, platform, shortcutsEnabled]);
 
-  const save = (change: typeof giveKeyBack, id: string) => {
-    const { overrides } = normalizeKeyboardShortcutOverrides(config.keyboardShortcutOverrides);
-    void persistence.saveConfig('terminal-taken-keys', { keyboardShortcutOverrides: change(overrides, id) });
-  };
+  const { saveConfig } = persistence;
+  const saveConfigRef = useRef(saveConfig);
+  saveConfigRef.current = saveConfig;
+  // One queue for the row: a click made before the last save returned is applied on top of it.
+  const queueRef = useRef<ReturnType<typeof createKeyChangeQueue> | null>(null);
+  queueRef.current ??= createKeyChangeQueue(
+    () => useConfigStore.getState().config?.keyboardShortcutOverrides,
+    overrides => saveConfigRef.current('terminal-taken-keys', { keyboardShortcutOverrides: overrides }),
+  );
+  const save = (change: typeof giveKeyBack, id: string) => void queueRef.current?.(change, id);
 
   return (
     <SettingRow
       settingId="terminal-taken-keys"
       label="Keys Pane takes from the terminal"
       description={shortcutsEnabled
-        ? 'In a focused terminal these keys run a Pane command, while that command is available, instead of reaching the program. Every other key goes to the program. Give a key back and the program receives it; its command then has no key until you restore it.'
+        ? 'In a focused terminal these keys run a Pane command (while it is available) or a terminal action such as copy and paste, instead of reaching the program. Every other key goes to the program. Give a key back and the program receives it; its command then has no key until you restore it.'
         : 'Pane keyboard shortcuts are off in Settings › Shortcuts, so the program in a terminal receives every key except the ones listed here.'}
       saveState={persistence.saveStates['terminal-taken-keys']}
       align="start"

@@ -49,7 +49,8 @@ test('terminal shortcut inserts literal text into the focused terminal without c
   await input.focus();
   await page.keyboard.press('Meta+Alt+j');
   await expect.soft(page.locator('body')).toHaveAttribute('data-clipboard', 'keep my clipboard');
-  await expect(page.locator('body')).toHaveAttribute('data-shortcut-inputs', JSON.stringify(['input-terminal-1', 'echo "$HOME"\nnext line']));
+  // Pasted, not typed: one paste whose line break is the Return a paste sends, not a bare line feed.
+  await expect(page.locator('body')).toHaveAttribute('data-shortcut-inputs', JSON.stringify(['input-terminal-1', 'echo "$HOME"\rnext line']));
   await expect(page.locator('body')).toHaveAttribute('data-clipboard', 'keep my clipboard');
   await page.screenshot({ path: testInfo.outputPath('shortcut-terminal.png') });
 

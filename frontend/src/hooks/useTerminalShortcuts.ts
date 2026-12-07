@@ -3,7 +3,7 @@ import { useConfigStore } from '../stores/configStore';
 import type { HotkeyId } from '../../../shared/constants/keyboardShortcuts';
 import { useHotkeyStore } from '../stores/hotkeyStore';
 import { focusedTerminalPanelId } from '../utils/focusedTerminal';
-import { sendTerminalInput } from '../utils/terminalInput';
+import { pasteTextIntoTerminalPanel } from './useHostUploads';
 
 export function useTerminalShortcuts(): void {
   const config = useConfigStore((s) => s.config);
@@ -27,12 +27,14 @@ export function useTerminalShortcuts(): void {
         label: shortcut.label || `Shortcut (${shortcut.key})`,
         keys: `mod+alt+${shortcut.key}`,
         category: 'shortcuts',
-        // Only while a terminal is typed into: the text goes to that terminal,
-        // never to the clipboard, so what the person copied stays there.
+        // Only while a terminal is typed into: the text is pasted into that
+        // terminal by its own paste steps (bracketed paste, an agent's
+        // multi-line protection), never through the clipboard, so what the
+        // person copied stays there.
         enabled: () => focusedTerminalPanelId(document.activeElement) !== undefined,
         action: () => {
           const panelId = focusedTerminalPanelId(document.activeElement);
-          if (panelId) sendTerminalInput(panelId, shortcut.text);
+          if (panelId) pasteTextIntoTerminalPanel(panelId, shortcut.text);
         },
       });
       registeredIdsRef.current.push(hotkeyId);
