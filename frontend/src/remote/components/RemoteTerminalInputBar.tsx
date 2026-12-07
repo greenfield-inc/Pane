@@ -13,6 +13,7 @@ import type {
 } from '../../../../shared/types/voiceTranscription';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
+import { useHorizontalDragScroll } from '../hooks/useHorizontalDragScroll';
 
 interface RemoteTerminalInputBarProps {
   shortcuts: RemotePwaTerminalShortcut[];
@@ -68,6 +69,7 @@ export function RemoteTerminalInputBar({
   const [pending, setPending] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
+  const controlStrip = useHorizontalDragScroll<HTMLDivElement>();
 
   const enabledShortcuts = useMemo(
     () => shortcuts.filter(shortcut => shortcut.enabled !== false && shortcut.text.trim()),
@@ -141,7 +143,7 @@ export function RemoteTerminalInputBar({
   };
 
   return (
-    <div className="relative shrink-0 border-t border-border-primary bg-surface-primary p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden">
+    <div className="relative min-w-0 w-full shrink-0 border-t border-border-primary bg-surface-primary p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden">
       {showShortcuts && (
         <div className="animate-dropdown-enter-up absolute bottom-full left-2 right-2 z-40 mb-2 max-h-64 origin-bottom overflow-y-auto rounded-lg border border-border-primary bg-surface-primary shadow-dropdown">
           <div className="flex items-center justify-between border-b border-border-primary px-3 py-2">
@@ -255,12 +257,22 @@ export function RemoteTerminalInputBar({
         </button>
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div
+        ref={controlStrip.ref}
+        role="toolbar"
+        aria-label="Terminal controls"
+        onPointerDown={controlStrip.onPointerDown}
+        onPointerMove={controlStrip.onPointerMove}
+        onPointerUp={controlStrip.onPointerUp}
+        onPointerCancel={controlStrip.onPointerCancel}
+        onClickCapture={controlStrip.onClickCapture}
+        className="mt-2 flex min-w-0 max-w-full cursor-grab flex-nowrap gap-1.5 overflow-x-auto overscroll-x-contain [touch-action:pan-x] scrollbar-none active:cursor-grabbing"
+      >
         <button
           type="button"
           onClick={() => { void pasteClipboard(); }}
           disabled={disabled}
-          className="pane-press pane-press-touch flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          className="pane-press pane-press-touch flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary [touch-action:pan-x] hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
           aria-label="Paste clipboard into input"
           title="Paste"
         >
@@ -274,7 +286,7 @@ export function RemoteTerminalInputBar({
             onClick={() => sendInput(control.data)}
             disabled={disabled}
             title={control.title}
-            className="pane-press pane-press-touch h-8 shrink-0 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="pane-press pane-press-touch h-8 shrink-0 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary [touch-action:pan-x] hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             {control.label}
           </button>
@@ -284,7 +296,7 @@ export function RemoteTerminalInputBar({
           onClick={onResetTerminal}
           disabled={disabled}
           title="Clear terminal scrollback"
-          className="pane-press pane-press-touch h-8 shrink-0 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          className="pane-press pane-press-touch h-8 shrink-0 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary [touch-action:pan-x] hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
         >
           Reset
         </button>
@@ -298,7 +310,7 @@ export function RemoteTerminalInputBar({
             setShowShortcuts(next);
           }}
           disabled={disabled}
-          className="pane-press pane-press-touch flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          className="pane-press pane-press-touch flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary [touch-action:pan-x] hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Command className="h-3.5 w-3.5" />
           Shortcuts

@@ -1,7 +1,7 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { dictationPreview } from '@shared/voice/dictationMic';
 
@@ -53,7 +53,7 @@ export interface TerminalInputBarProps {
  * Return and the button both send, and sending closes the keyboard. While
  * dictating, the words heard so far show in the box, dimmed and read-only.
  * In a box under 360 pt wide the recording timer sits in the box's top-right
- * corner, so the row never overflows.
+ * corner. The action icons slide sideways when they cannot all fit; Send stays put.
  */
 export function TerminalInputBar({
   draft, onChangeDraft, onSubmit, sending = false, voice, onAttach, onPaste, onShortcuts, onCopy, onSetupVoice, onVoiceOptions, controllerShown, onToggleController, onSelectionChange, selection, disabled = false,
@@ -100,30 +100,38 @@ export function TerminalInputBar({
         style={[scaleType(styles.input, theme.uiScale), { color: previewing ? colors.textMuted : colors.text }, timerInCorner && styles.inputBesideTimer]}
       />
       <View style={styles.actions}>
-        <BoxAction testID="terminal-attach" label="Attach files" hint="Copies photos or files to the host and inserts their paths" ios="paperclip" android="attach_file" disabled={disabled} onPress={onAttach} />
-        <BoxAction testID="terminal-paste" label="Paste" hint="Pastes the clipboard at the cursor" ios="doc.on.clipboard" android="content_paste" tinted disabled={false} onPress={onPaste} />
-        <BoxAction testID="terminal-shortcuts" label="Shortcuts" hint="Inserts one of the host's shortcuts" ios="bolt" android="bolt" disabled={false} onPress={onShortcuts} />
-        <BoxAction testID="terminal-copy" label="Copy from terminal" hint="Shows recent output to copy" ios="doc.on.doc" android="content_copy" disabled={disabled} onPress={onCopy} />
-        <View style={styles.spacer} />
-        <BoxAction
-          testID="terminal-controller-toggle"
-          label={controllerShown ? 'Hide controller' : 'Show controller'}
-          hint="Shows or hides the arrow keys and scroll joystick over the terminal"
-          ios="gamecontroller"
-          android="sports_esports"
-          selected={controllerShown}
-          disabled={false}
-          onPress={onToggleController}
-        />
-        <DictationMic
-          testID="terminal-mic"
-          variant="terminal"
-          voice={voice}
-          blocked={disabled || sending}
-          onSetup={onSetupVoice}
-          onOptions={onVoiceOptions}
-          timer={timerInCorner ? 'none' : 'before'}
-        />
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          showsHorizontalScrollIndicator={false}
+          style={styles.actionScroll}
+          contentContainerStyle={styles.actionRow}
+        >
+          <BoxAction testID="terminal-attach" label="Attach files" hint="Copies photos or files to the host and inserts their paths" ios="paperclip" android="attach_file" disabled={disabled} onPress={onAttach} />
+          <BoxAction testID="terminal-paste" label="Paste" hint="Pastes the clipboard at the cursor" ios="doc.on.clipboard" android="content_paste" tinted disabled={false} onPress={onPaste} />
+          <BoxAction testID="terminal-shortcuts" label="Shortcuts" hint="Inserts one of the host's shortcuts" ios="bolt" android="bolt" disabled={false} onPress={onShortcuts} />
+          <BoxAction testID="terminal-copy" label="Copy from terminal" hint="Shows recent output to copy" ios="doc.on.doc" android="content_copy" disabled={disabled} onPress={onCopy} />
+          <BoxAction
+            testID="terminal-controller-toggle"
+            label={controllerShown ? 'Hide controller' : 'Show controller'}
+            hint="Shows or hides the arrow keys and scroll joystick over the terminal"
+            ios="gamecontroller"
+            android="sports_esports"
+            selected={controllerShown}
+            disabled={false}
+            onPress={onToggleController}
+          />
+          <DictationMic
+            testID="terminal-mic"
+            variant="terminal"
+            voice={voice}
+            blocked={disabled || sending}
+            onSetup={onSetupVoice}
+            onOptions={onVoiceOptions}
+            timer={timerInCorner ? 'none' : 'before'}
+          />
+        </ScrollView>
         <SendButton hasText={draft.trim().length > 0} sending={sending} dimmed={disabled || voiceBusy} onPress={onSubmit} />
       </View>
     </View>
@@ -224,8 +232,6 @@ function SendButton({ hasText, sending, dimmed, onPress }: { hasText: boolean; s
 const ACTION = 32;
 /** Around a 32 pt icon button: 48 tall, and as wide as the row's 2 pt gaps allow (42), toward Android's 48 dp target. */
 const TARGET_SLOP = { top: 8, bottom: 8, left: 5, right: 5 };
-const ACTION_MIN = 28;
-
 const styles = StyleSheet.create({
   box: { borderWidth: 1 },
   input: {
@@ -237,10 +243,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 19,
   },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 5, paddingBottom: 5 },
-  spacer: { flex: 1 },
-  // On a 320 pt screen the row is a few points short; the icon buttons give way, Send/Enter never does.
-  action: { width: ACTION, minWidth: ACTION_MIN, flexShrink: 1, height: ACTION, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 5, paddingBottom: 5 },
+  actionScroll: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  actionRow: { alignItems: 'center', gap: 2, flexGrow: 1 },
+  action: { width: ACTION, height: ACTION, alignItems: 'center', justifyContent: 'center' },
   cornerTimer: { position: 'absolute', top: 8, right: 6, zIndex: 1 },
   // Room for the corner timer, so the words never run under it.
   inputBesideTimer: { paddingRight: 64 },
