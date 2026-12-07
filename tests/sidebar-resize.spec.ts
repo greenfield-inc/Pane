@@ -4,7 +4,8 @@ import { projects, session } from './sidebarCompactFixture';
 
 // #1595: the resize handle's grab area covered the sidebar list's scrollbar,
 // which sits flush against the sidebar's right edge, so the scrollbar thumb
-// could not be dragged. The grab area now reaches outward only.
+// could not be dragged. The grab area now covers only the sidebar's last pixel
+// (its border on Layers) and reaches outward from there.
 
 // Headless Chromium hides scrollbars by default, leaving nothing to grab; keep them.
 const test = base.extend<object, object>({
@@ -48,7 +49,7 @@ async function drag(page: Page, x: number, y: number, dx: number) {
 }
 
 test.describe('sidebar resize handle', () => {
-  for (const theme of ['night-owl', 'light']) {
+  for (const theme of ['night-owl', 'light', 'dusk']) {
     for (const { width, scrollbarWidth, label } of [
       { width: 352, scrollbarWidth: undefined, label: 'app scrollbar' },
       { width: 220, scrollbarWidth: 17, label: 'classic scrollbar' },
@@ -75,10 +76,19 @@ test.describe('sidebar resize handle', () => {
         expect(await sidebarWidth(sidebar)).toBe(width);
         await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
-        // The edge still resizes, keeping the grab offset: from just outside the sidebar, and on its border.
+        // The handle starts on the sidebar's last pixel, and the main area keeps its place one frame gap past the edge.
         const edge = (await sidebar.boundingBox())!.x + width;
         const handle = page.getByTestId('sidebar-resize-handle');
         await expect(handle).toHaveCSS('cursor', 'col-resize');
+        expect(Math.round((await handle.boundingBox())!.x)).toBe(edge - 1);
+        const layout = await handle.evaluate((el) => {
+          const main = el.parentElement!.nextElementSibling!;
+          const frame = el.closest('.pane-main-layout')!;
+          return { mainLeft: main.getBoundingClientRect().left, gap: parseFloat(getComputedStyle(frame).columnGap) || 0 };
+        });
+        expect(Math.round(layout.mainLeft)).toBe(edge + layout.gap);
+
+        // The edge still resizes, keeping the grab offset: from just outside the sidebar, and on its last pixel.
         await drag(page, edge + 4, 300, 40);
         await expect.poll(() => sidebarWidth(sidebar)).toBe(width + 40);
         await drag(page, edge + 40 - 1, 300, -30);
