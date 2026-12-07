@@ -186,6 +186,8 @@ runpane pr list [--pane <id>] [--json] [--pane-dir <path>]
 
 `runpane install client` downloads the selected Pane desktop artifact and installs, opens, or launches it for the current platform.
 
+On macOS the client default is a `dmg`, which only opens in Finder: Pane is installed once a person drags it into Applications. `runpane install` cannot tell when that happens, so it exits 1 with code `ERR_RUNPANE_INSTALL_UNFINISHED`, a message saying the install was not done (`launched-installer`) and `/Applications/Pane.app` is unchanged, and a `next` step. A remote or headless Mac (for example through `runpane workspace <mac> exec`) should use `--format zip`, which installs into `~/Applications` without help.
+
 `runpane install daemon` downloads or installs Pane, resolves a stable Pane executable path, and spawns `<pane executable> --remote-setup <forwarded remote setup args>`.
 
 The wrapper must stream Pane stdout/stderr without reformatting because `pane --remote-setup` prints the one-time `pane-remote://...` connection code.
@@ -195,6 +197,8 @@ The wrapper must stream Pane stdout/stderr without reformatting because `pane --
 `runpane version` prints only wrapper package metadata and does not contact, launch, or focus the Pane app or daemon.
 
 `runpane doctor` opens with Pane's intro ("For people" and "For agents", the sentence about reaching the person following the Approvals setting) and the working rules (Session, Pane, Tab, Scratch), also in `--json` as `intro` and `workspaceRules`. It then checks platform support, release metadata reachability, download URL selection, installed Pane detection, daemon reachability, every `runpane` on `PATH` against the Pane-managed CLI, and remote-daemon hints. `--fix` updates npm installs of `runpane` older than the Pane-managed CLI to its version and never removes a file. Add `--json` for a machine-readable report that agents should run before mutating Pane state. Installed app version detection must be best-effort and must not launch, focus, or configure Pane; macOS wrappers read app bundle metadata instead of executing `Pane --version`.
+
+`runpane doctor` asks GitHub's releases API at most once an hour per Pane directory: the last good release lookup is kept in `<pane-dir>/runpane/release-cache.json`, and `release.cached` and `release.fetchedAt` say when it came from there. When `GH_TOKEN` or `GITHUB_TOKEN` is set, it is sent as a bearer token, so lookups count against that account's rate limit instead of the 60 an hour GitHub gives an unauthenticated address; it is never printed. A lookup that fails (a rate limit, an outage, no network) never makes the top-level `ok` false: `release` gets `severity: "warning"`, a `code`, an `error` and a `next` step. A cached answer younger than a day still reports `ok: true` (`RUNPANE_RELEASE_CHECK_CACHED`); with none, `release.ok` is false (`RUNPANE_RELEASE_CHECK_FAILED`). The top-level `ok`, and the exit code, follow platform support, daemon reachability and remote setup.
 
 `runpane daemon repair` rewrites and restarts only the managed remote-daemon launcher/service. It never creates pairing credentials, changes tunnels, or downloads Pane; doctor only recommends it and never runs it automatically.
 
@@ -252,7 +256,7 @@ When running from WSL while Pane is installed on Windows, a Linux-installed runp
 
 `runpane watch` waits for agent, Pane, panel, and PR events from the daemon journal without polling. `--follow` keeps watching with defaults tuned for an agent watching unattended (quiet, batched, and it ends itself after 3 hours with nothing happening); individual duration flags override these defaults. Cadence requires a named follow consumer; `--follow --since <generation>` has no consumer name and bypasses settling and batching. `--until-event` waits for one event worth waking for, prints it immediately without follow settling or batching, and exits 0. The defaults are listed in the contract under defaults.watch.
 
-A watch releases its pending slot when its client socket or named pipe disconnects. Re-arming the same named cursor takes over the previous request; the superseded watcher exits with a WATCH ERROR instead of competing for the cursor. Anonymous concurrent watchers retain the eight-wait limit. Each request also has a 125-second lease (slightly longer than the maximum 120-second long poll), so an abandoned request is reclaimed even if no disconnect arrives.
+A watch releases its pending slot when its client socket or named pipe disconnects. Re-arming the same named cursor takes over the previous request; the superseded watcher exits with a WATCH ERROR instead of competing for the cursor. Each runpane process sends one `owner` token with every request on its named cursor, so its own retries and reconnects replace its earlier wait quietly (`ERR_WORKSPACE_WATCH_REPLACED`, which runpane re-arms without printing anything); only a different watcher supersedes it (`ERR_WORKSPACE_WATCH_SUPERSEDED`). Anonymous concurrent watchers retain the eight-wait limit. Each request also has a 125-second lease (slightly longer than the maximum 120-second long poll), so an abandoned request is reclaimed even if no disconnect arrives.
 
 The desktop app treats one consumer name specially: while a `runpane watch --as dictate` request is in flight, and for 30 seconds after the last one ends, Pane skips its own "needs your input" and "finished" desktop notifications, because [Dictate](https://github.com/parsakhaz/open-dictate) shows those events on its pill. A Claude prompt or chat-tab question in one of this computer's tabs shows there as that tab needing input, so Pane sends no approval notification for it; every other approval still notifies from Pane. When that watcher stops, Pane's notifications come back. The CLI's flags and output are unchanged.
 
@@ -534,7 +538,7 @@ runpane secrets request --project <project> --name <name> --title <text> --reaso
 runpane secrets lease <name>... --project <project> [--reason <text>] [--json] [--pane-dir <path>]
 runpane secrets lease end --id <lease-id> --yes [--json] [--pane-dir <path>]
 runpane devices list [--json] [--pane-dir <path>]
-runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]
+runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]
 runpane devices screenshot [--platform <ios|android>] [--json] [--pane-dir <path>]
 runpane devices act [--platform <ios|android>] [--json] [--pane-dir <path>] -- <command>
 runpane devices run [--platform <ios|android>] [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>

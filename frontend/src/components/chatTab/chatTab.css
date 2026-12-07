@@ -126,6 +126,9 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
    truncate; attach and send never shrink. */
 .chat-anchor { display:flex; min-width:0; flex:0 1 auto; }
 .chat-anchor-mode { flex-shrink:100; }
+/* "…" (the status bar's items) follows the mic: an icon button that never shrinks. A row with no room
+   for it shows it on the status line instead (statusMenuFitsRow). */
+.chat-anchor-status { flex:0 0 auto; }
 .chat-composer-actions .chat-icon,.chat-composer-actions .chat-send,.chat-risk { flex-shrink:0; }
 /* A window dragged very narrow (QA of D-120): the row keeps send and drops the rest rather than
    squeezing controls on top of each other. Settings come back once the column is wider. */

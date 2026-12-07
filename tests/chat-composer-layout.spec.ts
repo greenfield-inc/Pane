@@ -68,6 +68,31 @@ for (const working of [false, true]) for (const width of [120, 150, 170, 200, 24
   });
 }
 
+// "…" (the status bar's items) follows the mic on the row: with it and the mic there, nothing overlaps or leaves the box.
+for (const working of [false, true]) for (const width of [300, 360, 440, 520, 640]) {
+  test(`the row with the mic and "…" stays inside a ${width}px column${working ? ' while the agent works' : ''}`, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
+    await open(page, `width=${width}&labels=long&dictation=key${working ? '&working=1' : ''}`, working ? 'Stop agent turn' : 'Send message');
+    const composer = await page.locator('.chat-composer').boundingBox();
+    if (!composer) throw new Error('No composer');
+    const row = await page.locator('.chat-composer-actions').evaluate(element => ({ scroll: element.scrollWidth, client: element.clientWidth }));
+    expect(row.scroll, 'the row does not overflow').toBeLessThanOrEqual(row.client);
+    const controls = await rowControls(page);
+    const names = controls.map(control => control.name);
+    expect(names).toContain('Dictate');
+    // A wide enough row shows "…" right after the mic; a narrower one drops it first.
+    if (width >= 440) expect(names.indexOf('Choose what the status bar shows')).toBe(names.indexOf('Dictate') + 1);
+    for (const control of controls) {
+      expect(control.x, `${control.name} starts inside`).toBeGreaterThanOrEqual(composer.x);
+      expect(control.x + control.width, `${control.name} ends inside`).toBeLessThanOrEqual(composer.x + composer.width + 0.5);
+      expect(Math.abs(control.y - controls[0].y), `${control.name} is on the one row`).toBeLessThan(composer.height / 2);
+    }
+    for (const [index, a] of controls.entries()) for (const b of controls.slice(index + 1)) {
+      expect(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5, `${a.name} and ${b.name} do not overlap`).toBe(true);
+    }
+  });
+}
+
 test('Codex Full access keeps its marker on the phone row (F-17)', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
   await open(page, 'width=390&labels=opus&mode=agent-full-access');

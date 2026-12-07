@@ -7,13 +7,14 @@ import type { ParsedArgs } from './commands';
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import { invokeDaemon, PaneDaemonClientError, resolvePaneDirectory } from './daemonClient';
 import { describeFailure, RunpaneError, type RunpaneFailure } from './errors';
-import { assertUpdateOptions, preflightUpdate, updateHostSchema, type UpdatePreflight } from './updatePreflight';
+import { assertUpdateOptions, preflightUpdate, readUpdateHost, UPDATE_HOST_UNSUPPORTED, updateHostSchema, type UpdatePreflight } from './updatePreflight';
 import { stageUpdateRuntime } from './updateRuntime';
 import { checkUpdateSupervisor, startUpdateSupervisor, removeUpdateSupervisor } from './updateSupervisor';
 import { assertUpdateQuiescence, claimUpdateLock, releaseUpdateLock, executeUpdate, readUpdateJournal, updateEnded, updateLockReleasable, UPDATE_ID_PATTERN, waitForUpdateCaller, writeUpdateJson } from './updateOperation';
 import { activateManagedCli, runNpm, stageCliPackage, stageUpdateCode, type StagedCli } from './updatePackage';
 import { identifyPythonCli, stagePythonCli, installPythonCli } from './updatePython';
 import { stageApp, installStagedApp, type StagedApp } from './updateArtifacts';
+import { pruneReplacedUpdates } from './updateRetention';
 
 const preflightSchema = boundary.object({
   machine: boundary.nonEmptyString, paneDir: boundary.nonEmptyString,
@@ -54,6 +55,8 @@ export async function runUpdate(parsed: ParsedArgs): Promise<number> {
   } catch (error) {
     // A pinned release or a named --pane-path is the caller's request; the in-app updater installs only the latest release into the running Pane.
     if (parsed.dryRun || parsed.updateScope === 'cli' || parsed.paneVersion !== 'latest' || parsed.panePath) throw error;
+    // The in-app handoff is newer than runpane:update:host, so a Pane without one has neither.
+    if (error instanceof RunpaneError && error.code === UPDATE_HOST_UNSUPPORTED) throw error;
     return updateInApp(parsed, paneDir, describeFailure(error));
   }
   if (parsed.dryRun) { console.log(JSON.stringify({ preflight, changed: false }, null, 2)); return 0; }
@@ -121,6 +124,12 @@ async function updateInApp(parsed: ParsedArgs, paneDir: string, refusal: Runpane
     if (error instanceof PaneDaemonClientError && error.connectionFailure) throw error;
     const failure = describeFailure(error);
     if (failure.code !== 'ERR_UNKNOWN_CHANNEL') throw new RunpaneError(failure.code, `${failure.message} The independent update had already refused this host: ${refusal.message}`, failure.next);
+    // Preflight can refuse before it asks for the host (no standalone Node), so ask now:
+    // a Pane that predates runpane update entirely gets the same error as from preflight.
+    try { await readUpdateHost(paneDir, 10_000); } catch (probe) {
+      if (probe instanceof RunpaneError && probe.code === UPDATE_HOST_UNSUPPORTED) throw probe;
+      // Any other answer means only the handoff is missing.
+    }
     throw new RunpaneError('ERR_UPDATE_IN_APP_UNAVAILABLE', `Updating from runpane is unsupported by this Pane: it is older than the in-app update handoff, and the independent update refused this host (${refusal.message}).`, 'Open Pane, go to Settings, and click Update. Then runpane update works directly next time.');
   }
   // Pane rewrites its managed copy of the CLI at startup, so the new app brings
@@ -304,9 +313,19 @@ export async function runUpdateHelper(directory: string, artifacts: UpdateArtifa
     return {};
   } });
   if (updateEnded(result)) {
-    // A new operation gets its own directory, so this journal and snapshot stay.
+    // A new operation gets its own directory; this journal and snapshot stay until a later update completes.
     if (updateLockReleasable(result)) for (const lock of [preflight.lockDirectory, ...preflight.additionalLockDirectories]) releaseUpdateLock(lock, id);
     try { removeUpdateSupervisor(id); } catch { /* terminal journal prevents another execution */ }
+  }
+  if (result.phase === 'complete') {
+    // A completed update replaces every earlier operation's snapshot and app copy.
+    try {
+      const pruned = pruneReplacedUpdates(preflight.paneDir);
+      for (const removed of pruned.removed) console.error(`Removed ${removed}: a newer update completed.`);
+      for (const failure of pruned.failed) console.error(`Could not remove ${failure.path} (${failure.error}); runpane machine cleanup --kind update-snapshot --yes retries it.`);
+    } catch (error) {
+      console.error(`Could not prune earlier updates: ${error instanceof Error ? error.message : String(error)}. runpane machine cleanup --kind update-snapshot --yes retries it.`);
+    }
   }
   return result.phase === 'complete' ? 0 : 1;
 }
