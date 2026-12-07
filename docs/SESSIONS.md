@@ -1,10 +1,8 @@
 # Sessions
 
 Sessions are named, ongoing Pane Chats where work intent lives. Each Session
-opens one chat, and its sidebar row can expand to show associated Panes. The
-**Overview** tab beside the chat keeps the Session name, associated Panes, and
-recent activity together while the chat remains the focused work surface. A tab
-shares its parent Pane's worktree.
+opens as just its chat, and its sidebar row can expand to show associated
+Panes. A tab shares its parent Pane's worktree.
 
 In the sidebar, `+` opens an agent picker, an optional Session name field, and
 an optional "What is this Session for?" field that becomes the Session's goal.
@@ -12,7 +10,7 @@ Pane remembers the chosen agent as the default for future Sessions while
 existing Sessions keep their own agent. A blank name starts as `New chat` or
 `New chat 2`, and the Session agent renames it once, in 3 to 5 words, when it
 replies to your first task. A name you type or set later is kept. Each new Session opens as one Pane
-Chat and can be renamed later from its Overview. Expand a Session to see
+Chat and can be renamed later from its ⋯ menu. Expand a Session to see
 its associated Panes and open any Pane in its existing sidebar view.
 
 With [chat tabs](CHAT_TABS.md) on (Settings → AI & Agents → Chat tabs), a new
@@ -26,7 +24,7 @@ starts stay terminal tabs. Agent Farm's standard resume template
 (`{command} --resume {sessionId}`, which the dialog saves) doesn't stop a chat,
 since a chat reopens through ACP. Sessions that resume or promote a terminal
 conversation, run in WSL, or use a truly custom resume command or a wrapper
-launch keep their terminal, and the Session's overview says why. A
+launch keep their terminal, and `runpane sessions overview` says why. A
 Session keeps the kind of tab it started with.
 A Session already running in a terminal can move to chat with
 **Switch to chat…** in the Session's right-click menu, which switches every
@@ -732,25 +730,28 @@ until its agent works again. The row under the Inbox counts the hidden Panes
 ("3 running · 1 idle") and **Show all** lists every Pane. Pinned rows are
 unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
-Every Session opens with a split view: the conversation on the left and, on
-the right, the **Overview** tab first, before any page, file or browser tab
-opened beside the chat. A Session with no split yet gets one; an existing
-right split gains Overview as its leftmost tab and keeps the tab that was
-selected there. Overview can be dragged like any tab and stays where you put
-it on this computer, but it has no close button. **To-dos** comes right after
-it, the same kind of permanent tab: the to-dos this Session asked for, with an
-amber count while one of their approvals waits on you (see
-[In a Session](TODOS.md#in-a-session)). A `pane://open?session=` link
-opens the Session with Overview selected. When the Session
-folder holds a status page at `session/index.html` (an orchestrator renders it
-there from a status JSON with the `orchestrate-sessions` skill's bundled
-renderer), Overview shows that page under a header with the Session name, Rename,
-**Open as a browser tab** (the page in a browser tab beside chat, in the tab
-already showing it) and **Show Session details** (the record described next). Pane checks for
-the page each time the Session refreshes. Links in the page to
-`pane://open?pane=<id>&panel=<id>` open that tab and show its oldest waiting
-question in Approvals, as Open in Pane does; other links open as a browser tab beside chat. A client connected to
-a remote host shows the record only. Without a page, Overview shows the
+A Session opens as just its chat. Pane opens no tab beside it by itself: a
+split appears when you open something there, an agent opens a page for you, or
+an approval needs you. **To-dos** opens beside the chat when you choose it in
+the tab strip's **+** menu or click a to-do in the right sidebar: the to-dos
+this Session asked for, with an amber count while one of their approvals waits
+on you (see [In a Session](TODOS.md#in-a-session)). It drags and closes like
+any tab. Layouts saved while Sessions had an Overview tab open without it, and
+without the To-dos tab Pane had put beside it; their other tabs stay, and a
+split left empty collapses. A `pane://open?session=` link opens the Session on
+its chat.
+
+When the Session folder holds a status page at `session/index.html` (an
+orchestrator renders it there from a status JSON with the `orchestrate-sessions`
+skill's bundled renderer), the Session's ⋯ menu has **Open status page**: it
+opens the page as a browser tab beside the chat, or brings back the tab already
+showing it. Links in the page to `pane://open?pane=<id>&panel=<id>` open that
+tab and show its oldest waiting question in Approvals, as Open in Pane does. A
+client connected to a remote host doesn't have the item.
+
+A to-do's split still has its Session's **Overview**
+([To-dos](TODOS.md)): the status page when there is one, with **Show Session
+details** for the record, else the record itself. The record shows the
 Session's blockers, goal, next step, and decisions when they are set, then its
 Panes and recent activity. Each Pane card lists the Session's tabs in that Pane
 with their type icons: every tab when the Pane is linked whole, with Files and
@@ -759,8 +760,10 @@ it; Files and Changes open in the Pane's inspector. A Pane on another saved
 machine ([workers on another machine](RUNPANE_WORKSPACES.md#workers-on-another-machine-join-your-session))
 shows "On <machine>" with its tabs' states as that machine reports them, or
 "unreachable" when it doesn't answer, or "needs a Pane update" when its Pane is
-too old to report here; its card is read-only and opens from All machines. Agent state changes stay out
-of Activity; the status dot shows them. The right sidebar has Files and
+too old to report here; its card is read-only and opens from All machines. Agent
+state changes stay out of Activity; the status dot shows them.
+
+The right sidebar has Files and
 Changes tabs. Files browses the Session workspace.
 Changes summarizes the Session's Panes and opens a Pane for detailed review. The upper-right sidebar
 button shows or hides the selected tab. A single Session uses two rows at the
@@ -773,13 +776,14 @@ restores its tab.
 
 ![Two-row Session header in Walnut](screenshots/two-row-header-walnut.png)
 
-Right-click a Session, or use its ⋯ button, to archive it. Archiving a
-Session also archives every Pane associated with it, removing their
-worktrees. When a Pane has work in progress (an agent working or waiting for
-an answer, text typed but not sent, unsaved edits, or uncommitted or unpushed
-work in its worktree), Pane first lists those Panes and asks: Keep them open
-archives the Session and the rest, Archive all archives them too, Cancel
-changes nothing. With none, it archives without asking. An "Archived · Undo"
+Right-click a Session, or use its ⋯ button, to archive it. Pane asks first.
+When the Session has Panes, **Session only** archives just the Session and its
+Panes stay open under their projects; **Archive both** (**Archive all** for
+several Panes) archives the Panes too, removing their Pane-created worktrees.
+When some Panes have work in progress (an agent mid-turn or waiting, unsent
+input, uncommitted or unpushed work), the dialog lists them with the reason and
+also offers Keep them open, which archives the Session and the rest. Cancel
+changes nothing. An "Archived · Undo"
 toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps
@@ -1220,8 +1224,8 @@ In a to-do's own Session, `runpane todos archive T-n` after the person's
 Accept archives its Panes with the same checks:
 
 - It keeps one status document at `session/index.html` in the Session folder,
-  updated in place, which the Session's Overview tab shows (it never opens it
-  as a tab), and links plans, PRs, mock-ups and reports from it. It opens a page beside the
+  updated in place, which the person opens with **Open status page** in the
+  Session's ⋯ menu (the orchestrator never opens it as a tab), and links plans, PRs, mock-ups and reports from it. It opens a page beside the
   person only when they need to look at it now, and closes it once that's
   done.
 - It closes tabs it opened once they no longer matter, with

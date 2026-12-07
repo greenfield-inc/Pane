@@ -12,7 +12,7 @@ declare global {
   }
 }
 
-// T-23 (D-440, option 1), renderer only with fixture Sessions and to-dos: a To-dos tab next to Overview in a
+// T-23 (D-440, option 1), renderer only with fixture Sessions and to-dos: a To-dos tab beside the chat in a
 // Session's split, its list in the To-dos screen's groups, a to-do opened in the tab and back, an approval
 // answered from its row, the empty state and a 1000 px window. Stills go to SESSION_TODOS_SHOTS_DIR when set.
 const SHOTS = process.env.SESSION_TODOS_SHOTS_DIR;
@@ -171,14 +171,19 @@ async function open(page: Page, { dark = false, width = 1440, session = BILLING,
   await expect(page.locator(`[data-session-content-id="${session}"]`)).toBeVisible({ timeout: 15_000 });
 }
 
-const todosTab = (page: Page) => page.getByRole('tab', { name: /^To-dos/ });
+const todosTab = (page: Page) => page.locator('[data-panel-group-id]').getByRole('tab', { name: /^To-dos/ });
 const rowOf = (page: Page, number: number) => page.locator(`[data-testid="session-todo-row"][data-todo="${number}"]`);
 const group = (page: Page, key: string) => page.locator(`[data-testid="session-todos-group"][data-group="${key}"]`);
 const shownRows = (page: Page) => page.getByTestId('session-todo-row').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('data-todo'))));
 const selectedRow = (page: Page) => page.locator('[data-testid="session-todo-row"][data-selected]');
 
+/** To-dos opens from the tab strip's + menu, or comes forward when it is already a tab. */
 async function showTodos(page: Page) {
-  await todosTab(page).click();
+  if (await todosTab(page).count()) await todosTab(page).click();
+  else {
+    await page.locator('.pane-chat-shell').getByRole('button', { name: 'Add tool', exact: true }).first().click();
+    await page.getByRole('menu').getByRole('menuitem', { name: 'To-dos' }).click();
+  }
   await expect(page.getByTestId('session-todos-tab')).toBeVisible();
 }
 
@@ -192,14 +197,13 @@ async function still(page: Page, name: string) {
 for (const dark of [false, true]) {
   const theme = dark ? 'dark' : 'light';
 
-  test(`the To-dos tab sits after Overview and lists the Session's to-dos in groups, Snoozed and Done this week folded (${theme})`, async ({ page }) => {
+  test(`the To-dos tab opens beside the chat and lists the Session's to-dos in groups, Snoozed and Done this week folded (${theme})`, async ({ page }) => {
     await open(page, { dark });
-    const tabs = page.locator('[data-panel-group-id]').filter({ has: page.getByRole('tab', { name: 'Overview' }) }).getByRole('tab');
-    await expect.poll(() => tabs.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(['Overview', 'To-dos, 1 waiting on you']);
+    await expect(todosTab(page)).toHaveCount(0);
+    await showTodos(page);
     // T-15's question waits on you: the tab's amber count, counted once.
     await expect(todosTab(page)).toHaveAccessibleName('To-dos, 1 waiting on you');
-    await expect(todosTab(page).locator('xpath=..').getByTestId('panel-tab-badge')).toHaveText('1');
-    await showTodos(page);
+    await expect(page.locator('[data-panel-group-id]').getByTestId('panel-tab-badge')).toHaveText('1');
     await expect(page.getByTestId('session-todos-open-count')).toHaveText('· 4 open');
     await expect(page.getByTestId('session-todos-group')).toHaveText([/Waiting on you\s*1/, /Working\s*2/, /Idle\s*1/, /Snoozed\s*1/, /Done this week\s*3/]);
     await expect(group(page, 'status:snoozed')).toHaveAttribute('data-folded', 'true');
@@ -257,10 +261,11 @@ for (const dark of [false, true]) {
     await expect(pageView).toHaveAttribute('data-todo', '16');
     await page.getByTestId('todo-page-back').click();
     await expect(selectedRow(page)).toHaveAttribute('data-todo', '16');
-    // The tab keeps where it was while another tab shows.
+    // The To-dos tab keeps where it was after it closes.
     await rowOf(page, 18).click();
     await expect(pageView).toHaveAttribute('data-todo', '18');
-    await page.getByRole('tab', { name: 'Overview' }).click();
+    await page.getByRole('button', { name: 'Close To-dos' }).click();
+    await expect(todosTab(page)).toHaveCount(0);
     await showTodos(page);
     await expect(pageView).toHaveAttribute('data-todo', '18');
   });
@@ -297,8 +302,8 @@ for (const dark of [false, true]) {
 
   test(`a Session with no to-dos says so and offers New to-do (${theme})`, async ({ page }) => {
     await open(page, { dark, session: DOCS });
-    await expect(todosTab(page)).toHaveAccessibleName('To-dos');
     await showTodos(page);
+    await expect(todosTab(page)).toHaveAccessibleName('To-dos');
     await expect(page.getByTestId('session-todos-empty')).toContainText('No to-dos in this Session yet');
     await still(page, `option1-empty-${theme}`);
     await page.getByTestId('session-todos-empty-new').click();
@@ -392,8 +397,7 @@ for (const dark of [false, true]) {
 
 test('a to-do clicked in the sidebar opens in the split\'s To-dos tab', async ({ page }) => {
   await open(page);
-  // The split shows Overview, so the click has to bring To-dos forward.
-  await page.getByRole('tab', { name: 'Overview' }).click();
+  // Nothing is beside the chat, so the click has to open To-dos there.
   await showSidebarTodos(page);
   await sidebarRow(page, 14).click();
   await expect(page.getByTestId('todo-page')).toHaveAttribute('data-todo', '14');
@@ -454,6 +458,7 @@ test('switching this window to another computer shows that computer\'s to-dos in
 
 test('another computer\'s approval on its own T-14 counts neither in the badges nor in the pager here', async ({ page }) => {
   await open(page, { notify: bothMachines(), devbox: true });
+  await showTodos(page);
   await expect(todosTab(page)).toHaveAccessibleName('To-dos, 1 waiting on you');
   await showSidebarTodos(page);
   await expect(sidebarTodosTab(page)).toHaveAccessibleName('To-dos, 1 waiting on you');

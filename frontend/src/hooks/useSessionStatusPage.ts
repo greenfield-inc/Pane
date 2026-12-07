@@ -6,15 +6,15 @@ import { useConfigStore } from '../stores/configStore';
 const SESSION_STATUS_PAGE = 'session/index.html';
 
 /**
- * The file URL of the Session's status page, or null while it has none. Rechecks when
- * the Session overview changes (each refresh). A client of a remote host reads host files
- * only through a browser tab's grant, so it shows no page here.
+ * The file URL of the Session's status page, or null while it has none or there is no Session
+ * to look in. Rechecks when the Session or its overview changes (each refresh). A client of a
+ * remote host reads host files only through a browser tab's grant, so it shows no page here.
  */
-export function useSessionStatusPage(folderSessionId: string, recheck: OrchestrationSessionOverview | null): string | null {
+export function useSessionStatusPage(folderSessionId: string | undefined, recheck: OrchestrationSessionOverview | null): string | null {
   const remote = useConfigStore(state => state.config?.remoteDaemon?.client.mode === 'remote');
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (remote) {
+    if (remote || folderSessionId === undefined) {
       setUrl(null);
       return;
     }

@@ -226,11 +226,6 @@ export function placePanelInSplit(root: PanelLayoutNode, panelId: string, activa
     : splitGroup(root, primary.id, panelId, 'row', true);
 }
 
-/** The id of a Session's Overview tab, which has no panel record: Pane draws it, so it never closes. */
-export function sessionOverviewTabId(sessionId: string): string {
-  return `session-overview:${sessionId}`;
-}
-
 /**
  * Put a tab first in the right split (the top group of the last column of a side-by-side
  * root), keeping the tab selected there; with no right split, open one beside the primary
@@ -252,26 +247,25 @@ export function placeLeadingSideTab(root: PanelLayoutNode, panelId: string, besi
   return insert(root);
 }
 
-/** A Session's To-dos tab (T-23): a permanent tab after its Overview, with no panel record either. */
+/** A Session's To-dos tab (T-23), which has no panel record: Pane draws it. */
 export function sessionTodosTabId(sessionId: string): string {
   return `session-todos:${sessionId}`;
 }
 
 /**
- * Put a tab right after `afterId`, in that tab's group, keeping the tab selected there. A tab already in
- * the layout stays where the person put it; without `afterId` in the layout, nothing changes.
+ * A layout saved while Sessions had an Overview tab, without it. Pane put the To-dos tab beside it by
+ * itself, so that goes too; every other tab stays, and a split left empty collapses. To-dos in a
+ * layout without an Overview is one the person opened, and stays.
  */
-export function placeTabAfter(root: PanelLayoutNode, panelId: string, afterId: string): PanelLayoutNode {
-  if (allPanelIds(root).includes(panelId)) return root;
-  const host = findGroupContainingPanel(root, afterId);
-  if (!host) return root;
-  const insert = (node: PanelLayoutNode): PanelLayoutNode => {
-    if (node.type !== 'group') return { ...node, children: node.children.map(insert) };
-    if (node.id !== host.id) return node;
-    const at = node.panelIds.indexOf(afterId) + 1;
-    return { ...node, panelIds: [...node.panelIds.slice(0, at), panelId, ...node.panelIds.slice(at)] };
-  };
-  return insert(root);
+export function dropSessionOverview(layout: SessionPanelLayout, sessionId: string, chatId: string): SessionPanelLayout {
+  const overviewId = `session-overview:${sessionId}`;
+  if (!allPanelIds(layout.root).includes(overviewId)) return layout;
+  const withoutOverview = removePanelFromLayout(layout.root, overviewId);
+  const root = withoutOverview && removePanelFromLayout(withoutOverview, sessionTodosTabId(sessionId));
+  if (!root) return createSingleGroupLayout([chatId], chatId);
+  // A side maximized for its Overview or To-dos must not open over the chat; the chat's own maximize holds while there is a split.
+  const chatZoomed = root.type === 'split' && findGroupContainingPanel(root, chatId)?.id === layout.zoomedGroupId;
+  return { ...layout, root, zoomedGroupId: chatZoomed ? layout.zoomedGroupId : null };
 }
 
 /**

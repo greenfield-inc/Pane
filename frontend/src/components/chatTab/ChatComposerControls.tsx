@@ -1,16 +1,11 @@
 import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Check, ChevronDown, FilePen, Hand, ListTodo, Shield, ShieldOff, Sparkles, type LucideIcon } from 'lucide-react';
+import { Check, ShieldOff } from 'lucide-react';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { Dropdown } from '../ui/Dropdown';
 import { Toggle } from '../ui/Toggle';
 import { choiceName, isRiskyMode, modelSummary, onOffValues, paneFullAccessOn, phoneSettingsOrder, triggerLabels, type ComposerControls } from '../../../../shared/chatComposerControls';
 
 type Configure = (id: string, value: string) => void;
-
-/** Icons for common permission modes; a mode that never asks shows the open shield, any other the plain one. */
-const MODE_ICONS = new Map<string, LucideIcon>([
-  ['default', Hand], ['read-only', Hand], ['acceptEdits', FilePen], ['plan', ListTodo], ['auto', Sparkles], ['agent', Sparkles],
-]);
 
 /**
  * The setting that lets the agent act without asking right now: a mode that never asks, or
@@ -21,16 +16,15 @@ export function riskySetting(arranged: ComposerControls): AgentChatConfigOption 
 }
 
 /**
- * The permission mode, as a quiet chip that opens the mode list; amber for a mode that never asks
- * (D-267), and while Pane's Full access is on (`risky`).
+ * The permission mode's name, which opens the mode list; amber with an open shield for a mode that
+ * never asks (D-267), and while Pane's Full access is on (`risky`).
  */
 export function ChatModeChip({ control, risky, disabled, configure }: { control: AgentChatConfigOption; risky: boolean; disabled: boolean; configure: Configure }) {
-  const Icon = isRiskyMode(control) ? ShieldOff : MODE_ICONS.get(control.currentValue) ?? Shield;
-  return <Dropdown className="chat-anchor chat-anchor-mode" position="top-left" width="md" selectedId={control.currentValue} selectedMark="check" menuLabel={control.name}
+  return <Dropdown className="chat-anchor chat-anchor-mode" position="top-right" width="md" selectedId={control.currentValue} selectedMark="check" menuLabel={control.name}
     items={control.options.map(option => ({ id: option.value, label: option.name, onClick: () => { if (option.value !== control.currentValue) configure(control.id, option.value); } }))}
-    trigger={<button type="button" disabled={disabled} title={`${control.name}: ${choiceName(control)}`} className="chat-chip" data-tone={risky ? 'warning' : undefined}>
-      <Icon className="chat-chip-icon" aria-hidden />
-      <span className="sr-only">{control.name}: </span><span className="chat-chip-label">{choiceName(control)}</span>
+    trigger={<button type="button" disabled={disabled} title={`${control.name}: ${choiceName(control)}`} className="chat-chip chat-mode" data-tone={risky ? 'warning' : undefined}>
+      {risky && <ShieldOff className="chat-chip-icon" aria-hidden />}
+      <span className="sr-only">{control.name}: {choiceName(control)}</span><span className="chat-chip-label" aria-hidden>{choiceName(control)}</span>
     </button>} />;
 }
 
@@ -59,16 +53,23 @@ function Field({ control, disabled, configure }: { control: AgentChatConfigOptio
   </label>;
 }
 
+/** The model, then its effort muted: "Opus 5.5 Medium", read out as "Model and options: Opus 5.5 · Medium". */
+function ModelName({ arranged }: { arranged: ComposerControls }) {
+  const summary = modelSummary(arranged);
+  const { model, effort } = triggerLabels(arranged);
+  return <>
+    <span className="sr-only">Model and options: {summary}</span>
+    {(model || !effort) && <span className="chat-model-name" aria-hidden>{model ?? summary}</span>}
+    {effort && <span className="chat-model-effort" aria-hidden>{effort}</span>}
+  </>;
+}
+
 /** Model and effort on one button; its menu also holds the agent's other settings, each under its own name. */
 export function ChatModelMenu({ arranged, disabled, configure }: { arranged: ComposerControls; disabled: boolean; configure: Configure }) {
   const primary = [arranged.model, arranged.effort].flatMap(control => control ? [control] : []);
   if (!primary.length && !arranged.more.length) return null;
-  const summary = modelSummary(arranged);
   return <Dropdown className="chat-anchor" position="top-right" width="lg" items={[]} formLabel="Model and options"
-    trigger={<button type="button" disabled={disabled} title={summary} className="chat-chip chat-model">
-      <span className="sr-only">Model and options: </span><span className="chat-chip-label">{summary}</span>
-      <ChevronDown className="chat-chip-chevron" aria-hidden />
-    </button>}
+    trigger={<button type="button" disabled={disabled} title={modelSummary(arranged)} className="chat-chip chat-model"><ModelName arranged={arranged} /></button>}
     footer={<div className="chat-fields" onKeyDown={stayInFields}>
       {primary.map(control => <Field key={control.id} control={control} disabled={disabled} configure={configure} />)}
       {!!primary.length && !!arranged.more.length && <hr className="chat-fields-rule" />}
@@ -92,22 +93,9 @@ export function usePhoneWidth(ref: RefObject<HTMLElement | null>): boolean {
   return phone;
 }
 
-/** The element's width, following its size; undefined until it is measured. */
-export function useElementWidth(ref: RefObject<HTMLElement | null>): number | undefined {
-  const [width, setWidth] = useState<number>();
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ref]);
-  return width;
-}
-
 /**
- * On a phone the mode leaves the row, and an agent may have no mode at all: a setting that lets the
- * agent act without asking (riskySetting) keeps a small marker so it is never forgotten.
+ * An agent may have no mode to show: a setting that lets it act without asking (riskySetting) keeps
+ * a small marker so it is never forgotten.
  */
 export function ChatRiskyModeMarker({ setting }: { setting: AgentChatConfigOption | undefined }) {
   if (!setting) return null;
@@ -145,21 +133,14 @@ function PhoneSetting({ control, title, first, disabled, configure }: { control:
 }
 
 /**
- * The phone's model button (D-118): plain text, the model then its effort muted, like ChatGPT's.
+ * The phone's model button (D-118): the same words as the desktop's, a taller target.
  * Its sheet lists Model, Effort, the agent's other settings and Permissions, each choice with a check.
  */
 export function ChatPhoneModelMenu({ arranged, disabled, configure }: { arranged: ComposerControls; disabled: boolean; configure: Configure }) {
   const settings = phoneSettingsOrder(arranged);
   if (!settings.length) return null;
-  const summary = modelSummary(arranged);
-  const labels = triggerLabels(arranged);
   return <Dropdown className="chat-anchor" position="top-right" width="auto" items={[]} formLabel="Model and options" menuClassName="chat-phone-menu"
-    trigger={<button type="button" disabled={disabled} title={summary} className="chat-phone-model">
-      <span className="sr-only">Model and options: </span>
-      {labels.model || labels.effort
-        ? <>{labels.model && <span className="chat-phone-model-name">{labels.model}</span>}{labels.effort && <span className="chat-phone-model-effort">{labels.effort}</span>}</>
-        : <span className="chat-phone-model-name">{summary}</span>}
-    </button>}
+    trigger={<button type="button" disabled={disabled} title={modelSummary(arranged)} className="chat-chip chat-model"><ModelName arranged={arranged} /></button>}
     footer={<div className="chat-choices" onKeyDown={stayInFields}>
       {settings.map(({ control, title }, index) => <PhoneSetting key={control.id} control={control} title={title} first={index === 0} disabled={disabled} configure={configure} />)}
     </div>} />;

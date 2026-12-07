@@ -200,18 +200,10 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(page.getByRole('heading', { level: 1, name: 'Roadmap', exact: true })).toBeAttached();
   await expect(page.getByRole('button', { name: 'Show details', exact: true })).toBeVisible();
   await expect(page.getByText('Roadmap context stays here.', { exact: true })).toHaveCount(0);
-  // The Overview is the selected tab of the split beside the conversation.
-  await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
-  const roadmapOverview = page.getByTestId('session-overview');
-  await expect(roadmapOverview.getByRole('heading', { name: 'Roadmap', exact: true })).toBeVisible();
-  await expect(roadmapOverview.getByRole('heading', { name: 'Associated Panes', exact: true })).toBeVisible();
-  await expect(roadmapOverview.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
-  await expect(roadmapOverview.getByText('Created Session “Roadmap”.', { exact: true })).toBeVisible();
-  await expect(roadmapOverview.getByRole('heading', { name: 'Goal', exact: true })).toBeVisible();
-  await expect(roadmapOverview.getByText('Plan the next release.', { exact: true })).toBeVisible();
-  for (const label of ['Context', 'Decisions', 'Blockers', 'Next action', 'Evidence and outputs']) {
-    await expect(roadmapOverview.getByText(label, { exact: true })).toHaveCount(0);
-  }
+  // It opens as just its chat: one tab, no split, no Overview.
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
+  await expect(page.locator('.panel-group-tab-bar')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveCount(0);
 
   await page.getByTestId('new-orchestration-session').click();
   const createDialog = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Create Session', exact: true }) });
@@ -239,8 +231,9 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(page.getByRole('button', { name: 'Show details', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Show details', exact: true }).click();
-  await page.getByRole('button', { name: 'Rename Session' }).click();
-  await page.getByLabel('Name', { exact: true }).fill('Release checklist renamed');
+  await page.getByRole('button', { name: 'Open Session New chat 3', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename Session…' }).click();
+  await page.getByLabel('Session name', { exact: true }).fill('Release checklist renamed');
   await page.getByRole('button', { name: 'Save name', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Release checklist renamed', exact: true, level: 1 })).toBeAttached();
   await expect(page.getByRole('button', { name: 'Open Session Release checklist renamed', exact: true })).toBeVisible();
@@ -255,10 +248,6 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
 
   await page.getByRole('button', { name: 'Open Session Onboarding', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Onboarding', exact: true })).toBeAttached();
-  const onboardingOverview = page.getByTestId('session-overview');
-  await expect(onboardingOverview.getByRole('heading', { name: 'Onboarding', exact: true })).toBeVisible();
-  await expect(onboardingOverview.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
-  await expect(onboardingOverview.getByText('Onboarding context stays here.', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Checklist context stays here.', { exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Open Session Release checklist renamed', exact: true }).click();
@@ -578,29 +567,12 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
   await sessionsToggle.click();
 
   await expect(page.getByRole('heading', { level: 1, name: 'Pane evolution', exact: true })).toBeAttached();
-  const evolutionOverview = page.getByTestId('session-overview');
-  await expect(evolutionOverview.getByText('Unstarted terminal', { exact: true })).toBeVisible();
-  await expect(evolutionOverview.getByText('Initialized terminal', { exact: true })).toBeVisible();
-  await expect(evolutionOverview.getByText('Working', { exact: true })).toBeVisible();
-  await expect(evolutionOverview.getByText('Missing', { exact: true })).toBeVisible();
-  await expect(evolutionOverview.getByText('Unknown', { exact: true })).toHaveCount(0);
-  await expect(evolutionOverview.getByText('Not started', { exact: true })).toHaveCount(0);
-  await expect(evolutionOverview.getByText('Status unavailable', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Show details', exact: true }).click();
   await page.getByRole('tab', { name: 'Changes', exact: true }).click();
   const sessionChanges = page.getByRole('complementary', { name: 'Session changes' });
   await expect(sessionChanges).toContainText('Pane/pane chat to session');
   await expect(sessionChanges).toContainText('Uncommitted changes');
   await expect(sessionChanges).toContainText('2 ahead');
-  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
-
-  await page.evaluate(async () => {
-    await window.electronAPI.orchestrationSessions.update(
-      { sessionId: 'evolution' },
-      { context: 'Updated evolution context.' },
-    );
-  });
-  await expect(evolutionOverview.getByText('Updated Session context.', { exact: true })).toBeVisible();
 
   const doozyRow = page.getByTestId('orchestration-session-doozy');
   await doozyRow.click();
@@ -966,11 +938,12 @@ test('Session rows archive and restore without losing selection or associated Pa
   await page.getByRole('button', { name: 'Expand Alpha Panes' }).click();
   await expect(page.getByRole('button', { name: 'Associated Alpha Pane', exact: true })).toBeVisible();
 
-  // Archive asks first: Escape keeps the Session, and Enter archives it from the focused Archive button.
+  // Archive asks first: Escape keeps the Session, and Enter archives both from the focused button.
   const confirmArchive = page.getByRole('dialog', { name: 'Archive Alpha?' });
   await alphaRow.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Archive Session', exact: true }).click();
-  await expect(confirmArchive).toContainText('Archiving this Session also archives its Pane.');
+  await expect(confirmArchive).toContainText('This Session has 1 Pane inside it: pane-alpha. Archive the Pane too, or keep it under its project? You can undo right after.');
+  await expect(confirmArchive.getByRole('button', { name: /^(Cancel|Session only|Archive)/ })).toHaveText(['Cancel', 'Session only', 'Archive both']);
   await page.keyboard.press('Escape');
   await expect(confirmArchive).toBeHidden();
   await expect(alphaRow).toBeVisible();
@@ -978,7 +951,7 @@ test('Session rows archive and restore without losing selection or associated Pa
   await alphaRow.click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Archive Session', exact: true })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Archive Session', exact: true }).click();
-  await expect(confirmArchive.getByRole('button', { name: 'Archive', exact: true })).toBeFocused();
+  await expect(confirmArchive.getByRole('button', { name: 'Archive both', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
 
   await expect(alphaRow).toHaveCount(0);
@@ -1054,18 +1027,26 @@ test('archiving a Session asks first when one of its Panes has work in progress,
   const dialog = page.getByRole('dialog', { name: 'Archive Alpha?' });
 
   await archiveAlpha();
-  await expect(dialog).toContainText('Archiving this Session also archives its 2 Panes. This one has work in progress:');
+  await expect(dialog).toContainText('This Session has 2 Panes inside it. Archive them too, or only the Session? This one has work in progress:');
   await expect(dialog).toContainText('pane-busy · An agent is working or waiting for an answer');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(alphaRow).toBeVisible();
   expect(await archiveSelections()).toEqual([]);
 
+  // Session only archives no Pane, and Undo brings back just the Session.
+  await archiveAlpha();
+  await dialog.getByRole('button', { name: 'Session only', exact: true }).click();
+  await expect(alphaRow).toHaveCount(0);
+  expect(await archiveSelections()).toEqual([{ archivePaneIds: [], forcePaneIds: [] }]);
+  await page.getByRole('status').filter({ hasText: /^Archived Alpha(?! and)/ }).getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(alphaRow).toBeVisible();
+
   // Keep sends only the Pane the person approved, so the host can never archive the kept one.
   await archiveAlpha();
   await dialog.getByRole('button', { name: 'Keep it open', exact: true }).click();
   await expect(alphaRow).toHaveCount(0);
-  expect(await archiveSelections()).toEqual([{ archivePaneIds: ['pane-safe'], forcePaneIds: [] }]);
+  expect((await archiveSelections()).at(-1)).toEqual({ archivePaneIds: ['pane-safe'], forcePaneIds: [] });
   await page.getByRole('status').filter({ hasText: 'Archived Alpha and its Pane' }).getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(alphaRow).toBeVisible();
   // SAFETY: installElectronApiMock adds this control before the app loads.
@@ -1305,7 +1286,7 @@ test('Archiving a Session during a delayed chat load cannot reinstall its view',
   })).toBe('beta');
 });
 
-test('Session overview refreshes for associated Pane activity without reacting to unrelated events', async ({ page }) => {
+test('a Session\'s Changes refresh for associated Pane activity without reacting to unrelated events', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await installSessionsFixture(page, [
     sessionFixture(
@@ -1335,10 +1316,10 @@ test('Session overview refreshes for associated Pane activity without reacting t
   await expect(trackedSessionRow).toBeVisible({ timeout: 10_000 });
   await trackedSessionRow.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Tracked Session', exact: true })).toBeAttached({ timeout: 10_000 });
-  const overview = page.getByTestId('session-overview');
+  await page.getByRole('button', { name: 'Show details', exact: true }).click();
+  const overview = page.getByRole('complementary', { name: 'Session changes' });
   await expect(overview.getByText('Tracked Pane', { exact: true })).toBeVisible();
-  await expect(overview.getByText('feature/tracked', { exact: true })).toBeVisible();
-  await expect(overview.getByText('Tracked terminal', { exact: true })).toBeVisible();
+  await expect(overview.getByText('No uncommitted changes · feature/tracked', { exact: true })).toBeVisible();
   const initialOverviewCalls = await page.evaluate(() => {
     // SAFETY: installSessionsFixture adds these controls before the app loads.
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationOverviewCalls: () => number } };
@@ -1385,9 +1366,7 @@ test('Session overview refreshes for associated Pane activity without reacting t
     return mockWindow.__paneTestElectronMock.getOrchestrationOverviewCalls();
   })).toBe(initialOverviewCalls + 1);
   await expect(overview.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
-  await expect(overview.getByText('feature/renamed · archived', { exact: true })).toBeVisible();
-  await expect(overview.getByText('Renamed terminal', { exact: true })).toBeVisible();
-  await expect(overview.getByText('Uncommitted changes', { exact: true })).toBeVisible();
+  await expect(overview.getByText('Uncommitted changes · feature/renamed', { exact: true })).toBeVisible();
 
   const callsAfterAssociatedEvents = await page.evaluate(() => {
     // SAFETY: installSessionsFixture adds these controls before the app loads.
@@ -1627,7 +1606,7 @@ test('Sessions open persistent shell and Files panels in their own workspace', a
   await gotoApp(page);
   await page.getByTestId('orchestration-session-tools').click();
   // The window title bar names the Session; its tabs are the next row.
-  const workspaceTabs = page.locator('.panel-group-tab-bar').first();
+  const workspaceTabs = leftStrip(page);
   const activeTab = workspaceTabs.getByRole('tab').first();
   await expect(activeTab).toBeVisible();
   await expect(activeTab).toHaveAttribute('aria-selected', 'true');
@@ -1646,7 +1625,6 @@ test('Sessions open persistent shell and Files panels in their own workspace', a
   await page.getByRole('button', { name: 'Expand terminal', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Collapse terminal', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Show details', exact: true }).click();
-  await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('tab', { name: 'Changes', exact: true }).click();
   await expect(page.getByRole('complementary', { name: 'Session changes' })).toContainText('No Panes in this Session yet.');
   await page.getByRole('tab', { name: 'Files', exact: true }).click();
@@ -1796,7 +1774,7 @@ test('the Session "+" menu opens terminals and browsers as tabs, apart from the 
   await installSessionsFixture(page, [sessionFixture('addtool', 'Add tool demo', '', '', new Date(0).toISOString())]);
   await gotoApp(page);
   await page.getByTestId('orchestration-session-addtool').click();
-  const workspaceTabs = page.locator('.panel-group-tab-bar').first();
+  const workspaceTabs = leftStrip(page);
   await expect(workspaceTabs.getByRole('tab')).toHaveCount(1);
   const addTool = page.locator('.pane-chat-shell').getByRole('button', { name: 'Add tool', exact: true }).first();
   await expect(addTool).toBeEnabled();
@@ -1830,86 +1808,77 @@ test('the Session "+" menu opens terminals and browsers as tabs, apart from the 
   expect(colours.segment).toBe(colours.sidebar);
 });
 
-test('the Overview is the first tab of every Session\'s right split, beside the conversation', async ({ page }) => {
+test('a Session opens as just its chat; To-dos opens beside it from the + menu, and closes', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('roadmap', 'Roadmap', 'Plan the next release.', '', new Date(0).toISOString())], [], { rememberPaneLayouts: true });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-roadmap').click();
   const groupStrips = page.locator('.panel-group-tab-bar');
-  // A Session with no split yet opens one: the conversation, then the Overview showing.
-  await expect(groupStrips).toHaveCount(2);
-  await expect(groupStrips.nth(0).getByRole('tab')).toHaveCount(1);
-  const overviewTab = groupStrips.nth(1).getByRole('tab', { name: 'Overview', exact: true });
-  await expect(groupStrips.nth(1).getByRole('tab').first()).toHaveAccessibleName('Overview');
-  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
-  await expect(groupStrips.nth(1).getByRole('button', { name: 'Close Overview' })).toHaveCount(0);
-  const overviewPanel = page.locator(`[data-panel-group-id] [role="tabpanel"]`).filter({ has: page.getByRole('heading', { level: 2, name: 'Roadmap', exact: true }) });
-  await expect(overviewPanel.getByText('Plan the next release.', { exact: true })).toBeVisible();
-  // The right sidebar keeps Files and Changes only.
+  const workspaceTabs = page.getByTestId('session-workspace-tabs');
+  await expect(workspaceTabs.getByRole('tab')).toHaveCount(1);
+  await expect(groupStrips).toHaveCount(0);
   await page.getByRole('button', { name: 'Show details', exact: true }).click();
   await expect(page.getByRole('tablist', { name: 'Session inspector' }).getByRole('tab')).toHaveText(['Files', 'Changes', 'To-dos']);
   await expect(page.getByRole('complementary', { name: 'Session changes' })).toBeVisible();
   await page.getByRole('button', { name: 'Hide details', exact: true }).click();
 
-  // A page the agent opens beside the chat goes after the Overview, which stays leftmost.
-  await page.evaluate(() => {
-    // SAFETY: installElectronApiMock adds these controls before the app loads.
-    const mock = (window as typeof window & { __paneTestElectronMock: { emitPanelCreated: (panel: ToolPanel) => void; emitPanelActivation: (request: PanelActivationRequest) => void } }).__paneTestElectronMock;
-    const now = new Date(0).toISOString();
-    const sessionId = '__orchestration_session_roadmapterminal__';
-    mock.emitPanelCreated({
-      id: 'plan-page', sessionId, type: 'browser', title: 'plan.html',
-      state: { isActive: true, hasBeenViewed: false, customState: { currentUrl: 'about:blank' } },
-      metadata: { createdAt: now, lastActiveAt: now, position: 5, openPlacement: 'split' },
-    });
-    mock.emitPanelActivation({ sessionId, panelId: 'plan-page', placement: 'split' });
-  });
-  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'plan.html']);
-  await expect(groupStrips.nth(1).getByRole('tab', { name: 'plan.html' })).toHaveAttribute('aria-selected', 'true');
-  // It can be selected again, and right-click offers nothing to close or rename.
-  await overviewTab.click();
-  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
-  await overviewTab.click({ button: 'right' });
-  await expect(page.getByRole('menuitem', { name: 'Close tab' })).toHaveCount(0);
+  await page.locator('.pane-chat-shell').getByRole('button', { name: 'Add tool', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'To-dos' }).click();
+  await expect(groupStrips).toHaveCount(2);
+  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['To-dos']);
+  await expect(page.getByTestId('session-todos')).toBeVisible();
+  // Its own close button collapses the split again.
+  await groupStrips.nth(1).getByRole('button', { name: 'Close To-dos' }).click();
+  await expect(groupStrips).toHaveCount(0);
+  await expect(workspaceTabs.getByRole('tab')).toHaveCount(1);
 });
 
 test('with To-dos off a Session shows no To-dos tab in its split or its sidebar, and no count (T-39)', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('roadmap', 'Roadmap', 'Plan the next release.', '', new Date(0).toISOString())], [], { rememberPaneLayouts: true, initialConfig: { todosEnabled: false } });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-roadmap').click();
-  const groupStrips = page.locator('.panel-group-tab-bar');
-  await expect(groupStrips).toHaveCount(2);
-  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['Overview']);
+  await page.locator('.pane-chat-shell').getByRole('button', { name: 'Add tool', exact: true }).click();
+  await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Browser' })).toBeVisible();
+  await expect(page.getByRole('menu').getByRole('menuitem', { name: 'To-dos' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Show details', exact: true }).click();
   await expect(page.getByRole('tablist', { name: 'Session inspector' }).getByRole('tab')).toHaveText(['Files', 'Changes']);
   await expect(page.getByTestId('todos-nav')).toHaveCount(0);
   await expect(page.getByTestId('sidebar-todos')).toHaveCount(0);
 });
 
-test('a saved split without the Overview gains it as the leftmost tab and keeps its selected tab', async ({ page }) => {
-  const sessionId = '__orchestration_session_plansterminal__';
-  const now = new Date(0).toISOString();
-  const planPage = { id: 'plan-page', sessionId, type: 'browser', title: 'plan.html', state: { isActive: true, hasBeenViewed: true, customState: { currentUrl: 'about:blank' } }, metadata: { createdAt: now, lastActiveAt: now, position: 5 } };
-  const savedLayout = { version: 1, root: { type: 'split', id: 's1', direction: 'row', sizes: [50, 50], children: [
-    { type: 'group', id: 'g1', panelIds: ['__orchestration_panel_plans_claude'], activePanelId: '__orchestration_panel_plans_claude' },
-    { type: 'group', id: 'g2', panelIds: ['plan-page'], activePanelId: 'plan-page' },
-  ] }, focusedGroupId: 'g1' };
-  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', now)], [], { initialPanels: [planPage], initialLayout: savedLayout });
-  await gotoApp(page);
-  await page.getByTestId('orchestration-session-plans').click();
-  const groupStrips = page.locator('.panel-group-tab-bar');
-  await expect(groupStrips).toHaveCount(2);
-  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'plan.html']);
-  await expect(groupStrips.nth(1).getByRole('tab', { name: 'plan.html' })).toHaveAttribute('aria-selected', 'true');
-});
+for (const { name, side, expected } of [
+  { name: 'only the Overview and To-dos opens as just the chat', side: ['overview', 'todos'], expected: [] },
+  { name: 'a page beside the Overview keeps the page', side: ['overview', 'todos', 'plan-page'], expected: ['plan.html'] },
+]) {
+  test(`a saved split with ${name}`, async ({ page }) => {
+    const sessionId = '__orchestration_session_plansterminal__';
+    const now = new Date(0).toISOString();
+    const planPage = { id: 'plan-page', sessionId, type: 'browser', title: 'plan.html', state: { isActive: true, hasBeenViewed: true, customState: { currentUrl: 'about:blank' } }, metadata: { createdAt: now, lastActiveAt: now, position: 5 } };
+    const panelIds = side.map(id => (id === 'plan-page' ? id : `session-${id}:${sessionId}`));
+    const savedLayout = { version: 1, root: { type: 'split', id: 's1', direction: 'row', sizes: [50, 50], children: [
+      { type: 'group', id: 'g1', panelIds: ['__orchestration_panel_plans_claude'], activePanelId: '__orchestration_panel_plans_claude' },
+      { type: 'group', id: 'g2', panelIds, activePanelId: panelIds[0] },
+    ] }, focusedGroupId: 'g2' };
+    await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', now)], [], { initialPanels: expected.length ? [planPage] : [], initialLayout: savedLayout });
+    await gotoApp(page);
+    await page.getByTestId('orchestration-session-plans').click();
+    const groupStrips = page.locator('.panel-group-tab-bar');
+    if (expected.length) {
+      await expect(groupStrips).toHaveCount(2);
+      await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(expected);
+      await expect(groupStrips.nth(1).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    } else {
+      await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
+      await expect(groupStrips).toHaveCount(0);
+    }
+  });
+}
 
-test('a Session link lands on its Overview, from another Session and when already open', async ({ page }) => {
+test('a Session link lands on its chat, from another Session and when already open', async ({ page }) => {
   const sessionId = '__orchestration_session_plansterminal__';
   const now = new Date(0).toISOString();
   const planPage = { id: 'plan-page', sessionId, type: 'browser', title: 'plan.html', state: { isActive: true, hasBeenViewed: true, customState: { currentUrl: 'about:blank' } }, metadata: { createdAt: now, lastActiveAt: now, position: 5 } };
-  const savedLayout = { version: 1, root: { type: 'split', id: 's1', direction: 'row', sizes: [50, 50], children: [
-    { type: 'group', id: 'g1', panelIds: ['__orchestration_panel_plans_claude'], activePanelId: '__orchestration_panel_plans_claude' },
-    { type: 'group', id: 'g2', panelIds: ['plan-page'], activePanelId: 'plan-page' },
-  ] }, focusedGroupId: 'g1' };
+  const savedLayout = { version: 1, root: { type: 'group', id: 'g1', panelIds: ['__orchestration_panel_plans_claude', 'plan-page'], activePanelId: 'plan-page' }, focusedGroupId: 'g1' };
   await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', now), sessionFixture('other', 'Other work', '', '', now)], [], { initialPanels: [planPage], initialLayout: savedLayout });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-other').click();
@@ -1920,37 +1889,39 @@ test('a Session link lands on its Overview, from another Session and when alread
   });
   await openLink();
   await expect(page.getByRole('heading', { level: 1, name: 'Plan demo', exact: true })).toBeAttached();
-  const sideStrip = page.locator('.panel-group-tab-bar').nth(1);
-  await expect.poll(() => tabNames(sideStrip)).toEqual(['Overview', 'To-dos', 'plan.html']);
-  await expect(sideStrip.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
-  // Already open on another tab, the link brings the Overview back.
-  await sideStrip.getByRole('tab', { name: 'plan.html' }).click();
-  await expect(sideStrip.getByRole('tab', { name: 'plan.html' })).toHaveAttribute('aria-selected', 'true');
+  const strip = page.getByTestId('session-workspace-tabs');
+  const chat = strip.getByRole('tab').first();
+  await expect(strip.getByRole('tab')).toHaveCount(2);
+  await expect(chat).toHaveAttribute('aria-selected', 'true');
+  // Already open on another tab, the link brings the chat back.
+  await strip.getByRole('tab', { name: 'plan.html' }).click();
+  await expect(strip.getByRole('tab', { name: 'plan.html' })).toHaveAttribute('aria-selected', 'true');
   await openLink();
-  await expect(sideStrip.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(chat).toHaveAttribute('aria-selected', 'true');
 });
 
-test('keyboard focus arriving in the Overview makes its split the one tab actions apply to', async ({ page }) => {
+test('keyboard focus arriving in To-dos makes its split the one tab actions apply to', async ({ page }) => {
   const sessionId = '__orchestration_session_focusproofterminal__';
   const chatId = '__orchestration_panel_focusproof_claude';
   const now = new Date(0).toISOString();
   const workPage = { id: 'work-page', sessionId, type: 'browser', title: 'work.html', state: { isActive: true, hasBeenViewed: true, customState: { currentUrl: 'about:blank' } }, metadata: { createdAt: now, lastActiveAt: now, position: 5 } };
   const savedLayout = { version: 1, root: { type: 'split', id: 's1', direction: 'row', sizes: [50, 50], children: [
     { type: 'group', id: 'chat-group', panelIds: [chatId, 'work-page'], activePanelId: 'work-page' },
-    { type: 'group', id: 'overview-group', panelIds: [`session-overview:${sessionId}`], activePanelId: `session-overview:${sessionId}` },
+    { type: 'group', id: 'todos-group', panelIds: [`session-todos:${sessionId}`], activePanelId: `session-todos:${sessionId}` },
   ] }, focusedGroupId: 'chat-group' };
   await installSessionsFixture(page, [sessionFixture('focusproof', 'Focus proof', 'Review proof', '', now)], [], { initialPanels: [workPage], initialLayout: savedLayout, rememberPaneLayouts: true });
   await gotoApp(page);
   await dismissStartupDialogs(page);
   await page.getByTestId('orchestration-session-focusproof').click();
+  // Without an Overview in the layout, To-dos is one the person opened: it stays.
   await expect(page.locator('.panel-group-tab-bar')).toHaveCount(2);
   await page.getByRole('tab', { name: 'work.html', exact: true }).click();
-  // F6 moves keyboard focus into the Overview's own controls, past its group's DOM.
+  // F6 moves keyboard focus into To-dos' own controls, past its group's DOM.
   await page.keyboard.press('F6');
-  await expect(page.getByRole('button', { name: 'Refresh Session overview', exact: true })).toBeFocused();
-  await expect(page.locator('[data-panel-group-id="overview-group"]')).toHaveAttribute('data-group-focused', 'true');
-  // Close tab now applies to the Overview's split, where there is nothing to close.
+  await expect(page.locator('[data-panel-group-id="todos-group"]')).toHaveAttribute('data-group-focused', 'true');
+  // Close tab now applies to the To-dos split, and leaves the other one alone.
   await page.keyboard.press('ControlOrMeta+w');
+  await expect(page.locator('.panel-group-tab-bar')).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'work.html', exact: true })).toHaveCount(1);
 });
 
@@ -1967,7 +1938,7 @@ test('agent-opened pages open as tabs in a split beside the Session conversation
   });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-plans').click();
-  const workspaceTabs = page.locator('.panel-group-tab-bar').first();
+  const workspaceTabs = leftStrip(page);
   await expect(workspaceTabs.getByRole('tab').first()).toBeVisible();
   await expect(page.locator('.xterm-screen')).toHaveCount(1);
   await expect(page.locator('.xterm-screen').first()).toBeVisible();
@@ -1997,10 +1968,10 @@ test('agent-opened pages open as tabs in a split beside the Session conversation
   await expect(groupStrips).toHaveCount(2);
   await expect(page.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
   // Split, every group owns a strip: the agent tab sits in its group's strip
-  // and opened pages go after the Overview in the side strip, so all tabs sit
+  // and opened pages go in the side strip, so all tabs sit
   // on one row under the title bar.
   await expect(groupStrips.nth(0).getByRole('tab')).toHaveCount(1);
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'plan.html']);
+  expect(await tabNames(groupStrips.nth(1))).toEqual(['plan.html']);
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'plan.html' })).toHaveAttribute('aria-selected', 'true');
   const [agentStrip, pageStrip] = [await layoutBox(groupStrips.nth(0)), await layoutBox(groupStrips.nth(1))];
   expect(pageStrip.y).toBe(agentStrip.y);
@@ -2016,7 +1987,7 @@ test('agent-opened pages open as tabs in a split beside the Session conversation
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'plan.html' })).toHaveAttribute('aria-selected', 'true');
   await openPage('report-page', 'report.html', true, true);
   await expect(groupStrips).toHaveCount(2);
-  await expect(groupStrips.nth(1).getByRole('tab')).toHaveCount(4);
+  await expect(groupStrips.nth(1).getByRole('tab')).toHaveCount(2);
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'report.html' })).toHaveAttribute('aria-selected', 'true');
   await page.evaluate(() => {
     // SAFETY: the fixture installs these event controls; this test owns the read resolver.
@@ -2035,10 +2006,8 @@ test('agent-opened pages open as tabs in a split beside the Session conversation
 
   await groupStrips.nth(1).getByRole('button', { name: 'Close report.html' }).click();
   await groupStrips.nth(1).getByRole('button', { name: 'Close plan.html' }).click();
-  // The Overview keeps the split open, showing again.
-  await expect(groupStrips).toHaveCount(2);
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos']);
-  await expect(groupStrips.nth(1).getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  // Nothing is left beside the chat, so the split closes.
+  await expect(groupStrips).toHaveCount(0);
   await expect(workspaceTabs.getByRole('tab')).toHaveCount(1);
 });
 
@@ -2153,7 +2122,7 @@ test('dragging a Session tab to the stage edge opens a split beside the conversa
   await installSessionsFixture(page, [sessionFixture('tabdrag', 'Tab drag demo', '', '', new Date(0).toISOString())]);
   await gotoApp(page);
   await page.getByTestId('orchestration-session-tabdrag').click();
-  const workspaceTabs = page.locator('.panel-group-tab-bar').first();
+  const workspaceTabs = leftStrip(page);
   const addTool = page.locator('.pane-chat-shell').getByRole('button', { name: 'Add tool', exact: true }).first();
   await expect(addTool).toBeEnabled();
   await addTool.click();
@@ -2165,13 +2134,12 @@ test('dragging a Session tab to the stage edge opens a split beside the conversa
   const accepted = await dragTab(page, workspaceTabs.getByRole('tab', { name: 'Browser' }), [pointIn(stage, 'right')]);
   expect(accepted).toEqual([true]);
 
-  // A new split opens right beside the conversation, before the Overview's.
+  // A new split opens right beside the conversation.
   const groupStrips = page.locator('.panel-group-tab-bar');
-  await expect(groupStrips).toHaveCount(3);
+  await expect(groupStrips).toHaveCount(2);
   await expect(groupStrips.nth(0).getByRole('tab')).toHaveCount(1);
   await expect(groupStrips.nth(0).getByRole('tab')).toHaveText(agentTabName);
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
-  expect(await tabNames(groupStrips.nth(2))).toEqual(['Overview', 'To-dos']);
 });
 
 /** As the host does when an agent opens a page: the tab is created, then brought forward. */
@@ -2198,13 +2166,17 @@ async function openSplitSession(page: Page, key: string, pages: string[]): Promi
   await expect(addTool).toBeEnabled();
   await addTool.click();
   await page.getByRole('menu').getByRole('menuitem', { name: 'Browser' }).click();
-  await expect(page.locator('.panel-group-tab-bar').first().getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
+  await expect(leftStrip(page).getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
   for (const title of pages) await openAgentPage(page, key, title.replace('.html', '-page'), title);
   const groupStrips = page.locator('.panel-group-tab-bar');
   await expect(groupStrips).toHaveCount(2);
-  // The right split leads with the Overview, then To-dos (T-23).
-  await expect(groupStrips.nth(1).getByRole('tab')).toHaveCount(pages.length + 2);
+  await expect(groupStrips.nth(1).getByRole('tab')).toHaveCount(pages.length);
   return { groupStrips, stages: page.locator('.pane-chat-shell [role="tabpanel"]:visible') };
+}
+
+/** The conversation's tab strip: its group's when the workspace is split, else the toolbar's. */
+function leftStrip(page: Page): Locator {
+  return page.locator('.panel-group-tab-bar, [data-testid="session-workspace-tabs"]').filter({ has: page.getByRole('tab') }).first();
 }
 
 async function tabNames(strip: Locator): Promise<string[]> {
@@ -2225,7 +2197,7 @@ test('dragging a Session tab onto the split beside it moves it there and survive
   expect(accepted).toEqual([true]);
 
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'plan.html', 'Browser']);
+  expect(await tabNames(groupStrips.nth(1))).toEqual(['plan.html', 'Browser']);
   await expect(groupStrips.nth(0).getByRole('tab')).toHaveCount(1);
   await expect(groupStrips.nth(0).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
 
@@ -2234,33 +2206,33 @@ test('dragging a Session tab onto the split beside it moves it there and survive
   await expect(page.getByRole('heading', { level: 1, name: 'Elsewhere', exact: true })).toBeAttached();
   await page.getByTestId('orchestration-session-movetab').click();
   await expect(groupStrips).toHaveCount(2);
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'plan.html', 'Browser']);
+  expect(await tabNames(groupStrips.nth(1))).toEqual(['plan.html', 'Browser']);
 });
 
 test('a Session tab dropped on a strip lands at the marked slot, and reorders within its own strip', async ({ page }) => {
-  // Wide enough for the right strip's five tabs (Overview and To-dos first) to fit without scrolling.
+  // Wide enough for the right strip's tabs to fit without scrolling.
   await page.setViewportSize({ width: 1800, height: 900 });
   await installSessionsFixture(page, [sessionFixture('striptab', 'Strip demo', '', '', new Date(0).toISOString())]);
   await gotoApp(page);
   const { groupStrips } = await openSplitSession(page, 'striptab', ['one.html', 'two.html']);
   const right = groupStrips.nth(1);
-  expect(await tabNames(right)).toEqual(['Overview', 'To-dos', 'one.html', 'two.html']);
+  expect(await tabNames(right)).toEqual(['one.html', 'two.html']);
 
   // The left half of a tab inserts before it.
   const two = await layoutBox(right.getByRole('tab', { name: 'two.html' }));
   expect(await dragTab(page, groupStrips.nth(0).getByRole('tab', { name: 'Browser' }), [{ x: two.x + 6, y: two.y + two.height / 2 }])).toEqual([true]);
-  expect(await tabNames(right)).toEqual(['Overview', 'To-dos', 'one.html', 'Browser', 'two.html']);
+  expect(await tabNames(right)).toEqual(['one.html', 'Browser', 'two.html']);
   await expect(right.getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
 
   // The empty space after the last tab appends.
   const last = await layoutBox(right.getByRole('tab', { name: 'two.html' }));
   expect(await dragTab(page, right.getByRole('tab', { name: 'Browser' }), [{ x: last.x + last.width + 8, y: last.y + last.height / 2 }])).toEqual([true]);
-  expect(await tabNames(right)).toEqual(['Overview', 'To-dos', 'one.html', 'two.html', 'Browser']);
+  expect(await tabNames(right)).toEqual(['one.html', 'two.html', 'Browser']);
 
   // Past the second tab's midpoint reorders without splitting.
   const second = await layoutBox(right.getByRole('tab', { name: 'two.html' }));
   expect(await dragTab(page, right.getByRole('tab', { name: 'one.html' }), [{ x: second.x + second.width - 6, y: second.y + second.height / 2 }])).toEqual([true]);
-  expect(await tabNames(right)).toEqual(['Overview', 'To-dos', 'two.html', 'one.html', 'Browser']);
+  expect(await tabNames(right)).toEqual(['two.html', 'one.html', 'Browser']);
   await expect(groupStrips).toHaveCount(2);
 });
 
@@ -2271,23 +2243,14 @@ test('emptying a Session group by drag closes it, and an edge drop opens a new o
   // With one group left, its tabs move up to the toolbar strip.
   const workspaceTabs = page.getByTestId('session-workspace-tabs');
 
-  await dragTab(page, groupStrips.nth(1).getByRole('tab', { name: 'plan.html' }), [pointIn(await layoutBox(stages.nth(0)))]);
-  await expect(groupStrips).toHaveCount(2);
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos']);
-
-  // To-dos (T-23) moves over first, leaving the Overview alone in its group.
-  await dragTab(page, groupStrips.nth(1).getByRole('tab', { name: 'To-dos' }), [pointIn(await layoutBox(stages.nth(0)))]);
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview']);
-
   // A group's only tab dropped on its own stage changes nothing.
-  const overviewStage = await layoutBox(stages.nth(1));
-  await dragTab(page, groupStrips.nth(1).getByRole('tab', { name: 'Overview' }), [pointIn(overviewStage, 'left')]);
+  await dragTab(page, groupStrips.nth(1).getByRole('tab', { name: 'plan.html' }), [pointIn(await layoutBox(stages.nth(1)), 'left')]);
   await expect(groupStrips).toHaveCount(2);
 
-  // Moving the Overview too empties the right group, which closes.
-  await dragTab(page, groupStrips.nth(1).getByRole('tab', { name: 'Overview' }), [pointIn(await layoutBox(stages.nth(0)))]);
+  // Moving it over empties the right group, which closes.
+  await dragTab(page, groupStrips.nth(1).getByRole('tab', { name: 'plan.html' }), [pointIn(await layoutBox(stages.nth(0)))]);
   await expect(groupStrips).toHaveCount(0);
-  await expect(workspaceTabs.getByRole('tab')).toHaveCount(5);
+  await expect(workspaceTabs.getByRole('tab')).toHaveCount(3);
 
   const stage = await layoutBox(stages.first());
   await dragTab(page, workspaceTabs.getByRole('tab', { name: 'plan.html' }), [pointIn(stage, 'left')]);
@@ -2305,7 +2268,7 @@ test('a cancelled Session tab drag leaves the layout and the stage as they were'
   // Hovered, then released without a drop: only dragend arrives.
   expect(await dragTab(page, browserTab, [pointIn(rightStage, 'right')], { drop: false })).toEqual([true]);
   expect(await tabNames(groupStrips.nth(0))).toHaveLength(2);
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'plan.html']);
+  expect(await tabNames(groupStrips.nth(1))).toEqual(['plan.html']);
   // No drop target is left mounted: the stage takes clicks again and refuses a stray dragover.
   const stray = await page.evaluate(({ x, y }) => {
     const over = document.elementFromPoint(x, y);
@@ -2329,7 +2292,9 @@ test('a tab dragged over a tiled neighbour Session is refused there and moves no
   await dragSessionOntoTile(page, 'orchestration-session-beta', { x: tileLayout.x + tileLayout.width - 20, y: tileLayout.y + tileLayout.height / 2 });
   const tiles = page.getByTestId('session-tile-header');
   await expect(tiles).toHaveCount(2);
-  // Each tile is split: its conversation, and its Overview beside it.
+  // Each tile is split: its conversation, and a page beside it.
+  await openAgentPage(page, 'alpha', 'alpha-page', 'alpha.html');
+  await openAgentPage(page, 'beta', 'beta-page', 'beta.html');
   const [alpha, beta] = [page.locator('[data-session-content-id]').nth(0), page.locator('[data-session-content-id]').nth(1)];
   const [alphaStrips, betaStrips] = [alpha.locator('.panel-group-tab-bar'), beta.locator('.panel-group-tab-bar')];
   await expect(alphaStrips).toHaveCount(2);
@@ -3006,7 +2971,7 @@ test('a page an agent opens while you are in another Session lands beside the co
   await gotoApp(page);
   // Visit the Session once, so this desktop remembers its layout.
   await page.getByTestId('orchestration-session-away').click();
-  const workspaceTabs = page.locator('.panel-group-tab-bar').first();
+  const workspaceTabs = leftStrip(page);
   await expect(workspaceTabs.getByRole('tab')).toHaveCount(1);
   const agentTabName = await workspaceTabs.getByRole('tab').first().innerText();
   await page.getByTestId('orchestration-session-elsewhere').click();
@@ -3020,7 +2985,7 @@ test('a page an agent opens while you are in another Session lands beside the co
   await expect(groupStrips).toHaveCount(2);
   await expect(groupStrips.nth(0).getByRole('tab')).toHaveText(agentTabName);
   await expect(groupStrips.nth(0).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'report.html']);
+  expect(await tabNames(groupStrips.nth(1))).toEqual(['report.html']);
   // The conversation keeps the focus this desktop remembered.
   await expect.poll(() => rememberedFocusedGroup(page, '__orchestration_session_awayterminal__')).toEqual(['__orchestration_panel_away_claude']);
 });
@@ -3029,7 +2994,7 @@ test('reopening a page that sits beside the Session conversation moves it into t
   await installSessionsFixture(page, [sessionFixture('reopen', 'Reopen demo', '', '', new Date(0).toISOString())]);
   await gotoApp(page);
   await page.getByTestId('orchestration-session-reopen').click();
-  const workspaceTabs = page.locator('.panel-group-tab-bar').first();
+  const workspaceTabs = leftStrip(page);
   await expect(workspaceTabs.getByRole('tab')).toHaveCount(1);
   const agentTabName = await workspaceTabs.getByRole('tab').first().innerText();
   const open = (placement: 'split' | 'tab', reused: boolean) => page.evaluate(({ placement, reused }) => {
@@ -3055,13 +3020,13 @@ test('reopening a page that sits beside the Session conversation moves it into t
   const groupStrips = page.locator('.panel-group-tab-bar');
   await expect(groupStrips).toHaveCount(2);
   await expect(groupStrips.nth(0).getByRole('tab')).toHaveText(agentTabName);
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'notes.html']);
+  expect(await tabNames(groupStrips.nth(1))).toEqual(['notes.html']);
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'notes.html' })).toHaveAttribute('aria-selected', 'true');
 
   // Already beside the conversation: it stays there and stays shown.
   await open('split', true);
   await expect(groupStrips).toHaveCount(2);
-  expect(await tabNames(groupStrips.nth(1))).toEqual(['Overview', 'To-dos', 'notes.html']);
+  expect(await tabNames(groupStrips.nth(1))).toEqual(['notes.html']);
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'notes.html' })).toHaveAttribute('aria-selected', 'true');
 });
 
@@ -3869,8 +3834,8 @@ test('T-117: reading a Session beside its approval clears its bold, and a reply 
   await expect.poll(async () => (await marks()).length).toBeGreaterThan(before);
 });
 
-test('T-117: a reply that lands behind the Overview or in a blurred window stays unread until the person sees it (review #1764 F-1)', async ({ page }) => {
-  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { initialLayout: overviewFoldedIntoChat('plans') });
+test('T-117: a reply that lands behind another tab or in a blurred window stays unread until the person sees it (review #1764 F-1)', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { initialLayout: chatWithTodos('plans') });
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await dismissStartupDialogs(page);
@@ -3895,8 +3860,8 @@ test('T-117: a reply that lands behind the Overview or in a blurred window stays
   await expect.poll(marks).toBeGreaterThan(before);
   await reply(3, 3);
 
-  // The Overview in front: a reply that lands is left unread.
-  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+  // To-dos in front: a reply that lands is left unread.
+  await page.getByRole('tab', { name: 'To-dos', exact: true }).click();
   before = await marks();
   await reply(4, 3);
   await expect(page.getByTestId('orchestration-session-plans').locator('[data-unread]')).toHaveCount(1);
@@ -3923,7 +3888,7 @@ test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
   const waiting = { ...approvals, items: [realUse, q20, q21], queue: ['q21', 'q20', 'real-use'] };
-  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: waiting, initialLayout: overviewFoldedIntoChat('plans') });
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: waiting, initialLayout: chatWithTodos('plans') });
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-plans').click();
@@ -3952,7 +3917,7 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
   const waiting = { ...approvals, items: [realUse, q20, q21], queue: ['q21', 'q20', 'real-use'] };
-  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: waiting, initialLayout: overviewFoldedIntoChat('plans') });
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: waiting, initialLayout: chatWithTodos('plans') });
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-plans').click();
@@ -4011,16 +3976,15 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
 });
 
 /**
- * A saved layout where the person dragged the Overview into the conversation's group: one
- * group and no split, the only way a Session has none.
+ * A saved layout with To-dos as a second tab of the conversation's group: one group, no split.
  */
-function overviewFoldedIntoChat(key: string): JsonObject {
+function chatWithTodos(key: string): JsonObject {
   const chat = `__orchestration_panel_${key}_claude`;
-  return { version: 1, root: { type: 'group', id: 'folded', panelIds: [chat, `session-overview:__orchestration_session_${key}terminal__`], activePanelId: chat }, focusedGroupId: 'folded' };
+  return { version: 1, root: { type: 'group', id: 'folded', panelIds: [chat, `session-todos:__orchestration_session_${key}terminal__`], activePanelId: chat }, focusedGroupId: 'folded' };
 }
 
 test('an approval covers the Session\'s right split exactly, and ✕ shows it again unchanged; with no split it opens one and ✕ collapses it', async ({ page }, testInfo) => {
-  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: sessionApprovalsSnapshot(), initialLayout: overviewFoldedIntoChat('plans') });
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: sessionApprovalsSnapshot(), initialLayout: chatWithTodos('plans') });
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-plans').click();
@@ -4087,7 +4051,7 @@ async function sessionFocusSide(page: Page): Promise<{ side: 'column' | 'group' 
 }
 
 test('D-335: the split keys move focus between the Session chat and its approval column both ways, and the focused side carries the accent', async ({ page }, testInfo) => {
-  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: sessionApprovalsSnapshot(), initialLayout: overviewFoldedIntoChat('plans') });
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: sessionApprovalsSnapshot(), initialLayout: chatWithTodos('plans') });
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-plans').click();
@@ -4170,7 +4134,7 @@ for (const keys of JOURNEY_KEYS) {
       sessionFixture('gamma', 'Gamma work', '', '', now),
     ], [], {
       notifySnapshot: sessionApprovalsSnapshot(), initialPanels: [chatAgent],
-      initialConfig: keys.config, initialLayout: overviewFoldedIntoChat('plans'),
+      initialConfig: keys.config, initialLayout: chatWithTodos('plans'),
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await gotoApp(page);

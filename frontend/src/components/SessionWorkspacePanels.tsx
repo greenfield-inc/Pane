@@ -47,10 +47,9 @@ import {
   movePanel,
   primaryGroup,
   applyPanelReplacements,
+  dropSessionOverview,
   placeCreatedPanel,
   placeLeadingSideTab,
-  placeTabAfter,
-  sessionOverviewTabId,
   sessionTodosTabId,
   reconcile,
   removePanelFromLayout,
@@ -66,19 +65,7 @@ const SESSION_INSPECTOR_TABS = ['files', 'changes', 'todos'] as const;
 const SESSION_INSPECTOR_LABELS = { files: 'Files', changes: 'Changes', todos: 'To-dos' } as const satisfies Record<SessionInspectorTab, string>;
 type SessionInspectorTab = typeof SESSION_INSPECTOR_TABS[number];
 
-/** The Overview tab as the tab strip sees it: a permanent tab named Overview. */
-function sessionOverviewTab(sessionId: string): ToolPanel {
-  return {
-    id: sessionOverviewTabId(sessionId),
-    sessionId,
-    type: 'dashboard',
-    title: 'Overview',
-    state: { isActive: false },
-    metadata: { createdAt: '', lastActiveAt: '', position: 0, permanent: true },
-  };
-}
-
-/** The To-dos tab (T-23), the same way: a permanent tab named To-dos, its list drawn by the Session. */
+/** The To-dos tab (T-23) as the tab strip sees it: it has no panel record, and the Session draws its list. */
 function sessionTodosTab(sessionId: string): ToolPanel {
   return {
     id: sessionTodosTabId(sessionId),
@@ -86,19 +73,13 @@ function sessionTodosTab(sessionId: string): ToolPanel {
     type: 'dashboard',
     title: 'To-dos',
     state: { isActive: false },
-    metadata: { createdAt: '', lastActiveAt: '', position: 1, permanent: true },
+    metadata: { createdAt: '', lastActiveAt: '', position: 1 },
   };
 }
 
-/**
- * A layout with the Overview and To-dos tabs in it: Overview first in the right split, opening one
- * beside the conversation when there is none, and To-dos right after it. Wherever the person moved
- * either, it stays. With To-dos off (`todosId` null, T-39) there is no To-dos tab.
- */
-function withSessionTabs(layout: SessionPanelLayout, overviewId: string, todosId: string | null, chatId: string): SessionPanelLayout {
-  const withOverview = placeLeadingSideTab(layout.root, overviewId, chatId);
-  const root = todosId ? placeTabAfter(withOverview, todosId, overviewId) : withOverview;
-  return root === layout.root ? layout : { ...layout, root };
+/** A layout showing the To-dos tab: where it already is, or first in the split beside the conversation. */
+function showTodosIn(layout: SessionPanelLayout, todosId: string, chatId: string): SessionPanelLayout {
+  return activatePanelInLayout({ ...layout, root: placeLeadingSideTab(layout.root, todosId, chatId) }, todosId);
 }
 
 const TODOS_TAB_ICON = <ListTodo className="h-4 w-4 flex-shrink-0" aria-hidden="true" />;
@@ -160,7 +141,6 @@ function isStagePanel(panel: ToolPanel, agentPanelIds: ReadonlySet<string>, inLa
 export function SessionWorkspacePanels({
   agentPanel,
   agentPanelIds,
-  overviewContent,
   todosContent,
   todosWaiting = 0,
   changesContent,
@@ -175,13 +155,13 @@ export function SessionWorkspacePanels({
   onToggleTileMaximize,
 }: {
   agentPanel: ToolPanel; agentPanelIds: string[];
-  overviewContent: ReactNode; changesContent: ReactNode; toolbarActions?: ReactNode;
+  changesContent: ReactNode; toolbarActions?: ReactNode;
   /**
    * The sidebar's To-dos (T-37): the to-dos the Session requested. Given the opener that shows the
    * split's To-dos tab, which the Session calls after pointing that tab at the to-do.
    */
   sidebarTodosContent?: (showTodosTab: () => void) => ReactNode;
-  /** The To-dos tab's list (T-23), drawn by the Session like the Overview. */
+  /** The To-dos tab's list (T-23), drawn by the Session. The tab opens only when the person asks for it. */
   todosContent: ReactNode;
   /** The Session's to-dos' approvals waiting on you: the To-dos tab's amber count. */
   todosWaiting?: number;
@@ -257,10 +237,8 @@ export function SessionWorkspacePanels({
   // terminal subscribes. Use the live record after this visit's load finishes;
   // until then the store may still contain a previous visit or host's record.
   const currentAgentPanel = (loaded && panels.find(panel => panel.id === agentPanel.id)) || agentPanel;
-  const overviewTab = useMemo(() => sessionOverviewTab(sessionId), [sessionId]);
-  const overviewId = overviewTab.id;
   const todosTab = useMemo(() => sessionTodosTab(sessionId), [sessionId]);
-  // To-dos off (T-39): no To-dos tab; turning it on puts it back after the Overview. Until the
+  // To-dos off (T-39): no To-dos tab. Until the
   // settings load it counts as on, so a saved layout never loses the tab's place to a first frame.
   const todosOn = useConfigStore(state => state.config === null || isTodosEnabled(state.config));
   // T-39: the sidebar's To-dos tab (T-37) and its count wait for the switch itself, so it never flashes in before settings load.
@@ -269,8 +247,8 @@ export function SessionWorkspacePanels({
   const shownSidebarTab: SessionInspectorTab = sidebarTab === 'todos' && !sidebarTodosOn ? 'changes' : sidebarTab;
   const todosId = todosOn ? todosTab.id : null;
   const tabs = useMemo(
-    () => [currentAgentPanel, overviewTab, ...(todosOn ? [todosTab] : []), ...panels.filter(panel => isStagePanel(panel, agentPanelIdSet, inLayout))],
-    [currentAgentPanel, overviewTab, todosOn, todosTab, panels, agentPanelIdSet, inLayout],
+    () => [currentAgentPanel, ...(todosOn && inLayout.has(todosTab.id) ? [todosTab] : []), ...panels.filter(panel => isStagePanel(panel, agentPanelIdSet, inLayout))],
+    [currentAgentPanel, todosOn, todosTab, panels, agentPanelIdSet, inLayout],
   );
   const tabPresentation = useCallback<PanelTabPresentationResolver>((panel) => {
     if (panel.id !== todosId) return undefined;
@@ -280,11 +258,8 @@ export function SessionWorkspacePanels({
     };
   }, [todosId, todosWaiting]);
   const agentPanelId = agentPanel.id;
-  // With no tab left but the conversation, the layout still holds the Overview and To-dos beside it.
-  const freshLayout = useCallback(
-    () => withSessionTabs(createSingleGroupLayout([agentPanelId], agentPanelId), overviewId, todosId, agentPanelId),
-    [agentPanelId, overviewId, todosId],
-  );
+  // With no tab left but the conversation, the layout is the conversation alone.
+  const freshLayout = useCallback(() => createSingleGroupLayout([agentPanelId], agentPanelId), [agentPanelId]);
   // The panel events below outlive the render that subscribed them, so they read
   // the agent ids through a ref that the commit keeps current.
   const agentPanelIdsRef = useRef(agentPanelIdSet);
@@ -344,8 +319,8 @@ export function SessionWorkspacePanels({
     // A Session the cursor only passes over is shown as it was left, and nothing of it is saved (T-87).
     if (peekingRef.current) return;
     const focusedPanelId = findGroup(repaired.root, focusedGroupId)?.activePanelId;
-    // The Overview and To-dos have no panel record, so the host keeps the last real tab as the active one.
-    if (focusedPanelId && focusedPanelId !== sessionOverviewTabId(sessionId) && focusedPanelId !== sessionTodosTabId(sessionId) && store.activePanels[sessionId] !== focusedPanelId) {
+    // To-dos has no panel record, so the host keeps the last real tab as the active one.
+    if (focusedPanelId && focusedPanelId !== sessionTodosTabId(sessionId) && store.activePanels[sessionId] !== focusedPanelId) {
       store.setActivePanel(sessionId, focusedPanelId);
       void panelApi.setActivePanel(sessionId, focusedPanelId).catch(() => {});
     }
@@ -369,11 +344,9 @@ export function SessionWorkspacePanels({
       // The Session moves to its chat a moment before the terminal closes; that terminal's slot is already the chat's.
       const replaced = live.find(panel => panel.id === agentPanelId)?.metadata?.replacesPanelId;
       const base = stored?.version === 1
-        ? { ...stored, root: applyPanelReplacements(stored.root, live.filter(panel => panel.id !== replaced)) }
+        ? dropSessionOverview({ ...stored, root: applyPanelReplacements(stored.root, live.filter(panel => panel.id !== replaced)) }, sessionId, agentPanelId)
         : createSingleGroupLayout([agentPanelId], agentPanelId);
-      // The Overview goes first in the right split, To-dos after it, unless this layout already places them.
-      const withOverview = withSessionTabs(base, overviewId, todosId, agentPanelId);
-      const storedIds = layoutPanelIds(withOverview);
+      const storedIds = layoutPanelIds(base);
       const stage = live
         .filter(panel => isStagePanel(panel, agentPanelIdsRef.current, storedIds));
       // Agent pages this desktop has never placed (opened while it showed
@@ -381,10 +354,10 @@ export function SessionWorkspacePanels({
       // its remembered layout keep their place.
       const splitIds = new Set<string>();
       for (const panel of stage) if (panel.metadata?.openPlacement === 'split') splitIds.add(panel.id);
-      const reconciled = reconcile(withOverview, [agentPanelId, overviewId, ...(todosId ? [todosId] : []), ...stage.map(panel => panel.id)], splitIds).layout;
+      const reconciled = reconcile(base, [agentPanelId, ...(todosId && storedIds.has(todosId) ? [todosId] : []), ...stage.map(panel => panel.id)], splitIds).layout;
       // With Profiles on, a Session whose agent changed (Switch profile to the other agent, T-63) opens on its
       // new agent's tab, not on whatever took the old agent's place. Off, the layout is main's.
-      const agentNew = isProfilesEnabled(useConfigStore.getState().config) && stored?.version === 1 && !layoutPanelIds(base).has(agentPanelId);
+      const agentNew = isProfilesEnabled(useConfigStore.getState().config) && stored?.version === 1 && !storedIds.has(agentPanelId);
       applyLayout(agentNew ? activatePanelInLayout(reconciled, agentPanelId) : reconciled);
       setLoaded(true);
       switchMark('panels:loaded', { sessionId });
@@ -441,7 +414,7 @@ export function SessionWorkspacePanels({
       deleted();
       activation();
     };
-  }, [sessionId, agentPanelId, overviewId, todosId, freshLayout, applyLayout, retry]);
+  }, [sessionId, agentPanelId, todosId, freshLayout, applyLayout, retry]);
 
   const activationRequest = usePanelStore(state => state.activationRequests[sessionId]);
   useEffect(() => {
@@ -449,21 +422,26 @@ export function SessionWorkspacePanels({
     const store = usePanelStore.getState();
     store.clearActivationRequest(sessionId);
     const current = store.layouts[sessionId];
-    // A Session link asks for the Overview, which has no panel record; nor has To-dos.
-    if (current && (activationRequest.panelId === overviewId || activationRequest.panelId === todosId)) {
-      applyLayout(activatePanelInLayout(withSessionTabs(current, overviewId, todosId, agentPanelId), activationRequest.panelId));
+    // To-dos has no panel record.
+    if (current && todosId && activationRequest.panelId === todosId) {
+      applyLayout(showTodosIn(current, todosId, agentPanelId));
+      return;
+    }
+    // A Session link asks for the chat, which is always in the layout and stays where it is.
+    if (current && activationRequest.panelId === agentPanelId) {
+      applyLayout(activatePanelInLayout(current, agentPanelId));
       return;
     }
     const panel = store.panels[sessionId]?.find(saved => saved.id === activationRequest.panelId);
     if (!current || !panel) return;
-    if (panel.id !== agentPanelId && !isStagePanel(panel, agentPanelIdsRef.current, layoutPanelIds(current))) return;
+    if (!isStagePanel(panel, agentPanelIdsRef.current, layoutPanelIds(current))) return;
     const focused = findGroup(current.root, current.focusedGroupId ?? '') ?? primaryGroup(current.root);
     // A split request also moves a tab out of the conversation's group.
     const root = activationRequest.placement === 'split'
       ? showPanelInSplit(current.root, panel.id)
       : addPanelToGroup(current.root, focused.id, panel.id);
     applyLayout(activatePanelInLayout({ ...current, root }, panel.id));
-  }, [activationRequest, loaded, sessionId, agentPanelId, overviewId, todosId, applyLayout]);
+  }, [activationRequest, loaded, sessionId, agentPanelId, todosId, applyLayout]);
 
   async function toggleTool(type: 'terminal' | 'explorer') {
     if (!loaded || creating.current) return;
@@ -518,15 +496,16 @@ export function SessionWorkspacePanels({
     }
   }, [sessionId, applyLayout]);
 
-  const renderGroupAddTool = useCallback((groupId: string) => (
-    <SessionAddToolMenu disabled={!loaded} onAdd={tool => { void addTool(tool, groupId); }} />
-  ), [loaded, addTool]);
-
-  // The sidebar's To-dos open in the split's To-dos tab, put back beside the conversation if it was moved away.
+  // "+ > To-dos" and a to-do clicked in the sidebar both open the To-dos tab beside the conversation.
   const showTodosTab = useCallback(() => {
     const current = usePanelStore.getState().layouts[sessionId];
-    if (current && todosId) applyLayout(activatePanelInLayout(withSessionTabs(current, overviewId, todosId, agentPanelId), todosId));
-  }, [sessionId, overviewId, todosId, agentPanelId, applyLayout]);
+    if (current && todosId) applyLayout(showTodosIn(current, todosId, agentPanelId));
+  }, [sessionId, todosId, agentPanelId, applyLayout]);
+  const onShowTodos = sidebarTodosOn ? showTodosTab : undefined;
+
+  const renderGroupAddTool = useCallback((groupId: string) => (
+    <SessionAddToolMenu disabled={!loaded} onAdd={tool => { void addTool(tool, groupId); }} onShowTodos={onShowTodos} />
+  ), [loaded, addTool, onShowTodos]);
 
   const inspectorTabButtons = useRef<Partial<Record<SessionInspectorTab, HTMLButtonElement | null>>>({});
   const selectSidebarTab = (tab: SessionInspectorTab) => {
@@ -535,17 +514,20 @@ export function SessionWorkspacePanels({
   };
 
   const closePanel = useCallback(async (panel: ToolPanel) => {
-    if (panel.id === agentPanelId || panel.id === overviewId || panel.id === todosId) return;
+    if (panel.id === agentPanelId) return;
     try {
-      await panelApi.deletePanel(panel.id);
-      usePanelStore.getState().removePanel(sessionId, panel.id);
+      // To-dos has no panel record: closing it only takes it out of the layout.
+      if (panel.id !== todosId) {
+        await panelApi.deletePanel(panel.id);
+        usePanelStore.getState().removePanel(sessionId, panel.id);
+      }
       const current = usePanelStore.getState().layouts[sessionId];
       const root = current && removePanelFromLayout(current.root, panel.id);
       if (current) applyLayout(root ? { ...current, root } : freshLayout());
     } catch {
       setError('Could not close tab. Please try again.');
     }
-  }, [sessionId, agentPanelId, overviewId, todosId, freshLayout, applyLayout]);
+  }, [sessionId, agentPanelId, todosId, freshLayout, applyLayout]);
 
   const sidebarToggle = (
       <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded text-text-secondary hover:bg-surface-hover" disabled={!loaded}
@@ -567,23 +549,19 @@ export function SessionWorkspacePanels({
     if (current) applyLayout({ ...current, root: updateSizes(current.root, splitNodeId, sizes) });
   }, [sessionId, applyLayout]);
   const handleClose = useCallback((panel: ToolPanel) => { void closePanel(panel); }, [closePanel]);
-  // The Overview tab's content portals into a host its group draws, so a new overview from
-  // the parent repaints only the Overview, never the split's terminals.
-  const [overviewHost, setOverviewHost] = useState<HTMLDivElement | null>(null);
+  // The To-dos tab's content portals into a host its group draws, so new to-dos from
+  // the parent repaint only that tab, never the split's terminals.
   const [todosHost, setTodosHost] = useState<HTMLDivElement | null>(null);
   const renderPanelContent = useCallback((panel: ToolPanel) => {
-    if (panel.id === overviewId) return <div ref={setOverviewHost} className="h-full" />;
     if (panel.id === todosId) return <div ref={setTodosHost} className="h-full" />;
     return undefined;
-  }, [overviewId, todosId]);
-  // A portal's events bubble through this component, not the group around it, so a click in the Overview (or To-dos) focuses its group here.
-  const focusGroupOf = useCallback((panelId: string) => {
+  }, [todosId]);
+  // A portal's events bubble through this component, not the group around it, so a click in To-dos focuses its group here.
+  const focusTodosGroup = useCallback(() => {
     const current = usePanelStore.getState().layouts[sessionId];
-    const group = current && findGroupContainingPanel(current.root, panelId);
+    const group = current && todosId && findGroupContainingPanel(current.root, todosId);
     if (group) focusGroup(group.id);
-  }, [sessionId, focusGroup]);
-  const focusOverviewGroup = useCallback(() => focusGroupOf(overviewId), [focusGroupOf, overviewId]);
-  const focusTodosGroup = useCallback(() => { if (todosId) focusGroupOf(todosId); }, [focusGroupOf, todosId]);
+  }, [sessionId, todosId, focusGroup]);
 
   // Maximize (P4): the split takes the Session's stage, and a tiled Session's
   // tile takes the window, so a chat fills the whole main area. Restoring
@@ -788,13 +766,11 @@ export function SessionWorkspacePanels({
   return (
     <div ref={containerRef} className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
       {trailingSlot && createPortal(titleBarActions, trailingSlot)}
-      {/* Portal events reach this component, not the group's PanelGroupView, so the Overview syncs its own group's focus. */}
-      {overviewHost && createPortal(<div data-testid="session-overview" className="h-full" onMouseDownCapture={focusOverviewGroup} onFocusCapture={focusOverviewGroup}>{overviewContent}</div>, overviewHost)}
       {todosHost && createPortal(<div data-testid="session-todos" className="h-full" onMouseDownCapture={focusTodosGroup} onFocusCapture={focusTodosGroup}>{todosContent}</div>, todosHost)}
       {(!isSplit || !trailingSlot) && <div className="flex min-h-9 items-center border-b border-border-primary bg-bg-chrome">
         <div className="flex min-w-0 flex-1 items-center overflow-hidden px-2">
           {!isSplit && tabStrip}
-          {!isSplit && <SessionAddToolMenu disabled={!loaded} onAdd={tool => { void addTool(tool); }} />}
+          {!isSplit && <SessionAddToolMenu disabled={!loaded} onAdd={tool => { void addTool(tool); }} onShowTodos={onShowTodos} />}
         </div>
         {!isSplit && maximized && <RestoreRegionButton className="mr-1" onRestore={() => toggleMaximize()} />}
         {!trailingSlot && titleBarActions}

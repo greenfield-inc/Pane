@@ -851,7 +851,9 @@ test('New covers a Session\'s open approval column too, so it never paints over 
   }] };
   await openApp(page, { notifySnapshot, sessions: [sessionFixture('plans', 'Plan demo', '', '', '2026-11-30T12:00:00.000Z')] });
   await page.getByTestId('orchestration-session-plans').click();
-  // The Session opens with its Overview in a right split; the approval lays over it (as in QA).
+  // To-dos is open in a right split; the approval lays over it (as in QA).
+  await page.locator('.pane-chat-shell').getByRole('button', { name: 'Add tool', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'To-dos' }).click();
   await page.getByTestId('session-approvals-button').click();
   await expect(page.getByTestId('session-approval-overlay')).toBeVisible();
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();

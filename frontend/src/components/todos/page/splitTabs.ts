@@ -11,7 +11,7 @@ export type TodoSplitItem =
   /** `from` names the parent the attachment is inherited from. */
   | { kind: 'attachment'; attachment: TodoAttachment; from?: number }
   | { kind: 'image'; src: string; label: string }
-  /** The to-do's Session Overview (its parent's for a sub-to-do), as the Session's own Overview tab shows it. */
+  /** The to-do's Session Overview (its parent's for a sub-to-do). */
   | { kind: 'overview'; sessionId: string };
 
 export interface TodoSplitState {

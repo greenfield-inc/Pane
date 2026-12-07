@@ -52,7 +52,8 @@ on mechanics where the two differ:
   Pane, returning findings to the implementation authority. Use the `reviewer`
   and `qa-and-verify` subagents only when the user asks for a private review.
 - Durable records live where `runpane` says. Keep the Session status page
-  from the first dispatch: the Session's Overview tab shows it.
+  from the first dispatch: the person opens it with Open status page in the
+  Session's ⋯ menu.
 - A new feature's workspace on a named branch comes from
   `runpane panes create --base <ref> --branch <name> --prompt-file <file>`,
   which replaces `git worktree add` plus `panes adopt`.

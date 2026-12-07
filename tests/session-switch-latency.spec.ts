@@ -617,7 +617,7 @@ function columnMoves(frames: ColumnFrame[]): Array<{ session: string; first: Col
   });
 }
 
-/** The Session's Pane laid out with its chat alone: Overview and To-dos as tabs beside it, no right split. */
+/** The Session's Pane laid out with its chat and To-dos as tabs of one group, no right split. */
 async function withoutSplit(page: Page, session: Seeded): Promise<void> {
   await page.evaluate(async ({ sessionId, panelId }) => {
     const list = await window.electronAPI.orchestrationSessions.list();
@@ -626,7 +626,7 @@ async function withoutSplit(page: Page, session: Seeded): Promise<void> {
     const internal = records.find(record => record.id === sessionId)?.internalSessionId;
     if (!internal) throw new Error(`Session ${sessionId} has no internal Pane in the list.`);
     const id = `t140-${internal}`;
-    const layout = { version: 1 as const, root: { type: 'group' as const, id, panelIds: [panelId, `session-overview:${internal}`, `session-todos:${internal}`], activePanelId: panelId }, focusedGroupId: id };
+    const layout = { version: 1 as const, root: { type: 'group' as const, id, panelIds: [panelId, `session-todos:${internal}`], activePanelId: panelId }, focusedGroupId: id };
     // The host's last-used layout and this desktop's own copy, which wins.
     await window.electronAPI.invoke('panels:set-layout', internal, layout);
     await window.electronAPI.uiState.savePaneLayout(null, internal, layout);

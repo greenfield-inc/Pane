@@ -12,7 +12,6 @@ import { restoreHostNavigation, withHostNavigationWritesPaused } from '../utils/
 import { API } from '../utils/api';
 import { rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { switchTodosHost } from '../stores/todosStore';
-import { sessionOverviewTabId } from '../utils/panelLayout';
 import { getActiveRemoteHostId, type RestorePhase } from '../../../shared/types/remoteDaemon';
 import { restoreRemoteTerminals, restoreRemoteWorkspace } from '../utils/remoteRestoration';
 import { devLog } from '../utils/console';
@@ -362,9 +361,10 @@ export function useIPCEvents() {
       }
       useNavigationStore.getState().navigateToPaneChat();
       void useOrchestrationSessionStore.getState().select({ sessionId: target.sessionId }).then(() => {
-        // A Session link lands on the tab it names (a started link's agent tab), else on the Session's Overview.
-        const internal = useOrchestrationSessionStore.getState().sessions.find(session => session.id === target.sessionId)?.internalSessionId;
-        if (internal) usePanelStore.getState().requestActivation({ sessionId: internal, panelId: target.panelId ?? sessionOverviewTabId(internal) });
+        // A Session link lands on the tab it names (a started link's agent tab), else on the Session's chat.
+        const record = useOrchestrationSessionStore.getState().sessions.find(session => session.id === target.sessionId);
+        const panelId = target.panelId ?? record?.panelIds[record.agent];
+        if (record && panelId) usePanelStore.getState().requestActivation({ sessionId: record.internalSessionId, panelId });
       }, () => undefined);
     });
     unsubscribeFunctions.push(unsubscribePaneOpenLink);

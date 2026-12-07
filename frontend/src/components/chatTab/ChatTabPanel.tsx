@@ -33,9 +33,8 @@ import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../..
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
-import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, useElementWidth, usePhoneWidth } from './ChatComposerControls';
-import { statusMenuFitsRow } from '../../../../shared/chatStatusBar';
-import { ChatStatusBar, ChatStatusMenu, type ChatStatusPullRequest } from './ChatStatusBar';
+import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, usePhoneWidth } from './ChatComposerControls';
+import { ChatStatusBar, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
 import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile } from './chatAttachments';
@@ -78,6 +77,13 @@ function ImagePreview() {
 /** How each file's copy to the chat's machine is going, by attachment id. */
 const CopyProgressContext = createContext<ReadonlyMap<string, UploadProgress>>(new Map());
 
+/** Queues the draft behind the running turn; there only while there is a draft or an attachment to queue. */
+function QueueButton({ steers }: { steers?: boolean }) {
+  const empty = useAuiState(state => state.composer.isEmpty);
+  if (empty) return null;
+  return <ComposerPrimitive.Send aria-label="Queue message" title={`Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(steers)}`} className="chat-icon"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>;
+}
+
 /** An attached image or file before sending; a file shows its copy's progress until it is on the chat's machine. */
 function Attachment() {
   const kind = useAuiState(state => state.attachment.type);
@@ -109,7 +115,7 @@ function ScrollToLatest({ viewer, hasNewer, follow }: { viewer: ChatTabViewer; h
 }
 
 /**
- * The dock (cards, status row, input) floats over the conversation, which shows through the
+ * The dock (cards, input, status row) floats over the conversation, which shows through the
  * gaps around it (T-137). The conversation pads its end by the dock's height so its last line
  * scrolls fully above it, and the input may grow to 40% of the chat's height.
  */
@@ -128,6 +134,26 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
     observer.observe(footer);
     return () => observer.disconnect();
   }, [rootRef, footerRef]);
+}
+
+/**
+ * The input fits its height to its text only when it renders or the window resizes, so a draft
+ * also renders again when the chat itself gets narrower or wider (a side panel, a split).
+ */
+function useDraftRefit(inputRef: RefObject<HTMLTextAreaElement | null>) {
+  const [, refit] = useState(0);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      if (input.value) refit(width);
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [inputRef]);
 }
 
 interface ScrollAnchor {
@@ -421,17 +447,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const [confirmClear, setConfirmClear] = useState(false);
   const composerRow = useMemo(() => arrangeComposerControls(view?.controls ?? []), [view?.controls]);
   const settingsLocked = disabled || view?.status !== 'idle';
-  const actionsRef = useRef<HTMLDivElement>(null);
-  const phone = usePhoneWidth(actionsRef);
-  const rowWidth = useElementWidth(actionsRef);
   const footerRef = useRef<HTMLDivElement>(null);
+  // The footer, not the composer's line: the phone layout changes the line's own width, which would flip it back.
+  const phone = usePhoneWidth(footerRef);
   useDockSize(findRootRef, footerRef);
-  /** The bar's "2 queued": brings the queue into view and puts focus on its first row. */
-  const showQueue = () => {
-    const queue = footerRef.current?.querySelector<HTMLElement>('.chat-queue');
-    queue?.scrollIntoView({ block: 'nearest' });
-    queue?.querySelector<HTMLElement>('button')?.focus();
-  };
 
   /** True when the host took the message. */
   const settle = (receipt: AgentChatReceipt): boolean => {
@@ -747,17 +766,18 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setPicking(true);
   }
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useDraftRefit(inputRef);
   // The mic: its words show dimmed in the box while listening, then join the draft (the controller target above).
   const dictation = usePanelDictation(panelId, disabled || readOnly || !!snapshot.pendingDelivery);
   const dictatedWords = hasDictationWords(dictation);
-  // "…" (the status bar's menu) is on the composer's row when this window can use that row and it has room; otherwise on the status line.
-  const menuOnRow = !readOnly && statusMenuFitsRow(rowWidth, { working, mic: !stopped && dictation.ready, dictating: dictation.phase !== 'idle' });
   const composerMenu = useComposerMenu({
     client, panelId, view, draft: snapshot.draft, commands, skills, input: inputRef,
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
     runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
   const menuOpen = !!composerMenu.menu;
+  /** The message box below is this chat's own, not a note or another machine's box in its place. */
+  const ownComposer = !watchOnly || 'placeholder' in watchOnly;
 
   return <AssistantRuntimeProvider runtime={runtime}><CopyProgressContext.Provider value={copies}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
@@ -845,14 +865,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           onRemove={operationId => void act(() => client.unqueue(panelId, operationId))}
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />
-        {view && <ChatStatusBar context={view.context} tasks={view.tasks}
-          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} menu={!menuOnRow} onClear={clearable && !disabled ? requestClear : undefined}
-          onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
-        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
+        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer chat-composer-line" data-pane-part="chat-composer">
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
+          <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
+            {attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
@@ -920,28 +939,28 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             }}
             className="chat-input" />
           </div>
-          <div ref={actionsRef} className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
-            {attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
-            {/* Model and mode stay on the composer row (D-267). */}
-            {phone || !composerRow.mode
-              ? <ChatRiskyModeMarker setting={riskySetting(composerRow)} />
-              : <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />}
-            {!readOnly && !stopped && <ChatDictationMic dictation={dictation} />}
-            {/* "…" for the status bar: here, so the bar takes no row when it has nothing to say. */}
-            {view && menuOnRow && <ChatStatusMenu />}
+            {!readOnly && !stopped && <ChatDictationMic dictation={dictation} onSetupHidden={() => inputRef.current?.focus()} />}
             <div className="chat-composer-end">
-              {phone
-                ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />
-                : <ChatModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />}
               {working
                 ? <>
-                  <ComposerPrimitive.Send aria-label="Queue message" title={`Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(view?.sendNowSteers)}`} className="chat-icon"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>
+                  <QueueButton steers={view?.sendNowSteers} />
                   <button type="button" aria-label="Stop agent turn" title="Stop" className="chat-send" onClick={() => void act(() => client.cancel(panelId))}><Square className="h-3.5 w-3.5 fill-current" /></button>
                 </>
                 : <ComposerPrimitive.Send aria-label="Send message" title="Send message" className="chat-send"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>}
             </div>
           </div>
         </ComposerPrimitive.Root>}
+        <ChatStatusBar context={view?.context} tasks={view?.tasks} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} phone={phone}
+          onClear={clearable && !disabled ? requestClear : undefined} onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))}>
+          {ownComposer && <div className="needs-full-access chat-status-settings">
+            {phone
+              ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />
+              : <ChatModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />}
+            {composerRow.mode
+              ? <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />
+              : <ChatRiskyModeMarker setting={riskySetting(composerRow)} />}
+          </div>}
+        </ChatStatusBar>
       </div>
     </ThreadPrimitive.Root>
   </CopyProgressContext.Provider></AssistantRuntimeProvider>;

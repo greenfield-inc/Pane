@@ -541,7 +541,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(variant).toContain('## Keep the Session tidy');
       expect(variant).toContain('Clean up as you go, without asking.');
       expect(variant).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(variant).toContain("Pane shows it in the Session's Overview tab, so never open it as a tab.");
+    expect(variant).toContain("The person opens it with Open status page in the Session's ⋯ menu, so never open it as a tab.");
     expect(variant).toContain('untracked file elsewhere in the worktree keeps its Pane from archiving');
       expect(variant).toContain('runpane panels close --panel <id> --yes --json');
       expect(variant).toContain('runpane panes archive --pane <id> --dry-run --json');

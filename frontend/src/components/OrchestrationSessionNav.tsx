@@ -2,7 +2,7 @@ import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './CreateOrchestrationSessionDialog';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { isProfilesEnabled, useConfigStore } from '../stores/configStore';
-import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Terminal } from 'lucide-react';
+import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, LayoutDashboard, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Terminal } from 'lucide-react';
 import { SessionApprovalsCount } from './approvals/ApprovalsCount';
 import { SessionApprovalsCountButton } from './approvals/SessionApprovals';
 import { openApprovalsFromCount } from './approvals/useSessionApprovals';
@@ -47,6 +47,7 @@ import { resumeIfOpenResumes, runPauseAction } from '../utils/pause';
 import { usePanelStore } from '../stores/panelStore';
 import { panePausedMark } from '../../../shared/types/panels';
 import { moveMarkLabel } from '../utils/sessionMoveView';
+import { openBesideChat, useSessionStatusPage } from '../hooks/useSessionStatusPage';
 import { ProfileChangedDot, ProfileSwitchConfirm, SessionProfileMenuItems } from './SessionProfileMenu';
 import { profileSwitchText, type ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { plainProfileRef } from '../../../shared/agentProfiles';
@@ -267,6 +268,17 @@ export function OrchestrationSessionNav({
       // Keeping a second local copy would leave the sidebar error after recovery.
     }
   }, [navigateToPaneChat, select, setActiveSession]);
+
+  /** Opens the Session, then its status page as a browser tab beside the chat. */
+  const openStatusPage = useCallback(async (session: OrchestrationSessionSummary, url: string) => {
+    setActionError(null);
+    try {
+      await openSession(session.id);
+      await openBesideChat(session.internalSessionId, url);
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : 'Could not open the status page');
+    }
+  }, [openSession]);
 
   const toggleSessionExpanded = useCallback((sessionId: string) => {
     const expandedSessionIds = toggleStoredSessionExpanded(sessionId);
@@ -758,6 +770,7 @@ export function OrchestrationSessionNav({
           onClose={() => setSessionMenu(null)}
           onArchive={() => void archiveSession()}
           onPin={() => void pinSession()}
+          onOpenStatusPage={(session, url) => void openStatusPage(session, url)}
           onMoveToHost={() => { setMovingSessionId(sessionMenu?.sessionId ?? null); setSessionMenu(null); }}
           onSwitchProfile={requestSwitch}
           onReloadProfile={session => void reloadProfile(session)}
@@ -865,6 +878,7 @@ export function OrchestrationSessionNav({
         onClose={() => setSessionMenu(null)}
         onArchive={() => void archiveSession()}
         onPin={() => void pinSession()}
+        onOpenStatusPage={(session, url) => void openStatusPage(session, url)}
         onMoveToHost={() => { setMovingSessionId(sessionMenu?.sessionId ?? null); setSessionMenu(null); }}
         onSwitchProfile={requestSwitch}
         onReloadProfile={session => void reloadProfile(session)}
@@ -886,12 +900,13 @@ interface SessionContextMenuProps {
   onClose: () => void;
   onArchive: () => void;
   onPin: () => void;
+  onOpenStatusPage: (session: OrchestrationSessionSummary, url: string) => void;
   onMoveToHost: () => void;
   onSwitchProfile: (session: OrchestrationSessionSummary, choice: ProfileSwitchChoice) => void;
   onReloadProfile: (session: OrchestrationSessionSummary) => void;
 }
 
-function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onSwitchProfile, onReloadProfile }: SessionContextMenuProps) {
+function SessionContextMenu({ menu, onClose, onArchive, onPin, onOpenStatusPage, onMoveToHost, onSwitchProfile, onReloadProfile }: SessionContextMenuProps) {
   const readOnly = useReadOnlyHost();
   const moveBlockedReason = useMoveToHostBlockedReason();
   const [renaming, setRenaming] = useState<SessionContextMenuState | null>(null);
@@ -903,6 +918,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
   const switchMenu = useSessionSwitchPreview(HERE, menu?.sessionId ?? null);
   const [switching, setSwitching] = useState<{ sessionName: string; preview: SessionChatSwitchPreview } | null>(null);
   const menuSession = useOrchestrationSessionStore(state => menu ? state.sessions.find(session => session.id === menu.sessionId) : undefined);
+  const statusPage = useSessionStatusPage(menuSession?.internalSessionId, null);
   // Switch and Reload profile exist only with Profiles on (T-63); off, the menu is main's.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
 
@@ -968,6 +984,11 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
         }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename Session…</span>
         </PopoverButton>
+        {menuSession && statusPage && (
+          <PopoverButton role="menuitem" onClick={() => { onOpenStatusPage(menuSession, statusPage); onClose(); }}>
+            <span className="flex items-center gap-2"><LayoutDashboard className="h-4 w-4" />Open status page</span>
+          </PopoverButton>
+        )}
         {/* The legacy Pane Chat has no profile of its own to switch. */}
         {profiles && menuSession && menuSession.id !== LEGACY_ORCHESTRATION_SESSION_ID && (
           <SessionProfileMenuItems session={menuSession} onSwitch={onSwitchProfile} onReload={onReloadProfile} onClose={onClose} />
