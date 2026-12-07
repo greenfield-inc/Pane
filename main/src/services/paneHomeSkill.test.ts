@@ -71,6 +71,7 @@ describe('Pane home skill', () => {
 
   it('tells an agent how to reach Pane and the person when its tools look missing', () => {
     const skill = buildPaneHomeSkill();
+    expect(skill).toMatch(/^description: ".*"$/m);
     const description = /^description: (.*)$/m.exec(skill)?.[1] ?? '';
     for (const trigger of ['worktree', 'Session', 'notify', 'runpane', 'machine']) expect(description).toContain(trigger);
     expect(skill).toContain('runpane notify --ui options');
