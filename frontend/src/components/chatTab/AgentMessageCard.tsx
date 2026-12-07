@@ -1,5 +1,5 @@
 import { useContext, useRef, type ReactNode } from 'react';
-import { Check, Clock, CornerUpLeft, ListChecks, ArrowUp, Zap, AlertCircle, ChevronDown, ChevronRight, MessageSquareReply } from 'lucide-react';
+import { Check, Clock, CornerUpLeft, ListChecks, ArrowDownLeft, ArrowUp, ArrowUpRight, Zap, AlertCircle, ChevronDown, ChevronRight, MessageSquareReply } from 'lucide-react';
 import type { AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import { messageStatus, ownWorkerExchange, senderInitials, senderOfName, threadReplies, threadRoot, type ChatAgentLine, type ChatSender, type MessageStatus } from '../../../../shared/agentMessagePresentation';
 import { messageTime } from '../../../../shared/chatTabPresentation';
@@ -32,6 +32,16 @@ function StatusPill({ status, compact = false }: { status: MessageStatus; compac
     case 'waiting': return <span className="chat-agent-pill" data-state="waiting"><Clock aria-hidden="true" />Waiting for reply</span>;
     case 'sending': return <span className="chat-agent-pill" data-state="sending"><Clock aria-hidden="true" />Sending</span>;
     case 'undelivered': return <span className="chat-agent-pill" data-state="undelivered" title={status.reason}><AlertCircle aria-hidden="true" />{compact ? 'Not delivered' : `Not delivered: ${status.reason}`}</span>;
+  }
+}
+
+/** A status in words, for a one-line row's tooltip: the whole reason, which the row itself shortens. */
+function statusText(status: MessageStatus): string {
+  switch (status.state) {
+    case 'answered': return 'Answered';
+    case 'waiting': return 'Waiting for reply';
+    case 'sending': return 'Sending';
+    case 'undelivered': return `Not delivered: ${status.reason}`;
   }
 }
 
@@ -91,8 +101,11 @@ function Attempts({ attempts }: { attempts: readonly AgentMessageRecord[] }) {
  * whole (T-139): its header rows stay (who, M-n, time, each reply's sender and Answered) with a
  * two-line preview of the message and of each reply, so one toggle shrinks the whole exchange.
  */
-function Card({ anchorId, messageRef, who, compactWho, meta, body, record, hint, copyText, renderText, outgoing = false }: {
-  anchorId: string; messageRef?: string; who: ReactNode; compactWho?: ReactNode; meta: ReactNode; body: string; record?: AgentMessageRecord; hint?: ReactNode; copyText: string;
+function Card({ anchorId, messageRef, who, compactWho, compactLabel, meta, body, record, hint, copyText, renderText, outgoing = false }: {
+  anchorId: string; messageRef?: string; who: ReactNode; compactWho?: ReactNode;
+  /** The one-line row's `compactWho` in words ("Sent to T-104 worker"), for its tooltip. */
+  compactLabel?: string;
+  meta: ReactNode; body: string; record?: AgentMessageRecord; hint?: ReactNode; copyText: string;
   renderText: (text: string) => ReactNode; outgoing?: boolean;
 }) {
   const { byRef, panelId, attempts } = useContext(AgentMessagesContext);
@@ -111,16 +124,24 @@ function Card({ anchorId, messageRef, who, compactWho, meta, body, record, hint,
   const card = { className: 'chat-agent-card', tabIndex: -1, 'data-pane-part': 'chat-message', 'data-anchor-id': anchorId, 'data-testid': 'agent-message-card', 'data-ref': record?.ref, 'data-state': status?.state } as const;
   const actions = <div className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => copyText} /></div>;
   if (collapsible && !open) {
-    // One line, without the copy row under it: opening the card shows Copy message.
+    // One quiet line, in the family of the tool rows and "Worked for" (not a card): who and the first
+    // words lead, the state and the chevron end it, and the end drops to a second line before anything
+    // in it is cut. The time and the full state are in the tooltip; Copy shows on hover, with no row of its own.
+    const title = [compactLabel, record.ref, messageTime(record.createdAt)?.full, status && statusText(status)].filter(Boolean).join(' · ');
     return <div className="chat-agent-row" data-outgoing={outgoing}>
       <div {...card} data-collapsed="true">
-        <button type="button" className="chat-agent-compact" aria-expanded={false} aria-label={`Show message ${record.ref}`} onClick={() => setOpen(true)}>
-          {compactWho ?? who}
-          <span className="chat-agent-preview">{preview(body)}</span>
-          {meta}
-          {status && <StatusPill status={status} compact />}
-          <ChevronRight className="chat-agent-chevron" aria-hidden="true" />
+        <button type="button" className="chat-agent-compact" aria-expanded={false} aria-label={`Show message ${record.ref}`} title={title} onClick={() => setOpen(true)}>
+          <span className="chat-agent-compact-lead">
+            <span className="chat-agent-who">{compactWho ?? who}</span>
+            <span className="chat-agent-preview">{preview(body)}</span>
+          </span>
+          <span className="chat-agent-compact-end">
+            <Ref value={record.ref} />
+            {status && <StatusPill status={status} compact />}
+            <ChevronRight className="chat-agent-chevron" aria-hidden="true" />
+          </span>
         </button>
+        <span className="chat-message-actions chat-agent-compact-copy"><ChatCopyButton label="Copy message" text={() => copyText} /></span>
       </div>
     </div>;
   }
@@ -156,8 +177,8 @@ function IncomingCard({ line, anchorId, startedAt, text, renderText }: { line: E
     <Avatar sender={line.sender} />
     <span className="chat-agent-name">{line.sender.name}</span>
     {line.sender.kind && <span className="chat-agent-kind">{line.sender.kind}</span>}
-  </>} compactWho={<>
-    <Avatar sender={line.sender} />
+  </>} compactLabel={`From ${line.sender.name}`} compactWho={<>
+    <span className="chat-step-icon" aria-hidden="true"><ArrowDownLeft /></span>
     <span className="chat-agent-kind">From</span>
     <span className="chat-agent-name">{line.sender.name}</span>
   </>} meta={<>
@@ -175,6 +196,10 @@ export function SentMessageCards({ turnId, renderText }: { turnId: string; rende
     const to = senderOfName(record.receiver.name);
     return <Card key={record.ref} outgoing anchorId={`agent-message:${record.ref}`} body={record.text} record={record} copyText={record.text} renderText={renderText} who={<>
       <Avatar sender={senderOfName(record.sender.name)} />
+      <span className="chat-agent-kind">Sent to</span>
+      <span className="chat-agent-name">{to.name}</span>
+    </>} compactLabel={`Sent to ${to.name}`} compactWho={<>
+      <span className="chat-step-icon" aria-hidden="true"><ArrowUpRight /></span>
       <span className="chat-agent-kind">Sent to</span>
       <span className="chat-agent-name">{to.name}</span>
     </>} meta={<>
@@ -211,8 +236,18 @@ function ReplyArrival({ line, anchorId, startedAt, text, renderText }: { line: E
         requestAnimationFrame(scroll);
       } else scroll();
     };
+    // The same one-line row as a collapsed message: who replied, to what, and the reply's first words where there is room.
+    const time = messageTime(byRef.get(line.ref)?.createdAt ?? startedAt);
+    const title = [`${line.sender.name} replied to ${line.replyTo}`, time?.full, `Show ${line.replyTo}`].filter(Boolean).join(' · ');
     return <div className="chat-agent-arrival" data-pane-part="chat-message" data-anchor-id={anchorId} data-testid="agent-reply-arrival">
-      <button type="button" className="chat-agent-jump" onClick={jump}><ArrowUp aria-hidden="true" />{line.sender.name} replied to {line.replyTo} above<Time iso={byRef.get(line.ref)?.createdAt ?? startedAt} /></button>
+      <button type="button" className="chat-agent-jump" title={title} onClick={jump}>
+        <span className="chat-agent-who">
+          <span className="chat-step-icon" aria-hidden="true"><ArrowUp /></span>
+          <span className="chat-agent-name">{line.sender.name}</span>
+          <span className="chat-agent-kind">replied to {line.replyTo} above</span>
+        </span>
+        <span className="chat-agent-preview">{preview(line.body)}</span>
+      </button>
     </div>;
   }
   // Its message isn't in this chat (sent before a Switch to chat, or paged out): the reply is its own card.

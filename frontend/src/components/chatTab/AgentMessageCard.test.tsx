@@ -57,7 +57,18 @@ describe('agent-sent messages in a chat', () => {
     const arrival = render(view('orch', [sent, reply], new Map([['t1', [sent]]])),
       turn('t2', 'reply: M-123 → "Same PR." (from T-104 worker) [M-124; answer it with runpane reply M-124 "…"]'));
     expect(arrival).toContain('data-testid="agent-reply-arrival"');
-    expect(text(arrival)).toContain('T-104 worker replied to M-123 above');
+    // One line in the rows' family: who replied to what, then the reply's first words; its time is in the tooltip.
+    expect(text(arrival)).toContain('T-104 worker replied to M-123 above Same PR.');
+    expect(arrival).toMatch(/title="T-104 worker replied to M-123 · [^"]+ · Show M-123"/);
+    expect(arrival).not.toContain('<time');
+  });
+
+  it('puts a turn\'s sent messages under the reply\'s own Copy and time, so they don\'t read as the messages\' second timestamp', () => {
+    const sent = record(123);
+    const replied: ChatTurn = { ...turn('t1', 'Plan the phone work.'), items: [{ type: 'text', id: 't1:text', text: 'Asked the worker.' }] };
+    const markup = render(view('orch', [sent], new Map([['t1', [sent]]])), replied);
+    expect(markup.indexOf('chat-response-actions')).toBeGreaterThan(-1);
+    expect(markup.indexOf('chat-response-actions')).toBeLessThan(markup.indexOf('data-testid="agent-message-card"'));
   });
 
   it('keeps the person\'s words relayed by Autopilot in the You bubble, with who carried them', () => {
@@ -211,7 +222,12 @@ describe('own workers\' messages, retries and Pane\'s lines (T-133)', () => {
     expect(markup).toContain('data-collapsed="true"');
     expect(markup).toContain('aria-expanded="false"');
     expect(markup).toContain('aria-label="Show message M-123"');
-    expect(text(markup)).toMatch(/Sent to T-104 worker Read and follow plan-rev3\.md\. .* M-123 .* Waiting for reply/);
+    expect(text(markup)).toMatch(/Sent to T-104 worker Read and follow plan-rev3\.md\. .* M-123 Waiting for reply/);
+    // One timestamp per row at most: the line shows none, and its tooltip has it with the M-n and the state.
+    expect(markup).not.toContain('<time');
+    expect(markup).toMatch(/title="Sent to T-104 worker · M-123 · [^"]+ · Waiting for reply"/);
+    // Copy sits beside the line, shown on hover, with no row of its own.
+    expect(markup).toContain('chat-agent-compact-copy');
     expect(markup).not.toContain('chat-agent-body');
     // The person opened it: it stays open, with a button that collapses it again.
     setAgentMessageOpen('orch', 'M-123', true);
@@ -219,6 +235,13 @@ describe('own workers\' messages, retries and Pane\'s lines (T-133)', () => {
     expect(opened).not.toContain('data-collapsed');
     expect(opened).toContain('aria-expanded="true"');
     expect(opened).toContain('chat-agent-body');
+  });
+
+  it('shortens a failed send to "Not delivered" on the line, with the whole reason in its tooltip', () => {
+    const sent = record(123, { sender: OWN_ORCH, receiver: OWN_WORKER, state: 'undelivered', undeliveredReason: 'its tab closed' });
+    const markup = render(view('orch', [sent], new Map([['t1', [sent]]])), sentTurn);
+    expect(text(markup)).toMatch(/M-123 Not delivered$/);
+    expect(markup).toMatch(/title="Sent to T-104 worker · M-123 · [^"]+ · Not delivered: its tab closed"/);
   });
 
   it('collapses a worker\'s message to its orchestrator as "From"', () => {
