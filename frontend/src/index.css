@@ -299,6 +299,12 @@ body.understory {
   gap: var(--app-frame-gap);
 }
 
+/* The sidebar's resize handle sits on the sidebar's edge, not one frame gap
+   past it (see SidebarResizeHandle). */
+.pane-sidebar-resize-slot {
+  margin-left: calc(-1 * var(--app-frame-gap));
+}
+
 .pane-sidebar-slot,
 .pane-session-shell,
 .pane-session-content,

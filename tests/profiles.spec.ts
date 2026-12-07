@@ -1037,7 +1037,8 @@ test('⌘F finds in a previewed file and in Edit, with next and previous (build 
   await tree.getByTestId('profiles-tree-orchestrator/instructions').click();
   await tree.getByTestId('profiles-file-instructions/standing-rules.md').click();
   const preview = page.getByTestId('profiles-markdown-preview');
-  await preview.click({ position: { x: 4, y: 4 } });
+  // Inside the preview's padding, past the sidebar resize handle's grab area, which reaches 7px over the main area's edge.
+  await preview.click({ position: { x: 16, y: 4 } });
   await page.keyboard.press('ControlOrMeta+f');
   const find = page.getByRole('search', { name: 'Find in tab' });
   await expect(find).toBeVisible();
@@ -1086,7 +1087,7 @@ for (const theme of ['light', 'dark']) {
     const preview = page.getByTestId('profiles-markdown-preview');
     await expect(preview.getByRole('heading', { name: 'Standing rules' })).toBeVisible();
     await shot(page, `viewer-markdown-${theme}`);
-    await preview.click({ position: { x: 4, y: 4 } });
+    await preview.click({ position: { x: 16, y: 4 } });
     await page.keyboard.press('ControlOrMeta+f');
     await page.keyboard.type('person');
     await page.keyboard.press('Enter');
