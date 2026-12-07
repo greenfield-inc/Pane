@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ChangedFileSummary, DiffManifest, DiffScope, FileDiffResult } from '../shared/types/gitDiff';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
-import { installElectronApiMock } from './electronApiMock';
+import { installElectronApiMock, gotoApp } from './electronApiMock';
 import { expectNoAxeViolations } from './axeTest';
 
 const timestamp = new Date(0).toISOString();
@@ -84,11 +84,13 @@ interface OpenChangesOptions {
   manifests?: Record<string, DiffManifest>;
   manifestDelays?: Record<string, number>;
   fileDiffs?: Record<string, FileDiffResult>;
-  fileDelays?: Record<string, number>;
+  holdFileDiffs?: string[];
   sessions?: JsonObject[];
   panels?: JsonObject[];
   gitCommands?: JsonObject;
   waitForList?: boolean;
+  /** Entries the Details tab's history graph lists, newest first. */
+  historyGraph?: JsonObject[];
 }
 
 async function openChanges(page: Page, options: OpenChangesOptions = {}): Promise<void> {
@@ -100,12 +102,17 @@ async function openChanges(page: Page, options: OpenChangesOptions = {}): Promis
     diffManifests: options.manifests ?? { session: manifest },
     diffManifestDelayMs: options.manifestDelays,
     fileDiffs: options.fileDiffs,
-    fileDiffDelayMs: options.fileDelays,
+    holdFileDiffs: options.holdFileDiffs,
     gitCommands: options.gitCommands,
     initialUiState: { expandedProjects: [project.id] },
     activeProjectId: project.id,
   });
-  await page.goto('/');
+  if (options.historyGraph) {
+    await page.addInitScript(entries => {
+      window.electronAPI.sessions.getGitGraph = async () => ({ success: true, data: { entries, currentBranch: 'feature' } });
+    }, options.historyGraph);
+  }
+  await gotoApp(page);
   await page.getByRole('button', { name: session.name, exact: true }).click();
   await page.getByRole('tab', { name: 'Changes', exact: true }).click();
   if (options.waitForList !== false) await expect(page.getByRole('listbox', { name: 'Changed files' })).toBeVisible();
@@ -229,7 +236,7 @@ test('new file keys show loading and late file responses cannot replace the acti
       'session:race/a.ts': renameResult(1),
       'session:race/b.ts': renameResult(2),
     },
-    fileDelays: { 'session:race/a.ts': 160 },
+    holdFileDiffs: ['session:race/a.ts'],
   });
 
   await page.getByRole('option', { name: 'Open diff for race/seed.ts' }).click();
@@ -240,6 +247,11 @@ test('new file keys show loading and late file responses cannot replace the acti
   await expect(page.getByText('Renamed from race/seed-old.ts → race/seed.ts, no content changes', { exact: true })).toHaveCount(0);
   await page.getByRole('option', { name: 'Open diff for race/b.ts' }).click();
   await expect(page.getByText('Renamed from race/b-old.ts → race/b.ts, no content changes', { exact: true })).toBeVisible();
+  // a.ts answers only now, after b.ts is showing; give its late answer time to arrive.
+  await page.evaluate(() => {
+    // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+    (window as typeof window & { __paneTestElectronMock: { releaseFileDiffs(): void } }).__paneTestElectronMock.releaseFileDiffs();
+  });
   await page.waitForTimeout(190);
   await expect(page.getByText('Renamed from race/b-old.ts → race/b.ts, no content changes', { exact: true })).toBeVisible();
   await expect(page.getByText('Renamed from race/a-old.ts → race/a.ts, no content changes', { exact: true })).toHaveCount(0);
@@ -329,6 +341,71 @@ test('the diff:view-commit handoff scopes the list and All changes returns to th
   await expect(page.getByRole('button', { name: 'All changes' })).toHaveCount(0);
 });
 
+test('Details history opens one commit on a click and a commit or working-tree range on a shift-click', async ({ page }) => {
+  const olderHash = '1234567890abcdef1234567890abcdef12345678';
+  const newerHash = 'abcdef0123456789abcdef0123456789abcdef01';
+  const graphEntry = (hash: string, message: string): JsonObject => ({
+    hash, parents: [], branch: 'feature', message, committerDate: timestamp, author: 'Pane QA',
+  });
+  await openChanges(page, {
+    executions: [
+      execution(0, 'UNCOMMITTED', 'Uncommitted changes'),
+      execution(1, newerHash, 'Newer commit'),
+      execution(2, olderHash, 'Older commit'),
+    ],
+    manifests: {
+      session: manifest,
+      [`commit:${olderHash}`]: createManifest({ kind: 'commit', hash: olderHash }, [changed('older-only.ts')]),
+      [`commit:${newerHash}`]: createManifest({ kind: 'commit', hash: newerHash }, [changed('newer-only.ts')]),
+      [`range:${olderHash}:${newerHash}`]: createManifest({ kind: 'commit-range', olderHash, newerHash }, [changed('commit-range.ts')]),
+      [`working-range:${olderHash}`]: createManifest({ kind: 'working-tree-range', baseHash: olderHash }, [changed('working-range.ts')]),
+    },
+    historyGraph: [
+      graphEntry('index', 'Uncommitted changes'),
+      graphEntry(newerHash, 'Newer commit'),
+      graphEntry(olderHash, 'Older commit'),
+    ],
+  });
+  const history = page.getByRole('region', { name: 'Commit history' });
+  const row = (name: string) => history.getByRole('button', { name: new RegExp(name) });
+  const openDetails = async () => {
+    await page.getByRole('tab', { name: 'Details', exact: true }).click();
+    await expect(row('Older commit')).toBeVisible();
+  };
+  const pressed = async () => Promise.all(['Uncommitted changes', 'Newer commit', 'Older commit']
+    .map(name => row(name).getAttribute('aria-pressed')));
+
+  await openDetails();
+  await row('Older commit').click();
+  await expect(page.getByRole('option', { name: 'Open diff for older-only.ts' })).toBeVisible();
+
+  // The anchor outlives the Details tab, so the shift-click back there extends from it.
+  await openDetails();
+  expect(await pressed()).toEqual(['false', 'false', 'true']);
+  await row('Newer commit').click({ modifiers: ['Shift'] });
+  await expect(page.getByRole('option', { name: 'Open diff for commit-range.ts' })).toBeVisible();
+
+  await openDetails();
+  expect(await pressed()).toEqual(['false', 'true', 'true']);
+  await row('Uncommitted changes').click({ modifiers: ['Shift'] });
+  await expect(page.getByRole('option', { name: 'Open diff for working-range.ts' })).toBeVisible();
+
+  // A plain click moves the anchor; Shift+Enter from a focused older row spans back up to it.
+  await openDetails();
+  expect(await pressed()).toEqual(['true', 'true', 'true']);
+  await row('Newer commit').click();
+  await expect(page.getByRole('option', { name: 'Open diff for newer-only.ts' })).toBeVisible();
+  await openDetails();
+  expect(await pressed()).toEqual(['false', 'true', 'false']);
+  await row('Older commit').focus();
+  await page.keyboard.press('Shift+Enter');
+  await expect(page.getByRole('option', { name: 'Open diff for commit-range.ts' })).toBeVisible();
+
+  const rangeScopes = (await manifestCalls(page)).map(call => call.scope).filter(scope => scope.kind === 'commit-range' || scope.kind === 'working-tree-range');
+  expect(rangeScopes).toContainEqual({ kind: 'commit-range', olderHash, newerHash });
+  expect(rangeScopes).toContainEqual({ kind: 'working-tree-range', baseHash: olderHash });
+});
+
 test('switching sessions cannot show rows from the previous session', async ({ page }) => {
   const secondSession = { ...session, id: 'second-session', name: 'Second changes', worktreePath: '/tmp/list-fixture/second', displayOrder: 1 };
   const oldHash = '9999999999999999999999999999999999999999';
@@ -365,13 +442,15 @@ test('the inspector opens on the Changes tab by default', async ({ page }) => {
     initialUiState: { expandedProjects: [project.id] },
     activeProjectId: project.id,
   });
-  await page.goto('/');
+  await gotoApp(page);
   await page.getByRole('button', { name: session.name, exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Changes', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('listbox', { name: 'Changed files' })).toBeVisible();
 });
 
 test('inspector width matrix keeps basename and status visible without horizontal overflow', async ({ page }) => {
+  // Five app starts (one per width): 21.6 s on a CI runner (run 44466821062).
+  test.setTimeout(60_000);
   // AC8 is about the inspector rail's width, not the window's: the window stays
   // regular and the persisted rail width varies from its minimum to wide.
   await openChanges(page);

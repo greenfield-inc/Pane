@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Names and one-line descriptions the launcher's widget picker shows. -->
+  <string name="pw_recent_name">Recent Panes</string>
+  <string name="pw_recent_description">Your pinned and recent Panes with their latest status. Tap one to open it.</string>
+  <string name="pw_needs_name">Needs you</string>
+  <string name="pw_needs_description">What is waiting on your answer, and what your agents are doing.</string>
+  <string name="pw_status_name">Status board</string>
+  <string name="pw_status_description">Counts across all your machines, and each machine\'s last two hours.</string>
+
+  <!-- A widget's settings: how it is drawn. -->
+  <string name="pw_appearance_title">Appearance</string>
+  <string name="pw_appearance_system">System (see-through, follows your phone)</string>
+  <string name="pw_appearance_light">Light</string>
+  <string name="pw_appearance_dark">Dark</string>
+
+  <!-- Recent Panes only: what it lists. -->
+  <string name="pw_show_title">Show</string>
+  <string name="pw_show_pinned_and_recent">Pinned and recent</string>
+  <string name="pw_show_pinned">Pinned</string>
+  <string name="pw_settings_done">Done</string>
+
+  <!-- The Live Update's notification channel, as Android's notification settings show it. -->
+  <string name="pw_live_channel_description">Your agents at a glance while they work or wait. Makes no sound; questions still alert on their own channel.</string>
+</resources>

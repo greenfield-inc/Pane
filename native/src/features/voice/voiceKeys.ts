@@ -16,11 +16,6 @@ const CONFIGURED: Record<VoiceKey, keyof Voice['configured']> = {
   falApiKey: 'fal',
 };
 
-/** The mode the mic records in, or null when the host can't record yet and the mic opens setup. */
-export function micMode(voice: Voice): VoiceTranscriptionMode | null {
-  return voice.availableModes.includes(voice.defaultMode) ? voice.defaultMode : voice.availableModes[0] ?? null;
-}
-
 /** The host has the mode's key but still can't run it: a host before v2.4.159, which also needs OpenRouter. */
 export function hostNeedsUpdate(mode: VoiceTranscriptionMode, voice: Voice): boolean {
   return voice.configured[CONFIGURED[REQUIRED_KEY[mode]]] && !voice.availableModes.includes(mode);

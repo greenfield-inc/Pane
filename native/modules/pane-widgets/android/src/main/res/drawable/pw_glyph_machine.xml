@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A machine: a filled rounded square, in the machine's colour. Drawn white: the widget tints it with the status colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="8dp"
+  android:height="8dp"
+  android:viewportWidth="8"
+  android:viewportHeight="8">
+  <path
+    android:fillColor="#FFFFFFFF"
+    android:pathData="M2.5,0h3a2.5,2.5 0 0,1 2.5,2.5v3a2.5,2.5 0 0,1 -2.5,2.5h-3a2.5,2.5 0 0,1 -2.5,-2.5v-3a2.5,2.5 0 0,1 2.5,-2.5z" />
+</vector>

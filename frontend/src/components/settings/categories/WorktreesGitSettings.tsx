@@ -99,7 +99,7 @@ export function WorktreesGitSettings({ persistence, onDirtyChange }: WorktreesGi
         <SettingRow
           settingId="worktree-file-sync"
           label="Files and directories"
-          description="Package installation still runs separately in the background terminal."
+          description="Package installation runs separately in the background terminal. In pnpm projects on Windows, Linux and WSL, Pane does not copy node_modules: the install links packages from the shared store instead."
           saveState={persistence.saveStates['worktree-file-sync']}
           align="start"
         >

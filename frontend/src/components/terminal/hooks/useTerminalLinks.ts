@@ -5,13 +5,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { LinkProviderConfig } from '../linkProviders/types';
 import { registerAllLinkProviders } from '../linkProviders';
-import { panelApi } from '../../../services/panelApi';
-import { requestBrowserNavigation } from '../../panels/browser/browserNavigation';
+import { openInPaneTab, openLink, opensLink, swapsDestination } from '../../../utils/openLink';
+import { closeLinkPopover, hoverLink, hoveredLink, leaveLink, showLinkPopover } from '../../links/linkPopoverState';
 import { openFileInEditor } from '../../../services/openFileInEditor';
-import { usePanelStore } from '../../../stores/panelStore';
 import { isCopyOnSelectEnabled, useConfigStore } from '../../../stores/configStore';
 import { isMac } from '../../../utils/platformUtils';
-import type { BrowserPanelState, ToolPanel } from '../../../../../shared/types/panels';
 import { copyTerminalText } from '../../../utils/terminalClipboard';
 import { useCommittedRef } from '../../../hooks/useCommittedRef';
 
@@ -45,12 +43,30 @@ interface SelectionPopoverState {
   text: string;
 }
 
-function getBrowserPanelTitle(url: string): string {
-  try {
-    return new URL(url).host || 'Browser';
-  } catch {
-    return 'Browser';
-  }
+/** How long a click on a terminal link waits for a second click, which selects the word instead. */
+const DOUBLE_CLICK_MS = 300;
+let pendingOpen: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * A click on a web link in a terminal opens it (Cmd/Ctrl-click in the other place). xterm activates
+ * a link on the mouseup of any button and of any click, so a right-click (the link popover), a
+ * double-click (selecting the word) and a drag that leaves a selection open nothing.
+ */
+export function openTerminalLink(url: string, paneId: string, event: MouseEvent, terminal: Pick<Terminal, 'hasSelection'>): void {
+  if (!opensLink(event)) return;
+  closeLinkPopover();
+  clearTimeout(pendingOpen);
+  if (event.detail > 1 || terminal.hasSelection()) return;
+  const swap = swapsDestination(event);
+  pendingOpen = setTimeout(() => {
+    if (terminal.hasSelection()) return;
+    void openLink(url, paneId, { swap }).catch(error => console.error('[terminal] Could not open the link:', error));
+  }, DOUBLE_CLICK_MS);
+}
+
+/** The pointer rests on a web link in a terminal: the link popover shows just below the pointer. */
+export function hoverTerminalLink(url: string, paneId: string, event: MouseEvent): void {
+  hoverLink({ url, paneId, x: event.clientX, y: event.clientY + 12, flipY: event.clientY - 12 });
 }
 
 export function useTerminalLinks(terminal: Terminal | null, config: UseTerminalLinksConfig) {
@@ -137,9 +153,11 @@ export function useTerminalLinks(terminal: Terminal | null, config: UseTerminalL
       onShowFilePopover: (event, path, line) => {
         setFilePopover({ visible: true, x: event.clientX, y: event.clientY, ...path, line: line ?? 0 });
       },
-      onOpenUrl: (url) => {
-        window.electronAPI.openExternal(url);
+      onOpenUrl: (url, event) => {
+        openTerminalLink(url, config.sessionId, event, terminal);
       },
+      onHoverUrl: (url, event) => hoverTerminalLink(url, config.sessionId, event),
+      onLeaveUrl: leaveLink,
     };
 
     const disposables = registerAllLinkProviders(providerConfig);
@@ -147,7 +165,24 @@ export function useTerminalLinks(terminal: Terminal | null, config: UseTerminalL
     return () => {
       disposables.forEach((d) => d.dispose());
     };
-  }, [terminal, config.workingDirectory, customLinks, githubRemoteUrl, pathContext]);
+  }, [terminal, config.workingDirectory, config.sessionId, customLinks, githubRemoteUrl, pathContext]);
+
+  // Right-clicking a web link shows the link popover instead of the terminal's menu, unless text is
+  // selected: then the menu's Copy and Paste stay, and it offers the URL's actions itself. This runs
+  // before xterm's and SelectionPopover's handlers on the same element, so neither sees the click.
+  useEffect(() => {
+    const element = terminal?.element;
+    if (!element) return;
+    const onContextMenu = (event: MouseEvent) => {
+      const link = hoveredLink();
+      if (!link || terminal.hasSelection()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      showLinkPopover({ ...link, x: event.clientX, y: event.clientY });
+    };
+    element.addEventListener('contextmenu', onContextMenu, { capture: true });
+    return () => element.removeEventListener('contextmenu', onContextMenu, { capture: true });
+  }, [terminal]);
 
   // Listen for selection changes
   useEffect(() => {
@@ -198,11 +233,6 @@ export function useTerminalLinks(terminal: Terminal | null, config: UseTerminalL
     };
   }, [terminal, copyOnSelect, onCopyError, suppressSelectionPopoverRef]);
 
-  // Get panel store methods
-  const addPanel = usePanelStore((state) => state.addPanel);
-  const setActivePanelInStore = usePanelStore((state) => state.setActivePanel);
-  const updatePanelState = usePanelStore((state) => state.updatePanelState);
-
   // File popover action handlers
   const handleOpenInEditor = useCallback(async () => {
     const { relativePath, line } = filePopover;
@@ -252,45 +282,8 @@ export function useTerminalLinks(terminal: Terminal | null, config: UseTerminalL
     setFilePopover((prev) => ({ ...prev, visible: false }));
   }, [filePopover, isRemoteMode, config.sessionId]);
 
-  const handleOpenInBrowser = useCallback(async (url: string) => {
-    const panels = usePanelStore.getState().getSessionPanels(config.sessionId);
-    const existingPanel = panels.find((candidate) => candidate.type === 'browser');
-
-    let browserPanel: ToolPanel;
-    if (existingPanel) {
-      // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
-      const existingCustomState = (existingPanel.state.customState ?? {}) as BrowserPanelState;
-      browserPanel = {
-        ...existingPanel,
-        state: {
-          ...existingPanel.state,
-          customState: {
-            ...existingCustomState,
-            currentUrl: url,
-          },
-        },
-      };
-      await panelApi.updatePanel(browserPanel.id, { state: browserPanel.state });
-      updatePanelState(browserPanel);
-    } else {
-      browserPanel = await panelApi.createPanel({
-        sessionId: config.sessionId,
-        type: 'browser',
-        title: getBrowserPanelTitle(url),
-        initialState: {
-          customState: {
-            currentUrl: url,
-          },
-        },
-      });
-      addPanel(browserPanel);
-    }
-
-    setActivePanelInStore(config.sessionId, browserPanel.id);
-    await panelApi.setActivePanel(config.sessionId, browserPanel.id);
-
-    requestBrowserNavigation({ url, sessionId: config.sessionId, panelId: browserPanel.id });
-  }, [config.sessionId, addPanel, setActivePanelInStore, updatePanelState]);
+  // Open in Pane's browser, from the selection popover and the right-click menu.
+  const handleOpenInBrowser = useCallback((url: string) => openInPaneTab(config.sessionId, url), [config.sessionId]);
 
   const closeTooltip = useCallback(() => {
     setTooltip((prev) => ({ ...prev, visible: false }));

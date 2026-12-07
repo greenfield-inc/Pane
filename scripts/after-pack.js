@@ -126,6 +126,24 @@ function addPaneDirect(context) {
   console.log(`[pane-direct] Packaged ${path.relative(context.appOutDir, destination)}`);
 }
 
+// Windows terminal tabs run on the ConPTY node-pty bundles (main/src/ptyHost/bundledConpty.ts).
+// Its native module loads conpty\conpty.dll from beside itself on disk, so the DLL and the
+// OpenConsole.exe it starts must be unpacked from app.asar next to conpty.node. Without them
+// tabs still open, on the ConPTY built into Windows, and Claude Code and Pi stop
+// reporting OSC 7501 status, so a package that drops them fails here.
+function verifyWindowsBundledConpty(appOutDir, arch) {
+  const directory = path.join(appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', '@lydell',
+    `node-pty-win32-${arch}`, 'prebuilds', `win32-${arch}`);
+  const missing = ['conpty.node', path.join('conpty', 'conpty.dll'), path.join('conpty', 'OpenConsole.exe')]
+    .filter((file) => !fs.existsSync(path.join(directory, file)));
+  if (missing.length > 0) {
+    throw new Error(`The Windows ${arch} package is missing the bundled ConPTY: ${missing.join(', ')} not found in `
+      + `${directory}. Check that @lydell/node-pty-win32-${arch} is installed and that build.asarUnpack in `
+      + 'package.json still lists node_modules/@lydell/node-pty-win32-*/prebuilds/*/conpty/*, then build again.');
+  }
+  console.log(`[bundled-conpty] Packaged conpty.dll and OpenConsole.exe for Windows ${arch}`);
+}
+
 async function afterPack(context) {
   addPaneDirect(context);
   // Runs for every platform and target, so a build that drops either the bundle
@@ -137,6 +155,7 @@ async function afterPack(context) {
   // Chat tabs run the bundled ACP adapters; a build that cannot start them fails here.
   await verifyChatAdapters(context.appOutDir, context.electronPlatformName, Arch[context.arch]);
 
+  if (context.electronPlatformName === 'win32') verifyWindowsBundledConpty(context.appOutDir, Arch[context.arch]);
   if (context.electronPlatformName !== 'linux') return;
   verifyLinuxSqliteArchitecture(context.appOutDir, context.arch);
   if (Arch[context.arch] === 'x64') verifyLinuxX64Baseline(context.appOutDir);
@@ -147,4 +166,5 @@ module.exports = afterPack;
 module.exports.default = afterPack;
 module.exports.afterPack = afterPack;
 module.exports.createLinuxCompatibilityAlias = createLinuxCompatibilityAlias;
+module.exports.verifyWindowsBundledConpty = verifyWindowsBundledConpty;
 module.exports.verifyLinuxSqliteArchitecture = verifyLinuxSqliteArchitecture;

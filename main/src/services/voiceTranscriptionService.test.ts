@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from './configManager';
 import type { AnalyticsManager } from './analyticsManager';
-import { VoiceTranscriptionService } from './voiceTranscriptionService';
+import { checkDeepgramKey, VoiceTranscriptionService } from './voiceTranscriptionService';
 import { boundary, decodeBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
 function requestBody<Value>(init: RequestInit | undefined, schema: BoundarySchema<Value>): Value {
@@ -161,6 +161,40 @@ describe('VoiceTranscriptionService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('says the key may not create tokens, and both ways out, when Deepgram forbids the grant', async () => {
+    // What Deepgram answers a key below the Member role, word for word.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"err_code":"FORBIDDEN","err_msg":"Insufficient permissions."}', { status: 403 })));
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({ deepgramApiKey: 'deepgram-test-key' }),
+      isVerbose: () => false,
+    }));
+
+    await expect(service.getDeepgramStreamingToken()).rejects.toMatchObject({
+      code: 'ERR_VOICE_TOKEN_FORBIDDEN',
+      message: 'Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403: Insufficient permissions.). It needs a key with the Member role or higher. Nothing was recorded.',
+      next: 'Save such a key there, or switch dictation to Recorded.',
+    });
+  });
+
+  it('quotes Deepgram\'s own words for any other refusal, not its raw JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"err_code":"INVALID_AUTH","err_msg":"Invalid credentials."}', { status: 401 })));
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({ deepgramApiKey: 'deepgram-test-key' }),
+      isVerbose: () => false,
+    }));
+
+    await expect(service.getDeepgramStreamingToken()).rejects.toThrow('Deepgram token grant failed: Invalid credentials.');
+  });
+
+  it('accepts a key that Deepgram lists projects for, without asking whether it may create tokens', async () => {
+    // Live dictation streams through this computer with the key itself, so a key below the Member role works.
+    const fetchMock = vi.fn(async (_url: string | URL | Request) => new Response('{"projects":[]}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(checkDeepgramKey('dg-key-0123456789abcdef')).resolves.toEqual({ result: 'accepted', message: 'Deepgram accepted this key.' });
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['https://api.deepgram.com/v1/projects']);
+  });
+
   it('requires a Deepgram API key before granting streaming tokens', async () => {
     const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
       getConfig: () => ({}),
@@ -282,7 +316,7 @@ describe('VoiceTranscriptionService', () => {
       cleanupModel: 'google/gemini-3.1-flash-lite',
       rawText: 'i use gpt five point five medium high with claude opus',
       text: 'I use GPT-5.5 medium-high with Claude Opus.',
-      languages: ['en-US'],
+      languages: ['multi'],
       timings: {
         asrMs: 1_200,
         firstTranscriptMs: 350,
@@ -294,13 +328,14 @@ describe('VoiceTranscriptionService', () => {
       mode: 'streaming',
       provider: 'deepgram/nova-3',
       asr_provider: 'deepgram/nova-3',
-      language: 'en-US',
+      language: 'multi',
       audio_duration_ms: 2_000,
       audio_seconds: 2,
       asr_ms: 1_200,
       deepgram_ms: 1_200,
       time_to_first_transcript_ms: 350,
-      deepgram_cost: expect.any(Number),
+      // 2 s of Multilingual streaming at Deepgram's $0.0092 a minute.
+      deepgram_cost: 0.00030667,
       deepgram_cost_source: 'estimate',
       provider_cost_source: 'estimate',
       deepgram_request_id: 'dg-request-1',

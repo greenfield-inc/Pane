@@ -51,7 +51,11 @@ export type EmulatorReply =
   /** Unsolicited: the screen changed. Throttled to STATE_PUSH_MS per terminal. */
   | { op: 'screen'; id: number; state: ScreenState }
   /** Unsolicited: a program asked whether the terminal reads OSC 7501. */
-  | { op: 'programStatusQuery'; id: number };
+  | { op: 'programStatusQuery'; id: number }
+  /** Unsolicited: this terminal's answer to a device-attributes or cursor-position request. */
+  | { op: 'consoleQuery'; id: number; answer: string }
+  /** Unsolicited: the body of an OSC 7577 resume report, not yet verified. */
+  | { op: 'programResume'; id: number; body: string };
 
 /** The main side's view of the emulator thread (a Worker, or a MessagePort in tests). */
 export interface EmulatorHost {
@@ -126,6 +130,8 @@ export function serveTerminalEmulators(port: HostPort): void {
       const emulator = new TerminalStateEmulator(message.cols, message.rows);
       const { id } = message;
       emulator.onProgramStatusQuery = () => port.postMessage({ op: 'programStatusQuery', id });
+      emulator.onConsoleQuery = (answer) => port.postMessage({ op: 'consoleQuery', id, answer });
+      emulator.onProgramResumeReport = (body) => port.postMessage({ op: 'programResume', id, body });
       emulators.set(id, emulator);
       return;
     }

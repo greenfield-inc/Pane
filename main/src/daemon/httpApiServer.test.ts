@@ -6,12 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, NATIVE_APP_WEBSOCKET_ORIGIN, type RemoteDaemonClientRecord, type RemoteDaemonConfig, type RemoteInvokeRequest } from '../../../shared/types/remoteDaemon';
 import { PaneCommandRegistry, teammatePaneCaller } from './commandRegistry';
 import { hashRemoteDaemonToken } from './auth';
+import type { WorkspaceSecretVerifier } from './workspacePassword';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 import { PaneRemoteHttpApiServer, type WorkspaceAccessPolicy } from './httpApiServer';
 import { RecentWrites } from './recentWrites';
 import { PairingExchange } from './relay/pairingExchange';
 import { GlassesAccess } from './glassesAccess';
+import { confirmedSharers } from './relay/confirmedSharers';
 import { RelayLinks } from './relay/relayLinks';
 import { ComputerLinking } from './relay/computerLinking';
 import { registerRelayCommands } from './relay/relayCommands';
@@ -22,6 +24,8 @@ import type { AppConfig } from '../types/config';
 import { readingMachines } from './readingMachines';
 import { remoteEventStreams } from './remoteEventStreams';
 import { PaneError } from '../../../shared/paneError';
+import type { ForwardedClient } from './relay/computerTlsServer';
+import { setPairingAnalytics } from '../services/pairingAnalytics';
 
 interface ConfigManagerStub {
   getConfig(): { deepgramApiKey?: string; remoteDaemon?: RemoteDaemonConfig; machineId?: string };
@@ -292,7 +296,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void
 }
 
 describe('PaneRemoteHttpApiServer', () => {
-  it.each(['mobile:push-status', 'mobile:push-register', 'mobile:push-controls', 'mobile:push-revoke', 'credentials:shared:get', 'credentials:shared:apply', 'notify:switch:get', 'notify:switch:apply'])(
+  it.each(['mobile:push-status', 'mobile:push-register', 'mobile:push-controls', 'mobile:push-revoke', 'credentials:shared:get', 'credentials:shared:apply', 'notify:switch:get', 'notify:switch:apply', 'secrets:lease:push', 'secrets:lease:end', 'secrets:lease:list'])(
     'uses the authenticated client for %s even when extra arguments forge an identity', async channel => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({ ok: true }));
@@ -384,7 +388,7 @@ describe('PaneRemoteHttpApiServer', () => {
     });
   });
 
-  it.each(['credentials:shared:get', 'credentials:shared:apply'])(
+  it.each(['credentials:shared:get', 'credentials:shared:apply', 'secrets:lease:push', 'secrets:lease:end', 'secrets:lease:list'])(
     'refuses %s when the host does not require pairing, so no unpaired caller reads keys', async channel => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({}));
@@ -433,6 +437,21 @@ describe('PaneRemoteHttpApiServer', () => {
         result: [{ id: 'session-1' }],
       },
     });
+  });
+
+  it('refuses every Session move call, source and target, from a paired phone', async () => {
+    const registry = new PaneCommandRegistry();
+    for (const channel of ['runpane:sessions:move', 'runpane:sessions:move-check', 'runpane:sessions:move-cancel', 'runpane:move:abort', 'runpane:move:status']) {
+      registry.register(channel, async () => ({ ran: channel }));
+    }
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    for (const channel of ['runpane:sessions:move', 'runpane:sessions:move-check', 'runpane:sessions:move-cancel', 'runpane:move:abort', 'runpane:move:status']) {
+      await expect(requestJson(server, 'POST', '/invoke', { channel, args: [{ sessionId: 's', moveId: 'm' }] }, 'secret-token'))
+        .resolves.toMatchObject({ statusCode: 403, body: { ok: false, error: { code: 'ERR_WORKSPACE_ONLY_COMMAND' } } });
+    }
   });
 
   it('runs machine commands for a computer linked by QR pairing, and refuses them for a paired phone', async () => {
@@ -541,7 +560,7 @@ describe('PaneRemoteHttpApiServer', () => {
     const config = createEnabledRemoteConfig();
     const exchange = new PairingExchange({ addClient: async (record) => { config.host.clients.push(record); } });
     const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(config), {
-      pairing: { exchange: (request) => exchange.exchange(request), preview: async () => ({ ok: false, status: 404, code: 'ERR_UNUSED', message: 'Not used here.' }), clientAddress: () => null },
+      pairing: { exchange: (request) => exchange.exchange(request), preview: async () => ({ ok: false, status: 404, code: 'ERR_UNUSED', message: 'Not used here.' }), forwardedClient: () => null },
     });
     activeServers.push(server);
     await server.start();
@@ -563,6 +582,48 @@ describe('PaneRemoteHttpApiServer', () => {
     await expect(owner.sessions()).resolves.toMatchObject({ statusCode: 200 });
   });
 
+  it('reports each pairing with its device kind and how it arrived, never the label or address', async () => {
+    const config = createEnabledRemoteConfig();
+    const exchange = new PairingExchange({ addClient: async (record) => { config.host.clients.push(record); } });
+    let forwarded: ForwardedClient | null = null;
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(config), {
+      pairing: {
+        exchange: (request) => exchange.exchange(request),
+        preview: async () => ({ ok: false, status: 404, code: 'ERR_UNUSED', message: 'Not used here.' }),
+        forwardedClient: () => forwarded,
+      },
+    });
+    activeServers.push(server);
+    await server.start();
+    const sent: Array<[string, object | undefined]> = [];
+    setPairingAnalytics({ track: (name, properties) => { sent.push([name, properties]); } });
+    const pair = (label: string, headers?: Record<string, string>) =>
+      requestJson(server, 'POST', '/pair/exchange', { secret: exchange.createSecret().secret, label }, undefined, headers);
+    try {
+      // This listener is on loopback: phones on the network and the relay reach it through this
+      // computer's TLS server, which says how each one came in.
+      forwarded = { address: '192.168.1.24', route: 'lan' };
+      await pair('Ana’s iPhone');
+      forwarded = { address: '203.0.113.7', route: 'relay' };
+      await pair('Ben’s Pixel');
+      forwarded = null;
+      // Tailscale Serve names the tailnet caller; anything else on loopback is a tunnel such as SSH.
+      await pair('Cy’s iPad', { 'Tailscale-User-Login': 'cy@example.com', 'X-Forwarded-For': '100.101.102.103' });
+      await pair('Di’s Pixel');
+      // A wrong code pairs nothing and reports nothing.
+      await requestJson(server, 'POST', '/pair/exchange', { secret: 'guess', label: 'Ben’s Pixel' });
+    } finally {
+      setPairingAnalytics(null);
+    }
+
+    expect(sent).toEqual([
+      ['pairing_completed', { device: 'phone', route: 'lan' }],
+      ['pairing_completed', { device: 'phone', route: 'relay' }],
+      ['pairing_completed', { device: 'phone', route: 'tailscale' }],
+      ['pairing_completed', { device: 'phone', route: 'other' }],
+    ]);
+  });
+
   it('previews a one-time code without spending it, and locks out a source that guesses', async () => {
     const config = createEnabledRemoteConfig();
     const exchange = new PairingExchange({ addClient: async (record) => { config.host.clients.push(record); } });
@@ -573,7 +634,7 @@ describe('PaneRemoteHttpApiServer', () => {
           const checked = exchange.check(secret, source);
           return checked.ok ? { ok: true, group: [{ id: 'studiostudiostud', name: 'Studio Mac' }], expiresAt: checked.expiresAt } : checked;
         },
-        clientAddress: () => null,
+        forwardedClient: () => null,
       },
     });
     activeServers.push(server);
@@ -1170,6 +1231,7 @@ describe('QR-paired phones and linked computers', () => {
       self: () => LAPTOP,
       call,
       disconnect: (ids) => { server.disconnectClients(ids); },
+      sharerConfirmed: (id) => confirmedSharers.confirm(id),
       connectedClientIds: () => new Set(),
     });
     const relay = new RelayService({
@@ -1483,7 +1545,10 @@ describe('workspace identity mode', () => {
     if (password !== undefined) headers.Authorization = `Bearer ${password}`;
     return headers;
   };
-  const passwordIs = (expected: string) => (secret: string) => (secret === expected ? 'valid' as const : 'invalid' as const);
+  const passwordIs = (expected: string): WorkspaceSecretVerifier => ({
+    check: async (secret) => (secret === expected ? 'valid' : 'invalid'),
+    isProved: (secret) => secret === expected,
+  });
 
   it('takes a linked computer\'s or phone\'s token from any login (D-51), and only the linked computer runs machine commands', async () => {
     const registry = new PaneCommandRegistry();
@@ -1555,7 +1620,7 @@ describe('workspace identity mode', () => {
   });
 
   it('answers 429 once the password check is throttled for a login', async () => {
-    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: () => 'throttled' }));
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: { check: async () => 'throttled', isProved: () => false } }));
     const response = await requestJson(server, 'POST', invokePath, invoke, undefined, as(owner, 'any guess'));
     expect(response.statusCode).toBe(429);
     expect(JSON.stringify(response.body)).toContain('ERR_WORKSPACE_PASSWORD_THROTTLED');
@@ -1577,6 +1642,52 @@ describe('workspace identity mode', () => {
     const stream = await openEventStream(server, 'correct horse', as(owner), '/serve-secret/events');
     await expect(stream.nextEvent()).resolves.toMatchObject({ event: 'ready' });
     stream.close();
+  });
+
+  it('keeps sending events to a client whose password was proved, without checking the password again', async () => {
+    let checks = 0;
+    const verifier = passwordIs('correct horse');
+    const counted: WorkspaceSecretVerifier = { ...verifier, check: (secret, login) => { checks += 1; return verifier.check(secret, login); } };
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: counted }));
+    const stream = await openEventStream(server, 'correct horse', as(owner), '/serve-secret/events');
+    await stream.nextEvent();
+    await stream.nextEvent();
+    const before = checks;
+
+    server.getEventSink().send('session:created', { id: 'session-1' });
+    await expect(stream.nextEvent()).resolves.toMatchObject({ event: 'daemon-event' });
+    expect(checks).toBe(before);
+    stream.close();
+  });
+
+  it('does not keep an event client that left while its password was still being checked', async () => {
+    let finishCheck: () => void = () => {};
+    let checking = false;
+    const slow: WorkspaceSecretVerifier = {
+      check: () => new Promise((resolve) => {
+        checking = true;
+        finishCheck = () => resolve('valid');
+      }),
+      isProved: () => true,
+    };
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: slow }));
+    const address = server.getAddress();
+    if (!address) throw new Error('Remote HTTP API server is not listening');
+    const request = http.request({
+      host: address.host,
+      port: address.port,
+      path: '/serve-secret/events',
+      method: 'GET',
+      headers: { ...as(owner, 'correct horse') },
+    });
+    request.on('error', () => {});
+    request.end();
+    await vi.waitFor(() => expect(checking).toBe(true));
+    request.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finishCheck();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.getConnectedClients()).toEqual([]);
   });
 
   it('counts only the owner\'s desktop as reading this computer\'s cards, never a teammate naming a machine', async () => {
@@ -1698,7 +1809,7 @@ describe('workspace identity mode', () => {
     expect((await requestJson(server, 'POST', invokePath, invoke, undefined, as(owner))).body).toEqual({ ok: true, result: { teammate: null } });
   });
 
-  it.each(['credentials:shared:get', 'credentials:shared:apply'])(
+  it.each(['credentials:shared:get', 'credentials:shared:apply', 'secrets:lease:push', 'secrets:lease:end', 'secrets:lease:list'])(
     'shares keys over %s with the owner only, even when teammates can connect', async (channel) => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({}));
@@ -1858,5 +1969,101 @@ describe('workspace identity mode', () => {
     const discovery = await requestJson(server, 'POST', '/invoke', { channel: 'runpane:workspaces:machines', args: [] }, 'secret-token', as(owner));
     expect(discovery.statusCode).toBe(403);
     expect(discovery.body).toMatchObject({ error: { code: 'ERR_WORKSPACE_DISCOVERY_OWNER_REQUIRED' } });
+  });
+});
+
+describe('stopping with kept-alive clients', () => {
+  const agents: http.Agent[] = [];
+  afterEach(() => {
+    for (const agent of agents.splice(0)) agent.destroy();
+  });
+
+  /** An agent that keeps every socket open until the server closes it, as a browser or Node's global agent would. */
+  function keepAliveAgent(): http.Agent {
+    const agent = new http.Agent({ keepAlive: true });
+    agents.push(agent);
+    return agent;
+  }
+
+  function send(
+    server: PaneRemoteHttpApiServer,
+    agent: http.Agent,
+    method: 'GET' | 'POST',
+    path: string,
+    body?: JsonValue,
+  ): Promise<{ statusCode: number; body: string }> {
+    const address = server.getAddress();
+    if (!address) throw new Error('Remote HTTP API server is not listening');
+    return new Promise((resolve, reject) => {
+      const headers: RequestHeaders = { Authorization: 'Bearer secret-token' };
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const request = http.request({ host: address.host, port: address.port, path, method, headers, agent }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => resolve({ statusCode: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+        response.on('error', reject);
+      });
+      request.once('error', reject);
+      if (body !== undefined) request.write(JSON.stringify(body));
+      request.end();
+    });
+  }
+
+  async function timedStop(server: PaneRemoteHttpApiServer): Promise<number> {
+    const startedAt = Date.now();
+    await server.stop();
+    return Date.now() - startedAt;
+  }
+
+  it('returns promptly with a kept-alive client whose request already finished', async () => {
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
+    await server.start();
+    const agent = keepAliveAgent();
+    await expect(send(server, agent, 'GET', '/health')).resolves.toMatchObject({ statusCode: 200 });
+
+    expect(await timedStop(server)).toBeLessThan(1000);
+  });
+
+  it('lets a request that is running when stop() starts answer, then closes its connection', async () => {
+    const registry = new PaneCommandRegistry();
+    let finish = () => {};
+    const started = new Promise<void>((resolveStarted) => {
+      registry.register('sessions:get-all', () => new Promise((resolve) => {
+        finish = () => resolve([{ id: 'session-1' }]);
+        resolveStarted();
+      }));
+    });
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    await server.start();
+    const answer = send(server, keepAliveAgent(), 'POST', '/invoke', { channel: 'sessions:get-all', args: [] });
+    await started;
+
+    const stopped = timedStop(server);
+    setTimeout(() => finish(), 100);
+    await expect(answer).resolves.toEqual({ statusCode: 200, body: JSON.stringify({ ok: true, result: [{ id: 'session-1' }] }) });
+    expect(await stopped).toBeLessThan(1000);
+  });
+
+  it('closes a connection whose request is still running once the grace period ends', async () => {
+    const registry = new PaneCommandRegistry();
+    const started = new Promise<void>((resolveStarted) => {
+      registry.register('sessions:get-all', () => {
+        resolveStarted();
+        return new Promise(() => {});
+      });
+    });
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()), { stopGraceMs: 300 });
+    await server.start();
+    const answer = send(server, keepAliveAgent(), 'POST', '/invoke', { channel: 'sessions:get-all', args: [] });
+    const outcome = answer.then(() => 'answered', () => 'cut off');
+    await started;
+
+    const stopped = timedStop(server);
+    const early = await Promise.race([outcome, new Promise((resolve) => setTimeout(() => resolve('still open'), 150))]);
+    expect(early).toBe('still open');
+    const elapsed = await stopped;
+    expect(elapsed).toBeGreaterThanOrEqual(250);
+    expect(elapsed).toBeLessThan(1500);
+    await expect(outcome).resolves.toBe('cut off');
   });
 });

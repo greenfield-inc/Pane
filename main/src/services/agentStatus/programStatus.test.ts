@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ProgramStatusRecords } from './programStatus';
+import { PROGRAM_STATUS_QUERY_REPLY, programStatusQueryReply, ProgramStatusRecords } from './programStatus';
 
 // Report bodies (the text between `OSC 7501 ;` and ST) are copied from the
 // Program Status Protocol 0.4 examples at
@@ -122,5 +122,21 @@ describe('ProgramStatusRecords', () => {
     // "Ok" with a soft hyphen, an Arabic letter mark, a line separator and a tag character between.
     const hidden = Buffer.from('O\u00ad\u061c\u2028\u{E0041}k').toString('base64');
     expect(recordsAfter(`state=done:msg=${hidden}`).current()).toEqual({ state: 'done', msg: 'Ok' });
+  });
+});
+
+describe('programStatusQueryReply', () => {
+  it('is the bare reply, which repeats the query', () => {
+    expect(programStatusQueryReply(false)).toBe(PROGRAM_STATUS_QUERY_REPLY);
+  });
+
+  it('for the ConPTY built into Windows, sends each character as a key press and release, which it hands to the program', () => {
+    // oxlint-disable-next-line eslint/no-control-regex
+    const keys = [...programStatusQueryReply(true).matchAll(/\x1b\[0;0;(\d+);([01]);0;1_/g)];
+    const pressed = keys.filter(key => key[2] === '1').map(key => String.fromCharCode(Number(key[1]))).join('');
+    const released = keys.filter(key => key[2] === '0').map(key => String.fromCharCode(Number(key[1]))).join('');
+    expect(pressed).toBe(PROGRAM_STATUS_QUERY_REPLY);
+    expect(released).toBe(PROGRAM_STATUS_QUERY_REPLY);
+    expect(keys.map(key => key[0]).join('')).toBe(programStatusQueryReply(true));
   });
 });

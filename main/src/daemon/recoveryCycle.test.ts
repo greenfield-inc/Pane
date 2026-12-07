@@ -39,4 +39,22 @@ describe('remote recovery deadline', () => {
     cycle.reset();
     expect(cycle.nextDelay()).toBe(250);
   });
+
+  it('slows a relay computer that has never answered after two minutes, and one that has answered only after an hour', () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const cycle = relayRecoveryCycle(5_000, 2 * 60_000);
+    for (let i = 0; i < 6; i += 1) cycle.nextDelay();
+    vi.advanceTimersByTime(119_000);
+    expect(cycle.nextDelay()).toBe(5_000);
+    vi.advanceTimersByTime(1_000);
+    expect(cycle.nextDelay()).toBe(60_000);
+    // It answers: a restoration completes. Its next outage is a computer asleep, retried often for an hour.
+    cycle.reset(true);
+    for (let i = 0; i < 6; i += 1) cycle.nextDelay();
+    vi.advanceTimersByTime(59 * 60_000);
+    expect(cycle.nextDelay()).toBe(5_000);
+    vi.advanceTimersByTime(60_000);
+    expect(cycle.nextDelay()).toBe(60_000);
+  });
 });

@@ -1,21 +1,24 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { useHostsStore } from '@/auth/hostsStore';
+import { useNavigatorReady } from '@/features/app/useNavigatorReady';
 import { openRoute, resolveOpenTarget } from '@/features/links/links';
+import { useMachinePrefs } from '@/features/machines/machinePrefs';
 import { useTheme } from '@/theme';
 import { Button, EmptyState } from '@/ui';
 
 /**
  * Opens a pane named by a `pane://pane/…?host=` link, a notification tap (a Notify question's
- * approval screen when the tap names one) or a row of All machines (a pane, a Session or an
- * approval), switching to its host first. It only ever connects to a saved host.
+ * approval screen when the tap names one), a row of All machines (a pane, a Session, an
+ * approval or that computer's Autopilot) or a widget's computer (`only`: Home on that computer alone), switching to its host
+ * first. It only ever connects to a saved host.
  */
 export default function OpenScreen() {
   const theme = useTheme();
-  const { host, paneId, panelId, notifyId, sessionId, sessionPaneId, list } = useLocalSearchParams<{
-    host?: string; paneId?: string; panelId?: string; notifyId?: string; sessionId?: string; sessionPaneId?: string; list?: string;
+  const { host, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot } = useLocalSearchParams<{
+    host?: string; paneId?: string; panelId?: string; notifyId?: string; sessionId?: string; sessionPaneId?: string; list?: string; only?: string; autopilot?: string;
   }>();
   const profiles = useHostsStore(state => state.profiles);
   const activeId = useHostsStore(state => state.activeId);
@@ -24,20 +27,24 @@ export default function OpenScreen() {
 
   const hostId = resolved.type === 'open' ? resolved.hostId : null;
   const switchHost = resolved.type === 'open' && resolved.switchHost;
+  // A link that starts the app mounts this screen before the navigator is ready.
+  const ready = useNavigatorReady();
 
   useEffect(() => {
-    if (!hostId) return;
+    if (!hostId || !ready) return;
     // Switching hosts remounts the signed-in stack; this screen runs again on the new host.
     if (switchHost) {
       void setActive(hostId);
       return;
     }
+    // A widget's computer line: Home lists that computer, not All.
+    if (only) useMachinePrefs.getState().setAll(false);
     // Start from the host's pane list, so Back never lands on another host's screens.
     router.dismissTo('/');
     // A Notify alert opens its approval screen over the pane list.
-    const route = openRoute({ paneId, panelId, notifyId, sessionId, sessionPaneId, list });
+    const route = openRoute({ paneId, panelId, notifyId, sessionId, sessionPaneId, list, autopilot });
     if (route) router.push(route);
-  }, [hostId, switchHost, paneId, panelId, notifyId, sessionId, sessionPaneId, list, setActive]);
+  }, [ready, hostId, switchHost, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot, setActive]);
 
   if (resolved.type === 'unknown-host') {
     return (
@@ -51,14 +58,10 @@ export default function OpenScreen() {
       </View>
     );
   }
-  return (
-    <View testID="open-loading" style={[styles.fill, styles.center, { backgroundColor: theme.colors.background }]}>
-      <ActivityIndicator />
-    </View>
-  );
+  // Only a frame or two: the screen it opens draws its own skeleton.
+  return <View testID="open-loading" accessibilityLabel="Opening" style={[styles.fill, { backgroundColor: theme.colors.background }]} />;
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  center: { alignItems: 'center', justifyContent: 'center' },
 });

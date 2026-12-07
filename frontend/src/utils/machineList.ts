@@ -1,9 +1,10 @@
-import { assignMachineColorSlots, preferredMachineColorSlot } from '../../../shared/utils/machineColor';
-import { assignMachineLetters, machineMarkKey, resolveMachineMark, type MachineMarkOverrides } from '../../../shared/utils/machineMarks';
+import { MACHINE_COLOR_NAMES, assignMachineColorSlots, preferredMachineColorSlot, settleMachineColorSlots } from '../../../shared/utils/machineColor';
+import { assignMachineLetters, machineMarkKey, resolveMachineMark, type MachineColorName, type MachineMarkOverrides } from '../../../shared/utils/machineMarks';
 import { formatDistanceToNow } from './timestampUtils';
 import {
   COMPUTER_ROUTE_LABELS,
   findComputer,
+  isWatchedComputer,
   routeProfile,
   type ComputerRouteKind,
   type RemoteComputer,
@@ -55,7 +56,13 @@ export interface MachineEntry {
   markKey: string;
   /** A mark saved on this computer changed its letters or colour. */
   customMark: boolean;
+  /** Its hand-picked colour was another machine's, so it moved to this free one; saving it keeps it there. */
+  repairedColor?: MachineColorName;
+  /** The hand-picked colour it moved off: the repair is saved only while that is still the pick. */
+  repairedFrom?: MachineColorName;
   active: boolean;
+  /** This computer only watches it: it gave read-only access. */
+  readOnly?: boolean;
   presence: MachinePresence;
   /** "Online", "Agents run here", "Reconnecting…": the state part of the subtitle. */
   stateText: string;
@@ -64,6 +71,8 @@ export interface MachineEntry {
   action: MachineAction;
   /** Its routes in the order Pane tries them; none for this computer. */
   routes?: RoutePill[];
+  /** The connected machine runs another Pane version than this app: which side to update. Never blocks anything. */
+  versionNote?: { text: string; hostVersion: string };
   /** Every route it has is down from here, so it takes a new link (the row's Link button). */
   needsLink?: boolean;
   computer?: RemoteComputer;
@@ -115,6 +124,16 @@ function activeStateText(state: RemotePaneConnectionState): string {
   return 'Reconnecting…';
 }
 
+/** Says which side to update when the connected machine and this app run different Pane versions. */
+function versionNote(name: string, state: RemotePaneConnectionState): MachineEntry['versionNote'] {
+  const notice = state.status === 'connected' ? state.versionNotice : null;
+  if (!notice) return undefined;
+  const text = notice.older === 'app'
+    ? `Newer than this computer's Pane ${notice.appVersion}. Update Pane here.`
+    : `Older than this computer's Pane ${notice.appVersion}. Update Pane on ${name}.`;
+  return { text, hostVersion: notice.hostVersion ?? 'Unknown' };
+}
+
 function activePresence(state: RemotePaneConnectionState, presence: ConnectionPresence | undefined): MachinePresence {
   if (state.status === 'connected') return 'solid';
   if (presence) return presence === 'unreachable' ? 'dimmed' : 'pulsing';
@@ -133,14 +152,30 @@ function subtitle(os: MachineOs | null, ...parts: Array<string | false | null | 
 export function buildMachineList(input: MachineListInput): MachineEntry[] {
   const machines = listMachines(input);
   const letters = assignMachineLetters(machines.map((machine) => machine.name));
-  return machines.map((machine) => {
+  const marked = machines.map((machine) => {
     const markKey = machineMarkKey(machine);
-    const mark = resolveMachineMark({ letters: letters.get(machine.name) ?? '?', slot: machine.slot }, input.marks?.[markKey]);
-    return { ...machine, slot: mark.slot, letters: mark.letters, markKey, customMark: mark.custom };
+    const override = input.marks?.[markKey];
+    const mark = resolveMachineMark({ letters: letters.get(machine.name) ?? '?', slot: machine.slot }, override);
+    return { machine, markKey, mark, picked: override?.color ? mark.slot : null, pickedColor: override?.color };
+  });
+  // No two machines share a colour (D-42): one on another's colour moves to a free one.
+  const settled = settleMachineColorSlots(marked.map(({ machine, picked }) => ({
+    id: machine.id, name: machine.name, auto: machine.slot, picked, own: machine.kind !== 'tailnet',
+  })));
+  return marked.map(({ machine, markKey, mark, pickedColor }) => {
+    const color = settled.get(machine.id) ?? { slot: mark.slot, repaired: false };
+    return {
+      ...machine,
+      slot: color.slot,
+      letters: mark.letters,
+      markKey,
+      customMark: mark.custom,
+      ...(color.repaired && { repairedColor: MACHINE_COLOR_NAMES[color.slot], repairedFrom: pickedColor }),
+    };
   });
 }
 
-type ListedMachine = Omit<MachineEntry, 'letters' | 'markKey' | 'customMark'>;
+type ListedMachine = Omit<MachineEntry, 'letters' | 'markKey' | 'customMark' | 'repairedColor' | 'repairedFrom'>;
 
 /** The listed Tailscale machine each saved computer is, keyed by computer id; the rest are not saved. */
 function joinTailnet(computers: readonly RemoteComputer[], listed: readonly TailnetMachine[]) {
@@ -163,14 +198,18 @@ function listMachines({ connectionState, computers, tailnet, localName, localOs,
   const activeId = remote ? connectionState.activeProfileId : null;
   const tailscaleDown = tailnet?.ok === false;
   const listed = tailnet?.ok ? tailnet.machines : [];
-  // The phone colours from the same set: the computers it can reach, itself included.
-  const slots = assignMachineColorSlots([
-    ...(localName ? [localName] : []),
-    ...listed.filter((machine) => machine.state !== 'refused').map((machine) => machine.name),
-  ]);
-  const slotFor = (name: string) => slots.get(name) ?? preferredMachineColorSlot(name);
   const statesById = new Map(machineStates.map((state) => [state.id, state]));
   const { joined, unsaved } = joinTailnet(computers, listed);
+  // A saved computer is coloured by its Tailscale name, else its label, as the phone colours it.
+  const colorName = (computer: RemoteComputer) => joined.get(computer.id)?.name ?? computer.label;
+  // The person's own machines (this computer and the saved ones) settle first and keep colours
+  // apart; machines only seen on Tailscale take what is left, so they never recolour an own one (D-42).
+  const own = [...(localName ? [localName] : []), ...computers.map(colorName)];
+  const slots = assignMachineColorSlots(
+    [...own, ...listed.filter((machine) => machine.state !== 'refused').map((machine) => machine.name)],
+    own,
+  );
+  const slotFor = (name: string) => slots.get(name) ?? preferredMachineColorSlot(name);
 
   const local: ListedMachine = {
     id: LOCAL_RUNTIME_ID,
@@ -204,7 +243,7 @@ function listMachines({ connectionState, computers, tailnet, localName, localOs,
     const tailscaleOnly = computer.routes.every((route) => route.kind === 'tailscale');
     const inUse = computer.routes.find((route) => route.id === routeInUse) ?? computer.routes[0];
     const os = computer.os ?? machine?.os ?? null;
-    const base = { id: computer.id, name: computer.label, os, kind: 'computer' as const, slot: slotFor(computer.label), routes, needsLink, computer, profile: routeProfile(computer, inUse), tailnet: machine };
+    const base = { id: computer.id, name: computer.label, os, kind: 'computer' as const, slot: slotFor(colorName(computer)), routes, needsLink, computer, profile: routeProfile(computer, inUse), tailnet: machine, readOnly: isWatchedComputer(computer) };
 
     const idle = idleState({ machine, state, needsLink, tailscaleOnly, tailnetListed: tailnet?.ok === true });
     // An active computer that now wants a password asks for it instead of retrying the stored one.
@@ -218,6 +257,7 @@ function listMachines({ connectionState, computers, tailnet, localName, localOs,
       stateText,
       subtitle: subtitle(os, stateText),
       action: needsPassword ? 'password' : connectionState.status === 'connected' ? 'none' : 'retry',
+      versionNote: versionNote(computer.label, connectionState),
     };
   });
 
@@ -263,7 +303,7 @@ function idleState({ machine, state, needsLink, tailscaleOnly, tailnetListed }: 
   if (needsLink) return { presence: 'dimmed', stateText: SIGNED_OUT, action: 'none' };
   if (state?.status === 'online') return { presence: 'solid', stateText: 'Online', action: 'switch' };
   if (state?.status === 'offline') {
-    return { presence: 'dimmed', stateText: state.offlineSince ? `Last seen ${formatDistanceToNow(state.offlineSince)}` : 'Offline', action: 'switch' };
+    return { presence: 'dimmed', stateText: state.offlineSince ? `Last seen ${formatDistanceToNow(state.lastHeardAt ?? state.offlineSince)}` : 'Offline', action: 'switch' };
   }
   if (state?.status === 'connecting') return { presence: 'solid', stateText: 'Connecting…', action: 'switch' };
   // Only the Tailscale listing knows; it speaks for the computer when Tailscale is its only route.

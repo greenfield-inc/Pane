@@ -1,0 +1,8 @@
+{
+  "name": "pane-widgets",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Home-screen widgets for the Pane app: saves the status snapshot they draw from and redraws them",
+  "license": "Apache-2.0",
+  "main": "index.ts"
+}

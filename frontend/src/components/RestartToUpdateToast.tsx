@@ -15,7 +15,7 @@ import type { RestartToUpdateState, UpdateRestoreResult } from '../../../shared/
 import type { Session } from '../types/session';
 
 // Bottom right of the main area, above terminals (z-fixed) and below modal dialogs (z-modal).
-const TOAST_FRAME = 'fixed bottom-4 right-4 z-fixed w-[300px] max-w-[calc(100vw-2rem)] rounded-lg border border-border-primary bg-surface-primary text-text-primary shadow-dropdown';
+const TOAST_FRAME = 'fixed bottom-4 right-4 z-fixed w-[300px] max-w-[calc(100vw-2rem)] pane-glass text-text-primary';
 
 /** Open (not archived) Panes across every project, as the sidebar lists them. */
 function countOpenPanes(sessions: readonly Session[]): number {

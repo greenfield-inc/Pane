@@ -14,6 +14,8 @@ interface PaneSession {
   /** ISO times. Older hosts may leave either out. */
   createdAt?: string;
   lastActivity?: string;
+  /** When someone last opened it, on any device, as SQLite's UTC `YYYY-MM-DD HH:MM:SS`. */
+  lastViewedAt?: string;
   /** Set while every terminal tab is paused. Older hosts leave it out. */
   paused?: TerminalPausedMark;
 }
@@ -53,12 +55,12 @@ export type SidebarItem =
     session: OrchestrationSessionRecord;
     label: string;
     paneCount: number;
-    /** Identifies this row's nested panes; a pinned Session has a second, separate row. */
-    nestedKey: string;
     nestedExpanded: boolean;
   }
   | { type: 'archived'; key: string; kind: 'session' | 'pane'; id: string; label: string; detail?: string }
-  | { type: 'note'; key: string; text: string; danger?: boolean; retry?: 'sessions' | 'archived' };
+  | { type: 'note'; key: string; text: string; danger?: boolean; retry?: 'sessions' | 'archived' }
+  /** Archived's rows while they load, drawn as a skeleton. */
+  | { type: 'loading'; key: string };
 
 interface StatusLookup {
   status: (paneId: string) => AgentDisplayStatus;
@@ -74,8 +76,8 @@ export interface SidebarInput {
   /** Loaded the first time Archived opens; undefined until then. */
   archivedProjects: ProjectWithPanes[] | undefined;
   expanded: SectionExpansion;
-  /** `nestedKey`s whose panes are hidden. */
-  collapsedSessions: ReadonlySet<string>;
+  /** The Sessions whose panes show; the rest are collapsed. */
+  openSessions: readonly string[];
   query: string;
   lookup: StatusLookup;
 }
@@ -129,9 +131,9 @@ export function buildSidebar(input: SidebarInput): SidebarItem[] {
   const sessionRows = (session: OrchestrationSessionRecord, placement: 'pinned' | 'sessions'): SidebarItem[] => {
     const panes = session.associations.flatMap(association => paneById.get(association.paneId) ?? []);
     const nestedKey = `${placement}:${session.id}`;
-    const nestedExpanded = !input.collapsedSessions.has(nestedKey);
+    const nestedExpanded = input.openSessions.includes(session.id);
     return [
-      { type: 'session', key: nestedKey, session, label: session.name || 'Untitled', paneCount: panes.length, nestedKey, nestedExpanded },
+      { type: 'session', key: nestedKey, session, label: session.name || 'Untitled', paneCount: panes.length, nestedExpanded },
       ...(nestedExpanded ? panes.map(pane => ({ type: 'pane' as const, key: `${nestedKey}:${pane.id}`, pane, label: pane.name, nested: true })) : []),
     ];
   };
@@ -175,7 +177,7 @@ export function buildSidebar(input: SidebarInput): SidebarItem[] {
   if (archivedMatches) items.push(...section('archived', 'Archived', () => {
     const errors: SidebarItem[] = input.archivedError ? [{ type: 'note', key: 'archived-error', text: input.archivedError, danger: true, retry: 'archived' }] : [];
     if (!input.archivedProjects && errors.length) return errors;
-    if (!input.archivedProjects) return [{ type: 'note', key: 'archived-loading', text: 'Loading archived panes…' }];
+    if (!input.archivedProjects) return [{ type: 'loading', key: 'archived-loading' }];
     if (archivedCount === 0 && errors.length) return errors;
     if (archivedCount === 0) return [{ type: 'note', key: 'archived-empty', text: 'No archived panes' }];
     return [

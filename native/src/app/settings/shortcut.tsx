@@ -8,15 +8,24 @@ import { useDaemon } from '@/daemon';
 import { saveErrorMessage, useAffordances, useSaveHostSettings } from '@/features/hosts/hostSettings';
 import { freeLetter, shortcutProblems } from '@/features/shortcuts/shortcuts';
 import { useTheme } from '@/theme';
-import { Button, Screen, Text, TextField } from '@/ui';
+import { Button, ErrorState, Screen, Text, TextField } from '@/ui';
+import { FocusScope } from '@/features/controller/FocusScope';
 
 /** Edit shortcut (or a new one, with no `id`): name, text, desktop hotkey letter, on or off. */
-export default function EditShortcutScreen() {
+function EditShortcutScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const affordances = useAffordances();
   const list = affordances.data?.terminalShortcuts;
   // Wait for the list, so a new shortcut gets a free letter and an edit its saved values.
-  if (!list) return <Screen><View /></Screen>;
+  if (!list) {
+    return (
+      <Screen>
+        {affordances.isError
+          ? <ErrorState testID="shortcut-read-error" title="Couldn’t read your shortcuts" error={affordances.error} onRetry={() => void affordances.refetch()} />
+          : <View />}
+      </Screen>
+    );
+  }
   const existing = id ? list.find(shortcut => shortcut.id === id) : undefined;
   return <Editor key={existing?.id ?? 'new'} list={list} existing={existing} />;
 }
@@ -144,3 +153,8 @@ const styles = StyleSheet.create({
   switchBox: { height: 52, justifyContent: 'center' },
   switchRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, borderWidth: 1 },
 });
+
+/** A controller stays inside this screen while it is open; B closes it. */
+export default function EditShortcutScreenRoute() {
+  return <FocusScope onBack={() => router.back()}><EditShortcutScreen /></FocusScope>;
+}

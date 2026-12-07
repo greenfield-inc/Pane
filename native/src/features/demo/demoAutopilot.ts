@@ -4,7 +4,16 @@ import type { ChatTabSend, ChatTabView } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
+import { isPdfFile } from '@shared/utils/documentFile';
+
+import { DEMO_BINARY_DOCS } from './demoBinaryDocs';
+
 const MINUTE = 60_000;
+
+/** How many bytes a base64 string holds. */
+function base64Size(data: string): number {
+  return Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+}
 const DEMO_AUTOPILOT_PANEL = '__autopilot_panel_demo';
 const RUN_FOLDER = '/Users/you/.pane/autopilot/runs/demo';
 const PLAN_FOLDER = '/Users/you/code/storefront/tmp/plans/dark-mode';
@@ -27,6 +36,8 @@ export function demoAutopilotItems(now: number, session: DemoSessionRef): Notify
       ],
       links: [
         { label: 'cover-sheet.html', path: `${PLAN_FOLDER}/cover-sheet.html` },
+        { label: 'Color terms PDF', path: `${PLAN_FOLDER}/color-terms.pdf` },
+        { label: 'Brand assets', path: `${PLAN_FOLDER}/brand-assets.zip` },
         { label: 'Test build', url: 'http://localhost:5173/' },
       ],
       source: fromPlanner,
@@ -61,7 +72,7 @@ const PAGE_STYLE = '<meta name="viewport" content="width=device-width, initial-s
 
 /** The demo's documents, by file name. */
 const DEMO_DOCS: Record<string, string> = {
-  'cover-sheet.html': `<!doctype html>${PAGE_STYLE}<h1>Dark mode for the storefront <span class="chip">ready for approval · r3</span></h1><p class="sum">A dark theme for the storefront, on phones and computers, before the spring sale.</p><h2>Packages</h2><table><tr><th>#</th><th>Outcome</th><th>Size</th></tr><tr><td>1</td><td>Swap 41 hard-coded colors for tokens</td><td>2 days</td></tr><tr><td>2</td><td>The dark-mode switch</td><td>2 days</td></tr><tr><td>3</td><td>Product images on dark</td><td>1 day</td></tr></table><h2>How we will know it works</h2><table><tr><td>J1</td><td>Checkout reads well in dark on a phone</td></tr><tr><td>J2</td><td>The switch remembers your choice</td></tr><tr><td>J3</td><td>Light mode is unchanged, pixel for pixel</td></tr></table>`,
+  'cover-sheet.html': `<!doctype html>${PAGE_STYLE}<h1>Dark mode for the storefront <span class="chip">ready for approval · r3</span></h1><p class="sum">A dark theme for the storefront, on phones and computers, before the spring sale.</p><p><a href="#checks">How we will know it works</a> · <a href="https://example.com/">Design system</a></p><h2>Packages</h2><table><tr><th>#</th><th>Outcome</th><th>Size</th></tr><tr><td>1</td><td>Swap 41 hard-coded colors for tokens</td><td>2 days</td></tr><tr><td>2</td><td>The dark-mode switch</td><td>2 days</td></tr><tr><td>3</td><td>Product images on dark</td><td>1 day</td></tr></table><h2 id="checks">How we will know it works</h2><table><tr><td>J1</td><td>Checkout reads well in dark on a phone</td></tr><tr><td>J2</td><td>The switch remembers your choice</td></tr><tr><td>J3</td><td>Light mode is unchanged, pixel for pixel</td></tr></table>`,
   'options.html': `<!doctype html>${PAGE_STYLE}<h1>Where the switch goes</h1><p class="sum">Trade-offs, recommendation first.</p><table><tr><th>Option</th><th>Gets you</th><th>Costs</th></tr><tr><td><b>Account menu</b></td><td>Found first</td><td>One more menu row</td></tr><tr><td>Footer</td><td>Design-system default</td><td>Easy to miss</td></tr><tr><td>Both</td><td>Everyone finds it</td><td>Two places to keep in sync</td></tr></table>`,
   'close-out.html': `<!doctype html>${PAGE_STYLE}<h1>Close out: Spring sale launch <span class="chip">written by Autopilot</span></h1><p class="sum">What /wrap-up would do now.</p><h2>Closes</h2><table><tr><td>reviewer · fix-checkout-race</td><td>done 58 min ago</td></tr><tr><td>qa · fix-checkout-race</td><td>done 1 h ago</td></tr></table><h2>Archives</h2><table><tr><td>fix-checkout-race</td><td>PR #131 merged · clean</td></tr></table><h2>Keeps</h2><table><tr><td>add-dark-mode</td><td>running</td></tr></table>`,
 };
@@ -97,7 +108,7 @@ export class DemoAutopilot {
       case 'autopilot:go-on': return this.setState('running');
       // The demo has no Sentinel calls to sum up.
       case 'autopilot:opened': return toJson(this.snapshot());
-      case 'autopilot:read-doc': return toJson(this.readDoc(String(first)));
+      case 'autopilot:read-doc': return toJson(this.readDoc(String(first), typeof second === 'object' && second !== null && 'bytes' in second && second.bytes === true));
       case 'chat-tab:get': return toJson(this.view());
       case 'chat-tab:history': return [];
       case 'chat-tab:send': return toJson(this.send(second as ChatTabSend));
@@ -174,8 +185,15 @@ export class DemoAutopilot {
     return toJson(this.snapshot());
   }
 
-  private readDoc(path: string): AutopilotDocument {
+  private readDoc(path: string, bytes: boolean): AutopilotDocument {
     const name = path.split('/').pop() ?? path;
+    const data = DEMO_BINARY_DOCS[name];
+    if (data) {
+      const size = base64Size(data);
+      // As a computer answers: a PDF with its bytes, any other file with them only when asked.
+      if (isPdfFile(name)) return { kind: 'pdf', path, size, data };
+      return bytes ? { kind: 'file', path, size, data } : { kind: 'file', path, size };
+    }
     const html = DEMO_DOCS[name];
     return html ? { kind: 'html', url: `file://${path}`, path, html } : { kind: 'missing', path, message: `There is no file at ${path} in the demo.` };
   }

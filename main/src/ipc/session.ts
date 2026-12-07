@@ -1,4 +1,7 @@
 import { getChatTabManager } from '../services/chatTabs';
+import { savedFileExtension } from './savedFileExtension';
+import { reapplyMoveSnapshot, releaseMoveHolds } from '../services/sessionMove/restore';
+import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 /**
  * Session IPC handlers for Pane.
  * Note: "Sessions" are called "Panes" in the UI. Internally they remain
@@ -71,6 +74,7 @@ const DAEMON_SESSION_CHANNELS = [
   'sessions:dismiss-interrupted',
   'archive:get-progress',
   'archive:retry-cleanup',
+  'archive:dismiss-completed',
 ] as const;
 
 const ACTIVE_SESSION_HINT_CHANNEL = 'sessions:set-active-session';
@@ -1504,7 +1508,12 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:mark-viewed', async (sessionId: string) => {
     try {
-      await sessionManager.markSessionAsViewed(sessionId);
+      // A Session's chat Pane viewed again with nothing to clear writes nothing (viewNeedsWrite).
+      const manager = services.orchestrationSessionManager;
+      if (!manager || await manager.viewNeedsWrite(sessionId, sessionManager.getSession(sessionId)?.lastViewedAt)) {
+        await sessionManager.markSessionAsViewed(sessionId);
+      }
+      await manager?.notifyViewed(sessionId);
       return { success: true };
     } catch (error) {
       console.error('Failed to mark session as viewed:', error);
@@ -1645,7 +1654,7 @@ export function registerSessionHandlers(
         // Generate unique filename
         const timestamp = Date.now();
         const randomStr = Math.random().toString(36).substring(2, 9);
-        const extension = image.type.split('/')[1] || 'png';
+        const extension = savedFileExtension(image.name ?? '', image.type ?? '');
         const filename = `${timestamp}_${randomStr}.${extension}`;
         const filePath = path.join(imagesDir, filename);
 
@@ -1742,6 +1751,9 @@ export function registerSessionHandlers(
           if (worktreePath !== dbSession.worktree_path) {
             databaseService.updateSession(sessionId, { worktree_path: worktreePath });
           }
+          // A Pane that moved to another machine kept its uncommitted work here for this.
+          await reapplyMoveSnapshot(worktreePath, sessionId);
+          await bringBackIgnoredFiles(worktreePath, sessionId).catch(error => console.warn(`[Session IPC] ${sessionId}'s ignored files from before its move weren't put back:`, error));
         } catch (worktreeError) {
           const message = worktreeError instanceof Error ? worktreeError.message : String(worktreeError);
           console.error(`[Session IPC] Failed to recreate worktree while restoring session ${sessionId}:`, worktreeError);
@@ -1753,6 +1765,8 @@ export function registerSessionHandlers(
       if (!restored) {
         return { success: false, error: 'Session not found or already active' };
       }
+      // A Pane that moved to another machine and is restored here: its tabs leave the move's hold.
+      await releaseMoveHolds(sessionId);
       await clearScratchArchived(sessionId).catch(error => console.warn(`[Session IPC] could not clear ${sessionId}'s archive time:`, error));
       // Reload sessions so the frontend store updates
       const allSessions = sessionManager.getAllSessions();
@@ -1792,6 +1806,16 @@ export function registerSessionHandlers(
       return { success: true };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Cannot retry cleanup' };
+    }
+  });
+
+  commandRegistry.register('archive:dismiss-completed', async (sessionId?: string) => {
+    try {
+      if (!services.archiveCleanupManager) throw new Error('Durable archive cleanup is unavailable');
+      services.archiveCleanupManager.dismissCompleted(sessionId);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cannot clear completed archive tasks' };
     }
   });
 

@@ -5,6 +5,8 @@ import type { RemoteDaemonEventEnvelope } from '@shared/types/remoteDaemon';
 
 import { useDaemon } from './DaemonProvider';
 import { invokeChannel } from './invoke';
+import { readUnlessRefused } from './readOnlyReads';
+import { useScreenReads } from './screenFocus';
 
 /**
  * @public
@@ -20,9 +22,10 @@ export function useInvokeQuery<T>(
   args: unknown[] = [],
   options?: Omit<UseQueryOptions<T>, 'queryKey' | 'queryFn'>,
 ) {
-  const { client } = useDaemon();
+  const { client, profile } = useDaemon();
   const queryKey = useDaemonQueryKey(channel, args);
-  return useQuery<T>({ ...options, queryKey, queryFn: () => invokeChannel<T>(client, channel, args) });
+  const screen = useScreenReads(queryKey);
+  return useQuery<T>({ ...screen, ...options, queryKey, queryFn: () => readUnlessRefused<T>(profile, channel, () => invokeChannel<T>(client, channel, args)) });
 }
 
 /**

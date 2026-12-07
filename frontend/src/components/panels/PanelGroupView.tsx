@@ -76,6 +76,8 @@ export interface PanelGroupViewProps {
   isHidden?: boolean;
   /** Maximize this group or restore it; absent where there is nothing to grow over. */
   onToggleMaximize?: (groupId: string) => void;
+  /** Content for a tab with no panel component of its own (a Session's Overview); undefined renders the panel. */
+  renderPanelContent?: (panel: ToolPanel) => React.ReactNode | undefined;
 }
 
 export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
@@ -105,6 +107,7 @@ export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
   isMaximized = false,
   isHidden = false,
   onToggleMaximize,
+  renderPanelContent,
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   // A click inside a browser page reaches main, not this DOM: main says which
@@ -188,7 +191,7 @@ export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
           pushes content down so it never covers it. Single-group panes
           render no strip here (the top bar is the strip then). */}
       {multiGroup && (
-        <div className="panel-group-tab-bar flex-shrink-0 flex items-center bg-bg-chrome border-b border-border-primary pr-2">
+        <div className="panel-group-tab-bar flex-shrink-0 flex items-center bg-bg-chrome pr-2">
           <PanelTabStrip
             idNamespace={group.id}
             panels={stripPanels}
@@ -212,7 +215,7 @@ export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
             type="button"
             aria-label="Add tool"
             aria-haspopup="menu"
-            className="inline-flex items-center justify-center h-7 w-7 ml-0.5 flex-shrink-0 text-text-tertiary hover:text-text-primary hover:bg-surface-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
+            className="needs-full-access inline-flex items-center justify-center h-7 w-7 ml-0.5 flex-shrink-0 text-text-tertiary hover:text-text-primary hover:bg-surface-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
             onClick={handleAddTool}
           >
             <Plus className="w-4 h-4" />
@@ -247,12 +250,14 @@ export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
                 pointerEvents: isActiveTab ? 'auto' : 'none',
               }}
             >
-              <PanelContainer
-                panel={panel}
-                isActive={isActiveTab && !isHidden}
-                autoFocus={isFocusedGroup && isActiveTab && !isHidden}
-                isMainRepo={isMainRepo}
-              />
+              {renderPanelContent?.(panel) ?? (
+                <PanelContainer
+                  panel={panel}
+                  isActive={isActiveTab && !isHidden}
+                  autoFocus={isFocusedGroup && isActiveTab && !isHidden}
+                  isMainRepo={isMainRepo}
+                />
+              )}
             </div>
           );
         })}

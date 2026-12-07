@@ -157,7 +157,7 @@ export function isPtyHostResponse(frame: Parameters<typeof decodeBoundary>[0]): 
       boundary.object({
         id: boundary.number,
         ok: boundary.literal(true),
-        result: boundary.optional(boundary.object({ ptyId: boundary.string, pid: boundary.number })),
+        result: boundary.optional(boundary.object({ ptyId: boundary.string, pid: boundary.number, bundledConpty: boundary.optional(boundary.boolean) })),
       }),
       boundary.object({
         id: boundary.number,

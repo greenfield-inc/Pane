@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IpcMain } from 'electron';
 import type { AppServices } from '../ipc/types';
-import type { ToolPanel } from '../../../shared/types/panels';
+import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { registerPanelHandlers } from '../ipc/panels';
 import { setPaneRuntime, type PaneRuntime } from '../core/runtime';
@@ -45,6 +45,26 @@ describe('the teammate who created a panel', () => {
 
     expect(panelManager.getPanel(panel.id)?.metadata.teammate).toBe('bob@example.com');
     expect(databaseService.getPanel(panel.id)?.metadata?.teammate).toBe('bob@example.com');
+  });
+
+  // The OSC 7577 record has one writer: a state snapshot taken before a program
+  // cleared its record, or before Pane used it, must not bring the command back.
+  it('keeps the resume record of a terminal through other state saves, and removes it only when told', async () => {
+    const panel = await create(null);
+    // SAFETY: create() makes a terminal panel, whose custom state is TerminalPanelState.
+    const saved = () => (databaseService.getPanel(panel.id)?.state.customState as TerminalPanelState | undefined)?.programResume;
+    const record = { argv: ['pi', '--session', 'a.jsonl'], pid: 7, time: 1, user: 'me' };
+
+    await panelManager.commitProgramResume(panel.id, record);
+    await panelManager.updatePanel(panel.id, { state: { ...panel.state, customState: { cwd: '/elsewhere' } } });
+    expect(saved()).toEqual(record);
+
+    const stale = panelManager.getPanel(panel.id)?.state;
+    await panelManager.commitProgramResume(panel.id, undefined);
+    await panelManager.updatePanel(panel.id, { state: stale });
+    expect(saved()).toBeUndefined();
+    // SAFETY: create() makes a terminal panel, whose custom state is TerminalPanelState.
+    expect((panelManager.getPanel(panel.id)?.state.customState as TerminalPanelState | undefined)?.programResume).toBeUndefined();
   });
 
 });

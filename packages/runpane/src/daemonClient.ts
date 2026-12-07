@@ -152,6 +152,43 @@ function doctorCommand(paneDir: string | undefined): string {
   return `\`runpane doctor --pane-dir ${/^[\w./:@\\-]+$/.test(paneDir) ? paneDir : `'${paneDir.replace(/'/g, `'\\''`)}'`}\``;
 }
 
+/**
+ * How soon a running Pane re-creates a deleted Unix socket: PANE_DAEMON_SOCKET_CHECK_INTERVAL_MS
+ * in main/src/daemon/server.ts. The Python CLI quotes the same number (`daemon_client.py`).
+ */
+const DAEMON_SOCKET_RECREATE_SECONDS = 5;
+
+/**
+ * No socket where Pane listens. Either Pane is not running, or something deleted its socket while
+ * it ran (a /tmp cleanup); a running Pane re-creates it within seconds, and an older one only on
+ * restart. The wording matches the Python CLI's.
+ */
+function missingUnixSocketError(socketPath: string, appDirectory: string, paneDir: string | undefined): PaneDaemonClientError {
+  return new PaneDaemonClientError(
+    `No Pane daemon socket at ${socketPath} (ENOENT). Pane is not running for ${appDirectory}, or its socket was deleted while it ran; a running Pane re-creates it within ${DAEMON_SOCKET_RECREATE_SECONDS} s. Nothing was changed.`,
+    'ENOENT',
+    true,
+    `Open Pane on this machine. If it is already open, wait ${DAEMON_SOCKET_RECREATE_SECONDS} s and try again; if it still fails, quit and reopen Pane. Then check the connection with ${doctorCommand(paneDir)}.`,
+  );
+}
+
+/** Why runpane could not reach Pane at all; nothing reached Pane. */
+function connectError(endpoint: PaneDaemonEndpoint, appDirectory: string, error: NodeJS.ErrnoException, paneDir: string | undefined): PaneDaemonClientError {
+  // Pane creates its data folder on first launch, so without one Pane has never run here.
+  const paneHasRun = fs.existsSync(appDirectory);
+  if (endpoint.transport === 'unix' && error.code === 'ENOENT' && paneHasRun) {
+    return missingUnixSocketError(endpoint.path, appDirectory, paneDir);
+  }
+  return new PaneDaemonClientError(
+    `Could not connect to Pane daemon at ${endpoint.path} (${error.code ?? error.message}). Pane is not running for ${appDirectory}, or it was started with a different PANE_DIR. Nothing was changed.`,
+    error.code ?? 'ERR_RUNPANE_DAEMON_CONNECT_FAILED',
+    true,
+    paneHasRun
+      ? `Open Pane on this machine, then check the connection with ${doctorCommand(paneDir)}.`
+      : `Pane has not run on this machine yet. Install Pane from https://runpane.com (free), open it, then restart this agent session so its Pane tools connect.`,
+  );
+}
+
 export function resolvePaneDirectory(paneDir?: string): string {
   return paneDir ?? process.env.PANE_DIR ?? process.env.FOOZOL_DIR ?? path.join(os.homedir(), '.pane');
 }
@@ -190,7 +227,12 @@ export interface RemoteRoute {
   token?: string;
   /** Relay and same-network routes: base64url SHA-256 of the computer's SubjectPublicKeyInfo. Any other key is refused before the token is sent. */
   fingerprint?: string;
+  /** "read" when its token is a read-only device's. */
+  access?: 'read';
 }
+
+/** A computer refuses a read-only device with this code; nothing was run or changed. The CLI's copy of `READ_ONLY_ACCESS_CODE` in shared/types/accessLevel.ts. */
+export const READ_ONLY_ACCESS_CODE = 'ERR_READ_ONLY_ACCESS';
 
 /** Another machine's Pane (see `runpane workspace`), with its routes in the order they are tried. */
 export interface RemoteDaemonTarget {
@@ -280,16 +322,50 @@ const remoteInvokeResponseSchema = boundary.union(
 
 let routedTarget: RemoteDaemonTarget | null = null;
 let routedToSelf = false;
+let routedName: string | undefined;
 
-/** Sends every later daemon call in this process to another machine (`runpane workspace <machine> <command>`). */
-export function routeDaemonCallsTo(target: RemoteDaemonTarget | null, self = false): void {
+/**
+ * Sends every later daemon call in this process to another machine (`runpane workspace <machine> <command>`).
+ * `name` is how the caller named it, for the follow-up commands it answers with.
+ */
+export function routeDaemonCallsTo(target: RemoteDaemonTarget | null, self = false, name = target?.machine): void {
   routedTarget = target;
+  routedName = name;
   routedToSelf = self;
 }
 
 /** The other machine daemon calls go to, or null when they stay on this one (this machine named by its own name included). */
 export function routedOtherMachine(): string | null {
   return routedTarget && !routedToSelf ? routedTarget.machine : null;
+}
+
+/** A command that stays on the machine runpane runs on. */
+const HERE = '(?!(?:workspace (?!state\\b)|doctor\\b|update\\b|link\\b))';
+const SPOKEN_COMMAND = new RegExp(`\`runpane ${HERE}`, 'g');
+const BARE_COMMAND = new RegExp(`\\brunpane ${HERE}`, 'g');
+
+/** Text another machine answered with, its `runpane` commands naming that machine. */
+export function withRoutedMachine(text: string): string {
+  return routedOtherMachine() ? text.replace(SPOKEN_COMMAND, `\`runpane workspace ${routedName} `) : text;
+}
+
+const textSchema = boundary.string;
+
+/** Another machine's follow-ups (`nextCommand`, `next`, the result's own `message`) name that machine; what its agents wrote stays as written. */
+function withRoutedMachineHints(result: JsonValue | undefined): JsonValue | undefined {
+  if (result === undefined || !routedOtherMachine()) return result;
+  const root = decodeBoundary(result, boundary.json);
+  const text = JSON.stringify(root, function hint(this: JsonValue, key: string, value: JsonValue) {
+    if (key !== 'nextCommand' && key !== 'next' && !(key === 'message' && this === root)) return value;
+    let said: string;
+    try {
+      said = decodeBoundary(value, textSchema);
+    } catch {
+      return value;
+    }
+    return key === 'nextCommand' ? said.replace(BARE_COMMAND, `runpane workspace ${routedName} `) : withRoutedMachine(said);
+  });
+  return decodeBoundary(JSON.parse(text), boundary.json);
 }
 
 /** The route that last answered for each target, tried first on its next call. */
@@ -341,8 +417,9 @@ export async function invokeRemoteDaemon<T>(
     const last = index === routes.length - 1;
     const outcome = await postRoute(route, target.machine, headers, text, timeoutMs, last ? undefined : route.kind === 'lan' ? LAN_ROUTE_CONNECT_TIMEOUT_MS : ROUTE_CONNECT_TIMEOUT_MS);
     const answer = readRouteOutcome(target.machine, route, channel, timeoutMs, outcome);
-    if ('result' in answer) {
+    if (!('missed' in answer)) {
       answeredRoutes.set(target, route);
+      if ('failure' in answer) throw answer.failure;
       return decodeResult(channel, answer.result, resultSchema);
     }
     missed.push(routes.length > 1 ? `${routeName(route)}: ${answer.missed}` : answer.missed);
@@ -352,7 +429,7 @@ export async function invokeRemoteDaemon<T>(
   throw new PaneDaemonClientError(
     routes.length > 1
       ? `Could not reach Pane on ${target.machine} by any route: ${missed.join('; ')}. Pane must be running there. Nothing was changed.`
-      : `Could not reach Pane on ${target.machine} (${routes[0].baseUrl}): ${missed[0]}. Pane must be running there with workspaces on. Nothing was changed.`,
+      : `Could not reach Pane on ${target.machine} (${routes[0].baseUrl}): ${missed[0]}. Pane must be running there${routes[0].kind === 'relay' ? '; its Add a device screen says why phones and computers can\'t reach it' : ' with workspaces on'}. Nothing was changed.`,
     'ERR_WORKSPACE_UNREACHABLE',
     false,
     'Check the machine with `runpane workspace list`.',
@@ -360,8 +437,8 @@ export async function invokeRemoteDaemon<T>(
 }
 
 /**
- * What one route's attempt means: Pane's result, a miss the next route may retry (the request
- * never reached a Pane, or was refused before it ran), or a failure after the request was sent.
+ * What one route's attempt means: Pane's result, Pane's own error, a miss the next route may retry
+ * (the request never reached a Pane, or its sign-in was rejected), or a throw when the reply was lost.
  */
 function readRouteOutcome(
   machine: string,
@@ -369,7 +446,7 @@ function readRouteOutcome(
   channel: string,
   timeoutMs: number,
   outcome: RouteOutcome,
-): { result: JsonValue | undefined } | { missed: string; refusal?: PaneDaemonClientError } {
+): { result: JsonValue | undefined } | { failure: PaneDaemonClientError } | { missed: string; refusal?: PaneDaemonClientError } {
   const lost = (detail: string) => new PaneDaemonClientError(
     `Lost the reply from Pane on ${machine} (${route.baseUrl}): ${detail}. The request was sent, so Pane there may have finished ${channel}.`,
     'ERR_WORKSPACE_UNREACHABLE',
@@ -407,11 +484,14 @@ function readRouteOutcome(
   const failure = new PaneDaemonClientError(`${machine}: ${payload.error.message}${fix}`, payload.error.code, false, payload.error.next);
   // A refused credential ran nothing, so another route (with its own credential) may still answer.
   if (status === 401 || status === 403) return { missed: payload.error.message, refusal: failure };
-  throw failure;
+  return { failure };
 }
 
+/** The underlying reason; a refusal on every address of a name (an AggregateError) has no message, only a code. */
 function errorDetail(error: Error): string {
-  return error.cause instanceof Error ? error.cause.message : error.message;
+  const cause = error.cause instanceof Error ? error.cause : error;
+  if (cause.message) return cause.message;
+  return 'code' in cause ? String(cause.code) : cause.name;
 }
 
 export async function invokeDaemon<T>(
@@ -421,7 +501,8 @@ export async function invokeDaemon<T>(
   options: InvokeOptions = {},
 ): Promise<T> {
   if (routedTarget && !options.thisMachine) {
-    return invokeRemoteDaemon(routedTarget, channel, args, resultSchema, options.timeoutMs);
+    const result = await invokeRemoteDaemon(routedTarget, channel, args, boundary.optional(boundary.json), options.timeoutMs);
+    return decodeResult(channel, withRoutedMachineHints(result), resultSchema);
   }
   const appDirectory = resolvePaneDirectory(options.paneDir);
   const endpoint = getPaneDaemonEndpoint(appDirectory);
@@ -509,15 +590,7 @@ export async function invokeDaemon<T>(
           false,
           `Check whether the command took effect before running it again; then check the connection with ${doctorCommand(options.paneDir)}.`,
         )
-        : new PaneDaemonClientError(
-          `Could not connect to Pane daemon at ${endpoint.path} (${error.code ?? error.message}). Pane is not running for ${appDirectory}, or it was started with a different PANE_DIR. Nothing was changed.`,
-          code,
-          true,
-          // Pane creates its data folder on first launch, so without one Pane has never run here.
-          fs.existsSync(appDirectory)
-            ? `Open Pane on this machine, then check the connection with ${doctorCommand(options.paneDir)}.`
-            : `Pane has not run on this machine yet. Install Pane from https://runpane.com (free), open it, then restart this agent session so its Pane tools connect.`,
-        ) });
+        : connectError(endpoint, appDirectory, error, options.paneDir) });
     });
 
     socket.once('close', () => {

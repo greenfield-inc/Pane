@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RemotePwaVoiceTranscriptionAffordance } from '@shared/types/remoteDaemon';
+import { pickDictationMode } from '@shared/voice/dictationMic';
 
-import { canStartVoice, hostNeedsUpdate, maskSecrets, micMode, voiceKeysFor } from './voiceKeys';
+import { canStartVoice, hostNeedsUpdate, maskSecrets, voiceKeysFor } from './voiceKeys';
 
 const presentation = { label: '', priceLabel: '', latencyLabel: '', recommended: false };
 
@@ -20,21 +21,29 @@ function host(keys: { deepgram?: boolean; fal?: boolean; openRouter?: boolean },
   };
 }
 
-describe('micMode', () => {
+describe('the mode the mic records in', () => {
   it('records live with only a Deepgram key, on a current host', () => {
-    expect(micMode(host({ deepgram: true }))).toBe('streaming');
+    expect(pickDictationMode(null, host({ deepgram: true }))).toBe('streaming');
   });
 
   it('records with fal when that is the only key', () => {
-    expect(micMode(host({ fal: true }))).toBe('recorded');
+    expect(pickDictationMode(null, host({ fal: true }))).toBe('recorded');
   });
 
   it('opens setup when the host has no transcription key', () => {
-    expect(micMode(host({ openRouter: true }))).toBeNull();
+    expect(pickDictationMode(null, host({ openRouter: true }))).toBeNull();
   });
 
   it('opens setup on a host before v2.4.159 that has Deepgram but no OpenRouter', () => {
-    expect(micMode(host({ deepgram: true }, true))).toBeNull();
+    expect(pickDictationMode(null, host({ deepgram: true }, true))).toBeNull();
+  });
+
+  it('records in the mode picked on this phone when the host has its key', () => {
+    expect(pickDictationMode('recorded', host({ deepgram: true, fal: true }))).toBe('recorded');
+  });
+
+  it('falls back to the host default when the picked mode has no key', () => {
+    expect(pickDictationMode('recorded', host({ deepgram: true }))).toBe('streaming');
   });
 });
 

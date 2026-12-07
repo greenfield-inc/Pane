@@ -2,12 +2,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import http from 'http';
 import os from 'os';
 import path from 'path';
+import v8 from 'v8';
+import vm from 'vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { tokenizeShellCommand } from './agents/agentIdentity';
 import { withClaudePromptHooks } from './claudePrompts';
 import { PaneMcpEndpoint, paneMcpTabSettings, setPaneMcpEndpoint, withPaneMcpConfig, type PaneMcpTab, paneMcpConfigEnv } from './paneMcpEndpoint';
 import { PANE_MCP_TOKEN_ENV, PANE_MCP_URL_ENV } from './paneMcpNames';
+import { PROCESS_START_BUDGET_MS } from '../test/gitBudget';
 import { TabListener } from './tabListener';
 import { syncNotifyInstructions } from './notify/notifyInstructions';
 
@@ -137,9 +140,21 @@ async function until(check: () => boolean, what: string): Promise<void> {
   }
 }
 
+/** Runs a full garbage collection, so whatever a collection would break breaks on every run. */
+function collectGarbage(): void {
+  v8.setFlagsFromString('--expose-gc');
+  // SAFETY: with --expose-gc set, a new context's global `gc` is V8's collector.
+  (vm.runInNewContext('gc') as () => void)();
+}
+
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
+
+// Building the handler is synchronous CPU, not a process start: 1 to 1.6 s on a 32-thread
+// Windows devbox (#1624). This whole test took at most 2.9 s on Windows CI before this budget,
+// so the build gets the default test timeout, and the counted Node starts go on top.
+const HANDLER_BUILD_BUDGET_MS = 5_000;
 
 describe('PaneMcpEndpoint', () => {
   it("runs a tool as the tab its token belongs to, in that tab's folder, against this Pane's data folder", async () => {
@@ -149,13 +164,15 @@ describe('PaneMcpEndpoint', () => {
     const grantA = grantOf(server.grant(first));
     const grantB = grantOf(server.grant(second));
 
-    const ranA = await ranAs(await callRepos(grantA));
-    const ranB = await ranAs(await callRepos(grantB));
+    // The two tabs' calls are independent: run them side by side.
+    const [ranA, ranB] = await Promise.all([callRepos(grantA).then(ranAs), callRepos(grantB).then(ranAs)]);
 
     expect(ranA).toMatchObject({ panel: 'panel-a', argv: ['repos', 'list', '--json'], paneDir: appDir });
     expect(ranA.cwd).toBe(realpathSync(first.cwd));
     expect(ranB).toMatchObject({ panel: 'panel-b' });
-  });
+    // Counted: the body builds the endpoint's handler once (runpane's buildMcpTools, #1624), then
+    // starts two Node processes (one per call; counted as if in sequence).
+  }, HANDLER_BUILD_BUDGET_MS + 2 * PROCESS_START_BUDGET_MS);
 
   it("names a client that didn't name itself on the request after the tab's agent, so notify keeps its long wait", async () => {
     const ran = await ranAs(await callRepos(grantOf(start().grant(tab('panel-a')))));
@@ -222,6 +239,7 @@ describe('PaneMcpEndpoint', () => {
 
     await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8') !== '', 'the tool call to start');
     const pid = Number(readFileSync(pidFile, 'utf8'));
+    collectGarbage();
     abort.abort();
     await call;
     await until(() => !alive(pid), 'the runpane process to end');

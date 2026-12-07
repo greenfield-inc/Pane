@@ -4,7 +4,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { Arch } = require('electron-builder');
-const { verifyLinuxSqliteArchitecture } = require('./after-pack');
+const { verifyLinuxSqliteArchitecture, verifyWindowsBundledConpty } = require('./after-pack');
 
 test('Linux package rejects a host SQLite binary in an ARM64 app', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-native-arch-'));
@@ -27,5 +27,39 @@ test('Linux package rejects a host SQLite binary in an ARM64 app', () => {
     assert.equal(path.dirname(fs.realpathSync(directory)), fs.realpathSync(os.tmpdir()));
     assert.ok(path.basename(directory).startsWith('pane-native-arch-'));
     fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function windowsAppWithConpty(arch, files) {
+  const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-conpty-'));
+  const prebuilds = path.join(appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', '@lydell',
+    `node-pty-win32-${arch}`, 'prebuilds', `win32-${arch}`);
+  fs.mkdirSync(path.join(prebuilds, 'conpty'), { recursive: true });
+  for (const file of files) fs.writeFileSync(path.join(prebuilds, file), '');
+  return appOutDir;
+}
+
+test('Windows package passes with the bundled ConPTY unpacked beside conpty.node', () => {
+  for (const arch of ['x64', 'arm64']) {
+    const appOutDir = windowsAppWithConpty(arch, ['conpty.node', path.join('conpty', 'conpty.dll'), path.join('conpty', 'OpenConsole.exe')]);
+    try {
+      assert.doesNotThrow(() => verifyWindowsBundledConpty(appOutDir, arch));
+    } finally {
+      fs.rmSync(appOutDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('Windows package fails, naming the files, when the bundled ConPTY was left in app.asar', () => {
+  const appOutDir = windowsAppWithConpty('arm64', ['conpty.node']);
+  try {
+    assert.throws(() => verifyWindowsBundledConpty(appOutDir, 'arm64'), (error) => {
+      assert.match(error.message, /conpty\.dll/);
+      assert.match(error.message, /OpenConsole\.exe/);
+      assert.match(error.message, /asarUnpack/);
+      return true;
+    });
+  } finally {
+    fs.rmSync(appOutDir, { recursive: true, force: true });
   }
 });

@@ -16,7 +16,7 @@ import type { SettingsPersistence } from '../useSettingsPersistence';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { isThemeChoice, type AppearanceMode, type ThemeChoice } from '../../../../../shared/types/appearance';
 import { CUSTOM_THEME_ID, type CustomThemeState } from '../../../../../shared/types/customTheme';
-import { getThemeLabel, THEME_OPTION_GROUPS } from '../../../utils/themeOptions';
+import { getThemeLabel, THEME_OPTION_GROUPS } from '../../../../../shared/theme/themeCatalog';
 
 const EXAMPLE_PROMPT = 'Tone down Pane\'s borders.';
 
@@ -131,6 +131,18 @@ export function AppearanceSettings({ persistence }: { persistence: SettingsPersi
             label="High contrast"
             value={config.highContrast === true}
             onSave={(value) => persistence.saveConfig('high-contrast', { highContrast: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="reduce-transparency"
+          label="Reduce transparency"
+          description="Draw the command palette, menus, dialogs and toasts solid, with no blur. Your system's Reduce transparency setting does this too."
+          saveState={persistence.saveStates['reduce-transparency']}
+        >
+          <ImmediateToggle
+            label="Reduce transparency"
+            value={config.reduceTransparency === true}
+            onSave={(value) => persistence.saveConfig('reduce-transparency', { reduceTransparency: value })}
           />
         </SettingRow>
         <SettingRow

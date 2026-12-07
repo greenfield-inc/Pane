@@ -11,7 +11,7 @@ export function HostUploadList({ items, onCancel }: { items: readonly HostUpload
       {items.map(({ id, name, progress }) => {
         const fraction = progress.totalBytes > 0 ? progress.receivedBytes / progress.totalBytes : 0;
         return (
-          <div key={id} className="rounded-lg border border-border-primary bg-surface-primary/95 px-3 py-2 shadow-dropdown-elevated backdrop-blur-md"
+          <div key={id} className="pane-glass px-3 py-2"
             role="status" aria-label={`Copying ${name}: ${describeUpload(progress)}`}>
             <div className="flex items-center gap-2 text-[12px]">
               <span className="min-w-0 flex-1 truncate font-medium text-text-primary" title={name}>{name}</span>

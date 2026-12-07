@@ -41,7 +41,7 @@ The tool panel system consists of several key components:
 - Each shell gets `PANE_PANEL_KIND`, set when it starts so shell startup files can branch on it: `dock` (the first
   plain shell, pinned to the bottom terminal dock), `shell` (another plain shell tab), `agent` (an agent CLI such as
   Claude Code or Codex) or `command` (any other launch command)
-- Cmd-click on macOS or Ctrl-click on Windows/Linux opens `pane://open?pane=<pane-id>&panel=<panel-id>` links in terminal output inside Pane. The panel parameter is optional.
+- Cmd-click on macOS or Ctrl-click on Windows/Linux opens `pane://open?pane=<pane-id>&panel=<panel-id>` links in terminal output inside Pane. The panel parameter is optional. A `pane://new?…` start link in terminal output shows the same confirmation as one opened from outside Pane.
 
 ## Database Schema
 
@@ -76,7 +76,7 @@ The tool panel system supports 11 panel types (`ToolPanelType` in `shared/types/
    projects only.
 7. **Setup Tasks** (`setup-tasks`): project setup checklist. Singleton,
    permanent, projects only.
-8. **Browser** (`browser`): embedded browser. Worktrees only.
+8. **Browser** (`browser`): embedded browser. Worktrees only. Agents drive its tabs with the `browser_*` tools; see [BROWSER_AGENTS.md](BROWSER_AGENTS.md).
 9. **Notes** (`notes`): the Pane's notes. Singleton. Experimental: hidden
    until Settings → Advanced → Notes is on.
 10. **Device** (`device`): an iOS simulator or Android emulator's live screen,
@@ -96,14 +96,14 @@ Each panel type has specific capabilities defined in `PANEL_CAPABILITIES`:
 
 Example: Diff panels are singleton + permanent + worktree-only, consuming `files:changed` and `terminal:command_executed` events to auto-refresh.
 
-### Named custom launch profiles
+### Named custom commands
 
 In a worktree's **Add Tool (+)** menu, choose **Add custom command…** and enter
-an optional **Name** alongside the command. **Save & launch** saves the profile
+an optional **Name** alongside the command. **Save & launch** saves the command
 and opens a terminal tab with that name. Leaving the name blank uses the first
-three words of the command. Saved profiles are shared through app configuration.
-Use the pencil beside a saved profile to rename it; the menu and future tabs use
-the new name. Existing tabs keep their titles. Hover a profile to see its full
+three words of the command. Saved commands are shared through app configuration.
+Use the pencil beside a saved command (**Rename command**) to rename it; the menu and future tabs use
+the new name. Existing tabs keep their titles. Hover a command to see its full
 name and command.
 
 Resume commands retain the original shell quoting and environment assignments when removing a launch prompt. Custom Claude launchers may choose a separate configuration directory; Pane trusts their recorded conversation IDs instead of checking the app configuration for their transcripts.

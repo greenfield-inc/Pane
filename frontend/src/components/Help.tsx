@@ -130,7 +130,7 @@ function SheetContent({ onClose, onOpenKeyboardShortcuts, onOpenAnswerAllSetting
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-3 border-b border-border-primary px-[18px] py-3.5">
+      <div className="pane-glass-divider flex items-center gap-3 border-b border-border-primary px-[18px] py-3.5">
         <h2 className="whitespace-nowrap text-base font-semibold text-text-primary">Keyboard Shortcuts</h2>
         <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-primary bg-surface-secondary px-2.5 text-text-tertiary focus-within:border-interactive">
           <Search className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
@@ -190,7 +190,7 @@ function SheetContent({ onClose, onOpenKeyboardShortcuts, onOpenAnswerAllSetting
           ))}
         </div>
       </div>
-      <div className="flex items-center justify-between gap-4 border-t border-border-primary px-[18px] py-2.5 text-xs text-text-tertiary">
+      <div className="pane-glass-divider flex items-center justify-between gap-4 border-t border-border-primary px-[18px] py-2.5 text-xs text-text-tertiary">
         <span className="inline-flex items-center gap-1.5"><ChangedDot /> changed by you</span>
         {onOpenKeyboardShortcuts && (
           <button type="button" onClick={onOpenKeyboardShortcuts} className="inline-flex items-center gap-1.5 text-[13px] text-interactive hover:underline">
@@ -235,7 +235,7 @@ export default function Help({ isOpen, onClose, onShowKeyboardShortcuts }: HelpP
           </div>
         )}
       </ModalBody>
-      <div className="p-4 border-t border-border-primary text-center text-sm text-text-muted">
+      <div className="pane-glass-divider p-4 border-t border-border-primary text-center text-sm text-text-muted">
         Pane — terminal workspaces for your repositories
       </div>
     </Modal>

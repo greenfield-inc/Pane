@@ -18,9 +18,11 @@ each computer its `runpane.net` address for QR pairing.
 | Phone app updates | `Native OTA Updates` (`native-updates.yml`) | push to `main` touching `native/`, `shared/`, `pnpm-lock.yaml` or `deploy/native-updates/`; manual on `main` | Exports the phone app's JavaScript, writes one update manifest per platform, and deploys it to the Cloud Run service `pane-native-updates`. On pull requests it builds and smoke-tests the image without deploying |
 | Native runtime check | `Native Runtime` (`native-runtime.yml`) | pull requests that touch `native/` or `pnpm-lock.yaml` | Fails when the phone app's native code changed without a `runtimeVersion` bump, and labels bumped PRs `native-change` |
 | Android build check | `Native Android Build` (`native-android.yml`) | pull requests and pushes to `main` whose Expo Android fingerprint changed, or that change the workflow; weekly; manual | Builds the Android dev client APK with the Firebase config. Pull requests build `arm64-v8a` only; pushes to `main`, the weekly run and manual runs build all four ABIs, one job per ABI |
+| Android APK | `Native Android APK` (`native-apk.yml`) | manual only, with `publish` | Builds the phone app's release APK as an artifact; with `publish`, on `main`, signs it with the upload key and uploads it to the `android-latest` pre-release. See [Android APK](#android-apk) |
+| iOS TestFlight | `Native iOS TestFlight` (`native-testflight.yml`) | push to `main` whose Expo iOS fingerprint, `runtimeVersion` or app `version` changed; manual on `main`; pull requests that change the workflow, `scripts/ci-asc-build-number.mjs` or `scripts/ci-asc-testflight-external.mjs` | Builds the phone app on a GitHub-hosted Mac, signs it with the App Store Connect API key and uploads it to TestFlight, then adds it to the external beta groups and submits it for Beta App Review. With `upload` unchecked, and on pull requests, it builds an unsigned archive only. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
 | Relays | `Deploy Pane relays` (`relay-deploy.yml`) | manual only | Builds `relay/`, pushes the image to Google Artifact Registry, and creates or updates the three relay VMs; see [relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md) |
 | Website notification | `Notify website on release` (`notify-website.yml`) | manual only | Re-sends the release event to the website repo; tag releases already do this from `Build & Release` |
-| PR checks | `Code Quality` (`quality.yml`) | pull requests and pushes to `main` | Typecheck, lint, markdown link check, runpane contract drift check, unit tests on Linux, macOS and Windows, the runpane wrapper matrix, and the Playwright smoke suite |
+| PR checks | `Code Quality` (`quality.yml`) | pull requests and pushes to `main` | Typecheck, lint, markdown link check, runpane contract drift check, unit tests on Linux and Windows (plus the native, glasses and mobile apps), the runpane wrapper matrix, the Playwright browser and Electron suites, and a check that every test file runs in one of them |
 | React review | `React Doctor` (`react-doctor.yml`) | pull requests that touch `frontend/` | Comments on new React findings; advisory, never blocks |
 | Traffic snapshot | `GitHub traffic → PostHog` (`traffic-snapshot.yml`) | daily 06:00 UTC | Copies GitHub traffic and release download counts into PostHog |
 
@@ -160,8 +162,9 @@ python3 -m pip index versions runpane
 ```
 
 The release is done when `Build & Release` succeeds for the tag and the GitHub
-release is published. Also check that `Code Quality` and `Deploy Remote PWA
-Preview` passed on the release commit.
+release is published. A green run can still have skipped Homebrew, so look for
+its "Homebrew cask not published" warning. Also check that `Code Quality` and
+`Deploy Remote PWA Preview` passed on the release commit.
 
 Auto-update reads `latest-mac.yml`, `latest-linux.yml`,
 `latest-linux-arm64.yml` and `latest.yml` from the release, so a published
@@ -185,8 +188,11 @@ artifact, and publishes nothing. Its artifacts are kept for one day. Uncheck
 A run with `publish` checked always signs, and stops at once if `sign` is
 unchecked. Manual runs are named after their choices, for example
 `Build & Release v0.0.0-bench (publish=false, sign=false)`.
-`HOMEBREW_TAP_TOKEN` permits the cask push; without it, the Homebrew job logs
-a notice and skips. npm publishes with `--provenance`.
+`HOMEBREW_TAP_TOKEN` permits the cask push. Without it the `homebrew` job still
+passes and the release succeeds, but the run shows a "Homebrew cask not
+published" warning and the same line in its summary, and the tap keeps the
+previous cask. The next release after the secret is set updates the tap. npm
+publishes with `--provenance`.
 
 ### Claude plugin
 
@@ -220,18 +226,210 @@ interactive `mcp-publisher login github` cannot publish to an organization
 namespace. Check the listing with
 `curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=runpane"`.
 
-`CI result` is the check branch protection requires. It fails if another
-`Code Quality` job fails or is cancelled, except Markdown Links, which it does
-not wait for. It is the only check a merge waits
-for; how to merge a pull request or a stack is in
+## Android APK
+
+`Native Android APK` (`native-apk.yml`) builds the phone app's release APK. It
+is manual and separate from the stable release. With `publish` unchecked it
+uploads a debug-key artifact. With `publish` checked, on `main`, it also signs
+the APK with the upload key and uploads `pane-android.apk` and its SHA-256 to
+the `android-latest` pre-release, replacing the files there. The tag stays on
+the commit of the first publish; the release notes name the commit of the files.
+
+A test build takes about 6 minutes with its caches and 12 to 17 without. It
+restores the Gradle cache that `native-android.yml` saves, and saves three of
+its own:
+
+- `pane-direct-arm64-v8a-…`: the compiled `libpane_direct.so`. Its key covers
+  `direct/`, its build script and `build.gradle`, the React Native, Expo and
+  expo-modules-core versions and generated Gradle settings (which set the NDK
+  and minimum Android version), and `RUST_VERSION` and `CARGO_NDK_VERSION` at
+  the top of the job. To move to a newer Rust or `cargo-ndk`, change those two.
+- `apk-build-…`: Gradle's release build cache entries and ccache. A lockfile
+  change starts from the previous entry.
+- `apk-metro-…`: Metro's transform cache, used only with the exact lockfile
+  and app config it was saved under.
+
+A build with `publish` restores none of the three, so the published APK is
+compiled from the commit, and takes as long as a build without caches. A branch run reads the
+caches saved on `main` and saves only for its own branch. GitHub drops a cache
+nothing has read for 7 days, so the first test build after a quiet week is a
+slow one. To force a build from nothing, delete them: `gh cache list --key
+pane-direct-`, `--key apk-build-` and `--key apk-metro-`, then
+`gh cache delete <key>`.
+
+Once, a maintainer on the Mac that holds the upload key does steps 1 and 2
+before the first publish, and step 3 before or after it.
+
+1. Create the `android-release` environment, limit it to `main`, and add
+   required reviewers.
+2. Save the upload key in it. Publishing signs with the existing upload key
+   (alias `pane-upload`, created 2026-11-25), never a new one: phones that
+   sideloaded an APK signed with it then install the published APK over it.
+   Android refuses an update signed with a different key. The keystore is
+   `~/.config/pane-android/pane-upload.jks`, and its password is in the macOS
+   Keychain under the service `pane-android-upload`. These commands pipe each
+   value straight into GitHub without printing it:
+
+   ```bash
+   ghenv=(--env android-release -R greenfield-inc/Pane)
+   base64 -i ~/.config/pane-android/pane-upload.jks | gh secret set PANE_ANDROID_KEYSTORE_BASE64 "${ghenv[@]}"
+   gh secret set PANE_ANDROID_KEY_ALIAS "${ghenv[@]}" --body pane-upload
+   security find-generic-password -s pane-android-upload -w | gh secret set PANE_ANDROID_KEYSTORE_PASSWORD "${ghenv[@]}"
+   security find-generic-password -s pane-android-upload -w | gh secret set PANE_ANDROID_KEY_PASSWORD "${ghenv[@]}"
+   ```
+
+   A PKCS12 keystore has one password for the store and the key, so both
+   password secrets get the same value. If the Keychain holds separate store
+   and key entries for that service, add `-a <account>` to pick each one.
+   Check the result with `gh secret list --env android-release -R greenfield-inc/Pane`.
+3. So that pairing links open the app, add the key's SHA-256 to the relay
+   variable `PANE_RELAY_ANDROID_CERT_SHA256`. It is a comma-separated list, so
+   append the key and keep any Play signing certificate. Use the Digital Asset
+   Links form: uppercase hex pairs joined by colons (`AB:CD:…`). The first
+   publish's release notes print it as `App links fingerprint`, and
+   `keytool -list -v -keystore ~/.config/pane-android/pane-upload.jks` (needs a
+   JDK) prints it as `SHA256:`. The relays read it only on a `relay-deploy.yml` run, which
+   only `parsakhaz` can start
+   ([relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md)).
+
+To publish: `gh workflow run native-apk.yml --ref main -f publish=true`.
+
+To roll back a JavaScript change, revert it on `main`: the
+[over-the-air update](native/README.md#over-the-air-updates) reaches installed
+APKs, with no reinstall. Only a native change needs a new APK: fix it on
+`main`, publish again, and install the new APK over the old one.
+
+## Bumping the bundled Agent Farm
+
+Pane ships `@greenfieldco/agent-farm`. With Settings › Advanced › *Profiles* on,
+it runs it for every chat launch, Session move check and `agent-farm` in its
+terminals; with it off, for chat launches on a computer without its own
+agent-farm ([docs/CHAT_TABS.md](docs/CHAT_TABS.md#profiles-switch)). To ship a new one:
+
+1. Set the same exact version in `package.json` and `main/package.json`. A release
+   younger than a week also needs that exact version in `minimumReleaseAgeExclude`
+   in `pnpm-workspace.yaml`. Then run `pnpm install` and `pnpm run generate-notices`,
+   and commit `NOTICES` if it changed.
+2. Update the pinned version in `main/src/services/agentFarm/bundledAgentFarm.test.ts`
+   and run `pnpm --filter main exec vitest run src/services/agentFarm src/services/runpaneShim.test.ts src/services/chatTabs`
+   with `PANE_DIR` set to a scratch folder.
+3. Check that the bundled greenfield plugin is at least as new as the one the last
+   release shipped (`agent-farm plugin list` in a Pane terminal of a dev build).
+4. Package once (`pnpm run build:mac:arm64` or your platform's build). Its after-pack
+   check (`scripts/verify-chat-adapters.js`) compares every bundled plugin file in
+   `app.asar` with `node_modules` and installs greenfield from inside it, and fails
+   if packing changed a plugin file. That is why
+   `build.removePackageScripts` is `false` in `package.json`: electron-builder
+   otherwise strips `scripts` from every packed `package.json`, and Agent Farm
+   refuses a plugin whose files no longer match its checksums.
+
+On each computer's next start, Pane reinstalls the bundled plugins in
+`<PANE_DIR>/agent-farm`, except any plugin someone edited there: those are kept
+and logged as `kept <plugin> because it was changed here`.
+
+## CI
+
+`CI result` is the check branch protection requires. It runs even when the
+run is cancelled, and passes only when every `Code Quality` job named in
+`scripts/ci-gate.mjs` `EXPECTED_JOBS` succeeded, or skipped with a reason from
+the manifest that Detect changed areas writes (a pull request that changes no
+wrapper, main or relay files skips those jobs). A job that fails, is
+cancelled, is skipped without a reason, or is missing from the workflow or
+from `CI result`'s needs fails it, and so does a `Code Quality` job the list
+does not name. Add a new job to `EXPECTED_JOBS` and to `CI result`'s needs in
+the same change, or to `REPORTED_ONLY_JOBS` with its reason for a job that
+reports without gating (Functional Smoke (stabilizing)); `scripts/ci-gate.test.mjs` (run by Type Check and Lint, and
+by `node --test scripts/ci-gate.test.mjs` locally) checks they match the
+workflow. It is the only check a merge waits for; how
+to merge a pull request or a stack is in
 [CONTRIBUTING.md](CONTRIBUTING.md#merging).
+
+Every test file runs in a CI lane or is listed with its reason.
+`node scripts/ci-test-inventory.mjs check` (run by Type Check and Lint) reads
+each lane's files from the runner itself (`vitest list`,
+`playwright test --list`) or from the job's steps, and fails when a tracked
+test file runs in no lane and is not in its `NOT_IN_CI` list, or when a lane
+in its `LANES` list no longer matches the workflow. `node
+scripts/ci-test-inventory.mjs list` prints every test file with its lanes.
 
 `node scripts/ci-timings.mjs --since <date> --until <time>` writes
 `ci-timings.json`: the wall time (first job start to last job end, attempt 1)
 of every successful run of the CI, release and deploy workflows in that window,
 annotated with the CI speed PRs each run contains. It reads the API through
 `gh` and caches each run's jobs, so a re-run of the same window makes only the
-listing calls.
+listing calls. `--run <id> --attempt <n>` records a single run attempt
+instead: each job's head SHA, runner, and waiting, setup, running and teardown
+seconds. `CI result` writes that record to its job summary and log on every
+`Code Quality` run.
+
+`CI result` also checks each successful job against
+`scripts/ci-budgets.json`. Each phase (waiting, setup, running) and each
+budgeted step (Lint, Type check) has a target, the speed the CI plan aims for,
+and most have a ceiling. While the file sets `"enforce": false` (as it does
+now), a value over its ceiling is a warning, listed in the job summary under a
+heading that says it does not fail the run; set `"enforce": true` to make a
+measured value over its ceiling fail `CI result`. A value over its target is a
+warning in the job summary, and so
+is a value that could not be measured: the jobs API did not answer, a step or
+phase reported no time, or a job has no budget. Waiting has no ceiling: it
+depends on GitHub's runner capacity, not the change. Times come from the jobs
+API in whole seconds. Ceilings are 1.3 times the largest value seen in recent
+successful runs, rounded up to 10 s. Enforcement is off because slow-runner
+periods pass those ceilings with no test failure; recalibrate them on a wider
+sample before turning it back on. While it is on, if a run was only slow,
+re-run all jobs: re-running `CI result` alone reads the same timings. A new job, or a renamed or new setup step, needs its entry in the
+same change; `scripts/ci-timings.test.mjs` (run by Type Check and Lint) checks
+the file against `quality.yml`. Lower a ceiling only after real runs show the
+job stays under it.
+
+In `Code Quality`, pushes to `main` write two Actions caches that pull
+requests only read: Playwright's Chromium (`playwright-*`, keyed on the
+image's OS family, arch and `playwright-core` version; saved by browser shard
+1) and SQLite built for Electron (`electron-sqlite-*`, keyed on the runner
+image, arch, Electron version, module folder and `@electron/rebuild` version;
+saved by Functional Smoke (Electron) after its tests pass). On a hit, pull
+requests skip `electron:rebuild`, so a change to that script runs on the next
+miss. A pull request that changes one
+of those inputs misses once and downloads or builds as before; the next push
+to `main` writes the new key. Dependencies install fresh in every job: a
+`node_modules` cache saved about 2 s per job on Linux, and its restore breaks
+pnpm's junctions on Windows. To drop a bad entry, delete it with
+`gh cache delete <key>`; the next push to `main` writes it again.
+
+### Merge queue
+
+`Code Quality` also runs on the merge queue's `merge_group` events, so the
+queue can hold every merge to `main` until every `Code Quality` job passes on
+the exact merge commit. In a merge group, Detect changed areas diffs no paths
+and its manifest skips nothing, so every job runs. That covers every lane in
+`scripts/ci-test-inventory.mjs` except the Linux package build's packaged-app
+tests, which run in `linux-package-build.yml` on pull requests that touch
+packaging, and the files its `NOT_IN_CI` list names. No release or
+deploy workflow runs: their push triggers name `main`, `nightly`, `release` or
+tags, never the queue's `gh-readonly-queue/main/*` branches. `CI result` is a
+`Code Quality` job and the only required check, so no other workflow needs the
+trigger.
+
+The queue is off until a repository admin turns it on for `main` (Settings ›
+Rules › Rulesets, or the branch protection rule):
+
+1. Turn on **Require merge queue**.
+2. Choose its merge method. The queue merges every pull request the same way.
+   A stack ([CONTRIBUTING.md](CONTRIBUTING.md#merging)) needs **Merge commit**,
+   so with that choice single pull requests stop being squash-merged. Choosing
+   **Squash** keeps single pull requests as they are but breaks the stack
+   steps.
+3. Keep `CI result` as the only required check. Set the status check timeout
+   above a full run (`main` runs take about 11 minutes at p95), for example 30
+   minutes.
+4. Keep **Only merge non-failing pull requests** on, and remove the bypasses
+   that let anyone merge around the queue.
+
+Once it is on, merging a pull request adds it to the queue
+(`gh pr merge <number>` does this too). GitHub builds a merge group of `main`
+plus the queued pull requests, and `Code Quality` runs on it. A group whose
+`CI result` fails is not merged, and its pull requests leave the queue. Pushes
+to `main` still run `Code Quality` as before.
 
 ## Recovery and rollback
 
@@ -269,6 +467,10 @@ come from repository variables: `GCP_PROJECT_ID`, `GCP_REGION`,
 `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_DEPLOY_SERVICE_ACCOUNT`. The one-time
 GCP setup is `scripts/gcp/setup-remote-pwa-preview.sh`.
 
+On pull requests, `Code Quality`'s `Remote PWA Build` job runs the deploy's
+frontend-only install and build, so a change that breaks it fails `CI result`
+before it reaches `main`. Keep its two steps the same as the deploy's.
+
 The phone app's update server, Cloud Run service `pane-native-updates`, lives
 in the same project and uses the same registry, deploy identity and runtime
 service account. `native-updates.yml` names the service itself, and the
@@ -282,10 +484,14 @@ Names only; values live in the GitHub repository settings.
 | --- | --- | --- |
 | `GITHUB_TOKEN` | all | Provided by Actions |
 | `NPM_TOKEN`, `PYPI_API_TOKEN` | `build.yml` | Fallback only. npm and PyPI publish through trusted publishing (repository `greenfield-inc/Pane`, workflow `build.yml`, PyPI environment `pypi`). Use a token only for manual recovery, never commit `.npmrc` or `.pypirc`, and revoke the token afterwards |
-| `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD` | `build.yml` | macOS signing. It turns on only when all five are set and the `sign` input is not unchecked; otherwise builds are unsigned |
+| `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD` | `build.yml` (and `APPLE_TEAM_ID` in `native-testflight.yml`) | macOS signing. It turns on only when all five are set and the `sign` input is not unchecked; otherwise builds are unsigned |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | `native-testflight.yml` (`ios-testflight` environment, `main` only) | App Store Connect team API key (Admin role; the `.p8` base64-encoded) for TestFlight uploads; `APPLE_TEAM_ID` above names the team. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
+| `HOMEBREW_TAP_TOKEN` | `build.yml` | Pushes the Homebrew cask. Needs contents write on `greenfield-inc/homebrew-tap`. See [Package-manager distribution](#package-manager-distribution) |
 | `SITE_REPO_DISPATCH_TOKEN` | `build.yml`, `notify-website.yml` | Sends the `pane-release` event to the website repo |
 | `TRAFFIC_TOKEN` | `traffic-snapshot.yml` | Reads repository traffic |
 | `PANE_RELAY_ACME_EMAIL`, `PANE_RELAY_APNS_KEY_ID`, `PANE_RELAY_APNS_TEAM_ID`, `PANE_RELAY_ANDROID_CERT_SHA256` variables | `relay-deploy.yml` | Relay certificates, iOS alerts and app links; see [relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md) |
+| `PANE_ANDROID_GOOGLE_SERVICES_JSON` | `native-android.yml`, `native-apk.yml` | Firebase Android app config, base64; see [native/README.md](native/README.md#firebase-config-google-servicesjson) |
+| `PANE_ANDROID_KEYSTORE_BASE64`, `PANE_ANDROID_KEYSTORE_PASSWORD`, `PANE_ANDROID_KEY_ALIAS`, `PANE_ANDROID_KEY_PASSWORD` | `native-apk.yml` (`android-release` environment) | Release signing of the published APK. See [Android APK](#android-apk) |
 | `GCP_*`, `CLOUD_RUN_*` variables | `deploy-remote-pwa-preview.yml`, `native-updates.yml` (all but `CLOUD_RUN_SERVICE`) | See [Remote PWA preview](#remote-pwa-preview) |
 
 Local development needs no secrets and no `.env` file.
