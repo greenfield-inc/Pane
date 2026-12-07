@@ -4,6 +4,7 @@ import {
   clipboardContentFromEvent,
   pasteFromApp,
   pasteIntoTerminal,
+  pasteTextIntoTerminal,
   type TerminalPasteTarget,
 } from './terminalPaste';
 
@@ -16,6 +17,7 @@ function target(overrides: Partial<TerminalPasteTarget> = {}) {
     isRemoteMode: () => false,
     isCliPanel: () => false,
     isTuiActive: () => false,
+    isBracketedPaste: () => false,
     isReadOnly: () => false,
     isLive: () => true,
     notify: vi.fn(),
@@ -61,6 +63,35 @@ describe('pasteIntoTerminal', () => {
     const fullScreen = target({ isCliPanel: () => true, isTuiActive: () => true });
     await pasteIntoTerminal({ image: null, text: 'one\ntwo' }, fullScreen);
     expect(fullScreen.paste).toHaveBeenCalledWith('one\ntwo');
+  });
+
+  // #1222, from #1825: an agent that asked for bracketed paste gets a real paste.
+  it('uses xterm\'s paste for multi-line text when the agent asked for bracketed paste, full-screen or not', async () => {
+    const bracketed = target({ isCliPanel: () => true, isBracketedPaste: () => true });
+    await pasteIntoTerminal({ image: null, text: 'one\ntwo' }, bracketed);
+    expect(bracketed.paste).toHaveBeenCalledWith('one\ntwo');
+    expect(bracketed.sendInput).not.toHaveBeenCalled();
+  });
+
+  it('takes the same steps for text-only pastes (the controller, scrollback pulled in with @)', () => {
+    const plainAgent = target({ isCliPanel: () => true });
+    pasteTextIntoTerminal('one\ntwo', plainAgent);
+    expect(plainAgent.sendInput).toHaveBeenCalledWith('one\x1b\rtwo');
+    const bracketed = target({ isCliPanel: () => true, isBracketedPaste: () => true });
+    pasteTextIntoTerminal('one\ntwo', bracketed);
+    expect(bracketed.paste).toHaveBeenCalledWith('one\ntwo');
+    const shell = target();
+    pasteTextIntoTerminal('one\ntwo', shell);
+    expect(shell.paste).toHaveBeenCalledWith('one\ntwo');
+  });
+
+  it('pastes remote-mode text the same way', async () => {
+    const remoteAgent = target({ isRemoteMode: () => true, isCliPanel: () => true });
+    await pasteIntoTerminal({ image: null, text: 'one\ntwo' }, remoteAgent);
+    expect(remoteAgent.sendInput).toHaveBeenCalledWith('one\x1b\rtwo');
+    const remoteBracketed = target({ isRemoteMode: () => true, isCliPanel: () => true, isBracketedPaste: () => true });
+    await pasteIntoTerminal({ image: null, text: 'one\ntwo' }, remoteBracketed);
+    expect(remoteBracketed.paste).toHaveBeenCalledWith('one\ntwo');
   });
 
   it('still pastes the text when the image check fails', async () => {

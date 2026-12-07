@@ -239,6 +239,7 @@ function LiveTerminalSurface({
       */}
       <div
         ref={containerRef}
+        data-terminal-panel-id={panelId}
         className={fitWholeGrid
           ? 'absolute left-1/2 -translate-x-1/2'
           : 'absolute inset-x-0'}

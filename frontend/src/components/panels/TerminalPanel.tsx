@@ -14,7 +14,7 @@ import { isAltGrAtSign } from '../../../../shared/terminal/terminalKeyPolicy';
 import { applyPaneTerminalKeyboard, createPaneTerminal } from '../../utils/paneTerminal';
 import { desktopTerminalHost, useDesktopTerminalKeyboard } from '../../utils/paneTerminalDesktop';
 import {
-  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, type TerminalPasteTarget,
+  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, pasteTextIntoTerminal, type TerminalPasteTarget,
 } from '../../utils/terminalPaste';
 import { copyTerminalText, decodeOsc52Write } from '../../utils/terminalClipboard';
 import { sendTerminalInput } from '../../utils/terminalInput';
@@ -40,7 +40,9 @@ import { createTerminalFindAdapter, HIGHLIGHT_LIMIT } from '../terminal/terminal
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../../shared/types/appearance';
 import { loadTerminalCapabilities, type LoadedTerminalCapabilities } from '../../utils/terminalCapabilities';
-import { createTerminalOutputAcknowledger, selectTerminalRestoreContent } from '../../utils/terminalRestore';
+import {
+  createTerminalOutputAcknowledger, selectTerminalBracketedPasteMode, selectTerminalRestoreContent,
+} from '../../utils/terminalRestore';
 import { TerminalInterceptor } from '../../services/terminalInterceptor/TerminalInterceptor';
 import { createAtTerminalHandler } from '../../services/terminalInterceptor/handlers/atTerminalHandler';
 import { InterceptorDropdown } from '../terminal/InterceptorDropdown';
@@ -255,6 +257,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const capabilitiesRef = useRef<LoadedTerminalCapabilities | null>(null);
   const isActiveRef = useRef(isActive);
   const pasteFilesRef = useRef<((files: File[]) => void) | null>(null);
+  /** Pastes text into this terminal as a paste event's text is (terminalPaste.ts). */
+  const pasteTextRef = useRef<((text: string) => void) | null>(null);
   const hostUploads = useHostUploads(panel.id);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const isNearBottomRef = useRef(true); // Track if user is scrolled near the bottom
@@ -333,7 +337,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   useControllerTarget(terminalRef, {
     panelId: panel.id,
     kind: 'terminal',
-    insertText: text => xtermRef.current?.paste(text),
+    insertText: text => pasteTextRef.current?.(text),
     send: () => {
       sendTerminalInput(panel.id, '\r');
       noteSendConfirmed(panel.id);
@@ -904,6 +908,31 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       setRefreshError(null);
       // A read-only viewer can't ask the app to redraw, so its screen is replayed like a normal buffer's.
       if (state?.isAlternateScreen && !watching) {
+        const restore = selectTerminalRestoreContent(state);
+        if (terminal.buffer.active.type !== 'alternate' && restore && restore.source !== 'scrollback') {
+          // The program's full-screen frame was never replayed into this
+          // terminal (it still shows the normal buffer): replay the snapshot,
+          // which also restores the modes it set, bracketed paste among them.
+          terminal.reset();
+          pendingReplayWritesRef.current += 1;
+          await new Promise<void>((resolve) => {
+            terminal.write(restore.content, () => {
+              pendingReplayWritesRef.current -= 1;
+              resolve();
+            });
+          });
+          if (xtermRef.current !== terminal) return;
+        } else {
+          // The refresh must not leave the terminal disagreeing with the
+          // program about bracketed paste: a paste would lose its markers.
+          const bracketedPaste = selectTerminalBracketedPasteMode(state);
+          if (bracketedPaste !== undefined && bracketedPaste !== terminal.modes.bracketedPasteMode) {
+            await new Promise<void>((resolve) => {
+              terminal.write(bracketedPaste ? '\x1b[?2004h' : '\x1b[?2004l', resolve);
+            });
+            if (xtermRef.current !== terminal) return;
+          }
+        }
         // Renderer refresh alone cannot repair an application frame that was
         // restored before the visible grid settled. Ask main for a forced resize
         // (single PTY row nudge) so the foreground app receives a real resize
@@ -1194,7 +1223,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           ), terminalPasteImageResultSchema)?.filePath ?? null,
           isRemoteMode: () => terminalRuntimeRef.current.isRemoteMode,
           isCliPanel: () => isCliPanelRef.current,
-          isTuiActive: () => tuiActiveRef.current,
+          // The alternate screen counts before the main process has reported a full-screen program.
+          isTuiActive: () => tuiActiveRef.current || terminal?.buffer.active.type === 'alternate',
+          isBracketedPaste: () => terminal?.modes.bracketedPasteMode ?? false,
           isReadOnly: isReadOnlyHost,
           isLive: () => !disposed && terminal !== null,
           notify: message => {
@@ -1503,6 +1534,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             if (!disposed && terminal) terminal.paste(text);
           });
           pasteFilesRef.current = pasteFiles;
+          pasteTextRef.current = text => pasteTextIntoTerminal(text, pasteTarget);
           const handleDrop = (e: DragEvent) => {
             e.preventDefault();
             pasteFiles(Array.from(e.dataTransfer?.files ?? []));
@@ -1678,7 +1710,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                   lines,
                 );
                 if (response?.success && response.data && terminal && !disposed) {
-                  terminal.paste(response.data.content);
+                  pasteTextIntoTerminal(response.data.content, pasteTarget);
                   setToastMessage(`Pasted ${response.data.lineCount} lines from ${response.data.panelTitle}`);
                 } else {
                   setToastMessage('Failed — no scrollback available');
@@ -1764,7 +1796,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             terminalElement?.removeEventListener('paste', handlePaste, { capture: true });
             terminalElement?.removeEventListener('dragover', handleDragOver);
             terminalElement?.removeEventListener('drop', handleDrop);
-            if (pasteFilesRef.current === pasteFiles) pasteFilesRef.current = null;
+            if (pasteFilesRef.current === pasteFiles) {
+              pasteFilesRef.current = null;
+              pasteTextRef.current = null;
+            }
             detachUploadPaste();
           };
         }
@@ -2039,6 +2074,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     <div
       ref={setTerminalSurfaceRef}
       data-pane-part="terminal"
+      data-terminal-panel-id={panel.id}
       className="h-full w-full relative group/terminal"
       onMouseMove={onMouseMove}
     >

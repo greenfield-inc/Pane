@@ -421,6 +421,7 @@ export function useMissionControlTerminal({
       isRemoteMode: () => useConfigStore.getState().config?.remoteDaemon?.client.mode === 'remote',
       isCliPanel: () => isCliPanelRef.current,
       isTuiActive,
+      isBracketedPaste: () => terminal.modes.bracketedPasteMode,
       isReadOnly: () => !typing(),
       isLive: () => !disposed,
       notify: message => console.warn('[MissionControl]', message),

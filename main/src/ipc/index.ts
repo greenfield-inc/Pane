@@ -210,7 +210,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
       getPaneEventSink().send('relay:link-opened', { link });
     },
   });
-  registerClipboardHandlers(ipcMain, services);
+  registerClipboardHandlers(ipcMain);
   registerResourceMonitorHandlers(ipcMain, services, commandRegistry);
   registerAgentUsageHandlers(ipcMain, services, commandRegistry);
   registerVoiceHandlers(ipcMain, services, commandRegistry);
