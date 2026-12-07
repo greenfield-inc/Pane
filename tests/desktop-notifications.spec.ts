@@ -40,6 +40,8 @@ async function recordNotifications(page: Page) {
     window.__visibleNotifications = {};
     Object.defineProperty(window, 'Notification', { value: class {
       static permission = 'granted';
+      onclose: ((event: Event) => void) | null = null;
+      close() {}
       constructor(title: string, options: NotificationOptions) {
         const tag = options.tag ?? '';
         window.__desktopNotifications.push({ title, tag });
