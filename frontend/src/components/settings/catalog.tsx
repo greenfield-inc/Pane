@@ -127,10 +127,10 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'notifications',
     label: 'Notifications',
-    description: 'Desktop alerts, permissions, sound, and the Dock badge.',
+    description: 'Desktop alerts, permissions, and sound.',
     icon: Bell,
-    settingIds: ['notification-permission', 'notification-sound', 'desktop-notifications', 'dock-badge'],
-    aliases: ['alerts', 'sound', 'desktop', 'badge', 'dock', 'taskbar'],
+    settingIds: ['notification-permission', 'notification-sound', 'desktop-notifications'],
+    aliases: ['alerts', 'sound', 'desktop'],
   },
   {
     id: 'remote-access',
