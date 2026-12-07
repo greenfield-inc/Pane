@@ -124,11 +124,22 @@ const CONFIRM_DESCRIPTION = 'Confirm this change (the CLI\'s --yes). Pane refuse
 
 type ContractFlag = McpToolContract['flags'][string][number];
 
+/** The bundled contract without To-dos, made on first use; see `mcpContractWithoutTodos`. */
+let bundledContractWithoutTodos: McpToolContract | undefined;
+
 /**
  * The contract as MCP serves it while To-dos is off (T-39): no todos commands, no `--todo` input
- * on notify, report and agents start, and no to-do flag descriptions.
+ * on notify, report and agents start, and no to-do flag descriptions. For the bundled contract it
+ * returns the same frozen object every time, so `buildMcpTools` shares the tools built from it.
  */
 export function mcpContractWithoutTodos(contract: McpToolContract = RUNPANE_CONTRACT): McpToolContract {
+  if (contract !== RUNPANE_CONTRACT) return contractWithoutTodos(contract);
+  // A clone, so freezing it leaves the parts it would share with RUNPANE_CONTRACT unfrozen.
+  bundledContractWithoutTodos ??= deepFreeze(contractWithoutTodos(structuredClone(contract)));
+  return bundledContractWithoutTodos;
+}
+
+function contractWithoutTodos(contract: McpToolContract): McpToolContract {
   return {
     ...contract,
     commands: contract.commands
@@ -145,19 +156,28 @@ export function mcpContractWithoutTodos(contract: McpToolContract = RUNPANE_CONT
   };
 }
 
-/** The tools of this build's own contract, built on first use; see `buildMcpTools`. */
-let bundledTools: readonly McpTool[] | undefined;
+/**
+ * The tools of this build's own contract, with and without To-dos, each built on first use; see
+ * `buildMcpTools`. Keyed by contract object: only `RUNPANE_CONTRACT` and the object
+ * `mcpContractWithoutTodos()` returns for it are ever keys.
+ */
+const bundledTools = new Map<McpToolContract, readonly McpTool[]>();
 
 /**
- * The contract's commands as MCP tools. The bundled contract is fixed for a build, so its tools are
- * built once per process and every caller shares them: Pane's endpoint builds a handler on its main
- * thread for each toolsets setting. The shared tools are frozen, so a caller that changes one fails
- * instead of changing every other caller's.
+ * The contract's commands as MCP tools. The bundled contract is fixed for a build, so its tools
+ * (with To-dos, and without them via `mcpContractWithoutTodos()`) are built once per process and
+ * every caller shares them: Pane's endpoint builds a handler on its main thread for each toolsets
+ * setting, and each handler takes both views. The shared tools are frozen, so a caller that
+ * changes one fails instead of changing every other caller's. Any other contract builds fresh.
  */
 export function buildMcpTools(contract: McpToolContract = RUNPANE_CONTRACT): readonly McpTool[] {
-  if (contract !== RUNPANE_CONTRACT) return buildTools(contract);
-  bundledTools ??= Object.freeze(buildTools(contract).map(freezeTool));
-  return bundledTools;
+  if (contract !== RUNPANE_CONTRACT && contract !== mcpContractWithoutTodos()) return buildTools(contract);
+  let tools = bundledTools.get(contract);
+  if (!tools) {
+    tools = Object.freeze(buildTools(contract).map(freezeTool));
+    bundledTools.set(contract, tools);
+  }
+  return tools;
 }
 
 function buildTools(contract: McpToolContract): McpTool[] {
@@ -338,6 +358,13 @@ function freezeJson(value: JsonValue): void {
   if (!object) return;
   for (const item of Object.values(object)) freezeJson(item);
   Object.freeze(object);
+}
+
+/** Freezes a value and everything it holds. Primitives read as frozen, so they end the walk. */
+function deepFreeze<T>(value: T): T {
+  if (value === null || value === undefined || Object.isFrozen(value)) return value;
+  for (const item of Object.values(value)) deepFreeze(item);
+  return Object.freeze(value);
 }
 
 const CONTRACT_REF_PREFIX = '#/jsonSchemas/';
