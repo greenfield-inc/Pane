@@ -141,6 +141,9 @@ const HOUR = 60 * MINUTE;
 const SETTLE_MS = 10_000;
 /** Restart tries for a down tab with a message waiting, before the to-do says it couldn't reach it. */
 const RESUME_TRIES = 3;
+/** Tries for a message a tab says it can't take typed, and the wait before each, before the to-do says why. */
+const TYPE_TRIES = 3;
+const TYPE_RETRY_MS = 30_000;
 /** Tries for a queued first start that fails, before the to-do goes back to To do. */
 const START_TRIES = 3;
 /** Round 9: agents a wake check starts per tick, as launch resume restarts three at a time. */
@@ -242,6 +245,9 @@ export class TodoService extends EventEmitter {
   private flushing: Promise<void> | null = null;
   private flushAgain: Promise<void> | null = null;
   private readonly resumeFailures = new Map<string, number>();
+  /** Tabs that said they take no typed messages, and when Pane may ask again: a starting agent needs a moment. */
+  private readonly typeFailures = new Map<string, number>();
+  private readonly typeRetryAt = new Map<string, number>();
   private readonly startFailures = new Map<number, number>();
   /**
    * Supervisor restarts held by the load gate, keyed by to-do, valued by the hold's loadHoldSince: the gate's
@@ -1270,12 +1276,20 @@ export class TodoService extends EventEmitter {
     }
     if (this.host.isMidTurn(entry.panelId) || await this.host.hasUnsentText(entry.panelId)) return;
     if (!this.active()) return;
+    // A tab that takes no typed messages yet keeps its message until its next try (typeFailed).
+    if ((this.typeRetryAt.get(entry.panelId) ?? 0) > this.now()) return;
     const result = await this.host.typeIntoTab(entry.panelId, entry.text);
     if (result === 'busy') return;
-    if (result !== 'delivered') {
-      this.settleUndelivered(entry, result === 'gone' ? 'its tab closed' : 'it takes no typed messages');
+    if (result === 'gone') {
+      this.settleUndelivered(entry, 'its tab closed');
       return;
     }
+    if (result !== 'delivered') {
+      this.typeFailed(entry, result === 'outdated' ? 'its Pane is too old to take it' : 'it takes no typed messages');
+      return;
+    }
+    this.typeFailures.delete(entry.panelId);
+    this.typeRetryAt.delete(entry.panelId);
     this.outbox.splice(this.outbox.indexOf(entry), 1);
     if (entry.activityId !== undefined) this.store.markDelivered(entry.activityId, this.now());
     for (const id of entry.heldIds ?? []) this.store.markDelivered(id, this.now());
@@ -1289,6 +1303,22 @@ export class TodoService extends EventEmitter {
     if (failures < RESUME_TRIES) return;
     this.resumeFailures.delete(entry.panelId);
     this.settleUndelivered(entry, why);
+  }
+
+  /**
+   * A tab that takes no typed messages keeps its message for a few tries, with a wait between them
+   * (a starting agent has none to type at yet); then the to-do says why instead of losing it.
+   */
+  private typeFailed(entry: OutboxEntry, why: string): void {
+    const failures = (this.typeFailures.get(entry.panelId) ?? 0) + 1;
+    this.typeFailures.set(entry.panelId, failures);
+    if (failures >= TYPE_TRIES) {
+      this.typeFailures.delete(entry.panelId);
+      this.typeRetryAt.delete(entry.panelId);
+      this.settleUndelivered(entry, why);
+      return;
+    }
+    this.typeRetryAt.set(entry.panelId, this.now() + TYPE_RETRY_MS * failures);
   }
 
   /** Takes a message Pane can't deliver off the queue and says so on its to-do, once (a relaunch rebuilds it from the chat). */

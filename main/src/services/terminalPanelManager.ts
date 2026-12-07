@@ -549,6 +549,13 @@ export interface TerminalForegroundProcess {
   /** The foreground is Pane's own interactive shell, not a program started from it. */
   isShell: boolean;
 }
+
+/**
+ * What a tab's screen says about typed text where its foreground process can't be read: `ready` at
+ * a known agent's own input box, `waiting` for a known agent that hasn't drawn one yet, `none` for
+ * a tab with no agent of Pane's in it (a bare shell, or one Pane can't see).
+ */
+export type AgentInputBoxState = 'ready' | 'waiting' | 'none';
 /**
  * Whether a viewer's answer to a terminal query reached the PTY.
  *
@@ -3669,7 +3676,7 @@ export class TerminalPanelManager extends EventEmitter {
    * binary in a tab Pane identified) is in the terminal's foreground process group, and that group
    * isn't Pane's own shell. A wrapper such as `node telemetry.mjs` shares a group with the agent it
    * started; an interactive shell runs in a group of its own. Undefined where the foreground can't be
-   * read (Windows, WSL, the PTY host).
+   * read (Windows, WSL, the PTY host): readAgentInputBox answers there.
    */
   async readForegroundAgent(panelId: string): Promise<boolean | undefined> {
     const terminal = this.terminals.get(panelId);
@@ -3685,6 +3692,19 @@ export class TerminalPanelManager extends EventEmitter {
     if (!group || group.pgid === terminal.pty.pid) return false;
     return group.members.some(member => resolveAgentTypeFromExecutablePath(member) !== undefined
       || (terminal.agentType !== undefined && isVersionedExecutableName(member)));
+  }
+
+  /**
+   * What a tab's screen says about typed text, for the tabs whose foreground process can't be read
+   * (Windows, WSL, the ptyHost). It reads the same evidence there that a create waiting for
+   * readiness and `panels submit` read: a known agent at its own input box, which a bare shell and
+   * an exited agent don't show. Never `ready` for a tab with no agent Pane identified, so a shell
+   * still takes nothing (F-7).
+   */
+  readAgentInputBox(panelId: string): AgentInputBoxState {
+    const terminal = this.terminals.get(panelId);
+    if (!terminal || terminal.destroying || terminal.agentType === undefined) return 'none';
+    return this.showsInputBox(terminal) ? 'ready' : 'waiting';
   }
 
   /**

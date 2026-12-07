@@ -13,7 +13,7 @@ import { getPaneEventSink } from '../core/runtime';
 import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { panelManager } from '../services/panelManager';
-import { terminalPanelManager } from '../services/terminalPanelManager';
+import { terminalPanelManager, type AgentInputBoxState } from '../services/terminalPanelManager';
 import { submitOnlyToAgent } from './runpane';
 import { NotifyService } from '../services/notify/notifyService';
 import { ASKING_TAB_CLOSED, cardsOnStatus } from '../services/notify/notifyQueue';
@@ -393,6 +393,16 @@ export function tabTakesText(status: AgentState | undefined, agentInForeground: 
   return status === 'idle' && agentInForeground;
 }
 
+/**
+ * Whether Pane may type into a terminal tab whose foreground program it can't read (Windows, WSL,
+ * the PTY host): only at a known agent's own input box, the same evidence a create that waits for
+ * readiness and `panels submit` read (F-7). A bare shell, or an agent that exited back to it, has
+ * none, so `none` still takes nothing.
+ */
+export function inputBoxTakesText(inputBox: AgentInputBoxState): boolean {
+  return inputBox === 'ready';
+}
+
 /** Why an item's Pane or tab can no longer take an answer. Read from the database, which is whole from the first moment of a start. */
 function askerPaneGone(database: NotifyServices['databaseService'], item: NotifyItem): string | undefined {
   const { paneId, panelId } = item.source;
@@ -419,9 +429,13 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     const status = terminalPanelManager.getAgentStatus(panelId);
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
-    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
-    if (agentInForeground === undefined) return 'unsupported';
-    if (!tabTakesText(status, agentInForeground)) return 'busy';
+    if (agentInForeground === undefined) {
+      // Windows, WSL and the PTY host terminals can't name their foreground program (F-7): there a
+      // known agent at its own input box is the evidence. A tab with no agent in it takes nothing.
+      const inputBox = terminalPanelManager.readAgentInputBox(panelId);
+      if (inputBox === 'none') return 'unsupported';
+      if (!inputBoxTakesText(inputBox)) return 'busy';
+    } else if (!tabTakesText(status, agentInForeground)) return 'busy';
   }
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);

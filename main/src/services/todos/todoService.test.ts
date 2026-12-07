@@ -414,6 +414,40 @@ describe('TodoService', () => {
       expect(service.detail(todo.number).activity.at(-1)?.body).toBe("Couldn't reach orchestrator: it failed to restart");
     });
 
+    it('keeps a message for a tab that takes no typed messages for a while, then says why on the to-do (F-4)', async () => {
+      const todo = await service.create({ title: 'No typed messages' }, person);
+      host.typeResult = 'unsupported';
+      await service.comment(todo.number, 'are you there?', person);
+      await service.flush();
+      // Typed once, and still queued: Pane asks again instead of losing the message.
+      expect(host.typedInto('s1-orch')).toHaveLength(2);
+      expect(service.queuedFor('s1-orch')).toEqual([expect.stringContaining('are you there?')]);
+      // The next try waits, then asks again.
+      await service.flush();
+      expect(host.typedInto('s1-orch')).toHaveLength(2);
+      now += 30_000;
+      await service.flush();
+      expect(host.typedInto('s1-orch')).toHaveLength(3);
+      // The last try gives up and says so on the to-do, once.
+      now += 60_000;
+      await service.flush();
+      expect(host.typedInto('s1-orch')).toHaveLength(4);
+      expect(service.queuedFor('s1-orch')).toEqual([]);
+      expect(service.detail(todo.number).activity.at(-1)?.body).toBe("Couldn't reach orchestrator: it takes no typed messages");
+    });
+
+    it('delivers a held message as soon as the tab takes typed text again', async () => {
+      const todo = await service.create({ title: 'Comes back' }, person);
+      host.typeResult = 'unsupported';
+      await service.comment(todo.number, 'still there?', person);
+      await service.flush();
+      host.typeResult = 'delivered';
+      now += 30_000;
+      await service.flush();
+      expect(service.queuedFor('s1-orch')).toEqual([]);
+      expect(host.typedInto('s1-orch').at(-1)).toContain('still there?');
+    });
+
     it('resumes a down tab before delivering to it', async () => {
       const todo = await service.create({ title: 'Down' }, person);
       host.down.add('s1-orch');

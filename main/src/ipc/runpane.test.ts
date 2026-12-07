@@ -92,6 +92,7 @@ vi.spyOn(terminalPanelManager, 'getGhostScreenText');
 vi.spyOn(terminalPanelManager, 'deliverPendingInitialInput');
 vi.spyOn(terminalPanelManager, 'getAgentStatus');
 vi.spyOn(terminalPanelManager, 'getForegroundProcess');
+vi.spyOn(terminalPanelManager, 'readAgentInputBox');
 vi.spyOn(terminalPanelManager, 'hasLaunchCommandExited');
 vi.spyOn(terminalPanelManager, 'relaunchInShell');
 vi.spyOn(terminalPanelManager, 'isBracketedPasteEnabled');
@@ -436,6 +437,7 @@ describe('runpane IPC handlers', () => {
     vi.mocked(terminalPanelManager.deliverPendingInitialInput).mockReset();
     vi.mocked(terminalPanelManager.getAgentStatus).mockReset();
     vi.mocked(terminalPanelManager.getForegroundProcess).mockReset().mockReturnValue(undefined);
+    vi.mocked(terminalPanelManager.readAgentInputBox).mockReset().mockReturnValue('none');
     vi.mocked(terminalPanelManager.hasLaunchCommandExited).mockReset().mockResolvedValue(false);
     vi.mocked(terminalPanelManager.relaunchInShell).mockReset().mockResolvedValue(undefined);
     vi.mocked(terminalPanelManager.isBracketedPasteEnabled).mockReset().mockReturnValue(false);
@@ -8744,6 +8746,24 @@ describe('runpane IPC handlers', () => {
 
       expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
       expect(result).toMatchObject({ ok: false, inputBytes: 0, verifiedSubmitted: false, blocked: { message: expect.stringContaining('cannot tell which program') } });
+    });
+
+    it('confirms an agentOnly submit by the agent\'s input box where Pane cannot name the foreground program (Windows, WSL, ptyHost)', async () => {
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue(undefined);
+      vi.mocked(terminalPanelManager.readAgentInputBox).mockReturnValue('ready');
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(
+        '──────────────────────\n❯ \n ↑30 ↓15 0.0%/128k (auto) gpt-5',
+        'idle',
+        'pi',
+      ));
+      stored = structuredClone(terminalPanel);
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'carry on', agentOnly: true, expectReport: false }]);
+
+      expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, 'carry on\r');
+      expect(result).toMatchObject({ ok: true, inputBytes: Buffer.byteLength('carry on\r') });
     });
 
     it('re-checks an agentOnly submit right before the write, so an agent that exits mid-send gets nothing typed into its shell (review F-1)', async () => {

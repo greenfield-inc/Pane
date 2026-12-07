@@ -2977,6 +2977,42 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     });
   });
 
+  describe('readAgentInputBox', () => {
+    /** A tab whose foreground process Pane can't name (Windows, WSL, the ptyHost), as those platforms see it. */
+    function withScreen(agentType: TerminalUnderTest['agentType']) {
+      wrapperPanel();
+      const manager = new TerminalPanelManager();
+      const screenEmulator = inProcessEmulatorHost().createEmulator(60, 10);
+      const terminal = createTerminal({ screenEmulator, agentType, isPtyHost: true });
+      testAccess<AgentStatusAccess>(manager).terminals.set(terminal.panelId, terminal);
+      return { manager, terminal, screenEmulator };
+    }
+
+    it('is ready at the agent it identified, with the agent\'s own input box on screen', async () => {
+      const { manager, terminal, screenEmulator } = withScreen('claude');
+      screenEmulator.write(`${rule}\r\n❯ \r\n${rule}`);
+      await screenEmulator.refresh();
+
+      expect(manager.readAgentInputBox(terminal.panelId)).toBe('ready');
+    });
+
+    it('is waiting for a known agent that has not drawn its input box yet', async () => {
+      const { manager, terminal, screenEmulator } = withScreen('claude');
+      screenEmulator.write('$ ');
+      await screenEmulator.refresh();
+
+      expect(manager.readAgentInputBox(terminal.panelId)).toBe('waiting');
+    });
+
+    it('is none for a tab Pane identified no agent in, even with an agent frame on screen (F-7)', async () => {
+      const { manager, terminal, screenEmulator } = withScreen(undefined);
+      screenEmulator.write(`${rule}\r\n❯ \r\n${rule}`);
+      await screenEmulator.refresh();
+
+      expect(manager.readAgentInputBox(terminal.panelId)).toBe('none');
+    });
+  });
+
   it('cannot name the foreground process of a ptyHost terminal', () => {
     wrapperPanel();
     const { manager, terminal } = attachWrapper('ptyHost');

@@ -11,6 +11,8 @@ export class FakeHost implements TodoHost {
   unsent = new Set<string>();
   down = new Set<string>();
   typed: Array<{ panelId: string; text: string }> = [];
+  /** What typing into a tab comes to, until a test says otherwise. */
+  typeResult: TypeResult = 'delivered';
   resumed: string[] = [];
   paused: string[][] = [];
   cards: Array<TodoCard & { answer: (result: NotifyResult) => void }> = [];
@@ -42,7 +44,7 @@ export class FakeHost implements TodoHost {
   isMidTurn(id: string) { return this.midTurn.has(id); }
   async hasUnsentText(id: string) { return this.unsent.has(id); }
   async isPanelDown(id: string) { return this.down.has(id); }
-  async typeIntoTab(panelId: string, text: string): Promise<TypeResult> { this.typed.push({ panelId, text }); return 'delivered'; }
+  async typeIntoTab(panelId: string, text: string): Promise<TypeResult> { this.typed.push({ panelId, text }); return this.typeResult; }
   async resumePanel(id: string) { this.resumed.push(id); this.down.delete(id); return true; }
   restarted: string[] = [];
   async restartPanel(id: string) { this.restarted.push(id); return true; }

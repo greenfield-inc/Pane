@@ -1898,16 +1898,19 @@ export function registerRunpaneHandlers(
     // agent may have quit back to the shell since Notify checked (F-7).
     // A request marked agentOnly (`agents send --session`) gets the same check and comes back blocked (review F-1).
     const shellHasForeground = () => terminalPanelManager.getForegroundProcess(panel.id)?.isShell === true;
+    // Windows, WSL and ptyHost terminals can't name their foreground program; there a known agent at
+    // its own input box, or none, is what Pane can see instead (readAgentInputBox).
+    const agentInputBox = () => terminalPanelManager.readAgentInputBox(panel.id);
     const shellTookOver = () => agentOnlySubmits.has(panel.id) && shellHasForeground();
-    // agentOnly fails closed: it needs a named foreground program that is not the shell. Windows, WSL and
-    // ptyHost terminals can't name it, so there nothing is typed (review F-1, follow-up 1).
+    // agentOnly fails closed: it needs an agent confirmed in the tab, by a foreground program that is
+    // not the shell, or where that can't be read, by the agent's own input box (review F-1).
     const agentUnconfirmed = () => {
       const foreground = terminalPanelManager.getForegroundProcess(panel.id);
-      return foreground === undefined || foreground.isShell;
+      return foreground ? foreground.isShell : agentInputBox() !== 'ready';
     };
     const notAgentMessage = () => terminalPanelManager.getForegroundProcess(panel.id)
       ? 'No agent is running in this tab: its shell has the foreground, so Pane typed nothing. The message was not delivered.'
-      : 'Pane cannot tell which program is in the foreground of this tab (Windows, WSL and ptyHost terminals do not say), so it cannot confirm an agent will read the message, and typed nothing. The message was not delivered; send it to the tab with --panel to type it anyway.';
+      : 'Pane cannot tell which program is in the foreground of this tab (Windows, WSL and ptyHost terminals do not say), and sees no agent at its input box, so it cannot confirm an agent will read the message, and typed nothing. The message was not delivered; send it to the tab with --panel to type it anyway.';
     /** False when an agentOnly request can't confirm an agent in the foreground: write nothing and return `notAgent()`. */
     const beforeDelivery = (): boolean => {
       if (shellTookOver()) throw new PaneError('ERR_NOTIFY_TAB_NOT_AGENT', 'The agent in this tab exited before Pane typed the answer, so Pane typed nothing.', 'Pane keeps the answer owed and tries again when an agent is at its prompt.');
