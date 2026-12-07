@@ -438,6 +438,17 @@ describe('terminal Option as Meta', () => {
   });
 });
 
+describe('terminal Ctrl+C copies selected text', () => {
+  it('travels in Preferences', async () => {
+    const { file } = await exportSetup(sources({ config: { terminalCtrlCCopiesSelection: false } }), ['preferences'], NOW);
+    expect(file.sections.preferences).toEqual({ terminalCtrlCCopiesSelection: false });
+
+    const preview = await previewSetupImport(readSetupFile(JSON.stringify(file), 'f.json'), 'f.json', sources({}));
+    expect(preview.sections.find(section => section.id === 'preferences')?.apply)
+      .toEqual({ config: { terminalCtrlCCopiesSelection: false } });
+  });
+});
+
 describe('terminal references switch', () => {
   it('travels in Preferences', async () => {
     const { file } = await exportSetup(sources({ config: { terminalReferencesEnabled: false } }), ['preferences'], NOW);

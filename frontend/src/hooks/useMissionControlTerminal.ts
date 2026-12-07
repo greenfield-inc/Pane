@@ -25,7 +25,7 @@ import { loadTerminalCapabilities } from '../utils/terminalCapabilities';
 import { applyPaneTerminalKeyboard, createPaneTerminal } from '../utils/paneTerminal';
 import { desktopTerminalHost, useDesktopTerminalKeyboard } from '../utils/paneTerminalDesktop';
 import {
-  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, type TerminalPasteTarget,
+  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, pasteTextIntoTerminal, type TerminalPasteTarget,
 } from '../utils/terminalPaste';
 import { copyTerminalText } from '../utils/terminalClipboard';
 import { sendTerminalInput } from '../utils/terminalInput';
@@ -421,6 +421,7 @@ export function useMissionControlTerminal({
       isRemoteMode: () => useConfigStore.getState().config?.remoteDaemon?.client.mode === 'remote',
       isCliPanel: () => isCliPanelRef.current,
       isTuiActive,
+      isBracketedPaste: () => terminal.modes.bracketedPasteMode,
       isReadOnly: () => !typing(),
       isLive: () => !disposed,
       notify: message => console.warn('[MissionControl]', message),
@@ -490,7 +491,7 @@ export function useMissionControlTerminal({
     // A tile takes a finished upload's path only while it is typed into:
     // otherwise its input is dropped, and the path must wait for the tab.
     const detachUploadPaste = attachTerminalPaste(panelId, text => {
-      if (!disposed) terminal.paste(text);
+      if (!disposed) pasteTextIntoTerminal(text, pasteTarget);
     }, typing);
 
     terminal.open(container);

@@ -33,6 +33,8 @@ import { terminalCapabilityOptions } from './terminalCapabilities';
 /** The part of a DOM key event the terminal reads: xterm passes keydown, keypress and keyup. */
 export interface TerminalKeyEvent extends KeyboardEventLike {
   type: string;
+  /** The key is held down and repeating. */
+  repeat?: boolean;
   preventDefault(): void;
   stopPropagation(): void;
 }
@@ -131,8 +133,12 @@ function watchFocus(): void {
 }
 
 type KeyboardTarget = Pick<Terminal, 'options'>;
+type SelectionSource = Pick<Terminal, 'hasSelection' | 'getSelection' | 'clearSelection'>;
+/** A terminal, as much of it as a caller holds. */
+type TrackedTerminal = KeyboardTarget | SelectionSource;
 
-const keyboardStates = new WeakMap<KeyboardTarget, KeyboardState>();
+/** By terminal. The key handler looks its terminal up here for the settings in force. */
+const keyboardStates = new WeakMap<TrackedTerminal, KeyboardState>();
 
 /** Applies changed keyboard settings to a terminal that is already open; the next key uses them. */
 export function applyPaneTerminalKeyboard(terminal: KeyboardTarget, keyboard: PaneTerminalKeyboard): void {
@@ -161,12 +167,15 @@ export function syncOptionAsMeta(terminal: KeyboardTarget, event: Pick<TerminalK
   setOptionIsMeta(terminal, optionActsAsMeta(state.keyboard.optionAsMeta, state.optionKeys));
 }
 
-type SelectionSource = Pick<Terminal, 'hasSelection' | 'getSelection'>;
+/** The key (`code`) whose press copied and cleared each terminal's selection, until it is released or pressed again. */
+const copiedWithKey = new WeakMap<SelectionSource, string>();
 
-function runAction(action: TerminalAction, terminal: SelectionSource, host: PaneTerminalHost): void {
+function runAction(action: TerminalAction, terminal: SelectionSource, host: PaneTerminalHost, clearSelection = false): void {
   switch (action) {
     case 'copy':
-      if (terminal.hasSelection()) host.copySelection(terminal.getSelection());
+      if (!terminal.hasSelection()) return;
+      host.copySelection(terminal.getSelection());
+      if (clearSelection) terminal.clearSelection();
       return;
     case 'paste':
       host.paste();
@@ -187,11 +196,26 @@ export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSo
   const own = host.intercept?.(event);
   if (own !== undefined) return own;
 
+  // The press that copied the selection (Windows Ctrl+C) also cleared it, so
+  // its auto-repeat and its release would read as a Ctrl+C with nothing
+  // selected: an interrupt for the program the text was copied from, and a
+  // release with no press. Both are withheld until the key is pressed again.
+  if (event.code === copiedWithKey.get(terminal)) {
+    if (event.type === 'keydown' && event.repeat) {
+      event.preventDefault();
+      return false;
+    }
+    copiedWithKey.delete(terminal);
+    if (event.type === 'keyup') return false;
+  }
+
   const { registry } = host;
   const decision = resolveTerminalKey(event, {
     platform: host.platform,
     bindings: host.bindings(),
     ...host.state(),
+    hasSelection: terminal.hasSelection(),
+    ctrlCCopiesSelection: keyboardStates.get(terminal)?.keyboard.ctrlCCopiesSelection ?? false,
     pane: registry
       ? {
         commandEnabled: registry.isCommandEnabled(event),
@@ -223,12 +247,13 @@ export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSo
     return false;
   }
   event.preventDefault();
-  runAction(action, terminal, host);
+  if (decision.clearSelection) copiedWithKey.set(terminal, event.code);
+  runAction(action, terminal, host, decision.clearSelection);
   return false;
 }
 
 /** Starts following a terminal's keyboard settings and Option keys. `createPaneTerminal` calls it; exported for tests. */
-export function trackPaneTerminalKeyboard(terminal: KeyboardTarget, keyboard: PaneTerminalKeyboard): void {
+export function trackPaneTerminalKeyboard(terminal: TrackedTerminal, keyboard: PaneTerminalKeyboard): void {
   keyboardStates.set(terminal, { keyboard, optionKeys: NO_OPTION_KEYS, focusMovesSeen: focusMoves });
   watchFocus();
 }

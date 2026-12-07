@@ -105,6 +105,7 @@ const BROWSER_SPECS = [
   'terminal-file-links.spec.ts',
   'terminal-keyboard-input.spec.ts',
   'terminal-selection-popover.spec.ts',
+  'terminal-shortcuts.spec.ts',
   'terminal-upload-button.spec.ts',
   'theme-palettes.spec.ts',
   'theme-screenshots.spec.ts',

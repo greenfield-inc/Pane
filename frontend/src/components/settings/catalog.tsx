@@ -43,15 +43,20 @@ export interface SettingsCategoryDefinition {
  */
 export function terminalSettingsFor(platform: TerminalPlatform): Pick<SettingsCategoryDefinition, 'settingIds' | 'aliases'> {
   const isMac = platform === 'mac';
+  const isWindows = platform === 'windows';
   return {
     settingIds: [
       'terminal-font-family', 'terminal-font-size', 'terminal-power-mode',
       ...(isMac ? ['terminal-option-as-meta'] as const : []),
-      'terminal-copy-on-select', 'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell',
+      'terminal-taken-keys', 'terminal-copy-on-select',
+      ...(isWindows ? ['terminal-ctrl-c-copies-selection'] as const : []),
+      'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell',
     ],
     aliases: [
       'font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker',
-      ...(isMac ? ['keyboard', 'option', 'meta', 'alt'] : []),
+      'keyboard', 'keys', 'shortcuts', 'give back',
+      ...(isMac ? ['option', 'meta', 'alt'] : []),
+      ...(isWindows ? ['ctrl+c', 'interrupt'] : []),
     ],
   };
 }
@@ -76,7 +81,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'terminal',
     label: 'Terminal',
-    description: 'Terminal display, selection, references, shell, and power behavior.',
+    description: 'Terminal display, keyboard, selection, references, shell, and power behavior.',
     icon: Terminal,
     ...terminalSettingsFor(rendererTerminalPlatform()),
   },

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
-import { attachTerminalPaste, cancelPanelUploads, flushTerminalPaste, uploadToTerminal } from './useHostUploads';
+import { attachTerminalPaste, cancelPanelUploads, flushTerminalPaste, pasteTextIntoTerminalPanel, uploadToTerminal } from './useHostUploads';
 
 /**
  * A host that takes chunks and holds each commit until the test lets it land,
@@ -46,6 +46,28 @@ describe('terminal uploads', () => {
 
     attachTerminalPaste('panel-a', text => pasted.push(text));
     expect(pasted).toEqual([expect.stringMatching(/^\/host\/files\/desktop-\w+\n$/)]);
+  });
+
+  // #1928 review S4: a snippet's text takes the terminal's own paste steps.
+  it('pastes text into the terminal of the panel that takes input, and says when none does', () => {
+    const tab: string[] = [];
+    const tile: string[] = [];
+    let tileTyping = false;
+    expect(pasteTextIntoTerminalPanel('panel-snippet', 'one\ntwo')).toBe(false);
+
+    const detachTab = attachTerminalPaste('panel-snippet', text => tab.push(text));
+    const detachTile = attachTerminalPaste('panel-snippet', text => tile.push(text), () => tileTyping);
+    expect(pasteTextIntoTerminalPanel('panel-snippet', 'one\ntwo')).toBe(true);
+    expect(tab).toEqual(['one\ntwo']);
+
+    tileTyping = true;
+    expect(pasteTextIntoTerminalPanel('panel-snippet', 'three')).toBe(true);
+    expect(tile).toEqual(['three']);
+
+    detachTab();
+    detachTile();
+    expect(pasteTextIntoTerminalPanel('panel-snippet', 'four')).toBe(false);
+    expect([tab, tile]).toEqual([['one\ntwo'], ['three']]);
   });
 
   it('stops the copies when the panel is closed, and sends no file after it', async () => {

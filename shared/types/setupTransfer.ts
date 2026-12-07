@@ -106,6 +106,8 @@ export interface SetupPreferenceConfig {
   kittyKeyboardEnabled?: boolean;
   /** Which Option keys act as Meta in a terminal; used only on macOS. */
   terminalOptionAsMeta?: TerminalOptionAsMeta;
+  /** Whether Ctrl+C copies selected terminal text; used only on Windows. */
+  terminalCtrlCCopiesSelection?: boolean;
   terminalCopyOnSelect?: boolean;
   terminalReferencesEnabled?: boolean;
   htmlFileOpenMode?: 'preview' | 'source';

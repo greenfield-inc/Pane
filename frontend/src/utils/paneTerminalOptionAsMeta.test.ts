@@ -71,7 +71,7 @@ const optionB = () => event({ type: 'keydown', key: '∫', code: 'KeyB', keyCode
 const ESC = '\x1b';
 
 function open(optionAsMeta: TerminalOptionAsMeta, intercept?: PaneTerminalHost['intercept']) {
-  const keyboard = { kittyKeyboard: true, optionAsMeta };
+  const keyboard = { kittyKeyboard: true, optionAsMeta, ctrlCCopiesSelection: false };
   const terminal = new macXterm.Terminal({ cols: 80, rows: 24, ...paneTerminalKeyboardOptions(keyboard) });
   attachPaneTerminalKeys(terminal, keyboard, {
     platform: 'mac',
@@ -154,7 +154,7 @@ describe('Option as Meta on a Mac: the bytes Option+B sends', () => {
   it('applies a changed setting to an open terminal', () => {
     const { optionBWith, terminal } = open('off');
     expect(optionBWith('left')).toBeUndefined();
-    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'both' });
+    applyPaneTerminalKeyboard(terminal, { kittyKeyboard: true, optionAsMeta: 'both', ctrlCCopiesSelection: false });
     expect(optionBWith('left')).toBe(`${ESC}b`);
     terminal.dispose();
   });
