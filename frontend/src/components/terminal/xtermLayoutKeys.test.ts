@@ -5,12 +5,13 @@ import { Terminal } from '@xterm/xterm';
  * Checks Pane's @xterm/xterm patch (patches/README.md) against the installed
  * bundle:
  *
- * - A Ctrl, Alt or Meta shortcut pressed on a layout that types a character
- *   outside the Latin script (Russian, Greek, Hebrew) is described to the
- *   program by the key's US position, in the Kitty and win32-input-mode
- *   encoders. Unpatched, Ctrl+C on a Russian layout was sent as "Ctrl plus с"
- *   and did not interrupt. A Latin-script key (German ü, French é, Spanish ñ,
- *   Turkish ı) is left as xterm sends it.
+ * - A Ctrl, Alt or Meta shortcut whose key types a letter of a non-Latin
+ *   script (Russian, Greek, Hebrew) is described to the program by the key's
+ *   US position, in the Kitty and win32-input-mode encoders. Unpatched,
+ *   Ctrl+C on a Russian layout was sent as "Ctrl plus с" and did not
+ *   interrupt. Every other key is left as xterm sends it: a Latin-script
+ *   letter (German ü, French é, Spanish ñ, Turkish ı) and a symbol (Swedish §,
+ *   Danish ½, French ², Spanish ¡, German °).
  * - A mouse report whose position is not a number is not sent. Unpatched, a
  *   touch scroll that kept gliding typed "NaN;NaNM" into the program.
  */
@@ -69,6 +70,15 @@ const LATIN_KEYS = [
   ['Danish å', { key: 'å', code: 'BracketLeft', keyCode: 221 }, 229],
 ] as const;
 
+/** Symbol keys of Latin layouts: not letters, so they are left alone too. `mods` is the Kitty modifier field with Ctrl. */
+const SYMBOL_KEYS = [
+  ['Swedish §', { key: '§', code: 'Backquote', keyCode: 220 }, 167, 5],
+  ['Danish ½', { key: '½', code: 'Backquote', keyCode: 220 }, 189, 5],
+  ['French ²', { key: '²', code: 'Backquote', keyCode: 222 }, 178, 5],
+  ['Spanish ¡', { key: '¡', code: 'Equal', keyCode: 221 }, 161, 5],
+  ['German ° (Shift)', { key: '°', code: 'Backquote', keyCode: 220, shiftKey: true }, 176, 6],
+] as const;
+
 describe('xterm keys on a non-Latin layout (patched)', () => {
   it('classic encoding already sends the control character by position', () => {
     const terminal = open();
@@ -109,6 +119,30 @@ describe('xterm keys on a non-Latin layout (patched)', () => {
     await terminal.write(`${ESC}[?9001h`);
     const sent = terminal.press({ ...key, ctrlKey: true })?.slice(2).split(';');
     expect(sent?.[2]).toBe(String(codePoint));
+    terminal.dispose();
+  });
+
+  // #1929 re-check R1: a symbol is not a letter, so its key is not replaced either.
+  it.each(SYMBOL_KEYS)('Kitty: Ctrl with %s keeps the layout\'s key', async (_name, key, codePoint, mods) => {
+    const terminal = open();
+    await terminal.write(`${ESC}[>1u`);
+    expect(terminal.press({ ...key, ctrlKey: true })).toBe(`${ESC}[${codePoint};${mods}u`);
+    terminal.dispose();
+  });
+
+  it.each(SYMBOL_KEYS)('Kitty with alternate keys: %s gets no base-layout key', async (_name, key) => {
+    const terminal = open();
+    await terminal.write(`${ESC}[>5u`);
+    const sent = terminal.press({ ...key, ctrlKey: true }) ?? '';
+    // The base-layout key would be a third sub-field after "::" or a second ":".
+    expect(sent.slice(2).split(';')[0].split(':').length).toBeLessThan(3);
+    terminal.dispose();
+  });
+
+  it.each(SYMBOL_KEYS)('win32-input-mode: Ctrl with %s still sends that character', async (_name, key, codePoint) => {
+    const terminal = open();
+    await terminal.write(`${ESC}[?9001h`);
+    expect(terminal.press({ ...key, ctrlKey: true })?.slice(2).split(';')[2]).toBe(String(codePoint));
     terminal.dispose();
   });
 

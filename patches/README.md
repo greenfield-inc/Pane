@@ -75,11 +75,13 @@ The patch, in both `lib/` bundles:
    (find showed "0 of N" after wrapping past the last match).
    `frontend/src/components/terminal/xtermBufferBounds.test.ts` covers it.
 3. Describes a Ctrl, Alt or Meta shortcut by the key's US position when the
-   keyboard layout types a character outside the Latin script there (Russian,
-   Greek, Hebrew), in the two encoders that read the typed character. A key
-   that types a Latin-script character (German ü, French é, Spanish ñ,
-   Turkish ı) is left as xterm sends it, the same rule Pane's own key policy
-   uses (`shared/utils/keyboardChords.ts`). xterm's classic encoder
+   keyboard layout types a letter of a non-Latin script there (Russian,
+   Greek, Hebrew), in the two encoders that read the typed character. Every
+   other key is left as xterm sends it: a Latin-script letter (German ü,
+   French é, Spanish ñ, Turkish ı) and a symbol (Swedish §, French ²,
+   Spanish ¡). The test is the one Pane's own key policy uses,
+   `/^(?!\p{Script=Latin})\p{L}$/u` (`layoutKey` in
+   `shared/utils/keyboardChords.ts`). xterm's classic encoder
    already goes by position, so Ctrl+C interrupted on a Russian layout only
    while neither of these was on; Pane turns win32-input-mode on for every
    Windows terminal, and agents turn the kitty protocol on.
@@ -91,10 +93,10 @@ The patch, in both `lib/` bundles:
      to see the position; one that ignores it still sees "Ctrl plus с".
      AltGr (Ctrl+Alt) and plain typing are left alone.
    - win32-input-mode (`Win32InputMode._getUnicodeChar`): Ctrl with a
-     non-Latin character sends what a US layout sends for the position: the
+     non-Latin letter sends what a US layout sends for the position: the
      control character for a letter key (3 for the C key), the US character
-     for a punctuation key (91 for the "[" key), instead of the typed
-     character's code point.
+     for a punctuation key (91 for the "[" key, where Russian types the
+     letter х), instead of the typed letter's code point.
 4. Drops a mouse report whose position is not a number
    (`MouseStateService.restrictMouseEvent`). A touch scroll that keeps
    gliding after the finger lifts raises wheel events with no coordinates,
