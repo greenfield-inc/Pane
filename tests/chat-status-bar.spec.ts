@@ -88,12 +88,51 @@ test('the PR opens on GitHub, and the mode menu changes the mode between turns',
   await expect.poll(() => calls(page)).toEqual(['configure:mode:plan']);
 });
 
-test('the phone\'s model sheet keeps Permissions', async ({ page }) => {
-  await open(page, 'status=1&mode=acceptEdits&width=360');
-  await bar(page).getByRole('button', { name: /Model and options/ }).click();
-  await page.getByRole('group', { name: 'Permissions' }).getByText('Plan mode').click();
-  await expect.poll(() => calls(page)).toEqual(['configure:mode:plan']);
-});
+for (const labels of ['claude', 'codex']) for (const width of [320, 390, 900]) {
+  test(`the model menu is one row per setting, all on screen, at ${width}px (${labels})`, async ({ page }) => {
+    const phone = width < 480;
+    await page.setViewportSize({ width, height: 640 });
+    await open(page, `status=1&labels=${labels}&width=${width}`);
+    const mode = bar(page).getByRole('button', { name: /^Mode: / });
+    if (phone) {
+      const target = await mode.boundingBox();
+      expect(target?.width, 'the mode is easy to tap').toBeGreaterThanOrEqual(44);
+      expect(target?.height).toBeGreaterThanOrEqual(44);
+    }
+    await bar(page).getByRole('button', { name: /Model and options/ }).click();
+    const menu = page.getByRole('dialog', { name: 'Model and options' });
+    await expect(menu.getByRole('combobox')).toHaveCount(labels === 'claude' ? 5 : 4);
+    await expect(menu.getByRole('combobox', { name: 'Mode', exact: true })).toHaveCount(0);
+    const layout = await menu.evaluate(element => ({
+      left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, top: element.getBoundingClientRect().top,
+      scrolls: [element, ...element.querySelectorAll('div')].some(box => box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1),
+      fields: [...element.querySelectorAll('.chat-field')].map(field => {
+        const label = field.querySelector('span');
+        const select = field.querySelector('select');
+        if (!label || !select) throw new Error('A row without its label or field');
+        const text = document.createRange();
+        text.selectNodeContents(label);
+        const box = select.getBoundingClientRect();
+        return { labelRight: text.getBoundingClientRect().right, left: box.left, right: box.right, height: box.height, font: parseFloat(getComputedStyle(select).fontSize) };
+      }),
+    }));
+    expect(layout.left).toBeGreaterThanOrEqual(0);
+    expect(layout.right).toBeLessThanOrEqual(width);
+    expect(layout.top).toBeGreaterThanOrEqual(0);
+    expect(layout.scrolls, 'nothing scrolls inside').toBe(false);
+    for (const field of layout.fields) {
+      expect(field.left, 'fields line up').toBeCloseTo(layout.fields[0].left, 0);
+      expect(field.labelRight, 'a label ends before its field').toBeLessThanOrEqual(field.left);
+      expect(field.right, 'a field ends inside').toBeLessThanOrEqual(layout.right);
+      if (phone) {
+        expect(field.height).toBeGreaterThanOrEqual(44);
+        expect(field.font, 'iOS does not zoom').toBeGreaterThanOrEqual(16);
+      }
+    }
+    await menu.getByRole('combobox', { name: 'Model', exact: true }).selectOption('sonnet');
+    await expect.poll(() => calls(page)).toEqual(['configure:model:sonnet']);
+  });
+}
 
 for (const [name, query, ready] of [['a read-only connection', 'host=read', '.chat-composer-footer'], ['a chat you only watch', 'watch=note', '[data-testid=chat-watch-note]']] as const) {
   test(`${name} keeps the row and its ring, without the model and mode`, async ({ page }) => {

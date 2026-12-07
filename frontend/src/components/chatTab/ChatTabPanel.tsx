@@ -33,7 +33,7 @@ import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../..
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
-import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, usePhoneWidth } from './ChatComposerControls';
+import { ChatModeChip, ChatModelMenu, ChatRiskyModeMarker, riskySetting, usePhoneWidth } from './ChatComposerControls';
 import { ChatStatusBar, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
@@ -953,11 +953,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         <ChatStatusBar context={view?.context} tasks={view?.tasks} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} phone={phone}
           onClear={clearable && !disabled ? requestClear : undefined} onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))}>
           {ownComposer && <div className="needs-full-access chat-status-settings">
-            {phone
-              ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />
-              : <ChatModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />}
+            <ChatModelMenu arranged={composerRow} phone={phone} disabled={settingsLocked} configure={configure} />
             {composerRow.mode
-              ? <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />
+              ? <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} phone={phone} disabled={settingsLocked} configure={configure} />
               : <ChatRiskyModeMarker setting={riskySetting(composerRow)} />}
           </div>}
         </ChatStatusBar>

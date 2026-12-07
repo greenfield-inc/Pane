@@ -1,9 +1,8 @@
 import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Check, ChevronDown, ShieldOff } from 'lucide-react';
+import { ChevronDown, ShieldOff } from 'lucide-react';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { Dropdown } from '../ui/Dropdown';
-import { Toggle } from '../ui/Toggle';
-import { choiceName, isRiskyMode, modelSummary, onOffValues, paneFullAccessOn, phoneSettingsOrder, triggerLabels, type ComposerControls } from '../../../../shared/chatComposerControls';
+import { choiceName, isRiskyMode, modelSummary, paneFullAccessOn, triggerLabels, type ComposerControls } from '../../../../shared/chatComposerControls';
 
 type Configure = (id: string, value: string) => void;
 
@@ -17,10 +16,10 @@ export function riskySetting(arranged: ComposerControls): AgentChatConfigOption 
 
 /**
  * The permission mode's name, which opens the mode list; amber with an open shield for a mode that
- * never asks (D-267), and while Pane's Full access is on (`risky`).
+ * never asks (D-267), and while Pane's Full access is on (`risky`). On a phone each choice is a 44px row.
  */
-export function ChatModeChip({ control, risky, disabled, configure }: { control: AgentChatConfigOption; risky: boolean; disabled: boolean; configure: Configure }) {
-  return <Dropdown className="chat-anchor chat-anchor-mode" position="top-right" width="md" selectedId={control.currentValue} selectedMark="check" menuLabel={control.name}
+export function ChatModeChip({ control, risky, phone, disabled, configure }: { control: AgentChatConfigOption; risky: boolean; phone: boolean; disabled: boolean; configure: Configure }) {
+  return <Dropdown className="chat-anchor chat-anchor-mode" position="top-right" width="md" selectedId={control.currentValue} selectedMark="check" menuLabel={control.name} itemClassName={phone ? 'min-h-11' : undefined}
     items={control.options.map(option => ({ id: option.value, label: option.name, onClick: () => { if (option.value !== control.currentValue) configure(control.id, option.value); } }))}
     trigger={<button type="button" disabled={disabled} title={`${control.name}: ${choiceName(control)}`} className="chat-chip chat-mode" data-tone={risky ? 'warning' : undefined}>
       {risky && <ShieldOff className="chat-chip-icon" aria-hidden />}
@@ -31,13 +30,8 @@ export function ChatModeChip({ control, risky, disabled, configure }: { control:
 /** Every setting in the model menu is a named field; Tab moves between them and leaves at either edge. */
 function stayInFields(event: KeyboardEvent<HTMLElement>) {
   if (event.key !== 'Tab') return;
-  // A radio group is one stop (its checked choice); arrows move inside it.
-  const fields = [...event.currentTarget.querySelectorAll('select:not(:disabled), [role=switch]:not(:disabled), input[type=radio]:checked:not(:disabled)')];
-  const active = document.activeElement;
-  const stop = active instanceof HTMLInputElement && active.type === 'radio'
-    ? fields.find(field => field instanceof HTMLInputElement && field.name === active.name)
-    : active;
-  const current = fields.findIndex(field => field === stop);
+  const fields = [...event.currentTarget.querySelectorAll('select:not(:disabled)')];
+  const current = fields.findIndex(field => field === document.activeElement);
   const next = current + (event.shiftKey ? -1 : 1);
   if (current >= 0 && next >= 0 && next < fields.length) event.stopPropagation();
 }
@@ -68,13 +62,16 @@ function ModelName({ arranged }: { arranged: ComposerControls }) {
   </>;
 }
 
-/** Model and effort on one button; its menu also holds the agent's other settings, each under its own name. */
-export function ChatModelMenu({ arranged, disabled, configure }: { arranged: ComposerControls; disabled: boolean; configure: Configure }) {
+/**
+ * Model and effort on one button; its menu also holds the agent's other settings, each under its own
+ * name. The same menu at every width, with taller rows on a phone.
+ */
+export function ChatModelMenu({ arranged, phone, disabled, configure }: { arranged: ComposerControls; phone: boolean; disabled: boolean; configure: Configure }) {
   const primary = [arranged.model, arranged.effort].flatMap(control => control ? [control] : []);
   if (!primary.length && !arranged.more.length) return null;
-  return <Dropdown className="chat-anchor chat-anchor-model" position="top-right" width="lg" items={[]} formLabel="Model and options"
+  return <Dropdown className="chat-anchor chat-anchor-model" position="top-right" width="auto" items={[]} formLabel="Model and options" menuClassName="chat-model-menu"
     trigger={<button type="button" disabled={disabled} title={modelSummary(arranged)} className="chat-chip chat-model"><ModelName arranged={arranged} /></button>}
-    footer={<div className="chat-fields" onKeyDown={stayInFields}>
+    footer={<div className="chat-fields" data-layout={phone ? 'phone' : 'desktop'} onKeyDown={stayInFields}>
       {primary.map(control => <Field key={control.id} control={control} disabled={disabled} configure={configure} />)}
       {!!primary.length && !!arranged.more.length && <hr className="chat-fields-rule" />}
       {arranged.more.map(control => <Field key={control.id} control={control} disabled={disabled} configure={configure} />)}
@@ -105,47 +102,4 @@ export function ChatRiskyModeMarker({ setting }: { setting: AgentChatConfigOptio
   if (!setting) return null;
   const label = `${isRiskyMode(setting) ? 'Permissions' : setting.name}: ${choiceName(setting)}`;
   return <span role="img" aria-label={label} title={label} className="chat-risk"><ShieldOff aria-hidden /></span>;
-}
-
-function PhoneSetting({ control, title, first, disabled, configure }: { control: AgentChatConfigOption; title: string; first: boolean; disabled: boolean; configure: Configure }) {
-  const toggle = onOffValues(control);
-  if (toggle) {
-    const on = control.currentValue === toggle.on;
-    const id = `chat-setting-${control.id}`;
-    // The whole row is the switch's label, so the row is the target and names it.
-    return <label htmlFor={id} className="chat-choice">
-      <span>{title}</span>
-      <Toggle id={id} checked={on} disabled={disabled} onChange={next => configure(control.id, next ? toggle.on : toggle.off)} />
-    </label>;
-  }
-  return <fieldset className="chat-choice-group" disabled={disabled}>
-    <legend>{title}</legend>
-    {control.options.map(option => {
-      const checked = option.value === control.currentValue;
-      return <label key={option.value} className="chat-choice">
-        <input type="radio" className="sr-only" name={`chat-setting-${control.id}`} checked={checked}
-          // The sheet opens on the current model, not the first choice in the list.
-          data-autofocus={first && checked ? '' : undefined}
-          onChange={() => configure(control.id, option.value)}
-          // The menu moves between items with the arrows; inside a group they pick a choice.
-          onKeyDown={event => { if (event.key.startsWith('Arrow')) event.stopPropagation(); }} />
-        <span>{option.name}</span>
-        {checked && <Check className="chat-choice-check" aria-hidden />}
-      </label>;
-    })}
-  </fieldset>;
-}
-
-/**
- * The phone's model button (D-118): the same words as the desktop's, a taller target.
- * Its sheet lists Model, Effort, the agent's other settings and Permissions, each choice with a check.
- */
-export function ChatPhoneModelMenu({ arranged, disabled, configure }: { arranged: ComposerControls; disabled: boolean; configure: Configure }) {
-  const settings = phoneSettingsOrder(arranged);
-  if (!settings.length) return null;
-  return <Dropdown className="chat-anchor chat-anchor-model" position="top-right" width="auto" items={[]} formLabel="Model and options" menuClassName="chat-phone-menu"
-    trigger={<button type="button" disabled={disabled} title={modelSummary(arranged)} className="chat-chip chat-model"><ModelName arranged={arranged} /></button>}
-    footer={<div className="chat-choices" onKeyDown={stayInFields}>
-      {settings.map(({ control, title }, index) => <PhoneSetting key={control.id} control={control} title={title} first={index === 0} disabled={disabled} configure={configure} />)}
-    </div>} />;
 }

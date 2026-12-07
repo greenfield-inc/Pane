@@ -136,8 +136,9 @@ function keepFocus(event: { preventDefault(): void }) {
 
 /**
  * The chat composer's mic, right of its text. With no voice key it reads
- * "Set up dictation" and opens Settings › Integrations (the mic alone when the
- * row is narrow); its × hides it on this device until there is a key.
+ * "Set up dictation" and opens Settings › Integrations; its × hides it on this
+ * device until there is a key. A narrow row has the plain mic with an amber dot,
+ * and no ×.
  * `onSetupHidden`: it was hidden from the keyboard, so focus needs a new home.
  */
 export function ChatDictationMic({ dictation, onSetupHidden }: { dictation: PanelDictation; onSetupHidden: () => void }) {
@@ -148,7 +149,7 @@ export function ChatDictationMic({ dictation, onSetupHidden }: { dictation: Pane
     return <span className="chat-dictation-setup"><DictationOptions className="chat-anchor-dictation" position="top-left">
       <button type="button" className="chat-dictation-setup-open" data-testid="chat-mic" aria-label={mic.label} disabled={mic.dimmed} title="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations."
         onMouseDown={keepFocus} onClick={() => requestOpenSettings({ category: 'integrations' })}>
-        <Mic className="chat-chip-icon" aria-hidden />
+        <span className="chat-dictation-glyph"><Mic className="chat-chip-icon" aria-hidden /><i className="chat-dictation-dot" aria-hidden /></span>
         <span className="chat-chip-label">{mic.label}</span>
       </button>
     </DictationOptions>

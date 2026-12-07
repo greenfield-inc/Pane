@@ -196,13 +196,11 @@ export function Dropdown({
   }, [isOpen, items.length]);
 
   // Roving tabindex: DOM focus follows the active item. If there are no regular
-  // items, focus the footer control marked data-autofocus (such as the current choice), else the
-  // first one, so footer-only menus remain usable.
+  // items, focus the first footer control so footer-only menus remain usable.
   useLayoutEffect(() => {
     if (!isOpen) return;
     const controls = getMenuControls(contentRef.current);
-    const target = controls.find(control => control.dataset.dropdownItemIndex === String(activeIndex))
-      ?? controls.find(control => control.hasAttribute('data-autofocus')) ?? controls[0];
+    const target = controls.find(control => control.dataset.dropdownItemIndex === String(activeIndex)) ?? controls[0];
     target?.focus();
   }, [isOpen, activeIndex, formLabel]);
 
@@ -312,7 +310,7 @@ export function Dropdown({
       if (alignLeft) {
         pos.left = Math.max(8, Math.min(rect.left, viewportWidth - 8 - menuWidth));
       } else {
-        pos.right = Math.max(8, viewportWidth - rect.right);
+        pos.right = Math.max(8, Math.min(viewportWidth - rect.right, viewportWidth - 8 - menuWidth));
       }
       // When width="full", match the trigger's width instead of using CSS w-full
       // (portal renders to body, so w-full = viewport width, not trigger width)

@@ -789,6 +789,22 @@ test.describe('the chat composer\'s mic', () => {
     await expect(page.getByTestId('chat-mic')).toHaveAccessibleName('Dictate');
   });
 
+  for (const [width, size] of [[320, 44], [390, 44], [520, 28]]) {
+    test(`with no voice key a ${width}px column has the plain mic with a dot, which opens setup`, async ({ page }) => {
+      await openComposer(page, `width=${width}&dictation=no-key`);
+      const mic = page.getByTestId('chat-mic');
+      await expect(mic).toHaveAccessibleName('Set up dictation');
+      await expect(mic.locator('.chat-dictation-dot')).toBeVisible();
+      await expect(mic.locator('.chat-chip-label')).toBeHidden();
+      await expect(page.getByRole('button', { name: 'Hide Set up dictation' })).toHaveCount(0);
+      const box = await mic.boundingBox();
+      expect([box?.width, box?.height]).toEqual([size, size]);
+      const opened = page.evaluate(() => new Promise<boolean>(resolve => window.addEventListener('pane:open-settings', () => resolve(true), { once: true })));
+      await mic.click();
+      expect(await opened).toBe(true);
+    });
+  }
+
   test('draws no mic where no dictation layer runs', async ({ page }) => {
     await openComposer(page, 'width=640');
     await expect(page.getByTestId('chat-mic')).toHaveCount(0);

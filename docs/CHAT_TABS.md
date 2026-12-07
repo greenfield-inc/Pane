@@ -422,9 +422,8 @@ composer marks it in amber like a mode that never asks.
   offers (such as Claude's Fast mode, Ultracode and Agent), each under its own
   name, and Pane's **Full access** for an agent without a full-access mode. Pane places a setting by its ACP category (`mode`, `model`,
   `thought_level`), or by its id when the agent sends none. At phone width
-  (the PWA, and any chat whose composer is under 480px) the menu is a sheet that
-  also has **Permissions**, below Model, Effort and the other settings; each
-  choice shows a check and On/Off settings are switches. The phone app has a row
+  (the PWA, and any chat whose composer is under 480px) it is the same menu with
+  44px fields, and the mode button and its choices are 44px too. The phone app has a row
   of its own: **+**, the model with its effort muted, then send, with the mode in
   that button's sheet. **Stop** (or Esc in the composer) cancels the turn.
   On desktop a **mic** sits right of the text: it dictates into the message box with this computer's
@@ -434,7 +433,7 @@ composer marks it in amber like a mode that never asks.
   text then joins the draft, unsent. With no voice key the mic reads **Set up dictation** and opens
   Settings › Integrations; its **×** hides it on this device for good
   (`pane-dictation-setup-hidden:v1` in local storage), and the mic comes back by itself once this
-  computer has a voice key. A message about the microphone or the voice service shows on a line above
+  computer has a voice key. Where that label doesn't fit, it is the plain mic with an amber dot and no **×**. A message about the microphone or the voice service shows on a line above
   the box, with the button that fixes it before **Dismiss**: **Open Settings** for a voice key, or the
   system's own settings for a microphone that did not open
   ([Microphone permission](CONTROLLERS.md#microphone-permission)). Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching
