@@ -21,8 +21,16 @@ interface ForwardedKeydownInit extends ForwardedKey {
   cancelable: true;
 }
 
-/** The legacy `keyCode` of a letter or digit key, by its position; 0 for any other key. */
-function legacyKeyCode(code: string | undefined): number {
+/**
+ * The legacy `keyCode` of a letter or digit key; 0 for any other key.
+ *
+ * It follows the letter or digit the layout types, as a real keydown's does
+ * and as main matched the press (AZERTY types "w" at the Z position, Dvorak
+ * at the comma's). Only when the key types neither (a Russian layout) does
+ * it go by the key's position.
+ */
+function legacyKeyCode(key: string, code: string | undefined): number {
+  if (/^[a-zA-Z0-9]$/.test(key)) return key.toUpperCase().charCodeAt(0);
   const match = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(code ?? '');
   return match ? (match[1] ?? match[2]).charCodeAt(0) : 0;
 }
@@ -36,6 +44,6 @@ function legacyKeyCode(code: string | undefined): number {
  * key it could not encode, and the program never received it.
  */
 export function forwardedKeydownInit(key: ForwardedKey): ForwardedKeydownInit {
-  const keyCode = legacyKeyCode(key.code);
+  const keyCode = legacyKeyCode(key.key, key.code);
   return { ...key, keyCode, which: keyCode, bubbles: true, cancelable: true };
 }

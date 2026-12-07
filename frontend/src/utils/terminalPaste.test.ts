@@ -85,6 +85,19 @@ describe('pasteIntoTerminal', () => {
     expect(shell.paste).toHaveBeenCalledWith('one\ntwo');
   });
 
+  // An uploaded file's path arrives as "<path>\n" and takes these steps too (#1928 re-check, nit 1).
+  it('an uploaded file\'s path does not submit an agent\'s prompt: its line break is a new line there', () => {
+    const plainAgent = target({ isCliPanel: () => true });
+    pasteTextIntoTerminal('/host/files/shot.png\n', plainAgent);
+    expect(plainAgent.sendInput).toHaveBeenCalledWith('/host/files/shot.png\x1b\r');
+    const bracketedAgent = target({ isCliPanel: () => true, isBracketedPaste: () => true });
+    pasteTextIntoTerminal('/host/files/shot.png\n', bracketedAgent);
+    expect(bracketedAgent.paste).toHaveBeenCalledWith('/host/files/shot.png\n');
+    const shell = target();
+    pasteTextIntoTerminal('/host/files/shot.png\n', shell);
+    expect(shell.paste).toHaveBeenCalledWith('/host/files/shot.png\n');
+  });
+
   it('pastes remote-mode text the same way', async () => {
     const remoteAgent = target({ isRemoteMode: () => true, isCliPanel: () => true });
     await pasteIntoTerminal({ image: null, text: 'one\ntwo' }, remoteAgent);
