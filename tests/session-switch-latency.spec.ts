@@ -617,20 +617,25 @@ function columnMoves(frames: ColumnFrame[]): Array<{ session: string; first: Col
   });
 }
 
-/** The Session's Pane laid out with its chat and To-dos as tabs of one group, no right split. */
-async function withoutSplit(page: Page, session: Seeded): Promise<void> {
-  await page.evaluate(async ({ sessionId, panelId }) => {
+/** The Session's Pane laid out with To-dos in a right split beside its chat, or with both as tabs of one group. */
+async function layOut(page: Page, session: Seeded, split: boolean): Promise<void> {
+  await page.evaluate(async ({ sessionId, panelId, split }) => {
     const list = await window.electronAPI.orchestrationSessions.list();
     // SAFETY: orchestration-sessions:list returns an OrchestrationSessionListResult in `data`.
     const records = ((list.data as { sessions?: Array<{ id: string; internalSessionId: string }> } | undefined)?.sessions) ?? [];
     const internal = records.find(record => record.id === sessionId)?.internalSessionId;
     if (!internal) throw new Error(`Session ${sessionId} has no internal Pane in the list.`);
     const id = `t140-${internal}`;
-    const layout = { version: 1 as const, root: { type: 'group' as const, id, panelIds: [panelId, `session-todos:${internal}`], activePanelId: panelId }, focusedGroupId: id };
+    const todosId = `session-todos:${internal}`;
+    const chat = { type: 'group' as const, id, panelIds: split ? [panelId] : [panelId, todosId], activePanelId: panelId };
+    const root = split
+      ? { type: 'split' as const, id: `${id}-split`, direction: 'row' as const, sizes: [50, 50], children: [chat, { type: 'group' as const, id: `${id}-side`, panelIds: [todosId], activePanelId: todosId }] }
+      : chat;
+    const layout = { version: 1 as const, root, focusedGroupId: id };
     // The host's last-used layout and this desktop's own copy, which wins.
     await window.electronAPI.invoke('panels:set-layout', internal, layout);
     await window.electronAPI.uiState.savePaneLayout(null, internal, layout);
-  }, { sessionId: session.id, panelId: session.panelId });
+  }, { sessionId: session.id, panelId: session.panelId, split });
 }
 
 /** A frame strip of one move when SESSION_SWITCH_FRAMES names a folder: the window's screencast. */
@@ -676,15 +681,25 @@ async function saveFrames(app: ElectronApplication, name: string): Promise<void>
 test('the chat column holds still from the first preview frame to settle, with and without a split (T-140)', async ({ baseURL }) => {
   test.setTimeout(10 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
+  // The right split holds To-dos, which is off by default: on for this test's own launch only.
+  const setTodos = (target: Page, todosEnabled: boolean) => target.evaluate(enabled => window.electronAPI.config.update({ todosEnabled: enabled }), todosEnabled);
+  const before = await launch(pane, baseURL);
+  try {
+    await setTodos(before.page, true);
+  } finally {
+    await before.app.close().catch(() => undefined);
+  }
   const { app, page } = await launch(pane, baseURL);
   try {
+    await expect(page.locator('[data-session-cursor]').nth(sessions.length - 1)).toBeAttached({ timeout: 30_000 });
     const order = await sidebarOrder(page, sessions);
     const named = new Map(sessions.map(session => [session.id, session.name]));
     // Below the start: a Session with the right split, one without, and one more; each first not opened, then held.
     // Then a fast walk over rows 4-9 (two without a split), not opened, and back up over them, held.
     const [start, splitRow, plainRow, beyond] = order;
     const fast = order.slice(4, 10);
-    for (const session of [plainRow, fast[1], fast[3]]) await withoutSplit(page, session);
+    const plain = [plainRow, fast[1], fast[3]];
+    for (const session of order.slice(0, 10)) await layOut(page, session, !plain.includes(session));
     await switchTo(page, start, 'click', 't140-start');
     await page.waitForTimeout(1_500);
     await focusRow(page, start);
@@ -734,6 +749,7 @@ test('the chat column holds still from the first preview frame to settle, with a
     expect(passed(up).filter(id => upOrder.includes(id)), 'the fast walk up shows every held row in order').toEqual(upOrder);
     expect(failures, 'the chat column holds still from the first frame to settle').toEqual([]);
   } finally {
+    await setTodos(page, false).catch(() => undefined);
     await app.close().catch(() => undefined);
   }
 });

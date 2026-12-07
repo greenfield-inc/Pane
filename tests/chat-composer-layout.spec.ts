@@ -70,6 +70,17 @@ for (const working of [false, true]) for (const width of [120, 150, 170, 200, 24
     for (const [index, a] of controls.entries()) for (const b of controls.slice(index + 1)) {
       expect(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5, `${a.name} and ${b.name} do not overlap`).toBe(true);
     }
+    // Under the box, the model button keeps its chevron whole, clear of the ring.
+    const model = await box(page, /Model and options/);
+    const chevron = await page.locator('.chat-model-chevron').boundingBox();
+    const ring = await page.getByTestId('chat-context-ring').boundingBox();
+    if (!chevron || !ring) throw new Error('No chevron or ring');
+    expect(model.x, 'the model button starts inside').toBeGreaterThanOrEqual(composer.x - 0.5);
+    expect(chevron.width).toBe(12);
+    expect(chevron.x).toBeGreaterThan(model.x);
+    expect(chevron.x + chevron.width, 'the chevron is inside its button').toBeLessThanOrEqual(model.x + model.width);
+    expect(model.x + model.width, 'the model button is clear of the ring').toBeLessThanOrEqual(ring.x + 0.5);
+    expect(ring.x + ring.width, 'the ring ends inside').toBeLessThanOrEqual(composer.x + composer.width + 0.5);
   });
 }
 

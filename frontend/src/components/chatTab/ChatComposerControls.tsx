@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Check, ShieldOff } from 'lucide-react';
+import { Check, ChevronDown, ShieldOff } from 'lucide-react';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { Dropdown } from '../ui/Dropdown';
 import { Toggle } from '../ui/Toggle';
@@ -53,7 +53,10 @@ function Field({ control, disabled, configure }: { control: AgentChatConfigOptio
   </label>;
 }
 
-/** The model, then its effort muted: "Opus 5.5 Medium", read out as "Model and options: Opus 5.5 · Medium". */
+/**
+ * The model, then its effort muted: "Opus 5.5 Medium", read out as "Model and options: Opus 5.5 · Medium".
+ * The chevron says it is a menu, so it stays at every width.
+ */
 function ModelName({ arranged }: { arranged: ComposerControls }) {
   const summary = modelSummary(arranged);
   const { model, effort } = triggerLabels(arranged);
@@ -61,6 +64,7 @@ function ModelName({ arranged }: { arranged: ComposerControls }) {
     <span className="sr-only">Model and options: {summary}</span>
     {(model || !effort) && <span className="chat-model-name" aria-hidden>{model ?? summary}</span>}
     {effort && <span className="chat-model-effort" aria-hidden>{effort}</span>}
+    <ChevronDown className="chat-model-chevron" aria-hidden />
   </>;
 }
 
@@ -68,7 +72,7 @@ function ModelName({ arranged }: { arranged: ComposerControls }) {
 export function ChatModelMenu({ arranged, disabled, configure }: { arranged: ComposerControls; disabled: boolean; configure: Configure }) {
   const primary = [arranged.model, arranged.effort].flatMap(control => control ? [control] : []);
   if (!primary.length && !arranged.more.length) return null;
-  return <Dropdown className="chat-anchor" position="top-right" width="lg" items={[]} formLabel="Model and options"
+  return <Dropdown className="chat-anchor chat-anchor-model" position="top-right" width="lg" items={[]} formLabel="Model and options"
     trigger={<button type="button" disabled={disabled} title={modelSummary(arranged)} className="chat-chip chat-model"><ModelName arranged={arranged} /></button>}
     footer={<div className="chat-fields" onKeyDown={stayInFields}>
       {primary.map(control => <Field key={control.id} control={control} disabled={disabled} configure={configure} />)}
@@ -139,7 +143,7 @@ function PhoneSetting({ control, title, first, disabled, configure }: { control:
 export function ChatPhoneModelMenu({ arranged, disabled, configure }: { arranged: ComposerControls; disabled: boolean; configure: Configure }) {
   const settings = phoneSettingsOrder(arranged);
   if (!settings.length) return null;
-  return <Dropdown className="chat-anchor" position="top-right" width="auto" items={[]} formLabel="Model and options" menuClassName="chat-phone-menu"
+  return <Dropdown className="chat-anchor chat-anchor-model" position="top-right" width="auto" items={[]} formLabel="Model and options" menuClassName="chat-phone-menu"
     trigger={<button type="button" disabled={disabled} title={modelSummary(arranged)} className="chat-chip chat-model"><ModelName arranged={arranged} /></button>}
     footer={<div className="chat-choices" onKeyDown={stayInFields}>
       {settings.map(({ control, title }, index) => <PhoneSetting key={control.id} control={control} title={title} first={index === 0} disabled={disabled} configure={configure} />)}

@@ -146,6 +146,9 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-chip-icon { width:14px; height:14px; flex-shrink:0; }
 .chat-chip-label,.chat-model-name,.chat-model-effort { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chat-model { gap:8px; }
+.chat-model:hover:not(:disabled),.chat-model[aria-expanded=true] { background:color-mix(in oklab,var(--chat-foreground) 12%,var(--chat-background)); }
+.chat-model-chevron { width:12px; height:12px; flex-shrink:0; margin-left:-3px; color:var(--chat-muted-foreground); }
+.chat-model:hover:not(:disabled) .chat-model-chevron,.chat-model[aria-expanded=true] .chat-model-chevron { color:var(--chat-foreground); }
 .chat-model-effort { flex-shrink:2; color:var(--chat-muted-foreground); }
 .chat-fields { display:flex; flex-direction:column; gap:10px; padding:6px 8px; font-size:13px; color:var(--color-text-primary); }
 .chat-field { display:flex; align-items:center; justify-content:space-between; gap:12px; }
@@ -363,7 +366,8 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-status-item { display:inline-flex; align-items:center; flex-shrink:0; height:24px; padding:0 6px; border-radius:6px; white-space:nowrap; color:inherit; text-decoration:none; font-size:inherit; }
 a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-expanded=true] { background:var(--chat-muted); color:var(--chat-foreground); }
 .chat-status-end,.chat-status-settings { display:flex; align-items:center; min-width:0; }
-.chat-status-end { flex:0 1 auto; gap:2px; margin-left:auto; }
+/* Short of room, the model's name is cut short before an item at the left is; the right side keeps at least 45%. */
+.chat-status-end { flex:0 1000 auto; justify-content:flex-end; min-width:45%; gap:2px; margin-left:auto; }
 .chat-context-ring { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:28px; height:28px; border-radius:8px; color:var(--chat-foreground); }
 .chat-context-ring:hover,.chat-context-ring[aria-expanded=true] { background:var(--chat-muted); }
 .chat-context-ring[data-tone=warning] { color:var(--color-status-warning); }
@@ -388,12 +392,14 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 .chat-statusline[data-layout=phone] { height:44px; padding:0 4px; }
 .chat-statusline[data-layout=phone] :is(.chat-status-item,.chat-chip,.chat-context-ring) { height:44px; }
 .chat-tab .chat-composer-footer { container:chat-footer / inline-size; }
-/* Little room: a risky mode keeps its shield alone, then the effort goes, then the left side. */
+/* Little room: a risky mode keeps its shield alone, then the effort goes, then the left side, then the mode.
+   The model button always keeps the start of its name and its chevron. */
+.chat-model,.chat-anchor-model { min-width:48px; }
 .chat-mode,.chat-anchor-mode { min-width:28px; }
 @container chat-footer (max-width:420px) { .chat-mode:has(svg) .chat-chip-label { display:none; } }
 @container chat-footer (max-width:340px) { .chat-statusline:has(.chat-status-items > :nth-child(2)) .chat-model-effort { display:none; } }
 @container chat-footer (max-width:260px) { .chat-status-items,.chat-model-effort { display:none; } }
-@container chat-footer (max-width:160px) { .chat-status-settings { display:none; } }
+@container chat-footer (max-width:160px) { .chat-anchor-mode,.chat-risk { display:none; } }
 /* The row sits closer to the composer, and to the bottom, than the footer's other blocks do. */
 .chat-tab .chat-statusline { margin:-6px 0 -8px; }
 .chat-tab .chat-statusline[data-layout=phone] { margin:-14px 0 -10px; }

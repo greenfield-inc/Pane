@@ -413,12 +413,12 @@ composer marks it in amber like a mode that never asks.
   **+**, then the queue arrow, and keeps send or Stop.
 - The row under the composer ends with a menu showing model and effort together
   ("Opus 5.5 Medium"; a trailing "(recommended)" and an effort of "Default"
-  are left off the button, never from the menu), the permission mode, and the
-  context ring. A mode that never asks (Bypass, Codex's Full access) shows in
+  are left off the button, never from the menu) with a chevron, the permission
+  mode, and the context ring. A mode that never asks (Bypass, Codex's Full access) shows in
   amber with an open shield, as does any mode while Pane's own Full access
   setting is on; an agent with no mode shows a small shield instead. The row
   never overflows a narrow column: an amber mode drops to its shield, the effort
-  goes, and names are cut short, while the ring keeps its size. That menu also holds every other setting the agent
+  goes, and names are cut short, while the model's chevron and the ring keep their size. That menu also holds every other setting the agent
   offers (such as Claude's Fast mode, Ultracode and Agent), each under its own
   name, and Pane's **Full access** for an agent without a full-access mode. Pane places a setting by its ACP category (`mode`, `model`,
   `thought_level`), or by its id when the agent sends none. At phone width

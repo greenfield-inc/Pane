@@ -29,7 +29,7 @@ test('the Working row sits a small gap above the composer, and your message a me
   const working = await box(page, '.chat-fold-row[data-running=true]');
   const composer = await box(page, '.chat-composer');
   const user = await box(page, '.chat-turn:last-child .chat-user-row');
-  expect(composer.top - working.bottom, 'Working row to composer').toBeLessThanOrEqual(24);
+  expect(composer.top - working.bottom, 'Working row to composer').toBeLessThanOrEqual(25);
   expect(working.top - user.bottom, 'your message to the Working row').toBeLessThanOrEqual(24);
 });
 

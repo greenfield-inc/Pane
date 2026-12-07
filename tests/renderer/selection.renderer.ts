@@ -272,7 +272,7 @@ test('Session tool layout transport failure stays in the Session with Retry', as
   await resolve(page, 'panels', 'internal-b');
   await expect.poll(() => page.evaluate(() => window.selectionTest.pending().some(request => request.kind === 'layout' && request.id === 'internal-b'))).toBe(true);
   await resolve(page, 'layout', 'internal-b');
-  await expect(page.locator('.panel-group-tab-bar').first()).toBeVisible();
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab').first()).toBeVisible();
 });
 
 for (const oldError of [undefined, 'Outgoing host failed']) {
