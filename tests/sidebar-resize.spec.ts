@@ -75,23 +75,23 @@ test.describe('sidebar resize handle', () => {
         expect(await sidebarWidth(sidebar)).toBe(width);
         await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
-        // The edge still resizes: from just outside the sidebar, and on its border.
+        // The edge still resizes, keeping the grab offset: from just outside the sidebar, and on its border.
         const edge = (await sidebar.boundingBox())!.x + width;
         const handle = page.getByTestId('sidebar-resize-handle');
         await expect(handle).toHaveCSS('cursor', 'col-resize');
         await drag(page, edge + 4, 300, 40);
-        await expect.poll(() => sidebarWidth(sidebar)).toBe(width + 44);
-        await drag(page, edge + 44 - 1, 300, -30);
-        await expect.poll(() => sidebarWidth(sidebar)).toBe(width + 13);
+        await expect.poll(() => sidebarWidth(sidebar)).toBe(width + 40);
+        await drag(page, edge + 40 - 1, 300, -30);
+        await expect.poll(() => sidebarWidth(sidebar)).toBe(width + 10);
 
         // Hovering the grab area outside the sidebar lights the indicator on the sidebar's edge.
         const indicator = handle.locator('[aria-hidden="true"]');
         await page.mouse.move(800, 500);
         await expect(indicator).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-        await page.mouse.move(edge + 13 + 4, 300);
+        await page.mouse.move(edge + 10 + 4, 300);
         await expect(indicator).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         const lit = (await indicator.boundingBox())!;
-        expect(lit.x + lit.width).toBeLessThanOrEqual(edge + 13);
+        expect(lit.x + lit.width).toBeLessThanOrEqual(edge + 10);
         await page.screenshot({ path: `tmp/verify/sidebar-resize/${theme}-${width}-hover.png` });
       });
     }
