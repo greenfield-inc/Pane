@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useConfigStore } from '../stores/configStore';
 import type { HotkeyId } from '../../../shared/constants/keyboardShortcuts';
 import { useHotkeyStore } from '../stores/hotkeyStore';
+import { focusedTerminalPanelId } from '../utils/focusedTerminal';
+import { sendTerminalInput } from '../utils/terminalInput';
 
 export function useTerminalShortcuts(): void {
   const config = useConfigStore((s) => s.config);
@@ -25,8 +27,12 @@ export function useTerminalShortcuts(): void {
         label: shortcut.label || `Shortcut (${shortcut.key})`,
         keys: `mod+alt+${shortcut.key}`,
         category: 'shortcuts',
+        // Only while a terminal is typed into: the text goes to that terminal,
+        // never to the clipboard, so what the person copied stays there.
+        enabled: () => focusedTerminalPanelId(document.activeElement) !== undefined,
         action: () => {
-          window.electron?.invoke('clipboard:paste', shortcut.text);
+          const panelId = focusedTerminalPanelId(document.activeElement);
+          if (panelId) sendTerminalInput(panelId, shortcut.text);
         },
       });
       registeredIdsRef.current.push(hotkeyId);

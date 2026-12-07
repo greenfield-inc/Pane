@@ -2074,6 +2074,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     <div
       ref={setTerminalSurfaceRef}
       data-pane-part="terminal"
+      data-terminal-panel-id={panel.id}
       className="h-full w-full relative group/terminal"
       onMouseMove={onMouseMove}
     >
