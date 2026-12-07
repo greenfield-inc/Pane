@@ -71,6 +71,7 @@ export const LANES = [
     'scripts/test-runpane-managed-cli.js',
     'scripts/test-runpane-telemetry.js',
     'scripts/test-runpane-submit.js',
+    'scripts/test-runpane-release-cache.js',
   ] } },
   // test-runpane-contract.js runs these itself.
   { workflow: 'quality.yml', job: 'runpane-wrapper-tests', via: 'scripts/test-runpane-contract.js', list: { named: [
