@@ -464,6 +464,8 @@ a.chat-status-item:hover,button.chat-status-item:hover:not(:disabled),.chat-stat
 /* The header ends where its rows' chevrons do: they keep 28px beside them for Copy. */
 .chat-agent-group-head { flex:none; margin:0 22px 0 -6px; }
 @media (hover:none) { .chat-agent-group-head { margin-right:-6px; } }
+/* A header has no first words to make room for, so its counts stay on its line down to a narrower chat than a row's state does. */
+.chat-agent-group-head .chat-agent-compact-lead { flex-basis:9rem; }
 .chat-agent-count { font-weight:600; white-space:nowrap; flex-shrink:0; }
 .chat-agent-group-body { display:flex; flex-direction:column; gap:2px; min-width:0; margin-left:7px; padding-left:16px; border-left:1px solid var(--chat-border); }
 .chat-agent-group-body > .chat-agent-row:has(.chat-agent-card[data-collapsed=true]) + .chat-agent-row:has(.chat-agent-card[data-collapsed=true]) { margin-top:0; }
