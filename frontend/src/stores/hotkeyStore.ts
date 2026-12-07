@@ -28,6 +28,8 @@ import {
   buildInterceptionSets,
   normalizeKeyboardShortcutOverrides,
   resolveEffectiveChord,
+  resolveTerminalActionBindings,
+  type TerminalActionBindings,
 } from '../../../shared/utils/keyboardBindings';
 import {
   bindingSteps,
@@ -130,6 +132,18 @@ function currentOverrides() {
  */
 export function effectiveCatalogChord(id: KeyboardShortcutId): string | null {
   return resolveEffectiveChord(id, currentOverrides(), rendererKeyPlatform());
+}
+
+let terminalBindingsFor: { raw: unknown; platform: KeyPlatform; bindings: TerminalActionBindings } | null = null;
+
+/** The key each terminal action answers to now. Read on every terminal key press, so kept until the overrides change. */
+export function terminalActionBindings(): TerminalActionBindings {
+  const raw = useConfigStore.getState().config?.keyboardShortcutOverrides;
+  const platform = rendererKeyPlatform();
+  if (!terminalBindingsFor || terminalBindingsFor.raw !== raw || terminalBindingsFor.platform !== platform) {
+    terminalBindingsFor = { raw, platform, bindings: resolveTerminalActionBindings(currentOverrides(), platform) };
+  }
+  return terminalBindingsFor.bindings;
 }
 
 function registeredBinding(keys: string | undefined): string | null {
@@ -243,7 +257,7 @@ export function chordForEvent(event: KeyboardEventLike): string {
   return chordFromKeyboardEvent(event, rendererKeyPlatform());
 }
 
-export function isHotkeyEnabledForEvent(event: KeyboardEvent): boolean {
+export function isHotkeyEnabledForEvent(event: KeyboardEventLike): boolean {
   const chord = chordForEvent(event);
   if (!chord) return false;
   if (pendingSequence) return enabledFor(`${pendingSequence.first} ${chord}`).length === 1;

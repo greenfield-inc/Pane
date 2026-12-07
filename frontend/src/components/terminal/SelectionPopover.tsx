@@ -16,7 +16,8 @@ import {
 } from './terminalSelectionActions';
 import { copyTerminalText } from '../../utils/terminalClipboard';
 import { isMac } from '../../utils/platformUtils';
-import { areKeyboardShortcutsEnabled, isCopyOnSelectEnabled, isNotesEnabled, useConfigStore } from '../../stores/configStore';
+import { isCopyOnSelectEnabled, isNotesEnabled, useConfigStore } from '../../stores/configStore';
+import { terminalActionBindings } from '../../stores/hotkeyStore';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
 import { decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 
@@ -74,7 +75,6 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
   const [capture, setCapture] = useState<{ text: string; source: string; at: string }>();
   const notesEnabled = useConfigStore(state => isNotesEnabled(state.config));
   const copyOnSelect = useConfigStore(state => isCopyOnSelectEnabled(state.config));
-  const keyboardShortcutsEnabled = useConfigStore(state => areKeyboardShortcutsEnabled(state.config));
   // Stays mounted while hidden so the error toast can outlive the popover
   const [errorToast, setErrorToast] = useState<string | null>(null);
 
@@ -182,7 +182,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
     }
   };
 
-  const menuContextRef = useCommittedRef({ workingDirectory, homeDirectory, sessionId, isRemoteMode, notesEnabled, keyboardShortcutsEnabled, onClose, runMenuAction });
+  const menuContextRef = useCommittedRef({ workingDirectory, homeDirectory, sessionId, isRemoteMode, notesEnabled, onClose, runMenuAction });
   useEffect(() => {
     const element = terminal?.element;
     if (!terminal || !element) return;
@@ -204,7 +204,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
         notesEnabled: context.notesEnabled,
         isRemoteMode: context.isRemoteMode,
         isMac: isMac(),
-        keyboardShortcutsEnabled: context.keyboardShortcutsEnabled,
+        bindings: terminalActionBindings(),
       });
       // Paste lands in the focused element, so the terminal must hold focus.
       terminal.focus();

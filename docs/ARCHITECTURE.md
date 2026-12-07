@@ -77,6 +77,28 @@ xterm.js in `frontend/src/components/panels/TerminalPanel.tsx`. The comment
 above that component describes the activation lifecycle; read it before you
 change how panels show, hide or refresh.
 
+## Terminal keys
+
+One function decides who gets a key pressed in a terminal:
+`resolveTerminalKey` in `shared/terminal/terminalKeyPolicy.ts`. Its answer is
+the program (xterm encodes the key), Pane (an enabled command is bound to it),
+or the terminal itself (copy, paste, clear, new line). Those four actions are
+rows in the command catalog (`shared/constants/keyboardShortcuts.ts`, scope
+`terminal`), so their keys can be changed or unassigned in Settings ›
+Shortcuts. Keys are matched as chords (`shared/utils/keyboardChords.ts`): by
+the character the layout types, or by the key's US position when that
+character is not ASCII.
+
+Every terminal view builds xterm with `createPaneTerminal`
+(`frontend/src/utils/paneTerminal.ts`): the terminal tab, a Mission Control
+tile and the remote web terminal. It sets the shared keyboard options and
+attaches the policy as xterm's key handler. Add a key rule to the policy and
+its test table (`frontend/src/utils/terminalKeyPolicy.test.ts`), not to a
+view. The paste key asks the main process to paste into the focused terminal
+(`clipboard:paste-focused`), which raises the same browser paste event as the
+menus' Paste; every paste event goes through
+`frontend/src/utils/terminalPaste.ts`.
+
 Agent status (working, idle, blocked) is derived in
 `main/src/services/agentStatus/`, from each tab's screen or from the program's
 own OSC 7501 reports ([PROGRAM_STATUS.md](PROGRAM_STATUS.md)). A program in a

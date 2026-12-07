@@ -49,7 +49,7 @@ const panels = ['Bottom Terminal', 'Tab Terminal'].map((title, index) => ({
 const terminalStates = Object.fromEntries(panels.map((panel) => [panel.id, { scrollbackBuffer: 'ready\r\n' }]));
 
 // T-113 added the approval column's J/K highlight and Enter rows.
-const REFERENCE_ROW_COUNT = 20;
+const REFERENCE_ROW_COUNT = 17;
 const SNIPPET = { id: 'snip', label: 'Lint snippet', key: 'l', text: 'pnpm lint', enabled: true };
 const CUSTOM = { name: 'Deploy', command: 'pnpm deploy' };
 
@@ -89,7 +89,7 @@ test('shows the complete inventory regardless of the current view, with an axe-c
   const map = await openShortcuts(page);
 
   await expect(map.locator('[data-shortcut-id]')).toHaveCount(expectedRowCount);
-  await expect(map.getByRole('rowgroup', { name: 'Terminal and native shortcuts' }).getByRole('row')).toHaveCount(REFERENCE_ROW_COUNT + 1);
+  await expect(map.getByRole('rowgroup', { name: 'Fixed keys' }).getByRole('row')).toHaveCount(REFERENCE_ROW_COUNT + 1);
   await expect(map.locator('[data-shortcut-id="open-settings"]').getByText('Invalid — using default')).toBeVisible();
   // Recorder button and state tag both read "Unassigned".
   await expect(map.locator('[data-shortcut-id="toggle-sidebar"]').getByText('Unassigned', { exact: true })).toHaveCount(2);
@@ -107,10 +107,15 @@ test('shows the complete inventory regardless of the current view, with an axe-c
   await map.getByRole('textbox', { name: 'Search shortcuts' }).fill('codex');
   await expect(map.locator('[data-shortcut-id]')).toHaveCount(1);
   await expect(map.locator('[data-shortcut-id="add-tool-terminal-codex"]')).toBeVisible();
-  await expect(map.getByRole('rowgroup', { name: 'Terminal and native shortcuts' })).toHaveCount(0);
+  await expect(map.getByRole('rowgroup', { name: 'Fixed keys' })).toHaveCount(0);
+  // The terminal's own keys are catalog rows, so they can be changed here.
   await map.getByRole('textbox', { name: 'Search shortcuts' }).fill('copy selection');
+  await expect(map.locator('[data-shortcut-id]')).toHaveCount(1);
+  await expect(map.locator('[data-shortcut-id="terminal-copy"]')).toBeVisible();
+  await expect(map.getByRole('rowgroup', { name: 'Fixed keys' })).toHaveCount(0);
+  await map.getByRole('textbox', { name: 'Search shortcuts' }).fill('pick the focused option');
   await expect(map.locator('[data-shortcut-id]')).toHaveCount(0);
-  await expect(map.getByRole('rowgroup', { name: 'Terminal and native shortcuts' }).getByRole('row')).toHaveCount(2);
+  await expect(map.getByRole('rowgroup', { name: 'Fixed keys' }).getByRole('row')).toHaveCount(2);
 });
 
 test('shows the same inventory from a Project view with a WSL project on a Windows host', async ({ page }) => {
