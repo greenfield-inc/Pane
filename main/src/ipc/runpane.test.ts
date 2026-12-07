@@ -45,7 +45,7 @@ import { CommandRunner } from '../utils/commandRunner';
 import { PathResolver } from '../utils/pathResolver';
 import { agentTranscripts } from '../services/agentTranscript';
 import { claudeProjectDirName } from '../services/agentTranscript/claude';
-import { previewOrchestrationSessionArchive, registerRunpaneHandlers, updateOrchestrationSession } from './runpane';
+import { previewOrchestrationSessionArchive, registerRunpaneHandlers, submitOnlyToAgent, updateOrchestrationSession } from './runpane';
 import { LoopManager } from '../services/loops/loopManager';
 import { LoopRepository } from '../services/loops/loopRepository';
 import { createLoopTestDb } from '../services/loops/loopTestDb';
@@ -7621,6 +7621,145 @@ describe('runpane IPC handlers', () => {
         [terminalPanel.id, '\r'],
       ]);
       expect(result).toMatchObject({ ok: true, sequenceName: 'enter-cr', verifiedSubmitted: true });
+    });
+
+    it('pastes multi-line and long single-line text into an Antigravity composer before pressing Enter', async () => {
+      vi.useFakeTimers();
+      vi.mocked(terminalPanelManager.isBracketedPasteEnabled).mockReturnValue(true);
+      const agyComposer = (content: string) => `${rule}\n>${content ? ` ${content}` : ''}\n${rule}\n? for shortcuts\n`;
+      let stagedAt = -1;
+      let enterAt = -1;
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => {
+        if (data === '\r') enterAt = Date.now();
+        else stagedAt = Date.now();
+      });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => (stagedAt < 0 ? 0 : enterAt < 0 ? 1 : 2));
+      vi.mocked(terminalPanelManager.getLastOutputAt).mockImplementation(() => (stagedAt < 0 || enterAt >= 0
+        ? undefined
+        : new Date(Math.min(Date.now(), stagedAt + 600)).toISOString()));
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(
+        stagedAt < 0
+          ? agyComposer('')
+          : enterAt < 0 ? agyComposer('[Pasted text #1 +2 lines]') : `  ● Generating · 1s\n${agyComposer('')}`,
+        enterAt < 0 ? 'idle' : 'active',
+        'agy',
+      ));
+
+      const submitPending = createRegistry().invoke('runpane:panels:submit', [{
+        panelId: terminalPanel.id,
+        input: 'First line\r\nSecond line\r\nThird line\r\n',
+        expectReport: false,
+      }]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      const submitResult = await submitPending;
+
+      const paste = '\x1b[200~First line\nSecond line\nThird line\x1b[201~';
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([
+        [terminalPanel.id, paste],
+        [terminalPanel.id, '\r'],
+      ]);
+      expect(enterAt - stagedAt).toBeGreaterThanOrEqual(600 + 300);
+      expect(submitResult).toMatchObject({
+        ok: true,
+        inputBytes: Buffer.byteLength(paste, 'utf8') + 1,
+      });
+
+      vi.mocked(terminalPanelManager.writeToTerminal).mockClear();
+      vi.mocked(panelManager.createPanel).mockImplementation(async request => createdTerminalPanel(request));
+      vi.mocked(panelManager.getPanel).mockImplementation(() => {
+        const request = vi.mocked(panelManager.createPanel).mock.calls[0]?.[0];
+        return request ? createdTerminalPanel(request) : undefined;
+      });
+      const singleLineLong = 'x'.repeat(1001);
+      let createStaged = false;
+      let createEnters = 0;
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => {
+        if (data === '\r') createEnters += 1;
+        else createStaged = true;
+      });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => (createStaged ? createEnters + 1 : 0));
+      vi.mocked(terminalPanelManager.getLastOutputAt).mockReset();
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(
+        !createStaged
+          ? agyComposer('')
+          : createEnters < 2 ? agyComposer('[Pasted text #1 1001 chars]') : `  ● Generating · 1s\n${agyComposer('')}`,
+        createEnters < 2 ? 'idle' : 'active',
+        'agy',
+      ));
+
+      const createPending = createRegistry().invoke('runpane:panes:create', [{
+        repo: { id: project.id },
+        waitReady: true,
+        readyTimeoutMs: 100,
+        panes: [{ name: 'agy-long', tool: { agent: 'agy', initialInput: singleLineLong } }],
+        source: 'user',
+      }]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await createPending;
+
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([
+        ['panel-1', `\x1b[200~${singleLineLong}\x1b[201~`],
+        ['panel-1', '\r'],
+        ['panel-1', '\r'],
+      ]);
+
+      vi.mocked(terminalPanelManager.writeToTerminal).mockClear();
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+      let selectorOpened = false;
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => {
+        if (data !== '\r') selectorOpened = true;
+      });
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(
+        selectorOpened
+          ? `${rule}\n> [Pasted text #1 +1 lines]\n${rule}\n  Keyboard: ↑/↓ Navigate · enter Confirm · esc Cancel\n  ? for shortcuts\n`
+          : agyComposer(''),
+        'idle',
+        'agy',
+      ));
+
+      const blockedPending = registry.invoke('runpane:panels:submit', [{
+        panelId: terminalPanel.id,
+        input: 'First line\nSecond line',
+        expectReport: true,
+      }]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      const blockedResult = await blockedPending;
+
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([
+        [terminalPanel.id, '\x1b[200~First line\nSecond line\x1b[201~'],
+      ]);
+      expect(blockedResult).toMatchObject({
+        ok: false,
+        inputBytes: Buffer.byteLength('\x1b[200~First line\nSecond line\x1b[201~', 'utf8'),
+        blocked: { kind: 'composer-unknown' },
+      });
+      expect(services.expectedReportTracker?.expectation(terminalPanel.id)).toBeUndefined();
+
+      vi.mocked(terminalPanelManager.writeToTerminal).mockClear();
+      let exitedMidPaste = false;
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockImplementation(() => (
+        exitedMidPaste ? { name: 'zsh', isShell: true } : { name: 'agy', isShell: false }
+      ));
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => {
+        if (data !== '\r') exitedMidPaste = true;
+      });
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(
+        exitedMidPaste ? '$ ' : agyComposer(''),
+        'idle',
+        exitedMidPaste ? undefined : 'agy',
+      ));
+
+      const notifyPending = expect(submitOnlyToAgent(terminalPanel.id, () => registry.invoke('runpane:panels:submit', [{
+        panelId: terminalPanel.id,
+        input: 'First line\nSecond line',
+        expectReport: false,
+      }]))).rejects.toMatchObject({ code: 'ERR_NOTIFY_TAB_NOT_AGENT' });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await notifyPending;
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([
+        [terminalPanel.id, '\x1b[200~First line\nSecond line\x1b[201~'],
+      ]);
     });
 
     it('types short single-line text without a paste even when the agent accepts one', async () => {
