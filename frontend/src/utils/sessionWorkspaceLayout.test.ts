@@ -256,6 +256,12 @@ describe('resizeSessionSplit', () => {
     const next = resizeSessionSplit(layout, 'x', [0.7, 0.3]);
     expect(requireSplit(next.root).sizes).toEqual([0.7, 0.3]);
   });
+
+  it('drops sizes from a drag that ended while a tile was removed (#1731 review F-1)', () => {
+    // The split had three tiles when the drag started; another client archived one before it ended.
+    const layout = layoutOf(split('root', 'column', [tile('t0', 's0'), split('x', 'row', [tile('t1', 's1'), tile('t2', 's2')])]));
+    expect(resizeSessionSplit(layout, 'x', [0.2, 0.5, 0.3])).toBe(layout);
+  });
 });
 
 // ---------------------------------------------------------------------------

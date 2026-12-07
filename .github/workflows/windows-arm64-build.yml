@@ -15,6 +15,7 @@ on:
       - 'pnpm-workspace.yaml'
       - '.npmrc'
       - '.github/workflows/windows-arm64-build.yml'
+      - '.github/actions/setup-pnpm/**'
   workflow_dispatch:
 
 # A new push to a PR cancels that PR's in-flight build. A manual run gets its

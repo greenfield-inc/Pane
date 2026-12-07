@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { COMPACT_HEADLINE_MAX, COMPACT_SHORT_MAX, COMPACT_SUBHEAD_MAX } from '../../../shared/approvalCompact';
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
 import { APPROVALS_RULES, APPROVALS_RULES_POINTER } from './approvalsRules';
 import { buildPaneHomeSkill } from './paneHomeSkill';
@@ -90,6 +91,36 @@ describe('Pane approvals rules: one text everywhere an agent learns to ask (D-34
       expect(text, where).toContain("Claude's own card (AskUserQuestion)");
       expect(text, where).toContain('approval card');
       expectNoAskUserQuestionInstruction(text, where);
+    }
+  });
+
+  it('teaches the phone text with the limits Pane enforces and the never list (compact-copy C2)', () => {
+    for (const text of [
+      `--headline\`, up to ${COMPACT_HEADLINE_MAX} characters`,
+      `--subhead\`, up to ${COMPACT_SUBHEAD_MAX}:`,
+      `\`short\`, up to ${COMPACT_SHORT_MAX}`,
+      '"compact": {"headline": "…", "subhead": "…"}',
+      '{"label": "…", "short": "…"}',
+      'not `ui info`',
+      'Never put a Q-number, #123, a commit hash, a file path or a secret',
+    ]) expect(APPROVALS_RULES).toContain(text);
+  });
+
+  it('gives the notify tool one good and one bad headline, and the worker its needs_you.compact', () => {
+    const notes = RUNPANE_CONTRACT.agentContext.commands.notify.notes.join('\n');
+    expect(notes).toContain('--headline "Merge the desktop launch animation?"');
+    expect(notes).toContain('not --headline "Q-13 Merge #1848?"');
+    const skill = buildPaneHomeSkill();
+    expect(skill).toContain('`compact` (`{"headline": "…", "subhead": "…"}`)');
+  });
+
+  it('tells the orchestrator to give a relayed worker question a headline', async () => {
+    const manager = new SkillCacheManager();
+    await manager.ensurePaneChatGuide();
+    const guide = await read(path.join(bundle, 'pane-orchestration', 'SKILL.md'));
+    const generated = await read(manager.claudePaneOrchestratorSkillPath);
+    for (const [where, text] of [['pane-orchestration/SKILL.md', guide], ['pane-orchestrator skill', generated]] as const) {
+      expect(text.replace(/\s+/g, ' '), where).toContain('A relayed question gets a headline');
     }
   });
 

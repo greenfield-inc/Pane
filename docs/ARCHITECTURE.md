@@ -40,10 +40,16 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   desktop window shows on its first frame, the launch outline that an inline
   script in `index.html` draws before any app code loads: the title bar,
   sidebar and, when launch reopens a chat, that chat's message box, which the
-  chat takes over as it mounts (`frontend/src/utils/launchOutline.ts`).
+  chat takes over as it mounts (`frontend/src/utils/launchOutline.ts`). On
+  the first launch after install, main makes the window the launch
+  animation's dark instead, and the animation plays over the app while it
+  loads, drawn in a worker so loading can't stall it
+  (`frontend/src/launchIntro/`, `main/src/services/launchIntro.ts`).
 - **Daemon** (`main/src/daemon`) serves the command registry over a local
   socket (a `pane-daemon-*` directory under the system temp directory, or a
-  named pipe on Windows). The `runpane` CLI talks to it. For Remote Pane it also
+  named pipe on Windows). The `runpane` CLI talks to it. If something deletes
+  the socket or its directory while Pane runs, Pane re-creates both within
+  5 s (`PANE_DAEMON_SOCKET_CHECK_INTERVAL_MS` in `server.ts`). For Remote Pane it also
   serves HTTP and SSE (`httpApiServer.ts`), and the same server, behind
   `tailscale serve` on port 8443, gives your other machines `runpane workspace`
   and codeless desktop remote mode (`workspaceHost.ts`,
@@ -73,7 +79,10 @@ change how panels show, hide or refresh.
 
 Agent status (working, idle, blocked) is derived in
 `main/src/services/agentStatus/`, from each tab's screen or from the program's
-own OSC 7501 reports ([PROGRAM_STATUS.md](PROGRAM_STATUS.md)).
+own OSC 7501 reports ([PROGRAM_STATUS.md](PROGRAM_STATUS.md)). A program in a
+plain terminal can report the command that resumes it after a restart
+(OSC 7577, `main/src/services/programResume/`,
+[PROGRAM_RESUME.md](PROGRAM_RESUME.md)).
 
 ## File previews
 
@@ -158,7 +167,9 @@ Preview components never enter the editable auto-save path, even on errors.
   Electron's `original-fs` and job-level busy retries. There are no detached
   deletion helpers or timed-out deletions left running. Failed jobs remain
   visible through ArchiveProgress; interrupted scripts require explicit skip
-  on retry. Create/remove and pool background mutations share FIFO repository
+  on retry. Completed rows can be dismissed one by one or cleared together
+  (`archive:dismiss-completed`); that deletes only finished job rows, never
+  failed or unfinished ones, and leaves the archived Pane and its branch alone. Create/remove and pool background mutations share FIFO repository
   admission with no waiter timeout; archive scripts and purge run outside it.
   Known process trees are captured before committing intent. Teardown preserves
   PTY retirement cleanup, escalates freshly matched process identities, and
@@ -167,6 +178,8 @@ Preview components never enter the editable auto-save path, even on errors.
   Process-table reads are confined to archive preparation/teardown/retry, each
   subprocess bounded to five seconds. Windows uses kernel start times and
   pinned process handles; POSIX revalidates start times before individual signals.
+  On Linux a start time is the boot id and start ticks from `/proc/<pid>/stat`,
+  since `ps` lstart moves when the clock is stepped; macOS compares lstart.
   Create/remove also check the cleanup path guard;
   Restore is blocked until cleanup completes. Quarantine lives under
   `<git-common-dir>/pane-archive-cleanup`, separate from legacy trash sweeps.
@@ -256,17 +269,23 @@ Notes tab.
 | Chat tabs (ACP agents without a terminal) | `main/src/services/chatTabs/`, `main/src/ipc/chatTabs.ts`, `frontend/src/components/chatTab/` | [CHAT_TABS.md](CHAT_TABS.md) |
 | Machine health (disk, memory, cleanup, Resources) | `main/src/services/machineHealth/`, `main/src/ipc/resourceMonitor.ts`, `frontend/src/components/machineHealth/` | [MACHINE_HEALTH.md](MACHINE_HEALTH.md) |
 | Autopilot (experimental agent above every Session) | `main/src/services/autopilot/`, `main/src/ipc/autopilot.ts`, `frontend/src/components/autopilot/` | [AUTOPILOT.md](AUTOPILOT.md) |
+| Game controllers | `shared/controller/` (profiles, interpreter, bindings, geometry), `frontend/src/controller/` (Gamepad API adapter, focus ring, overlays, dictation), `native/modules/pane-controller` and `native/src/features/controller/` (phone input, dispatcher, focus ring) | [CONTROLLERS.md](CONTROLLERS.md) |
 | Renderer updates | IPC events in `main/src/events.ts` | [STATE_MANAGEMENT.md](STATE_MANAGEMENT.md) |
 | Timestamps | `main/src/utils/timestampUtils.ts` | [TIMESTAMP_HANDLING.md](TIMESTAMP_HANDLING.md) |
 | Pane Chat and orchestration sessions | `paneChatManager.ts`, `skillCacheManager.ts`, `paneChatBundle/` | [SESSIONS.md](SESSIONS.md) |
+| To-dos (the work list, its supervisor and load gate) | `main/src/services/todos/` (store, status, supervisor rules, load gate, the lines Pane types), `main/src/database/todosSchema.ts`, `main/src/ipc/todos.ts` (app channels and `runpane todos`), `shared/types/todos.ts`, `frontend/src/components/todos/` | [TODOS.md](TODOS.md) |
+| Agent-to-agent messages (M-n ids, `runpane reply`, `--await-reply` as a read-only watch) | `main/src/services/agentMessages/` (store, service, host, the lines Pane adds), `main/src/database/agentMessagesSchema.ts`, `main/src/ipc/agentMessages.ts`, the hook in `runpane:panels:submit` (`main/src/ipc/runpane.ts`), `shared/types/agentMessages.ts` | [AGENT_MESSAGES.md](AGENT_MESSAGES.md) |
 | Loops (scheduled tasks) | `main/src/services/loops/`, `main/src/ipc/loops.ts`, `shared/types/loop.ts` | [LOOPS.md](LOOPS.md) |
 | Approvals / Pane Notify (agent questions) | One saved list per machine, the `approvals` table in `sessions.db` (each item filed under its Session, Session-inbox items included), floating strip and round windows, tray icon in `main/src/services/notify/`; the in-Pane Approvals screen in `frontend/src/components/approvals/`; `main/src/ipc/notify.ts`, `shared/types/notify.ts`; the floating windows load `frontend/notify.html`. Desktops (one slot per saved machine, fed by `main/src/services/machineConnections.ts`) and phones read each host's queue over `notify:remote-snapshot`, `notify:remote-command` and the `notify:shared-changed` event; phone alerts go through `main/src/daemon/mobilePushSender.ts` | [PANE_NOTIFY.md](PANE_NOTIFY.md) |
 | Machine connections | `main/src/services/machineConnections.ts` holds the desktop's one connection to each saved machine; key and Pane secret sharing and the shared Approvals switch (`sharedCredentialSync.ts`) and the renderer use it; the sidebar's All machines view (`frontend/src/stores/allMachinesStore.ts`, `frontend/src/components/machines/AllMachinesSidebar.tsx`) reads every machine through it and re-reads one machine when its events arrive; its arrangement (row order and open rows) is a preference on the viewing computer (`sidebar_all_machines_layout`), never written to a machine it shows. Each host adds a `repository` identity (origin remote, normalised; `main/src/services/repositoryIdentity.ts`, read from git once per project path) to the projects in `sessions:get-all-with-projects`, and the view merges projects by it. A host's Pane order is the `sessions.display_order` column read highest first (`shared/utils/paneOrder.ts`), so Panes created before any arranging list newest first; `sessions:get-all-with-projects` serves Panes in that order. `main/src/ipc/machineConnections.ts` and `shared/types/machineConnections.ts` give the renderer `machines:list`, `machines:read` (list reads), `machines:run` (a short command list) and `machines:retry`, and push `machines:event` (events tagged with their machine, never terminal output) to windows that subscribe. This computer is the machine `local` | |
+| Host snapshots | `main/src/services/sessionSnapshots.ts` keeps a revision for each unarchived chat Session. It is one of the event sinks, so it hears changes to the Session's record, tabs, layout and chat, and it sends `session-snapshot:changed` at most once a second per Session. It answers `orchestration-sessions:snapshots` for the owner's other machines with the summary record and tabs cut to the Read only projection (`readableCopy` in `daemon/accessLevel.ts`), the layout and the newest 30 messages, built when read (`sessionSnapshotSources.ts`) without creating a tab or starting an agent (docs/SESSIONS.md). | |
+| Desktop mirror | `main/src/services/machineMirror.ts` keeps this computer's copy of each of the owner's other machines' snapshots, fed through `MachineConnections` (a read on connect and resync, and after notices batched for 250 ms). Each machine's copy is saved in `<PANE_DIR>/machine-mirror/<machine id>/`: an `index.json` and one file per Session (0600), capped at 25 MB. Main holds the indexes and the 30 Sessions read most recently; the rest load from their files. Only machines marked the person's own are copied: a Tailscale owner that is this computer's login, or **This is my computer** in Settings. The renderer reads it through `main/src/ipc/machineMirror.ts` (`machine-mirror:list`, `machine-mirror:session`, and `machine-mirror:changed` pushed to subscribed windows); `frontend/src/stores/machineMirrorStore.ts` and `frontend/src/stores/remoteSessionView.ts` show another machine's Session under the sidebar cursor, read-only, keyed by machine and Session, and `machine-chat:follow` passes on only the shown chat's events from `MachineConnections` (`followChat`), never on `machines:event` | [SESSIONS.md](SESSIONS.md) |
 | SSH hosts view | `sshConfigHosts.ts`, `ipc/sshHosts.ts`, `SshView.tsx` | [SSH_HOSTS.md](SSH_HOSTS.md) |
 | `runpane` CLI contract | `contracts/runpane/` | [RUNPANE_CLI_CONTRACT.md](RUNPANE_CLI_CONTRACT.md) |
 | Analytics | `analyticsManager.ts`, `frontend/src/services/posthog.ts` | [ANALYTICS_INVARIANTS.md](ANALYTICS_INVARIANTS.md) |
-| Themes | `frontend/src/styles/tokens/colors.css` | [APPEARANCE.md](APPEARANCE.md), [scripts/README.md](../scripts/README.md) |
+| Themes | `frontend/src/styles/tokens/colors.css` (authored); `shared/theme/themeCatalog.ts` (the list, labels, families, corners); `shared/theme/generatedThemePalettes.ts` (resolved colours, generated) | [APPEARANCE.md](APPEARANCE.md), [scripts/README.md](../scripts/README.md) |
 | Background checks (pause while nobody looks) | `main/src/services/backgroundActivity.ts` decides when Pane is away: nobody looking (no phone, remote desktop or glasses stream open, which a saved machine's Notify stream does not count as, and the screen locked or the window off screen) while the Settings › General › Power profile's condition holds (Balanced: locked, asleep or Low Power Mode; Battery saver: also on battery; Performance: never). While away, port reads (`listeningPorts.ts`) and usage indexing (`main/src/services/usage/`) pause and catch up on return; nothing an agent, Approvals or a phone push needs depends on it | |
+| Ports list (listening ports and what they serve) | `main/src/services/listeningPorts.ts` reads the socket table (`ss`, `lsof`, `netstat`) and sends `HEAD /` to each new listener to label it `web` or `tcp`, skipping one-shot relays such as `nc`. Settings › General › Ports turns that probe off (`portProbesEnabled`) or keeps it off ports and ranges such as `5173, 9000-9100` (`portProbeExcludedPorts`, parsed by `shared/types/portProbes.ts`); an unprobed listener is still listed, as `tcp` with `unprobed`, and nothing connects to it. A list in config.json that does not parse turns every probe off and logs why | |
 | Usage and cost | `main/src/services/usage/` | [usage/README.md](../main/src/services/usage/README.md) |
 | Mobile companion | `mobile/` | [NATIVE_MOBILE.md](NATIVE_MOBILE.md) |
 
@@ -276,6 +295,22 @@ Notes tab.
   `CommandExecutor` (`main/src/utils/`). Await results through IPC and the
   lifecycle callers, drop results from stopped or replaced watchers, and
   serialize Spotlight checkouts with restoration.
+- On Windows, a file in a repository must never run because of its name.
+  Windows looks for a program named without a folder (`git`, `pnpm`,
+  `cmd.exe`) in the working folder before the PATH, and Pane's working
+  folders are repositories. `CommandExecutor` therefore finds every program on
+  the PATH (never in the working folder or its repository) and starts it by
+  full path, and runs command lines under `%SystemRoot%\System32\cmd.exe`.
+  Code that starts a program itself, with `spawn`, `execFile` or a PTY, names
+  it with `main/src/utils/windowsProgram.ts`: `windowsProgramToStart` for a
+  program and its arguments (it returns the name unchanged on macOS and
+  Linux), and `windowsCommandShell` or `windowsShellCommand` for a `cmd`
+  line. Those two always answer for Windows, so call them only inside a
+  `process.platform === 'win32'` branch. A line the person wrote (a run
+  script) is passed with `localPrograms`, so a script of the project's own
+  still runs. `NoDefaultCurrentDirectoryInExePath` is only the fallback:
+  everything a command starts inherits it, and an install's own scripts must
+  see an ordinary environment.
 - For git status in WSL, watch from inside the distro: prefer `inotifywait`.
   Without it, Pane polls `git status` in the distro every five seconds while
   focused. Don't add Windows-side recursive watchers over `\\wsl.localhost` or

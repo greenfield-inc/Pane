@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
-import { installElectronApiMock } from './electronApiMock';
+import { gotoApp, installElectronApiMock } from './electronApiMock';
 import type { ComputerRoute, RemoteComputer } from '../shared/types/remoteComputers';
 
 type SettingsMock = {
@@ -18,7 +18,7 @@ type SettingsMock = {
 
 async function bootSettings(page: Page, options: Parameters<typeof installElectronApiMock>[1] = {}) {
   await installElectronApiMock(page, options);
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await gotoApp(page);
   await expect(page.locator('[data-testid="sidebar"]').first()).toBeVisible({ timeout: 10_000 });
 
   const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
@@ -138,7 +138,7 @@ test.describe('Settings', () => {
       initialTerminalStates: { [panel.id]: { scrollbackBuffer: 'ready\r\n' } },
       activeProjectId: project.id,
     });
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await gotoApp(page);
     await page.getByRole('button', { name: /^Expand project Terminal font fixture$/ }).click();
     await page.getByRole('button', { name: session.name, exact: true }).click();
     await expect(page.locator('.xterm-screen')).toHaveCount(1, { timeout: 15_000 });
@@ -175,11 +175,12 @@ test.describe('Settings', () => {
 
     await page.getByRole('button', { name: 'AI & Agents', exact: true }).click();
     const agentChoices = page.getByRole('radiogroup', { name: 'Default Pane Chat agent' });
-    await expect(agentChoices.getByRole('radio')).toHaveCount(4);
+    await expect(agentChoices.getByRole('radio')).toHaveCount(5);
     await expect(agentChoices.getByRole('radio', { name: 'Claude', exact: true })).toBeVisible();
     await expect(agentChoices.getByRole('radio', { name: 'Codex', exact: true })).toBeVisible();
     await expect(agentChoices.getByRole('radio', { name: 'OpenCode', exact: true })).toBeVisible();
     await expect(agentChoices.getByRole('radio', { name: 'Pi', exact: true })).toBeVisible();
+    await expect(agentChoices.getByRole('radio', { name: 'Antigravity', exact: true })).toBeVisible();
     await expect(agentChoices.getByRole('radio', { name: 'Cursor' })).toHaveCount(0);
   });
 
@@ -240,7 +241,7 @@ test.describe('Settings', () => {
 
   test('opens Keyboard Shortcuts with the two-step key ⌘K ⌘S (D-250)', async ({ page }) => {
     await installElectronApiMock(page);
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await gotoApp(page);
     await expect(page.locator('[data-testid="sidebar"]').first()).toBeVisible({ timeout: 10_000 });
 
     await page.keyboard.press('ControlOrMeta+k');
@@ -781,6 +782,30 @@ test.describe('Settings', () => {
 
       await row.getByRole('button', { name: 'Add route' }).click();
       await expect(page.getByRole('dialog', { name: 'Add a device' }).getByRole('tab', { name: 'Computer' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    test('"This is my computer" says whether a computer\'s chats are kept here, and wins over Tailscale until reset', async ({ page }) => {
+      const content = await openRemoteAccess(page);
+      const row = content.getByTestId('machine-Build Box');
+      await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+      const mine = row.getByRole('switch', { name: 'This is my computer' });
+      await expect(row.getByTestId('computer-mine')).toContainText('Not on your Tailscale login, so its chats are never kept here.');
+
+      await mine.click();
+      await expect(row.getByTestId('computer-mine')).toContainText('you turned it on, so its chats are kept here');
+      await row.getByRole('button', { name: 'Use Tailscale' }).click();
+      await expect(row.getByTestId('computer-mine')).toContainText('Not on your Tailscale login');
+      // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+      const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getInvokeCalls('computers:set-mine'));
+      expect(calls.map((call) => call.args)).toEqual([[{ computerId: 'build-box', mine: true }], [{ computerId: 'build-box', mine: null }]]);
+    });
+
+    test('with Tailscale signed out here, "This is my computer" says Pane can\'t tell, not that the computer is someone else\'s', async ({ page }) => {
+      const content = await openRemoteAccess(page, { tailnetMachines: { ok: false, reason: 'Tailscale is signed out', fix: 'Open Tailscale and sign in.' } });
+      const row = content.getByTestId('machine-Build Box');
+      await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+      await expect(row.getByTestId('computer-mine')).toContainText("Tailscale is signed out here, so Pane can't tell if this computer is yours");
+      await expect(row.getByTestId('computer-mine')).not.toContainText('Not on your Tailscale login');
     });
 
     test('with Tailscale signed out here, a computer reached only over Tailscale asks for a link', async ({ page }) => {

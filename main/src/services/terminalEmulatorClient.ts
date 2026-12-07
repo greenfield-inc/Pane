@@ -20,6 +20,8 @@ export class TerminalEmulatorHostConnection {
   private readonly pending = new Map<number, (reply: Reply) => void>();
   private readonly stateListeners = new Map<number, (state: ScreenState) => void>();
   private readonly queryListeners = new Map<number, () => void>();
+  private readonly consoleQueryListeners = new Map<number, (answer: string) => void>();
+  private readonly resumeListeners = new Map<number, (body: string) => void>();
 
   constructor(private readonly host: EmulatorHost) {
     host.on('message', (message) => this.onMessage(message));
@@ -39,10 +41,19 @@ export class TerminalEmulatorHostConnection {
     return new RemoteTerminalEmulator(this, cols, rows);
   }
 
-  register(cols: number, rows: number, onState: (state: ScreenState) => void, onProgramStatusQuery: () => void): number {
+  register(
+    cols: number,
+    rows: number,
+    onState: (state: ScreenState) => void,
+    onProgramStatusQuery: () => void,
+    onProgramResume: (body: string) => void,
+    onConsoleQuery: (answer: string) => void,
+  ): number {
     const id = this.nextId++;
     this.stateListeners.set(id, onState);
     this.queryListeners.set(id, onProgramStatusQuery);
+    this.consoleQueryListeners.set(id, onConsoleQuery);
+    this.resumeListeners.set(id, onProgramResume);
     this.post({ op: 'create', id, cols, rows });
     return id;
   }
@@ -72,6 +83,8 @@ export class TerminalEmulatorHostConnection {
   release(id: number): Promise<RestoreSnapshot | null> {
     this.stateListeners.delete(id);
     this.queryListeners.delete(id);
+    this.consoleQueryListeners.delete(id);
+    this.resumeListeners.delete(id);
     // SAFETY: the host answers 'dispose' with a RestoreSnapshot (or null).
     return this.request({ op: 'dispose', id }) as Promise<RestoreSnapshot | null>;
   }
@@ -94,6 +107,14 @@ export class TerminalEmulatorHostConnection {
       this.queryListeners.get(message.id)?.();
       return;
     }
+    if (message.op === 'consoleQuery') {
+      this.consoleQueryListeners.get(message.id)?.(message.answer);
+      return;
+    }
+    if (message.op === 'programResume') {
+      this.resumeListeners.get(message.id)?.(message.body);
+      return;
+    }
     this.pending.get(message.req)?.(message.op === 'scrollbackReply' ? message.text : message.state);
     this.pending.delete(message.req);
   }
@@ -105,6 +126,8 @@ export class TerminalEmulatorHostConnection {
     this.pending.clear();
     this.stateListeners.clear();
     this.queryListeners.clear();
+    this.consoleQueryListeners.clear();
+    this.resumeListeners.clear();
   }
 }
 
@@ -131,15 +154,30 @@ export class RemoteTerminalEmulator {
   private final: Promise<RestoreSnapshot | null> | null = null;
   /** Answers a program's `OSC 7501 ; ? ST` feature-detection query. */
   onProgramStatusQuery: (() => void) | undefined;
+  /**
+   * Receives this terminal's answer to each device-attributes, device-status
+   * and cursor-position request, in the order the terminal printed them.
+   */
+  onConsoleQuery: ((answer: string) => void) | undefined;
+  /** Receives the body of each OSC 7577 resume report the terminal printed. */
+  onProgramResumeReport: ((body: string) => void) | undefined;
 
   constructor(private readonly host: TerminalEmulatorHostConnection, cols: number, rows: number) {
     this.id = host.register(cols, rows, (state) => {
       this.cached = state;
-    }, () => this.onProgramStatusQuery?.());
+    }, () => this.onProgramStatusQuery?.(), (body) => this.onProgramResumeReport?.(body), (answer) => this.onConsoleQuery?.(answer));
   }
 
   get state(): ScreenState {
     return this.cached;
+  }
+
+  /**
+   * False once the model is gone: disposed, or its host died. Nothing then
+   * reaches `onProgramStatusQuery`, `onConsoleQuery` or `onProgramResumeReport`.
+   */
+  get isLive(): boolean {
+    return !this.final && !this.host.isClosed;
   }
 
   write(data: string): void {

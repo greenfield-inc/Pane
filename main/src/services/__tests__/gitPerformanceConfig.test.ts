@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -73,6 +73,53 @@ describe('ensureFastGitConfig', () => {
     await ensureFastGitConfig(cwd, new CommandRunner({ path: cwd }));
 
     expect(localConfig(cwd, 'feature.manyFiles')).toBeUndefined();
+  });
+});
+
+describe('core.longpaths', () => {
+  it.runIf(process.platform === 'win32')('is turned on for the repository on Windows, so deep node_modules paths check out and remove', async () => {
+    useGlobalConfig('');
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    const cwd = repository();
+
+    await ensureFastGitConfig(cwd, new CommandRunner({ path: cwd }));
+
+    expect(localConfig(cwd, 'core.longpaths')).toBe('true');
+  });
+
+  it.runIf(process.platform === 'win32')('keeps a value the user chose', async () => {
+    useGlobalConfig('[core]\n\tlongpaths = false\n');
+    const cwd = repository();
+
+    await ensureFastGitConfig(cwd, new CommandRunner({ path: cwd }));
+
+    expect(localConfig(cwd, 'core.longpaths')).toBeUndefined();
+  });
+
+  it.runIf(process.platform !== 'win32')('is left alone where git has no path limit', async () => {
+    const cwd = repository();
+
+    await ensureFastGitConfig(cwd, new CommandRunner({ path: cwd }));
+
+    expect(localConfig(cwd, 'core.longpaths')).toBeUndefined();
+  });
+
+  it.runIf(process.platform === 'win32')('lets git remove a worktree whose files sit past 260 characters, even in an unconfigured repository', async () => {
+    useGlobalConfig('');
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    const cwd = repository();
+    git(cwd, '-c', 'user.name=Pane', '-c', 'user.email=pane@example.test', 'commit', '-q', '--allow-empty', '-m', 'base');
+    const worktree = join(temporaryDirectory(), 'worktree');
+    git(cwd, 'worktree', 'add', '-q', worktree);
+    const deep = join(worktree, 'node_modules', '.pnpm', ...Array.from({ length: 6 }, (_, index) => `${'long-package-name-'.repeat(2)}${index}`), 'node_modules');
+    mkdirSync(deep, { recursive: true });
+    const file = join(deep, 'index.js');
+    writeFileSync(file, 'module.exports = 1;\n');
+    expect(file.length).toBeGreaterThan(260);
+
+    await forceRemoveWorktree(worktree, cwd, new CommandRunner({ path: cwd }));
+
+    expect(existsSync(worktree)).toBe(false);
   });
 });
 

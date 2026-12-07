@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A System widget's surface: Material You's widget colour (the wallpaper's on Android 12 and later,
+  Glance's fixed colour before that; light or dark with the phone's theme), let through at 90% so
+  the wallpaper shows a little. Android does not blur what is behind a widget.
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+  <item android:alpha="0.9" android:color="@color/glance_colorWidgetBackground" />
+</selector>

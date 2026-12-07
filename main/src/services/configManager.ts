@@ -5,6 +5,7 @@ import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';
 import { DEFAULT_BACKGROUND_ACTIVITY } from '../../../shared/types/backgroundActivity';
+import { DEFAULT_PORT_PROBES_ENABLED, parsePortRanges } from '../../../shared/types/portProbes';
 import { createDefaultRemoteDaemonConfig, needsComputersConversion, normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import { customLinkSchema, type CustomLink } from '../../../shared/types/customLinks';
 import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
@@ -19,7 +20,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
-import { restampCardsOn, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import { restampCardsOn, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
 import {
   boundary,
   decodeBoundary,
@@ -164,6 +165,7 @@ export class ConfigManager extends EventEmitter {
       runScript: undefined,
       ...DEFAULT_APPEARANCE,
       highContrast: false,
+      reduceTransparency: false,
       terminalFontFamily: 'Geist Mono',
       terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
       terminalPowerMode: 'performance',
@@ -174,11 +176,15 @@ export class ConfigManager extends EventEmitter {
       chatTabsEnabled: true,
       autopilotEnabled: false,
       notesEnabled: false,
+      todosEnabled: false,
+      sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
       keepAwakeWhilePluggedIn: false,
       keepAwakeOnBattery: false,
       backgroundActivity: DEFAULT_BACKGROUND_ACTIVITY,
+      portProbesEnabled: DEFAULT_PORT_PROBES_ENABLED,
+      portProbeExcludedPorts: '',
       resumePausedOnOpen: false,
       autoPauseEnabled: true,
       autoPauseAfterHours: DEFAULT_AUTO_PAUSE_HOURS,
@@ -211,6 +217,7 @@ export class ConfigManager extends EventEmitter {
       remoteDaemon: createDefaultRemoteDaemonConfig(),
       keyboardShortcutsEnabled: true,
       commandPaletteShortcutEnabled: true,
+      arrowKeysOpenSessions: true,
       // A fresh install starts on the VS Code keymap, so it has nothing to be told.
       keymapNotice: 'seen',
       terminalShortcuts: [
@@ -414,6 +421,11 @@ export class ConfigManager extends EventEmitter {
       this.config.notifyCardsOnChangedAt = cardsOnRestamped;
       shouldPersistMigration = true;
     }
+    const healthRestamped = lastRead ? restampHealthNotifications(lastRead, this.config) : null;
+    if (healthRestamped !== null) {
+      this.config.machineHealthNotificationsChangedAt = healthRestamped;
+      shouldPersistMigration = true;
+    }
     // A config from before install ids keeps the id this run created (the defaults' or the last read's).
     if (!loadedConfig.machineId) shouldPersistMigration = true;
     // A config from before computers (D-51) saves its converted computers; the old entries stay beside them.
@@ -564,6 +576,8 @@ export class ConfigManager extends EventEmitter {
 
   async updateConfig(updates: Partial<AppConfig>): Promise<AppConfig> {
     if (updates.defaultSessionResume) validateCustomCommandResume(updates.defaultSessionResume);
+    // Throws a PaneError naming the entry Settings cannot read, before anything is saved.
+    if (updates.portProbeExcludedPorts !== undefined) parsePortRanges(updates.portProbeExcludedPorts);
     for (const command of updates.customCommands ?? []) {
       if (command.resume) validateCustomCommandResume(command.resume);
     }
@@ -699,6 +713,9 @@ export class ConfigManager extends EventEmitter {
     }
     if (!('notifyCardsOnChangedAt' in rawUpdates)) {
       next.notifyCardsOnChangedAt = restampCardsOn(current, next) ?? next.notifyCardsOnChangedAt;
+    }
+    if (!('machineHealthNotificationsChangedAt' in rawUpdates)) {
+      next.machineHealthNotificationsChangedAt = restampHealthNotifications(current, next) ?? next.machineHealthNotificationsChangedAt;
     }
     this.validateAppearanceUpdate(updates);
     if (!this.applyKeyboardShortcutOverrides(next.keyboardShortcutOverrides, next)) {

@@ -1,5 +1,5 @@
 import { useState, useEffect, useId, useCallback, useRef } from 'react';
-import { Loader2, Archive, CheckCircle, AlertCircle } from 'lucide-react';
+import { Loader2, Archive, CheckCircle, AlertCircle, X } from 'lucide-react';
 import { LiveRegion } from './ui/LiveRegion';
 import type { ArchiveProgressSnapshot, ArchiveProgressTask } from '../../../shared/types/archiveProgress';
 
@@ -25,7 +25,7 @@ function getStatusText(status: ArchiveProgressTask['status']) {
     case 'running-archive-script':
       return 'Running archive script...';
     case 'removing-worktree':
-      return 'Removing worktree (this may take a while)...';
+      return 'Removing worktree (can take several minutes)...';
     case 'cleaning-artifacts':
       return 'Cleaning artifacts...';
     case 'completed':
@@ -37,12 +37,21 @@ function getStatusText(status: ArchiveProgressTask['status']) {
   }
 }
 
+function formatElapsedTime(startTime: string, endTime: string | undefined, now: number) {
+  const start = new Date(startTime).getTime();
+  const end = endTime ? new Date(endTime).getTime() : now;
+  const elapsed = Math.max(0, Math.floor((end - start) / 1000));
+  if (elapsed < 60) return `${elapsed}s`;
+  return `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`;
+}
+
 export function ArchiveProgress() {
   const taskListId = useId();
   const [progress, setProgress] = useState<ArchiveProgressSnapshot | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const failedIds = useRef<Set<string> | null>(null);
   const hasActiveTasks = (progress?.activeCount ?? 0) > 0;
 
@@ -82,6 +91,18 @@ export function ArchiveProgress() {
     }
   };
 
+  // Removes finished rows from the list only (one row, or all); the archived Pane is untouched.
+  const dismissCompleted = async (sessionId?: string) => {
+    setRetryError(null);
+    try {
+      const response = await window.electronAPI.invoke('archive:dismiss-completed', sessionId);
+      if (!response.success) setRetryError(response.error || 'Could not clear completed archive tasks');
+      await loadProgress();
+    } catch (error) {
+      setRetryError(error instanceof Error ? error.message : 'Could not clear completed archive tasks');
+    }
+  };
+
   useEffect(() => {
     void loadProgress();
     const unsubscribeProgress = window.electronAPI.events.onArchiveProgress(applyProgress);
@@ -95,10 +116,18 @@ export function ArchiveProgress() {
     };
   }, [applyProgress, loadProgress]);
 
-  // Refresh elapsed times while a job runs.
+  // Elapsed times tick here, once a second, rather than jumping when a snapshot arrives.
   useEffect(() => {
     if (!hasActiveTasks) return;
-    const interval = setInterval(() => void loadProgress(), 2000);
+    setNow(Date.now());
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [hasActiveTasks]);
+
+  // Pushes carry every change; a slow poll covers a push missed while a job runs.
+  useEffect(() => {
+    if (!hasActiveTasks) return;
+    const interval = setInterval(() => void loadProgress(), 10000);
     return () => clearInterval(interval);
   }, [hasActiveTasks, loadProgress]);
 
@@ -116,43 +145,31 @@ export function ArchiveProgress() {
     return <LiveRegion>{archiveAnnouncement}</LiveRegion>;
   }
 
-  const formatElapsedTime = (startTime: string, endTime?: string) => {
-    const start = new Date(startTime).getTime();
-    const end = endTime ? new Date(endTime).getTime() : Date.now();
-    const elapsed = Math.floor((end - start) / 1000);
-    
-    if (elapsed < 60) {
-      return `${elapsed}s`;
-    }
-    const minutes = Math.floor(elapsed / 60);
-    const seconds = elapsed % 60;
-    return `${minutes}m ${seconds}s`;
-  };
-
   return (
     <div className="border-t border-border-primary flex-shrink-0">
       <LiveRegion>{archiveAnnouncement}</LiveRegion>
       {retryError && <div role="alert" className="px-4 py-2 text-xs text-status-error">{retryError}</div>}
       <LiveRegion mode="assertive">{failedTask ? `Archive failed for ${failedTask.sessionName}: ${failedTask.error ?? 'Unknown error'}` : ''}</LiveRegion>
+      <div className="flex items-center">
       <button
         type="button"
         onClick={() => setIsExpanded(!isExpanded)}
         aria-expanded={isExpanded}
         aria-controls={taskListId}
-        className="w-full px-4 py-2 flex items-center justify-between hover:bg-surface-hover transition-colors"
+        className="flex-1 min-w-0 px-4 py-2 flex items-center justify-between hover:bg-surface-hover transition-colors"
       >
         <div className="flex items-center gap-2">
-          <Archive className={`w-3.5 h-3.5 ${hasActiveTasks ? 'text-status-info animate-pulse' : 'text-text-tertiary'}`} />
+          <Archive className={`w-3.5 h-3.5 ${hasActiveTasks ? 'text-status-info' : 'text-text-tertiary'}`} />
           <span className="text-xs text-text-tertiary">
             Archive Tasks
           </span>
           {progress.activeCount > 0 && (
-            <span className="px-1.5 py-0.5 bg-status-info/20 text-status-info-on-tint text-xs rounded-full animate-pulse">
+            <span className="px-1.5 py-0.5 bg-status-info/20 text-status-info-on-tint text-xs rounded-full tabular-nums">
               {progress.activeCount} active
             </span>
           )}
           {progress.tasks.filter(t => t.status === 'queued').length > 0 && (
-            <span className="px-1.5 py-0.5 bg-status-neutral/20 text-status-neutral text-xs rounded-full">
+            <span className="px-1.5 py-0.5 bg-status-neutral/20 text-status-neutral text-xs rounded-full tabular-nums">
               {progress.tasks.filter(t => t.status === 'queued').length} queued
             </span>
           )}
@@ -173,6 +190,16 @@ export function ArchiveProgress() {
           />
         </svg>
       </button>
+      {completedCount > 0 && (
+        <button
+          type="button"
+          onClick={() => void dismissCompleted()}
+          className="mr-3 px-2 py-1 text-xs text-text-tertiary hover:text-text-primary hover:bg-surface-hover rounded whitespace-nowrap transition-colors"
+        >
+          Clear completed
+        </button>
+      )}
+      </div>
 
       {isExpanded && (
         <div id={taskListId} className="border-t border-border-primary max-h-48 overflow-y-auto bg-surface-secondary">
@@ -183,7 +210,7 @@ export function ArchiveProgress() {
           ) : (
             <div className="divide-y divide-border-primary">
               {progress.tasks.map((task) => (
-                <div key={task.sessionId} className="px-4 py-2 space-y-1">
+                <div key={task.sessionId} className="group px-4 py-2 space-y-1">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2 flex-1 min-w-0">
                       {getStatusIcon(task.status)}
@@ -196,11 +223,25 @@ export function ArchiveProgress() {
                         </div>
                       </div>
                     </div>
-                    <span className="text-xs text-text-tertiary whitespace-nowrap">
-                      {formatElapsedTime(task.startTime, task.endTime)}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      <span className="text-xs text-text-tertiary whitespace-nowrap tabular-nums">
+                        {formatElapsedTime(task.startTime, task.endTime, now)}
+                      </span>
+                      {task.status === 'completed' && (
+                        <button
+                          type="button"
+                          aria-label={`Dismiss ${task.sessionName}`}
+                          title="Dismiss"
+                          onClick={() => void dismissCompleted(task.sessionId)}
+                          className="w-4 h-4 flex items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-xs text-text-tertiary pl-5">
+                  {/* One line for every running state, so a row keeps its height as its job moves on. */}
+                  <div className="text-xs text-text-tertiary pl-5 truncate" title={getStatusText(task.status)}>
                     {getStatusText(task.status)}
                   </div>
                   {task.error && (
@@ -210,7 +251,7 @@ export function ArchiveProgress() {
                   )}
                   {task.cleanupId && (
                     <div className="text-xs text-text-tertiary pl-5 space-y-1">
-                      {task.status !== 'completed' && <div>Archived; cleanup {task.status === 'failed' ? 'needs attention' : 'pending'}</div>}
+                      {task.status === 'failed' && <div>Archived; cleanup needs attention</div>}
                       {task.remainingPath && task.status === 'failed' && <div className="break-all select-text">{task.remainingPath}</div>}
                       {(task.attempts ?? 0) > 0 && <div>Failed attempts: {task.attempts}</div>}
                       {task.nextAttempt && task.status === 'queued' && <div>Retry scheduled for {new Date(task.nextAttempt).toLocaleTimeString()}</div>}
@@ -221,11 +262,6 @@ export function ArchiveProgress() {
                           {task.interruptedScript ? 'Retry cleanup (skip interrupted script)' : 'Retry cleanup'}
                         </button>
                       )}
-                    </div>
-                  )}
-                  {task.status === 'removing-worktree' && (
-                    <div className="text-xs text-status-warning pl-5 mt-1 italic">
-                      ⚠️ Worktree removal can take several minutes for large repositories
                     </div>
                   )}
                 </div>

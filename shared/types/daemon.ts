@@ -102,11 +102,13 @@ const daemonFrameSchema: BoundarySchema<PaneDaemonFrame> = boundary.union(
 );
 
 export const DAEMON_OWNED_CHANNEL_PREFIXES = [
+  'agent-messages:',
   'agent-usage:',
   'autopilot:',
   'folders:',
   'logs:',
   'loops:',
+  'todos:',
   'mobile:',
   'notes:',
   'mission-control:',
@@ -115,11 +117,14 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
   'agent-chat:',
   'chat-tab:',
   'devices:',
+  'browser:',
   'ports:',
   'orchestration-sessions:',
   'projects:',
   'relay:',
   'prompts:',
+  // Profile sync between your computers (T-63 PR 6).
+  'profile-sync:',
   'resource-monitor:',
   'runpane:',
   'session-import:',
@@ -135,6 +140,7 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
 export const DAEMON_OWNED_EXACT_CHANNELS = [
   'archive:get-progress',
   'archive:retry-cleanup',
+  'archive:dismiss-completed',
   'git:cancel-status-for-project',
   'git:clone-repo',
   'git:commit',
@@ -149,6 +155,10 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'credentials:shared:apply',
   'notify:switch:get',
   'notify:switch:apply',
+  // A desktop pushes, ends and lists secret leases on the machines it saved.
+  'secrets:lease:push',
+  'secrets:lease:end',
+  'secrets:lease:list',
   'git:restore',
   'git:revert',
   'permission:getPending',

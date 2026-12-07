@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
 import { promisify } from 'util';
+import { windowsProgramToStart } from '../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
 
@@ -21,7 +22,7 @@ export async function worktreePaneFolder(
   let exclude: string;
   try {
     if (!(await fs.stat(worktreePath)).isDirectory()) return undefined;
-    const { stdout } = await execFileAsync('git', ['rev-parse', '--show-toplevel', '--git-path', 'info/exclude'], { cwd: worktreePath, timeout: 10_000 });
+    const { stdout } = await execFileAsync(windowsProgramToStart('git', { cwd: worktreePath }), ['rev-parse', '--show-toplevel', '--git-path', 'info/exclude'], { cwd: worktreePath, timeout: 10_000 });
     const [topLine, excludeLine] = stdout.split(/\r?\n/u);
     if (!topLine || !excludeLine) return undefined;
     // A Session folder or other non-repo folder can sit inside a repository (a tracked home directory).

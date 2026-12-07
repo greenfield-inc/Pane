@@ -31,7 +31,7 @@ export function KeymapNotice({ onOpenKeyboardShortcuts }: KeymapNoticeProps) {
     <section
       aria-labelledby="keymap-notice-title"
       data-testid="keymap-notice"
-      className="fixed bottom-4 left-1/2 z-fixed w-[380px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg border border-border-primary bg-surface-primary p-3 text-text-primary shadow-dropdown"
+      className="fixed bottom-4 left-1/2 z-fixed w-[380px] max-w-[calc(100vw-2rem)] -translate-x-1/2 pane-glass p-3 text-text-primary"
     >
       <div className="flex items-start justify-between gap-2">
         <h2 id="keymap-notice-title" className="text-sm font-semibold">Some keys moved to match VS Code</h2>

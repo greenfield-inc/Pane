@@ -5,7 +5,8 @@ import { secureStore } from '@/auth/secureStore';
 import type { BoardTile } from './statusBoard';
 
 const TILE_KEY = 'pane.native.boardTile';
-const TILES: readonly BoardTile[] = ['all', 'needs', 'working', 'ready'];
+// A saved Ready (from before D-17) is no tile now, so Home starts on All panes.
+const TILES: readonly BoardTile[] = ['all', 'needs', 'working', 'pinned'];
 
 interface BoardTileState {
   tile: BoardTile;

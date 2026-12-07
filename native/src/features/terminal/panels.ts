@@ -40,9 +40,12 @@ const STRIP_GROUP: Record<ToolPanelType, number> = {
   device: 1,
 };
 
-/** Every tab of a pane, in strip order; each group keeps the pane's tab order. */
-export function stripPanels(panels: readonly ToolPanel[]): ToolPanel[] {
-  return [...panels].sort((a, b) => STRIP_GROUP[a.type] - STRIP_GROUP[b.type] || a.metadata.position - b.metadata.position);
+/**
+ * Every tab of a pane, in strip order; each group keeps the pane's tab order. A phone paired Read
+ * only gets terminals and chats, also from a list saved before.
+ */
+export function stripPanels(panels: readonly ToolPanel[], readOnly = false): ToolPanel[] {
+  return panels.filter(panel => !readOnly || panel.type === 'terminal' || panel.type === 'chat').sort((a, b) => STRIP_GROUP[a.type] - STRIP_GROUP[b.type] || a.metadata.position - b.metadata.position);
 }
 
 /**
@@ -56,17 +59,14 @@ export function followsHost(panel: ToolPanel): boolean {
 
 /**
  * The tab to show: the one picked on this phone while it still exists, else
- * `initialId` (an approval's asking tab), else the host's active tab when the
- * phone follows it there, else the first tab.
+ * the host's active tab when the phone follows it there, else the first tab.
  */
 export function pickPanel(
   panels: readonly ToolPanel[],
   selectedId: string | null,
   hostActiveId: string | null | undefined,
-  initialId?: string,
 ): ToolPanel | null {
   return panels.find(panel => panel.id === selectedId)
-    ?? (initialId === undefined ? undefined : panels.find(panel => panel.id === initialId))
     ?? panels.find(panel => panel.id === hostActiveId && followsHost(panel))
     ?? panels[0]
     ?? null;

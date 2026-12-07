@@ -22,7 +22,8 @@ export type ShortcutCategory =
   | 'machines'
   | 'debug'
   | 'shortcuts'
-  | 'approvals';
+  | 'approvals'
+  | 'controller';
 
 type Digit1to9 = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 type CustomSlot = '0' | '1' | '2' | '3';
@@ -45,11 +46,12 @@ export function agentTerminalShortcutId(id: ConfiguredAgentId): AgentTerminalSho
 const STATIC_SHORTCUT_IDS = [
   'open-command-palette', 'toggle-sidebar', 'open-settings', 'focus-sidebar',
   'open-shortcut-settings', 'new-session', 'new-orchestration-session', 'new-project',
+  'create-start-link',
   'cycle-tab-prev-a', 'cycle-tab-next-d', 'add-tool-terminal', 'add-tool-explorer',
   'close-active-tab', 'archive-active-session', 'split-right', 'split-down',
   'focus-group-left', 'focus-group-right', 'focus-group-up', 'focus-group-down',
   'focus-next-region', 'focus-previous-region',
-  'zoom-toggle', 'minimize-region',
+  'zoom-toggle', 'minimize-region', 'toggle-expand-tab',
   'git-commit', 'git-push', 'git-soft-reset', 'git-pull',
   'git-rebase-from-main', 'git-merge-to-main', 'cycle-session-next-0',
   'cycle-session-prev-0', 'cycle-sidebar-session-next', 'cycle-sidebar-session-prev',
@@ -64,6 +66,9 @@ const STATIC_SHORTCUT_IDS = [
   'open-machine-switcher', 'next-machine', 'previous-machine', 'toggle-all-machines',
   'show-keyboard-shortcuts', 'toggle-approvals', 'open-session-approval',
   'next-approval', 'previous-approval', 'approvals-group-by', 'send-approval',
+  'controller-focus-up', 'controller-focus-down', 'controller-focus-left', 'controller-focus-right',
+  'controller-activate', 'controller-back', 'controller-switch-column', 'dictate-hold', 'send-draft',
+  'open-key-pad', 'jump-to-bottom', 'next-needs-you', 'open-recent', 'show-controller-help',
 ] as const;
 
 export type StaticKeyboardShortcutId = typeof STATIC_SHORTCUT_IDS[number];
@@ -116,6 +121,7 @@ const APP_ENTRIES: readonly ShortcutCatalogEntry[] = [
   entry({ id: 'new-session', label: 'New Pane', category: 'session', scope: 'app', defaultChord: 'mod+n' }),
   entry({ id: 'new-orchestration-session', label: 'New Session', category: 'session', scope: 'app', defaultChord: null }),
   entry({ id: 'new-project', label: 'New Project', category: 'navigation', scope: 'app', defaultChord: 'mod+shift+n' }),
+  entry({ id: 'create-start-link', label: 'Create Open in Pane link…', category: 'tools', scope: 'app', defaultChord: null }),
   entry({ id: 'focus-session-tile-left', label: 'Focus Session Left', category: 'view', scope: 'app', defaultChord: null }),
   entry({ id: 'focus-session-tile-right', label: 'Focus Session Right', category: 'view', scope: 'app', defaultChord: null }),
   entry({ id: 'focus-session-tile-up', label: 'Focus Session Up', category: 'view', scope: 'app', defaultChord: null }),
@@ -129,6 +135,9 @@ const APP_ENTRIES: readonly ShortcutCatalogEntry[] = [
   nav({ id: 'focus-previous-region', label: 'Focus Previous Region', category: 'navigation', scope: 'app', defaultChord: 'shift+F6' }),
   nav({ id: 'zoom-toggle', label: 'Maximize or Restore Focused Region', category: 'view', scope: 'app', defaultChord: 'mod+k mod+m' }),
   nav({ id: 'minimize-region', label: 'Minimize Focused Side Region', category: 'view', scope: 'app', defaultChord: 'mod+shift+m' }),
+  // A browser tab, or a page in an approval, fills the window and back (T-161). It reaches Pane from the page itself;
+  // terminals keep Ctrl+Shift+Enter (full-screen programs and agents bind it), so it never leaves a terminal.
+  entry({ id: 'toggle-expand-tab', label: 'Expand or Collapse Tab', category: 'view', scope: 'app', defaultChord: 'mod+shift+Enter', releaseFromTerminal: false }),
   nav({ id: 'open-machine-switcher', label: 'Open Machine Switcher', category: 'machines', scope: 'app', defaultChord: 'mod+alt+o' }),
   nav({ id: 'next-machine', label: 'Next Machine', category: 'machines', scope: 'app', defaultChord: 'mod+ctrl+]', defaultChordOther: 'mod+alt+shift+]' }),
   nav({ id: 'previous-machine', label: 'Previous Machine', category: 'machines', scope: 'app', defaultChord: 'mod+ctrl+[', defaultChordOther: 'mod+alt+shift+[' }),
@@ -189,6 +198,35 @@ const SCROLL_ENTRIES: readonly ShortcutCatalogEntry[] = [
   entry({ id: 'page-focused-surface-down', label: 'Page focused surface down', category: 'view', scope: 'app', defaultChord: 'shift+PageDown' }),
 ];
 
+/**
+ * The controller scheme's commands (shared/controller/bindings.ts). All but
+ * Dictate have no default key; a keyboard user can bind any of them in
+ * Settings › Shortcuts.
+ */
+function controllerCommand(id: KeyboardShortcutId, label: string): ShortcutCatalogEntry {
+  return entry({ id, label, category: 'controller', scope: 'app', defaultChord: null });
+}
+
+const CONTROLLER_ENTRIES: readonly ShortcutCatalogEntry[] = [
+  controllerCommand('controller-focus-up', 'Move Focus Up'),
+  controllerCommand('controller-focus-down', 'Move Focus Down'),
+  controllerCommand('controller-focus-left', 'Move Focus Left'),
+  controllerCommand('controller-focus-right', 'Move Focus Right'),
+  controllerCommand('controller-activate', 'Open or Pick Focused Item'),
+  controllerCommand('controller-back', 'Back'),
+  controllerCommand('controller-switch-column', 'Switch Split Column'),
+  // VS Code's dictation key on macOS. Ctrl+Alt+<letter> is AltGr on many layouts, so Windows and
+  // Linux get a two-step key. It reaches Pane from an agent's full-screen terminal, where the mic's
+  // words go; a browser page keeps the key, since it has nowhere to put them.
+  entry({ id: 'dictate-hold', label: 'Dictate (start or stop)', category: 'controller', scope: 'app', defaultChord: 'mod+alt+v', defaultChordOther: 'mod+k mod+v', releaseInTui: true, forwardFromWebview: false }),
+  controllerCommand('send-draft', 'Send Draft'),
+  controllerCommand('open-key-pad', 'Open Key Pad'),
+  controllerCommand('jump-to-bottom', 'Jump to Bottom'),
+  controllerCommand('next-needs-you', 'Next Thing That Needs You'),
+  controllerCommand('open-recent', 'Open Recent'),
+  controllerCommand('show-controller-help', 'Show Controller Buttons'),
+];
+
 const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 const panelEntries = digits.map(digit => entry({
   id: `panel-tab-${digit}`,
@@ -222,6 +260,7 @@ export const KEYBOARD_SHORTCUT_CATALOG = [
   ...APP_ENTRIES,
   ...SESSION_ENTRIES,
   ...SCROLL_ENTRIES,
+  ...CONTROLLER_ENTRIES,
   ...panelEntries,
   ...switchEntries,
   ...customEntries,

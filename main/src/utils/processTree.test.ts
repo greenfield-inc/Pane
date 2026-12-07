@@ -1,9 +1,10 @@
-import { type ChildProcess, spawn } from 'child_process';
+import { type ChildProcess, execFile, spawn } from 'child_process';
 import { mkdtempSync, promises as fs, realpathSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { promisify } from 'util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isProcessAlive, listDescendantPids, terminateProcessTrees, waitForProcessesToExit } from './processTree';
+import { isProcessAlive, listDescendantPids, programsUnderShell, terminateProcessTrees, waitForProcessesToExit, windowsTerminateScript } from './processTree';
 
 const spawned: ChildProcess[] = [];
 const reportedChildren = new Set<number>();
@@ -75,12 +76,25 @@ async function waitForDescendants(pid: number, expected: readonly number[]): Pro
 }
 
 afterEach(async () => {
-  // One call, so teardown costs one process-table read rather than one each.
-  const roots = spawned.flatMap(child => child.pid && child.exitCode === null && child.signalCode === null ? [child.pid] : []);
-  // Keep reported children even after their parent exits and a tree walk loses them.
+  // Teardown knows every process a test started: the roots and the children
+  // they reported. It kills them by pid instead of walking the tree, because a
+  // walk costs a PowerShell process on Windows, and on a loaded runner that
+  // alone can take most of the 10 s hook timeout.
+  const exited = spawned.map(child => child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve()
+    : new Promise(resolve => child.once('exit', resolve)));
+  const roots = spawned.flatMap(child => child.pid ? [child.pid] : []);
   const pids = [...new Set([...roots, ...reportedChildren])].filter(isProcessAlive);
-  if (pids.length > 0) expect(await terminateProcessTrees(pids, { timeoutMs: 15_000 })).toEqual([]);
-  expect(pids.filter(isProcessAlive)).toEqual([]);
+  for (const pid of pids) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Exited since the check.
+    }
+  }
+  expect(await waitForProcessesToExit(pids, 5000)).toEqual([]);
+  // On Windows, a root's 'exit' fires once it has closed its handles, its cwd among them.
+  await Promise.all(exited);
   spawned.length = 0;
   reportedChildren.clear();
   for (const directory of directories.splice(0)) {
@@ -183,4 +197,44 @@ describe('terminateProcessTrees', () => {
     await expect(terminateProcessTrees([])).resolves.toEqual([]);
     await expect(terminateProcessTrees([0, -7])).resolves.toEqual([]);
   });
+});
+
+describe('programsUnderShell', () => {
+  const row = (pid: number, parentPid: number, executable: string) => ({ pid, parentPid, uid: null, executable });
+  const pane = row(1, 0, 'C:/Pane/Pane.exe');
+
+  it('lists what a shell runs, without console hosts', () => {
+    const table = [pane, row(10, 1, 'C:\\Windows\\System32\\cmd.exe'), row(11, 10, 'C:\\Windows\\System32\\conhost.exe')];
+    expect(programsUnderShell(table, 10)).toEqual([]);
+    expect(programsUnderShell([...table, row(12, 10, 'C:/tools/node.exe'), row(13, 12, 'C:/tools/git.exe')], 10)).toEqual([12, 13]);
+  });
+
+  it('counts the second bash.exe of an idle Git Bash as the shell, and whatever runs under it as programs', () => {
+    const idle = [pane, row(20, 1, 'C:/Git/bin/bash.exe'), row(21, 20, 'C:/Git/usr/bin/bash.exe')];
+    expect(programsUnderShell(idle, 20)).toEqual([]);
+    const running = [...idle, row(22, 21, 'C:/Git/usr/bin/bash.exe'), row(23, 22, 'C:/tools/node.exe')];
+    expect(programsUnderShell(running, 20)).toEqual([21, 22, 23]);
+    // One child that is another program is a program.
+    expect(programsUnderShell([pane, row(20, 1, 'C:/Git/bin/bash.exe'), row(24, 20, 'C:/tools/node.exe')], 20)).toEqual([24]);
+  });
+
+  it('refuses a table without the shell, so an unreadable table never reads as idle', () => {
+    expect(() => programsUnderShell([], 20)).toThrow('not in the process table');
+  });
+});
+
+describe.skipIf(process.platform !== 'win32')('windowsTerminateScript', () => {
+  it('leaves alone a pid that a newer process holds than the table read', async () => {
+    const child = idleProcess(temporaryDirectory());
+    if (!child.pid) throw new Error('spawn reported no pid');
+    // The table says this pid belonged to a process born yesterday: whatever
+    // holds it now is a different process that took the pid since.
+    const staleTable = `function Get-CimInstance { [pscustomobject]@{ ProcessId = ${child.pid}; ParentProcessId = 0; CreationDate = (Get-Date).AddDays(-1) } }`;
+    const script = `${staleTable}\n${windowsTerminateScript([child.pid], Date.now() + 10_000)}`;
+
+    const { stdout } = await promisify(execFile)('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 20_000, windowsHide: true });
+
+    expect(stdout.split(/\r?\n/u)).toEqual(expect.arrayContaining([`tree ${child.pid}`, `exited ${child.pid}`]));
+    expect(isProcessAlive(child.pid)).toBe(true);
+  }, 30_000);
 });

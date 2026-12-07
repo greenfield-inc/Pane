@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { decisionModel, type DecisionModel } from '@shared/autopilotDecision';
@@ -13,11 +13,12 @@ import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useNotifyShared } from '@/features/notify/hooks';
-import { useTheme } from '@/theme';
-import { Button, ErrorState, Icon, Text } from '@/ui';
+import { scaleType, useTheme } from '@/theme';
+import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { useAvoidsKeyboard } from '@/features/layout/wideLayout';
 
 import { answerBar, cardState, contextSource, itemPosition, relatedDocs, stackEntryFor, type CardState, type RelatedDoc, autopilotItems } from './autopilot';
-import { DecisionCard, useDecisionAnswer } from './DecisionCard';
+import { DecisionCard, DecisionCardSkeleton, useDecisionAnswer } from './DecisionCard';
 import { useAutopilot } from './hooks';
 
 /** Back to the chat: the screen under this one, where the chat kept its place. */
@@ -37,6 +38,7 @@ function openDoc(notifyId: string, doc: RelatedDoc) {
  * and the answer buttons fixed at the bottom. Answering goes back to the chat where you were.
  */
 export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
+  const avoidsKeyboard = useAvoidsKeyboard();
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -44,16 +46,15 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   const notify = useNotifyShared();
   const autopilot = useAutopilot();
   const item = autopilotItems(autopilot.data, notify.data?.items).find(candidate => candidate.id === notifyId);
-  const answer = useDecisionAnswer(notifyId, backToChat);
+  const answer = useDecisionAnswer(notifyId, item, backToChat);
   const model = item ? decisionModel(item) : undefined;
   const sort = useApprovalSort(state => state.sort);
   const position = itemPosition(autopilot.data, notifyId, approvalOrder(notify.data, sort));
   const entry = stackEntryFor(autopilot.data, notifyId);
 
-  let body: ReactNode;
+  let body: ReactNode = null;
   if (notify.isError) body = <ErrorState title="Couldn’t read the question" error={notify.error} onRetry={() => void notify.refetch()} />;
-  else if (!notify.data) body = <View style={styles.center}><ActivityIndicator /></View>;
-  else {
+  else if (notify.data) {
     body = (
       <ScrollView testID="autopilot-item-scroll" style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} />
@@ -71,7 +72,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   }
 
   return (
-    <KeyboardAvoidingView testID="autopilot-item-screen" behavior="padding" style={[styles.fill, { backgroundColor: colors.surface }]}>
+    <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
       <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
@@ -84,9 +85,31 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
         </View>
       </View>
       <PresenceBar />
-      <View style={styles.fill}>{body}</View>
+      <View style={styles.fill}>
+        <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
+      </View>
       {model ? <AnswerBar model={model} state={cardState(item)} answer={answer} bottom={insets.bottom} /> : null}
-    </KeyboardAvoidingView>
+    </KeyboardAvoider>
+  );
+}
+
+/** The screen's footprint before the questions load: the card, its connected row, and the two closed sections. */
+function ItemSkeleton() {
+  const theme = useTheme();
+  const { colors } = theme;
+  return (
+    <View testID="autopilot-item-skeleton" accessible accessibilityLabel="Loading the question" style={[styles.fill, styles.content]}>
+      <DecisionCardSkeleton testID="autopilot-item-card-skeleton" />
+      <Skeleton height={36} radius={theme.radius.md} />
+      {[0.4, 0.3].map(width => (
+        <View key={width} style={[styles.section, { borderColor: colors.border }]}>
+          <View style={styles.sectionHead}>
+            <View style={styles.chevronBox}><Skeleton width={10} height={14} /></View>
+            <Skeleton width={`${width * 100}%`} height={16} />
+          </View>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -178,7 +201,7 @@ function AnswerBar({ model, state, answer, bottom }: { model: DecisionModel; sta
     content = (
       <>
         <TextInput testID="autopilot-answer-text" accessibilityLabel="Your answer" placeholder="Type your answer" placeholderTextColor={colors.textMuted}
-          value={text} onChangeText={setText} multiline style={[styles.input, styles.fill, { color: colors.text, borderColor: colors.border, borderRadius: theme.radius.md }]} />
+          value={text} onChangeText={setText} multiline style={[scaleType(styles.input, theme.uiScale), styles.fill, { color: colors.text, borderColor: colors.border, borderRadius: theme.radius.md }]} />
         <Button testID="autopilot-answer-send" title="Send" loading={answer.busy} disabled={!text.trim()} onPress={() => answer.answer({ text: text.trim() })} />
       </>
     );
@@ -196,7 +219,6 @@ function AnswerBar({ model, state, answer, bottom }: { model: DecisionModel; sta
 const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   bold: { fontWeight: '600' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   bar: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 },
   back: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingRight: 8 },
   position: { flex: 1, textAlign: 'right' },

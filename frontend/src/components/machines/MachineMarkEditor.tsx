@@ -2,36 +2,36 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { Pencil } from 'lucide-react';
 import { MACHINE_COLOR_NAMES } from '../../../../shared/utils/machineColor';
 import { normalizeMarkLetters, type MachineColorName } from '../../../../shared/utils/machineMarks';
-import { useConfigStore } from '../../stores/configStore';
-import { showActionError } from '../../stores/errorStore';
 import { machineColorVar } from './MachineMark';
-import { createMarkSaver, type MarkChange } from './machineMarkSaves';
+import { saveMark } from './saveMachineMark';
 import type { MachineEntry } from '../../utils/machineList';
 
 const POPOVER_WIDTH = 268;
 const GAP = 8;
 
-// One queue for every editor: they all write the same machineMarks map.
-const queueMarkSave = createMarkSaver({
-  read: () => useConfigStore.getState().config?.machineMarks,
-  write: async (machineMarks) => { await useConfigStore.getState().updateConfig({ machineMarks }); },
-});
+type MarkedMachine = Pick<MachineEntry, 'name' | 'letters' | 'slot'>;
 
-/** Saves one machine's mark on this computer, after any save still in flight; an empty override goes back to automatic. */
-async function saveMark(key: string, change: MarkChange): Promise<void> {
-  try {
-    await queueMarkSave(key, change);
-  } catch (cause) {
-    showActionError('Could not save the machine mark', cause instanceof Error ? cause.message : 'The config file could not be written. Nothing changed; try again.');
-  }
+/** Each colour's machines among `others`, by their marks, for "Used by PM" (D-46). */
+function colorUsers(others: readonly MarkedMachine[]): Map<number, string[]> {
+  const users = new Map<number, string[]>();
+  for (const other of others) users.set(other.slot, [...(users.get(other.slot) ?? []), other.letters]);
+  return users;
 }
 
 /**
  * The switcher's pencil for one machine: a small popover that sets its letters and colour,
- * saved on this computer only (D-252), or resets both to automatic.
+ * saved on this computer only (D-252), or resets both to automatic. A colour another machine
+ * already shows is ringed and says "Used by PM" (D-46); picking it anyway is allowed, and the
+ * list settles the clash by name order (settleMachineColorSlots).
  */
-export function MachineMarkEditor({ machine }: { machine: Pick<MachineEntry, 'name' | 'letters' | 'slot' | 'markKey' | 'customMark'> }) {
+export function MachineMarkEditor({ machine, others = [] }: {
+  machine: Pick<MachineEntry, 'name' | 'letters' | 'slot' | 'markKey' | 'customMark'>;
+  /** The other machines listed, whose colours are marked as used. */
+  others?: readonly MarkedMachine[];
+}) {
   const [open, setOpen] = useState(false);
+  const used = colorUsers(others);
+  const anyUsed = [...used.keys()].some((slot) => slot !== machine.slot);
   const [letters, setLetters] = useState('');
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' });
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -134,23 +134,34 @@ export function MachineMarkEditor({ machine }: { machine: Pick<MachineEntry, 'na
             </div>
             <p id={`mark-colour-${machine.markKey}`} className="mt-3 text-[12px] font-semibold text-text-primary">Colour</p>
             <div role="radiogroup" aria-labelledby={`mark-colour-${machine.markKey}`} className="mt-2 flex items-center gap-2">
-              {MACHINE_COLOR_NAMES.map((color, slot) => (
-                <button
-                  key={color}
-                  type="button"
-                  role="radio"
-                  aria-checked={machine.slot === slot}
-                  aria-label={color}
-                  onClick={() => pickColor(color)}
-                  className="h-5 w-5 rounded-full"
-                  // The chosen colour keeps its ring after a click, which clears Tailwind rings on buttons; keyboard focus gets the theme outline.
-                  style={{
-                    backgroundColor: machineColorVar(slot),
-                    boxShadow: machine.slot === slot ? `0 0 0 2px var(--color-surface-primary), 0 0 0 3.5px ${machineColorVar(slot)}` : undefined,
-                  }}
-                />
-              ))}
+              {MACHINE_COLOR_NAMES.map((color, slot) => {
+                const chosen = machine.slot === slot;
+                const usedBy = chosen ? undefined : used.get(slot);
+                const note = usedBy && `Used by ${usedBy.join(', ')}`;
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    role="radio"
+                    aria-checked={chosen}
+                    aria-label={note ? `${color}, used by ${usedBy.join(', ')}` : color}
+                    title={note || undefined}
+                    data-used-by={usedBy?.join(' ')}
+                    onClick={() => pickColor(color)}
+                    className="h-5 w-5 rounded-full"
+                    // The chosen colour keeps its ring after a click, which clears Tailwind rings on buttons; keyboard focus gets the theme outline.
+                    // A colour another machine shows has a ring of the page colour inside it.
+                    style={{
+                      backgroundColor: machineColorVar(slot),
+                      boxShadow: chosen
+                        ? `0 0 0 2px var(--color-surface-primary), 0 0 0 3.5px ${machineColorVar(slot)}`
+                        : usedBy ? 'inset 0 0 0 2px var(--color-surface-primary), 0 0 0 1px var(--color-text-tertiary)' : undefined,
+                    }}
+                  />
+                );
+              })}
             </div>
+            {anyUsed && <p data-testid="machine-mark-used" className="mt-2 text-[12px] text-text-tertiary">Ringed: used by another machine</p>}
             <p className="mt-3 text-[12px] text-text-tertiary">Shown on this computer</p>
             <button
               type="button"

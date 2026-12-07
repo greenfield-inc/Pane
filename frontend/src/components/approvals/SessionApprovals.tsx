@@ -1,9 +1,14 @@
+import { useEffect } from 'react';
 import { Inbox } from 'lucide-react';
+import { notifyItem, selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
+import { sessionTodoMachine, sessionTodoScope, useShownHostId } from '../../stores/todosStore';
 import { openSessionApproval, useApprovalColumnStore } from '../../stores/approvalColumnStore';
+import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
 import { ApprovalColumn } from './ApprovalColumn';
 import { ApprovalOrigin } from './ApprovalOrigin';
-import { firstToOpen, readyCount } from './approvalCard';
+import { firstToOpen, readyCount, sessionApprovals, sessionColumnNext } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
+import { advanceApproval } from './approvalAdvance';
 
 /**
  * The Session header's count (P4): "Approvals 3 · 1 ready". Opens the column on the newest
@@ -62,6 +67,16 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
   const open = useApprovalColumnStore((state) => state.open[surface]);
   const close = useApprovalColumnStore((state) => state.close);
   const waiting = useSessionApprovals(sessionId);
+  const machine = sessionTodoMachine(undefined, useShownHostId());
+  const selected = useNotifyStore((state) => notifyItem(state.snapshot, open?.itemId));
+  // Its card's machine went offline, or the card is another machine's (T-51): the next card, or none.
+  const next = sessionColumnNext(selected, waiting, machine);
+  const nextId = 'open' in next ? next.open : 'close' in next ? null : undefined;
+  useEffect(() => {
+    if (nextId === undefined) return;
+    if (nextId === null) close(surface);
+    else openSessionApproval(sessionId, nextId);
+  }, [nextId, close, surface, sessionId]);
   if (!open) return null;
   return (
     <ApprovalColumn
@@ -75,8 +90,29 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
       inChat={inChat}
       focused={focused}
       renderOrigin={(item) => <ApprovalOrigin item={item} />}
-      // Send closes the column; the chat's status line names who reads the reply (P7).
-      onSent={() => close(surface)}
+      // Send moves on to the Session's next approval (T-88); after the last one the column goes,
+      // back to its "Back to …" place, and a toast says what was sent (T-156). The chat's status
+      // line still names who reads the reply (P7).
+      onSent={() => {
+        const fromId = open.itemId;
+        // The person opened another card while it was sending: leave their pick alone.
+        if (useApprovalColumnStore.getState().open[surface]?.itemId !== fromId) return;
+        // The Session's list as it is now (review S-2), with this card's place from when it was sent.
+        const items = selectNotifyItems(useNotifyStore.getState());
+        advanceApproval({
+          surface,
+          order: sessionApprovals(items, sessionId, sessionTodoScope(sessionId)).map((item) => item.id),
+          before: waiting.map((item) => item.id),
+          fromId,
+          items,
+          sent: true,
+          open: (id) => openSessionApproval(sessionId, id),
+          nothingLeft: () => {
+            onClose();
+            useApprovalSentToastStore.getState().show(fromId, () => openSessionApproval(sessionId, fromId));
+          },
+        });
+      }}
     />
   );
 }

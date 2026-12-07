@@ -9,3 +9,8 @@ export function mediaFileKind(filePath: string): 'video' | 'audio' | null {
   if (AUDIO_EXTENSIONS.has(ext)) return 'audio';
   return null;
 }
+
+/** "an audio file" or "a video file", for a line saying where one plays. */
+export function mediaFileWords(kind: 'video' | 'audio'): string {
+  return kind === 'audio' ? 'an audio file' : 'a video file';
+}

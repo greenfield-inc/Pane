@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
 import * as os from 'os';
+import { windowsCommandShell } from './windowsProgram';
 
 interface ShellInfo {
   path: string;
@@ -81,8 +82,8 @@ export class ShellDetector {
       return { path: cmdPath, name: 'cmd', args: this.getShellArgs('cmd') };
     }
 
-    // Last resort
-    return { path: 'cmd.exe', name: 'cmd', args: this.getShellArgs('cmd') };
+    // Last resort: still by full path, because a bare name is looked up in the terminal's folder first.
+    return { path: windowsCommandShell(), name: 'cmd', args: this.getShellArgs('cmd') };
   }
 
   private static findGitBash(): string | null {
@@ -186,6 +187,8 @@ export class ShellDetector {
     const pathDirs = pathEnv.split(path.delimiter);
 
     for (const dir of pathDirs) {
+      // A relative entry (".", "") would be read inside whatever folder Pane runs in.
+      if (process.platform === 'win32' && !path.isAbsolute(dir)) continue;
       const fullPath = path.join(dir, name);
       if (fs.existsSync(fullPath)) {
         try {

@@ -326,13 +326,16 @@ orchestrator tab with `runpane sessions get --session <id> --json` (the
 `panelIds` entry for its `agent`), then:
 
 ```sh
-runpane panels submit --panel <orchestrator panel> --source agent --no-expect-report --yes --json \
+runpane panels submit --panel <orchestrator panel> --source agent --for-person --no-expect-report --yes --json \
   --text "[From the person, via Autopilot] <their question or instruction, in their words>"
 runpane panels wait --panel <orchestrator panel> --for idle --timeout-ms 600000 --json
 runpane panels last-message --panel <orchestrator panel> --json
 ```
 
-Run the wait as a background command. Relay the answer in your chat, short,
+`--for-person` sends the person's words as theirs: no `runpane reply` line,
+so the orchestrator answers in its chat, where you read it. Your own messages
+(`[From Autopilot] …`) go without it and carry a reply line; their answers
+reach your tab as `reply: M-n → "…"`. Run the wait as a background command. Relay the answer in your chat, short,
 and say whose it is ("Pane Fixes' orchestrator says: ..."). Never put words
 in the person's mouth: pass on what they said, not your own instruction.
 
@@ -355,7 +358,9 @@ up and ask:
    fields: a title of about 80 characters, context as why it matters, each
    choice with what it does (`detail`) and one `recommended`, and links to
    every reference, other approvals included
-   (`{"label":"Q-12","approval":"<id|Q-n>"}`).
+   (`{"label":"Q-12","approval":"<id|Q-n>"}`). Write it to decide on its own,
+   as the pane skill's "Asking the person in Pane" says: each item named by
+   what it is, not only its id.
 3. Put it on the stack: `runpane autopilot stack push --item <its id> --json`
    (the id is in the notify call's output; `runpane autopilot waiting --json`
    lists it too).

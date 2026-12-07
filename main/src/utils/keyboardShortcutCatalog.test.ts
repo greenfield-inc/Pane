@@ -84,7 +84,7 @@ describe('keyboard shortcut catalog', () => {
 
   it('matches agent defaults and platform gates', () => {
     expect(AGENT_LAUNCH_PRESETS.map(preset => getCatalogEntry(preset.hotkeyId)?.defaultChord))
-      .toEqual(['mod+alt+3', 'mod+alt+4', 'mod+alt+5', 'mod+alt+6', 'mod+alt+shift+p']);
+      .toEqual(['mod+alt+3', 'mod+alt+4', 'mod+alt+5', 'mod+alt+6', 'mod+alt+shift+p', 'mod+alt+shift+a']);
     expect(getCatalogEntry('add-tool-terminal-cursor')?.platforms).toEqual(['darwin', 'linux', 'wsl']);
   });
 
@@ -92,21 +92,23 @@ describe('keyboard shortcut catalog', () => {
     const notReleasedFromTerminal = KEYBOARD_SHORTCUT_CATALOG
       .filter(entry => !entry.releaseFromTerminal)
       .map(entry => entry.id);
-    expect(notReleasedFromTerminal).toEqual(['send-approval', 'usage-share']);
+    expect(notReleasedFromTerminal).toEqual(['toggle-expand-tab', 'send-approval', 'usage-share']);
     const notForwarded = KEYBOARD_SHORTCUT_CATALOG.filter(entry => !entry.forwardFromWebview).map(entry => entry.id).sort();
-    expect(notForwarded).toEqual(['find-in-tab', 'find-next', 'find-previous', 'send-approval', 'show-keyboard-shortcuts', 'split-down', 'split-right', 'usage-download', 'usage-share']);
+    expect(notForwarded).toEqual(['dictate-hold', 'find-in-tab', 'find-next', 'find-previous', 'send-approval', 'show-keyboard-shortcuts', 'split-down', 'split-right', 'usage-download', 'usage-share']);
     const releasedInTui = KEYBOARD_SHORTCUT_CATALOG
       .filter(entry => entry.releaseInTui)
       .map(entry => entry.id)
       .sort();
     expect(releasedInTui).toEqual([
       'add-tool-custom-0', 'add-tool-custom-1', 'add-tool-custom-2', 'add-tool-custom-3',
-      'add-tool-explorer', 'add-tool-terminal', 'add-tool-terminal-claude',
+      'add-tool-explorer', 'add-tool-terminal', 'add-tool-terminal-agy', 'add-tool-terminal-claude',
       'add-tool-terminal-codex', 'add-tool-terminal-cursor', 'add-tool-terminal-opencode', 'add-tool-terminal-pi',
       'cycle-session-next-0', 'cycle-session-prev-0',
       // New navigation keys (D-236): they reach Pane from vim and agent interfaces.
       'cycle-sidebar-session-next', 'cycle-sidebar-session-prev',
       'cycle-tab-next-d', 'cycle-tab-prev-a',
+      // Dictate: its words go to the agent whose interface fills the terminal.
+      'dictate-hold',
       'focus-group-down', 'focus-group-left', 'focus-group-right', 'focus-group-up',
       'focus-next-region', 'focus-previous-region', 'focus-sidebar',
       'minimize-region', 'next-approval', 'next-machine', 'open-command-palette', 'open-machine-switcher',

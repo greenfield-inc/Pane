@@ -3,7 +3,6 @@ import type { AppearanceConfig, Theme, ThemeChoice } from '../../../shared/types
 import type { CustomThemeState } from '../../../shared/types/customTheme';
 
 export { THEME_CLASSES, isLightTheme } from '../../../shared/types/appearance';
-export type { Theme } from '../../../shared/types/appearance';
 
 export interface ThemeContextType {
   /** The palette on screen; the Custom theme shows as its base. */

@@ -1,10 +1,12 @@
+import { Archive, Ghost, HardDrive, MemoryStick, TrendingUp } from 'lucide-react';
 import { MACHINE_HEALTH_ASK_AGENT_CHANNEL, type MachineHealthCard } from '../../../../shared/types/machineHealth';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { runNotify } from '../../stores/notifyStore';
 
 export type HealthNotifyItem = NotifyItem & { machineHealth: MachineHealthCard };
+
+export const KIND_ICON = { disk: HardDrive, memory: MemoryStick, leak: TrendingUp, finished: Archive, leftovers: Ghost } as const;
 
 export function isHealthCard(item: NotifyItem): item is HealthNotifyItem {
   return item.machineHealth !== undefined;
@@ -34,10 +36,6 @@ export async function reviewHealthCard(item: NotifyItem): Promise<void> {
   useNavigationStore.getState().navigateToResources(item.machineId ?? 'local');
 }
 
-export function answerHealthCard(item: NotifyItem, choice: string): void {
-  runNotify({ type: 'answer', id: item.id, answer: { choice } });
-}
-
 /** A request to an agent about one machine's disk and memory. */
 export interface CleanupRequest {
   /** The machine it is about, as machine links name it: `local` or a linked machine's id. */
@@ -45,6 +43,12 @@ export interface CleanupRequest {
   machineName: string;
   prompt: string;
 }
+
+/**
+ * What main answers to Ask an agent. A host older than this desktop types into its Pane Chat and
+ * answers with no sessionId, so the window opens Pane Chat instead of a Session.
+ */
+export const askAgentReplySchema = boundary.object({ sessionId: boundary.optional(boundary.nonEmptyString) });
 
 /**
  * Hands the request to the agent of the machine's "Clean up" Session (main starts one when none is
@@ -72,9 +76,9 @@ export async function askAgentToCleanUp({ machineId, machineName, prompt }: Clea
       : `This is about the linked machine ${machineName}. Run each runpane command there as \`runpane workspace ${machineId} <command>\`. ${prompt}`;
     const { sessionId } = decodeBoundary(
       await window.electronAPI.invoke(MACHINE_HEALTH_ASK_AGENT_CHANNEL, { name: `Clean up ${machineName}`, prompt: request }),
-      boundary.object({ sessionId: boundary.nonEmptyString }),
+      askAgentReplySchema,
     );
-    await useOrchestrationSessionStore.getState().select({ sessionId });
+    if (sessionId) await useOrchestrationSessionStore.getState().select({ sessionId });
     useNavigationStore.getState().navigateToPaneChat();
   } catch (error) {
     showActionError('Could not ask an agent', error);

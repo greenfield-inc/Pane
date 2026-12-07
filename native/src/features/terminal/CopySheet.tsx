@@ -8,6 +8,7 @@ import { monoFontFamily, useTheme } from '@/theme';
 import { Button, Icon, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
+import { shareText } from '../share/share';
 
 const HISTORY_LINES = 300;
 
@@ -67,16 +68,31 @@ export function CopySheet({ visible, onClose, panelId, screenText }: CopySheetPr
     <ComposerSheet visible={visible} onClose={close} testID="copy-sheet">
       <View style={styles.header}>
         <Text variant="headline" accessibilityRole="header">Copy from terminal</Text>
-        <Pressable
-          testID="copy-all"
-          accessibilityRole="button"
-          accessibilityLabel="Copy all"
-          hitSlop={8}
-          disabled={!text}
-          onPress={() => void copy(text, 'Copied all')}
-        >
-          <Text variant="callout" tone="accent" style={styles.link}>Copy all</Text>
-        </Pressable>
+        <View style={styles.links}>
+          {/* The selection when there is one, else everything shown: out to Notes, Mail or a chat. */}
+          <Pressable
+            testID="copy-share"
+            accessibilityRole="button"
+            accessibilityLabel={selected ? 'Share selection' : 'Share all'}
+            hitSlop={8}
+            disabled={!text}
+            onPress={() => shareText({ title: 'Terminal output', text: selected || text })}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          >
+            <Text variant="callout" tone="accent" style={styles.link}>Share</Text>
+          </Pressable>
+          <Pressable
+            testID="copy-all"
+            accessibilityRole="button"
+            accessibilityLabel="Copy all"
+            hitSlop={8}
+            disabled={!text}
+            onPress={() => void copy(text, 'Copied all')}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          >
+            <Text variant="callout" tone="accent" style={styles.link}>Copy all</Text>
+          </Pressable>
+        </View>
       </View>
       <View style={[styles.output, { borderRadius: theme.radius.lg, backgroundColor: theme.terminal.background }]}>
         {/* Editable only so iOS and Android allow selecting part of it; edits are ignored. */}
@@ -128,6 +144,7 @@ export function CopySheet({ visible, onClose, panelId, screenText }: CopySheetPr
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 12 },
+  links: { flexDirection: 'row', alignItems: 'center', gap: 20 },
   link: { fontWeight: '600' },
   output: { marginHorizontal: 12, height: 260, overflow: 'hidden' },
   text: { flex: 1, padding: 12, fontSize: 12, lineHeight: 17 },

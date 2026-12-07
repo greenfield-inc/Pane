@@ -28,6 +28,11 @@ export interface PtyHostSpawnOpts {
   env: Record<string, string>;
   /** Terminal type name; defaults to `xterm-256color` in the host when omitted. */
   name?: string;
+  /**
+   * Windows: start on the ConPTY node-pty bundles, falling back to the built-in
+   * one. Only for a caller that answers `CSI c` (see `bundledConpty.ts`).
+   */
+  bundledConpty?: boolean;
 }
 
 /**
@@ -50,7 +55,9 @@ export type PtyHostRequest =
   | { id: number; method: 'pause'; args: { ptyId: string } }
   | { id: number; method: 'resume'; args: { ptyId: string } };
 
-export type PtyHostSuccessResult = { ptyId: string; pid: number } | void;
+/** `bundledConpty`: the PTY runs on the ConPTY node-pty bundles (Windows, when `bundledConpty` was asked for and it started). */
+export type PtyHostSpawnResult = { ptyId: string; pid: number; bundledConpty?: boolean };
+export type PtyHostSuccessResult = PtyHostSpawnResult | void;
 
 /**
  * Classified spawn error.
@@ -71,7 +78,7 @@ export type PtyHostSpawnError = {
  * Response to a `PtyHostRequest`, discriminated on `ok`.
  *
  * Success shape depends on the method:
- * - `spawn` resolves to `{ ptyId: string; pid: number }`.
+ * - `spawn` resolves to a `PtyHostSpawnResult`.
  * - `write` / `resize` / `kill` / `ack` resolve to `void`.
  *
  * Failure always carries a `PtyHostSpawnError`.

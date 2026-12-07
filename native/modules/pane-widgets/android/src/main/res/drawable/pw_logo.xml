@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Pane mark on its black rounded tile. It keeps its own colours in every theme. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="16dp"
+  android:height="16dp"
+  android:viewportWidth="512"
+  android:viewportHeight="512">
+  <path
+    android:fillColor="#FF080A0C"
+    android:pathData="M100,0h312a100,100 0 0,1 100,100v312a100,100 0 0,1 -100,100h-312a100,100 0 0,1 -100,-100v-312a100,100 0 0,1 100,-100z" />
+  <path
+    android:fillColor="#FFF5F7F9"
+    android:pathData="M158 120h8c12 0 20 8 20 20v218c0 18-15 33-33 33h-3c-11 0-20-9-20-20V148c0-16 12-28 28-28Z" />
+  <path
+    android:fillColor="#FFF5F7F9"
+    android:pathData="M201 120h88c49 0 85 33 85 77s-36 78-85 78h-88c-4 0-6-3-6-7v-38c0-4 2-7 6-7h88c19 0 30-10 30-26s-11-25-30-25h-88c-4 0-6-3-6-7v-38c0-4 2-7 6-7Z" />
+  <path
+    android:fillColor="#FFF5F7F9"
+    android:pathData="M374,301a45,45 0 1,1 0,90a45,45 0 1,1 0,-90z" />
+</vector>

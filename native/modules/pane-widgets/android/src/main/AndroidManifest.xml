@@ -1,0 +1,59 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Lets Android 16 promote the board's notification to a Live Update (LiveUpdate.kt). Not a runtime permission. -->
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+  <application>
+    <!-- The three home-screen widgets. Each is exported because the launcher, another app, sends its updates. -->
+    <receiver
+      android:name="expo.modules.panewidgets.RecentPanesWidgetReceiver"
+      android:exported="true"
+      android:label="@string/pw_recent_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/pw_recent_info" />
+    </receiver>
+
+    <receiver
+      android:name="expo.modules.panewidgets.NeedsYouWidgetReceiver"
+      android:exported="true"
+      android:label="@string/pw_needs_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/pw_needs_info" />
+    </receiver>
+
+    <receiver
+      android:name="expo.modules.panewidgets.StatusBoardWidgetReceiver"
+      android:exported="true"
+      android:label="@string/pw_status_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/pw_status_info" />
+    </receiver>
+
+    <!-- A widget's settings (its Appearance). Exported because the launcher, another app, opens it. -->
+    <activity
+      android:name="expo.modules.panewidgets.WidgetAppearanceActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
+
+    <!-- The Live Update was swiped away. Only the notification's own delete intent sends it. -->
+    <receiver
+      android:name="expo.modules.panewidgets.LiveUpdateDismissReceiver"
+      android:exported="false" />
+  </application>
+</manifest>

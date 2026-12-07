@@ -44,6 +44,26 @@ export function detectionFromProgramStatus(status: ProgramStatus): AgentDetectio
 /** What a terminal answers to the feature-detection query `OSC 7501 ; ? ST`. */
 export const PROGRAM_STATUS_QUERY_REPLY = '\x1b]7501;?\x1b\\';
 
+/**
+ * The reply as Pane writes it to the terminal. The console layer built into
+ * Windows (ConPTY) parses what a terminal writes and drops an OSC it does not
+ * know, so the plain reply never reaches the program. There each character
+ * goes instead as a key press and release in win32-input-mode
+ * (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`), which that ConPTY hands to the program
+ * as that character. The ConPTY Pane bundles passes the plain reply through,
+ * and Pi 1.8.0 reads only the plain one there, so `asKeyPresses` is for a
+ * terminal on the built-in one (ptyHost/bundledConpty.ts).
+ */
+export function programStatusQueryReply(asKeyPresses: boolean): string {
+  if (!asKeyPresses) return PROGRAM_STATUS_QUERY_REPLY;
+  let keys = '';
+  for (const character of PROGRAM_STATUS_QUERY_REPLY) {
+    const code = character.charCodeAt(0);
+    keys += `\x1b[0;0;${code};1;0;1_\x1b[0;0;${code};0;0;1_`;
+  }
+  return keys;
+}
+
 const STATES = new Map<string, ProgramState | 'clear'>(
   (['idle', 'working', 'done', 'blocked', 'error', 'clear'] as const).map(state => [state, state]),
 );

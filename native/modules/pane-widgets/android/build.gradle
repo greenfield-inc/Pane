@@ -1,0 +1,37 @@
+buildscript {
+  // Glance widgets are written with Compose, so this module needs the Compose compiler plugin.
+  // The plugin ships with Kotlin and must match it exactly, so it takes the Kotlin version the app
+  // builds with (`kotlinVersion`, which Expo's root project plugin sets from the version catalog).
+  // This is how @expo/ui applies it.
+  repositories {
+    mavenCentral()
+  }
+  dependencies {
+    classpath("org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:${kotlinVersion}")
+  }
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+group = 'expo.modules.panewidgets'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.panewidgets"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+  buildFeatures {
+    compose true
+  }
+}
+
+dependencies {
+  // Home-screen widgets. Glance brings the Compose runtime and its Material You colours.
+  implementation 'androidx.glance:glance-appwidget:1.1.1'
+  // Redraws the widgets every 15 minutes so their "3 min ago" labels keep counting.
+  implementation 'androidx.work:work-runtime-ktx:2.9.1'
+}

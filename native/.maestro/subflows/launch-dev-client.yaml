@@ -23,3 +23,10 @@ appId: com.dcouple.pane.mobile
       visible: "DEVELOPMENT SERVERS"
     commands:
       - tapOn: "http://.*:${METRO_PORT || '8137'}"
+# A fresh install opens on the onboarding; Skip lands on the connect screen the flows start from.
+- extendedWaitUntil:
+    visible:
+      id: onboarding-skip
+    timeout: 180000
+- tapOn:
+    id: onboarding-skip

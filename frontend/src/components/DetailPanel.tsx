@@ -39,7 +39,8 @@ interface DetailPanelProps {
   onToggleCollapse?: () => void;
   onSwapLayout?: () => void;
   terminalShortcuts?: React.ReactNode;
-  onCommitClick?: (hash: string) => void;
+  /** A history row was clicked; olderHash is set for a shift-click range. */
+  onCommitClick?: (hash: string, olderHash?: string) => void;
   /** Inspector tab state; Files and Changes host the Explorer and Review panels. */
   inspectorTab?: InspectorTab;
   onInspectorTabChange?: (tab: InspectorTab) => void;
@@ -154,15 +155,16 @@ export function DetailPanel({
     <div
       ref={detailPanelRef}
       data-focus-region="right-panel"
+      data-expand-keep
       data-region-open={contentActive}
-      className={`pane-detail-panel pane-detail-panel-vertical flex-shrink-0 min-w-0 bg-surface-primary flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${isVisible && !immersiveMode && width > 0 ? 'border-l border-border-primary' : ''}`}
+      className={`pane-detail-panel pane-detail-panel-vertical flex-shrink-0 min-w-0 bg-column flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${isVisible && !immersiveMode && width > 0 ? 'border-l border-border-primary' : ''}`}
       style={{ width: isVisible && !immersiveMode ? `${width}px` : '0px' }}
     >
       {resizeSeparator && !immersiveMode && !maximized && <OuterResizeSeparator {...resizeSeparator} />}
 
       <div
         className={maximized
-          ? 'pane-detail-panel-inner absolute inset-0 z-20 flex flex-col min-h-0 overflow-hidden bg-surface-primary'
+          ? 'pane-detail-panel-inner absolute inset-0 z-20 flex flex-col min-h-0 overflow-hidden bg-column'
           : 'pane-detail-panel-inner flex flex-col h-full min-h-0 overflow-hidden'}
         aria-hidden={!contentActive}
         inert={!contentActive ? true : undefined}
