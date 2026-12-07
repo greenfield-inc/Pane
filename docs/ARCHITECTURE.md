@@ -47,7 +47,9 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   (`frontend/src/launchIntro/`, `main/src/services/launchIntro.ts`).
 - **Daemon** (`main/src/daemon`) serves the command registry over a local
   socket (a `pane-daemon-*` directory under the system temp directory, or a
-  named pipe on Windows). The `runpane` CLI talks to it. For Remote Pane it also
+  named pipe on Windows). The `runpane` CLI talks to it. If something deletes
+  the socket or its directory while Pane runs, Pane re-creates both within
+  5 s (`PANE_DAEMON_SOCKET_CHECK_INTERVAL_MS` in `server.ts`). For Remote Pane it also
   serves HTTP and SSE (`httpApiServer.ts`), and the same server, behind
   `tailscale serve` on port 8443, gives your other machines `runpane workspace`
   and codeless desktop remote mode (`workspaceHost.ts`,
@@ -174,6 +176,8 @@ Preview components never enter the editable auto-save path, even on errors.
   Process-table reads are confined to archive preparation/teardown/retry, each
   subprocess bounded to five seconds. Windows uses kernel start times and
   pinned process handles; POSIX revalidates start times before individual signals.
+  On Linux a start time is the boot id and start ticks from `/proc/<pid>/stat`,
+  since `ps` lstart moves when the clock is stepped; macOS compares lstart.
   Create/remove also check the cleanup path guard;
   Restore is blocked until cleanup completes. Quarantine lives under
   `<git-common-dir>/pane-archive-cleanup`, separate from legacy trash sweeps.
