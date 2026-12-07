@@ -1531,7 +1531,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             });
           };
           const detachUploadPaste = attachTerminalPaste(panel.id, text => {
-            if (!disposed && terminal) terminal.paste(text);
+            if (!disposed && terminal) pasteTextIntoTerminal(text, pasteTarget);
           });
           pasteFilesRef.current = pasteFiles;
           pasteTextRef.current = text => pasteTextIntoTerminal(text, pasteTarget);

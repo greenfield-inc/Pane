@@ -195,6 +195,22 @@ describe('Ctrl+C with text selected', () => {
     expect(host.copySelection).toHaveBeenCalledTimes(1);
   });
 
+  // #1928 review, nits 1 and 2.
+  it('Windows: holding Ctrl+C after the copy does not interrupt, and its release stays out of the program', () => {
+    const { host, handle } = setup({ platform: 'windows' }, 'picked text');
+    expect(handle(ctrlC())).toBe(false);
+
+    const held = { ...ctrlC(), repeat: true };
+    expect(handle(held)).toBe(false);
+    expect(handle({ ...ctrlC(), repeat: true })).toBe(false);
+    expect(handle(keyEvent('keyup', 'c', 'KeyC', { ctrlKey: true }))).toBe(false);
+    expect(host.copySelection).toHaveBeenCalledTimes(1);
+
+    // Pressed again, with nothing selected now: the interrupt, and its release with it.
+    expect(handle(ctrlC())).toBe(true);
+    expect(handle(keyEvent('keyup', 'c', 'KeyC', { ctrlKey: true }))).toBe(true);
+  });
+
   it('Windows, Russian layout: the key at C copies too', () => {
     const { host, handle } = setup({ platform: 'windows' }, 'picked text');
     expect(handle(keyEvent('keydown', 'с', 'KeyC', { ctrlKey: true }))).toBe(false);

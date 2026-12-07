@@ -33,6 +33,8 @@ import { terminalCapabilityOptions } from './terminalCapabilities';
 /** The part of a DOM key event the terminal reads: xterm passes keydown, keypress and keyup. */
 export interface TerminalKeyEvent extends KeyboardEventLike {
   type: string;
+  /** The key is held down and repeating. */
+  repeat?: boolean;
   preventDefault(): void;
   stopPropagation(): void;
 }
@@ -165,6 +167,9 @@ export function syncOptionAsMeta(terminal: KeyboardTarget, event: Pick<TerminalK
   setOptionIsMeta(terminal, optionActsAsMeta(state.keyboard.optionAsMeta, state.optionKeys));
 }
 
+/** The key (`code`) whose press copied and cleared each terminal's selection, until it is released or pressed again. */
+const copiedWithKey = new WeakMap<SelectionSource, string>();
+
 function runAction(action: TerminalAction, terminal: SelectionSource, host: PaneTerminalHost, clearSelection = false): void {
   switch (action) {
     case 'copy':
@@ -190,6 +195,19 @@ function runAction(action: TerminalAction, terminal: SelectionSource, host: Pane
 export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSource, host: PaneTerminalHost): boolean {
   const own = host.intercept?.(event);
   if (own !== undefined) return own;
+
+  // The press that copied the selection (Windows Ctrl+C) also cleared it, so
+  // its auto-repeat and its release would read as a Ctrl+C with nothing
+  // selected: an interrupt for the program the text was copied from, and a
+  // release with no press. Both are withheld until the key is pressed again.
+  if (event.code === copiedWithKey.get(terminal)) {
+    if (event.type === 'keydown' && event.repeat) {
+      event.preventDefault();
+      return false;
+    }
+    copiedWithKey.delete(terminal);
+    if (event.type === 'keyup') return false;
+  }
 
   const { registry } = host;
   const decision = resolveTerminalKey(event, {
@@ -229,6 +247,7 @@ export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSo
     return false;
   }
   event.preventDefault();
+  if (decision.clearSelection) copiedWithKey.set(terminal, event.code);
   runAction(action, terminal, host, decision.clearSelection);
   return false;
 }

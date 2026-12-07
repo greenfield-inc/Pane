@@ -130,6 +130,19 @@ export function attachTerminalPaste(panelId: string, paste: (text: string) => vo
   };
 }
 
+/**
+ * Pastes text into the panel's terminal through its own paste steps
+ * (bracketed paste, and an agent's multi-line protection), as a paste event's
+ * text is. False when no terminal of the panel takes input now.
+ */
+export function pasteTextIntoTerminalPanel(panelId: string, text: string): boolean {
+  const entry = panels.get(panelId);
+  const target = entry && pasteTarget(entry);
+  if (!target) return false;
+  target.paste(text);
+  return true;
+}
+
 /** Pastes what is waiting for the panel, if one of its terminals can take input now. */
 export function flushTerminalPaste(panelId: string): void {
   const entry = panels.get(panelId);
