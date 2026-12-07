@@ -9,6 +9,8 @@ test('keeps live log history bounded while following the newest output', async (
   page.on('pageerror', error => { throw error; });
   await page.route('**/__session_logs_fixture', route => route.fulfill({
     contentType: 'text/html',
+    // The preamble runs first; the second script's static imports keep page.goto
+    // waiting until the module graph (and Vite's first dependency bundle) has loaded.
     body: `<html class="dark"><body><div id="logs" style="height:600px"></div><script type="module">
       import RefreshRuntime from '/@react-refresh';
       RefreshRuntime.injectIntoGlobalHook(window);
@@ -22,11 +24,12 @@ test('keeps live log history bounded while following the newest output', async (
           onSessionLogsCleared: callback => { window.clearLogs = callback; return () => {}; }
         }
       };
-      const [{ default: React }, { default: ReactDOM }, { LogsView }, { ThemeContext }] = await Promise.all([
-        import('/node_modules/.vite/deps/react.js'), import('/node_modules/.vite/deps/react-dom_client.js'),
-        import('/src/components/panels/logPanel/LogsView.tsx'), import('/src/contexts/themeContextValue.ts')
-      ]);
-      await import('/src/index.css');
+    </script><script type="module">
+      import React from '/node_modules/.vite/deps/react.js';
+      import ReactDOM from '/node_modules/.vite/deps/react-dom_client.js';
+      import { LogsView } from '/src/components/panels/logPanel/LogsView.tsx';
+      import { ThemeContext } from '/src/contexts/themeContextValue.ts';
+      import '/src/index.css';
       ReactDOM.createRoot(document.getElementById('logs')).render(React.createElement(ThemeContext.Provider,
         { value: { theme: 'dark' } }, React.createElement(LogsView, { sessionId: 'logs-test', isVisible: true })));
     </script></body></html>`,
