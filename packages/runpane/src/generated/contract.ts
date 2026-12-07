@@ -988,7 +988,7 @@ const CONTRACT_SECTION_11 = [
     "mcpName": "device_open",
     "summary": "Boot a phone simulator or emulator for this Pane and show its live screen in a device tab beside the agent.",
     "usage": [
-      "runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]"
+      "runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -4252,7 +4252,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--asked",
       "value": "<text>",
-      "description": "notify --update: the person's question, as they typed it. Needed when the update answers their typed question; leave it out for your own update, such as a loop's next run."
+      "description": "notify --update: the person's question, as they typed it. Needed when the update answers their typed question; leave it out for your own update, such as a loop's next run. Left out while the card holds a reply this caller never read (one typed after the run that asked had exited), Pane saves that reply as --asked and says so in warnings."
     },
     {
       "name": "--what-changed",
@@ -4391,11 +4391,11 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--no-focus",
-      "description": "Create the pane or panel in the background without changing focus."
+      "description": "Create the pane or panel, or open the tab or device, in the background without changing focus."
     },
     {
       "name": "--focus",
-      "description": "Explicitly focus the created pane or panel."
+      "description": "Explicitly focus the created pane or panel, or select the opened tab or device tab."
     },
     {
       "name": "--split",
@@ -4611,7 +4611,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane secrets lease --project <project> <NAME>... [--reason <text>] [--json]",
       "  runpane secrets lease end --id <lease-id> --yes [--json]",
       "  runpane devices list [--json] [--pane-dir <path>]",
-      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]",
+      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
       "  runpane devices screenshot [--json] [--pane-dir <path>]",
       "  runpane devices act [--json] [--pane-dir <path>] -- <command>",
       "  runpane devices run [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
@@ -6127,7 +6127,8 @@ const CONTRACT_SECTION_13 = {
       "  --update <id|Q-n>              Save a new version of the approval after the person's question, and wait on it;",
       "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label)",
       "  --asked <text>                 With --update: the person's question, as they typed it; leave out",
-      "                                  for your own update, such as a loop's next run",
+      "                                  for your own update, such as a loop's next run (a reply it never",
+      "                                  read is then saved as --asked, with a warning)",
       "  --what-changed <text>          With --update: one line per change",
       "  --resume <id>                  Keep waiting on a question an earlier call returned waiting for",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -6864,13 +6865,15 @@ const CONTRACT_SECTION_13 = {
     ],
     "devices open": [
       "Usage:",
-      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]",
+      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
       "",
-      "Leases a device to the calling tab's Pane and boots it. Without --device, Pane uses its own device (Pane iPhone or Pane_Android) and makes one from the newest installed runtime when needed. The first call on a machine installs Pane's device tools (agent-device and Expo's device hub), which takes a minute. When every device Pane may boot is held by another Pane, it waits up to 60 seconds, then fails with ERR_DEVICE_BUSY naming the holder. On a machine without Xcode, iOS opens on a linked Mac. Later device calls act on this device; you never pass it again.",
+      "Leases a device to the calling tab's Pane and boots it. Without --device, Pane uses its own device (Pane iPhone or Pane_Android) and makes one from the newest installed runtime when needed. The first call on a machine installs Pane's device tools (agent-device and Expo's device hub), which takes a minute. When every device Pane may boot is held by another Pane, it waits up to 60 seconds, then fails with ERR_DEVICE_BUSY naming the holder. On a machine without Xcode, iOS opens on a linked Mac. Later device calls act on this device; you never pass it again. A new device tab opens selected, in a split beside the agent. Opening again updates the open tab without selecting it, so the tab the person is in stays in front; pass --focus to select it anyway, or --no-focus to leave the selected tab alone either way.",
       "",
       "Options:",
       "  --platform <ios|android>       ios for an iOS simulator, android for an Android emulator",
       "  --device <name-or-id>          One of the person's own devices by name or id, from device_list. Leave it out to use Pane's own device",
+      "  --no-focus                     Open without selecting the device tab",
+      "  --focus                        Select the device tab, also when it is already open. Never raises or focuses the Pane window",
       "  --json                         Print machine-readable output",
       "  --pane-dir <path>              Connect to a specific Pane data directory"
     ],
@@ -6948,7 +6951,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Commands:",
       "  runpane devices list [--json] [--pane-dir <path>]",
-      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]",
+      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
       "  runpane devices screenshot [--json] [--pane-dir <path>]",
       "  runpane devices act [--json] [--pane-dir <path>] -- <command>",
       "  runpane devices run [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
@@ -9110,7 +9113,8 @@ const CONTRACT_SECTION_13 = {
       "  --update <id|Q-n>              Save a new version of the approval after the person's question, and wait on it;",
       "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label)",
       "  --asked <text>                 With --update: the person's question, as they typed it; leave out",
-      "                                  for your own update, such as a loop's next run",
+      "                                  for your own update, such as a loop's next run (a reply it never",
+      "                                  read is then saved as --asked, with a warning)",
       "  --what-changed <text>          With --update: one line per change",
       "  --resume <id>                  Keep waiting on a question an earlier call returned waiting for",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -9782,7 +9786,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "devices open": [
       "Usage:",
-      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]",
+      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
       "",
       "`runpane devices open` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest devices open"
@@ -10581,11 +10585,13 @@ const CONTRACT_SECTION_14 = {
     "`runpane` with no arguments and `runpane setup` open an interactive wizard when stdin and stdout are TTYs. The remote-host wizard asks only for a name, then runs interactive Tailscale setup with automatic port selection; explicit install daemon flags remain available for SSH and manual URLs. In non-interactive shells or CI, both forms must print help, common commands, and agent discovery hints, then exit successfully instead of waiting for input.",
     "`runpane install` is an alias for `runpane install client`.",
     "`runpane install client` downloads the selected Pane desktop artifact and installs, opens, or launches it for the current platform.",
+    "On macOS the client default is a `dmg`, which only opens in Finder: Pane is installed once a person drags it into Applications. `runpane install` cannot tell when that happens, so it exits 1 with code `ERR_RUNPANE_INSTALL_UNFINISHED`, a message saying the install was not done (`launched-installer`) and `/Applications/Pane.app` is unchanged, and a `next` step. A remote or headless Mac (for example through `runpane workspace <mac> exec`) should use `--format zip`, which installs into `~/Applications` without help.",
     "`runpane install daemon` downloads or installs Pane, resolves a stable Pane executable path, and spawns `<pane executable> --remote-setup <forwarded remote setup args>`.",
     "The wrapper must stream Pane stdout/stderr without reformatting because `pane --remote-setup` prints the one-time `pane-remote://...` connection code.",
     "`runpane update` defaults to both app and active supported CLI, with independent supervision, staging, durable status, and explicit restoration outcomes. Prerequisites, status fields/exit codes, draft handling and manual recovery are documented in [Update recovery](UPDATE_RECOVERY.md).",
     "`runpane version` prints only wrapper package metadata and does not contact, launch, or focus the Pane app or daemon.",
     "`runpane doctor` opens with Pane's intro (\"For people\" and \"For agents\", the sentence about reaching the person following the Approvals setting) and the working rules (Session, Pane, Tab, Scratch), also in `--json` as `intro` and `workspaceRules`. It then checks platform support, release metadata reachability, download URL selection, installed Pane detection, daemon reachability, every `runpane` on `PATH` against the Pane-managed CLI, and remote-daemon hints. `--fix` updates npm installs of `runpane` older than the Pane-managed CLI to its version and never removes a file. Add `--json` for a machine-readable report that agents should run before mutating Pane state. Installed app version detection must be best-effort and must not launch, focus, or configure Pane; macOS wrappers read app bundle metadata instead of executing `Pane --version`.",
+    "`runpane doctor` asks GitHub's releases API at most once an hour per Pane directory: the last good release lookup is kept in `<pane-dir>/runpane/release-cache.json`, and `release.cached` and `release.fetchedAt` say when it came from there. When `GH_TOKEN` or `GITHUB_TOKEN` is set, it is sent as a bearer token, so lookups count against that account's rate limit instead of the 60 an hour GitHub gives an unauthenticated address; it is never printed. A lookup that fails (a rate limit, an outage, no network) never makes the top-level `ok` false: `release` gets `severity: \"warning\"`, a `code`, an `error` and a `next` step. A cached answer younger than a day still reports `ok: true` (`RUNPANE_RELEASE_CHECK_CACHED`); with none, `release.ok` is false (`RUNPANE_RELEASE_CHECK_FAILED`). The top-level `ok`, and the exit code, follow platform support, daemon reachability and remote setup.",
     "`runpane daemon repair` rewrites and restarts only the managed remote-daemon launcher/service. It never creates pairing credentials, changes tunnels, or downloads Pane; doctor only recommends it and never runs it automatically.",
     "`runpane agent-context` prints a brief, token-efficient command schema for coding agents without connecting to the Pane daemon.",
     "`runpane agent-context --command \"panes create\"` prints the detailed definition for one command. Add `--json` for machine-readable output. An unknown command exits 2 and lists the closest command names; with `--json` it prints `{ ok: false, code: \"unknown_command\", message, candidates }` on stdout.",
@@ -10614,7 +10620,7 @@ const CONTRACT_SECTION_14 = {
     "If composer submission cannot be verified without risking a duplicate, the create item is unsuccessful with `initialInput.staged`, `initialInput.attempts`, `initialInput.blocked.kind: submission_unverified`, and an actionable `nextCommand`. The CLI-facing `--prompt` alias maps to this canonical `initialInput` result.",
     "When running from WSL while Pane is installed on Windows, a Linux-installed runpane cannot reach Pane: it looks for a missing `/tmp/pane-daemon.../daemon.sock`. Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane` from any WSL shell) runs the Windows CLI through WSL interop and converts path arguments. With a Pane build older than that shim, invoke the Windows wrapper through PowerShell from a Windows cwd, for example `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane repos list --json'`.",
     "`runpane watch` waits for agent, Pane, panel, and PR events from the daemon journal without polling. `--follow` keeps watching with defaults tuned for an agent watching unattended (quiet, batched, and it ends itself after 3 hours with nothing happening); individual duration flags override these defaults. Cadence requires a named follow consumer; `--follow --since <generation>` has no consumer name and bypasses settling and batching. `--until-event` waits for one event worth waking for, prints it immediately without follow settling or batching, and exits 0. The defaults are listed in the contract under defaults.watch.",
-    "A watch releases its pending slot when its client socket or named pipe disconnects. Re-arming the same named cursor takes over the previous request; the superseded watcher exits with a WATCH ERROR instead of competing for the cursor. Anonymous concurrent watchers retain the eight-wait limit. Each request also has a 125-second lease (slightly longer than the maximum 120-second long poll), so an abandoned request is reclaimed even if no disconnect arrives.",
+    "A watch releases its pending slot when its client socket or named pipe disconnects. Re-arming the same named cursor takes over the previous request; the superseded watcher exits with a WATCH ERROR instead of competing for the cursor. Each runpane process sends one `owner` token with every request on its named cursor, so its own retries and reconnects replace its earlier wait quietly (`ERR_WORKSPACE_WATCH_REPLACED`, which runpane re-arms without printing anything); only a different watcher supersedes it (`ERR_WORKSPACE_WATCH_SUPERSEDED`). Anonymous concurrent watchers retain the eight-wait limit. Each request also has a 125-second lease (slightly longer than the maximum 120-second long poll), so an abandoned request is reclaimed even if no disconnect arrives.",
     "The desktop app treats one consumer name specially: while a `runpane watch --as dictate` request is in flight, and for 30 seconds after the last one ends, Pane skips its own \"needs your input\" and \"finished\" desktop notifications, because [Dictate](https://github.com/parsakhaz/open-dictate) shows those events on its pill. A Claude prompt or chat-tab question in one of this computer's tabs shows there as that tab needing input, so Pane sends no approval notification for it; every other approval still notifies from Pane. When that watcher stops, Pane's notifications come back. The CLI's flags and output are unchanged.",
     "`sessions list` list durable named orchestration Sessions.",
     "`sessions create` create a durable named orchestration Session and its hidden terminal owner.",
@@ -12730,7 +12736,29 @@ const CONTRACT_SECTION_16 = {
           "ok": {
             "type": "boolean"
           },
+          "cached": {
+            "type": "boolean"
+          },
+          "fetchedAt": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "warning"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "RUNPANE_RELEASE_CHECK_CACHED",
+              "RUNPANE_RELEASE_CHECK_FAILED"
+            ]
+          },
           "error": {
+            "type": "string"
+          },
+          "next": {
             "type": "string"
           }
         },
@@ -14657,6 +14685,18 @@ const CONTRACT_SECTION_16 = {
                   },
                   "additionalProperties": false
                 },
+                "setupPending": {
+                  "type": "object",
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
                 "base": {
                   "type": "object",
                   "required": [
@@ -15613,6 +15653,10 @@ const CONTRACT_SECTION_16 = {
       },
       "as": {
         "type": "string"
+      },
+      "owner": {
+        "type": "string",
+        "description": "The watcher's own token for as, kept across its retries and reconnects. A request with the same owner replaces the earlier wait quietly (ERR_WORKSPACE_WATCH_REPLACED); any other request supersedes it (ERR_WORKSPACE_WATCH_SUPERSEDED). Requires as."
       },
       "from": {
         "enum": [
@@ -25008,7 +25052,8 @@ const CONTRACT_SECTION_17 = {
         "runpane install daemon --label \"My Server\""
       ],
       "notes": [
-        "Package install itself is inert; work begins only when runpane is executed."
+        "Package install itself is inert; work begins only when runpane is executed.",
+        "On macOS a `dmg` (the client default) only opens in Finder for a person to drag Pane into Applications, so install exits 1 with code `ERR_RUNPANE_INSTALL_UNFINISHED` and a `next` step instead of reporting Pane installed. For a remote or headless Mac use `--format zip`, which installs into ~/Applications without help."
       ]
     },
     "update": {
@@ -26254,6 +26299,7 @@ const CONTRACT_SECTION_17 = {
         "If readiness returns blocked, inspect blocked.suggestedCommand rather than guessing which prompt to answer.",
         "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it.",
         "At most 2 Panes run setup at once (worktree file sync, dependency install, build script); more wait in line. A queued `panes create` returns the Pane id right away with `setupQueue` ({ position, message }) and no `panelId`; the agent starts when setup finishes. Find its panel later with `runpane panels list --pane <id> --json`.",
+        "Setup that outlasts the create timeout (`--timeout`, default 120s), such as a slow dependency install, does not fail the create or drop the agent: the Pane id comes back with `setupPending` ({ message }) and no `panelId`, and the agent starts with its prompt or initial input when setup finishes. If setup fails, no agent starts and the Pane shows the failure. Find its panel later with `runpane panels list --pane <id> --json`.",
         "A Pane with its own worktree starts at the remote's current tip of a remote-tracking base (the default `origin/main`, or one named with `--base`): Pane fetches that branch first, waiting at most about 10 seconds, and creates started together share the fetch. Each item's `base` reports `{ ref, commit, refresh }`, where `refresh` is `fetched`, `recent` (reused a fetch from the last 30 seconds), `skipped` (a local branch or commit base) or `failed`. A failed refresh never fails the create; the Pane starts from the local ref and `base.notice` says what happened and how to catch up.",
         "`panes create --branch <name>` fails with code `ERR_RUNPANE_BRANCH_HAS_PANE` when another Pane already has that branch checked out. The message names the Pane and gives the next step: `runpane panels create --pane <id> --tool-command \"<cmd>\" --source agent --no-focus`."
       ]
@@ -27118,7 +27164,8 @@ const CONTRACT_SECTION_17 = {
         "`--attach <file>` (repeatable, with `--as-file-pointer`) copies each file into a folder beside the prompt file and sends `Read and follow <path> (attached: <copy>, ...)`; the result lists the copies in `attachments`.",
         "With --interrupt, Pane sends the stop key only while the agent is active, waits for an empty idle composer, then submits. If readiness times out, replacement text is not sent. A queued result is not read yet: delivery.message explains the delay; never resend queued text. Interrupt success requires delivery.state: taken. Unknown agents and occupied composers are rejected without typing.",
         "On a chat tab, submit sends an ACP prompt and returns sequenceName=acp, enter=none, operationId and acp-receipt delivery evidence; a prompt sent while the agent works is queued and sent next. Do not blindly resend after a lost response.",
-        "From an agent's tab, a message to another agent's tab gets an id (`messageId`, M-n) and ends with `Reply with runpane reply M-n \"…\"`; the receiver's reply reaches your tab as `reply: M-n → \"…\"`. What the person sends (Pane's UI, a shell tab, `--source user`) goes as typed."
+        "From an agent's tab, a message to another agent's tab gets an id (`messageId`, M-n) and ends with `Reply with runpane reply M-n \"…\"`; the receiver's reply reaches your tab as `reply: M-n → \"…\"`. What the person sends (Pane's UI, a shell tab, `--source user`) goes as typed.",
+        "Report-expected work is refused with `ERR_RUNPANE_REPORT_OUTSTANDING` while the panel's agent still owes a report. An agent that exited back to its tab's shell (a failed launch, a crash) cannot report, so a submit to that tab settles what it owed first: Pane journals its `agent.report.missing` (`reason: exited`, or nothing if its work was never sent) and delivers the new work."
       ]
     },
     "panels resume": {
@@ -30982,7 +31029,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--asked",
           "value": "<text>",
           "required": false,
-          "description": "With update: the person's question, as they typed it. Required when the update answers their typed question; leave it out for your own update, such as a loop's next run."
+          "description": "With update: the person's question, as they typed it. Required when the update answers their typed question; leave it out for your own update, such as a loop's next run. Left out while the card holds a reply this caller never read (one typed after the run that asked had exited), Pane saves that reply as --asked and says so in warnings."
         },
         {
           "name": "--what-changed",
@@ -31611,7 +31658,7 @@ const CONTRACT_SECTION_17 = {
     "devices open": {
       "name": "devices open",
       "summary": "Boot a phone simulator or emulator for this Pane and show its live screen in a device tab beside the agent.",
-      "details": "Leases a device to the calling tab's Pane and boots it. Without --device, Pane uses its own device (Pane iPhone or Pane_Android) and makes one from the newest installed runtime when needed. The first call on a machine installs Pane's device tools (agent-device and Expo's device hub), which takes a minute. When every device Pane may boot is held by another Pane, it waits up to 60 seconds, then fails with ERR_DEVICE_BUSY naming the holder. On a machine without Xcode, iOS opens on a linked Mac. Later device calls act on this device; you never pass it again.",
+      "details": "Leases a device to the calling tab's Pane and boots it. Without --device, Pane uses its own device (Pane iPhone or Pane_Android) and makes one from the newest installed runtime when needed. The first call on a machine installs Pane's device tools (agent-device and Expo's device hub), which takes a minute. When every device Pane may boot is held by another Pane, it waits up to 60 seconds, then fails with ERR_DEVICE_BUSY naming the holder. On a machine without Xcode, iOS opens on a linked Mac. Later device calls act on this device; you never pass it again. A new device tab opens selected, in a split beside the agent. Opening again updates the open tab without selecting it, so the tab the person is in stays in front; pass --focus to select it anyway, or --no-focus to leave the selected tab alone either way.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -31626,6 +31673,16 @@ const CONTRACT_SECTION_17 = {
           "value": "<name-or-id>",
           "required": false,
           "description": "One of the person's own devices by name or id, from device_list. Leave it out to use Pane's own device."
+        },
+        {
+          "name": "--no-focus",
+          "required": false,
+          "description": "Open without selecting the device tab."
+        },
+        {
+          "name": "--focus",
+          "required": false,
+          "description": "Select the device tab, also when it is already open. Never raises or focuses the Pane window."
         },
         {
           "name": "--json",

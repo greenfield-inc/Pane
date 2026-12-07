@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextLeft, DEFAULT_STATUS_ITEMS, prStateName, readStatusItems, STATUS_ITEMS_KEY, taskAge, writeStatusItems } from '../../../../shared/chatStatusBar';
+import { contextLeft, DEFAULT_STATUS_ITEMS, prStateName, readStatusItems, STATUS_ITEMS_KEY, statusMenuFitsRow, taskAge, writeStatusItems } from '../../../../shared/chatStatusBar';
 
 function memory(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -57,5 +57,20 @@ describe('bar words', () => {
     expect(prStateName('OPEN', true)).toBe('Draft');
     expect(prStateName('MERGED', false)).toBe('Merged');
     expect(prStateName(undefined, false)).toBeUndefined();
+  });
+});
+
+describe('where "…" sits', () => {
+  it('stays on the composer row while it has room, and gives way sooner with a mic, a working agent or a recording', () => {
+    const plain = { working: false, mic: false, dictating: false };
+    expect(statusMenuFitsRow(undefined, plain)).toBe(true);
+    expect(statusMenuFitsRow(271, plain)).toBe(true);
+    expect(statusMenuFitsRow(270, plain)).toBe(false);
+    expect(statusMenuFitsRow(331, { ...plain, mic: true })).toBe(true);
+    expect(statusMenuFitsRow(330, { ...plain, mic: true })).toBe(false);
+    expect(statusMenuFitsRow(330, { ...plain, working: true })).toBe(false);
+    expect(statusMenuFitsRow(380, { ...plain, working: true, mic: true })).toBe(false);
+    expect(statusMenuFitsRow(381, { ...plain, working: true, mic: true })).toBe(true);
+    expect(statusMenuFitsRow(380, { ...plain, mic: true, dictating: true })).toBe(false);
   });
 });

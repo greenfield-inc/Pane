@@ -71,6 +71,7 @@ export const LANES = [
     'scripts/test-runpane-managed-cli.js',
     'scripts/test-runpane-telemetry.js',
     'scripts/test-runpane-submit.js',
+    'scripts/test-runpane-release-cache.js',
   ] } },
   // test-runpane-contract.js runs these itself.
   { workflow: 'quality.yml', job: 'runpane-wrapper-tests', via: 'scripts/test-runpane-contract.js', list: { named: [
@@ -101,8 +102,6 @@ export const NOT_IN_CI = {
   'tests/session-output-perf.spec.ts': 'Render-count measurement; needs PANE_REACT_SCAN=1 on the runner and the dev server.',
   'tests/terminal-frames.perf.spec.ts': '120 Hz frame harness; needs PANE_FRAME_HARNESS=1 and a running dev server, and measures rather than checks.',
   'tests/session-activity-real.spec.ts': 'Spends real Claude Code and Codex model turns; runs only by hand with SESSION_ACTIVITY_REAL=1.',
-  'tests/remote-pwa-browser.known-bug.spec.ts': 'Fails on product bug #1559 (the phone never gets a port address asked for during restore); back in CI once fixed.',
-  'tests/review-availability.known-bug.spec.ts': 'Fails on product bug #1562 (Add tool labels cut twice off macOS); back in CI once fixed.',
   'tests/command-palette.speed.spec.ts': 'Speed budgets (16 ms ranking, 100 ms repaint) that a 4-vCPU CI runner misses; run by hand.',
   'mobile/android/app/src/test/java/com/getcapacitor/myapp/ExampleUnitTest.java': 'Capacitor template placeholder (asserts 2 + 2 = 4); proposed for removal.',
   'mobile/android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java': 'Capacitor template placeholder (checks the package name on a device); proposed for removal.',
