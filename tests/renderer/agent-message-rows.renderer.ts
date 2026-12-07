@@ -29,23 +29,35 @@ for (const width of [760, 380, 300]) {
     await expect(head(page)).toContainText('5 messages');
     await expect(head(page).getByText('1 not delivered')).toBeVisible();
     await expect(head(page).getByText('2 waiting')).toBeVisible();
+    await expect(head(page).getByText('1 sending')).toBeVisible();
     expect(await cut(page)).toEqual([]);
   });
 }
 
-test('a closed group is remembered across a reload, and the newer group starts the same way', async ({ page }) => {
+test('a closed group is remembered across a reload, and the group already beside it stays as it was', async ({ page }) => {
   await page.goto('/renderer-tests/agent-message-rows.html');
   await expect(head(page)).toHaveAttribute('aria-expanded', 'true');
-  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'true');
   await head(page).click();
   await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(group(page).locator('[data-testid="agent-message-card"]')).toHaveCount(0);
-  // The newer group, never touched, follows the last choice.
-  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'false');
+  // The newer group was on screen when the first was closed: it is not a new group, and doesn't move.
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'true');
   await page.reload();
   await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('a group that arrives after a choice starts the way the last one was left', async ({ page }) => {
+  // The chat before its later turn sent anything: one group, which the person closes.
+  await page.goto('/renderer-tests/agent-message-rows.html?until=first');
+  await expect(head(page, 'M-20')).toHaveCount(0);
+  await head(page).click();
+  // The later turn sends two more: a new group, closed like the last one was left.
+  await page.goto('/renderer-tests/agent-message-rows.html');
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'false');
-  // Opening the newer one is its own choice; the first stays closed.
+  await expect(head(page, 'M-20').getByText('2 waiting')).toBeVisible();
+  // Opening it is its own choice, kept across a reload; the first stays closed.
   await head(page, 'M-20').click();
   await page.reload();
   await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
@@ -92,5 +104,20 @@ test('the reply\'s row opens a closed group and the message it answers, and brin
   await expect(head(page)).toHaveAttribute('aria-expanded', 'true');
   await expect(card).not.toHaveAttribute('data-collapsed', 'true');
   await expect(card).toBeInViewport();
-  await expect(card).toBeFocused();
+  await expect(card).toBeFocused();});
+
+test('the reply\'s jump opens only its own group: a newer closed group and the default for new ones stay', async ({ page }) => {
+  // Before the later turn: the person closes the one group, so new groups start closed.
+  await page.goto('/renderer-tests/agent-message-rows.html?until=first');
+  await head(page).click();
+  await page.goto('/renderer-tests/agent-message-rows.html');
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('button', { name: /keyboard-input-research replied to M-1 above/ }).click();
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'true');
+  // The newer group, closed by the default, is not reopened by the jump, now or after a reload.
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'false');
+  await page.reload();
+  await expect(head(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(head(page, 'M-20')).toHaveAttribute('aria-expanded', 'false');
+  expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem('pane.chat.agentMessageOpen') ?? '{}'))).toMatchObject({ 'orch:group-default:11': false, 'orch:group:M-1': true });
 });

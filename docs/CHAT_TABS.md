@@ -390,14 +390,18 @@ composer marks it in amber like a mode that never asks.
 - **Groups of sent messages** (D-92): two or more messages in a row that a
   turn sent to its own Session's workers sit under one header, *N messages to
   M agents* (the agent's name when they all went to one). The header says in
-  words how many were *not delivered* and how many are *waiting*, or *All
-  answered*, open or closed, so closing a group never hides a failure. Open,
-  it shows each message's row, indented, in the order sent; one message alone
-  has no header, and a card to another Session is never in a group. Each
-  group's choice is kept per tab with the cards' choices, across reloads. A
-  group the person never touched starts open, unless they have opened or
-  closed an older group in that tab: then it starts the way they left the
-  last one. A reply's jump up to a message in a closed group opens the group.
+  words how many were *not delivered*, how many are *waiting* and how many
+  are still *sending*, or *All answered*, open or closed, so closing a group
+  never hides a failure. Open, it shows each message's row, indented, in the
+  order sent; one message alone has no header, and a card to another Session
+  is never in a group. Workers' messages and replies arrive as their own
+  turns and are not grouped. Each group's choice is kept per tab with the
+  cards' choices, across reloads. When the person opens or closes a group,
+  that is also how groups created afterwards in that tab start; groups
+  already in the chat never move because another one did. A group starts
+  open, whatever that default, when the person had already opened one of its
+  messages. A reply's jump up to a message in a closed group opens that one
+  group and changes nothing else.
 - **Collapsing any card** (T-139): every agent-message card has a chevron
   (a button with `aria-expanded`) at the end of its header. Collapsed, the
   card keeps its header rows (sender or *Sent to*, `M-n`, time, and each

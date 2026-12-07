@@ -310,17 +310,19 @@ export interface SentGroupSummary {
   agents: string[];
   undelivered: number;
   waiting: number;
+  sending: number;
   answered: number;
 }
 
 export function sentGroupSummary(records: readonly AgentMessageRecord[], byRef: ReadonlyMap<string, AgentMessageRecord>): SentGroupSummary {
   const agents = new Map<string, string>();
-  const summary: SentGroupSummary = { messages: records.length, agents: [], undelivered: 0, waiting: 0, answered: 0 };
+  const summary: SentGroupSummary = { messages: records.length, agents: [], undelivered: 0, waiting: 0, sending: 0, answered: 0 };
   for (const record of records) {
     agents.set(record.receiver.panelId ?? record.receiver.name, senderOfName(record.receiver.name).name);
     const state = messageStatus(record, byRef)?.state;
     if (state === 'undelivered') summary.undelivered += 1;
     else if (state === 'waiting') summary.waiting += 1;
+    else if (state === 'sending') summary.sending += 1;
     else if (state === 'answered') summary.answered += 1;
   }
   summary.agents = [...agents.values()];

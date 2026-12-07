@@ -10,8 +10,11 @@ import '../src/components/chatTab/chatTab.css';
 // A Session orchestrator's chat with its own workers' messages as one-line rows, in every state:
 // answered, waiting, sending, not delivered, a long name, a worker's message, and a reply's jump.
 // The first turn sent five, so they are one group (D-92); a later turn sent two more, a newer group.
-// ?theme=dark for the dark theme; the test sets the width.
-const dark = new URLSearchParams(location.search).get('theme') === 'dark';
+// ?theme=dark for the dark theme; the test sets the width. ?until=first stops before that later turn,
+// as the chat was before it sent anything more.
+const params = new URLSearchParams(location.search);
+const dark = params.get('theme') === 'dark';
+const early = params.get('until') === 'first';
 document.documentElement.classList.add(dark ? 'dark' : 'light');
 
 const SESSION = 'S1';
@@ -34,8 +37,8 @@ const later = [message(20, KEYBOARD, 'Thanks. Write the three findings up.'), me
 const incoming = message(11, ORCH, 'The German layout repro is ready: dead keys are swallowed after a resize.', { sender: KEYBOARD });
 
 const view: AgentMessagesView = {
-  panelId: 'orch', available: true, byRef: new Map([answered, reply, waiting, sending, failed, long, incoming, ...later].map(record => [record.ref, record])),
-  sentByTurn: new Map([['t1', [answered, waiting, sending, failed, long]], ['t3', later]]), shownHere: new Set(), attempts: new Map(), approvals: [],
+  panelId: 'orch', available: true, byRef: new Map([answered, reply, waiting, sending, failed, long, incoming, ...(early ? [] : later)].map(record => [record.ref, record])),
+  sentByTurn: new Map([['t1', [answered, waiting, sending, failed, long]], ...(early ? [] : [['t3', later] as const])]), shownHere: new Set(), attempts: new Map(), approvals: [],
 };
 const user = (id: string, text: string) => ({ id: `user:${id}`, role: 'user' as const, parts: [{ type: 'text' as const, text }] });
 const turns: ChatTurn[] = [

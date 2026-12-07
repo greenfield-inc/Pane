@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Check, Clock, CornerUpLeft, ListChecks, ArrowDownLeft, ArrowUp, ArrowUpRight, Zap, AlertCircle, ChevronDown, ChevronRight, MessageSquareReply } from 'lucide-react';
 import type { AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import { messageStatus, ownWorkerExchange, senderInitials, senderOfName, sentGroupOf, sentGroupSummary, sentRuns, threadReplies, threadRoot, type ChatAgentLine, type ChatSender, type MessageStatus } from '../../../../shared/agentMessagePresentation';
@@ -204,16 +204,19 @@ const listed = (names: readonly string[]) => (names.length < 2 ? names.join('') 
 
 /**
  * Two or more messages in a row to this Session's own workers, under one header (D-92): how many, to
- * whom, and in words how many were not delivered or still wait, so closing the group hides neither.
+ * whom, and in words how many were not delivered, still wait or are still being sent, so closing the group hides none.
  * Open, it shows each message's own row, indented, in the order sent. The header is a row of the same
  * family, and stays where it is when pressed, so focus stays on it.
  */
 function SentGroup({ firstRef, records, children }: { firstRef: string; records: readonly AgentMessageRecord[]; children: ReactNode }) {
   const { byRef, panelId } = useContext(AgentMessagesContext);
-  const [open, setOpen] = useAgentMessageGroupOpen(panelId, firstRef);
-  const { messages, agents, undelivered, waiting, answered } = sentGroupSummary(records, byRef);
+  // The newest M-n this tab has now: a choice made here is the default only for groups that come after it.
+  const newest = useMemo(() => Math.max(0, ...[...byRef.values()].map(record => record.number)), [byRef]);
+  const refs = useMemo(() => records.map(record => record.ref), [records]);
+  const [open, setOpen] = useAgentMessageGroupOpen(panelId, firstRef, refs, newest);
+  const { messages, agents, undelivered, waiting, sending, answered } = sentGroupSummary(records, byRef);
   const to = agents.length === 1 ? agents[0] : plural(agents.length, 'agent');
-  const states = [undelivered && `${undelivered} not delivered`, waiting && `${waiting} waiting`, answered === messages && 'All answered'].filter(Boolean);
+  const states = [undelivered && `${undelivered} not delivered`, waiting && `${waiting} waiting`, sending && `${sending} sending`, answered === messages && 'All answered'].filter(Boolean);
   const title = [`${plural(messages, 'message')} to ${listed(agents)}`, ...states].join(' · ');
   return <div className="chat-agent-group" data-testid="agent-message-group" data-ref={firstRef} data-open={open}>
     <button type="button" className="chat-agent-compact chat-agent-group-head" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
@@ -228,6 +231,7 @@ function SentGroup({ firstRef, records, children }: { firstRef: string; records:
       <span className="chat-agent-compact-end">
         {undelivered > 0 && <span className="chat-agent-pill" data-state="undelivered"><AlertCircle aria-hidden="true" />{undelivered} not delivered</span>}
         {waiting > 0 && <span className="chat-agent-pill" data-state="waiting"><Clock aria-hidden="true" />{waiting} waiting</span>}
+        {sending > 0 && <span className="chat-agent-pill" data-state="sending"><Clock aria-hidden="true" />{sending} sending</span>}
         {answered === messages && <span className="chat-agent-pill" data-state="answered"><Check aria-hidden="true" />All answered</span>}
         {open ? <ChevronDown className="chat-agent-chevron" aria-hidden="true" /> : <ChevronRight className="chat-agent-chevron" aria-hidden="true" />}
       </span>
@@ -291,7 +295,8 @@ function ReplyArrival({ line, anchorId, startedAt, text, renderText }: { line: E
           requestAnimationFrame(scroll);
         } else scroll();
       };
-      // A closed group (D-92) doesn't draw its messages: it opens first, and stays open as the person's choice for it.
+      // A closed group (D-92) doesn't draw its messages: it opens first, and stays open. Only that group: a jump is not
+      // the person saying how new groups should start, so the tab's default and every other group stay as they are.
       const group = panelId && !document.querySelector(selector) ? sentGroupOf(sentByTurn, panelId, root) : undefined;
       if (panelId && group) {
         setAgentMessageGroupOpen(panelId, group, true);
