@@ -95,3 +95,26 @@ test('a broken diagram cannot remove a neighbor rendered in the same millisecond
   await expect(page.locator('.markdown-preview svg').getByText('First result', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('simultaneous-diagrams.png') });
 });
+
+test('a diagram is drawn again in the new colours when the theme changes', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], initialPanels: [panel],
+    initialUiState: { expandedProjects: [project.id] }, activeProjectId: project.id,
+    initialConfig: { appearanceMode: 'system', systemLightTheme: 'light', systemDarkTheme: 'dark' },
+  });
+  await servePreviews(page, { 'diagrams.md': '```mermaid\nflowchart TD\n A[Themed diagram] --> B[Result]\n```' });
+  await gotoApp(page);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  const diagram = page.locator('.markdown-preview svg');
+  await expect(diagram.getByText('Themed diagram', { exact: true })).toBeVisible();
+  // Mermaid writes the theme's colours into the diagram's own style sheet.
+  const styles = () => diagram.locator('style').first().textContent();
+  const light = await styles();
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  await expect.poll(styles).not.toBe(light);
+  await expect(diagram.getByText('Themed diagram', { exact: true })).toBeVisible();
+});

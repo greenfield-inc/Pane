@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useContext, useEffect, useId, useRef, useState } from 'react';
 import mermaid from 'mermaid';
 import DOMPurify from 'dompurify';
+import { ThemeContext } from '../contexts/themeContextValue';
 
 interface MermaidRendererProps {
   chart: string;
@@ -13,6 +14,9 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
   const renderSequence = useRef(0);
   const [hasError, setHasError] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  // The chart is drawn in the theme's colours, so a theme change draws it again. Read from the
+  // context directly: previews also render where there is no theme provider.
+  const themeRevision = useContext(ThemeContext)?.themeRevision;
 
   useEffect(() => {
     const renderChart = async () => {
@@ -87,7 +91,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
     // Render with a small delay to ensure DOM is ready
     const timer = setTimeout(renderChart, 50);
     return () => clearTimeout(timer);
-  }, [chart, id, instanceId]);
+  }, [chart, id, instanceId, themeRevision]);
 
   if (hasError) {
     return (
