@@ -148,7 +148,7 @@ test('All machines lists every machine\'s rows, one project per repository, and 
 
   await expect(page.getByTestId('all-machines-project')).toHaveCount(4);
   // acme-web is open on studio-mac and build-box: one project, each Pane with its machine.
-  // A row names its machine to screen readers; on screen its tint shows it (D-41).
+  // A row names its machine to screen readers; on screen its edge bar shows it (D-41, D-122).
   expect(await projectRows(page, 'acme-web').locator('[data-row-open]').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))))
     .toEqual(['fix-checkout-race on studio-mac', 'add-dark-mode on studio-mac', 'load-test-checkout on build-box']);
   await expect(page.getByRole('button', { name: 'fix-checkout-race on studio-mac' })).toBeVisible();
@@ -608,18 +608,18 @@ test('on hover, a row\'s actions button sits after its changed-profile dot, neve
   expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
 });
 
-// D-526: with Profiles on, a Session row isn't tinted and names its machine with its mark at the right
-// end, as in build 19; with Profiles off it is main's tinted row (#1901), unchanged.
+// D-526: with Profiles on, a Session row has no machine bar and names its machine with its mark at the right
+// end, as in build 19; with Profiles off it has the faint machine bar (D-122).
 for (const scheme of ['light', 'dark'] as const) {
-  test(`with Profiles on, a Session row has no machine tint and shows its machine mark on the right, idle, working and hovered (T-63, D-526, ${scheme})`, async ({ page }, testInfo) => {
+  test(`with Profiles on, a Session row has no machine bar and shows its machine mark on the right, idle, working and hovered (T-63, D-526, ${scheme})`, async ({ page }, testInfo) => {
     const working = { ...reads, build: { ...reads.build, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] } } };
     await openAllMachines(page, scheme, { extra: { machineConnections: { machines, reads: working }, initialConfig: PROFILES_ON } });
     const rows = sessionRows(page);
     await expect(rows).toHaveCount(2);
     for (const row of await rows.all()) {
-      await expect(row).not.toHaveClass(/pane-machine-tint/);
+      await expect(row).not.toHaveClass(/pane-machine-bar/);
       await expect(row).not.toHaveAttribute('data-machine-run');
-      await expect(row).not.toHaveAttribute('style', /--pane-machine-tint/);
+      await expect(row).not.toHaveAttribute('style', /--pane-machine-color/);
       expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
       await expect(row.getByTestId('machine-row-mark')).toBeVisible();
     }
@@ -639,16 +639,16 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
-// D-526 (M-1484): with Profiles on, Pane rows are untinted too, so nothing in the sidebar is tinted.
+// D-526 (M-1484): with Profiles on, Pane rows have no machine bar either.
 for (const scheme of ['light', 'dark'] as const) {
-  test(`with Profiles on, a Pane row has no machine tint and shows its machine mark on the right, which its actions replace on hover (T-63, D-526, ${scheme})`, async ({ page }, testInfo) => {
+  test(`with Profiles on, a Pane row has no machine bar and shows its machine mark on the right, which its actions replace on hover (T-63, D-526, ${scheme})`, async ({ page }, testInfo) => {
     await openAllMachines(page, scheme, { extra: { initialConfig: PROFILES_ON } });
     const rows = page.getByTestId('all-machines-pane-row');
     await expect(rows.first()).toBeVisible();
-    await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-tint')).toHaveCount(0);
+    await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-bar')).toHaveCount(0);
     for (const row of await rows.all()) {
       await expect(row).not.toHaveAttribute('data-machine-run');
-      await expect(row).not.toHaveAttribute('style', /--pane-machine-tint/);
+      await expect(row).not.toHaveAttribute('style', /--pane-machine-color/);
       expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
       await expect(row.getByTestId('machine-row-mark')).toHaveCount(1);
     }
@@ -664,29 +664,28 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await layoutBox(actions)).toEqual(await layoutBox(row.getByTestId('all-machines-machine-label')));
     await expect(row).toHaveClass(/hover:bg-surface-hover/);
     await page.screenshot({ path: testInfo.outputPath(`c-pane-rows-${scheme}.png`), clip: { x: 0, y: 200, width: 352, height: 460 } });
-    // The Pane rows under an open Session are untinted too.
+    // The Pane rows under an open Session have no bar either.
     await sessionRows(page).filter({ hasText: 'Spring sale launch' }).hover();
     await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
     const under = page.locator('[data-row-key]').filter({ has: sessionRows(page).filter({ hasText: 'Spring sale launch' }) }).getByTestId('all-machines-pane-row');
     await expect(under).toHaveCount(2);
     for (const nested of await under.all()) await expect(nested.getByTestId('machine-row-mark')).toHaveCount(1);
-    await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-tint')).toHaveCount(0);
+    await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-bar')).toHaveCount(0);
     await page.mouse.move(900, 600);
     await page.screenshot({ path: testInfo.outputPath(`c-session-open-${scheme}.png`), clip: { x: 0, y: 200, width: 352, height: 300 } });
   });
 }
 
-test('with Profiles off, Session and Pane rows are main\'s tinted rows, with no machine mark (T-63, D-526)', async ({ page }) => {
+test('with Profiles off, Session and Pane rows show their machine\'s bar, with no machine mark (T-63, D-526, D-122)', async ({ page }) => {
   await openAllMachines(page);
   for (const row of await page.getByTestId('all-machines-pane-row').all()) {
-    await expect(row).toHaveClass(/pane-machine-tint/);
-    await expect(row).toHaveAttribute('style', /--pane-machine-tint/);
+    await expect(row).toHaveClass(/pane-machine-bar/);
+    await expect(row).toHaveAttribute('style', /--pane-machine-color/);
     await expect(row.getByTestId('all-machines-machine-label')).toHaveCount(0);
   }
   for (const row of await sessionRows(page).all()) {
-    await expect(row).toHaveClass(/pane-machine-tint/);
-    await expect(row).toHaveAttribute('style', /--pane-machine-tint/);
-    await expect(row).toHaveAttribute('data-machine-run', /.+/);
+    await expect(row).toHaveClass(/pane-machine-bar/);
+    await expect(row).toHaveAttribute('style', /--pane-machine-color/);
     await expect(row.getByTestId('all-machines-machine-label')).toHaveCount(0);
   }
 });
@@ -1127,16 +1126,17 @@ for (const scheme of ['light', 'dark'] as const) test(`All machines shows the Au
   await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
 });
 
-// P6, journey 10, D-41/D-42: in All machines a row shows its machine as a tint, with no mark taking its width.
-for (const scheme of ['light', 'dark'] as const) test(`each row is tinted in its machine's colour, with its actions over its right end (${scheme})`, async ({ page }, testInfo) => {
+// P6, journey 10, D-41/D-42, D-122: in All machines a row shows its machine as a faint bar, with no mark taking its width.
+for (const scheme of ['light', 'dark'] as const) test(`each row shows its machine's colour in a bar, with its actions over its right end (${scheme})`, async ({ page }, testInfo) => {
   await openAllMachines(page, scheme);
   const tripNotes = page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' });
   await expect(page.getByTestId('all-machines-sidebar').getByTestId('machine-row-mark')).toHaveCount(0);
-  await expect(tripNotes).toHaveClass(/pane-machine-tint/);
-  // Each machine's rows are washed in its own tint, and the wash follows the theme.
-  const washes = await page.getByTestId('all-machines-session-row').evaluateAll(rows => rows.map(row => getComputedStyle(row, '::before').backgroundColor));
-  expect(new Set(washes).size).toBe(2);
-  for (const wash of washes) expect(wash).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(tripNotes).toHaveClass(/pane-machine-bar/);
+  // Each machine's rows have a bar in its own colour, and no wash.
+  const bars = await page.getByTestId('all-machines-session-row').evaluateAll(rows => rows.map(row => getComputedStyle(row, '::after').backgroundColor));
+  expect(new Set(bars).size).toBe(2);
+  for (const bar of bars) expect(bar).not.toBe('rgba(0, 0, 0, 0)');
+  for (const row of await page.getByTestId('all-machines-session-row').all()) await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   // The actions button is 18px, over the row's right end, and shows on hover.
   const actions = tripNotes.getByRole('button', { name: 'Actions for trip-notes' });
   await expect(actions).toHaveCSS('opacity', '0');
@@ -1177,12 +1177,12 @@ test('the switcher\'s pencil changes a machine\'s letter and colour on this comp
   await expect(popover).toHaveCount(0);
   await expect(page.getByRole('menu', { name: 'Agents run on' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' })).toHaveAttribute('style', /--pane-machine-tint: var\(--color-machine-4\)/);
+  await expect(page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' })).toHaveAttribute('style', /--pane-machine-color: var\(--color-machine-4\)/);
 
   // A relaunch on this computer keeps it; Reset to automatic brings back T.
   const relaunched = await browser.newPage();
   await openAllMachines(relaunched, 'light', { extra: { initialConfig: { appearanceMode: 'system', machineMarks: saved } } });
-  await expect(relaunched.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' })).toHaveAttribute('style', /--pane-machine-tint: var\(--color-machine-4\)/);
+  await expect(relaunched.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' })).toHaveAttribute('style', /--pane-machine-color: var\(--color-machine-4\)/);
   await relaunched.getByRole('button', { name: 'Showing all machines. Switch machine' }).click();
   await relaunched.getByRole('menuitemradio', { name: /travel-laptop/ }).hover();
   await relaunched.getByRole('button', { name: 'Change the mark for travel-laptop' }).click();
@@ -1371,3 +1371,47 @@ for (const profilesOn of [false, true]) {
     await icon.click();
   });
 }
+
+// D-122: a row shows its machine only as a faint bar on its leading edge, with no wash, and every row's
+// hover and selected shape has the same corners, so a row where one machine's rows meet another's is
+// never rounded unlike its neighbours.
+for (const scheme of ['light', 'dark'] as const) test(`a row shows its machine as a faint bar only, and every row has the same corners, at a machine boundary too (${scheme})`, async ({ page }, testInfo) => {
+  const several = {
+    ...reads,
+    local: lists(reads.local['sessions:get-all-with-projects'].data, [session('s1', 'Spring sale launch', ['a1']), session('s2', 'Checkout copy', ['a2']), session('s3', 'Pricing page', [])]),
+    build: lists(reads.build['sessions:get-all-with-projects'].data, [session('s1', 'Backup rotation', ['b2']), session('s2', 'Log retention', [])]),
+    devbox: lists(reads.devbox['sessions:get-all-with-projects'].data, [session('s1', 'Installer signing', ['d1']), session('s2', 'Windows paths', [])]),
+  };
+  await openAllMachines(page, scheme, { open: false, extra: { machineConnections: { machines, reads: several } } });
+  const rows = sessionRows(page);
+  await expect(rows).toHaveCount(7);
+  const sidebar = page.getByTestId('all-machines-sidebar');
+  const shot = (name: string) => sidebar.screenshot({ path: testInfo.outputPath(`machine-bar-${name}-${scheme}.png`) });
+  await page.mouse.move(900, 600);
+  await shot('list');
+  // The row where one machine's rows meet the next one's.
+  const keys = await rows.evaluateAll(list => list.map(row => row.closest('[data-row-key]')?.getAttribute('data-row-key') ?? ''));
+  const machineOf = (key: string) => key.split(/[:/ ]/)[0];
+  const boundary = keys.findIndex((key, index) => index > 0 && index < keys.length - 1 && machineOf(keys[index + 1] ?? '') !== machineOf(key));
+  const middle = rows.nth(boundary > 0 ? boundary : 2);
+  await middle.hover();
+  await shot('hover-boundary');
+  await rows.filter({ hasText: 'Checkout copy' }).click();
+  await expect(rows.filter({ hasText: 'Checkout copy' })).toHaveAttribute('data-sidebar-selected', 'true');
+  await page.mouse.move(900, 600);
+  await shot('selected');
+  await rows.filter({ hasText: 'Pricing page' }).hover();
+  await shot('selected-and-hover');
+
+  for (const row of await rows.all()) {
+    await expect(row).toHaveClass(/pane-machine-bar/);
+    await expect(row).not.toHaveAttribute('data-machine-run');
+    // No wash: the row's own background is the sidebar's, and its shades are the sidebar's own.
+    expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
+    // The same corners on every row.
+    await expect(row).toHaveCSS('border-top-right-radius', '6px');
+    await expect(row).toHaveCSS('border-bottom-right-radius', '6px');
+    // The bar is the machine's colour at a tenth of its strength.
+    expect(await row.evaluate(el => getComputedStyle(el, '::after').backgroundColor)).toMatch(/0\.1\)$/);
+  }
+});
