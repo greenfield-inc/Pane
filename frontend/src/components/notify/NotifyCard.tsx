@@ -7,7 +7,7 @@ import { canReplyAlone } from '../approvals/approvalCard';
 import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { cn } from '../../utils/cn';
-import { askedBy, cardAnswer, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, approvalAge, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
+import { askedBy, cardAnswer, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, approvalAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
 import { ClampedText } from './ClampedText';
@@ -325,9 +325,7 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
           </span>
         )}
         {/* The same time as the item's row in the list: when it ended, else its latest version. */}
-        {item.resolvedAt !== undefined
-          ? <span className="ml-auto shrink-0">{relativeAge(item.resolvedAt, now)}</span>
-          : <span className="ml-auto shrink-0" title={age.title}>{age.text}</span>}
+        <span className="ml-auto shrink-0" title={age.title}>{age.text}</span>
       </div>
     );
   }

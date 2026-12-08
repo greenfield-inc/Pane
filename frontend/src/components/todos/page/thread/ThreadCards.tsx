@@ -3,7 +3,7 @@ import { ArrowUp, Bell, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAler
 import type { TodoActivity, TodoDetail } from '../../../../../../shared/types/todos';
 import { commentAttachments, type TodoThreadApproval, type TodoThreadComment, type TodoThreadDelivery, type TodoThreadFile, type TodoThreadFold, type TodoThreadReply, type TodoThreadRun } from '../../../../../../shared/todoThread';
 import { MarkdownPreview } from '../../../MarkdownPreview';
-import { relativeAge } from '../../../notify/notifyFormat';
+import { approvalAge, relativeAge } from '../../../notify/notifyFormat';
 import { cn } from '../../../../utils/cn';
 import { TodoStatusIcon } from '../../TodoStatusIcon';
 import { todoEventIcon, type TodoEventIcon } from '../chatEntries';
@@ -332,9 +332,11 @@ export function ApprovalCard({ approval, ctx }: { approval: TodoThreadApproval; 
   const onOpenApproval = ctx.onOpenApproval;
   const onOpen = onOpenApproval ? () => onOpenApproval(approval.id) : undefined;
   const head = approval.qn ?? 'Approval';
+  // Waiting: since its latest version; done: when it ended (T-196).
+  const age = approvalAge(approval, ctx.now);
   const meta = waiting
-    ? [approval.qn, `${approval.askerName ?? 'an agent'} asks you`, relativeAge(approval.createdAt, ctx.now), approval.optionCount ? `${approval.optionCount} options` : ''].filter(Boolean).join(' · ')
-    : [approval.state === 'answered' ? 'by you' : '', relativeAge(approval.resolvedAt ?? approval.createdAt, ctx.now)].filter(Boolean).join(' · ');
+    ? [approval.qn, `${approval.askerName ?? 'an agent'} asks you`, age.text, approval.optionCount ? `${approval.optionCount} options` : ''].filter(Boolean).join(' · ')
+    : [approval.state === 'answered' ? 'by you' : '', age.text].filter(Boolean).join(' · ');
   const title = waiting ? approval.question
     : approval.state === 'answered' ? `${head} answered: ${approval.answer ?? 'answered'}`
       : `${head} closed: ${approval.question}`;
@@ -360,7 +362,7 @@ export function ApprovalCard({ approval, ctx }: { approval: TodoThreadApproval; 
       </span>
       <div className="min-w-0 flex-1">
         <b className="block text-[13.5px] font-semibold text-text-primary">{title}</b>
-        <span className="text-[12px] text-text-tertiary">{meta}</span>
+        <span className="text-[12px] text-text-tertiary" title={age.title}>{meta}</span>
       </div>
       {waiting && onOpen && (
         <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }} className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-[7px] bg-interactive px-2.5 text-[12.5px] font-medium text-text-on-interactive outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-interactive focus-visible:ring-offset-1" data-testid="todo-thread-answer">

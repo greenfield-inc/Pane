@@ -35,6 +35,10 @@ export interface TodoThreadApproval {
   optionCount?: number;
   createdAt: number;
   resolvedAt?: number;
+  /** Its latest `notify --update`, for its age (T-196). */
+  revision?: { at: number };
+  /** When the person reopened it, for its age (T-196). */
+  reopened?: { at: number };
 }
 
 export interface TodoThreadInput {

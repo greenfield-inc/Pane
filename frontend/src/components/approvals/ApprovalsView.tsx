@@ -17,7 +17,7 @@ import { showActionError } from '../../stores/errorStore';
 import { openOnMachine } from '../../utils/machineRowActions';
 import { MachineMark } from '../machines/MachineMark';
 import { Dropdown } from '../ui/Dropdown';
-import { approvalAge, relativeAge, withMachineLabels } from '../notify/notifyFormat';
+import { approvalAge, withMachineLabels } from '../notify/notifyFormat';
 import { useNow } from '../notify/useNow';
 import { SessionBeside } from '../PaneChatView';
 import { ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
@@ -115,7 +115,7 @@ function ItemRow({ item, now, selected = false, tabbable, onSelect, onArchive }:
   const { acted, origin } = approvalRowLines(item);
   const chip = cardChip(item);
   // Waiting: since its latest version; done: when it ended.
-  const age = item.resolvedAt === undefined ? approvalAge(item, now) : { text: relativeAge(item.resolvedAt, now), title: undefined };
+  const age = approvalAge(item, now);
   // Done today: how a typed reply was taken, on its own row (Q-343.3).
   const taken = item.state === 'answered' ? approvalStatus(item) : null;
   const row = (

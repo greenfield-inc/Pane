@@ -6,12 +6,20 @@ import type { NotifyItem } from './types/notify';
  * card on top is the same everywhere.
  */
 
+/** The times an approval's age and order read: an item, or a to-do thread's copy of one. */
+export interface ApprovalTimes {
+  createdAt: number;
+  revision?: { at: number };
+  reopened?: { at: number };
+  resolvedAt?: number;
+}
+
 /**
  * When an approval was last put in front of the person: when it was asked, when its latest version
  * (`runpane notify --update`) was saved, or when the person reopened it, whichever is latest. A card
  * that asks again belongs on top again.
  */
-export function approvalListedAt(item: Pick<NotifyItem, 'createdAt' | 'revision' | 'reopened'>): number {
+export function approvalListedAt(item: ApprovalTimes): number {
   return Math.max(item.createdAt, item.revision?.at ?? 0, item.reopened?.at ?? 0);
 }
 
