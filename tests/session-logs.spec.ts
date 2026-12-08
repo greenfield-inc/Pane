@@ -31,7 +31,7 @@ test('keeps live log history bounded while following the newest output', async (
           onSessionLogsCleared: callback => { window.clearLogs = callback; return () => {}; }
         }
       };
-    </script><script type="module" src="/@fs/${fixture}"></script></body></html>`,
+    </script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>`,
   }));
   await page.goto('/__session_logs_fixture');
   await expect(page.getByText('No logs available')).toBeVisible();

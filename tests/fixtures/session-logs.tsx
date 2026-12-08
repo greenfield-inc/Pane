@@ -6,10 +6,11 @@ import '../../frontend/src/index.css';
 // The Logs panel alone, in the dark theme, for session "logs-test". The page that loads this
 // (tests/session-logs.spec.ts) sets window.electronAPI first; its log events arrive through
 // window.emitLog and window.clearLogs.
-// SAFETY: LogsView reads only the palette name from the theme.
+// SAFETY: LogsView reads only themeRevision from the theme, as an effect dependency, and
+// undefined is a stable one. Its colours come from the CSS variables of the page's dark class.
 const theme = { theme: 'dark' } as ThemeContextType;
 createRoot(document.getElementById('logs')!).render(
   <ThemeContext.Provider value={theme}>
-    <LogsView sessionId="logs-test" isVisible />
+    <LogsView panelId="logs-test-panel" sessionId="logs-test" isVisible />
   </ThemeContext.Provider>,
 );
