@@ -3643,8 +3643,8 @@ export class TerminalPanelManager extends EventEmitter {
 
   /**
    * Accepts Claude's one-time bypass-permissions warning in the Onboarding
-   * Session's Claude terminal, once the person has passed the first-run screen,
-   * which tells them Pane runs the agent with its permission prompts off (D-19).
+   * Session's Claude terminal, once the person has passed the first-run screen
+   * (D-19; the screen no longer repeats the permission line, D-123).
    * Answering in the terminal lets Claude record the acceptance with its own
    * writer; Pane never rewrites Claude's config files while Claude may be
    * running (D-21). Every other terminal leaves the warning to the person.

@@ -244,7 +244,7 @@ test('step 1 lists the agents this computer supports and links a missing one to 
   await expect(dialog.getByRole('button', { name: 'Codex' })).toHaveCount(0);
   await expect(dialog.getByText('Not found on this computer')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Install' })).toBeVisible();
-  await expect(dialog.getByText('Pane runs it for you, with its permission prompts off. You can change it later in Settings.')).toBeVisible();
+  await expect(dialog.getByText(/permission prompts off/)).toHaveCount(0);
 });
 
 test('step 2 counts the sessions from the last 7 days, and Yes opens the Onboarding Session (J1)', async ({ page }) => {

@@ -133,6 +133,8 @@ function App() {
   const [isSupportPaneOpen, setIsSupportPaneOpen] = useState(false);
   const [hasCheckedOnboarding, setHasCheckedOnboarding] = useState(false);
   const [completedOnboardingThisSession, setCompletedOnboardingThisSession] = useState(false);
+  /** Onboarding opened by itself on this launch: the person is new to Pane. */
+  const [firstRunThisLaunch, setFirstRunThisLaunch] = useState(false);
   const { visible: windowVisible, focused: windowFocused } = useWindowActive();
   const analyticsCheckStarted = useRef(false);
   const analyticsIdentityPromise = useRef<Promise<AnalyticsIdentity | undefined> | null>(null);
@@ -687,8 +689,9 @@ function App() {
           // Existing users who upgrade won't have this preference but already have projects.
           const projectsRes = await API.projects.getAll();
           const hasExistingProjects = projectsRes.success && projectsRes.data && projectsRes.data.length > 0;
-          if (!hasExistingProjects) {
-            if (!cancelled) setIsOnboardingOpen(true);
+          if (!hasExistingProjects && !cancelled) {
+            setFirstRunThisLaunch(true);
+            setIsOnboardingOpen(true);
           }
         }
       } catch (error) {
@@ -1142,7 +1145,13 @@ function App() {
         <ApprovalSentToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
-        <KeymapNotice onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })} />
+        <KeymapNotice
+          onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })}
+          firstRun={firstRunThisLaunch}
+          suppressed={!hasCheckedOnboarding || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
+            || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
+            || isKeyboardShortcutsOpen || isDocsOpen || !!currentError || !!currentPermissionRequest}
+        />
         <UpdateDialog
           isOpen={isUpdateDialogOpen}
           onClose={() => setIsUpdateDialogOpen(false)}
