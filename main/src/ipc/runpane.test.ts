@@ -5076,8 +5076,10 @@ describe('runpane IPC handlers', () => {
     }
 
     it('checks the agent is really alive, and resumes the tab instead of answering already-running', async () => {
-      const { result, gone } = await resume(true);
+      const { result, gone, ensure } = await resume(true);
       expect(gone).toBe(1);
+      // The restart already started it: no second start.
+      expect(ensure).toBe(0);
       expect(result).toMatchObject({ ok: true, panelId: liveChat.id, action: 'resumed', message: expect.stringContaining('agent process had exited') });
     });
 

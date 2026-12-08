@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isProcessAlive, listDescendantPids, programsUnderShell, terminateProcessTrees, waitForProcessesToExit, windowsTerminateScript } from './processTree';
+import { childPrograms, isProcessAlive, listDescendantPids, programsUnderShell, terminateProcessTrees, waitForProcessesToExit, windowsTerminateScript } from './processTree';
 
 const spawned: ChildProcess[] = [];
 const reportedChildren = new Set<number>();
@@ -237,4 +237,25 @@ describe.skipIf(process.platform !== 'win32')('windowsTerminateScript', () => {
     expect(stdout.split(/\r?\n/u)).toEqual(expect.arrayContaining([`tree ${child.pid}`, `exited ${child.pid}`]));
     expect(isProcessAlive(child.pid)).toBe(true);
   }, 30_000);
+});
+
+describe('childPrograms', () => {
+  const row = (pid: number, parentPid: number, executable: string, born?: bigint) => ({ pid, parentPid, uid: null, executable, ...(born !== undefined && { born }) });
+  // A chat tab's adapter on Windows: started without a window, so Windows gives it a console host of its own (#1948).
+  const adapter = row(30, 1, 'C:/Pane/Pane.exe', 100n);
+  const conhost = row(31, 30, 'C:\\Windows\\System32\\conhost.exe', 101n);
+
+  it('lists the programs a process started, without its Windows console host', () => {
+    expect(childPrograms([adapter, conhost, row(32, 30, 'C:/Users/me/.local/bin/claude.exe', 102n)], 30)).toEqual([32]);
+    // The agent exited: only the console host is left, which is no program.
+    expect(childPrograms([adapter, conhost], 30)).toEqual([]);
+  });
+
+  it('skips a process older than the parent, which only reuses an earlier parent\'s pid', () => {
+    expect(childPrograms([adapter, conhost, row(33, 30, 'C:/tools/node.exe', 50n)], 30)).toEqual([]);
+  });
+
+  it('cannot tell for a parent missing from the table, so an unreadable table never reads as no children', () => {
+    expect(childPrograms([], 30)).toBeUndefined();
+  });
 });

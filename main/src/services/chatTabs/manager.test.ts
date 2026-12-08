@@ -14,6 +14,7 @@ import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type 
 import { ChatTabNotifyBridge } from './notifyBridge';
 import { ChatTabRuntime } from './runtime';
 import { runpaneWaits } from '../agentStatus/midTurn';
+import { readProcessTable } from '../../utils/processTree';
 import { SessionSnapshotService } from '../sessionSnapshots';
 import { hostSnapshotSources } from '../sessionSnapshotSources';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
@@ -386,9 +387,12 @@ describe('chat tab manager', () => {
       await expect.poll(() => manager.view('p1').status, { timeout: 15_000 }).toBe('idle');
       expect(before && (() => { try { process.kill(before, 0); return true; } catch { return false; } })()).toBe(false);
       expect(store.state('p1')?.acpSessionId).toBe(sessionId);
-      expect(manager.view('p1').notice).toMatch(/agent process exited.*restarted/i);
+      expect(manager.view('p1').notice).toMatch(/agent process exited.*restarted.*back in the message box/i);
       expect(warn.mock.calls.flat().join('\n')).toMatch(/p1.*agent process.*exited/i);
+      // The message never reached the agent, so the replayed chat lacks it: it goes back into the composer.
+      expect(manager.view('p1').unsent).toEqual({ operationId: 'b', text: 'are you there' });
       manager.send('p1', { operationId: 'c', text: 'hello again' });
+      expect(manager.view('p1').unsent).toBeUndefined();
       await expect.poll(() => manager.receipt('p1', 'c')?.state, { timeout: 10_000 }).toBe('completed');
       expect(replyText(manager.view('p1'))).toContain('You said: hello again');
     });
@@ -409,11 +413,32 @@ describe('chat tab manager', () => {
       await killAgentChild(directory);
       // Before Pane looks, the tab still reads as running: nothing has told it otherwise.
       expect(manager.isRunning('p1')).toBe(true);
-      expect(await manager.restartIfAgentGone('p1')).toBe(true);
+      // What the process table shows under the adapter, should this ever fail on one OS (Windows adds a console host).
+      const table = await readProcessTable();
+      expect(await manager.restartIfAgentGone('p1'), JSON.stringify(table.filter(row => row.parentPid === healthy))).toBe(true);
       expect(adapterPid(manager)).not.toBe(healthy);
       expect(manager.view('p1').status).toBe('idle');
       expect(store.state('p1')?.acpSessionId).toBe(sessionId);
       expect(replyText(manager.view('p1'))).toContain('You said: hello');
+    });
+
+    it('logs an automatic restart that fails, and leaves no notice saying it worked', { timeout: 30_000 }, async () => {
+      const { manager, store, directory, launcher } = harness(new MemoryStore(), { SCRIPTED_AGENT_CHILD: '1' });
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      manager.send('p1', { operationId: 'a', text: 'hello' });
+      await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      cleanup.push(() => warn.mockRestore());
+      await killAgentChild(directory);
+      launcher.resolve = async () => { throw new PaneError('CHAT_AGENT_NOT_INSTALLED', 'Claude is not installed on this machine.', 'Install it, then press Retry.'); };
+
+      manager.send('p1', { operationId: 'b', text: 'are you there' });
+      await expect.poll(() => manager.receipt('p1', 'b')?.state, { timeout: 10_000 }).toBe('failed');
+      await expect.poll(() => manager.view('p1').status, { timeout: 15_000 }).toBe('stopped');
+      await expect.poll(() => warn.mock.calls.flat().join('\n'), { timeout: 5_000 }).toMatch(/p1: the agent did not start again after its process exited/);
+      expect(store.state('p1')?.notice).toBeUndefined();
+      expect(manager.view('p1').unsent).toEqual({ operationId: 'b', text: 'are you there' });
     });
 
     it('never treats an adapter that never ran an agent process as orphaned', { timeout: 30_000 }, async () => {

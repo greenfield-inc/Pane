@@ -44,6 +44,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
   agentReport: boundary.optional(report),
   clearedAt: boundary.optional(boundary.string),
   notice: boundary.optional(boundary.string),
+  unsent: boundary.optional(boundary.object({ operationId: boundary.string, text: boundary.string })),
   open: boundary.optional(boundary.literal('most-recent')),
   banner: boundary.optional(boundary.union(
     boundary.object({ kind: boundary.enumeration('most-recent', 'none', 'known-empty') }),
