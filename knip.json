@@ -90,6 +90,8 @@
       "ignoreUnresolved": ["/bin/sh", "/bin/bash", "/usr/bin/security", "/usr/sbin/scutil"],
       "ignoreBinaries": [
         "plutil",
+        "fish",
+        "pwsh",
         "fc-list",
         "system_profiler",
         "xclip",

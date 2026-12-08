@@ -89,6 +89,18 @@ describe('resolveChosenSessionLaunch for pi', () => {
     expect(launch('pi -- --session-id mine-3')?.sessionId).toBeUndefined();
   });
 
+  // #1124: the id goes through agentIdWord, as a resume id does. Pi's id shape only lets through
+  // ids every shell reads literally, so they stay bare; shellWord.test.ts covers quoting and refusal.
+  it.each(['bash', 'zsh', 'fish', 'powershell', 'pwsh.exe', 'cmd.exe', undefined])('leaves a saved or allocated id bare for %s', (shellType) => {
+    const at = (persistedSessionId?: string) =>
+      resolveChosenSessionLaunch({ agent: 'pi', baseCommand: 'pi', persistedSessionId, allocate, platform: 'linux', panelId: 'panel-1', shellType });
+    expect(at()?.commandToRun).toBe(`pi --session-id ${ALLOCATED}`);
+    expect(at('my-session_1.2')?.commandToRun).toBe('pi --session-id my-session_1.2');
+    // An id outside pi's shape is replaced before it reaches the shell, never quoted onto the line.
+    expect(at('has space')?.commandToRun).toBe(`pi --session-id ${ALLOCATED}`);
+    expect(at('quote"d')?.commandToRun).toBe(`pi --session-id ${ALLOCATED}`);
+  });
+
   it('leaves agents without a Pane-chosen session to their own launch', () => {
     expect(resolveChosenSessionLaunch({ agent: 'opencode', baseCommand: 'opencode', allocate })).toBeUndefined();
     expect(resolveChosenSessionLaunch({ agent: 'agy', baseCommand: 'agy --dangerously-skip-permissions', allocate })).toBeUndefined();
@@ -120,6 +132,12 @@ describe('Antigravity session launch and exit capture', () => {
       commandToRun: 'agy --dangerously-skip-permissions',
       sessionId: undefined,
     });
+  });
+
+  it.each(['bash', 'powershell', 'cmd.exe'])('reopens a captured conversation UUID bare for %s', (shellType) => {
+    const saved = '9185c7d9-2fb6-4d7c-b961-60653809aee6';
+    expect(resolveSessionFlagLaunch({ agent: 'agy', baseCommand: 'agy', persistedSessionId: saved, allocate, platform: 'win32', shellType })?.commandToRun)
+      .toBe(`agy --conversation ${saved}`);
   });
 
   it('reopens a captured conversation UUID on relaunch', () => {

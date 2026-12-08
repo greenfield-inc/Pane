@@ -6,7 +6,7 @@ import { PaneError } from '../../../../shared/paneError';
 import { agentConfig, isAgentSessionId, type AgentSessionConfig } from '../../../../shared/agents';
 import { getAppDirectory } from '../../utils/appDirectory';
 import { directAgentArguments, type CliAgentType } from './agentIdentity';
-import { quoteShellWord } from './shellWord';
+import { agentIdWord, quoteShellWord } from './shellWord';
 
 /**
  * Agents whose session flag also creates the conversation (`terminal.session.paneChoosesId`
@@ -122,6 +122,10 @@ export interface SessionFlagLaunchOptions {
   persistedSessionId?: string;
   allocate: () => string;
   platform?: NodeJS.Platform;
+  /** The panel the launch is for, named when the id can't be passed on (agentIdWord). */
+  panelId?: string;
+  /** The shell that reads the command (`bash` for WSL); the id is quoted for it like a resume id. */
+  shellType?: string;
 }
 
 /**
@@ -148,7 +152,7 @@ export function resolveChosenSessionLaunch(options: SessionFlagLaunchOptions): C
       `Resume the tab with a valid ${label} session id, or start a new ${label} tab.`,
     );
   }
-  return { commandToRun: `${baseCommand.trimEnd()} ${session.flag} ${sessionId}`, sessionId };
+  return { commandToRun: `${baseCommand.trimEnd()} ${session.flag} ${agentIdWord(sessionId, options.shellType, options.panelId)}`, sessionId };
 }
 
 /**
@@ -167,7 +171,7 @@ export function resolveSessionFlagLaunch(options: SessionFlagLaunchOptions): Cho
   }
   const saved = persistedSessionId?.trim();
   if (!isAgentSessionId(agent, saved)) return { commandToRun: baseCommand, sessionId: undefined };
-  return { commandToRun: `${baseCommand.trimEnd()} ${session.flag} ${saved}`, sessionId: saved };
+  return { commandToRun: `${baseCommand.trimEnd()} ${session.flag} ${agentIdWord(saved, options.shellType, options.panelId)}`, sessionId: saved };
 }
 
 export interface ExitSessionMatch {
