@@ -123,15 +123,19 @@ export function sidePanelView({ fits, beside, expanded }: { fits: boolean; besid
 
 /** Expanding shows the right tab: the one column an expanded screen draws is the focused side's. */
 export function expandSide(state: SplitState): SplitState {
-  return state.right ? { ...state, focus: 'right' } : state;
+  return state.right && state.focus !== 'right' ? { ...state, focus: 'right' } : state;
 }
 
 /**
- * A split the phone didn't pick itself (the desktop's, mirrored on opening a Pane, or a tab an agent
- * opened beside the left one) keeps focus on the left. While the side panel is expanded that would
- * draw the left tab alone and hide the panel, so the right tab takes focus instead. A tab the person
- * picks in the strip is not passed through here: picking the chat shows the chat.
+ * The split an expanded screen shows. Expanded draws the focused side alone, and a split the phone
+ * didn't pick itself (the desktop's, mirrored on opening a Pane, or a tab an agent opened beside the
+ * left one) arrives focused left, which would hide the side panel: so the right tab takes focus.
+ * `picked` is the side of a tab the person picked in the strip, or a link or alert named, since the
+ * panel was expanded: the left one stays in view, also when the desktop's split changes under it.
+ * In split view the state is shown as it is.
  */
-export function keepSidePanelShown(state: SplitState, expanded: boolean): SplitState {
-  return expanded ? expandSide(state) : state;
+export function sidePanelFocus(state: SplitState, expanded: boolean, picked: Column | null): SplitState {
+  if (!expanded) return state;
+  if (picked === 'left') return state.focus === 'left' ? state : { ...state, focus: 'left' };
+  return expandSide(state);
 }

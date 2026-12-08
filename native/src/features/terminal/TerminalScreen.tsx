@@ -74,7 +74,7 @@ import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './Pa
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
-import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, keepSidePanelShown, openBeside, selectTab, sidePanelView, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, selectTab, sidePanelFocus, sidePanelView, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
@@ -213,6 +213,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const ownLeft = useRef(panelId);
   // The tab the route named when the screen opened (an alert or a link), which wins over the desktop's split.
   const namedAtOpen = useRef(panelId);
+  // The side of a tab the person picked in the strip, or a link or alert named, since the panel was
+  // expanded: while it is the left one, an expanded screen keeps showing it (`sidePanelFocus`).
+  const pickedSide = useRef<Column | null>(null);
   const applySplit = (next: SplitState, extra?: { mirrored: string }) => {
     if (next.left) ownLeft.current = next.left;
     navigation.setParams({ ...(next.left && next.left !== panel?.id ? { panelId: next.left } : {}), beside: next.right ?? '', focus: next.focus, ...extra });
@@ -228,6 +231,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     const was = shownRoute.current;
     const named = panels.find(candidate => candidate.id === panelId);
     const next = selectTab({ left: previous, right: was.beside || null, focus: was.focus === 'right' ? 'right' : 'left' }, panelId, named || !wide ? columnOf(named) : 'left');
+    pickedSide.current = next.focus;
     applySplit(next, was.mirrored === undefined ? undefined : { mirrored: was.mirrored });
   }, [panelId]);
   useEffect(() => {
@@ -251,8 +255,12 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (leading || mirrorKey === (mirrored || null)) return;
     const named = mirrored === undefined ? namedAtOpen.current : undefined;
     namedAtOpen.current = undefined;
-    // Expanded, the desktop's split shows its right tab even when the desktop's focus is on the left.
-    if (mirror) applySplit(named ? selectTab(mirror, named, columnOf(panels.find(candidate => candidate.id === named))) : keepSidePanelShown(mirror, sidePanelExpanded), { mirrored: mirrorKey ?? '' });
+    if (mirror && named) {
+      const next = selectTab(mirror, named, columnOf(panels.find(candidate => candidate.id === named)));
+      pickedSide.current = next.focus;
+      applySplit(next, { mirrored: mirrorKey ?? '' });
+    // Expanded, a tab the person picked on the left stays in view through the desktop's change.
+    } else if (mirror) applySplit(sidePanelFocus(mirror, sidePanelExpanded, pickedSide.current), { mirrored: mirrorKey ?? '' });
     else applySplit(closeBeside(split), { mirrored: '' });
   });
   useEffect(() => {
@@ -263,15 +271,24 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (!followed || !follow) return;
     // Reading the screen's own tab (an approval), the phone stays put.
     if (followsHost(followed) && !leadingTab) {
-      const opened = followOpen(split, followed.id, follow.placement, columnOf(followed));
+      const next = followOpen(split, followed.id, follow.placement, columnOf(followed));
       // Expanded, a tab opened beside the left one is shown: its column is the one drawn.
-      const next = opened.right === followed.id ? keepSidePanelShown(opened, sidePanelExpanded) : opened;
+      if (next.right === followed.id) pickedSide.current = null;
       // The desktop saves this open with the new tab's side focused; that echo leaves the phone's focus on the left.
       const echo = next.right === followed.id && follow.placement === 'split' ? { mirrored: `${next.left}|${next.right}|right` } : undefined;
       applySplit(next, echo);
     }
     setFollow(null);
   }, [followed, leadingTab]);
+  // Expanded always shows the side panel. A split can land focused left before the screen knows it is
+  // expanded (a cached layout on the first frame, when the width is still unknown; a Pane opened folded
+  // and then unfolded) or without the person picking it (the desktop's split, an agent's tab beside the
+  // left one), so this follows the state, not the moment the split was applied.
+  useEffect(() => {
+    if (leading) return;
+    const shown = sidePanelFocus(split, sidePanelExpanded, pickedSide.current);
+    if (shown.focus !== split.focus) navigation.setParams({ focus: shown.focus });
+  }, [sidePanelExpanded, split.left, split.right, split.focus]);
   // The tab on screen stays put until the person or a host announcement moves it,
   // so the host's active tab changing to one the phone doesn't follow never jumps it.
   const shownId = panel?.id;
@@ -281,6 +298,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   }, [panelId, shownId, hasLeading]);
   const toggleSidePanel = () => {
     // Expanding from the left tab shows the right one: the side panel is what fills the screen.
+    pickedSide.current = null;
     if (!sidePanel.expanded && twoColumns && split.focus !== 'right') applySplit(expandSide(split));
     setExpanded(!sidePanel.expanded);
   };
@@ -318,7 +336,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   });
 
   const selectPanel = (next: ToolPanel) => {
-    applySplit(selectTab(split, next.id, columnOf(next)));
+    const picked = selectTab(split, next.id, columnOf(next));
+    pickedSide.current = picked.focus;
+    applySplit(picked);
     // The phone shows the tab either way; only the computer's own refusal is worth an alert.
     setActive.mutate([paneId, next.id], {
       onError: error => { if (tabSwitchRefused(error, client.getState().status)) toastFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
