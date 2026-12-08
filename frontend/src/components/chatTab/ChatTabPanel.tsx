@@ -42,7 +42,7 @@ import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile
 import { describeUpload } from '../../utils/hostUpload';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { ChatCopyButton } from './ChatCopyButton';
-import { draftAttachments, shownComposers } from './chatDrafts';
+import { draftAttachments, shownComposers, takeUnsent, UNSENT_NOTE } from './chatDrafts';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
 import { conversationMarkdown } from '../../../../shared/chatTabMarkdown';
@@ -664,6 +664,16 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     const composer = runtime.thread.composer;
     return composer.subscribe(() => { if (!draftNoteStays(draftNote, composer.getState().text)) setDraftNote(null); });
   }, [draftNote, runtime, setDraftNote]);
+  // A message the agent never received (its process had exited and Pane restarted it) comes back into
+  // the box once, with a note, unless something is typed there now (#1948).
+  const unsent = watching || readOnly ? undefined : view?.unsent;
+  useEffect(() => {
+    const text = takeUnsent(unsent, runtime.thread.composer.getState().text || viewer.snapshot().draft);
+    if (text === undefined) return;
+    viewer.setDraft(text);
+    runtime.thread.composer.setText(text);
+    setDraftNote({ text, note: UNSENT_NOTE });
+  }, [unsent, runtime, viewer, setDraftNote]);
   // Every refusal is shown (assistant-ui's own paste and picker swallow them), and a file
   // that failed while copying leaves no chip behind.
   useEffect(() => runtime.thread.composer.unstable_on('attachmentAddError', event => {

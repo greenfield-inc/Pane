@@ -81,6 +81,8 @@ export interface ChatPanelState {
   initialChoices?: ChatTabInitialChoices;
   /** Shown once, when the tab next finishes starting (why a switched-from-terminal chat looks the way it does). */
   notice?: string;
+  /** A message that never reached the agent (its process had exited, #1948): it goes back into the composer, until the next send. */
+  unsent?: ChatTabUnsent;
   /** Orchestration identity, as on terminal agent tabs. */
   orchestrationSessionId?: string;
   sessionFolder?: string;
@@ -158,7 +160,10 @@ export type ChatDividerProfiles = Pick<ChatDivider, 'profile' | 'previous'>;
 export interface ChatDividerContent extends ChatDividerProfiles { type: 'pane_divider'; text: string; at: string }
 
 /** A turn's time row, saved after the id of the last message the turn created. */
-export interface ChatTurnTime { after: string; stopReason: string; startedAt: string; endedAt: string }
+/** A sent message the agent never received, returned to the composer. */
+export interface ChatTabUnsent { operationId: string; text: string }
+
+export interface ChatTurnTime { after: string; stopReason: string; startedAt: string; endedAt: string; error?: string }
 
 /**
  * The one-shot message a chat opened by Switch to chat carries (D-282, D-278 style 3).
@@ -281,6 +286,8 @@ export interface ChatTabView {
   problem?: ChatTabProblem;
   /** One-line notice, such as an interrupted turn. */
   notice?: string;
+  /** A message that never reached the agent, for the composer to take back once. */
+  unsent?: ChatTabUnsent;
   canAttachImages: boolean;
   controls: AgentChatConfigOption[];
   commands: ChatTabCommand[];

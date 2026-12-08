@@ -6,7 +6,7 @@ import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, Se
 import type { AgentState, PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
 import type { AgentChatMessage, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { TerminalPausedMark, ToolPanel } from '../../../../shared/types/panels';
-import { CHAT_CONVERSATION_LIMIT, CHAT_FULL_ACCESS_CONTROL, type ChatComposerSettings, type ChatConversationExport, type ChatDivider, type ChatPanelState, type ChatTabRelaunch, type ChatTabConversation, type ChatTabHistoryRead, type ChatTabSwitchBanner, type ChatTabEvent, type ChatTabAnswer, type ChatTabProblem, type ChatTabQueuedPrompt, type ChatTabSend, type ChatTabStatus, type ChatTabTranscript, type ChatTabView, type ChatTurnTime } from '../../../../shared/types/chatTab';
+import { CHAT_CONVERSATION_LIMIT, CHAT_FULL_ACCESS_CONTROL, type ChatComposerSettings, type ChatConversationExport, type ChatDivider, type ChatPanelState, type ChatTabRelaunch, type ChatTabConversation, type ChatTabHistoryRead, type ChatTabSwitchBanner, type ChatTabEvent, type ChatTabAnswer, type ChatTabProblem, type ChatTabQueuedPrompt, type ChatTabSend, type ChatTabStatus, type ChatTabTranscript, type ChatTabView, type ChatTabUnsent, type ChatTurnTime } from '../../../../shared/types/chatTab';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
@@ -639,7 +639,8 @@ export class ChatTabManager {
     if (request.images?.length) queued.imageCount = request.images.length;
     // Send now goes ahead of everything already waiting.
     const queue = (current: ChatPanelState) => request.now ? [queued, ...(current.queue ?? [])] : [...(current.queue ?? []), queued];
-    try { this.update(panelId, current => ({ ...current, receipts: [...(current.receipts ?? []), receipt].slice(-RECEIPT_LIMIT), queue: queue(current) })); }
+    // A message the agent never got went back into the composer; sending anything settles it.
+    try { this.update(panelId, current => ({ ...current, receipts: [...(current.receipts ?? []), receipt].slice(-RECEIPT_LIMIT), queue: queue(current), unsent: undefined })); }
     catch (error) { this.bodies.remove(panelId, request.operationId); throw error; }
     this.publish(panelId);
     if (!tab.runtime?.isAlive()) void this.ensure(panelId).catch(() => undefined);
@@ -1018,6 +1019,9 @@ export class ChatTabManager {
         if (event && !tab.loading) this.options.send('chat-tab:event', event);
       },
       terminalAuth: launch.ownCli === true,
+      // An agent run as its own CLI is the process itself; Pane's adapters run it as a child. An Agent Farm
+      // profile's command counts too: when it is a wrapper over the adapter, no child is gone and nothing restarts.
+      agentAsChild: launch.ownCli !== true,
       skills: agentConfig(this.required(panelId).agent)?.chat?.skills,
     });
     tab.runtime = runtime;
@@ -1232,14 +1236,14 @@ export class ChatTabManager {
     for (const event of tab.transcript?.userMessage(next.operationId, content, false, sent) ?? []) this.options.send('chat-tab:event', event);
     this.update(panelId, current => ({ ...current, queue: current.queue?.slice(1), turn: { operationId: next.operationId, startedAt }, status: 'working' }));
     this.bodies.remove(panelId, next.operationId);
-    const finish = (outcome: 'completed' | 'failed', stopReason: string, error?: PaneError) => {
+    const finish = (outcome: 'completed' | 'failed', stopReason: string, error?: PaneError, agentGone = false) => {
       // A turn of a released runtime ends after the release: the next runtime's delivery is not its to end.
       if (tab.run !== generation) return;
       tab.delivering = false;
       // A tool call the turn left open (an agent need not close one on cancel) is over with it.
       tab.toolsRunning = undefined;
       if (!this.options.store.state(panelId)) return;
-      const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString() });
+      const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString(), ...(error && { error: error.message }) });
       if (marker) this.options.send('chat-tab:event', marker);
       tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : undefined;
       this.update(panelId, current => ({
@@ -1251,10 +1255,59 @@ export class ChatTabManager {
         return;
       }
       this.publish(panelId);
+      // The next queued message waits for the new agent rather than failing on the old adapter.
+      if (agentGone) { void this.restartGoneAgent(panelId, tab, generation, body.text?.trim() ? { operationId: next.operationId, text: body.text } : undefined).catch(() => undefined); return; }
       this.drain(panelId);
     };
     this.publish(panelId);
-    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => { void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', chatFailure(error))); });
+    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => { void this.failedTurn(panelId, runtime, error).then(failed => finish('failed', failed.stopReason, failed.error, failed.agentGone)); });
+  }
+
+  /**
+   * Why a prompt failed, logged. An adapter that answers but whose agent process has exited
+   * (#1948) fails every prompt the same way, so the tab is told the agent exited and restarts it.
+   */
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- A prompt's rejection, parsed by chatFailure.
+  private async failedTurn(panelId: string, runtime: ChatTabRuntime, cause: unknown): Promise<{ stopReason: string; error: PaneError; agentGone: boolean }> {
+    const error = chatFailure(cause);
+    if (await runtime.exitsWithin(250)) return { stopReason: 'exited', error, agentGone: false };
+    const agentGone = !isAuthRequired(error) && await runtime.agentGone().catch(() => false);
+    console.warn(`[ChatTabs] ${panelId}: a turn failed${agentGone ? ` because the agent process under its adapter (pid ${runtime.pid}) exited` : ''}: ${error.message}`);
+    return { stopReason: agentGone ? 'exited' : 'error', error, agentGone };
+  }
+
+  /**
+   * Whether the tab's adapter is running without its agent process, as `panels resume` asks before it
+   * answers already-running. When it is, the adapter (and only its own process group) is ended and the
+   * agent starts again on the same conversation.
+   */
+  async restartIfAgentGone(panelId: string): Promise<boolean> {
+    const tab = this.tabs.get(panelId);
+    const runtime = tab?.runtime;
+    if (!tab || !runtime || tab.starting || !(await runtime.agentGone().catch(() => false))) return false;
+    if (tab.runtime !== runtime) return false;
+    console.warn(`[ChatTabs] ${panelId}: the agent process under its adapter (pid ${runtime.pid}) exited; Pane ends the adapter and starts the agent again.`);
+    await this.restartGoneAgent(panelId, tab, tab.run);
+    return true;
+  }
+
+  /**
+   * Ends an adapter whose agent exited and starts the agent again on the same conversation, saying so in
+   * the tab. The message that found it gone (`unsent`) never reached the agent and is not in the replayed
+   * conversation, so it goes back into the composer. A restart that fails leaves the tab stopped with
+   * Restart, and is logged.
+   */
+  private async restartGoneAgent(panelId: string, tab: Tab, generation: number, unsent?: ChatTabUnsent): Promise<void> {
+    if (tab.run !== generation || this.tabs.get(panelId) !== tab) return;
+    const notice = `The agent process exited, so Pane restarted it with this conversation.${unsent ? ' Your message did not reach it: it is back in the message box.' : ''}`;
+    this.update(panelId, current => ({ ...current, notice, ...(unsent && { unsent }) }));
+    try { await this.restart(panelId); }
+    catch (error) {
+      console.warn(`[ChatTabs] ${panelId}: the agent did not start again after its process exited: ${reasonOf(error)}`);
+      // The tab says why it stopped; a later Restart must not claim this restart worked.
+      if (this.options.store.state(panelId)) this.update(panelId, current => ({ ...current, notice: undefined }));
+      throw error;
+    }
   }
 
   /**
@@ -1453,7 +1506,7 @@ export class ChatTabManager {
       toolCallId: decodeOptionalBoundary(question.request, boundary.object({ toolCallId: boundary.optional(boundary.string) }))?.toolCallId,
     })) : [];
     const view: ChatTabView = {
-      panelId, agent: state.agent, generation: tab.generation, status: this.status(state, tab), problem: state.problem, notice: tab.notice,
+      panelId, agent: state.agent, generation: tab.generation, status: this.status(state, tab), problem: state.problem, notice: tab.notice, ...(state.unsent && { unsent: state.unsent }),
       canAttachImages: tab.runtime?.supportsImages() ?? shown?.canAttachImages ?? false,
       controls: shown?.controls ?? [], commands: shown?.commands ?? [],
       permissions, questions, queue: state.queue ?? [],

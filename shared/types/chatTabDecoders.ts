@@ -50,7 +50,7 @@ const transcript: BoundarySchema<ChatTabTranscript> = boundary.object({ panelId:
 const view: BoundarySchema<ChatTabView> = boundary.object({
   panelId: boundary.string, agent: boundary.string, generation: boundary.number,
   status: boundary.enumeration('starting', 'idle', 'working', 'blocked', 'stopped'),
-  problem: boundary.optional(problem), notice: boundary.optional(boundary.string), canAttachImages: boundary.boolean,
+  problem: boundary.optional(problem), notice: boundary.optional(boundary.string), unsent: boundary.optional(boundary.object({ operationId: boundary.string, text: boundary.string })), canAttachImages: boundary.boolean,
   controls, commands,
   permissions: boundary.array(boundary.object({ id: boundary.string, generation: boundary.number, title: boundary.string, toolCall: boundary.json, options: boundary.array(boundary.object({ optionId: boundary.string, name: boundary.string, kind: boundary.string })) })),
   questions: boundary.array(question),

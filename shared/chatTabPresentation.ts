@@ -81,12 +81,14 @@ export interface ChatTurn {
   startedAt?: string;
   endedAt?: string;
   stopReason?: string;
+  /** What the agent said when the turn failed. */
+  error?: string;
   /** A line across the chat where the Session's profile changed (T-63); such a turn has nothing else. */
   divider?: { text: string; at: string; profile?: string; previous?: string };
 }
 
 const dividerContent = boundary.object({ type: boundary.literal('pane_divider'), text: boundary.string, at: boundary.string, profile: boundary.optional(boundary.string), previous: boundary.optional(boundary.string) });
-const marker = boundary.object({ type: boundary.literal('pane_turn'), stopReason: boundary.string, startedAt: boundary.string, endedAt: boundary.string });
+const marker = boundary.object({ type: boundary.literal('pane_turn'), stopReason: boundary.string, startedAt: boundary.string, endedAt: boundary.string, error: boundary.optional(boundary.string) });
 const plan = boundary.object({ type: boundary.literal('plan'), entries: boundary.array(boundary.object({ content: boundary.string, status: boundary.string, priority: boundary.optional(boundary.string) })) });
 const diffContent = boundary.object({ type: boundary.literal('diff'), path: boundary.string, oldText: boundary.optional(boundary.nullable(boundary.string)), newText: boundary.string });
 const textContent = boundary.object({ type: boundary.literal('content'), content: boundary.object({ type: boundary.literal('text'), text: boundary.string }) });
@@ -262,7 +264,7 @@ export function chatTurns(messages: readonly AgentChatMessage[], options: { runn
       const used = sources.at(-1)!.messages;
       if (used.at(-1) !== message) used.push(message);
       if (part.type === 'tool') { pending.push(cachedStep(part)); continue; }
-      if (end) { flush(); current.startedAt = end.startedAt; current.endedAt = end.endedAt; current.stopReason = end.stopReason; continue; }
+      if (end) { flush(); current.startedAt = end.startedAt; current.endedAt = end.endedAt; current.stopReason = end.stopReason; if (end.error) current.error = end.error; continue; }
       flush();
       if (part.type === 'text' || part.type === 'thought') {
         if (part.text) current.items.push({ type: part.type, id, text: part.text });
@@ -301,7 +303,9 @@ const STOPPED = new Map([
 /** How a turn that did not end normally ended, in words; undefined for a normal end. */
 export function stoppedText(turn: ChatTurn): string | undefined {
   if (!turn.stopReason || turn.stopReason === 'end_turn') return undefined;
-  return STOPPED.get(turn.stopReason) ?? 'Stopped.';
+  const stopped = STOPPED.get(turn.stopReason) ?? 'Stopped.';
+  // A failed turn says what failed, not only that something did (#1948).
+  return turn.error ? `${stopped} ${turn.error}` : stopped;
 }
 
 export function formatDuration(ms: number): string {

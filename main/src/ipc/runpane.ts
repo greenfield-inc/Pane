@@ -4116,17 +4116,22 @@ async function resumeChatTab(panel: ToolPanel): Promise<RunpanePanelResumeResult
   if (held?.by === 'move') throw sessionMovingError(held);
   const manager = getChatTabManager();
   const before = manager.view(panel.id, 0, false);
-  if (manager.isRunning(panel.id) && before.status !== 'stopped') {
+  // A live adapter whose agent process exited is not running: it is ended and the agent started again (#1948).
+  const live = manager.isRunning(panel.id) && before.status !== 'stopped';
+  const agentGone = live && await manager.restartIfAgentGone(panel.id);
+  if (live && !agentGone) {
     return { ok: true, panelId: panel.id, paneId: panel.sessionId, action: 'already-running', message: 'The chat tab\'s agent is already running.', agentType: isConfiguredAgent(before.agent) ? before.agent : undefined, panel: panelToSummary(panel), nextCommand: `runpane panels wait --panel ${panel.id} --for idle --json` };
   }
-  await (before.status === 'stopped' ? manager.restart(panel.id) : manager.ensure(panel.id));
+  if (!agentGone) await (before.status === 'stopped' ? manager.restart(panel.id) : manager.ensure(panel.id));
   const after = manager.view(panel.id, 0, false);
   if (after.status === 'stopped') {
     throw new PaneError('CHAT_RESUME_FAILED', `Chat tab ${panel.id} did not start: ${after.problem?.message ?? 'its agent stopped'}.`, after.problem?.next ?? `Open the chat tab and press Restart, or run \`runpane panels resume --panel ${panel.id}\` again.`);
   }
   return {
     ok: true, panelId: panel.id, paneId: panel.sessionId, action: 'resumed', agentType: isConfiguredAgent(after.agent) ? after.agent : undefined,
-    message: 'The chat tab\'s agent started again and loaded its conversation.',
+    message: agentGone
+      ? 'The chat tab\'s agent process had exited while its adapter kept running. Pane ended that adapter, started the agent again and loaded its conversation.'
+      : 'The chat tab\'s agent started again and loaded its conversation.',
     panel: panelToSummary(panelManager.getPanel(panel.id) ?? panel), nextCommand: `runpane panels wait --panel ${panel.id} --for idle --json`,
   };
 }

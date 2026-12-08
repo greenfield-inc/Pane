@@ -41,6 +41,8 @@
 // SCRIPTED_AGENT_SKILLS=1 lists the skills simplify and audit, and answers every prompt with the parts it was sent.
 // SCRIPTED_AGENT_NO_STEERING=1 does not offer steering; SCRIPTED_AGENT_STEER_FAILS=1 answers each steer `failed` (as codex-acp can); SCRIPTED_AGENT_SIGNED_OUT=1 refuses every session with ACP authRequired; SCRIPTED_AGENT_LIST_FAILS=1 refuses session/list.
 // SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
+// SCRIPTED_AGENT_CHILD=1 runs an agent process as its child, as claude-agent-acp runs `claude`, and writes its
+// pid to <store>/child.pid. Once that child exits it stays up but fails every prompt, as claude-agent-acp does.
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -56,6 +58,14 @@ const SKILLS = process.env.SCRIPTED_AGENT_SKILLS === '1';
 /** Background tasks still running, by id: the session they belong to. Never persisted, as a real adapter's are not. */
 const liveTasks = new Map();
 let clientCapabilities = {};
+/** SCRIPTED_AGENT_CHILD: the agent process this adapter runs. */
+const agentChild = process.env.SCRIPTED_AGENT_CHILD === '1' ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)'], { stdio: 'ignore' }) : undefined;
+if (agentChild) writeFileSync(path.join(store, 'child.pid'), String(agentChild.pid));
+/** Asked when a prompt arrives, not from the child's exit event, which Windows can deliver after the next prompt. */
+function childGone() {
+  if (!agentChild) return false;
+  try { process.kill(agentChild.pid, 0); return false; } catch { return true; }
+}
 
 /** A turn the agent starts by itself: it works on after the prompt ended, like claude-agent-acp's autonomous turn. */
 async function ownTurn(session, send) {
@@ -164,6 +174,8 @@ const app = agent()
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => { const session = sessions.get(params.sessionId); if (session) session.cancelled = true; })
   .onRequest(methods.agent.session.prompt, async request => {
+    // claude-agent-acp's answer once its `claude` process has gone: the session is a husk.
+    if (childGone()) throw RequestError.internalError(undefined, 'The Claude Agent session has ended. Please start a new session.');
     const session = sessions.get(request.params.sessionId);
     session.running = true;
     try { return await prompt(request); } finally { session.running = false; }

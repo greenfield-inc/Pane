@@ -87,6 +87,14 @@ describe('chat turns', () => {
     expect(stoppedText(turn)).toBe('Stopped.');
   });
 
+  it('says what failed when a turn stopped with an error, not only that it did (#1948)', () => {
+    const failed: AgentChatMessage = { id: 't', role: 'assistant', parts: [{ type: 'content', content: { type: 'pane_turn', stopReason: 'error', startedAt: '2026-11-03T10:00:00.000Z', endedAt: '2026-11-03T10:00:01.000Z', error: 'The agent reported an error: Internal error: The Claude Agent session has ended.' } }] };
+    const [turn] = chatTurns([user('u1', 'go'), failed], { running: false });
+    expect(stoppedText(turn)).toBe('Stopped by an error. The agent reported an error: Internal error: The Claude Agent session has ended.');
+    const [bare] = chatTurns([user('u1', 'go'), end('t', 1, 'error')], { running: false });
+    expect(stoppedText(bare)).toBe('Stopped by an error.');
+  });
+
   it('keeps a todo list and unknown content as their own items', () => {
     const [turn] = chatTurns([
       user('u1', 'plan'),
