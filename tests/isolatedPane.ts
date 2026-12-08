@@ -140,7 +140,9 @@ export function runpane(pane: IsolatedPane, args: string[], from?: { paneId: str
     env.PANE_PANEL_ID = from.panelId;
   }
   return new Promise((resolve, reject) => {
-    execFile(path.join(pane.paneDir, 'bin', 'runpane'), args, { env, timeout: 60_000 }, (error, stdout, stderr) => {
+    // Windows cannot execute the `bin/runpane` shell shim, so there the bundled CLI runs through Node.
+    const win = process.platform === 'win32';
+    execFile(win ? process.execPath : path.join(pane.paneDir, 'bin', 'runpane'), win ? [path.resolve('main/dist/runpane/runpane.cjs'), ...args] : args, { env, timeout: 60_000 }, (error, stdout, stderr) => {
       if (error) reject(new Error(`runpane ${args.join(' ')} failed: ${stderr || error.message}`));
       else resolve(stdout);
     });
