@@ -9,12 +9,12 @@
     "source": "github",
     "subfolder": "packages/runpane"
   },
-  "version": "2.4.277",
+  "version": "2.4.278",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "runpane",
-      "version": "2.4.277",
+      "version": "2.4.278",
       "transport": {
         "type": "stdio"
       },
