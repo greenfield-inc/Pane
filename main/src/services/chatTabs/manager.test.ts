@@ -415,7 +415,10 @@ describe('chat tab manager', () => {
       expect(manager.isRunning('p1')).toBe(true);
       // What the process table shows under the adapter, should this ever fail on one OS (Windows adds a console host).
       const table = await readProcessTable();
-      expect(await manager.restartIfAgentGone('p1'), JSON.stringify(table.filter(row => row.parentPid === healthy))).toBe(true);
+      const child = Number(readFileSync(path.join(directory, 'agent', 'child.pid'), 'utf8'));
+      const rows = table.filter(row => row.pid === healthy || row.parentPid === healthy || row.pid === child).map(row => ({ ...row, born: row.born?.toString() }));
+      const shown = JSON.stringify({ adapter: healthy, child, rows, tableSize: table.length });
+      expect(await manager.restartIfAgentGone('p1'), shown).toBe(true);
       expect(adapterPid(manager)).not.toBe(healthy);
       expect(manager.view('p1').status).toBe('idle');
       expect(store.state('p1')?.acpSessionId).toBe(sessionId);
