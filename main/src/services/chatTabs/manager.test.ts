@@ -14,7 +14,6 @@ import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type 
 import { ChatTabNotifyBridge } from './notifyBridge';
 import { ChatTabRuntime } from './runtime';
 import { runpaneWaits } from '../agentStatus/midTurn';
-import { readProcessTable } from '../../utils/processTree';
 import { SessionSnapshotService } from '../sessionSnapshots';
 import { hostSnapshotSources } from '../sessionSnapshotSources';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
@@ -358,7 +357,11 @@ describe('chat tab manager', () => {
   describe('when the agent process under a live adapter exits (#1948)', () => {
     const adapterPid = (manager: ChatTabManager) => manager.getPanelPids().find(entry => entry.panelId === 'p1')?.pid;
     /** Ends only the agent process the adapter runs, as a stray `pkill` did; the adapter lives on. */
-    const killAgentChild = async (directory: string) => {
+    // Pane takes its baseline (the adapter has a child) from one process-table snapshot as the session
+    // opens; on Windows that snapshot takes a second or more. A healthy tab is left alone, and asking
+    // waits for the baseline, so the kill below never races it.
+    const killAgentChild = async (directory: string, manager: ChatTabManager) => {
+      expect(await manager.restartIfAgentGone('p1')).toBe(false);
       const file = path.join(directory, 'agent', 'child.pid');
       await expect.poll(() => existsSync(file)).toBe(true);
       const pid = Number(readFileSync(file, 'utf8'));
@@ -376,19 +379,14 @@ describe('chat tab manager', () => {
       const before = adapterPid(manager);
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       cleanup.push(() => warn.mockRestore());
-      await killAgentChild(directory);
+      await killAgentChild(directory, manager);
 
       manager.send('p1', { operationId: 'b', text: 'are you there' });
       await expect.poll(() => manager.receipt('p1', 'b')?.state, { timeout: 10_000 }).toBe('failed');
       // The adapter's own words, not a bare "Stopped by an error".
       expect(manager.receipt('p1', 'b')?.error).toContain('The Claude Agent session has ended');
       // The orphaned adapter is ended and a new one loads the same conversation.
-      const replaced = await expect.poll(() => adapterPid(manager), { timeout: 15_000 }).not.toBe(before).then(() => true, () => false);
-      if (!replaced) {
-        // What Pane logged and what the process table shows under the adapter, should this fail on one OS.
-        const rows = (await readProcessTable()).filter(row => row.pid === before || row.parentPid === before).map(row => ({ ...row, born: row.born?.toString() }));
-        expect.fail(JSON.stringify({ adapter: before, warnings: warn.mock.calls.flat().map(String), rows }));
-      }
+      await expect.poll(() => adapterPid(manager), { timeout: 15_000 }).not.toBe(before);
       await expect.poll(() => manager.view('p1').status, { timeout: 15_000 }).toBe('idle');
       expect(before && (() => { try { process.kill(before, 0); return true; } catch { return false; } })()).toBe(false);
       expect(store.state('p1')?.acpSessionId).toBe(sessionId);
@@ -410,20 +408,13 @@ describe('chat tab manager', () => {
       await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
       const sessionId = store.state('p1')?.acpSessionId;
       const healthy = adapterPid(manager);
-      expect(await manager.restartIfAgentGone('p1')).toBe(false);
-      expect(adapterPid(manager)).toBe(healthy);
 
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       cleanup.push(() => warn.mockRestore());
-      await killAgentChild(directory);
+      await killAgentChild(directory, manager);
       // Before Pane looks, the tab still reads as running: nothing has told it otherwise.
       expect(manager.isRunning('p1')).toBe(true);
-      // What the process table shows under the adapter, should this ever fail on one OS (Windows adds a console host).
-      const table = await readProcessTable();
-      const child = Number(readFileSync(path.join(directory, 'agent', 'child.pid'), 'utf8'));
-      const rows = table.filter(row => row.pid === healthy || row.parentPid === healthy || row.pid === child).map(row => ({ ...row, born: row.born?.toString() }));
-      const shown = JSON.stringify({ adapter: healthy, child, rows, tableSize: table.length });
-      expect(await manager.restartIfAgentGone('p1'), shown).toBe(true);
+      expect(await manager.restartIfAgentGone('p1')).toBe(true);
       expect(adapterPid(manager)).not.toBe(healthy);
       expect(manager.view('p1').status).toBe('idle');
       expect(store.state('p1')?.acpSessionId).toBe(sessionId);
@@ -438,7 +429,7 @@ describe('chat tab manager', () => {
       await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       cleanup.push(() => warn.mockRestore());
-      await killAgentChild(directory);
+      await killAgentChild(directory, manager);
       launcher.resolve = async () => { throw new PaneError('CHAT_AGENT_NOT_INSTALLED', 'Claude is not installed on this machine.', 'Install it, then press Retry.'); };
 
       manager.send('p1', { operationId: 'b', text: 'are you there' });
