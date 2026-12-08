@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionPanelLayout } from '@shared/types/panels';
 
-import { besideOwnTab, expandSide, followOpen, focusedTab, homeColumn, openBeside, selectTab, sidePanelView, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { besideOwnTab, expandSide, followOpen, keepSidePanelShown, focusedTab, homeColumn, openBeside, selectTab, sidePanelView, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 
 const shown = new Set(['chat', 'term', 'page', 'file']);
 
@@ -184,6 +184,26 @@ describe('the side panel full screen', () => {
     // An approval beside the chat has no right tab of the Pane's: nothing to move.
     const own: SplitState = { left: 'chat', right: null, focus: 'left' };
     expect(expandSide(own)).toBe(own);
+  });
+
+  it('expanded, a Pane opened on a desktop split focused left still shows the side panel', () => {
+    const mirrored = splitFromLayout(desktopSplit('g1'), shown);
+    expect(mirrored?.focus).toBe('left');
+    expect(focusedTab(keepSidePanelShown(mirrored!, true))).toBe('page');
+    // In split view the desktop's focus is mirrored as it is.
+    expect(keepSidePanelShown(mirrored!, false)).toBe(mirrored);
+  });
+
+  it('expanded, a tab an agent opens beside the left one shows instead of landing in a hidden column', () => {
+    const opened = followOpen({ left: 'chat', right: 'page', focus: 'left' }, 'file', 'split', 'right');
+    expect(opened).toEqual({ left: 'chat', right: 'file', focus: 'left' });
+    expect(focusedTab(keepSidePanelShown(opened, true))).toBe('file');
+    expect(focusedTab(keepSidePanelShown(opened, false))).toBe('chat');
+  });
+
+  it('expanded with no right tab, there is no side panel to show and nothing moves', () => {
+    const alone: SplitState = { left: 'chat', right: null, focus: 'left' };
+    expect(keepSidePanelShown(alone, true)).toBe(alone);
   });
 
   it('stays expanded through a tab picked in the strip: the picked tab shows alone', () => {
