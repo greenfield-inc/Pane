@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { Alert, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, BackHandler, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaneError } from '@shared/paneError';
@@ -40,6 +40,7 @@ import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { clearPaneNotifications } from '../notifications/device';
 import { LogsTab } from '../runScript/LogsTab';
 import { useOpenedOnPhone } from '../home/useOpenedOnPhone';
+import { useOwnsBack } from '../app/backOwner';
 import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
 import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet';
 import { PlaceholderTab } from '../tabs/PlaceholderTab';
@@ -73,7 +74,8 @@ import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './Pa
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
-import { besideOwnTab, closeBeside, focusedTab, followOpen, homeColumn, openBeside, selectTab, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, selectTab, sidePanelView, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { useSidePanel } from './sidePanelPreference';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
 import { TerminalTopBar } from './TerminalTopBar';
@@ -189,12 +191,19 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // Decide the split from the width this screen lands at, not the wider one it is laid out at while Home's column moves.
   const landing = use(LandingWidth);
   const fitsTwo = splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
-  const twoColumns = right !== undefined && fitsTwo;
+  // The side panel expanded to full screen draws one column, as a folded phone does. The choice is the
+  // panel's, not a tab's: it holds through other tabs, approvals and screens until the person shrinks it.
+  const expanded = useSidePanel(state => state.expanded);
+  const setExpanded = useSidePanel(state => state.setExpanded);
+  const tabsView = sidePanelView({ fits: fitsTwo, beside: right !== undefined, expanded });
+  const twoColumns = tabsView.split;
   // Beside the docked Home a screen's own tab (an approval) takes the right column, and the Pane's
   // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`homeColumn`).
   const besideOwn = leadingTab && wide ? besideOwnTab(panels.map(candidate => ({ id: candidate.id, view: tabView(candidate) })), session?.panel.id) : null;
   const ownBeside = panels.find(candidate => candidate.id === besideOwn) ?? null;
-  const ownSplit = ownBeside !== null && fitsTwo;
+  const ownView = sidePanelView({ fits: fitsTwo, beside: ownBeside !== null, expanded });
+  const ownSplit = ownView.split;
+  const sidePanel = leadingTab ? ownView : tabsView;
   const focusedPanel = right && focusedTab(split) === right.id ? right : panel;
   // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
   const columnOf = (tab: ToolPanel | undefined): Column | undefined => (wide && tab ? homeColumn(tabView(tab)) : undefined);
@@ -225,7 +234,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // Home folds to its rail when that makes room for both columns.
   const makeRoom = useEffectEvent(() => {
     const layout = useWideLayout.getState();
-    if (!layout.wide || layout.collapsed || twoColumns || ownSplit || contentWidth === 0) return;
+    if (!layout.wide || layout.collapsed || sidePanel.offered || contentWidth === 0) return;
     if (splitFits(contentWidth + columnWidth(layout.window.width) - RAIL_WIDTH)) useWideLayout.setState({ collapsed: true });
   });
   // Also once the content's width is known: a reopened split can be set before the first layout.
@@ -265,6 +274,22 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     if (!panelId && shownId && !hasLeading) navigation.setParams({ panelId: shownId });
   }, [panelId, shownId, hasLeading]);
+  const toggleSidePanel = () => {
+    // Expanding from the left tab shows the right one: the side panel is what fills the screen.
+    if (!sidePanel.expanded && twoColumns && split.focus !== 'right') applySplit(expandSide(split));
+    setExpanded(!sidePanel.expanded);
+  };
+  // Android's Back shrinks the expanded panel first, as the button does.
+  const backShrinks = focused && sidePanel.expanded;
+  useOwnsBack(backShrinks);
+  useEffect(() => {
+    if (!backShrinks) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setExpanded(false);
+      return true;
+    });
+    return () => back.remove();
+  }, [backShrinks, setExpanded]);
   const terminalActive = focusedPanel !== null && tabView(focusedPanel) === 'terminal' && !pausedMarkOf(focusedPanel);
   const title = session ? session.session.name || 'Untitled' : pane.data?.name ?? '';
 
@@ -386,6 +411,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
           onSelect={selectPanel}
           onAdd={readOnly ? undefined : () => router.push({ pathname: '/pane/[paneId]/new-panel', params: session ? { paneId, sessionId: session.session.id } : { paneId } })}
           onClose={readOnly ? undefined : closePanel}
+          sidePanel={sidePanel.offered ? { expanded: sidePanel.expanded, onToggle: toggleSidePanel } : undefined}
         />
         </SkeletonSwap>
       </View>
