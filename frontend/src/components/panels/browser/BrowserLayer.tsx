@@ -3,7 +3,7 @@ import type { BrowserPanelState, ToolPanel } from '../../../../../shared/types/p
 import { usePanelStore } from '../../../stores/panelStore';
 import { panelApi } from '../../../services/panelApi';
 import { PanelErrorBoundary } from '../PanelErrorBoundary';
-import { reportShownTabs, type WatchedTab } from './browserWatch';
+import { drawnFromHost, mountsThisComputersTabs, reportShownTabs, type WatchedTab } from './browserWatch';
 import { StreamedBrowserPanel } from './stream/StreamedBrowserPanel';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
 import { browserExpandId, collapseExpandedTab, useExpandedTabStore } from '../../../stores/expandedTabStore';
@@ -98,10 +98,9 @@ export const BrowserLayer = memo(function BrowserLayer() {
   // On a desktop showing another computer's Pane, tabs stream from that computer (S3).
   const runtime = useRemoteRuntimeState();
   const remote = runtime.connectionState.mode === 'remote';
-  // Main waits for this window to mount an agent's tab only while it shows this computer: showing
-  // another one, it asks that computer for its tabs and never learns of this computer's (#1961).
-  const mountsTabs = runtime.connectionKnown && !remote;
+  const mountsTabs = mountsThisComputersTabs(runtime.connectionKnown, runtime.connectionState.mode);
   useEffect(() => {
+    if (mountsTabs === undefined) return;
     void window.electronAPI?.invoke(MOUNTS_CHANNEL, mountsTabs)?.catch(() => undefined);
   }, [mountsTabs]);
   // An expanded tab's page is drawn over its view's main content instead of its slot (T-161). Only its rect and
@@ -215,7 +214,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
         const signInPopup = (panel.state.customState as BrowserPanelState | undefined)?.signInPopup === true;
         // A sign-in popup's page lives only in a hidden window on its host, this computer included: every screen streams it.
         const hostedHere = hosted.has(id);
-        const fromHost = signInPopup || hostedHere || (remote && !held.some(tab => tab.panelId === id));
+        const fromHost = drawnFromHost({ signInPopup, hosted: hostedHere, remote, held: held.some(tab => tab.panelId === id) });
         if (visible && !fromHost) shown.set(id, { width: rect.width, height: rect.height });
         // A hidden page is not drawn, and Chromium throttles it. While a call runs on it, or another
         // device streams it, it is drawn fully transparent under the tab in view, so its frames are current.

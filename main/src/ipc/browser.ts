@@ -36,10 +36,13 @@ export interface BrowserHost {
   /** Whether this Pane has a window that can show a tab (headless hosts have none). */
   hasWindow(): boolean;
   /**
-   * Whether the window's renderer said it mounts this computer's held tabs now. False with no
-   * window, while the window shows another computer, and until a renderer has reported.
+   * Whether the window mounts this computer's held tabs now. True once its renderer said so; false
+   * with no window and while the window shows another computer; undefined while a window's
+   * renderer has not said yet (the app is starting, the window reloads).
    */
-  windowMountsTabs(): boolean;
+  windowMountsTabs(): boolean | undefined;
+  /** The window can mount the tab again: main closes the page it hosted for it, and the tab's own view reloads from its URL. */
+  release(panelId: string): void;
   /**
    * Main loads the tab's page itself, in a hidden window, and returns it at once (it may still be
    * loading). The page is the tab's page until its hold ends; the window shows it as a stream.
@@ -312,6 +315,12 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       if (!hadWindow) holds.forgetScreensOfKind('host');
       host.setHeld(holds.held(), remotelyWatched());
     }
+    for (const tabId of holds.held()) {
+      // The agent is done with a page main hosted and the window can mount it: the tab gets its own
+      // view back (it reloads once from its URL), so no tab stays a stream for good.
+      if (host.hosts(tabId) && !holds.isHeld(tabId) && !isActive(tabId) && host.windowMountsTabs() === true && !holds.viewers(tabId).some(viewer => viewer.kind !== 'host')) host.release(tabId);
+    }
+    for (const tabId of [...filledTabs.keys()]) if (!host.tab(tabId)) filledTabs.delete(tabId);
     for (const tabId of holds.held()) applyWatch(tabId);
     // Nobody read a page's frames for a while (the phone went to the background): stop encoding it.
     for (const [pageId, stream] of streams) {
@@ -483,15 +492,16 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
 
   /**
    * The tab's live page. A call never depends on what Pane's window does (#1961): when no page is
-   * live, main mounts one itself. Only a window whose renderer said it mounts this computer's tabs
-   * gets a moment to mount it first, so the person keeps the tab's own view; when it doesn't (it is
-   * throttled, frozen or busy), main mounts the page all the same. The tab never comes forward.
+   * live, main mounts one itself. A window that may mount this computer's tabs (its renderer said
+   * so, or has not said yet) gets a moment to mount it first, so the person keeps the tab's own
+   * view; when it doesn't (it is throttled, frozen or busy), main mounts the page all the same. A
+   * window that said it shows another computer, or no window, gets no wait. The tab never comes forward.
    */
   async function livePage(tab: ToolPanel): Promise<BrowserPageContents> {
     let page = host.page(tab.id);
     // The tab is held (runLocal holds it before this runs), so the window's renderer was told to mount it.
     const deadline = Date.now() + holdSettings.pageWaitMs;
-    while (!page && host.windowMountsTabs() && Date.now() < deadline) {
+    while (!page && host.windowMountsTabs() !== false && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 100));
       page = host.page(tab.id);
     }
@@ -607,13 +617,13 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     const hosted = host.hosts(tabId);
     const awake = isActive(tabId) || remote || (hosted && shownHere);
     // A page nobody ever woke has no driver, and needs none to stay idle.
-    if (awake || pages.has(page.id)) void driverFor(tabId, page).setAwake(awake).catch(cause => console.warn(`[browser] Could not ${awake ? 'wake' : 'idle'} tab ${tabId}'s page:`, cause));
+    if (awake || pages.has(page.id)) void driverFor(tabId, page).setAwake(awake, hosted).catch(cause => console.warn(`[browser] Could not ${awake ? 'wake' : 'idle'} tab ${tabId}'s page:`, cause));
     const key = JSON.stringify([remote, shownHere]);
     if (applied.get(page.id) !== key) {
       if (!applied.has(page.id)) page.once('destroyed', () => applied.delete(page.id));
       applied.set(page.id, key);
-      // A tab's own view in the window keeps running for another device this way. A hosted page is
-      // hidden for good, so only setAwake runs it: turning throttling off would leave it running.
+      // A tab's own view in the window keeps running for another device this way. A hosted page
+      // runs and idles through setAwake alone.
       if (!hosted) page.setBackgroundThrottling(!remote);
       page.setAudioMuted(remote && !shownHere);
     }
@@ -748,6 +758,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     const documentBefore = documents.get(contents.id);
     let outcome: VerbOutcome;
     try {
+      // An idle page main hosts may be stopped entirely, and answers nothing until it is awake.
+      await driverFor(tab.id, contents).setAwake(true, host.hosts(tab.id)).catch(cause => console.warn(`[browser] Could not wake tab ${tab.id}'s page:`, cause));
       if (request.verb === 'evaluate') await noteLinkedScripts(tab.id);
       // A hidden page starts painting again for the call; give it a frame before capturing it.
       if (request.verb === 'screenshot') await new Promise(resolve => setTimeout(resolve, 150));

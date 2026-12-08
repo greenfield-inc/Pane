@@ -179,13 +179,18 @@ forward and nothing takes focus.
 - **Otherwise Pane's main process loads the page itself**, at once, in a hidden window that is never
   shown, in the same sign-in store as every other tab. It does this when there is no window (a
   headless host), when the window shows another computer, and when a window that shows this
-  computer has not loaded the page within 5 seconds (its renderer is throttled, frozen or busy).
-  Only that last case waits, so the tab keeps its own view whenever the window can give it one.
-- **A page main loaded stays the tab's page** until the tab goes to sleep
-  ([Background tabs](#background-tabs)). When you open that tab in the window, the window shows
-  that same page as a live picture you can click and type in, at the tab's size, with what the
-  agent typed still there. After the tab sleeps, the window loads the tab's own view again from
-  its URL. A hidden page hands no links to other apps, since nobody is there to approve them.
+  computer, or is still starting or reloading, has not loaded the page within 5 seconds (its
+  renderer is throttled, frozen or busy). Only that last case waits, so the tab keeps its own view
+  whenever the window can give it one.
+- **A page main loaded stays the tab's page while the agent holds the tab.** When you open that
+  tab in the window, the window shows that same page as a live picture you can click and type in,
+  at the tab's size, with what the agent typed still there. Once the agent's hold ends (15 minutes
+  after its last call) and the window shows this computer, the tab gets its own view back and
+  reloads once from its URL; a tab nobody looks at sleeps instead
+  ([Background tabs](#background-tabs)). A hidden page hands no links to other apps.
+- **A page main loaded whose process crashes** is closed, and the agent's next call loads a new one.
+- **Closing Pane's window** on Windows and Linux quits Pane as it always did: the pages main
+  loaded close with the window. On macOS, where Pane keeps running without a window, they stay.
 
 When the window closes or comes back, each live page moves between it and a hidden window and
 reloads once from its URL.
@@ -201,14 +206,24 @@ page as visible and focused wherever it is: its timers and animation frames run 
 `document.visibilityState` is `visible` (so pages that wait to be seen before loading or drawing
 carry on), and it paints, so `browser_screenshot` gets a picture.
 
-After those 30 seconds a page nobody sees goes **idle**: it is hidden to its own scripts and
-Chromium throttles it, with timers about once a second and no animation frames, to save power.
-The agent's next call wakes it at once, with everything on the page as it was. After 15 minutes
-with no call the tab sleeps and its page unloads ([Background tabs](#background-tabs)).
+After those 30 seconds a page nobody sees goes **idle**, to save power, and the agent's next call
+wakes it at once with everything on the page as it was:
 
-Measured on Windows with a page main loaded behind a window showing another computer: 10 timer
-ticks a second (a 100 ms timer) while awake, 1 a second from 32 seconds after the last call, and
-10 a second again from the next call.
+- A tab's own view in the window is hidden to its own scripts, and Chromium throttles it: timers
+  about once a second, no animation frames.
+- A page main loaded is also frozen. Its hidden window paints (a capture needs that on macOS), so
+  nothing else would slow it down.
+
+After 15 minutes with no call the tab sleeps and its page unloads
+([Background tabs](#background-tabs)).
+
+Measured with Electron 43 on a page main loaded, with a 100 ms timer:
+
+| | Awake | Idle |
+| --- | --- | --- |
+| Windows 11 | 10 ticks a second, visible, captures | hidden, 0 to 1 tick a second |
+| macOS 26 | 10 ticks a second, visible, captures | stopped: no ticks |
+| Linux (Ubuntu 24.04) | 10 ticks a second, visible, captures | hidden, 1 tick a second |
 
 ### On another screen
 

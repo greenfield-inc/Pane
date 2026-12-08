@@ -29,6 +29,7 @@ export const ALLOWED_CDP_METHODS: ReadonlySet<string> = new Set([
   'DOM.querySelector',
   'DOM.setFileInputFiles',
   'Emulation.setFocusEmulationEnabled',
+  'Page.setWebLifecycleState',
   'Emulation.setDeviceMetricsOverride',
   'Emulation.clearDeviceMetricsOverride',
   'Emulation.setTouchEmulationEnabled',
@@ -206,6 +207,9 @@ export class PageDriver {
   private lastDispatchEnd = 0;
   private lastPersonInput = 0;
   private awake = false;
+  /** The page was frozen for idling, and stays so until it is woken (a detached debugger does not thaw it). */
+  private frozen = false;
+  private awakeChanges: Promise<void> = Promise.resolve();
   private unfocusTimer: NodeJS.Timeout | undefined;
   private screenshots: Promise<void> = Promise.resolve();
   private actions: Promise<void> = Promise.resolve();
@@ -308,18 +312,39 @@ export class PageDriver {
    * frames run at full speed, `document.visibilityState` is `visible`, and it paints, so a capture
    * gets a picture. Idle, the page is whatever its view is: a page nobody sees is hidden, and
    * Chromium throttles it (timers about once a second, no frames), which is what saves power.
-   * The same switch on Windows, macOS and Linux: it never depends on a window's state.
+   *
+   * `freezeWhenIdle` is for a page in a hidden window of main's own, which Chromium paints (or a
+   * capture gets no picture on macOS) and so would never throttle: idle, it is also frozen. Measured
+   * on Electron 43: Windows then hides and throttles it (a timer tick a second), macOS stops it
+   * entirely, and a stopped page answers nothing until it is woken, so a call wakes it first.
+   *
+   * The same switches on Windows, macOS and Linux, and none depends on a window's state. Changes
+   * apply one after another, in the order asked for; the promise settles when this one has.
    */
-  async setAwake(awake: boolean): Promise<void> {
+  setAwake(awake: boolean, freezeWhenIdle = false): Promise<void> {
+    const applied = this.awakeChanges.then(() => this.applyAwake(awake, freezeWhenIdle));
+    this.awakeChanges = applied.catch(() => undefined);
+    return applied;
+  }
+
+  private async applyAwake(awake: boolean, freezeWhenIdle: boolean): Promise<void> {
     if (this.contents.isDestroyed()) return;
     if (this.awake === awake && (!awake || this.contents.debugger.isAttached())) return;
     this.awake = awake;
     if (awake) {
       await this.attach();
+      if (this.frozen) {
+        await this.send('Page.setWebLifecycleState', { state: 'active' });
+        this.frozen = false;
+      }
       await this.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    } else if (!this.unfocusTimer) {
-      // Typing keeps the page's focus a while longer (unfocusLater); its timer ends it.
-      this.unfocusNow();
+      return;
+    }
+    // Typing keeps the page's focus a while longer (unfocusLater); its timer ends it.
+    if (!this.unfocusTimer) this.unfocusNow();
+    if (freezeWhenIdle && this.contents.debugger.isAttached()) {
+      this.frozen = true;
+      await this.send('Page.setWebLifecycleState', { state: 'frozen' });
     }
   }
 

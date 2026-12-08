@@ -169,7 +169,7 @@ import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
 import { routeWebviewPopups } from './services/webviewPopups';
-import { popupTabFor, refuseSignIn } from './services/browser/browserHost';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText } from '../../shared/paneError';
@@ -610,6 +610,7 @@ async function createWindow() {
   }
   const win = new BrowserWindow(mainWindowOptions);
   mainWindow = win;
+  resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
 
   const revealWindow = (reason: 'first paint' | 'timeout') => {
@@ -969,6 +970,8 @@ async function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    // Hidden windows holding browser tabs' pages never keep Pane open without its window.
+    closeHostedPagesWithWindow();
     mainWindowRevealed = false;
     rendererReady = false;
     // No window is no one looking; a new window's renderer reports itself on screen.
@@ -1779,7 +1782,8 @@ if (launchRemoteSetup) {
         if (mainWindowRevealed) showMainWindow();
         return;
       }
-      if (BrowserWindow.getAllWindows().length === 0) {
+      // Hidden windows holding browser tabs' pages are not app windows.
+      if (BrowserWindow.getAllWindows().every(isBrowserPageHost)) {
         console.log('[Main] Activating app, creating new window...');
         createWindow();
       }

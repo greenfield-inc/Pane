@@ -115,7 +115,7 @@ function agentTab(id: string, paneId: string, agent: string): ToolPanel {
   return { id, sessionId: paneId, type: 'terminal', title: agent, state: { isActive: false, customState: { agent } }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
 }
 
-function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: string[]; painting?: string[]; holds?: Partial<BrowserHoldSettings>; loading?: boolean; window?: { open: boolean; mountsTabs?: boolean; neverMounts?: boolean }; mounted?: string[]; openers?: Record<string, string>; logins?: BrowserLogins } = {}): Fixture {
+function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: string[]; painting?: string[]; holds?: Partial<BrowserHoldSettings>; loading?: boolean; window?: { open: boolean; mountsTabs?: boolean | 'unreported'; neverMounts?: boolean }; mounted?: string[]; released?: string[]; openers?: Record<string, string>; logins?: BrowserLogins } = {}): Fixture {
   const archived = new Set<string>();
   const goneListeners: Array<() => void> = [];
   const worktree = mkdtempSync(path.join(os.tmpdir(), 'pane-browser-tools-'));
@@ -148,7 +148,17 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
     update: async (tab, state) => { tab.state = { ...tab.state, customState: state }; },
     page: (id) => pages.get(id),
     hasWindow: () => options.window?.open ?? true,
-    windowMountsTabs: () => (options.window?.open ?? true) && (options.window?.mountsTabs ?? true),
+    windowMountsTabs: () => {
+      if (!(options.window?.open ?? true)) return false;
+      const mounts = options.window?.mountsTabs ?? true;
+      return mounts === 'unreported' ? undefined : mounts;
+    },
+    // As main does: the hosted page goes, and a window that mounts tabs loads the tab's own view.
+    release: (id) => {
+      options.released?.push(id);
+      options.mounted?.splice(options.mounted.indexOf(id), 1);
+      pages.delete(id);
+    },
     hosts: (id) => options.mounted?.includes(id) ?? false,
     // As main does: a hidden page of its own for the tab, there at once.
     mount: (tab) => {
@@ -462,6 +472,24 @@ describe('browser tools: tabs an agent holds (P4)', () => {
     expect(mounted).toEqual([]);
   });
 
+  it('gives a window that has not said yet (starting, reloading) a moment to mount the page, so the tab keeps its own view', async () => {
+    const mounted: string[] = [];
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, held: [], window: { open: true, mountsTabs: 'unreported' } });
+    fixture.pages.delete('mine');
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true });
+    expect(mounted).toEqual([]);
+  });
+
+  it('loads the page itself when a window that has not said yet never mounts it', async () => {
+    const mounted: string[] = [];
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, window: { open: true, mountsTabs: 'unreported', neverMounts: true }, holds: { pageWaitMs: 150 } });
+    fixture.pages.delete('mine');
+    const started = Date.now();
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true });
+    expect(mounted).toEqual(['mine']);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(140);
+  });
+
   it('says the tab closed when there is nothing left to load a page for', async () => {
     const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { window: { open: true, mountsTabs: false, neverMounts: true } });
     fixture.pages.delete('mine');
@@ -479,6 +507,8 @@ describe('browser tools: tabs an agent holds (P4)', () => {
     // Awake, Chromium runs and paints the page wherever it is: a hidden window, a locked screen.
     expect(awake()).toEqual({ enabled: true });
     await vi.waitFor(() => expect(awake()).toEqual({ enabled: false }), { timeout: 2_000 });
+    // The tab's own view in the window idles as a hidden view does; it is never frozen under the person.
+    expect(page?.params.has('Page.setWebLifecycleState')).toBe(false);
     await call(fixture, 'snapshot', {});
     expect(awake()).toEqual({ enabled: true });
   });
@@ -608,13 +638,42 @@ describe('browser tabs: the screens that watch them', () => {
     await call(fixture, 'snapshot', {});
     const page = fixture.pages.get('mine');
     const awake = () => page?.params.get('Emulation.setFocusEmulationEnabled');
+    const lifecycle = () => page?.params.get('Page.setWebLifecycleState');
     await vi.waitFor(() => expect(awake()).toEqual({ enabled: false }), { timeout: 2_000 });
+    // Idle, a page in main's hidden window is stopped: nothing else would throttle it.
+    await vi.waitFor(() => expect(lifecycle()).toEqual({ state: 'frozen' }), { timeout: 2_000 });
     // The person opens the tab here: the window draws the hosted page from frames, so it must run.
     await fromHere(fixture, 'mine', { kind: 'desktop', onScreen: true, width: 1200, height: 700 });
     await vi.waitFor(() => expect(awake()).toEqual({ enabled: true }), { timeout: 2_000 });
+    expect(lifecycle()).toEqual({ state: 'active' });
+    // An agent's call on a stopped page wakes it before anything else is asked of it.
+    await fromHere(fixture, 'mine', null);
+    await vi.waitFor(() => expect(lifecycle()).toEqual({ state: 'frozen' }), { timeout: 2_000 });
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true });
+    expect(lifecycle()).toEqual({ state: 'active' });
     await fromAfar(fixture, 'mine', 'phone-1', phone);
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(page).toMatchObject({ throttled: true });
+  });
+
+  it("gives a tab its own view back once the agent is done and the window can mount it, so it never stays a stream", async () => {
+    const mounted: string[] = [];
+    const released: string[] = [];
+    const window = { open: true, mountsTabs: false, neverMounts: true };
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, released, window, holds: { ...holds, idleMs: 300, activeMs: 50, watch: { ...holds.watch, silentMs: 60_000 } } });
+    fixture.pages.delete('mine');
+    await call(fixture, 'snapshot', {});
+    expect(mounted).toEqual(['mine']);
+    // The person watches the hosted page as a stream, and switches the window back to this computer.
+    await fromHere(fixture, 'mine', { kind: 'desktop', onScreen: true, width: 1200, height: 700 });
+    window.mountsTabs = true;
+    window.neverMounts = false;
+    // While the agent holds the tab its page stays put: moving it would reload it under the agent.
+    await new Promise(resolve => setTimeout(resolve, 120));
+    expect(released).toEqual([]);
+    // The agent's hold ends; the person still looks. The window takes the tab back.
+    await vi.waitFor(() => expect(released).toEqual(['mine']), { timeout: 3_000 });
+    expect(mounted).toEqual([]);
   });
 
   it('keeps a page painting for a phone that joins a tab this computer\'s window already shows', async () => {

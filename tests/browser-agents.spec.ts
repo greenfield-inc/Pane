@@ -279,8 +279,8 @@ test('agents drive a Pane\'s browser tabs: act, hand over to the person, answer 
 });
 
 // #1961: an agent's tab must load and run whatever Pane's window does. The window here stops being
-// Pane's app (a blank page), as a window that shows another computer or whose renderer is frozen
-// mounts nothing: before the fix every call failed with ERR_BROWSER_NOT_SHOWING after 5 seconds.
+// Pane's app (a blank page), so nothing in it mounts a tab, as in a window that shows another
+// computer or whose renderer is frozen: before the fix every call failed with ERR_BROWSER_NOT_SHOWING.
 test('an agent\'s tab loads and runs when Pane\'s window mounts nothing, and the window then shows that same page', async ({ baseURL }) => {
   test.setTimeout(300_000);
   const pane = isolatedPane('pane-browser-hosted');
@@ -307,27 +307,31 @@ test('an agent\'s tab loads and runs when Pane\'s window mounts nothing, and the
     await runpane(pane, ['repos', 'add', '--path', repo, '--yes', '--json']);
     const agent = await newPane(pane, 'repo', 'hosted');
     const appUrl = page.url();
+    // Pane's own window, by id: the hidden windows main hosts pages in are never touched here.
+    const windowId = await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL() === url)?.id ?? -1, appUrl);
+    expect(windowId).toBeGreaterThan(-1);
 
     // The window stays open, but it no longer runs Pane's app: nothing in it mounts a tab.
     await page.goto('about:blank');
-    const started = Date.now();
+    // Main gives the silent window a moment, then loads the page itself.
     const opened = await browser(pane, agent, 'open', ['--url', `${origin}/`]);
     expect(opened).toMatchObject({ ok: true, reused: false });
-    // Main loaded the page itself, without waiting on the window.
-    expect(Date.now() - started).toBeLessThan(5_000);
     const read = await browser(pane, agent, 'snapshot');
     expect(await browser(pane, agent, 'type', ['--ref', refIn(read.snapshot, 'textbox "Email"'), '--text', 'ada@example.com'])).toMatchObject({ ok: true });
     // While the agent uses it the page is awake: visible to its own scripts, and it paints.
     expect((await browser(pane, agent, 'evaluate', ['--expression', 'document.visibilityState'])).value).toBe('visible');
     expect(await browser(pane, agent, 'screenshot')).toMatchObject({ ok: true, mimeType: 'image/png' });
+    expect(await browser(pane, agent, 'screenshot', ['--full-page'])).toMatchObject({ ok: true, mimeType: 'image/png' });
 
     // Minimized, and hidden (as closing the window does on macOS): the calls still run.
     for (const state of ['minimize', 'hide'] as const) {
-      await app.evaluate(({ BrowserWindow }, how) => { for (const window of BrowserWindow.getAllWindows()) if (window.isVisible() || how === 'hide') window[how](); }, state);
+      await app.evaluate(({ BrowserWindow }, [id, how]) => BrowserWindow.fromId(id)?.[how](), [windowId, state] as const);
       expect((await browser(pane, agent, 'evaluate', ['--expression', "document.getElementById('email').value"])).value).toBe('ada@example.com');
       expect(await browser(pane, agent, 'screenshot')).toMatchObject({ ok: true });
     }
-    await app.evaluate(({ BrowserWindow }) => { for (const window of BrowserWindow.getAllWindows()) if (!window.webContents.getURL().includes('notify.html')) { window.restore(); window.showInactive(); } });
+    await app.evaluate(({ BrowserWindow }, id) => { const window = BrowserWindow.fromId(id); window?.restore(); window?.showInactive(); }, windowId);
+    // The page main hosts lives in a window that was never shown.
+    expect(await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().filter(window => window.id !== id && window.isVisible()).length, windowId)).toBe(0);
 
     // The person comes back to Pane: the window shows the agent's page itself, as a live picture of
     // it, and mounts no second page for the tab. What the agent typed is still there.
@@ -345,6 +349,21 @@ test('an agent\'s tab loads and runs when Pane\'s window mounts nothing, and the
     expect((await browser(pane, agent, 'evaluate', ['--expression', "document.getElementById('email').value"])).value).toBe('ada@example.com');
     const tabs = await browser(pane, agent, 'tabs');
     expect(JSON.stringify(tabs)).toContain('"showing":true');
+
+    // Idling is not checked here: Playwright keeps every page it attaches to focused, the hidden
+    // one included, so a page never idles under it. main/src/ipc/browser.test.ts covers when a
+    // page is woken and stopped, and the PR records the measurements on real windows.
+
+    // The person closes Pane's window while main still hosts the agent's page. Windows and Linux
+    // quit then: the hidden page never keeps Pane running with no window to come back to.
+    if (process.platform !== 'darwin') {
+      const exited = new Promise<boolean>(resolve => {
+        app.process().once('exit', () => resolve(true));
+        setTimeout(() => resolve(false), 45_000);
+      });
+      await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.close(), windowId).catch(() => undefined);
+      expect(await exited).toBe(true);
+    }
   } finally {
     await app.close().catch(() => undefined);
     server.close();

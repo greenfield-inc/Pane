@@ -24,38 +24,63 @@ const BROWSER_BUSY_EVENT = 'browser-panel:busy';
 /** The window's renderer says whether it mounts this computer's held tabs (it shows this computer, not another). */
 export const BROWSER_MOUNTS_CHANNEL = 'browser-panel:mounts-tabs';
 
-/** The renderer that said it mounts this computer's held tabs, until it loads a new document or goes. */
-let mounting: WebContents | undefined;
+/** What the window's renderer last said, until it loads a new document or goes. */
+let report: { renderer: WebContents; mounts: boolean } | undefined;
 /** Tells the window which tabs are held and which main hosts, once electronBrowserHost has run. */
 let announceHeld: (() => void) | undefined;
 
 /**
  * The window's renderer reports whether it mounts this computer's held tabs. It does while it shows
  * this computer; showing another one, it asks that computer for its tabs and never learns of this
- * computer's, so main loads their pages itself (#1961).
+ * computer's, so main loads their pages itself (#1961). A renderer that has not reported yet (the
+ * app is starting, the window reloads) has said neither.
  */
 export function reportWindowMounts(renderer: WebContents, mounts: boolean): void {
   // Only Pane's own window mounts tabs: never a page in a tab, or another window.
   if (renderer !== popupHost?.getMainWindow()?.webContents) return;
-  if (!mounts) {
-    if (mounting === renderer) mounting = undefined;
-    return;
-  }
-  if (mounting !== renderer) {
-    mounting = renderer;
-    // A renderer that loads a new document, crashes or closes mounts nothing until it reports again.
+  if (report?.renderer !== renderer) {
+    // A renderer that loads a new document, crashes or closes has said nothing until it reports again.
     const forget = () => {
       renderer.off('did-start-navigation', onNavigation);
       renderer.off('render-process-gone', forget);
-      if (mounting === renderer) mounting = undefined;
+      if (report?.renderer === renderer) report = undefined;
     };
     const onNavigation = (_details: Electron.Event, _url: string, isInPlace: boolean, isMainFrame: boolean) => { if (isMainFrame && !isInPlace) forget(); };
     renderer.on('did-start-navigation', onNavigation);
     renderer.on('render-process-gone', forget);
     renderer.once('destroyed', forget);
   }
+  report = { renderer, mounts };
   // A renderer that just loaded has forgotten which tabs are held and which main hosts: tell it again.
   announceHeld?.();
+}
+
+/** Whether the window is one of the hidden ones a browser tab's page lives in, never an app window. */
+export function isBrowserPageHost(window: BrowserWindow): boolean {
+  for (const hosted of hostedPages.values()) if (hosted === window) return true;
+  for (const popup of popupPages.values()) if (popup === window) return true;
+  return false;
+}
+
+/** Pane's window closed where that quits the app: main hosts no more pages. */
+let hostingEnded = false;
+
+/**
+ * Pane's window closed. Windows and Linux quit when the last window closes, and hidden windows
+ * count, so the pages main hosts go with the window: they never keep Pane running with nothing to
+ * show, which would also stop the next launch from opening a window. macOS keeps running without a
+ * window, and a headless host never had one: both keep their pages.
+ */
+export function closeHostedPagesWithWindow(platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'darwin' || hasHeadlessDaemonLaunchArg()) return;
+  hostingEnded = true;
+  for (const window of [...hostedPages.values(), ...popupPages.values()]) if (!window.isDestroyed()) window.destroy();
+  hostedPages.clear();
+}
+
+/** Pane has a window again (a test opens one after closing another): main may host pages again. */
+export function resumeHostingPages(): void {
+  hostingEnded = false;
 }
 
 /** Browser tabs as this computer's main process has them: the panel store and the pages its window registered. */
@@ -109,7 +134,15 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
     hasWindow: () => getMainWindow() !== null,
     windowMountsTabs: () => {
       const window = getMainWindow();
-      return window !== null && !window.isDestroyed() && mounting === window.webContents && !mounting.isDestroyed() && !mounting.isCrashed();
+      if (!window || window.isDestroyed() || window.webContents.isCrashed()) return false;
+      return report?.renderer === window.webContents ? report.mounts : undefined;
+    },
+    release: (panelId) => {
+      const window = hostedPages.get(panelId);
+      if (!window) return;
+      hostedPages.delete(panelId);
+      if (!window.isDestroyed()) window.destroy();
+      announce();
     },
     hosts: (panelId) => { const window = hostedPages.get(panelId); return window !== undefined && !window.isDestroyed(); },
     mount: (tab) => {
@@ -377,6 +410,7 @@ function releaseHostedExcept(tabIds: readonly string[]): void {
  * covered, on a locked screen, showing another computer, or absent. Undefined when the tab is gone.
  */
 function hostPage(panelId: string): WebContents | undefined {
+  if (hostingEnded) return undefined;
   // A sign-in popup's tab already has its page, linked to its opener.
   const existing = hostedPages.get(panelId) ?? popupPages.get(panelId);
   if (existing && !existing.isDestroyed()) return existing.webContents;
@@ -386,13 +420,22 @@ function hostPage(panelId: string): WebContents | undefined {
   const webPreferences = { partition: SHARED_BROWSER_PARTITION };
   hardenWebviewPreferences(webPreferences);
   const size = state?.pageSize ?? HIDDEN_PAGE;
-  // Hidden from the start, and for good: the page idles, throttled, unless the tools keep it awake
-  // (PageDriver.setAwake), which is the only thing that runs and paints it.
-  const window = new BrowserWindow({ show: false, useContentSize: true, width: size.width, height: size.height, paintWhenInitiallyHidden: false, webPreferences });
+  // Hidden from the start, and for good. It paints all the same, or a capture gets no picture on
+  // macOS; the tools wake it for a call and stop it when idle (PageDriver.setAwake).
+  const window = new BrowserWindow({ show: false, useContentSize: true, width: size.width, height: size.height, paintWhenInitiallyHidden: true, webPreferences });
   guardHeadlessPage(window.webContents);
   hostedPages.set(panelId, window);
-  getPaneWebviewContextMap().set(window.webContents.id, { panelId, sessionId: panel.sessionId });
-  window.webContents.once('destroyed', () => { if (hostedPages.get(panelId) === window) hostedPages.delete(panelId); });
+  const pageId = window.webContents.id;
+  getPaneWebviewContextMap().set(pageId, { panelId, sessionId: panel.sessionId });
+  window.webContents.once('destroyed', () => {
+    getPaneWebviewContextMap().delete(pageId);
+    if (hostedPages.get(panelId) !== window) return;
+    hostedPages.delete(panelId);
+    // The window may mount the tab's own view again.
+    announceHeld?.();
+  });
+  // A page whose process died is gone for good: the next call on the tab loads a new one.
+  window.webContents.once('render-process-gone', () => { if (!window.isDestroyed()) window.destroy(); });
   rememberUrl(window.webContents, panelId);
   // A tab with no address yet has an empty page, as it does in the window.
   const url = state?.currentUrl || 'about:blank';
