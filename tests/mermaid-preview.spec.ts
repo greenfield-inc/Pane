@@ -95,3 +95,33 @@ test('a broken diagram cannot remove a neighbor rendered in the same millisecond
   await expect(page.locator('.markdown-preview svg').getByText('First result', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('simultaneous-diagrams.png') });
 });
+
+test('a theme change redraws a diagram in the new colours, keeping the old one until then', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], initialPanels: [panel],
+    initialUiState: { expandedProjects: [project.id] }, activeProjectId: project.id,
+    initialConfig: { appearanceMode: 'system', systemLightTheme: 'light', systemDarkTheme: 'dark' },
+  });
+  await servePreviews(page, { 'diagrams.md': '```mermaid\nflowchart TD\n A[Themed diagram] --> B[Result]\n```' });
+  await gotoApp(page);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  const diagram = page.locator('.markdown-preview svg');
+  await expect(diagram.getByText('Themed diagram', { exact: true })).toBeVisible();
+  // A node's box takes its fill from the Mermaid theme, so it differs between light and dark.
+  const fill = () => diagram.locator('.node rect').first().evaluate(box => getComputedStyle(box).fill);
+  const light = await fill();
+  // Record whether the diagram is ever taken away while the new one is drawn.
+  await page.locator('.mermaid-container').evaluate(container => {
+    new MutationObserver(() => {
+      if (!container.querySelector('svg')) container.setAttribute('data-emptied', 'true');
+    }).observe(container, { childList: true });
+  });
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  await expect.poll(fill).not.toBe(light);
+  await expect(diagram.getByText('Themed diagram', { exact: true })).toBeVisible();
+  await expect(page.locator('.mermaid-container')).not.toHaveAttribute('data-emptied', 'true');
+});
