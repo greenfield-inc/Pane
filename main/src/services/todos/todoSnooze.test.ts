@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3-multiple-ciphers';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TodoService } from './todoService';
 import { TodoStore } from './todoStore';
 import { FakeHost } from './todoTestHost';
@@ -21,12 +21,17 @@ describe('TodoService snoozing (round 9)', () => {
   const orchestrator = { kind: 'agent' as const, panelId: 's1-orch' };
 
   beforeEach(() => {
+    // The to-do list writes snooze times in the host's zone; this file's host is in Los Angeles, as its times are.
+    vi.stubEnv('TZ', ZONE);
     db = new Database(':memory:');
     host = new FakeHost();
     now = START;
     service = new TodoService(new TodoStore(db), host, () => now);
   });
-  afterEach(() => db.close());
+  afterEach(() => {
+    db.close();
+    vi.unstubAllEnvs();
+  });
 
   async function settle() {
     for (let i = 0; i < 5; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
