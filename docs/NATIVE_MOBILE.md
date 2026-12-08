@@ -114,7 +114,7 @@ Provider credentials, Apple signing, Firebase setup, and physical-device deliver
 
 ## iOS releases
 
-iPhone releases of the Expo app in `native/` come from the `Native iOS TestFlight` workflow (`.github/workflows/native-testflight.yml`), on a GitHub-hosted Mac. Nobody builds on their own Mac, and nobody needs to open App Store Connect to send a build to testers. It never submits for App Store review and never touches the App Store version.
+iPhone releases of the Expo app in `native/` come from the `Native iOS TestFlight` workflow (`.github/workflows/native-testflight.yml`), on a GitHub-hosted Mac. Nobody builds on their own Mac, and nobody needs to open App Store Connect to send a build to testers or to the App Store.
 
 **Lanes.** A manual run picks how far the build goes with its `lane` input:
 
@@ -123,11 +123,12 @@ iPhone releases of the Expo app in `native/` come from the `Native iOS TestFligh
 | `build-only` (the default) | Builds an unsigned archive and uploads nothing, on any branch, by anyone. It uses no key and proves the app still builds. |
 | `internal` | Builds the tip of `main`, signs it, uploads it to TestFlight, waits for App Store Connect to process it, sets What to Test and adds it to the internal beta groups that don't get every build automatically. |
 | `external` | Everything `internal` does, then adds the build to the external beta groups and submits it for Beta App Review. |
+| `app-store` | Builds, signs and uploads like `internal`, then submits the build for App Review; Apple's approval releases it to the public. It skips the tester groups. See App Store below. |
 
-Three more inputs apply to `internal` and `external`:
+Three more inputs apply to every lane but `build-only`:
 
 - `build`: the number of a build already in TestFlight. The lane takes that build on without building, so what you tested is what goes out, and the run finishes in minutes. Empty: build the tip of `main`.
-- `notes`: What to Test. Empty: the titles of the pull requests merged since the previous TestFlight build; for a build made earlier, what it already says.
+- `notes`: What to Test, or on `app-store` the What's New shown on the App Store. Empty: the titles of the pull requests merged since the previous TestFlight build; for a build made earlier, what it already says; on `app-store`, what the version already says.
 - `dry_run`: reads from App Store Connect and lists in the run's summary what the lane would do, to `build` or to the newest build. It builds nothing and changes nothing.
 
 ```bash
@@ -135,12 +136,13 @@ gh workflow run native-testflight.yml --ref main -f lane=internal               
 gh workflow run native-testflight.yml --ref main -f lane=external -f build=31             # send build 31 on to external testers
 gh workflow run native-testflight.yml --ref main -f lane=external -f notes='Try the new widget'
 gh workflow run native-testflight.yml --ref main -f lane=external -f dry_run=true         # what would happen
+gh workflow run native-testflight.yml --ref main -f lane=app-store -f build=31 -f notes='Widgets refresh themselves.'   # build 31 to App Review
 gh workflow run native-testflight.yml --ref my-branch                                     # unsigned archive of a branch
 ```
 
-**Who can ship.** Only `parsakhaz`. Every job that reads the App Store Connect key runs in the `ios-testflight` environment, which is limited to `main`, has `parsakhaz` as its required reviewer and does not let administrators bypass that. So a run of `internal` or `external`, and a push to `main` that uploads, stops at "Waiting for review" until they approve it (on the run's page, in the GitHub phone app, or with `gh`); until then no step that reads a secret starts. A run has one such job, so it asks once. The run's title names the lane, the build and who started it, and the `Plan the run` job's summary says what the approval is for, including the app version; read both before approving a run you didn't start, because the approval prompt shows no diff. A workflow edited on another branch, or a pull request, can name the environment but GitHub refuses it there.
+**Who can ship.** Only `parsakhaz`. Every job that reads the App Store Connect key runs in the `ios-testflight` environment or, for the `app-store` lane, in `ios-app-store`. Both are limited to `main`, have `parsakhaz` as their required reviewer and do not let administrators bypass that. They hold the same key; the second name makes a public release unmistakable in the approval prompt. So a run of `internal`, `external` or `app-store`, and a push to `main` that uploads, stops at "Waiting for review" until they approve it (on the run's page, in the GitHub phone app, or with `gh`); until then no step that reads a secret starts. A run has one such job, so it asks once. The run's title names the lane, the build and who started it, and the `Plan the run` job's summary says what the approval is for, including the app version; read both before approving a run you didn't start, because the approval prompt shows no diff. A workflow edited on another branch, or a pull request, can name the environment but GitHub refuses it there.
 
-The workflow also refuses a manual run of `internal` or `external` that anyone else started or re-ran, in its first job and before anyone is asked to approve (`RELEASERS` at the top of the workflow, checked by `scripts/ci-ios-release-plan.mjs`). That check is a courtesy: it is a line anyone who can push may edit. The environment is the lock. An organization owner can still change the environment's rules; that shows in the organization's audit log.
+The workflow also refuses a manual run of any of those lanes that anyone else started or re-ran, in its first job and before anyone is asked to approve (`RELEASERS` at the top of the workflow, checked by `scripts/ci-ios-release-plan.mjs`). That check is a courtesy: it is a line anyone who can push may edit. The environment is the lock. An organization owner can still change an environment's rules; that shows in the organization's audit log.
 
 **After a native merge.** A push to `main` that touches `native/`, `pnpm-lock.yaml` or `scripts/ci-native-fingerprint.sh` first compares the commit before the push with the new one, using the Expo iOS fingerprint (`native/fingerprint.config.js`, the one the `Native Runtime` PR check compares), `runtimeVersion` and `version` in `native/app.json`. When any of the three changed, it starts the `external` lane by itself, which waits for approval like any other run; nothing is built or uploaded until then. Otherwise the push is JavaScript only, ships over the air through `Native OTA Updates`, and the Mac job is skipped. When the comparison itself fails (a registry timeout, a base commit gone after a force-push), it starts the lane. A native change already bumps `runtimeVersion` (the `Native Runtime` check requires it), and after one, over-the-air updates stop reaching phones until the new store build is installed, so approve that run soon after the merge.
 
@@ -152,22 +154,31 @@ The workflow also refuses a manual run of `internal` or `external` that anyone e
 
 The summary ends with where the build stands: its groups and its internal and external states. An "already submitted", "already approved" or "already in the group" answer counts as done only once the build's own review state or groups confirm it. A group named in the wrong variable is skipped with a warning. While it waits, a dropped connection or a 5xx, 401, 408 or 429 answer is tried again with growing pauses. Whatever else App Store Connect refuses (an agreement the Account Holder has not accepted, missing Test Information, another build of the version still in review, a build still processing after 30 minutes) leaves the run green with a warning and a line in the run's summary saying what to do; once it is fixed, run the same lane with `build` set to that number, which retries without building. A `build` number App Store Connect does not have ends at once with a warning. To check a run, read its summary, then the build's Groups in App Store Connect › TestFlight.
 
-**Pull requests.** A pull request that changes the workflow, `scripts/ci-asc-build-number.mjs`, `scripts/ci-asc-testflight.mjs` or `scripts/ci-ios-release-plan.mjs` runs the unsigned build, with no environment and no key.
+**App Store.** The `app-store` lane (`scripts/ci-asc-app-store.mjs`) takes a processed build to App Review; it does not need external testing first. It reads the app version the build belongs to from App Store Connect, then:
+
+1. Finds the App Store version record of that version, or creates it. App Store Connect keeps one version in preparation at a time, so a record being prepared under another version number becomes this one.
+2. Sets it to release automatically as soon as Apple approves it. An approved version can't be held back for a date.
+3. Sets What's New, in every language of the version, from `notes`. Without `notes` the version keeps the text it has; an update with no text at all is refused, because pull request titles are not written for the store. The app's first version has no What's New.
+4. Attaches the build and submits the version for App Review. The summary ends with the review state, `WAITING_FOR_REVIEW`.
+
+Unlike the TestFlight lanes, anything App Store Connect refuses fails the run, with Apple's reason and what to do: a version that is already live or with Apple (bump `version` in `native/app.json`), a submission Apple already has, an agreement to accept, or something missing from the listing. The lane does not write the listing itself (screenshots, description, App Privacy, age rating); those are filled in once in App Store Connect and carry over to later versions, and Apple names what is missing when it refuses a submission. A dry run can't tell whether the listing is complete, since Apple checks it only on submission. After fixing a refusal, run the lane again with `build` set to the same number.
+
+**Pull requests.** A pull request that changes the workflow, `scripts/ci-asc-build-number.mjs`, `scripts/ci-asc-testflight.mjs`, `scripts/ci-asc-app-store.mjs` or `scripts/ci-ios-release-plan.mjs` runs the unsigned build, with no environment and no key.
 
 **Build numbers.** Each upload asks App Store Connect for the highest build number of the app, across versions, and uses one more, or one past `ios.buildNumber` in `app.json` if that is higher. A build uploaded by hand from Xcode before the run starts is counted. One uploaded while a run is building (about 20 minutes) can take the same number; Apple then rejects the run's upload, and running the workflow again picks a new number. The number is written into `app.json` on the runner only; the repository's `ios.buildNumber` is not bumped, and does not need to be. To ship a new version, change `version` in `app.json`, which also starts the `external` lane. Once a version is approved for the App Store, App Store Connect takes no more builds of it, so bump `version` before the next upload.
 
 **One at a time.** Uploads from `main` share one queue: a newer run waits for a running upload rather than cancelling it. GitHub keeps only the newest waiting run, and every upload checks out the tip of `main` when it starts, not the commit that queued it or the one it was approved at, so the last upload carries the newest code and an older commit is never uploaded after a newer one. A push whose build failed is not retried by later JavaScript-only pushes; run the `external` lane by hand on `main`. Reject or cancel a waiting run you don't mean to ship.
 
-**Secrets.** The App Store Connect key goes in the GitHub environment **`ios-testflight`** (Settings › Environments), never in repository secrets. That environment's deployment branches are limited to `main`, so a workflow edited on another branch can't read the key, and its required reviewer must approve each job that uses it (see Who can ship). Unsigned builds run without it. Secrets are read by name only and never printed.
+**Secrets.** The App Store Connect key goes in the GitHub environments **`ios-testflight`** and **`ios-app-store`** (Settings › Environments), the same three secrets in each, never in repository secrets. Their deployment branches are limited to `main`, so a workflow edited on another branch can't read the key, and their required reviewer must approve each job that uses one (see Who can ship). Unsigned builds run without it. Secrets are read by name only and never printed.
 
 | Secret | Where | What it holds |
 | --- | --- | --- |
-| `ASC_KEY_ID` | `ios-testflight` environment | The App Store Connect API key's Key ID |
-| `ASC_ISSUER_ID` | `ios-testflight` environment | The Issuer ID shown above the keys in App Store Connect › Users and Access › Integrations |
-| `ASC_KEY_P8` | `ios-testflight` environment | The key's `.p8` file, base64-encoded |
+| `ASC_KEY_ID` | `ios-testflight` and `ios-app-store` environments | The App Store Connect API key's Key ID |
+| `ASC_ISSUER_ID` | `ios-testflight` and `ios-app-store` environments | The Issuer ID shown above the keys in App Store Connect › Users and Access › Integrations |
+| `ASC_KEY_P8` | `ios-testflight` and `ios-app-store` environments | The key's `.p8` file, base64-encoded |
 | `APPLE_TEAM_ID` | repository (already set for macOS signing) | The team that owns `com.dcouple.pane.mobile`, `FBM5YSF467` |
 
-Once, a maintainer creates the environment limited to `main` with its required reviewer, then adds the three secrets. `91623162` is the id of the `parsakhaz` account (`gh api users/parsakhaz --jq .id`); `prevent_self_review` is off so they can approve a run they started, and `can_admins_bypass` is off so no administrator can skip the approval.
+Once, a maintainer creates each environment limited to `main` with its required reviewer, then adds the three secrets; the commands below are for `ios-testflight`, and `ios-app-store` takes the same ones under its own name. `91623162` is the id of the `parsakhaz` account (`gh api users/parsakhaz --jq .id`); `prevent_self_review` is off so they can approve a run they started, and `can_admins_bypass` is off so no administrator can skip the approval.
 
 ```bash
 repo=greenfield-inc/Pane
@@ -184,7 +195,16 @@ gh secret list --env ios-testflight -R "$repo"
 gh api "repos/$repo/environments/ios-testflight" --jq '{can_admins_bypass, reviewers: [.protection_rules[] | select(.type == "required_reviewers") | .reviewers[].reviewer.login]}'
 ```
 
-If a run names the environment before it exists, GitHub creates it with no branch limit and no reviewer; set both before adding the secrets.
+The key is also kept in Pane secrets (project `pane`), so the second environment can be filled without typing or printing a value:
+
+```bash
+for n in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+  runpane secrets exec --project pane --only "$n" -- \
+    sh -c "printf %s \"\$$n\" | gh secret set $n --env ios-app-store -R $repo"
+done
+```
+
+If a run names an environment before it exists, GitHub creates it with no branch limit and no reviewer; set both before adding the secrets.
 
 Create a **team** key (not an individual one) with the **Admin** role: automatic signing creates certificates, App IDs and provisioning profiles, including those of the widget extension, the Apple Watch app and its complications, and signs for distribution with Apple's cloud-managed certificate, which needs Admin. Missing secrets stop a run in the first step of the job that needs them, with an error naming each one and where it goes, before the Mac builds anything. The key is decoded into the runner's temporary folder, outside the checkout, and deleted when the job ends.
 

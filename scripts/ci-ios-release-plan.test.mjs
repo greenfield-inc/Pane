@@ -30,6 +30,13 @@ test('a manual lane builds and uploads, or promotes a build number without build
   assert.deepEqual(manual({ lane: 'external', build: ' 31 ' }), { lane: 'external', mode: 'promote', environment: 'ios-testflight', build: '31', dryRun: false });
 });
 
+test('the app-store lane runs in its own environment', () => {
+  assert.deepEqual(manual({ lane: 'app-store' }), { lane: 'app-store', mode: 'upload', environment: 'ios-app-store', build: '', dryRun: false });
+  assert.deepEqual(manual({ lane: 'app-store', build: '31' }), { lane: 'app-store', mode: 'promote', environment: 'ios-app-store', build: '31', dryRun: false });
+  assert.match(manual({ lane: 'app-store', actor: 'tbrownio' }).error, /only parsakhaz may run the app-store lane/);
+  assert.match(manual({ lane: 'app-store', ref: 'refs/heads/feature' }).error, /main only/);
+});
+
 test('a dry run never builds', () => {
   assert.equal(manual({ dryRun: true }).mode, 'promote');
   assert.equal(manual({ dryRun: true, build: '31' }).mode, 'promote');
@@ -66,5 +73,6 @@ test('the summary says what is being approved', () => {
   assert.match(describePlan(manual({ lane: 'external' }), about), /^Takes a new build of Pane 1\.9\.0 from the tip of main to internal and external testers, with Beta App Review\. Started by parsakhaz\./);
   assert.match(describePlan(manual({ build: '31' }), about), /^Takes build 31 \(already in TestFlight\) to internal testers\./);
   assert.match(describePlan(manual({ dryRun: true }), about), /^Dry run: shows what would happen taking the newest build in TestFlight to internal testers\./);
+  assert.match(describePlan(manual({ lane: 'app-store', build: '31' }), about), /^Takes build 31 \(already in TestFlight\) to App Store review; it is released to the public as soon as Apple approves it\. .* in the ios-app-store environment/);
   assert.match(describePlan(manual({ lane: 'build-only' }), about), /unsigned archive of Pane 1\.9\.0 from abc123456/);
 });

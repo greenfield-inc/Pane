@@ -3,9 +3,8 @@ name: Native iOS TestFlight
 # Releases the Expo app (native/) for iPhone: builds it on a GitHub-hosted
 # Mac, signs it with Xcode's automatic signing through an App Store Connect
 # API key, uploads it to TestFlight and takes it to testers
-# (scripts/ci-asc-testflight.mjs). It never submits for App Store review and
-# never touches the App Store version. See docs/NATIVE_MOBILE.md, "iOS
-# releases".
+# (scripts/ci-asc-testflight.mjs) or to App Store review
+# (scripts/ci-asc-app-store.mjs). See docs/NATIVE_MOBILE.md, "iOS releases".
 #
 # Lanes (the `lane` input of a manual run):
 # - build-only: an unsigned archive, on any branch, by anyone. No key.
@@ -13,14 +12,19 @@ name: Native iOS TestFlight
 #   groups that don't get every build by themselves.
 # - external: internal, then every external beta group (or those named in the
 #   TESTFLIGHT_EXTERNAL_GROUPS repository variable) and Beta App Review.
+# - app-store: upload, then the App Store version of the build: What's New,
+#   release as soon as Apple approves, the build attached, and submitted for
+#   App Review. It does not go through the tester groups. Unlike the
+#   TestFlight lanes, a refusal fails the run.
 # With `build` set, the lane takes that build, already in TestFlight, without
 # building. With `dry_run`, it reads from App Store Connect, says what it
 # would do and changes nothing.
 #
-# Who can ship: the key lives in the ios-testflight environment, which only
-# main may use and which waits for its required reviewer before a job can
-# read a secret. Every job that reads the key names that environment, and a
-# run has one such job, so it asks for approval once. The plan job refuses a
+# Who can ship: the key lives in the ios-testflight environment and, for the
+# app-store lane, in ios-app-store. Only main may use either, and each waits
+# for its required reviewer before a job can read a secret. Every job that
+# reads the key names one of them, and a run has one such job, so it asks
+# for approval once. The plan job refuses a
 # manual run of a shipping lane by anyone not in RELEASERS before anyone is
 # asked to approve it; that check is a courtesy, the environment is the lock.
 #
@@ -45,20 +49,20 @@ on:
     branches: [ main ]
     paths: [ 'native/**', 'pnpm-lock.yaml', 'scripts/ci-native-fingerprint.sh' ]
   pull_request:
-    paths: [ '.github/workflows/native-testflight.yml', 'scripts/ci-asc-build-number.mjs', 'scripts/ci-asc-testflight.mjs', 'scripts/ci-ios-release-plan.mjs' ]
+    paths: [ '.github/workflows/native-testflight.yml', 'scripts/ci-asc-build-number.mjs', 'scripts/ci-asc-testflight.mjs', 'scripts/ci-asc-app-store.mjs', 'scripts/ci-ios-release-plan.mjs' ]
   workflow_dispatch:
     inputs:
       lane:
-        description: 'How far the build goes. build-only: an unsigned archive, any branch. internal and external: TestFlight, main only.'
+        description: 'How far the build goes. build-only: an unsigned archive, any branch. internal and external: TestFlight testers. app-store: App Store review, then released. All but build-only: main only.'
         type: choice
-        options: [ build-only, internal, external ]
+        options: [ build-only, internal, external, app-store ]
         default: build-only
       build:
         description: 'A build number already in TestFlight, to send it on without building. Empty: build the tip of main.'
         type: string
         default: ''
       notes:
-        description: 'What to Test. Empty: the pull requests merged since the previous TestFlight build.'
+        description: 'What to Test, or on app-store the What''s New shown on the App Store. Empty: the pull requests merged since the previous TestFlight build; app-store keeps what the version says.'
         type: string
         default: ''
       dry_run:
@@ -177,7 +181,7 @@ jobs:
       run: node scripts/ci-ios-release-plan.mjs
 
   # Builds, and for a lane that ships also signs, uploads and sends the build
-  # to testers, all in this one job: each job that names the environment asks
+  # to testers or to App Store review, all in this one job: each job that names the environment asks
   # for its own approval.
   build:
     # A fixed name: GitHub shows a skipped job's name unevaluated.
@@ -191,11 +195,12 @@ jobs:
     env:
       UPLOAD: ${{ needs.plan.outputs.mode == 'upload' }}
       LANE: ${{ needs.plan.outputs.lane }}
+      ENVIRONMENT: ${{ needs.plan.outputs.environment }}
       # The toolchain that compiles libpane_direct.a (native/modules/pane-direct).
       RUST_VERSION: '1.100.1'
-    # The App Store Connect key lives in the ios-testflight environment, which
-    # only main may use and which waits for its required reviewer. A lane that
-    # ships gets it once approved; every other run gets no environment and so
+    # The App Store Connect key lives in the ios-testflight and ios-app-store
+    # environments, which only main may use and which wait for their required
+    # reviewer. A lane that ships gets the key from its own once approved; every other run gets no environment and so
     # no key.
     environment: ${{ needs.plan.outputs.environment }}
     # One upload at a time, from main only. A newer push waits behind a running
@@ -225,7 +230,7 @@ jobs:
         failed=false
         for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
           if [ -z "${!name}" ]; then
-            echo "::error::$name is not set in the ios-testflight environment (Settings › Environments › ios-testflight), so nothing can be signed or uploaded. See docs/NATIVE_MOBILE.md, \"iOS releases\". Nothing was uploaded."
+            echo "::error::$name is not set in the $ENVIRONMENT environment (Settings › Environments › $ENVIRONMENT), so nothing can be signed or uploaded. See docs/NATIVE_MOBILE.md, \"iOS releases\". Nothing was uploaded."
             failed=true
           fi
         done
@@ -234,7 +239,7 @@ jobs:
           failed=true
         fi
         if [ -n "$ASC_KEY_P8" ] && ! printf '%s' "$ASC_KEY_P8" | base64 --decode 2> /dev/null | grep -q 'BEGIN PRIVATE KEY'; then
-          echo "::error::ASC_KEY_P8 is not a base64-encoded App Store Connect .p8 key. Set it with: base64 -i AuthKey_<id>.p8 | gh secret set ASC_KEY_P8 --env ios-testflight. Nothing was uploaded."
+          echo "::error::ASC_KEY_P8 is not a base64-encoded App Store Connect .p8 key. Set it with: base64 -i AuthKey_<id>.p8 | gh secret set ASC_KEY_P8 --env $ENVIRONMENT. Nothing was uploaded."
           failed=true
         fi
         [ "$failed" = false ]
@@ -415,7 +420,7 @@ jobs:
       run: |
         if [ "$UPLOAD" = true ]; then
           echo "### Uploaded Pane $VERSION ($NUMBER), runtime $RUNTIME, built from $COMMIT, to TestFlight" >> "$GITHUB_STEP_SUMMARY"
-          echo "App Store Connect processes it for a few minutes; the next step waits for that and takes it to $LANE testers." >> "$GITHUB_STEP_SUMMARY"
+          echo "App Store Connect processes it for a few minutes; the next step waits for that and takes it on (lane: $LANE)." >> "$GITHUB_STEP_SUMMARY"
         else
           echo "### Built an unsigned archive of Pane $VERSION ($NUMBER), runtime $RUNTIME, from $COMMIT; nothing was uploaded" >> "$GITHUB_STEP_SUMMARY"
         fi
@@ -425,7 +430,7 @@ jobs:
     # succeeded); a run of the same lane with `build` set to this number
     # retries it without building.
     - name: Send the build to testers
-      if: steps.upload.outputs.uploaded == 'true'
+      if: steps.upload.outputs.uploaded == 'true' && env.LANE != 'app-store'
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -436,6 +441,19 @@ jobs:
         NUMBER: ${{ steps.build-number.outputs.number }}
         SHA: ${{ steps.build-number.outputs.sha }}
       run: node scripts/ci-asc-testflight.mjs "$BUNDLE_ID" "$NUMBER" "$SHA"
+
+    # Fails the run when App Store Connect refuses, naming the reason: a
+    # release that did not go to review must not end green. A run of the
+    # lane with `build` set to this number retries it without building.
+    - name: Submit the build for App Store review
+      if: steps.upload.outputs.uploaded == 'true' && env.LANE == 'app-store'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        NOTES: ${{ inputs.notes }}
+        BUNDLE_ID: ${{ steps.build-number.outputs.bundle }}
+        NUMBER: ${{ steps.build-number.outputs.number }}
+      run: node scripts/ci-asc-app-store.mjs "$BUNDLE_ID" "$NUMBER" new
 
     - name: Remove the App Store Connect key
       if: always()
@@ -452,10 +470,10 @@ jobs:
 
   # Takes a build that is already in TestFlight through the lane without
   # building (`build` set), or shows what a lane would do (`dry_run`). On
-  # Linux: nothing here needs a Mac. Every refusal ends green with a warning
-  # and a summary line.
+  # Linux: nothing here needs a Mac. On the TestFlight lanes every refusal
+  # ends green with a warning and a summary line; on app-store it fails the run.
   promote:
-    name: Send an uploaded build to testers
+    name: Send an uploaded build on
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'promote' }}
     runs-on: ubuntu-latest
@@ -468,6 +486,7 @@ jobs:
       LANE: ${{ needs.plan.outputs.lane }}
       BUILD: ${{ needs.plan.outputs.build }}
       DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+      ENVIRONMENT: ${{ needs.plan.outputs.environment }}
 
     steps:
     - name: Check the secrets
@@ -480,7 +499,7 @@ jobs:
         failed=false
         for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
           if [ -z "${!name}" ]; then
-            echo "::error::$name is not set in the ios-testflight environment (Settings › Environments › ios-testflight), so App Store Connect can't be reached. See docs/NATIVE_MOBILE.md, \"iOS releases\". Nothing was changed."
+            echo "::error::$name is not set in the $ENVIRONMENT environment (Settings › Environments › $ENVIRONMENT), so App Store Connect can't be reached. See docs/NATIVE_MOBILE.md, \"iOS releases\". Nothing was changed."
             failed=true
           fi
         done
@@ -501,7 +520,7 @@ jobs:
       with:
         node-version-file: .nvmrc
 
-    - name: Send the build to testers
+    - name: Send the build to testers or to App Store review
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -512,4 +531,8 @@ jobs:
       run: |
         set -euo pipefail
         bundle_id="$(jq -er .expo.ios.bundleIdentifier native/app.json)"
-        node scripts/ci-asc-testflight.mjs "$bundle_id" "${BUILD:-latest}"
+        if [ "$LANE" = app-store ]; then
+          node scripts/ci-asc-app-store.mjs "$bundle_id" "${BUILD:-latest}"
+        else
+          node scripts/ci-asc-testflight.mjs "$bundle_id" "${BUILD:-latest}"
+        fi

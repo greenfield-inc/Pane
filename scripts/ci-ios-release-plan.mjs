@@ -6,7 +6,7 @@
 // asked to approve one.
 //
 //   EVENT_NAME=workflow_dispatch REF=refs/heads/main ACTOR=... TRIGGERING_ACTOR=... \
-//     LANE=internal BUILD= DRY_RUN=false RELEASERS=parsakhaz node scripts/ci-ios-release-plan.mjs
+//     LANE=internal|external|app-store BUILD= DRY_RUN=false RELEASERS=parsakhaz node scripts/ci-ios-release-plan.mjs
 //
 // It writes lane, mode, environment, build and dry_run to $GITHUB_OUTPUT. The
 // check of who started the run is a courtesy: it is a line anyone who can
@@ -17,8 +17,10 @@ import { pathToFileURL } from 'node:url';
 
 const MAIN = 'refs/heads/main';
 export const TESTFLIGHT_LANES = ['internal', 'external'];
-const LANES = ['build-only', ...TESTFLIGHT_LANES];
-const ENVIRONMENTS = { internal: 'ios-testflight', external: 'ios-testflight' };
+const LANES = ['build-only', ...TESTFLIGHT_LANES, 'app-store'];
+// The same key in both. The second name makes a public release unmistakable
+// in the approval prompt.
+const ENVIRONMENTS = { internal: 'ios-testflight', external: 'ios-testflight', 'app-store': 'ios-app-store' };
 
 /**
  * What the run does, as { lane, mode, environment, build, dryRun }, or
@@ -67,7 +69,11 @@ export function planRun({ event, ref, actor, triggeringActor, lane, build, dryRu
 export function describePlan(plan, { version, sha, actor }) {
   if (plan.mode === 'unsigned') return `Builds an unsigned archive of Pane ${version} from ${sha}. Nothing is uploaded and no key is used.`;
   const what = plan.build ? `build ${plan.build} (already in TestFlight)` : plan.dryRun ? 'the newest build in TestFlight' : `a new build of Pane ${version} from the tip of main`;
-  const far = plan.lane === 'external' ? 'internal and external testers, with Beta App Review' : 'internal testers';
+  const far = {
+    internal: 'internal testers',
+    external: 'internal and external testers, with Beta App Review',
+    'app-store': 'App Store review; it is released to the public as soon as Apple approves it',
+  }[plan.lane];
   const verb = plan.dryRun ? 'Dry run: shows what would happen taking' : 'Takes';
   return `${verb} ${what} to ${far}. Started by ${actor}. It waits for approval in the ${plan.environment} environment before it can read the App Store Connect key.`;
 }
