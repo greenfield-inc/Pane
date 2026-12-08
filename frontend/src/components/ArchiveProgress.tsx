@@ -181,7 +181,7 @@ export function ArchiveJobList({ jobs }: { jobs: ArchiveJobs }) {
         {jobs.activeCount > 0 ? `Archiving ${jobs.activeCount}` : jobs.failedCount > 0 ? 'Cleanup needs attention' : 'Archived'}
       </p>
       {retryError && <div role="alert" className="px-2.5 py-1 text-xs text-status-error">{retryError}</div>}
-      <ul className="max-h-48 overflow-y-auto">
+      <ul className="max-h-64 overflow-y-auto">
         {tasks.map((task) => (
           <li key={task.sessionId} data-testid={`archive-job-${task.sessionId}`} className="px-2.5 py-1.5 space-y-1">
             <div className="flex items-start justify-between gap-2">
@@ -198,7 +198,8 @@ export function ArchiveJobList({ jobs }: { jobs: ArchiveJobs }) {
               {getStatusText(task.status)}
             </div>
             {task.error && (
-              <div className="select-text text-xs text-status-error pl-5">{task.error}</div>
+              // Three lines keep Retry in view; the whole reason is in the hover title.
+              <div className="select-text text-xs text-status-error pl-5 line-clamp-3 break-words" title={task.error}>{task.error}</div>
             )}
             {task.cleanupId && (
               <div className="text-xs text-text-tertiary pl-5 space-y-1">

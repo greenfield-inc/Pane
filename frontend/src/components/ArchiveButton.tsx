@@ -72,7 +72,8 @@ export function ArchiveButton({ className }: { className?: string }) {
         menuClassName="w-72 max-w-[calc(100vw-16px)]"
         onOpenChange={open => { if (open) archived.load(); }}
         footer={({ close }) => (
-          <div className="flex flex-col">
+          // Opening focuses the popover itself, never its first button: that can be Delete all.
+          <div className="flex flex-col focus:outline-none" tabIndex={0} data-autofocus>
             <ArchiveJobList jobs={jobs} />
             {jobs.tasks.length > 0 && <div className="pane-glass-divider border-t border-border-secondary my-1" />}
             <ArchivedSessionsList archived={archived} onOpen={close} />

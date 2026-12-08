@@ -190,7 +190,12 @@ test('the popover holds the archived list with its actions, by keyboard', async 
   const archived = popover.getByTestId('archived-list');
   await expect(archived).toContainText('2');
   await expect(archived.getByText('No archived Sessions')).toBeVisible();
-  await expect(archived.getByRole('button', { name: 'Permanently delete all archived panes' })).toBeVisible();
+  const deleteAll = archived.getByRole('button', { name: 'Permanently delete all archived panes' });
+  await expect(deleteAll).toBeVisible();
+  // Opening focuses the popover, not its first button, so Enter can't delete everything.
+  await expect(deleteAll).not.toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(deleteAll).toBeFocused();
   await archived.getByRole('button', { name: /Repository/ }).click();
   await expect(archived.getByRole('button', { name: 'Open archived pane old feature' })).toBeVisible();
   await expect(archived.getByRole('button', { name: 'Restore old feature' })).toBeVisible();
