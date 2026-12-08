@@ -1,15 +1,24 @@
 import { expect, test } from '@playwright/test';
+import path from 'node:path';
 
 interface FixtureLogEvent {
   sessionId: string;
   entry: { timestamp: string; level: 'info'; message: string };
 }
 
+const fixture = path.resolve('tests/fixtures/session-logs.tsx');
+
 test('keeps live log history bounded while following the newest output', async ({ page }, testInfo) => {
   page.on('pageerror', error => { throw error; });
+  // The fixture is a module Vite serves, loaded by a static script tag as index.html loads the app,
+  // so Vite resolves its imports and the load event page.goto waits for comes after they have all
+  // compiled. This page used to import '/node_modules/.vite/deps/react-dom_client.js' and the rest
+  // with dynamic import(): on a cold Vite server (this test opening a CI shard) that file could
+  // 404 before the dependency optimizer had registered it, and the compile of index.css ran
+  // against the 5 s assertion timeout below instead of the navigation.
   await page.route('**/__session_logs_fixture', route => route.fulfill({
     contentType: 'text/html',
-    body: `<html class="dark"><body><div id="logs" style="height:600px"></div><script type="module">
+    body: `<html class="dark"><head><meta charset="UTF-8"></head><body><div id="logs" style="height:600px"></div><script type="module">
       import RefreshRuntime from '/@react-refresh';
       RefreshRuntime.injectIntoGlobalHook(window);
       window.$RefreshReg$ = () => {};
@@ -22,14 +31,7 @@ test('keeps live log history bounded while following the newest output', async (
           onSessionLogsCleared: callback => { window.clearLogs = callback; return () => {}; }
         }
       };
-      const [{ default: React }, { default: ReactDOM }, { LogsView }, { ThemeContext }] = await Promise.all([
-        import('/node_modules/.vite/deps/react.js'), import('/node_modules/.vite/deps/react-dom_client.js'),
-        import('/src/components/panels/logPanel/LogsView.tsx'), import('/src/contexts/themeContextValue.ts')
-      ]);
-      await import('/src/index.css');
-      ReactDOM.createRoot(document.getElementById('logs')).render(React.createElement(ThemeContext.Provider,
-        { value: { theme: 'dark' } }, React.createElement(LogsView, { sessionId: 'logs-test', isVisible: true })));
-    </script></body></html>`,
+    </script><script type="module" src="/@fs/${fixture}"></script></body></html>`,
   }));
   await page.goto('/__session_logs_fixture');
   await expect(page.getByText('No logs available')).toBeVisible();
