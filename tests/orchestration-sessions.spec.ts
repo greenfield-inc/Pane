@@ -4010,6 +4010,58 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toHaveText(q22.title);
 });
 
+test('D-121: Close, with a reason or none, moves a Session\'s column on as Send does: from the last card to the one above, then back with no toast', async ({ page }, testInfo) => {
+  const approvals = sessionApprovalsSnapshot();
+  const [realUse, q20] = approvals.items;
+  const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
+  const waiting = { ...approvals, items: [realUse, q20, q21], queue: ['q21', 'q20', 'real-use'] };
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: waiting, initialLayout: overviewFoldedIntoChat('plans') });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab').first()).toBeVisible();
+  // SAFETY: installElectronApiMock adds these controls before the app loads.
+  const emit = (next: NotifySnapshot) => page.evaluate(([snapshot]) => (window as typeof window & { __paneTestElectronMock: { emitNotifySnapshot: (value: NotifySnapshot) => void } }).__paneTestElectronMock.emitNotifySnapshot(snapshot), [next] as const);
+  // SAFETY: installElectronApiMock adds these controls before the app loads.
+  const commands = () => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getNotifyCommands: () => unknown[] } }).__paneTestElectronMock.getNotifyCommands());
+  const closed = (item: NotifyItem, reason = ''): NotifyItem => ({ ...item, state: 'expired', closed: { by: 'you', reason, at: Date.now() } });
+
+  await page.getByTestId('session-approvals-button').click();
+  const split = page.getByTestId('session-approval-split');
+  // The last card, 3 of 3, as in the report: closed with a reason.
+  await split.getByRole('button', { name: 'Next approval' }).click();
+  await split.getByRole('button', { name: 'Next approval' }).click();
+  await expect(split.getByTestId('approval-pager')).toHaveText('3 of 3');
+  await expect(split.getByTestId('approval-title')).toHaveText(realUse.title);
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('textbox').fill('no longer relevant, I already handled it');
+  await page.screenshot({ path: testInfo.outputPath('d121-01-closing-last-card.png') });
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toEqual([{ type: 'close', id: 'real-use', reason: 'no longer relevant, I already handled it' }]);
+  await emit({ ...waiting, items: [closed(realUse, 'no longer relevant, I already handled it'), q20, q21], queue: ['q21', 'q20'] });
+  // It moves on: the nearest card above it, never staying on the closed one.
+  await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
+  await expect(split.getByTestId('approval-pager')).toHaveText('2 of 2');
+  await expect(split.getByTestId('approval-sent-before')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('d121-02-moved-on-after-close.png') });
+
+  // Closed with no reason: the same.
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toHaveLength(2);
+  expect((await commands())[1]).toEqual({ type: 'close', id: 'q20' });
+  await emit({ ...waiting, items: [closed(realUse), closed(q20), q21], queue: ['q21'] });
+  await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
+
+  // The last one closed: the column goes back, and no toast says anything was sent.
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toHaveLength(3);
+  await emit({ ...waiting, items: [closed(realUse), closed(q20), closed(q21)], queue: [] });
+  await expect(split).toHaveCount(0);
+  await expect(page.getByTestId('approval-sent-toast')).toHaveCount(0);
+});
+
 /**
  * A saved layout where the person dragged the Overview into the conversation's group: one
  * group and no split, the only way a Session has none.

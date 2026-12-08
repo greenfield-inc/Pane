@@ -562,6 +562,36 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(2);
   });
 
+  test('D-121: Close with a reason moves on to the next approval, as Send does; a refused Close stays with its reason', async ({ page }) => {
+    const snapshot = await bootWaiting(page);
+    const [options, approve, ask] = snapshot.items;
+    const column = page.getByTestId('approval-column');
+    await expect(column.getByTestId('approval-title')).toHaveText(options.title);
+    // Refused first (the machine went offline): the form and its reason stay.
+    await page.evaluate(() => {
+      const run = window.electronAPI.notify.run;
+      window.electronAPI.notify.run = async (command) => {
+        window.electronAPI.notify.run = run;
+        if (command.type === 'close') throw new Error('The machine went offline.');
+        return run(command);
+      };
+    });
+    await column.getByTestId('approval-close-item').click();
+    const form = column.getByTestId('notify-close-form');
+    await form.getByRole('textbox').fill('handled it myself');
+    await form.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Could not close this approval' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close modal' }).click();
+    await expect(column.getByTestId('approval-title')).toHaveText(options.title);
+    await expect(form.getByRole('textbox')).toHaveValue('handled it myself');
+    // Accepted: the next one down opens, with nothing said as sent.
+    await form.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect.poll(() => commands(page)).toEqual([{ type: 'close', id: 'q-options', reason: 'handled it myself' }]);
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'expired', closed: { by: 'you', reason: 'handled it myself', at: Date.now() } }, approve, ask], queue: [approve.id, ask.id] });
+    await expect(column.getByTestId('approval-title')).toHaveText(approve.title);
+    await expect(column.getByTestId('approval-sent-before')).toHaveCount(0);
+  });
+
   test('review M-1: a refused Dismiss leaves the card open to try again', async ({ page }) => {
     await bootWaiting(page);
     const column = page.getByTestId('approval-column');

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
-import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyCommand, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
 import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore';
@@ -49,7 +49,7 @@ import {
 } from './approvalCard';
 import { APPROVAL_COLUMN_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
-import { noteSwitchIntent } from './approvalMotion';
+import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
 import { endsTextSelection, notePress } from '../../utils/textSelection';
 import { ApprovalReplyComposer } from './ApprovalReplyComposer';
 import { useReplyDrop } from './useReplyDrop';
@@ -83,8 +83,11 @@ export interface ApprovalColumnProps {
   focused?: boolean;
   /** The items to read instead of the Notify store's (tests). */
   items?: readonly NotifyItem[];
-  /** After an accepted Send (P7, D-344): a chat's column closes; the Approvals screen stays on the approval. */
-  onSent?: () => void;
+  /**
+   * After an accepted Send (an answer or a reply) or Close (with a reason or none): the column moves
+   * on to the next approval, or goes back (P7, D-344, T-88). Every way of finishing a card ends here.
+   */
+  onDone?: (done: Exclude<ApprovalDone, 'dismissed'>) => void;
 }
 
 const NO_PICKS: string[] = [];
@@ -156,7 +159,7 @@ const TONE_BOX = {
   info: 'bg-status-info/10',
 } satisfies Record<ReplyLine['tone'], string>;
 
-export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, closeLabel, onClose, inChat, renderOrigin, focused, items: given, onSent }: ApprovalColumnProps) {
+export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, closeLabel, onClose, inChat, renderOrigin, focused, items: given, onDone }: ApprovalColumnProps) {
   const stored = useNotifyStore((state) => state.snapshot?.items);
   const items = given ?? stored;
   const byId = useMemo(() => new Map((items ?? []).map((item) => [item.id, item])), [items]);
@@ -257,7 +260,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
           nested
             ? <NestedApproval item={nested} onBack={() => openNested(surface, itemId, undefined)} />
             // A new version starts afresh: its options may have changed under the picks.
-            : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onSent={onSent} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} fromCard={sendRecommendedFromCard} />
+            : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onDone={onDone} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} fromCard={sendRecommendedFromCard} />
         )}
         {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Summary: ${item.title}`}><SummaryTab key={item.id} item={item} /></ExpandableRegion>}
         {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
@@ -403,8 +406,8 @@ function TabBar({ tabs, active, focused, onPick, menuFor, trailing }: { tabs: Ca
 /** The Decide tab's root: ⇧↩ inside it is its own; the card routes the rest to it. */
 const DECIDE_ROOT = '[data-approval-decide]';
 
-function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
-  item: NotifyItem; onSent?: () => void; tabs: CardTab[]; onOpenTab: (key: string) => void;
+function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
+  item: NotifyItem; onDone?: ApprovalColumnProps['onDone']; tabs: CardTab[]; onOpenTab: (key: string) => void;
   /** A reference's right-click menu (T-153). */
   menuFor?: (tab: CardTab) => DropdownItem[];
   /** Set to this tab's ⇧↩ handler, for keys pressed elsewhere on its card (not given to a nested card). */
@@ -464,7 +467,14 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
     attach.clear(attached);
     if (!clearSentDraft(draftKey, { picks, text })) return;
     // Send closes a chat's column; the chat's status line says who reads it (P7, D-344).
-    if (shown.current) onSent?.();
+    if (shown.current) onDone?.('sent');
+  };
+  // Close moves on as Send does (D-121): once accepted, and only while this card still shows.
+  // A refused Close keeps the form open, its reason typed.
+  const closeItem = async (command: NotifyCommand) => {
+    if (!await sendNotify(command)) return;
+    setClosing(false);
+    if (shown.current) onDone?.('closed');
   };
   const before = previousVersion(item);
   const earlier = [...item.versions ?? []].reverse();
@@ -761,7 +771,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
             <ApprovalReplyComposer boxRef={replyBox} text={text} onText={setText} attach={attach} canAttach={canAttach} send={sendButton('composer')}
               placeholder="Reply: pick above, add a note, answer in your own words, or ask about it…" />
           )}
-          {waiting && closing && <ItemCloseForm item={item} onCommand={(command) => { runNotify(command); setClosing(false); }} onCancel={() => setClosing(false)} className="mt-2" />}
+          {waiting && closing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (
             <div className="mt-2 flex items-center gap-3">
               <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
