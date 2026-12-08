@@ -2914,8 +2914,18 @@ function formatLockLine(lock: LockRecord): string {
   return `${lock.name} [${scope}] held by ${formatLockOwner(lock.owner)} until ${lock.expiresAt}${note}`;
 }
 
-const LOOP_AGENTS = ['claude', 'codex', 'cursor'] as const;
-type LoopAgent = typeof LOOP_AGENTS[number];
+type LoopAgent = {
+  [Id in RunpaneAgent]: typeof RUNPANE_CONTRACT.agents.entries[Id] extends { readonly loops: true } ? Id : never;
+}[RunpaneAgent];
+
+function isLoopAgent(agent: string): agent is LoopAgent {
+  if (!Object.prototype.hasOwnProperty.call(RUNPANE_CONTRACT.agents.entries, agent)) return false;
+  // SAFETY: hasOwnProperty narrowed `agent` to a key of RUNPANE_CONTRACT.agents.entries.
+  const entry = RUNPANE_CONTRACT.agents.entries[agent as RunpaneAgent];
+  return 'loops' in entry && entry.loops;
+}
+
+const LOOP_AGENTS: readonly LoopAgent[] = Object.keys(RUNPANE_CONTRACT.agents.entries).filter(isLoopAgent);
 
 /** Exactly one target: `projectId` (each run is a new Pane) or `orchestrationSessionId` (each run messages that Session's agent). */
 interface LoopInput {
@@ -3112,7 +3122,7 @@ function requireLoopId(parsed: ParsedArgs): string {
 function loopAgent(parsed: ParsedArgs): LoopAgent | undefined {
   const agent = parsed.agent;
   if (agent === undefined) return undefined;
-  if (agent === 'claude' || agent === 'codex' || agent === 'cursor') return agent;
+  if (isLoopAgent(agent)) return agent;
   throw new Error(`Loops run ${LOOP_AGENTS.join(', ')}, or any command with --tool-command; got --agent ${agent}.`);
 }
 

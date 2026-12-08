@@ -73,6 +73,7 @@ interface AgentConfigBase {
   /** Per-session temp folders: `{tmp}` is /tmp on macOS and Linux, the OS temp folder on Windows; `{uid}` the user id. */
   tempDirs?: readonly string[];
   onboarding?: boolean;
+  loops?: boolean;
   onboardingPanelId?: string;
 }
 

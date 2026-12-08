@@ -5420,7 +5420,7 @@ async function checkLoopsParity() {
   const warnedRun = { ...failedRun, id: 'run-2', status: 'started', error: 'Stopped at the trust prompt.', sessionId: 'pane-2' };
   const repoList = { ok: true, repo: { id: 7, name: 'Pane', path: '/repo', active: true, sessionCount: 0 }, panes: [] };
   const sessionLoop = {
-    id: 'loop-2', name: 'triage', orchestrationSessionId: '__orchestration_session_a', cron: '0 9 * * *', agent: 'claude', initialInput: 'Triage',
+    id: 'loop-2', name: 'triage', orchestrationSessionId: '__orchestration_session_a', cron: '0 9 * * *', agent: 'agy', initialInput: 'Triage',
     enabled: true, createdAtMs: 1, nextRunAtMs: 2, scheduleText: 'Daily at 9:00 AM', runs: [],
   };
   const sessionRun = { ...failedRun, id: 'run-3', loopId: 'loop-2', status: 'started', error: null };
@@ -5462,7 +5462,7 @@ async function checkLoopsParity() {
     ['loops', 'list'],
     ['loops', 'run', '--loop', 'loop-1', '--yes'],
     // Session loops: --session passes through, and replaces the repo on update.
-    ['loops', 'create', '--session', 'new', '--name', 'triage', '--cron', '0 9 * * *', '--agent', 'claude', '--prompt', 'Triage', '--yes', '--json'],
+    ['loops', 'create', '--session', 'new', '--name', 'triage', '--cron', '0 9 * * *', '--agent', 'agy', '--prompt', 'Triage', '--yes', '--json'],
     ['loops', 'update', '--loop', 'loop-1', '--session', 'Inbox', '--yes', '--json'],
     ['loops', 'list', '--json'],
     ['loops', 'list'],
@@ -5496,7 +5496,7 @@ async function checkLoopsParity() {
     }
     await assert.rejects(localControl.runLoopsRun(parseRunpaneArgs(['loops', 'run', '--loop', 'loop-9', '--yes'])), /No loop has id loop-9/);
     await assert.rejects(localControl.runLoopsSave(parseRunpaneArgs(['loops', 'create', '--repo', 'active', '--name', 'x', '--cron', '0 3 * * *', '--agent', 'claude', '--tool-command', 'x'])), /takes either --agent or --tool-command, not both/);
-    await assert.rejects(localControl.runLoopsSave(parseRunpaneArgs(['loops', 'create', '--repo', 'active', '--name', 'x', '--cron', '0 3 * * *', '--agent', 'opencode'])), /Loops run claude, codex, cursor/);
+    await assert.rejects(localControl.runLoopsSave(parseRunpaneArgs(['loops', 'create', '--repo', 'active', '--name', 'x', '--cron', '0 3 * * *', '--agent', 'opencode'])), /Loops run claude, codex, cursor, agy/);
     await assert.rejects(localControl.runLoopsSave(parseRunpaneArgs(['loops', 'create', '--repo', 'active', '--session', 'new', '--name', 'x', '--cron', '0 3 * * *', '--agent', 'claude'])), /takes either --repo or --session, not both/);
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
@@ -5518,7 +5518,7 @@ async function checkLoopsParity() {
     { channel: 'runpane:loops:list', args: [] },
     { channel: 'runpane:repos:list', args: [] },
     { channel: 'runpane:loops:run-now', args: [{ loopId: 'loop-1' }] },
-    { channel: 'runpane:loops:save', args: [{ name: 'triage', orchestrationSessionId: 'new', cron: '0 9 * * *', agent: 'claude', initialInput: 'Triage', enabled: true }] },
+    { channel: 'runpane:loops:save', args: [{ name: 'triage', orchestrationSessionId: 'new', cron: '0 9 * * *', agent: 'agy', initialInput: 'Triage', enabled: true }] },
     { channel: 'runpane:loops:list', args: [] },
     { channel: 'runpane:loops:save', args: [{ id: 'loop-1', name: 'nightly', orchestrationSessionId: 'Inbox', cron: '0 3 * * *', agent: 'claude', initialInput: 'Sweep', enabled: true }] },
     { channel: 'runpane:loops:list', args: [] },
@@ -5576,11 +5576,11 @@ print(json.dumps({"calls": calls, "codes": codes, "errors": errors, "stdout": st
   assert.match(lines[7], /^nightly \(loop-1\) · Pane · Daily at 3:00 AM · next run .+ · last needs attention /);
   assert.strictEqual(lines[8], 'Started a run of nightly in Pane pane-2; it needs attention: Stopped at the trust prompt.');
   // A Session loop's JSON carries orchestrationSessionId and no projectId, after the required fields.
-  assert.strictEqual(lines[11], '{\n  "ok": true,\n  "loops": [\n    {\n      "id": "loop-2",\n      "name": "triage",\n      "cron": "0 9 * * *",\n      "enabled": true,\n      "createdAtMs": 1,\n      "nextRunAtMs": 2,\n      "scheduleText": "Daily at 9:00 AM",\n      "runs": [],\n      "orchestrationSessionId": "__orchestration_session_a",\n      "agent": "claude",\n      "initialInput": "Triage"\n    }\n  ]\n}');
+  assert.strictEqual(lines[11], '{\n  "ok": true,\n  "loops": [\n    {\n      "id": "loop-2",\n      "name": "triage",\n      "cron": "0 9 * * *",\n      "enabled": true,\n      "createdAtMs": 1,\n      "nextRunAtMs": 2,\n      "scheduleText": "Daily at 9:00 AM",\n      "runs": [],\n      "orchestrationSessionId": "__orchestration_session_a",\n      "agent": "agy",\n      "initialInput": "Triage"\n    }\n  ]\n}');
   assert.match(lines[12], /^triage \(loop-2\) · Session Inbox · Daily at 9:00 AM · next run /);
   assert.strictEqual(lines[13], 'Sent a run of triage to Session Inbox.');
   assert.match(python.errors[1], /takes either --agent or --tool-command, not both/);
-  assert.match(python.errors[2], /Loops run claude, codex, cursor/);
+  assert.match(python.errors[2], /Loops run claude, codex, cursor, agy/);
   assert.match(python.errors[3], /takes either --repo or --session, not both/);
 }
 
